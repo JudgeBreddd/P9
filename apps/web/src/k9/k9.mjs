@@ -88,6 +88,11 @@ function lockReadOnly(root) {
   // a widget that turns a control back on (its busy state ends) is locked again
   if (!locked.has(root)) { locked.add(root); new MutationObserver(lock).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] }); }
 }
+// One of the board's buttons: what it does, its icon ('' for none), its words, more attributes, and its look (primary, danger).
+const action = (act, ico, label, extra = '', look = '') => `<button type="button" class="k9-action${look && ' is-' + look}" data-k9="${act}"${extra}>${ico && icon(ico)}${label}</button>`;
+const submit = (ico, label, extra = '') => `<button type="submit" class="k9-action is-primary"${extra}>${icon(ico)}${label}</button>`;
+const errorLine = (id) => `<span id="k9-${id}-err" class="k9-err" role="alert"></span>`;
+const within = (root, act) => root?.querySelector(`[data-k9="${act}"]`);
 const HOST = '.grid-stack-item-content, .k9-peek-box'; // where a tile's content is: on the board, or in a peek
 const STEP = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -130,8 +135,8 @@ export async function mountK9(outer, opts = {}) {
   if (!wasStopped && !given && pendingKey && r?.body && heldKey(r.body.spaceName, r.body.spaceId ?? null) === pendingKey) { await lastSave; r = await readOverview(); }
   const fail = (why) => {
     outer.innerHTML = `<div class="k9-error" role="alert"><p>Bento could not load (${esc(why)}). Check that P9 is running, then try again.</p>`
-      + '<button type="button" class="k9-action" data-k9="retry">Try again</button></div>';
-    outer.querySelector('[data-k9="retry"]').onclick = () => mountK9(outer, { ...opts, overview: null });
+      + action('retry', '', 'Try again') + '</div>';
+    within(outer, 'retry').onclick = () => mountK9(outer, { ...opts, overview: null });
     return null;
   };
   // P9's agent list, once per page; a remount does not wait for a read that failed before (Omakase gets it next draw).
@@ -144,11 +149,14 @@ export async function mountK9(outer, opts = {}) {
   // Installed community widgets (ekiben.mjs): with the board in the file, the file's pins plus, until this browser's first save
   // to that file, this browser's own (the file's win by slug; the same mark as views below); else this browser's. A board held
   // from the last redraw brings its own (a change the file has not taken yet).
-  const early = held.get(heldKey(space, data.spaceId ?? null));
+  const here = heldKey(space, data.spaceId ?? null), early = held.get(here), deleted = () => deletes.get(space ?? '') ?? 0, born = deleted();
+  const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
+  // What this browser did once and never does again, as a mark in its storage; blocked storage reads as done.
+  const isMarked = (key) => { try { return Boolean(storage.getItem(key)); } catch { return true; } };
+  const mark = (key) => { try { storage.setItem(key, '1'); } catch { /* storage blocked: the file's own still win */ } };
   let pinsInFile = Boolean(data.board && typeof data.board === 'object' && Object.hasOwn(data.board, 'pins')); // kept as an empty field once all are removed
   let fileNow = data.spaceId ?? null;
   const pinsMovedKey = () => 'k9.pins.moved.v1.' + spaceKey(space) + (fileNow ? '.' + fileNow : ''); // per space file, as the views mark
-  const pinsMoved = () => { try { return Boolean(storage.getItem(pinsMovedKey())); } catch { return true; } };
   const filePins = pinsInFile && data.board.pins && typeof data.board.pins === 'object' ? data.board.pins : {};
   // Only a widget the file's board still places (on a layout or taken off one) comes from this browser, so one removed in the
   // file (its tile goes with it) is not brought back (a file with no board yet removed nothing, so all of them come); a merge
@@ -156,8 +164,8 @@ export async function mountK9(outer, opts = {}) {
   const holds = (layouts, slug) => (Array.isArray(layouts) ? layouts : []).some((l) => Object.hasOwn(l?.items ?? {}, communityKeyOf(slug)) || (Array.isArray(l?.hidden) && l.hidden.includes(communityKeyOf(slug))));
   const placed = (slug) => !data.board || typeof data.board !== 'object' || holds(data.board.layouts, slug);
   const merged = () => { const own = Object.fromEntries(Object.entries(pinLoad(storage)).filter(([slug]) => placed(slug))), all = { ...own, ...filePins }; return pinsTooBig(all) ? filePins : all; };
-  let pins = early?.born === (deletes.get(space ?? '') ?? 0) && early.pins ? early.pins
-    : !Object.hasOwn(data, 'board') || typeof bridge.mission !== 'function' ? pinLoad(storage) : pinsMoved() ? filePins : merged();
+  let pins = early?.born === born && early.pins ? early.pins
+    : !fileBoard ? pinLoad(storage) : isMarked(pinsMovedKey()) ? filePins : merged();
   const folders = loadFolders([...withPins(Array.isArray(widgets) ? widgets : [], pins), ...handList(storage, space)]);
   data[FOLDERS] = folders.ok;
   data[WAIT_LIMIT] = loadLimit(storage, space); // Waiting on you: decide after N days (round 5a), per space
@@ -182,24 +190,20 @@ export async function mountK9(outer, opts = {}) {
   // #661: the space file's board when P9 sends one (an overview with a board key), else the browser's (a file with no board yet:
   // the browser's layouts from before, which the first save writes). #667 split (owner, 2026-12-02): no draft is kept between
   // loads; a change the file has not taken is said in the note and kept in memory (held) until it is saved or the page reloads.
-  const fileBoard = Object.hasOwn(data, 'board') && typeof bridge.mission === 'function';
-  const born = deletes.get(space ?? '') ?? 0;
-  const found = fileBoard ? held.get(heldKey(space, data.spaceId ?? null)) ?? null : null;
+  const found = fileBoard ? early ?? null : null;
   // Read-only keeps what was picked only while the file's board is the one it was picked on: a moved file is drawn as it is.
   const kept = found?.born === born && !(readOnly && found.seen !== boardText(data.board)) ? found : null;
-  if (found) held.delete(heldKey(space, data.spaceId ?? null));
+  if (found) held.delete(here);
   const fromFile = fileBoard ? boardOf(data.board, sq()) : null;
   let boardSeen = kept ? kept.seen : boardText(data.board), boardT = null, sending = 0, saves = 0, again = null, theirs = kept?.theirs ?? null;
   // again: a save asked for while one is on its way (sent after it, from the board that one left); theirs: the board a board-changed answer named.
   // The browser's layouts are only read once the file keeps boards: for a file with no board yet, or as an import the user picks.
   const legacyKey = 'k9.board.legacy.v1.' + spaceKey(space);
-  const legacyDone = () => { try { return Boolean(storage.getItem(legacyKey)); } catch { return true; } };
-  const setLegacyDone = () => { try { storage.setItem(legacyKey, '1'); } catch { /* storage blocked */ } };
   const hasLegacy = () => [layoutsKey, wholeLayoutsKey, rowLayoutsKey, oldLayoutKey].some((k) => { try { return storage.getItem(k(space)) !== null; } catch { return false; } });
   let edited = Boolean(kept); // a layout the user changed (or chose to import): only that is held across a redraw
   // Once the user chose (kept the file's, or imported), the browser's layouts never come back: a file whose board is gone draws the default.
-  let fromLegacy = kept ? kept.legacy : fileBoard && !fromFile && hasLegacy() && !legacyDone(); // a save of it brings the browser's layouts into the file
-  let st = kept?.st ?? fromFile ?? loadLayouts(fileBoard && legacyDone() ? noStore : storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
+  let fromLegacy = kept ? kept.legacy : fileBoard && !fromFile && hasLegacy() && !isMarked(legacyKey); // a save of it brings the browser's layouts into the file
+  let st = kept?.st ?? fromFile ?? loadLayouts(fileBoard && isMarked(legacyKey) ? noStore : storage, space, sq()), editing = false, mode = null, modeSec = null; // mode: null | 'new' | 'rename' | 'delete' | 'sec-add' | 'sec-rename' | 'wdel' (modeSec = the widget key)
   // The copies the layouts place (ekiben.mjs copyOf), as tiles of their own; one whose widget is gone is left out.
   const addCopies = () => {
     for (const l of st.layouts) for (const k of Object.keys(l.items ?? {})) {
@@ -216,12 +220,11 @@ export async function mountK9(outer, opts = {}) {
   // machine's change to it) is the only source. A file that has views is never merged with them: a view set back to Normal is
   // no entry, so a merge would bring it back. The mark is per space file (fileNow), so another file of the space can take them.
   const viewsMovedKey = () => 'k9.views.moved.v1.' + spaceKey(space) + (fileNow ? '.' + fileNow : '');
-  const viewsMoved = () => { try { return Boolean(storage.getItem(viewsMovedKey())); } catch { return true; } };
-  let views = kept ? kept.views : fileBoard && (hasBoardViews(data.board) || viewsMoved()) ? boardViews(data.board) : loadViews(storage, space);
+  let views = kept ? kept.views : fileBoard && (hasBoardViews(data.board) || isMarked(viewsMovedKey())) ? boardViews(data.board) : loadViews(storage, space);
   const setViews = (v) => { views = v; if (fileBoard) persist(); else saveViews(storage, space, views); };
   let viewsInFile = hasBoardViews(data.board); // the file has had views: it keeps an empty one once all are cleared
   // A file that has views is the only source from now on, even if it loses them later, so this browser's are never read for it again.
-  if (fileBoard && viewsInFile && !viewsMoved()) { try { storage.setItem(viewsMovedKey(), '1'); } catch { /* storage blocked: the file's views are read anyway while it has some */ } }
+  if (fileBoard && viewsInFile) mark(viewsMovedKey());
   const formOf = (s, v, p) => { const b = withViews(s, v, viewsInFile); return pinsInFile || Object.keys(p).length ? { ...b, pins: p } : b; };
   const fileForm = () => formOf(st, views, pins); // the board as the file should hold it
   // Widget settings and memory (settings.mjs), per space and widget key; folder widgets read them through ctx.mem.
@@ -235,7 +238,7 @@ export async function mountK9(outer, opts = {}) {
   };
   const viewNow = (key) => { const cur = current(st); return viewOf(views, cur.name, key, secOf(cur, key)); };
   const fitPx = new Map(), fitTimers = new Map(), cardPx = new Map(); // Expanded (and phone): each tile's content height in px, measured after it draws
-  const secsNow = () => current(st).sections ?? [];
+  const secsNow = () => current(st).sections ?? [], secAt = (id) => secsNow().find((x) => x.id === id);
   const bandList = () => (secsNow().length ? secsNow() : [{ id: MAIN, name: '', folded: false }]);
   // Default spots, packed per section so urgent first holds inside each one. size: the square in px (ROW_PX = the phone's
   // content-fit heights in 64px rows).
@@ -251,13 +254,14 @@ export async function mountK9(outer, opts = {}) {
     + '<section class="k9-omakase" aria-labelledby="k9-omk-title" hidden></section>'
     + (folders.refused.length ? `<p class="k9-note k9-refused-note">${folders.refused.length === 1 ? 'One widget was' : folders.refused.length + ' widgets were'} not loaded. Edit layout says why.</p>` : '')
     // Built-in widgets come from the space's sections; the bundled community ones are only in Add, so they never fill an empty board.
-    + (data.empty ? `<p class="k9-note k9-empty-note">This space is empty. Set it up from a template or start blank, and its sections show here as widgets.${openSetup && !readOnly ? ` <button type="button" class="k9-action is-primary" data-k9="setup">${icon('out')}Set up this space</button>` : ''}</p>`
+    + (data.empty ? `<p class="k9-note k9-empty-note">This space is empty. Set it up from a template or start blank, and its sections show here as widgets.${openSetup && !readOnly ? ' ' + action('setup', 'out', 'Set up this space', '', 'primary') : ''}</p>`
       : insts.some((i) => groupOf(i) === 'makunouchi') ? '' : '<p class="k9-note k9-empty-note">This space has no sections yet. Add one in P9: it shows here within half a minute.</p>')
     + '<p class="k9-sr" aria-live="polite"></p><div class="k9-bands"></div>';
   const bar = outer.querySelector('.k9-bar'), tray = outer.querySelector('.k9-tray'), omkEl = outer.querySelector('.k9-omakase');
   const addEl = outer.querySelector('.k9-add');
   const live = outer.querySelector('[aria-live]'), bandsEl = outer.querySelector('.k9-bands');
   const say = (t) => { live.textContent = t; };
+  const NOT_KEPT = 'This browser would not keep it (storage is blocked).';
   const NO_SETUP = 'P9 could not open the setup. Open the space in P9 to set it up.';
   // A short line on screen for a few seconds (a pop-up that closed on save says where it went).
   let toastEl = null, toastTimer = 0;
@@ -290,12 +294,14 @@ export async function mountK9(outer, opts = {}) {
 
   // #667: a layout the space file has not taken, said on screen with the way to save it (why: null = saved).
   const noteEl = outer.querySelector('.k9-board-note');
+  const freeze = (on) => { for (const b of noteEl.querySelectorAll('button')) b.disabled = on; };
+  const browserLayouts = () => loadLayouts(storage, space, sq());
   const drawNote = (why, error, quiet = false) => {
     if (!why) { const was = !noteEl.hidden; noteEl.hidden = true; noteEl.textContent = ''; delete noteEl.dataset.why; delete noteEl.dataset.error; if (was && !quiet) toast('Layout saved to the space file.'); return; }
     if (why === 'legacy') {
       // Using them replaces the file's whole board: say which of the file's layouts that removes (#667 r6).
       const names = (b) => new Set((b?.layouts ?? []).map((l) => l.name));
-      const theirs = names(loadLayouts(storage, space, sq())), gone = [...names(fromFile)].filter((n) => !theirs.has(n));
+      const theirs = names(browserLayouts()), gone = [...names(fromFile)].filter((n) => !theirs.has(n));
       noteEl.innerHTML = 'This browser has Bento layouts from before they were kept in the space file. Using them replaces the file’s layouts'
         + (gone.length ? ` and removes ${gone.map((n) => `<b>${esc(n)}</b>`).join(', ')}, which only the file has. ` : '. ')
         + '<button type="button" class="k9-action" data-k9-draft="legacy">Replace the file’s layouts</button> <button type="button" class="k9-action is-primary" data-k9-draft="skip">Keep the file’s</button>';
@@ -314,9 +320,9 @@ export async function mountK9(outer, opts = {}) {
   noteEl.addEventListener('click', (e) => {
     const act = e.target.closest?.('[data-k9-draft]')?.dataset.k9Draft;
     if (!act || sending) return; // a save is on its way: its answer comes first
-    if (act === 'skip') { setLegacyDone(); drawNote(null, null, true); return; }
+    if (act === 'skip') { mark(legacyKey); drawNote(null, null, true); return; }
     if (act === 'legacy') { // drawn, then saved over the file's board like any change
-      drawNote(null, null, true); fromLegacy = true; edited = true; st = loadLayouts(storage, space, sq()); addCopies();
+      drawNote(null, null, true); fromLegacy = true; edited = true; st = browserLayouts(); addCopies();
       // This browser's widgets those layouts place come with them (the file's board may not have had them), if the file has room.
       const more = { ...Object.fromEntries(Object.entries(pinLoad(storage)).filter(([slug]) => holds(st.layouts, slug))), ...pins };
       const fits = !pinsTooBig(more); if (fits) pins = more;
@@ -331,7 +337,7 @@ export async function mountK9(outer, opts = {}) {
   const sendBoard = async (confirm = false) => {
     clearTimeout(boardT); boardT = null;
     // The space was deleted since this board was drawn: a space made again under its name is a new one, read afresh.
-    if ((deletes.get(space ?? '') ?? 0) !== born) { edited = false; drawNote(null, null, true); return void remount(); }
+    if (deleted() !== born) { edited = false; drawNote(null, null, true); return void remount(); }
     if (sending) { again = confirm || again === true; return; }
     const said = loud || confirm; loud = false; // a quiet change alone (a fold outside Edit layout) is not reported as not saved
     const board = structuredClone(fileForm()), text = boardText(board);
@@ -339,7 +345,7 @@ export async function mountK9(outer, opts = {}) {
     sending += 1; saves += 1;
     let landed; lastSave = new Promise((resolve) => { landed = resolve; });
     const mine = heldKey(space, fileNow); pendingKey = mine;
-    for (const b of noteEl.querySelectorAll('button')) b.disabled = true;
+    freeze(true);
     const r = await Promise.resolve().then(() => bridge.mission('board', { space, board, base: JSON.parse(boardSeen),
       ...(Object.hasOwn(data, 'spaceId') ? { file: fileNow } : {}), ...(confirm ? { confirm: true } : {}) })).catch(() => null);
     sending -= 1;
@@ -347,9 +353,8 @@ export async function mountK9(outer, opts = {}) {
     if (r?.status === 200) {
       boardSeen = text; viewsInFile ||= hasBoardViews(board); pinsInFile ||= Object.hasOwn(board, 'pins');
       if (r.body && Object.hasOwn(r.body, 'spaceId')) fileNow = r.body.spaceId; // a first save makes Main's file: the next one names it
-      if (fromLegacy) { setLegacyDone(); fromLegacy = false; }
-      if (!viewsMoved()) { try { storage.setItem(viewsMovedKey(), '1'); } catch { /* storage blocked: the file's views are read anyway once it has some */ } }
-      if (!pinsMoved()) { try { storage.setItem(pinsMovedKey(), '1'); } catch { /* storage blocked: this browser's pins are read again, the file's still win */ } }
+      if (fromLegacy) { mark(legacyKey); fromLegacy = false; }
+      mark(viewsMovedKey()); mark(pinsMovedKey());
     }
     const h = stopped ? held.get(mine) : null, shout = said || loud; // loud: a change made in Edit layout while this one was on its way
     if (h && r?.status === 200) { h.seen = text; h.legacy = fromLegacy; if (boardText(formOf(h.st, h.views, h.pins)) === text) held.delete(mine); else if (mine !== heldKey(space, fileNow)) { held.delete(mine); held.set(heldKey(space, fileNow), h); } }
@@ -357,7 +362,7 @@ export async function mountK9(outer, opts = {}) {
     else if (h && r?.status === 403 && shout) h.why = 'protected';
     pendingKey = null; landed();
     if (stopped) return;
-    for (const b of noteEl.querySelectorAll('button')) b.disabled = false;
+    freeze(false);
     if (r?.status === 200) { drawNote(null); drawAdd(); } // an installed copy the file now holds drops its Not saved yet
     else if (error === 'board-changed') { theirs = r.body.board ?? null; drawNote('changed'); }
     else if (r?.status === 403) { if (shout || noteEl.dataset.why) drawNote('protected'); }
@@ -369,11 +374,12 @@ export async function mountK9(outer, opts = {}) {
   // quiet: a change the user makes in passing, outside Edit layout (a fold): saved when the file takes it, kept on screen
   // until reload when File protection refuses it, without the Not saved note; the next change in Edit layout brings the note.
   let loud = false;
+  const saveHere = () => { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ } };
   const persist = (quiet = false) => {
     if (!quiet) loud = true;
     edited = true; // read-only too: a layout picked or a section folded there is held across a redraw, never sent
     if (readOnly) return;
-    if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked: the layout just isn't kept */ } return; }
+    if (!fileBoard) return saveHere();
     clearTimeout(boardT); boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
   };
   // What this mount found: a layout held from the last redraw (said again, or sent), or the browser's earlier layouts to offer.
@@ -383,12 +389,13 @@ export async function mountK9(outer, opts = {}) {
     else if (now !== boardSeen) { theirs = data.board ?? null; drawNote('changed'); } // the file moved meanwhile: the user picks
     else if (kept.why) drawNote(kept.why, kept.error);
     else if (!readOnly) boardT = setTimeout(sendBoard, BOARD_SAVE_MS);
-  } else if (fromFile && hasLegacy() && !legacyDone() && boardText(loadLayouts(storage, space, sq())) !== boardText(fromFile)) drawNote('legacy');
+  } else if (fromFile && hasLegacy() && !isMarked(legacyKey) && boardText(browserLayouts()) !== boardText(fromFile)) drawNote('legacy');
   const marks = () => { for (const b of grids()) b.el.classList.toggle('is-empty', !b.grid.getGridItems().length); };
   // Only the full-width layout is saved: the phone's one-column view is gridstack's own reflow of it, not a choice to keep.
   // Not while build() draws a layout: that would store every default position, and Reset would stop meaning
   // "back to defaults" (a later change in section sizes would never reach that layout).
   let filling = false;
+  const isViewed = (el) => el.dataset.view && el.dataset.view !== 'norm'; // drawn Minimal or Expanded
   const keep = () => {
     if (filling || !wide()) return;
     const cur = current(st);
@@ -396,9 +403,9 @@ export async function mountK9(outer, opts = {}) {
       // A section holding a Minimal or Expanded tile is packed (target): those spots are not the Normal arrangement, so
       // a tile already saved in this section keeps its saved x and y, one never saved keeps its Normal spot (normal(),
       // in main), and only a tile new to this section takes where it is now.
-      const items = b.grid.getGridItems(), packed = items.some((el) => el.dataset.view && el.dataset.view !== 'norm'), norm = packed ? normal(b) : {};
+      const items = b.grid.getGridItems(), packed = items.some(isViewed), norm = packed ? normal(b) : {};
       for (const el of items) {
-        const { id } = el.gridstackNode, was = cur.items[id], { w, h } = el.dataset.view && el.dataset.view !== 'norm' ? normOf(id) : el.gridstackNode;
+        const { id } = el.gridstackNode, was = cur.items[id], { w, h } = isViewed(el) ? normOf(id) : el.gridstackNode;
         const base = was ? ((was.s ?? MAIN) === b.id ? was : null) : (b.id === MAIN ? norm[id] ?? first[id] : null);
         const { x, y } = packed && base ? base : el.gridstackNode;
         if (id !== '__proto__') cur.items[id] = b.id === MAIN ? { x, y, w, h } : { x, y, w, h, s: b.id };
@@ -610,13 +617,13 @@ export async function mountK9(outer, opts = {}) {
       paint(node.el, inst);
       if (wasView !== 'norm' && node.el.dataset.view === 'norm') { filling = true; b.grid.update(node.el, normOf(inst.key)); filling = false; }
       keep(); placeAll();
-      say(`${inst.title ?? inst.key} moved to ${b.name}.`);
+      say(`${titleOf(inst.key)} moved to ${b.name}.`);
     });
   };
   // Section headers: the name folds and opens the section; in Edit layout also rename, move up or down, remove.
   const drawHeads = () => {
     bands.forEach((b, n) => {
-      const head = b.el.querySelector('.k9-band-head'), s = secsNow().find((x) => x.id === b.id);
+      const head = b.el.querySelector('.k9-band-head'), s = secAt(b.id);
       if (!head || !s) return;
       b.name = s.name;
       b.el.setAttribute('aria-label', s.name);
@@ -667,10 +674,10 @@ export async function mountK9(outer, opts = {}) {
   const drawBar = () => {
     const cur = current(st);
     const pills = st.layouts.map((l, i) => `<button type="button" class="k9-pill" data-k9="switch" data-i="${i}" aria-pressed="${l.name === st.active}">${esc(l.name)}</button>`).join('');
-    const btn = (act, ico, label, extra = '') => `<button type="button" class="k9-action${act === 'done' ? ' is-primary' : ''}" data-k9="${act}"${extra}>${icon(ico)}${label}</button>`;
+    const ends = (id, go, more = '') => submit('check', go) + more + action('cancel', '', 'Cancel') + errorLine(id) + '</form>';
+    const sec = secAt(modeSec)?.name ?? '';
     let tools;
     if (mode === 'new' || mode === 'rename' || mode === 'sec-add' || mode === 'sec-rename') {
-      const sec = secsNow().find((x) => x.id === modeSec)?.name ?? '';
       const [label, value, go] = {
         new: ['Name for the new layout', '', 'Create layout'],
         rename: ['New name for ' + cur.name, cur.name, 'Rename'],
@@ -679,13 +686,11 @@ export async function mountK9(outer, opts = {}) {
       }[mode];
       tools = `<form class="k9-name" data-k9="name-form" novalidate><label class="k9-sr" for="k9-name">${esc(label)}</label>`
         + `<input id="k9-name" class="k9-input" maxlength="${NAME_MAX}" autocomplete="off" placeholder="${mode.startsWith('sec') ? 'Status, Money, School…' : 'Business, Personal, School…'}" value="${esc(value)}" aria-describedby="k9-name-err">`
-        + `<button type="submit" class="k9-action is-primary">${icon('check')}${go}</button>`
-        + '<button type="button" class="k9-action" data-k9="cancel">Cancel</button><span id="k9-name-err" class="k9-err" role="alert"></span></form>';
+        + ends('name', go);
     } else if (mode === 'wait-limit') {
       tools = `<form class="k9-name" data-k9="limit-form" novalidate><label for="k9-limit">${esc(titleOf(modeSec))}: decide after</label>`
         + `<input id="k9-limit" class="k9-input k9-input-num" type="number" inputmode="numeric" min="${LIMIT_MIN}" max="${LIMIT_MAX}" step="1" value="${data[WAIT_LIMIT]}" aria-describedby="k9-limit-err"><span>days</span>`
-        + `<button type="submit" class="k9-action is-primary">${icon('check')}Save</button>`
-        + '<button type="button" class="k9-action" data-k9="cancel">Cancel</button><span id="k9-limit-err" class="k9-err" role="alert"></span></form>';
+        + ends('limit', 'Save');
     } else if (mode === 'wset') { // a widget's settings (settings.mjs): one field each, Save, Defaults, Cancel
       const defs = byKey.get(modeSec)?.settings ?? [], vals = mem.of(modeSec).values;
       const field = (d, i) => {
@@ -699,12 +704,9 @@ export async function mountK9(outer, opts = {}) {
         return `<span class="k9-set"><label for="${id}">${esc(d.label)}</label>${input}</span>`;
       };
       tools = `<form class="k9-name k9-set-form" data-k9="set-form" novalidate aria-label="${esc(titleOf(modeSec))} settings"><b class="k9-set-title">${esc(titleOf(modeSec))}</b>${defs.map(field).join('')}`
-        + `<button type="submit" class="k9-action is-primary">${icon('check')}Save</button>`
-        + `<button type="button" class="k9-action" data-k9="set-defaults">${icon('reset')}Defaults</button>`
-        + '<button type="button" class="k9-action" data-k9="cancel">Cancel</button><span id="k9-set-err" class="k9-err" role="alert"></span></form>';
+        + ends('set', 'Save', action('set-defaults', 'reset', 'Defaults'));
     } else if (mode === 'delete' || mode === 'reset' || mode === 'sec-remove' || mode === 'wdel') {
-      const sec = secsNow().find((x) => x.id === modeSec)?.name ?? '';
-      const main = secsNow().find((x) => x.id === MAIN)?.name ?? 'Everything else';
+      const main = secAt(MAIN)?.name ?? 'Everything else';
       const [ask, yes, ico] = {
         delete: [`Delete the “${esc(cur.name)}” layout? Its arrangement can't be brought back.`, 'Delete layout', 'trash'],
         reset: [`Reset “${esc(cur.name)}”? Every widget goes back to its starting spot, hidden ones come back, community ones go back to Add widget, and its sections are removed.`, 'Reset layout', 'reset'],
@@ -712,20 +714,19 @@ export async function mountK9(outer, opts = {}) {
         wdel: [`Delete the “${esc(titleOf(modeSec))}” widget you made? It is kept only in this browser, so it can't be brought back.`, 'Delete widget', 'trash'],
       }[mode];
       tools = `<p class="k9-confirm">${ask}</p>`
-        + `<button type="button" class="k9-action is-danger" data-k9="${mode}-yes">${icon(ico)}${yes}</button>`
-        + '<button type="button" class="k9-action" data-k9="cancel">Keep it</button>';
+        + action(mode + '-yes', ico, yes, '', 'danger') + action('cancel', '', 'Keep it');
     } else if (editing) {
-      tools = btn('add', 'widget', 'Add widget', ` aria-expanded="${adding}" aria-controls="k9-add-list"`) + btn('new', 'plus', 'New layout') + btn('rename', 'pencil', 'Rename')
-        + btn('delete', 'trash', 'Delete', st.layouts.length < 2 ? ' disabled title="The last layout can\'t be deleted"' : '')
-        + btn('sec-add', 'rows', 'Add section', secsNow().length >= MAX_SECTIONS ? ` disabled title="Up to ${MAX_SECTIONS} sections"` : '')
-        + btn('reset', 'reset', 'Reset') + btn('done', 'check', 'Done');
+      tools = action('add', 'widget', 'Add widget', ` aria-expanded="${adding}" aria-controls="k9-add-list"`) + action('new', 'plus', 'New layout') + action('rename', 'pencil', 'Rename')
+        + action('delete', 'trash', 'Delete', st.layouts.length < 2 ? ' disabled title="The last layout can\'t be deleted"' : '')
+        + action('sec-add', 'rows', 'Add section', secsNow().length >= MAX_SECTIONS ? ` disabled title="Up to ${MAX_SECTIONS} sections"` : '')
+        + action('reset', 'reset', 'Reset') + action('done', 'check', 'Done', '', 'primary');
     } else {
-      tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : btn('omakase', 'sparkles', 'Omakase', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="Build with an agent: an agent makes a widget for you"`) + btn('edit', 'edit', 'Edit layout');
+      tools = readOnly ? '<span class="k9-note">Read-only here: change, run or answer things on the desktop.</span>' : action('omakase', 'sparkles', 'Omakase', ` aria-expanded="${!!omk}" aria-controls="k9-omk" title="Build with an agent: an agent makes a widget for you"`) + action('edit', 'edit', 'Edit layout');
       // A community tile whose widget is neither built in nor installed (dropped from the list, placed by an agent, or from
       // a newer P9): its spot stays in the layout, and this says so with the way back (+ Add lists it from GitHub; adding it fills the kept spot).
       const lost = Object.keys(cur.items).filter((k) => k.startsWith('folder:ekiben:') && !byKey.has(k) && !Object.hasOwn(pins, k.slice(14)));
       if (lost.length) tools += `<span class="k9-note" data-k9-lost>${esc(lost.map((k) => k.slice(14)).join(', '))} ${lost.length === 1 ? 'is' : 'are'} not installed. `
-        + (readOnly ? 'Install it from Ekiben on the desktop to bring the tile back.</span>' : `Install from Ekiben to bring the tile back.</span>${btn('lost', 'plus', 'Install from Ekiben')}`);
+        + (readOnly ? 'Install it from Ekiben on the desktop to bring the tile back.</span>' : `Install from Ekiben to bring the tile back.</span>${action('lost', 'plus', 'Install from Ekiben')}`);
     }
     bar.classList.toggle('is-pinned', mode === 'wset' || mode === 'wait-limit'); // a tile's own form: stays in view, the page does not jump to the top
     bar.innerHTML = `<h1 class="k9-title">Bento</h1><div class="k9-layouts${st.layouts.length === 1 ? ' is-solo' : ''}" role="group" aria-label="Layouts">${pills}</div><div class="k9-tools">${tools}</div>`;
@@ -733,12 +734,12 @@ export async function mountK9(outer, opts = {}) {
     const hidden = cur.hidden.filter((k) => byKey.has(k));
     tray.hidden = !editing;
     tray.innerHTML = hidden.length
-      ? '<p>Hidden widgets:</p>' + hidden.map((k) => `<button type="button" class="k9-action" data-k9="show" data-i="${insts.indexOf(byKey.get(k))}">${icon('show')}${esc(titleOf(k))}</button>`).join('')
+      ? '<p>Hidden widgets:</p>' + hidden.map((k) => action('show', 'show', esc(titleOf(k)), ` data-i="${insts.indexOf(byKey.get(k))}"`)).join('')
       : '<p>Drag a tile to move it, pull an edge or corner to resize it. The eye button hides a widget; it waits here to come back.'
         + (secsNow().length ? ' Drag a tile onto another section to move it there.' : ' Add section splits the board into named groups.') + '</p>';
     const mine = insts.filter((i) => i.hand && !i.copy); // a copy is not a widget to delete: Hide takes it off
     tray.innerHTML += `<label class="k9-agent" title="The agent Omakase asks to build a widget">Omakase agent <select class="k9-input" data-k9="agent">${AGENTS.map((a) => `<option value="${esc(a.id)}"${a.id === agent ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>`;
-    tray.innerHTML += (mine.length ? '<p>Made by hand:</p>' + mine.map((i) => `<button type="button" class="k9-action" data-k9="wdel" data-key="${esc(i.key)}">${icon('trash')}Delete ${esc(i.title)}</button>`).join('') : '')
+    tray.innerHTML += (mine.length ? '<p>Made by hand:</p>' + mine.map((i) => action('wdel', 'trash', 'Delete ' + esc(i.title), ` data-key="${esc(i.key)}"`)).join('') : '')
       + refusedHtml(folders.refused);
     drawAdd();
   };
@@ -778,17 +779,17 @@ export async function mountK9(outer, opts = {}) {
     // c: the catalog entry for this widget, if any (an Add that installs it, or an Update when main has a newer copy).
     const item = (i, c = null) => {
       const n = insts.indexOf(i), name = esc(i.title ?? i.key), ci = c ? found.indexOf(c) : -1;
-      const act = n < 0 ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Add ${name}">${icon('plus')}Add</button>`
-        : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span><button type="button" class="k9-action" data-k9="add-copy" data-i="${n}" aria-label="Add another ${name}">${icon('plus')}Add another</button>`
-        : `<button type="button" class="k9-action" data-k9="add-one" data-i="${n}" aria-label="Add ${name}">${icon('plus')}Add</button>`;
-      const update = n >= 0 && c && moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Update ${name} to the newest copy">${icon('check')}Update</button>` : '';
+      const act = n < 0 ? action('get', 'plus', 'Add', ` data-c="${ci}" aria-label="Add ${name}"`)
+        : there(i) ? `<span class="k9-add-on">${icon('check')}On the board</span>${action('add-copy', 'plus', 'Add another', ` data-i="${n}" aria-label="Add another ${name}"`)}`
+        : action('add-one', 'plus', 'Add', ` data-i="${n}" aria-label="Add ${name}"`);
+      const update = n >= 0 && c && moved(c) ? action('get', 'check', 'Update', ` data-c="${ci}" aria-label="Update ${name} to the newest copy"`) : '';
       // One that comes with P9 uses its own copy; Install from Ekiben takes main's copy into the space instead (as Update does).
-      const install = n >= 0 && !i.pin && c?.inst && !moved(c) ? `<button type="button" class="k9-action" data-k9="get" data-c="${ci}" aria-label="Install ${name} from Ekiben">${icon('out')}Install from Ekiben</button>` : '';
+      const install = n >= 0 && !i.pin && c?.inst && !moved(c) ? action('get', 'out', 'Install from Ekiben', ` data-c="${ci}" aria-label="Install ${name} from Ekiben"`) : '';
       // A catalog entry not added yet (n < 0) carries the pin it would get, so only one on the board's list says installed.
       const from = groupOf(i) !== 'ekiben' || n < 0 ? '' : i.pin ? `Installed from Ekiben at ${esc(String(i.pin.commit ?? '').slice(0, 7))}.${unsaved(i) ? ' Not saved yet.' : ''}` : 'Comes with P9.';
-      const remove = i.pin && Object.hasOwn(pins, i.pin.slug) && byKey.get(i.key) === i ? `<button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}">${icon('x')}Remove</button>` : '';
+      const remove = i.pin && Object.hasOwn(pins, i.pin.slug) && byKey.get(i.key) === i ? action('unpin', 'x', 'Remove', ` data-slug="${esc(i.pin.slug)}" data-key="${esc(i.key)}" aria-label="Remove ${name}"`) : '';
       const gone = i.pin && cat?.items && !cat.items.some((x) => x.slug === i.pin.slug) ? '<p class="k9-add-about">No longer on main: this copy keeps working until you remove it.</p>' : '';
-      const share = groupOf(i) === 'tezukuri' ? `<button type="button" class="k9-action" data-k9="share" data-i="${n}" aria-label="Share ${name} to Ekiben, the community catalog" title="Share to the community catalog">${icon('out')}Share to Ekiben</button>` : '';
+      const share = groupOf(i) === 'tezukuri' ? action('share', 'out', 'Share to Ekiben', ` data-i="${n}" aria-label="Share ${name} to Ekiben, the community catalog" title="Share to the community catalog"`) : '';
       const needs = needsOf(i);
       if (i.type === 'folder') prevs.push(i);
       return `<li class="k9-add-item" data-key="${esc(i.key)}"><div class="k9-add-head"><h4>${name}</h4>${i.author ? `<span class="k9-add-by">by ${esc(i.author)}</span>` : ''}</div>`
@@ -800,14 +801,14 @@ export async function mountK9(outer, opts = {}) {
     const catOf = (i) => found.find((c) => c.key === i.key) ?? null;
     const newOnes = found.filter((c) => c.inst && !byKey.has(c.key)), broken = found.filter((c) => !c.inst).length;
     // An installed copy that no longer loads (withPins left it out): listed so it can still be removed from the file.
-    const dead = Object.keys(pins).filter((s) => !insts.some((i) => i.pin?.slug === s)).map((s) => `<li class="k9-add-item"><div class="k9-add-head"><h4>${esc(s)}</h4></div>`
-      + `<p class="k9-add-about">This installed copy does not load.</p><div class="k9-omk-row"><button type="button" class="k9-action" data-k9="unpin" data-slug="${esc(s)}" aria-label="Remove ${esc(s)}">${icon('x')}Remove</button></div></li>`);
-    const strays = stray.map((k) => `<li class="k9-add-item" data-key="${esc(k)}"><div class="k9-add-head"><h4>${esc(k.slice(14))}</h4></div>`
-      + '<p class="k9-add-about">A tile on this layout, but Ekiben has no copy of this widget to install. Remove the tile, or add the widget\'s folder to this space.</p>'
-      + `<div class="k9-omk-row"><button type="button" class="k9-action" data-k9="stray-drop" data-key="${esc(k)}" aria-label="Remove the ${esc(k.slice(14))} tile">${icon('x')}Remove tile</button></div></li>`);
+    const bare = (slug, attrs, about, button) => `<li class="k9-add-item"${attrs}><div class="k9-add-head"><h4>${slug}</h4></div><p class="k9-add-about">${about}</p><div class="k9-omk-row">${button}</div></li>`;
+    const dead = Object.keys(pins).filter((s) => !insts.some((i) => i.pin?.slug === s)).map(esc).map((s) => bare(s, '', 'This installed copy does not load.', action('unpin', 'x', 'Remove', ` data-slug="${s}" aria-label="Remove ${s}"`)));
+    const strays = stray.map(esc).map((k) => bare(k.slice(14), ` data-key="${k}"`, 'A tile on this layout, but Ekiben has no copy of this widget to install. Remove the tile, or add the widget\'s folder to this space.',
+      action('stray-drop', 'x', 'Remove tile', ` data-key="${k}" aria-label="Remove the ${k.slice(14)} tile"`)));
+    const retry = action('cat-again', '', 'Try again');
     const catNote = cat?.loading ? '<p class="k9-note" role="status">Looking on GitHub for community widgets…</p>'
-      : cat?.say ? `<p class="k9-note" role="status">${esc(cat.say)} <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>`
-      : broken ? `<p class="k9-note">${broken === 1 ? 'One community widget' : broken + ' community widgets'} on GitHub did not load. <button type="button" class="k9-action" data-k9="cat-again">Try again</button></p>` : '';
+      : cat?.say ? `<p class="k9-note" role="status">${esc(cat.say)} ${retry}</p>`
+      : broken ? `<p class="k9-note">${broken === 1 ? 'One community widget' : broken + ' community widgets'} on GitHub did not load. ${retry}</p>` : '';
     const lists = GROUPS.map((g) => {
       const mine = insts.filter((i) => groupOf(i) === g.id && !i.copy);
       const rows = [...mine.map((i) => item(i, g.id === 'ekiben' ? catOf(i) : null)), ...(g.id === 'ekiben' ? [...newOnes.map((c) => item(c.inst, c)), ...dead, ...strays] : [])];
@@ -821,24 +822,24 @@ export async function mountK9(outer, opts = {}) {
         ? `<p class="k9-omk-text k9-add-shared" role="status" tabindex="-1">The Ekiben draft for ${what} is saved in <code>${esc(shared.where)}</code>: the two files and the PR text. Nothing was sent; open a pull request on P9 from it when you're ready.</p>`
         : `<div class="k9-add-shared" tabindex="-1"><p class="k9-omk-text" id="k9-share-how">${shared.error ? `The draft could not be saved here (${esc(shared.error)}). ` : ''}The Ekiben draft for ${what}: copy it into a pull request on P9. Nothing was sent.</p>`
           + `<textarea id="k9-share-text" class="k9-input k9-omk-prompt" rows="8" readonly aria-describedby="k9-share-how">${esc(shared.text)}</textarea>`
-          + `<div class="k9-omk-row"><button type="button" class="k9-action is-primary" data-k9="share-copy">${icon('copy')}Copy draft</button></div></div>`;
+          + `<div class="k9-omk-row">${action('share-copy', 'copy', 'Copy draft', '', 'primary')}</div></div>`;
     }
     const had = addEl.contains(document.activeElement);
     addEl.innerHTML = '<div class="k9-add-top"><h2 id="k9-add-title" class="k9-omk-title">Add a widget <small>built in, custom, or from the community</small></h2>'
-      + '<button type="button" class="k9-action" data-k9="add">Close</button></div>' + note + `<div id="k9-add-list" class="k9-add-groups">${lists}</div>`;
+      + action('add', '', 'Close') + '</div>' + note + `<div id="k9-add-list" class="k9-add-groups">${lists}</div>`;
     for (const box of addEl.querySelectorAll('[data-prev]')) {
       const i = prevs[+box.dataset.prev];
       if (!framePage) { box.innerHTML = '<p class="k9-note">Previews show inside P9 only.</p>'; continue; }
       previews.push(frameWithData(box.closest('li'), box, { page: framePage, title: 'Preview of ' + (i.title ?? i.key), html: withSettings(i.html, valuesOf(i.settings, {}), null), bridge })); // no dataId: a preview never gets P9's data
     }
     // The redraw replaced the focused button (the catalog arriving, a row gone): focus stays in the panel, on Close.
-    if (had && !addEl.contains(document.activeElement)) addEl.querySelector('[data-k9="add"]')?.focus();
+    if (had && !addEl.contains(document.activeElement)) within(addEl, 'add')?.focus();
   };
   // A deleted widget: it and its copies leave every layout, with their views and Minimal widths.
   const dropWidget = (key) => {
     st = { ...st, layouts: st.layouts.map((l) => { const items = { ...l.items }; for (const k of Object.keys(items)) if (k === key || copyBase(k) === key) delete items[k]; return { ...l, items, hidden: l.hidden.filter((k) => k !== key) }; }) };
     setViews(dropTile(views, key)); // saves the board (or the browser's views) with it
-    if (!fileBoard) { try { saveLayouts(storage, space, st); } catch { /* storage full or blocked */ } }
+    if (!fileBoard) saveHere();
   };
   // Keys with a spot in the layout that are not on the board: hidden, or their widget is gone.
   const unseen = (cur) => [...cur.hidden, ...Object.keys(cur.items).filter((k) => !byKey.has(k))];
@@ -864,38 +865,45 @@ export async function mountK9(outer, opts = {}) {
     return tileEl(inst.key);
   };
 
+  // Puts it on the board, with focus, and says so.
+  const showOn = (inst, words) => { const el = putOn(inst); drawBar(); el?.focus?.(); say(words); };
+  // Copies a text; where copying is blocked, its box is selected instead.
+  const copyText = (text, box, what, done) => Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(text ?? '')).then(() => say(done), () => {
+    box?.focus(); box?.select(); say(`Copying was blocked. The ${what} is selected: press Ctrl+C.`);
+  });
+
   // + Omakase: a sentence in, an agent writes the widget (omakase.mjs). Make it by hand is the fallback: name, one line, card.html.
   const drawOmakase = () => {
     omkEl.hidden = !omk;
     if (!omk) { omkEl.innerHTML = ''; return; }
     const top = '<h2 id="k9-omk-title" class="k9-omk-title" title="Build with an agent">Omakase <small>say what it should show; an agent makes it</small></h2>';
-    const close = (label = 'Cancel') => `<button type="button" class="k9-action" data-k9="omakase-close">${label}</button>`;
+    const close = (label = 'Cancel') => action('omakase-close', '', label);
+    const openRow = () => `<div class="k9-omk-row">${openChat ? action('omakase-open', 'out', 'Open the chat', '', 'primary') : ''}${close('Done')}</div>`;
     let body;
     if (omk.step === 'ask' || omk.step === 'wait') {
       body = '<form class="k9-omk-form" data-k9="omakase-form" novalidate><label for="k9-ask">What should the widget show?</label>'
         + `<textarea id="k9-ask" class="k9-input" rows="2" maxlength="${ASK_MAX}" placeholder="Show my open pull requests" aria-describedby="k9-ask-err">${esc(omk.ask ?? '')}</textarea>`
-        + `<span id="k9-ask-err" class="k9-err" role="alert"></span><p class="k9-omk-agent">Goes straight to <b>${esc(agentName(agent))}</b> in a new P9 chat. Pick the agent in Edit layout.</p><div class="k9-omk-row">`
-        + `<button type="submit" class="k9-action is-primary"${omk.step === 'wait' ? ' disabled' : ''}>${icon('sparkles')}${omk.step === 'wait' ? 'Starting the agent…' : 'Ask an agent'}</button>`
-        + `<button type="button" class="k9-action" data-k9="omakase-hand">${icon('pencil')}Make it by hand</button>${close()}</div></form>`;
+        + errorLine('ask') + `<p class="k9-omk-agent">Goes straight to <b>${esc(agentName(agent))}</b> in a new P9 chat. Pick the agent in Edit layout.</p><div class="k9-omk-row">`
+        + (omk.step === 'wait' ? submit('sparkles', 'Starting the agent…', ' disabled') : submit('sparkles', 'Ask an agent')) + action('omakase-hand', 'pencil', 'Make it by hand') + close() + '</div></form>';
     } else if (omk.step === 'sent') {
       body = `<p class="k9-omk-text">${esc(agentName(omk.agent))} is making it in the P9 chat “${esc(omk.title)}”. When it says done, reload Bento to see the widget.</p>`
-        + `<div class="k9-omk-row">${openChat ? `<button type="button" class="k9-action is-primary" data-k9="omakase-open">${icon('out')}Open the chat</button>` : ''}${close('Done')}</div>`;
+        + openRow();
     } else if (omk.step === 'failed') {
       const who = esc(agentName(omk.agent));
       body = `<p class="k9-omk-text">${/is not installed/.test(omk.error) ? `${who} is not installed on this computer: pick another agent in Edit layout, or install it and send again in the chat.`
         : `${who} did not start in the P9 chat “${esc(omk.title)}”: ${esc(omk.error)}`}</p>`
-        + `<div class="k9-omk-row">${openChat ? `<button type="button" class="k9-action is-primary" data-k9="omakase-open">${icon('out')}Open the chat</button>` : ''}${close('Done')}</div>`;
+        + openRow();
     } else if (omk.step === 'copy') {
       body = `<p class="k9-omk-text" id="k9-omk-how">${omk.chat ? `P9 made the chat “${esc(omk.title)}” but did not send the prompt. Copy it, paste it into that chat and send it.`
         : 'P9 could not start the chat from here. Copy this prompt, paste it into a new P9 chat and send it.'} When the agent says done, reload Bento.</p>`
         + `<textarea id="k9-omk-prompt" class="k9-input k9-omk-prompt" rows="8" readonly aria-describedby="k9-omk-how">${esc(omk.prompt)}</textarea>`
-        + `<div class="k9-omk-row"><button type="button" class="k9-action is-primary" data-k9="omakase-copy">${icon('copy')}Copy prompt</button>${close('Done')}</div>`;
+        + `<div class="k9-omk-row">${action('omakase-copy', 'copy', 'Copy prompt', '', 'primary')}${close('Done')}</div>`;
     } else {
       body = '<form class="k9-omk-form" data-k9="hand-form" novalidate><p class="k9-omk-text">Kept in this browser only. The page runs in P9\'s card frame: no network.</p>'
         + '<label for="k9-hand-name">Name</label><input id="k9-hand-name" class="k9-input" maxlength="40" autocomplete="off" aria-describedby="k9-hand-err">'
         + '<label for="k9-hand-about">What it shows</label><input id="k9-hand-about" class="k9-input" maxlength="200" autocomplete="off" aria-describedby="k9-hand-err">'
         + '<label for="k9-hand-html">card.html (inline CSS and JS only)</label><textarea id="k9-hand-html" class="k9-input k9-omk-prompt" rows="8" spellcheck="false" aria-describedby="k9-hand-err"></textarea>'
-        + `<span id="k9-hand-err" class="k9-err" role="alert"></span><div class="k9-omk-row"><button type="submit" class="k9-action is-primary">${icon('check')}Add widget</button>${close()}</div></form>`;
+        + errorLine('hand') + `<div class="k9-omk-row">${submit('check', 'Add widget')}${close()}</div></form>`;
     }
     omkEl.innerHTML = top + `<div id="k9-omk">${body}</div>`;
   };
@@ -931,7 +939,7 @@ export async function mountK9(outer, opts = {}) {
 
   const setEditing = (on) => {
     if (on && omk) { omk = null; drawOmakase(); }
-    editing = on; mode = null; modeSec = null;
+    editing = on; leave();
     if (!on) { adding = false; shared = null; }
     bandsEl.classList.toggle('is-editing', on);
     for (const b of grids()) {
@@ -943,8 +951,11 @@ export async function mountK9(outer, opts = {}) {
     drawBar();
     if (!on) settle();
   };
-  const refocus = (act, sec) => (act === 'wait-limit' || act === 'wset' ? tileEl(sec)?.querySelector('[data-k9="menu"]') : act === 'wdel' ? [...tray.querySelectorAll('[data-k9="wdel"]')].find((x) => x.dataset.key === sec)
-    : sec ? bandsEl.querySelector(`[data-sec="${sec}"] [data-k9="${act}"]`) : bar.querySelector(`[data-k9="${act}"]`))?.focus();
+  const leave = () => { mode = null; modeSec = null; }; // closes the bar's form or question
+  const askIn = (m, key) => { mode = m; modeSec = key; drawBar(); }; // the bar asks: a name, a number, or are you sure
+  const headBtn = (sec, act) => within(bandsEl.querySelector(`[data-sec="${sec}"]`), act);
+  const refocus = (act, sec) => (act === 'wait-limit' || act === 'wset' ? within(tileEl(sec), 'menu') : act === 'wdel' ? [...tray.querySelectorAll('[data-k9="wdel"]')].find((x) => x.dataset.key === sec)
+    : sec ? headBtn(sec, act) : within(bar, act))?.focus();
   // Moves a tile into section `to` at row y (BOTTOM = under its tiles), keeping its size. On the phone column the move is written
   // straight into the layout (keep() saves only the full grid), then the board is drawn again.
   const moveTo = (el, from, to, y) => {
@@ -989,10 +1000,10 @@ export async function mountK9(outer, opts = {}) {
     band.grid.removeWidget(el);
     if (colsNow() === 1) placeAll(); // the phone column is P9's order, not the user's: no hole is kept
     persist(); marks(); drawBar();
-    const edit = bar.querySelector('[data-k9="edit"]'), roomy = !!edit?.offsetParent; // Edit layout is not offered on a phone
+    const edit = within(bar, 'edit'), roomy = !!edit?.offsetParent; // Edit layout is not offered on a phone
     if (editing && !copy) tray.querySelector(`[data-k9="show"][data-i="${insts.indexOf(byKey.get(key))}"]`)?.focus(); // a copy never goes to Hidden widgets
-    else if (editing) (adding ? addEl.querySelector('[data-k9="add"]') : bar.querySelector('[data-k9="done"]'))?.focus(); // no Edit button while editing
-    else (roomy ? edit : bar.querySelector('[data-k9="omakase"]'))?.focus();
+    else if (editing) (adding ? within(addEl, 'add') : within(bar, 'done'))?.focus(); // no Edit button while editing
+    else (roomy ? edit : within(bar, 'omakase'))?.focus();
     if (copy) return say(`${titleOf(key)} is off the board.`);
     say(`${titleOf(key)} hidden. ${editing ? 'Show it again from Hidden widgets.' : `Bring it back in Edit layout${roomy ? '' : ' on a wider screen'}, from Hidden widgets or Add widget.`}`);
   };
@@ -1011,7 +1022,7 @@ export async function mountK9(outer, opts = {}) {
     removeEventListener('pointerdown', p.out, true); removeEventListener('keydown', p.onEsc); removeEventListener('resize', p.fit);
     p.btn?.setAttribute('aria-expanded', 'false');
     if (restore) repaint(p.key);
-    if (back) (p.btn?.isConnected ? p.btn : tileEl(p.key)?.querySelector('[data-k9="peek"]'))?.focus();
+    if (back) (p.btn?.isConnected ? p.btn : within(tileEl(p.key), 'peek'))?.focus();
   }
   const openPeek = (tile) => {
     const key = tile?.gridstackNode?.id, inst = byKey.get(key), b = tile && bandOf(tile);
@@ -1020,7 +1031,7 @@ export async function mountK9(outer, opts = {}) {
     closePeek(false);
     // One live copy at a time: the board's copy stops (no second poller, no draft written twice), the pop-up's starts.
     unmount(key);
-    const btn = tile.querySelector('[data-k9="peek"]'), n = normOf(key), form = !!inst.form;
+    const btn = within(tile, 'peek'), n = normOf(key), form = !!inst.form;
     const el = document.createElement('div');
     el.className = 'k9-peek is-modal' + (form ? ' is-form' : ''); el.setAttribute('role', 'dialog'); el.tabIndex = -1;
     el.setAttribute('aria-label', titleOf(key)); el.setAttribute('aria-modal', 'true');
@@ -1075,7 +1086,7 @@ export async function mountK9(outer, opts = {}) {
   let menu = null, shut = { key: null, at: 0 }; // menu: { key, close }; shut: the last menu closed by a press outside it
   const focusTile = (key, opts) => {
     const el = tileEl(key);
-    (editing ? el : el?.querySelector('[data-k9="menu"]'))?.focus(opts);
+    (editing ? el : within(el, 'menu'))?.focus(opts);
   };
   // Scrolls by d so el goes back where it was: tries each scrolling parent, then the page, until el actually moves.
   const holdView = (el, d) => {
@@ -1096,7 +1107,7 @@ export async function mountK9(outer, opts = {}) {
     const key = el?.gridstackNode?.id, inst = byKey.get(key), band = el && bandOf(el);
     if (!inst || !band) return;
     menu?.close('outside');
-    const title = titleOf(key), more = el.querySelector('[data-k9="menu"]');
+    const title = titleOf(key), more = within(el, 'menu');
     more?.setAttribute('aria-expanded', 'true');
     const items = tileMenu({
       sections: secsNow().map((x) => ({ id: x.id, name: x.name })), here: band.id, wide: wide(),
@@ -1109,7 +1120,7 @@ export async function mountK9(outer, opts = {}) {
         if (menu?.close === m.close) menu = null;
         more?.setAttribute('aria-expanded', 'false');
         if (how === 'outside') shut = { key, at: Date.now() };
-        if (how === 'escape' || how === 'tab') (back?.isConnected && back !== document.body ? back : tileEl(key)?.querySelector('[data-k9="menu"]'))?.focus();
+        if (how === 'escape' || how === 'tab') (back?.isConnected && back !== document.body ? back : within(tileEl(key), 'menu'))?.focus();
       },
       onPick: (it) => menuPick(it, key),
     });
@@ -1148,7 +1159,7 @@ export async function mountK9(outer, opts = {}) {
         };
         hold();
         if (stay) return focusTile(stay, { preventScroll: true });
-        return bandsEl.querySelector(`[data-sec="${band.id}"] [data-k9="fold"]`)?.focus({ preventScroll: true });
+        return headBtn(band.id, 'fold')?.focus({ preventScroll: true });
       }
       case 'top': case 'bottom': {
         if (!wide()) return;
@@ -1168,10 +1179,10 @@ export async function mountK9(outer, opts = {}) {
         paint(el, inst); focusTile(key);
         return say(`${title} refreshed.`);
       case 'about': {
-        const about = el.querySelector('.k9-about'), info = el.querySelector('[data-k9="about"]');
+        const about = el.querySelector('.k9-about'), info = within(el, 'about');
         if (!about) return;
         about.hidden = false; info?.setAttribute('aria-expanded', 'true');
-        (info?.offsetParent ? info : el.querySelector('[data-k9="menu"]'))?.focus(); // a narrow tile hides (i) in Edit layout
+        (info?.offsetParent ? info : within(el, 'menu'))?.focus(); // a narrow tile hides (i) in Edit layout
         return say(about.textContent);
       }
       case 'share': {
@@ -1181,17 +1192,17 @@ export async function mountK9(outer, opts = {}) {
         return addEl.querySelector(`[data-k9="share"][data-i="${insts.indexOf(inst)}"]`)?.click();
       }
       case 'wait-limit': // the bar asks for the number (like a layout's name)
-        mode = 'wait-limit'; modeSec = key; drawBar();
+        askIn('wait-limit', key);
         bar.querySelector('#k9-limit')?.focus(); bar.querySelector('#k9-limit')?.select();
         return;
       case 'wset': // the bar asks for each setting (like Decide after N days)
         if (!inst.settings?.length) return;
-        mode = 'wset'; modeSec = key; drawBar();
+        askIn('wset', key);
         return bar.querySelector('#k9-set-0')?.focus();
       case 'delete':
         if (!inst.hand || inst.copy) return;
-        mode = 'wdel'; modeSec = key; drawBar();
-        return bar.querySelector('[data-k9="cancel"]')?.focus();
+        askIn('wdel', key);
+        return within(bar, 'cancel')?.focus();
       default:
     }
   };
@@ -1202,6 +1213,7 @@ export async function mountK9(outer, opts = {}) {
     if (target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return null;
     return el;
   };
+  const setDone = (key, words) => { leave(); drawBar(); repaint(key); refocus('wset', key); say(words); };
   let keyMenuAt = 0; // when the Menu key or Shift+F10 opened the menu: the contextmenu event that follows is the same press
   bandsEl.oncontextmenu = (e) => {
     if (keyMenuAt && Date.now() - keyMenuAt < 400) { keyMenuAt = 0; return e.preventDefault(); } // the Menu key / Shift+F10 already opened it
@@ -1234,7 +1246,7 @@ export async function mountK9(outer, opts = {}) {
     for (const open of outer.querySelectorAll('.k9-about:not([hidden])')) { // a click anywhere else closes an (i) text that is showing
       const host = open.closest(HOST);
       if (!host?.contains(e.target) || !e.target.closest('[data-k9="about"], .k9-about')) {
-        open.hidden = true; host?.querySelector('[data-k9="about"]')?.setAttribute('aria-expanded', 'false');
+        open.hidden = true; within(host, 'about')?.setAttribute('aria-expanded', 'false');
       }
     }
     const a = e.target.closest?.('a.k9-link[href]');
@@ -1244,9 +1256,9 @@ export async function mountK9(outer, opts = {}) {
       return;
     }
     // Anywhere on a Minimal line (not its own buttons) peeks, outside Edit layout (there a press is a drag).
-    const b = e.target.closest?.('[data-k9]') ?? (editing ? null : e.target.closest?.('.k9-min')?.querySelector('[data-k9="peek"]'));
+    const b = e.target.closest?.('[data-k9]') ?? (editing ? null : within(e.target.closest?.('.k9-min'), 'peek'));
     if (!b || b.disabled || !outer.contains(b) || (readOnly && !b.matches(LOOK_SEL))) return;
-    const cur = current(st), secId = b.closest('[data-sec]')?.dataset.sec, sec = secsNow().find((x) => x.id === secId);
+    const cur = current(st), secId = b.closest('[data-sec]')?.dataset.sec, sec = secAt(secId);
     switch (b.dataset.k9) {
       case 'switch': {
         const l = st.layouts[+b.dataset.i];
@@ -1263,19 +1275,18 @@ export async function mountK9(outer, opts = {}) {
       case 'lost':
         if (colsNow() !== COLUMNS) return say('Make the window wider to edit the layout.');
         adding = true; setEditing(true);
-        return addEl.querySelector('[data-k9="add"]')?.focus();
+        return within(addEl, 'add')?.focus();
       case 'done': setEditing(false); refocus('edit'); return say(`Layout ${cur.name} saved.`);
       case 'new': case 'rename': case 'delete': case 'reset': case 'sec-add': case 'sec-rename': case 'sec-remove':
-        mode = b.dataset.k9; modeSec = sec?.id ?? null; drawBar();
-        (bar.querySelector('#k9-name') ?? bar.querySelector('[data-k9="cancel"]'))?.focus();
+        askIn(b.dataset.k9, sec?.id ?? null);
+        (bar.querySelector('#k9-name') ?? within(bar, 'cancel'))?.focus();
         bar.querySelector('#k9-name')?.select();
         return;
-      case 'cancel': { const back = mode, s = modeSec; mode = null; modeSec = null; drawBar(); return refocus(back, s); }
+      case 'cancel': { const back = mode, s = modeSec; leave(); drawBar(); return refocus(back, s); }
       case 'set-defaults': {
         const key = modeSec;
-        if (!putWset(key, { set: undefined })) { bar.querySelector('#k9-set-err').textContent = 'This browser would not keep it (storage is blocked).'; return; }
-        mode = null; modeSec = null; drawBar(); repaint(key); refocus('wset', key);
-        return say(`${titleOf(key)} is back to its default settings.`);
+        if (!putWset(key, { set: undefined })) { bar.querySelector('#k9-set-err').textContent = NOT_KEPT; return; }
+        return setDone(key, `${titleOf(key)} is back to its default settings.`);
       }
       case 'delete-yes': {
         const gone = cur.name;
@@ -1284,22 +1295,22 @@ export async function mountK9(outer, opts = {}) {
         return say(`Deleted the ${gone} layout. Showing ${st.active}.`);
       }
       case 'reset-yes':
-        cur.items = {}; cur.hidden = []; cur.sections = []; mode = null; modeSec = null; setViews(dropViews(views, cur.name));
+        cur.items = {}; cur.hidden = []; cur.sections = []; leave(); setViews(dropViews(views, cur.name));
         persist(); build(); drawBar(); refocus('reset');
         return say(`${cur.name} is back to the starting arrangement: every widget shown, no sections, community widgets back in Add widget.`);
       case 'fold': {
         if (!sec) return;
-        if (mode) { mode = null; modeSec = null; drawBar(); } // an open rename or remove form would point at a stale section
+        if (mode) { leave(); drawBar(); } // an open rename or remove form would point at a stale section
         Object.assign(cur, foldSection(cur, sec.id, !sec.folded));
         persist(!editing); build(); refocus('fold', sec.id);
         return say(`${sec.name} ${sec.folded ? 'opened' : 'folded'}.`);
       }
       case 'sec-up': case 'sec-down': {
         if (!sec) return;
-        mode = null; modeSec = null;
+        leave();
         Object.assign(cur, moveSection(cur, sec.id, b.dataset.k9 === 'sec-up' ? -1 : 1));
         persist(); build(); drawBar();
-        (bandsEl.querySelector(`[data-sec="${sec.id}"] [data-k9="${b.dataset.k9}"]:not(:disabled)`) ?? bandsEl.querySelector(`[data-sec="${sec.id}"] [data-k9="fold"]`))?.focus();
+        (bandsEl.querySelector(`[data-sec="${sec.id}"] [data-k9="${b.dataset.k9}"]:not(:disabled)`) ?? headBtn(sec.id, 'fold'))?.focus();
         return say(`${sec.name} moved ${b.dataset.k9 === 'sec-up' ? 'up' : 'down'}.`);
       }
       // The board never packs a section on its own (a gap the user left stays); this packs it once, on request, keeping the
@@ -1309,21 +1320,21 @@ export async function mountK9(outer, opts = {}) {
         if (!g) return;
         // keep() saves only the full-width board, and a section with a Minimal or Expanded tile is already drawn packed.
         if (!wide()) return say('Tidy section works on the full-width board. Widen the window to tidy it.');
-        if (g.getGridItems().some((el) => el.dataset.view && el.dataset.view !== 'norm')) return say(`${sec.name} is already shown packed. Switch its tiles to Normal to tidy their spots.`);
-        if (mode) { mode = null; modeSec = null; drawBar(); }
+        if (g.getGridItems().some(isViewed)) return say(`${sec.name} is already shown packed. Switch its tiles to Normal to tidy their spots.`);
+        if (mode) { leave(); drawBar(); }
         g.compact('list');
         return say(`${sec.name} tidied: its tiles moved up and left into the gaps.`);
       }
       case 'sec-remove-yes': {
-        const gone = secsNow().find((x) => x.id === modeSec);
-        mode = null; modeSec = null;
+        const gone = secAt(modeSec);
+        leave();
         if (!gone) { drawBar(); return refocus('sec-add'); }
         const arranged = Object.keys(cur.items).length > 0;
         Object.assign(cur, removeSection(cur, gone.id)); setViews(dropSection(views, cur.name, gone.id));
         persist(); build();
         if (arranged) keep(); // its tiles really moved; an unarranged board stays on the defaults
         drawBar(); refocus('sec-add');
-        return say(`Removed the ${gone.name} section. Its tiles are now in ${secsNow().find((x) => x.id === MAIN)?.name ?? 'the board'}.`);
+        return say(`Removed the ${gone.name} section. Its tiles are now in ${secAt(MAIN)?.name ?? 'the board'}.`);
       }
       case 'hide': return hideTile(b.closest('.grid-stack-item'));
       case 'peek': return editing ? undefined : openPeek(b.closest('.grid-stack-item'));
@@ -1350,15 +1361,12 @@ export async function mountK9(outer, opts = {}) {
       case 'show': {
         const inst = insts[+b.dataset.i];
         if (!inst) return;
-        const el = putOn(inst);
-        drawBar();
-        el?.focus?.();
-        return say(`${inst.title ?? inst.key} is back on the board.`);
+        return showOn(inst, `${titleOf(inst.key)} is back on the board.`);
       }
       case 'add':
         adding = !adding; shared = null;
         drawBar();
-        return (adding ? addEl.querySelector('[data-k9="add"]') : bar.querySelector('[data-k9="add"]'))?.focus();
+        return (adding ? within(addEl, 'add') : within(bar, 'add'))?.focus();
       case 'stray-drop': {
         const key = b.dataset.key;
         if (!Object.hasOwn(cur.items, key) || byKey.has(key)) return;
@@ -1376,18 +1384,12 @@ export async function mountK9(outer, opts = {}) {
         if (n > 99) return say('That is as many copies as one widget can have.');
         const c = copyOf(base, base.key + '~' + n);
         insts.push(c); byKey.set(c.key, c);
-        const el = putOn(c);
-        drawBar();
-        el?.focus?.();
-        return say(`${c.title} is on the board.`);
+        return showOn(c, `${c.title} is on the board.`);
       }
       case 'add-one': {
         const inst = insts[+b.dataset.i];
         if (!inst || (onBoard(cur, inst) && !cur.hidden.includes(inst.key))) return;
-        const el = putOn(inst);
-        drawBar();
-        el?.focus?.();
-        return say(`${inst.title ?? inst.key} is on the board.`);
+        return showOn(inst, `${titleOf(inst.key)} is on the board.`);
       }
       // Installs a catalog widget (its copy at that commit, kept in the space file or this browser) and puts it on the board,
       // or replaces an installed copy with main's newer one in place (its spot and settings stay).
@@ -1403,15 +1405,12 @@ export async function mountK9(outer, opts = {}) {
           const was = Boolean(old.pin), cur = current(st), off = !onBoard(cur, old) || cur.hidden.includes(old.key);
           for (const k of Object.keys(old)) if (!Object.hasOwn(c.inst, k)) delete old[k];
           Object.assign(old, c.inst); repaint(old.key); drawAdd();
-          if (off) { const el = putOn(old); drawBar(); el?.focus?.(); return say(`${old.title} is installed from Ekiben and on the board.`); } // putOn saves the board
+          if (off) return showOn(old, `${old.title} is installed from Ekiben and on the board.`); // putOn saves the board
           if (fileBoard) persist();
           return say(was ? `${old.title} is updated to the newest copy.` : `${old.title} now uses the copy installed from Ekiben.`);
         }
         insts.push(c.inst); byKey.set(c.key, c.inst); data[FOLDERS].push(c.inst);
-        const el = putOn(c.inst);
-        drawBar();
-        el?.focus?.();
-        return say(`${c.inst.title} is on the board.`);
+        return showOn(c.inst, `${c.inst.title} is on the board.`);
       }
       case 'cat-again': loadCat(); return drawAdd();
       // openSetup answers true once the setup is open, or what to tell the user when it cannot be opened: that takes the
@@ -1445,11 +1444,7 @@ export async function mountK9(outer, opts = {}) {
           (e) => show({ key: inst.key, text: draftText(d), error: String(e?.message ?? e) }),
         ).then(() => say(shared?.where ? `Ekiben draft for ${inst.title} saved. Nothing was sent.` : `The Ekiben draft for ${inst.title} is ready to copy.`));
       }
-      case 'share-copy': {
-        const ta = addEl.querySelector('#k9-share-text');
-        const pick = () => { ta?.focus(); ta?.select(); say('Copying was blocked. The draft is selected: press Ctrl+C.'); };
-        return Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(shared?.text ?? '')).then(() => say('Draft copied.'), pick);
-      }
+      case 'share-copy': return copyText(shared?.text, addEl.querySelector('#k9-share-text'), 'draft', 'Draft copied.');
       case 'run': {
         const s = scriptOf(b.dataset.id);
         const runbox = b.closest(HOST)?.querySelector('[data-k9-runbox]');
@@ -1479,18 +1474,14 @@ export async function mountK9(outer, opts = {}) {
         omakase(null);
         return Promise.resolve().then(() => openChat(id)).catch(() => say('P9 could not open the chat. It is in your chat list.'));
       }
-      case 'omakase-copy': {
-        const ta = omkEl.querySelector('#k9-omk-prompt');
-        const pick = () => { ta?.focus(); ta?.select(); say('Copying was blocked. The prompt is selected: press Ctrl+C.'); };
-        return Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(omk?.prompt ?? '')).then(() => say('Prompt copied. Paste it into a new P9 chat.'), pick);
-      }
+      case 'omakase-copy': return copyText(omk?.prompt, omkEl.querySelector('#k9-omk-prompt'), 'prompt', 'Prompt copied. Paste it into a new P9 chat.');
       case 'wdel':
         if (!byKey.get(b.dataset.key)?.hand || byKey.get(b.dataset.key).copy) return;
-        mode = 'wdel'; modeSec = b.dataset.key; drawBar();
-        return bar.querySelector('[data-k9="cancel"]')?.focus();
+        askIn('wdel', b.dataset.key);
+        return within(bar, 'cancel')?.focus();
       case 'wdel-yes': {
         const gone = byKey.get(modeSec);
-        mode = null; modeSec = null;
+        leave();
         if (!gone) { drawBar(); return; }
         handDelete(storage, space, gone.key);
         dropWidget(gone.key);
@@ -1518,12 +1509,15 @@ export async function mountK9(outer, opts = {}) {
       const s = scriptOf(run.dataset.k9Run);
       return s && runScript(run, s, bridge);
     }
-    const omf = e.target.closest?.('[data-k9="omakase-form"]');
-    if (omf) {
-      e.preventDefault();
+    const form = e.target.closest?.('form[data-k9]'), kind = form?.dataset.k9;
+    if (!form) return;
+    e.preventDefault();
+    const error = form.querySelector('.k9-err');
+    const wrong = (input, problem) => { error.textContent = problem; input.setAttribute('aria-invalid', 'true'); input.focus(); };
+    if (kind === 'omakase-form') {
       if (omk?.step !== 'ask') return;
-      const ta = omf.querySelector('#k9-ask'), problem = askProblem(ta.value);
-      if (problem) { omf.querySelector('.k9-err').textContent = problem; ta.setAttribute('aria-invalid', 'true'); return ta.focus(); }
+      const ta = form.querySelector('#k9-ask'), problem = askProblem(ta.value);
+      if (problem) return wrong(ta, problem);
       const ask = ta.value, prompt = omakasePrompt(ask, { spaceName: space }), title = chatTitle(ask), who = agent;
       omakase({ step: 'wait', ask });
       return askAgent(bridge, prompt, { provider: who, title, start: startChat }).then(({ how, chat }) => {
@@ -1540,61 +1534,44 @@ export async function mountK9(outer, opts = {}) {
         });
       });
     }
-    const hf = e.target.closest?.('[data-k9="hand-form"]');
-    if (hf) {
-      e.preventDefault();
-      const name = hf.querySelector('#k9-hand-name').value, about = hf.querySelector('#k9-hand-about').value;
-      const made = handSave(storage, space, { name, about }, hf.querySelector('#k9-hand-html').value);
+    if (kind === 'hand-form') {
+      const [name, about, html] = ['name', 'about', 'html'].map((x) => form.querySelector('#k9-hand-' + x).value);
+      const made = handSave(storage, space, { name, about }, html);
       if (made.error) {
-        hf.querySelector('.k9-err').textContent = made.error.replace(/^widget\.json needs a "name"/, 'It needs a name').replace(/^widget\.json needs an "about" line/, 'It needs a line');
+        const said = made.error.replace(/^widget\.json needs a "name"/, 'It needs a name').replace(/^widget\.json needs an "about" line/, 'It needs a line');
         const bad = made.taken || /"name"/.test(made.error) ? '#k9-hand-name' : /"about"/.test(made.error) ? '#k9-hand-about' : '#k9-hand-html';
-        for (const f of hf.querySelectorAll('.k9-input')) f.removeAttribute('aria-invalid');
-        hf.querySelector(bad).setAttribute('aria-invalid', 'true');
-        return hf.querySelector(bad).focus();
+        for (const f of form.querySelectorAll('.k9-input')) f.removeAttribute('aria-invalid');
+        return wrong(form.querySelector(bad), said);
       }
       return remount(`${name.trim()} is on the board.`);
     }
-    const sf = e.target.closest?.('[data-k9="set-form"]');
-    if (sf) {
-      e.preventDefault();
+    if (kind === 'set-form') {
       const key = modeSec, defs = byKey.get(key)?.settings ?? [], set = {};
-      for (const f of sf.querySelectorAll('.k9-input, input[type="checkbox"]')) f.removeAttribute('aria-invalid');
+      for (const f of form.querySelectorAll('.k9-input, input[type="checkbox"]')) f.removeAttribute('aria-invalid');
       for (const [i, d] of defs.entries()) {
-        const f = sf.querySelector('#k9-set-' + i), r = readSetting(d, d.type === 'check' ? f.checked : f.value);
-        if (r.error) { sf.querySelector('.k9-err').textContent = `${d.label}: ${r.error}`; f.setAttribute('aria-invalid', 'true'); return f.focus(); }
+        const f = form.querySelector('#k9-set-' + i), r = readSetting(d, d.type === 'check' ? f.checked : f.value);
+        if (r.error) return wrong(f, `${d.label}: ${r.error}`);
         set[d.id] = r.value;
       }
-      if (!putWset(key, { set })) { sf.querySelector('.k9-err').textContent = 'This browser would not keep it (storage is blocked).'; return; }
-      mode = null; modeSec = null; drawBar(); repaint(key); refocus('wset', key);
-      return say(`${titleOf(key)} settings saved.`);
+      if (!putWset(key, { set })) { error.textContent = NOT_KEPT; return; }
+      return setDone(key, `${titleOf(key)} settings saved.`);
     }
-    const lim = e.target.closest?.('[data-k9="limit-form"]');
-    if (lim) { // Waiting on you: decide after N days, kept per space at k9.waiting.v1.<space>
-      e.preventDefault();
-      const input = lim.querySelector('#k9-limit'), problem = limitProblem(input.value), key = modeSec;
-      if (problem) { lim.querySelector('.k9-err').textContent = problem; input.setAttribute('aria-invalid', 'true'); return input.focus(); }
+    if (kind === 'limit-form') { // Waiting on you: decide after N days, kept per space at k9.waiting.v1.<space>
+      const input = form.querySelector('#k9-limit'), problem = limitProblem(input.value), key = modeSec;
+      if (problem) return wrong(input, problem);
       const n = Number(input.value);
-      if (!saveLimit(storage, space, n)) { lim.querySelector('.k9-err').textContent = 'This browser would not keep it (storage is blocked).'; return input.focus(); }
-      data[WAIT_LIMIT] = n; mode = null; modeSec = null; drawBar();
-      const el = tileEl(key), inst = byKey.get(key);
-      if (el && inst) { paint(el, inst); if (el.dataset.view === 'exp') fitSoon(key); }
-      refocus('wait-limit', key);
+      if (!saveLimit(storage, space, n)) { error.textContent = NOT_KEPT; return input.focus(); }
+      data[WAIT_LIMIT] = n; leave(); drawBar();
+      repaint(key); refocus('wait-limit', key);
       return say(`Waiting items older than ${n} days now need a decision.`);
     }
-    const form = e.target.closest?.('[data-k9="name-form"]');
-    if (!form) return;
-    e.preventDefault();
     const input = form.querySelector('#k9-name'), cur = current(st), forSec = mode === 'sec-add' || mode === 'sec-rename';
     const problem = forSec
       ? sectionProblem(cur, input.value, mode === 'sec-rename' ? modeSec : undefined)
       : nameProblem(st, input.value, mode === 'rename' ? cur.name : undefined);
-    if (problem) {
-      form.querySelector('.k9-err').textContent = problem;
-      input.setAttribute('aria-invalid', 'true');
-      return input.focus();
-    }
+    if (problem) return wrong(input, problem);
     const was = mode, id = modeSec;
-    mode = null; modeSec = null;
+    leave();
     if (was === 'sec-add') {
       const before = new Set(secsNow().map((x) => x.id));
       Object.assign(cur, addSection(cur, input.value));
@@ -1603,11 +1580,11 @@ export async function mountK9(outer, opts = {}) {
       return say(`Added the ${made.name} section. Drag tiles into it, or focus a tile and press Alt with an arrow key.`);
     }
     if (was === 'sec-rename') {
-      const s = secsNow().find((x) => x.id === id);
+      const s = secAt(id);
       if (!s) { drawBar(); return say('That section is gone; nothing was renamed.'); }
       Object.assign(cur, renameSection(cur, id, input.value));
       persist(); drawHeads(); drawBar(); refocus('sec-rename', id);
-      return say(`Renamed the section to ${secsNow().find((x) => x.id === id)?.name}.`);
+      return say(`Renamed the section to ${secAt(id)?.name}.`);
     }
     if (was === 'new') { keep(); st = addLayout(st, input.value); setViews(copyViews(views, cur.name, st.active)); }
     else { const from = cur.name; st = renameLayout(st, from, input.value); setViews(renameViews(views, from, st.active)); }
@@ -1615,10 +1592,10 @@ export async function mountK9(outer, opts = {}) {
     say(was === 'new' ? `Created the ${st.active} layout, a copy of ${cur.name}. Arrange it, then press Done.` : `Renamed to ${st.active}.`);
   };
   bar.onkeydown = (e) => {
-    if (e.key === 'Escape' && mode) { const back = mode, s = modeSec; mode = null; modeSec = null; drawBar(); refocus(back, s); }
+    if (e.key === 'Escape' && mode) { const back = mode, s = modeSec; leave(); drawBar(); refocus(back, s); }
   };
   omkEl.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); omakase(null); } };
-  addEl.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); adding = false; shared = null; drawBar(); bar.querySelector('[data-k9="add"]')?.focus(); } };
+  addEl.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); adding = false; shared = null; drawBar(); within(bar, 'add')?.focus(); } };
   bandsEl.onkeydown = (e) => {
     if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { // the tile menu, from the keyboard
       const el = menuTarget(e.target);
@@ -1628,10 +1605,10 @@ export async function mountK9(outer, opts = {}) {
       return openTileMenu(el, { x: r.left + 12, y: r.top + Math.min(r.height, 40) }, e.target);
     }
     if (e.key === 'Escape' && e.target.closest?.('[data-k9-run]')) { // Esc closes a run panel, like its Close button
-      return e.target.closest('[data-k9-run]').querySelector('[data-k9="run-close"]')?.click();
+      return within(e.target.closest('[data-k9-run]'), 'run-close')?.click();
     }
     const about = e.key === 'Escape' && e.target.closest?.(HOST)?.querySelector('.k9-about:not([hidden])');
-    if (about) { const i = about.parentElement.querySelector('[data-k9="about"]'); i?.click(); return i?.focus(); } // Esc closes the (i) text
+    if (about) { const i = within(about.parentElement, 'about'); i?.click(); return i?.focus(); } // Esc closes the (i) text
     const el = e.target, step = STEP[e.key], band = el.classList?.contains('grid-stack-item') && bandOf(el);
     if (!editing || !step || !band || (e.altKey && !step[1])) return; // Alt+Left/Right stay the browser's Back/Forward
     e.preventDefault();
@@ -1677,7 +1654,7 @@ export async function mountK9(outer, opts = {}) {
   const arr = (v) => (Array.isArray(v) ? v : []);
   const own = (d, i) => arr(d.space).flatMap((x) => [...arr(x?.cards), ...arr(x?.data)]).filter((x) => x?.id === i.id); // a card's or data tile's own entry
   const patch = (body) => {
-    if ((fileBoard && boardText(body.board) !== boardSeen) || (deletes.get(space ?? '') ?? 0) !== born) return false; // a space made anew starts clean
+    if ((fileBoard && boardText(body.board) !== boardSeen) || deleted() !== born) return false; // a space made anew starts clean
     const was = JSON.parse(seen), now = JSON.parse(keyOf(body));
     const moved = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((f) => JSON.stringify(was[f]) !== JSON.stringify(now[f]));
     if (moved.some((f) => !['queue', 'space', 'scripts', 'apps', 'pages', 'primary'].includes(f))) return false;
@@ -1746,7 +1723,7 @@ export async function mountK9(outer, opts = {}) {
   build();
   drawBar();
   // A remount from Edit layout stays in it, and one from the Add widget list (a Remove there) keeps the list open, focus on its Close.
-  if (opts.editing && colsNow() === COLUMNS) { adding = Boolean(opts.adding); setEditing(true); (adding ? addEl.querySelector('[data-k9="add"]') : bar.querySelector('[data-k9="done"]'))?.focus(); }
+  if (opts.editing && colsNow() === COLUMNS) { adding = Boolean(opts.adding); setEditing(true); (adding ? within(addEl, 'add') : within(bar, 'done'))?.focus(); }
   if (opts.focusKey && !editing) focusTile(opts.focusKey, { preventScroll: true }); // a refresh gives focus back where it was
   if (opts.note) setTimeout(() => say(opts.note), 50); // after a remount: what changed
   return { get grid() { return grids()[0]?.grid; }, grids: () => grids().map((b) => b.grid), data, layouts: () => st, refresh };
