@@ -5,6 +5,7 @@ name: Mac test app
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['scripts/mac-proof/**', 'apps/desktop/mac-swap.mjs', '.github/workflows/mac-proof.yaml']
 
 permissions:
@@ -16,6 +17,7 @@ concurrency:
 
 jobs:
   proof:
+    if: ${{ !github.event.pull_request.draft }} # a draft runs only `quick`
     strategy:
       fail-fast: false
       matrix:

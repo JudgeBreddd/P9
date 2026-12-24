@@ -4,5 +4,11 @@
     "name": "/next: the PR row readies, fixes into the box, merges after its ask, views and opens a PR",
     "row": "O583",
     "since": "2026-12-24"
+  },
+  {
+    "file": "test/machine-links.test.mjs",
+    "name": "a name this system's DNS does not know: P9 asks tailscale for the address, and still checks the certificate against the name",
+    "row": "O610",
+    "since": "2026-12-24"
   }
 ]
