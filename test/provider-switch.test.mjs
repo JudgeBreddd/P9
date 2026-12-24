@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { daemon, root } from './helpers.mjs';
 import { call, connect, events, fake, pause, rows, until } from './delegate-helpers.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
 
 const usage = ['--usage-sdk', path.join(root, 'test/fake-claude-sdk.mjs'), '--codex-usage', path.join(root, 'test/fake-codex-app-server.mjs')];
 // A daemon on the stand-in agent with Codex and Antigravity signed in (signedIn: false leaves Codex out), and the
@@ -205,4 +206,15 @@ test('Switch: an agent signed out, or with none of its plan left, is refused wit
   assert.deepEqual([spent.status, spent.body.error, spent.body.why, spent.body.detail], [409, 'provider-refused', 'no-room', 'codex has 0% of its plan left. Name another provider (plan_usage).'], JSON.stringify(spent.body));
   assert.deepEqual([await providerOf(instance, id), (await switches(instance, id)).length], ['claude', 0]);
   console.log('PASS Switch room: codex signed out refused (' + out.body.why + '), codex at 0% refused (' + spent.body.why + '), nothing written');
+});
+
+// Every message asks whether the chat was switched. In a chat that never was, the answer must not come from walking
+// the chat's whole history.
+test('Switch lookup: a chat never switched is answered from the index of switches, not by reading its history', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-switch-'));
+  const ledger = openLedger(path.join(dir, 'p9.db'));
+  t.after(() => { ledger.db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const plan = ledger.db.prepare("EXPLAIN QUERY PLAN SELECT cursor FROM events WHERE conversation = ? AND type = 'switched' ORDER BY cursor DESC LIMIT 1").all('x').map((step) => step.detail).join('; ');
+  assert.match(plan, /events_switched/, plan);
+  console.log('PASS Switch lookup: ' + plan);
 });

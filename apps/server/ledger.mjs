@@ -192,6 +192,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   db.exec(`CREATE INDEX IF NOT EXISTS events_raise2 ON events (conversation, cursor) WHERE type IN (${RAISE.map((t) => `'${t}'`).join(', ')})`);
   db.exec("CREATE INDEX IF NOT EXISTS events_held ON events (conversation, cursor) WHERE type = 'held'"); // O304: said counts a held message from its send
   db.exec("CREATE INDEX IF NOT EXISTS events_handoff ON events (conversation, cursor) WHERE type IN ('handed-off', 'taken-back')"); // chat.mjs handedOff on every prompt
+  db.exec("CREATE INDEX IF NOT EXISTS events_switched ON events (conversation, cursor) WHERE type = 'switched'"); // chat.mjs switchedAt on every prompt
   // The chat list's "renamed?" check reads only these rows. Without the index, its EXISTS walks every event of each chat
   // never renamed, a full-ledger scan on the daemon's one thread every time anything lists the chats.
   db.exec("CREATE INDEX IF NOT EXISTS events_renamed ON events (conversation) WHERE type = 'renamed'");
