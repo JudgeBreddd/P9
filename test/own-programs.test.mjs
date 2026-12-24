@@ -142,10 +142,12 @@ test('real programs: the sums follow a program that fills memory, and Stop comma
   t.after(() => other.kill());
   const own = ownPrograms(), key = String(tree.child.pid);
   let top = null, whole;
-  for (let i = 0; i < 100 && !(top?.bytes > 300 * MB); i += 1) { await new Promise((resolve) => setTimeout(resolve, 200)); whole = await own.read([key]); top = await own.biggest(key); }
+  // Windows counts memory as promised before the program has filled it, so the test waits for what is in RAM too.
+  for (let i = 0; i < 100 && !(top?.bytes > 300 * MB && own.size(key).anon >= 290 * MB); i += 1) { await new Promise((resolve) => setTimeout(resolve, 200)); whole = await own.read([key]); top = await own.biggest(key); }
   assert.ok(top?.bytes > 300 * MB && top.bytes < 900 * MB, `the command holds its 300 MB: ${JSON.stringify(top)}`);
   assert.equal(top.text, 'node');
-  assert.ok(whole.anon > own.size(key).anon && own.size(key).anon >= 290 * MB, 'the daemon and its other program are counted too');
+  assert.ok(own.size(key).anon >= 290 * MB, `the chat holds it in RAM: ${own.size(key).anon}`);
+  assert.ok(whole.anon > own.size(key).anon, 'the daemon and its other program are counted too');
   const started = performance.now(), runs = 20;
   for (let i = 0; i < runs; i += 1) await own.read([key]);
   t.diagnostic(`one reading: ${((performance.now() - started) / runs).toFixed(1)} ms`);
