@@ -222,16 +222,30 @@ function Front() {
 
 type Archive = { hours: number; choices: number[]; days?: number; dayChoices?: number[]; archived?: number }
 type Idle = { minutes: number; choices: number[]; stopped?: number }
+type Limit = { kind: string; percent: number; max: string | null; automatic: { percent: number; bytes: number }; choices: { percent: number; bytes: number }[] }
+const limitText = (c: { percent: number; bytes: number }) => `${c.percent}% (${(c.bytes / 2 ** 30).toFixed(1)} GB)`
+// The values the row offers. A limit P9 did not set shows as itself, and a percentage between two steps keeps its own line.
+function limitChoices(l: Limit | null): [string, string][] {
+  if (!l) return [["0", "Automatic"]]
+  if (l.kind === "none") return [["0", "Not set"]]
+  if (l.kind === "env" || l.kind === "other") return [["0", l.max === "infinity" || !l.max ? "No limit" : l.max]]
+  const rows = l.choices.some((c) => c.percent === l.percent) || !l.percent ? l.choices
+    : [...l.choices, { percent: l.percent, bytes: (l.automatic.bytes / l.automatic.percent) * l.percent }].sort((a, b) => a.percent - b.percent)
+  return [["0", `Automatic: ${limitText(l.automatic)}`], ...rows.map((c) => [String(c.percent), limitText(c)] as [string, string])]
+}
 function Chats() {
   const [archive, setArchive] = React.useState<Archive | null>(null)
   const [none, setNone] = React.useState("") // "none": this P9 has no such route; "failed": no answer
   const [archiveNote, setArchiveNote] = React.useState("")
   const [idle, setIdle] = React.useState<Idle | null>(null)
   const [idleNote, setIdleNote] = React.useState("")
+  const [limit, setLimit] = React.useState<Limit | null>(null)
+  const [limitNote, setLimitNote] = React.useState("")
   // Read once per opening of Settings: a P9 without the routes, or one that failed, is not asked again in a loop.
   React.useEffect(() => {
     ownCall("autoArchive", {}).then((r: any) => { if (r?.status === 200) setArchive(r.body); else setNone(r?.status === 404 ? "none" : "failed") }, () => setNone("failed"))
     ownCall("idleStop", {}).then((r: any) => { if (r?.status === 200) setIdle(r.body); else setIdleNote(r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed) }, () => setIdleNote(CHATS.idleFailed))
+    ownCall("memoryLimit", {}).then((r: any) => { if (r?.status === 200) setLimit(r.body); else setLimitNote(r?.status === 404 ? CHATS.memoryNone : CHATS.memoryFailed) }, () => setLimitNote(CHATS.memoryFailed))
   }, [])
   const hours = async (h: number) => {
     const r = await ownCall("autoArchive", { hours: h }).catch(() => null)
@@ -245,6 +259,11 @@ function Chats() {
     const r = await ownCall("idleStop", { minutes: m }).catch(() => null)
     if (r?.status === 200) { setIdle(r.body); setIdleNote(r.body.stopped ? CHATS.stopped(r.body.stopped) : "") } else setIdleNote(CHATS.notSaved)
   }
+  const memory = async (percent: number) => {
+    const r = await ownCall("memoryLimit", { percent }).catch(() => null)
+    if (r?.status === 200) { setLimit(r.body); setLimitNote("") } else setLimitNote((CHATS.memoryErrors as Record<string, string>)[r?.body?.error] ?? CHATS.notSaved)
+  }
+  const fixed = limit ? (CHATS.memoryKinds as Record<string, string>)[limit.kind] : ""
   return (
     <div data-slot="settings-chats" className="flex flex-col divide-y divide-border">
       <Heading title="Chats" info={CHATS.info} />
@@ -261,6 +280,10 @@ function Chats() {
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
       <PrWake />
+      <Row title="Memory P9 may use" note={fixed ? `${CHATS.memory} ${fixed}` : CHATS.memory}>
+        <Pick label="Memory P9 may use" value={String(limit && !fixed ? limit.percent : 0)} off={!limit || !!fixed}
+          choices={limitChoices(limit)} change={(v) => memory(Number(v))} />
+      </Row>
       <NextMessage />
       <Asks />
       <Workers />
@@ -268,6 +291,7 @@ function Chats() {
       {!archive && <Note>{none === "none" ? CHATS.none : none ? CHATS.failed : "Reading from P9…"}</Note>}
       {archiveNote && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote}</Note>}
       {idleNote && <Note alert={idleNote === CHATS.notSaved}>{idleNote}</Note>}
+      {limitNote && <Note alert={limitNote !== CHATS.memoryNone && limitNote !== CHATS.memoryFailed}>{limitNote}</Note>}
     </div>
   )
 }
