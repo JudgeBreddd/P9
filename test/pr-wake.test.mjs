@@ -13,7 +13,7 @@ import { agent, call, events, fake, pause, rows, until } from './delegate-helper
 import { daemon, http, restart, stopChild } from './helpers.mjs';
 
 const MIN = 60_000, HOUR = 60 * MIN, REPO = 'example/shop', URL13 = 'https://github.com/example/shop/pull/13';
-const run = (name, more = {}) => ({ name, done: true, bad: false, skip: false, at: 1, ...more });
+const run = (name, more = {}) => ({ id: name, name, done: true, bad: false, skip: false, at: 1, ...more });
 const review = (id, more = {}) => ({ id, login: 'ann', bot: false, push: true, state: 'CHANGES_REQUESTED', ...more });
 
 // One pull request, 13, on the branch of chat c. s.pr is what GitHub says now; s.read() is one look, two minutes on.
@@ -22,19 +22,19 @@ function stand(t) {
   db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE conversations (id TEXT PRIMARY KEY, project TEXT, archived INTEGER)');
   db.prepare("INSERT INTO conversations VALUES ('c', 'p', 0)").run();
   const s = { db, now: 1_000_000_000, state: 'ready', over: false, held: false, asking: false, unsure: false, owner: 'c', branch: 'fix-cards',
-    status: 202, ran: 0, spoke: 0, sent: [], lines: [], notes: [], reads: 0, released: 0, push: true, error: null, gone: null,
+    status: 202, saved: false, tried: 0, began: null, ran: 0, spoke: 0, sent: [], lines: [], notes: [], reads: 0, released: 0, push: true, error: null, gone: null,
     pr: { number: 13, head: 'aaa', branch: 'fix-cards', mergeable: 'MERGEABLE', checks: [], reviews: [], comments: [] } };
   s.ran = s.now;
   const chat = {
-    wakeable: () => s.state, overLimit: () => s.over, lastRequest: () => s.ran, lastWord: () => s.spoke,
+    wakeable: () => s.state, overLimit: () => s.over, lastRequest: () => s.ran, lastWord: () => s.spoke, lastPrompt: () => s.began ?? s.ran,
     wakeLine: (_, text) => s.lines.push(text), note: async (to, text) => { s.notes.push(text); return { status: 202 }; },
-    woken: async (to, text, line, along) => { if (s.status < 300) s.sent.push({ to, text, line, along }); return { status: s.status }; },
+    woken: async (to, text, line, along) => { s.tried += 1; if (s.status < 300) s.sent.push({ to, text, line, along }); return { status: s.status, saved: s.saved }; },
   };
   const link = { projectGithub: (id) => (id === 'p' ? { repo: REPO } : undefined), chatsAt: () => [{ id: 'c', folder: '/x', branch: s.branch }] };
   const github = {
     read: async (_, numbers) => { s.reads += 1; if (s.error) return s.error;
       return { viewer: 'sam', open: s.gone ? [] : [structuredClone(s.pr)], more: false, states: Object.fromEntries(numbers.map((k) => [k, s.gone ?? undefined])) }; },
-    canPush: async () => s.push,
+    canPush: async (_, login) => (typeof s.push === 'function' ? s.push(login) : s.push),
   };
   s.wake = createPrWake({ db, chat, link, find: () => ({ chat: s.owner && { id: s.owner }, how: 'branch', ...(s.unsure && { unsure: true }) }),
     gate: () => (s.held ? null : { release: () => { s.released += 1; } }), askOpen: () => s.asking, github, now: () => s.now });
@@ -274,6 +274,145 @@ test('the reader: one query for the open PRs and the watched ones, access asked 
   assert.deepEqual(await github.read(REPO, []), { error: true, waitUntil: now + HOUR });
 });
 
+test('old results do not wake a chat after the update, and switching off and on keeps the day\'s count', async (t) => {
+  const s = stand(t);
+  s.ran = s.now - 30 * 24 * HOUR;
+  s.pr.checks = [run('unit', { at: s.ran + 15 * MIN })];
+  s.pr.reviews = [{ ...review('R0'), at: s.ran + 15 * MIN }];
+  for (let i = 0; i < 3; i += 1) await s.read();
+  assert.equal(s.sent.length, 0);
+  for (let i = 0; i < MAX_WAKES; i += 1) { s.says('reviews', 'R' + i); await s.read(); }
+  assert.equal(s.sent.length, MAX_WAKES);
+  s.wake.setOn(false); s.wake.setOn(true);
+  await s.read(); s.says('reviews', 'R9'); await s.read();
+  assert.equal(s.sent.length, MAX_WAKES);
+});
+
+test('a message already in the chat is not sent again; a send that keeps failing counts towards the day\'s six', async (t) => {
+  const s = stand(t);
+  await s.read();
+  Object.assign(s, { status: 502, saved: true }); s.says('reviews', 'R1');
+  for (let i = 0; i < 3; i += 1) await s.read();
+  assert.equal(s.tried, 1, 'saved in the chat');
+  Object.assign(s, { status: 500, saved: false }); s.says('reviews', 'R3');
+  for (let i = 0; i < 12; i += 1) await s.read();
+  assert.equal(s.tried, MAX_WAKES);
+  assert.equal(s.lines.length, 1);
+});
+
+test('a first read of UNKNOWN decides nothing about a conflict', async (t) => {
+  const s = stand(t);
+  s.pr.mergeable = 'UNKNOWN';
+  await s.read();
+  s.pr.mergeable = 'CONFLICTING';
+  await s.read(); await s.read();
+  assert.equal(s.sent.length, 0, 'it was there when first seen');
+  s.pr.mergeable = 'MERGEABLE'; await s.read();
+  s.pr.mergeable = 'CONFLICTING';
+  assert.equal(await s.read(), 1);
+});
+
+test('with more checks than one read holds, passed is never claimed; a failure still wakes', async (t) => {
+  const s = stand(t);
+  await s.read();
+  s.pr.partial = true; s.done(run('unit'));
+  for (let i = 0; i < 3; i += 1) await s.read();
+  assert.equal(s.sent.length, 0);
+  s.done(run('unit', { bad: true }));
+  await s.read(); assert.equal(await s.read(), 1);
+});
+
+test('one comment wakes once, however long another commenter\'s access is unknown', async (t) => {
+  const s = stand(t);
+  await s.read();
+  s.push = (login) => (login === 'bob' ? null : true);
+  s.says('comments', 'C1', { login: 'bob' }); s.says('comments', 'C2');
+  for (let i = 0; i < 8; i += 1) await s.read();
+  assert.equal(s.sent.length, 1);
+  s.push = true;
+  assert.equal(await s.read(), 2, 'the one that was unknown');
+});
+
+test('where GitHub hides who can push, the owner, members and collaborators count', async (t) => {
+  const s = stand(t);
+  await s.read();
+  s.push = 'hidden';
+  s.says('comments', 'C1', { login: 'eve', association: 'CONTRIBUTOR' });
+  assert.equal(await s.read(), 0);
+  s.says('comments', 'C2', { login: 'max', association: 'MEMBER' });
+  assert.equal(await s.read(), 1);
+  assert.match(s.sent[0].text, /- "max" commented\./);
+  assert.doesNotMatch(s.sent[0].text, /eve/);
+});
+
+test('a check that failed during the turn that opened the pull request is told once the turn ends', async (t) => {
+  const s = stand(t);
+  s.wake.setOn(true);
+  s.began = s.now + 1000; s.state = 'busy';
+  s.done(run('lint', { bad: true }));
+  s.ran = s.now + 3 * MIN; // the turn went on after the check failed
+  await s.read(); await s.read();
+  s.state = 'ready';
+  assert.equal(await s.read(), 1);
+  assert.equal(s.sent[0].line, 'checks failed on #13');
+});
+
+test('a late status after a pass says nothing; a check that ran again, or failed late, does', async (t) => {
+  const s = stand(t);
+  await s.read();
+  s.done(run('unit'));
+  await s.read(); assert.equal(await s.read(), 1);
+  const unit = s.pr.checks[0];
+  s.pr.checks = [unit, { ...run('review'), at: s.now }];
+  await s.read(); await s.read();
+  assert.equal(s.sent.length, 1, 'the same pass');
+  s.pr.checks = [{ ...unit, at: s.now }, s.pr.checks[1]];
+  await s.read(); assert.equal(await s.read(), 2, 'it ran again');
+  s.pr.checks = [...s.pr.checks, { ...run('late', { bad: true }), at: s.now }];
+  await s.read(); assert.equal(await s.read(), 3, 'the result changed');
+  // A pass still waiting to be sent survives a late status.
+  s.pr.head = 'bbb'; s.state = 'busy'; s.done(run('unit'));
+  await s.read(); await s.read();
+  s.pr.checks = [...s.pr.checks, { ...run('review'), at: s.now }];
+  await s.read(); await s.read();
+  s.state = 'ready';
+  assert.equal(await s.read(), 4);
+  assert.equal(s.sent[3].line, 'checks passed on #13');
+});
+
+test('news that left with an answer while GitHub was being asked is not queued again', async (t) => {
+  const s = stand(t);
+  await s.read();
+  s.asking = true; s.done(run('unit'));
+  await s.read(); await s.read();
+  assert.equal(s.sent.length, 0);
+  let answer, asked;
+  const waiting = new Promise((r) => { asked = r; });
+  s.push = () => new Promise((r) => { answer = r; asked(); });
+  s.says('comments', 'C1');
+  const tick = s.read();
+  await waiting;
+  await s.wake.along('c');
+  answer(true); await tick; await s.read();
+  assert.equal(s.sent.filter((x) => /Checks finished/.test(x.text)).length, 1);
+});
+
+test('the reader keeps the newest run of a check, leaves out cancelled and stale ones, and says when it has not seen all', async () => {
+  const run = (name, conclusion, minute, workflow = 'ci') => ({ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion, completedAt: `2026-01-01T00:0${minute}:00Z`,
+    checkSuite: { workflowRun: { event: 'pull_request', workflow: { name: workflow } } } });
+  const nodes = [run('unit', 'FAILURE', 1), run('unit', 'SUCCESS', 2), run('lint', 'SUCCESS', 1), run('lint', 'CANCELLED', 2), run('old', 'STALE', 1), run('unit', 'FAILURE', 1, 'other')];
+  const pr = { number: 13, headRefOid: 'aaa', headRefName: 'x', mergeable: 'MERGEABLE', commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { totalCount: 101, nodes } } } }] },
+    reviews: { nodes: [] }, comments: { nodes: [{ id: 'C', createdAt: '2026-01-01T00:00:00Z', authorAssociation: 'MEMBER', author: { __typename: 'User', login: 'max' } }] } };
+  const github = githubReader({ api: async () => ({ code: 0, out: '', stdout: JSON.stringify({ data: { viewer: { login: 'sam' }, repository: { pullRequests: { pageInfo: {}, nodes: [pr] } } } }) }) });
+  const [p] = (await github.read(REPO, [])).open;
+  assert.deepEqual(p.checks.filter((c) => !c.skip).map((c) => [c.name, c.bad]), [['unit', false], ['lint', false], ['unit', true]]);
+  assert.deepEqual([p.partial, p.comments[0].association], [true, 'MEMBER']);
+  let calls = 0;
+  const hidden = githubReader({ api: async () => { calls += 1; return { code: 1, out: 'gh: Must have push access to view collaborator permission. (HTTP 403)', stdout: '' }; } });
+  for (let i = 0; i < 20; i += 1) assert.equal(await hidden.canPush(REPO, 'max'), 'hidden');
+  assert.equal(calls, 1);
+});
+
 // The daemon's stand-in: GitHub's one open pull request is pr.json, and every call is counted.
 const GH = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -353,12 +492,23 @@ test('the daemon wakes the chat on the branch, idle or stopped by a quit, never 
   await says('d', true);
   await ended(await woke(3));
 
+  // An agent that cannot start is not the user's Stop: the next news still wakes.
+  const args = instance.extra.args, restarted = async (withArgs, state) => { await stopChild(instance.child); instance.extra.args = withArgs; instance = await restart(t, instance, state); };
+  await restarted(['--acp-override', path.join(bin, 'no-agent.mjs')], 'state-3');
+  await says('e', true);
+  await until(instance, (e) => e.conversation === chat && e.type === 'stopped', (await woke(4)).cursor);
+  await restarted(args, 'state-4');
+  await more(3);
+  assert.equal((await wakes()).length, 4, 'it is in the chat: not sent again');
+  await says('f', true);
+  await ended(await woke(5));
+
   // The user's switches, and only the user's.
   assert.equal((await call(instance, `/chat/${chat}/pr-wake`, 'POST', { on: false })).status, 200);
   assert.equal((await rows(instance)).find((c) => c.id === chat).prWake, false);
-  await says('e', true);
+  await says('g', true);
   await pause(1500); // nobody to wake, so GitHub may not be read at all
-  assert.equal((await wakes()).length, 3, 'turned off for this chat');
+  assert.equal((await wakes()).length, 5, 'turned off for this chat');
   assert.deepEqual((await call(instance, '/pr-wake')).body, { on: true });
   assert.equal((await call(instance, '/pr-wake', 'POST', { on: 'yes' })).status, 400);
   assert.deepEqual((await call(instance, '/pr-wake', 'POST', { on: false })).body, { on: false });

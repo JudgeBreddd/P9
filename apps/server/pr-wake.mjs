@@ -3,31 +3,47 @@
 // it obeys every hold a turn P9 starts obeys (gate, from asks.mjs), says it is not the user's approval, carries no text
 // written on GitHub but quoted check and account names, and runs in the chat's own mode. No agent tool reaches this file.
 import { ghApi, LIMITS } from './git-actions.mjs';
+import { FAILED } from './github-cache.mjs';
 
 const HOUR = 3600_000;
 export const MAX_WAKES = 6, WAKE_WINDOW = 24 * HOUR;
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/, DEFAULT_BRANCH = /^(main|master)$/;
 const STATE_KEY = /^pr-wake:([\w.-]+\/[\w.-]+)#(\d+)$/, CHAT_KEY = /^pr-chat:([\w.-]+\/[\w.-]+)#(\d+)$/;
-const BAD = ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE', 'ERROR'];
+// Runs that decided nothing: a newer one replaced them, or GitHub gave up on them.
+const SKIPPED = ['SKIPPED', 'NEUTRAL', 'CANCELLED', 'STALE'];
+// Whose comment counts where GitHub will not say who can push (a repository the user cannot push to).
+const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+const SINCE = 'pr-wake-since'; // when waking was last turned on: nothing older is ever news
 const REVIEWED = { APPROVED: 'approved it', CHANGES_REQUESTED: 'requested changes', COMMENTED: 'reviewed it', commented: 'commented' };
 
 const PR_FIELDS = `number headRefOid headRefName isCrossRepository mergeable
-  commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion completedAt} ... on StatusContext{context state createdAt}}}}}}}
+  commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename ... on CheckRun{name status conclusion completedAt checkSuite{workflowRun{event workflow{name}}}} ... on StatusContext{context state createdAt}}}}}}}
   reviews(last:20){nodes{id state submittedAt authorCanPushToRepository author{__typename login}}}
-  comments(last:20){nodes{id createdAt author{__typename login}}}`;
+  comments(last:20){nodes{id createdAt authorAssociation author{__typename login}}}`;
 export const query = (numbers) => `query($o:String!,$n:String!){viewer{login} repository(owner:$o,name:$n){
   pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage} nodes{${PR_FIELDS}}}
   ${numbers.map((k) => `w${Number(k)}: pullRequest(number:${Number(k)}){state}`).join(' ')}}}`;
 
 const time = (x) => Date.parse(x) || 0;
 const who = (author) => ({ login: String(author?.login ?? ''), bot: author?.__typename !== 'User' });
-const check = (c) => (c.__typename === 'CheckRun'
-  ? { name: String(c.name), done: c.status === 'COMPLETED', bad: BAD.includes(c.conclusion), skip: ['SKIPPED', 'NEUTRAL'].includes(c.conclusion), at: time(c.completedAt) }
-  : { name: String(c.context), done: !['PENDING', 'EXPECTED'].includes(c.state), bad: BAD.includes(c.state), skip: false, at: time(c.createdAt) });
-const pull = (p) => ({ number: p.number, head: p.headRefOid, branch: p.isCrossRepository ? null : p.headRefName, mergeable: p.mergeable,
-  checks: (p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []).filter(Boolean).map(check),
-  reviews: (p.reviews?.nodes ?? []).filter(Boolean).map((r) => ({ id: r.id, ...who(r.author), push: !!r.authorCanPushToRepository, state: r.state, at: time(r.submittedAt) })),
-  comments: (p.comments?.nodes ?? []).filter(Boolean).map((c) => ({ id: c.id, ...who(c.author), state: 'commented', at: time(c.createdAt) })) });
+const check = (c) => {
+  if (c.__typename !== 'CheckRun') return { id: String(c.context), name: String(c.context), done: !['PENDING', 'EXPECTED'].includes(c.state), bad: FAILED.has(c.state), skip: false, at: time(c.createdAt) };
+  const of = c.checkSuite?.workflowRun;
+  return { id: JSON.stringify([c.name, of?.workflow?.name, of?.event]), name: String(c.name), done: c.status === 'COMPLETED', bad: FAILED.has(c.conclusion), skip: SKIPPED.includes(c.conclusion), at: time(c.completedAt) };
+};
+// A check run again on the same commit keeps its old runs there: only its newest finished one counts.
+function newest(checks) {
+  const last = new Map();
+  for (const c of checks) if (c.done && !c.skip && !(last.get(c.id)?.at > c.at)) last.set(c.id, c);
+  return [...last.values(), ...checks.filter((c) => !c.done || c.skip)];
+}
+const pull = (p) => {
+  const contexts = p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
+  return { number: p.number, head: p.headRefOid, branch: p.isCrossRepository ? null : p.headRefName, mergeable: p.mergeable,
+    checks: newest((contexts?.nodes ?? []).filter(Boolean).map(check)), partial: contexts?.totalCount > 100,
+    reviews: (p.reviews?.nodes ?? []).filter(Boolean).map((r) => ({ id: r.id, ...who(r.author), push: !!r.authorCanPushToRepository, state: r.state, at: time(r.submittedAt) })),
+    comments: (p.comments?.nodes ?? []).filter(Boolean).map((c) => ({ id: c.id, ...who(c.author), association: c.authorAssociation, state: 'commented', at: time(c.createdAt) })) };
+};
 
 // The one GitHub read here; nothing else in this file asks GitHub. The shared reader (github-cache.mjs) keeps no
 // reviews, comments or per-check results, so it cannot answer this.
@@ -54,14 +70,15 @@ export function githubReader({ now = Date.now, api = (args) => ghApi(args, { tim
           states: Object.fromEntries(numbers.map((k) => [k, r['w' + k]?.state])) };
       } catch { return { error: true }; }
     },
-    // Whether that account has write access; null when GitHub did not say (asked again next time).
+    // Whether that account has write access; 'hidden' where GitHub shows that only to people who can push; null when it
+    // did not say (asked again next time).
     async canPush(repo, login) {
       const key = repo + ' ' + login, had = writers.get(key);
       if (had && had.until > now()) return had.push;
       if (!/^[\w-]+$/.test(login)) return false;
       const x = await api([`repos/${repo}/collaborators/${login}/permission`]);
       let push = null;
-      if (x.code === 0) { try { push = ['admin', 'write'].includes(JSON.parse(x.stdout).permission); } catch { return null; } } else if (/HTTP 404\b/.test(x.out)) push = false;
+      if (x.code === 0) { try { push = ['admin', 'write'].includes(JSON.parse(x.stdout).permission); } catch { return null; } } else if (/HTTP 404\b/.test(x.out)) push = false; else if (/Must have push access/i.test(x.out)) push = 'hidden';
       if (push !== null) writers.set(key, { push, until: now() + HOUR });
       return push;
     },
@@ -95,7 +112,6 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
   const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
   const keyOf = (repo, number) => `pr-wake:${repo.toLowerCase()}#${number}`;
   const on = () => db.prepare("SELECT value FROM prefs WHERE key = 'pr-wake'").get()?.value !== 'off';
-  const forget = () => db.prepare("DELETE FROM prefs WHERE key LIKE 'pr-wake:%'").run();
   const states = () => db.prepare("SELECT key, value FROM prefs WHERE key LIKE 'pr-wake:%'").all().flatMap(({ key, value }) => {
     const m = STATE_KEY.exec(key);
     try { return m ? [{ key, repo: m[1], number: Number(m[2]), s: JSON.parse(value) }] : []; } catch { return []; }
@@ -103,6 +119,9 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
   const may = (id) => chat.wakeable(id) !== 'never';
   // Nobody to wake there: what waited is dropped, and what happens meanwhile is not news when the chat comes back.
   const drop = (key, s) => { if (s.pending || !s.rebase) put(key, { ...s, pending: null, rebase: true }); };
+  // Switched off: the same for every chat. How often each was woken is kept, so switching off and on gives no new six.
+  const forget = () => { db.prepare('DELETE FROM prefs WHERE key = ?').run(SINCE); for (const { key, s } of states()) if (!s.done) drop(key, s); };
+  const start = () => { if (get(SINCE) === null) put(SINCE, now()); };
 
   // Each repository worth reading, with the pull request numbers known to matter there: one a chat that could be woken
   // is remembered for or recorded on, or where such a chat is on a branch of its own.
@@ -122,41 +141,68 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
     return repos;
   }
 
-  // What this read adds to the pull request's state. `since`: a first sight counts only what came after the chat last ran
-  // or heard from the user (a stopped chat's first turn back has not ended); one found again, only what comes from now.
-  async function update(repo, viewer, p, id, prior) {
+  const mine = (x, viewer) => x.bot || !x.login || x.login.toLowerCase() === viewer.toLowerCase();
+
+  // Who of this read's new commenters has write access. Asked before the state is read, so nothing is written back over
+  // what an answered Ask sent meanwhile.
+  async function access(repo, viewer, p, s) {
+    const can = new Map(), since = s?.said ?? get(SINCE);
+    for (const c of p.comments) if (c.at > since && !s?.handled?.includes(c.id) && !mine(c, viewer) && !can.has(c.login)) can.set(c.login, await github.canPush(repo, c.login));
+    return can;
+  }
+
+  // What this read adds to the pull request's state. A first sight counts only what came after waking was turned on and
+  // after the chat's last message (so the turn that opened the pull request still hears a check that failed during it);
+  // a chat found again, only what comes from now.
+  function update(viewer, p, id, prior, can) {
     const first = !prior || prior.done || prior.rebase || prior.chat !== id;
-    const since = !first ? 0 : prior?.chat === id && prior.rebase ? now() : Math.max(chat.lastRequest(id), chat.lastWord(id)) || now();
-    const s = first ? { chat: id, head: p.head, seen: null, sent: null, pending: null, heard: since, said: since, conflict: p.mergeable === 'CONFLICTING', wakes: prior?.wakes ?? [] } : prior;
+    const since = !first ? 0 : prior?.chat === id && prior.rebase ? now() : Math.max(get(SINCE), chat.lastPrompt(id));
+    // conflict: null while GitHub has not yet worked it out (UNKNOWN), so one that was there when first seen is no news.
+    const s = first ? { chat: id, head: p.head, seen: null, sent: null, told: null, pending: null, heard: since, said: since, handled: [], conflict: null, wakes: prior?.wakes ?? [] } : prior;
+    if (first && p.mergeable !== 'UNKNOWN') s.conflict = p.mergeable === 'CONFLICTING';
     const news = s.pending ?? { head: p.head, checks: null, conflict: false, reviews: [], at: now() };
     let added = false;
+    // News of checks that has not gone is taken back: it is told again once they are finished.
+    const unsay = () => { if (news.checks) { news.checks = null; s.told = null; } };
     if (s.head !== p.head) { // what was about the commit before is no longer true
       if (news.conflict) { news.conflict = false; s.conflict = false; }
       news.checks = null; s.head = news.head = p.head;
     }
-    const ran = p.checks.filter((c) => !c.skip), finished = p.checks.every((c) => c.done) && ran.length > 0;
-    const key = finished ? JSON.stringify([p.head, ...ran.map((c) => [c.name, c.at]).sort()]) : null;
-    if (!finished) news.checks = null; // running again
-    else if (first && Math.max(...ran.map((c) => c.at)) <= since) s.seen = s.sent = key;
-    else if (key !== s.seen) { s.seen = key; news.checks = null; } // held for one more read: a late check makes no second wake
-    else if (key !== s.sent) { s.sent = key; news.checks = { failed: ran.filter((c) => c.bad).map((c) => c.name) }; added = true; }
-    if (p.mergeable === 'CONFLICTING') { if (!s.conflict) { s.conflict = true; news.conflict = added = true; } }
+    const ran = p.checks.filter((c) => !c.skip), failed = ran.filter((c) => c.bad).map((c) => c.name).sort();
+    // With more checks than one read holds, only a failure is certain.
+    const finished = p.checks.every((c) => c.done) && ran.length > 0 && (!p.partial || failed.length > 0);
+    const key = finished ? JSON.stringify([p.head, ...ran.map((c) => [c.id, c.at]).sort()]) : null;
+    // What was last told. The same commit and the same failures, with no check run again, says nothing new.
+    const tell = () => ({ head: p.head, failed, runs: Object.fromEntries(ran.map((c) => [c.id, c.at])) });
+    const anew = (t) => !t || t.head !== p.head || JSON.stringify(t.failed) !== JSON.stringify(failed) || ran.some((c) => Object.hasOwn(t.runs, c.id) && t.runs[c.id] !== c.at);
+    if (!finished) unsay(); // running again
+    else if (first && Math.max(...ran.map((c) => c.at)) <= since) { s.seen = s.sent = key; s.told = tell(); }
+    else if (key !== s.seen) { s.seen = key; unsay(); } // held for one more read: a late check makes no second wake
+    else if (key !== s.sent) {
+      s.sent = key;
+      if (anew(s.told)) { news.checks = { failed }; added = true; }
+      s.told = tell();
+    }
+    if (p.mergeable === 'CONFLICTING') { if (s.conflict === false) news.conflict = added = true; s.conflict = true; }
     else if (p.mergeable === 'MERGEABLE') { s.conflict = false; news.conflict = false; }
-    const mine = (x) => x.bot || !x.login || x.login.toLowerCase() === viewer.toLowerCase();
     for (const r of p.reviews) {
-      if (r.at <= s.heard || mine(r) || !r.push || !Object.hasOwn(REVIEWED, r.state)) continue;
+      if (r.at <= s.heard || mine(r, viewer) || !r.push || !Object.hasOwn(REVIEWED, r.state)) continue;
       news.reviews.push({ login: r.login, state: r.state }); added = true;
     }
     s.heard = Math.max(s.heard, ...p.reviews.map((r) => r.at));
+    // handled: the comments dealt with, so one whose author could not be looked up does not bring the others back.
+    const handled = new Set(s.handled);
     let said = s.said, unread = false;
     for (const c of p.comments) {
-      if (c.at <= s.said || mine(c)) { said = Math.max(said, c.at); continue; }
-      const push = await github.canPush(repo, c.login);
+      if (c.at <= s.said || handled.has(c.id) || mine(c, viewer)) { said = Math.max(said, c.at); continue; }
+      const push = can.get(c.login) ?? null;
       if (push === null) { unread = true; continue; }
-      said = Math.max(said, c.at);
-      if (push && !news.reviews.some((r) => r.login === c.login && r.state === 'commented')) { news.reviews.push({ login: c.login, state: 'commented' }); added = true; }
+      said = Math.max(said, c.at); handled.add(c.id);
+      if ((push === 'hidden' ? TRUSTED.includes(c.association) : push) && !news.reviews.some((r) => r.login === c.login && r.state === 'commented')) { news.reviews.push({ login: c.login, state: 'commented' }); added = true; }
     }
     if (!unread) s.said = said;
+    s.handled = p.comments.filter((c) => handled.has(c.id)).map((c) => c.id);
+    delete s.rebase; delete s.done;
     if (added) news.at = now();
     s.pending = empty(news) ? null : news;
     return s;
@@ -189,9 +235,11 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
     try { sent = await chat.woken(s.chat, messageFor(repo, number, news), lineFor(number, news), along); }
     catch { sent = { status: 500 }; }
     finally { place.release?.(); }
-    if (sent.status < 300) return;
-    const after = get(key); // not sent: it waits, unless something newer does or the commit moved
-    if (after && !after.pending && after.head === news.head) put(key, { ...after, pending: news, wakes: after.wakes.filter((t) => t !== at) });
+    if (sent.status < 300 || sent.saved) return; // saved: the message is in the chat, though no turn came of it
+    // Not sent: it waits, unless something newer does or the commit moved. A chat that was only busy was not woken; any
+    // other failure counts towards the six, so it is not tried every two minutes for ever.
+    const after = get(key);
+    if (after && !after.pending && after.head === news.head) put(key, { ...after, pending: news, ...([409, 503].includes(sent.status) && { wakes: after.wakes.filter((t) => t !== at) }) });
   }
 
   function ended(key, repo, number, s, state) {
@@ -210,9 +258,11 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
       if (!known.has(p.number) && !watched.has(p.number) && !branches.has(p.branch)) continue;
       const { chat: owner, unsure } = find(repo, p.number, p.branch && !DEFAULT_BRANCH.test(p.branch) ? p.branch : null);
       if (!owner || unsure) continue;
-      const key = keyOf(repo, p.number), prior = get(key);
-      if (!may(owner.id)) { if (prior && !prior.done) drop(key, prior); continue; }
-      put(key, await update(repo, got.viewer, p, owner.id, prior));
+      const key = keyOf(repo, p.number);
+      if (!may(owner.id)) { const prior = get(key); if (prior && !prior.done) drop(key, prior); continue; }
+      const can = await access(repo, got.viewer, p, get(key));
+      if (!on()) return;
+      put(key, update(got.viewer, p, owner.id, get(key), can));
       await deliver(key, repo, p.number);
     }
     const open = new Set(got.open.map((p) => p.number));
@@ -232,6 +282,7 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
       running = true;
       try {
         if (!on()) { forget(); return; }
+        start();
         for (const { key, s } of states()) if (s.chat && !may(s.chat)) drop(key, s);
         if (now() < waitUntil) return;
         for (const one of wanted().values()) {
@@ -251,7 +302,7 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
     setOn(value) {
       if (typeof value !== 'boolean') return { status: 400, error: 'request-refused' };
       db.prepare("INSERT INTO prefs (key, value) VALUES ('pr-wake', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(value ? 'on' : 'off');
-      if (!value) forget();
+      if (value) start(); else forget();
       return { on: value };
     },
   };

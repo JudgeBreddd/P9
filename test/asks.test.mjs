@@ -294,11 +294,14 @@ test('asks store: a timer armed by a phone\'s request still runs once that phone
 
 test('asks store: chose_ask is the asker\'s alone and stops the timer; a permissions list never times out nor is chosen on; a held Ask\'s time starts when the user sees it', async (t) => {
   const w = choosing(); t.after(() => w.asks.stop());
+  assert.equal(w.asks.unanswered('c1'), false);
   const id = w.asks.ask('c1', { question: 'Q', recommended: 'Blue', ifNoAnswer: { minutes: 1 } }).askId;
+  assert.equal(w.asks.unanswered('c1'), true);
   assert.equal(w.asks.chose('c2', { askId: id, choice: 'Red' }).error, 'not-your-ask');
   assert.equal(w.asks.chose('c1', { askId: 'nope', choice: 'Red' }).error, 'ask-not-found');
   assert.equal(w.asks.chose('c1', { askId: id, choice: ' ' }).error, 'request-refused');
   assert.deepEqual(w.asks.chose('c1', { askId: id, choice: 'Red', why: 'It reads better.' }).ask.chose, { choice: 'Red', why: 'It reads better.', by: 'agent', at: '2026-01-01T00:00:00.000Z' });
+  assert.equal(w.asks.unanswered('c1'), false, 'the agent went on: nothing waits for the user before it can');
   const list = w.asks.ask('c1', { question: 'Allow?', options: ['Run tests'], ifNoAnswer: { choice: 'Run tests', minutes: 1 } }, 'p1').askId;
   assert.equal(w.asks.chose('c1', { askId: list, choice: 'Run tests' }).error, 'request-refused');
   const held = w.asks.ask('c1', { question: 'Held', recommended: 'Yes', ifNoAnswer: { minutes: 5 } }, undefined, true).askId;

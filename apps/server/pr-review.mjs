@@ -85,9 +85,12 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     const on = (archived) => onBranch(archived)[0] ?? null;
     const worker = rows(workersOn(repo, number)).sort((a, b) => a.archived - b.archived)[0];
     const [found, how] = worker ? [worker, 'worker'] : had && (kept.by === 'opened' || !had.archived) ? [had, kept.by] : [on(false) ?? had ?? on(true) ?? null, 'branch'];
-    if (found && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
-    // unsure: only a branch says so, and more than one chat is on it. A PR's news wakes none of them (pr-wake.mjs).
-    return { chat: found, how: found ? how : null, ...(found && how === 'branch' && onBranch(false).length > 1 && { unsure: true }) };
+    // unsure: only a branch says so, and more than one chat was on it. A PR's news wakes none of them (pr-wake.mjs). The
+    // pick is kept, and stays a guess until that chat is the only one on the branch.
+    const here = found && how === 'branch' ? onBranch(false) : [];
+    const unsure = here.length > 1 || Boolean(found && how === 'branch' && kept?.unsure && kept.chat === found.id && !(here.length === 1 && here[0].id === found.id));
+    if (found && (found.id !== kept?.chat || unsure !== Boolean(kept.unsure))) put(key, { chat: found.id, by: how, ...(unsure && { unsure }) });
+    return { chat: found, how: found ? how : null, ...(unsure && { unsure }) };
   }
   const brief = (c) => ({ id: c.id, title: c.title, archived: c.archived });
   const projectOf = (id) => link.row(id)?.project ?? id;

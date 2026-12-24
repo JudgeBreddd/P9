@@ -65,7 +65,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // held is every reason P9 may not start a turn there by itself (the timer's own checks below).
   // gate: may P9 start a turn there now; { release } (a stopped worker's place under Workers per chat, which wake()
   // takes) or null. Keep-warm only asks, and gives the place straight back.
-  const gate = (id) => { const place = wake(id); if (asleep(id) || chat.halted?.(id) || place?.error) { place?.release?.(); return null; } return { release: () => place?.release?.() }; };
+  const gate = (id, forWake) => { const place = wake(id); if (asleep(id) || chat.halted?.(id, forWake) || place?.error) { place?.release?.(); return null; } return { release: () => place?.release?.() }; };
   const warm = createKeepWarm({ chat, now, asksOn: on, held: (id) => { const place = gate(id); place?.release(); return !place; } });
   const answered = []; // told the chat once its answer is delivered (server.mjs: pr-wake.mjs's held news goes along)
 
@@ -275,7 +275,9 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // Every Ask a chat has open or held, withdrawn by P9 (its front chat worker was archived: nobody is left to need the answer).
   const closeAll = (one) => { for (const { id } of db.prepare("SELECT id FROM asks WHERE chat = ? AND state IN ('open', 'held')").all(one)) if (close(id, "state = 'withdrawn', withdrawnBy = 'p9'", [])) push(id); };
   const openOf = (one) => db.prepare("SELECT id, question FROM asks WHERE chat = ? AND state = 'open' ORDER BY at LIMIT 1").get(one) ?? null;
+  // A question the chat still waits on: not one it went on from with its own choice, nor P9's own.
+  const unanswered = (one) => Boolean(db.prepare("SELECT 1 FROM asks WHERE chat = ? AND state = 'open' AND chosen IS NULL AND act IS NULL LIMIT 1").get(one));
   const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
   arm();
-  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
+  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, unanswered, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
 }

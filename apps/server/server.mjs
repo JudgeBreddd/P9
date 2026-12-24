@@ -379,7 +379,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community, github });
   // SECURITY.md § A pull request's news. An answered Ask takes the news held for it along.
-  const prWake = createPrWake({ db: ledger.db, chat, link: chat.macroLink, find: prReview.find, gate: (id) => mcp.ownerAsks?.gate(id) ?? null, askOpen: (id) => Boolean(mcp.ownerAsks?.openOf(id)) });
+  const prWake = createPrWake({ db: ledger.db, chat, link: chat.macroLink, find: prReview.find, gate: (id) => mcp.ownerAsks?.gate(id, true) ?? null, askOpen: (id) => Boolean(mcp.ownerAsks?.unanswered(id)) });
   mcp.ownerAsks?.onAnswered((id) => prWake.along(id));
   // Dev Focus's second root (threat model row 41): a folder outside the workspace, set only by the desktop (POST /dev/root),
   // kept in memory only, and checked again on every use, as notes roots are. A save names it by the path main set, so a save from

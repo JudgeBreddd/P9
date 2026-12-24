@@ -1872,7 +1872,13 @@ P9 can start a turn in a chat with nobody there, when the chat's pull request ha
   write access is asked at most once an hour.
 - **What counts.** All checks finished (read twice, so a late check makes no second wake), a new merge conflict, or a
   review or comment by an account with write access that is not the one P9 reads with. Never a bot's or a stranger's.
-  Merged or closed adds a note and starts no turn.
+  GitHub tells who has write access only to people who have it. On a repository you cannot push to, a comment counts
+  when GitHub marks its author as the owner, a member or a collaborator, which can include an account with read access.
+  Of a check run more than once on a commit, the newest finished run counts; cancelled and stale runs are not failures.
+  With more than 100 checks, P9 reports failures and never that all passed. Merged or closed adds a note and starts no
+  turn.
+- **Nothing old.** Only what happened after waking was switched on, and after the last message the chat was sent.
+  A pass already reported is not reported again when a late status lands on the same commit.
 - **What the chat gets.** P9's message: the number, link and commit, the names of failed checks and the reviewer's
   account, each quoted on one line so it cannot pass as P9's words, and never the text of a review or comment. It says
   it is not your approval. You see one line, "Woken: ...".
@@ -1880,10 +1886,11 @@ P9 can start a turn in a chat with nobody there, when the chat's pull request ha
   stopped by P9 for sitting idle or by P9 quitting. Never one you stopped, one stopped for memory, or one archived,
   moved, handed off or in a closed sprint, and none while Agent lock is on. A working chat's news waits for its turn
   to end, a paused sprint's for Resume, one at its plan limit until it is under. A chat with its own background task or
-  schedule is left to hear for itself. While it waits on your Ask, passed checks wait; failures, conflicts and reviews
-  do not.
+  schedule is left to hear for itself. While it waits for your answer to an Ask, passed checks wait; failures, conflicts
+  and reviews do not.
 - **The limit.** Six wakes for one pull request in 24 hours without a message from you, then one line in the chat and
-  on the pull request's row on the GitHub page, and no more until you write.
+  on the pull request's row on the GitHub page, and no more until you write. A wake that fails counts; switching the
+  setting off and on does not reset the count.
 - **What it cannot hold back.** The woken turn runs in the chat's own mode with its own tools, so a chat in a mode
   that does not ask acts on the news without you. Check names are chosen by whoever can change the pull request's
   workflows.
