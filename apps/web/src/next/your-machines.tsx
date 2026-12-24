@@ -82,6 +82,15 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   // Codes this page is done with: a list read before that must not bring one back.
   const over = React.useRef(new Set<string>())
   const endCode = (id: string) => { over.current.add(id); setOutbound((now) => (now?.requestId === id ? null : now)) }
+  // A code another request takes the place of: P9 stops waiting for it too, so approving it later links nothing.
+  const shown = React.useRef(outbound)
+  shown.current = outbound
+  const replaceCode = () => {
+    const id = shown.current?.requestId
+    if (!id) return
+    endCode(id)
+    void chat?.("machineLink", { cancel: id }).catch(() => {})
+  }
   const catRef = React.useRef<MachineCatalog | null>(null)
   catRef.current = cat
   const loadLinks = React.useCallback(() => {
@@ -216,7 +225,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   // Over ssh first; the 6-digit code when the P9 here is older or ssh can't take that name.
   const linkTo = async (host: string, origin: string) => {
     setNote("")
-    if (outbound) endCode(outbound.requestId)
+    replaceCode()
     target.current = { host, origin }
     const started = await ssh.start({ ssh: host })
     if (started === "no-answer") setNote("P9 did not answer. Try again in a moment.")
@@ -226,6 +235,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const askCode = async (clean: string, why?: string) => {
     const r = await chat?.("machineLink", { origin: clean }).catch(() => null)
     if (r?.status === 201 && r.body?.requestId && r.body?.code) {
+      replaceCode()
       setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: r.body.peerOrigin || clean, why })
     } else {
       const refused: Record<string, string> = {
@@ -236,6 +246,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         // What a P9 from before linking answers to every call it does not know.
         "login-required": `${clean} runs a P9 that is too old to link. Update P9 there, then try again.`,
         "invalid-origin": "Enter the other machine's https address (for example https://machine.tailnet.ts.net).",
+        "name-not-found": `P9 could not look up the name ${new URL(clean).hostname}. Check the spelling, and that Tailscale is on here and lists that machine.`,
+        "peer-unreachable": `${clean} did not answer. Make sure that machine is on and Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`,
       }
       setNote((why ? why + ", so P9 asked for a code instead. " : "") + (refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`))
     }

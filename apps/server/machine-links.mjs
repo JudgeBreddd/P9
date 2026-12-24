@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { request as httpRequest } from 'node:http';
 import { parsePeerOrigin, tailnetRpId } from '../../packages/protocol/machine.mjs';
 import { stillAuthorized, captureAuthority } from './authority.mjs';
+import { tailnetFetch } from './tailnet.mjs';
 
 const APPROVAL_MS = 10 * 60 * 1000;
 const WINDOW_MS = 5 * 60 * 1000;
@@ -128,7 +129,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       });
     }
     try {
-      const response = await (customFetch ?? globalThis.fetch)(origin + route, {
+      const response = await (customFetch ?? tailnetFetch)(origin + route, {
         method,
         redirect: 'error',
         headers,
@@ -155,8 +156,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       let parsed = {};
       try { parsed = JSON.parse(text); } catch {}
       return { status: response.status, body: parsed };
-    } catch {
-      return { status: 503, body: { error: 'peer-unreachable' } };
+    } catch (error) {
+      return { status: 503, body: { error: error?.message === 'name-not-found' ? 'name-not-found' : 'peer-unreachable' } };
     }
   }
 
@@ -398,7 +399,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     async askToLink(originInput, by) {
       const typed = peerOriginOf(originInput);
       if (!typed) return { status: 400, error: 'invalid-origin' };
-      const asked = await api.startRequest(await findPort(typed));
+      const found = await findPort(typed);
+      stillAuthorized();
+      const asked = await api.startRequest(found);
       const pending = outboundPending.get(asked.requestId);
       if (!pending) return asked;
       pending.allowed = captureAuthority();
@@ -430,6 +433,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       const pending = outboundPending.get(String(requestId));
       if (!pending) return { status: 404, error: 'unknown-request' };
       if (pending.result) return pending.result;
+      // The phone that asked was signed out: no other page finishes it either.
+      if (pending.allowed?.() === false) { outboundPending.delete(String(requestId)); return { status: 404, error: 'unknown-request' }; }
       pending.claiming ??= api.claim(requestId, pending, by)
         .then((result) => { if (FINAL.includes(result.status)) pending.result = result; return result; })
         .finally(() => { pending.claiming = null; });
@@ -441,8 +446,10 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         claimSecret: pending.claimSecret,
         ...(tokenForPeer ? { tokenForPeer } : {}),
       });
-      // A phone signed out meanwhile links nothing here; the other side's half ends itself on its next sync (401).
-      stillAuthorized();
+      // A phone signed out meanwhile links nothing here, whichever page made this call; the other side's half ends itself on
+      // its next sync (401).
+      if (pending.allowed?.() === false) return { status: 404, error: 'unknown-request' };
+      if (!pending.allowed) stillAuthorized();
       if (res.status !== 200) return peerRefusal(res, 'complete-failed');
       const self = machine.read();
       if (typeof res.body?.machineId !== 'string' || !UUID.test(res.body.machineId) || res.body.machineId === self.id

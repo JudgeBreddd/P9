@@ -1,5 +1,8 @@
 // This machine's own tailscale: the one place P9 runs it (address.mjs asks through here too).
 import { execFile } from 'node:child_process';
+import { request } from 'node:https';
+import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
 import { childEnv } from './child-env.mjs';
 import { toolPath } from './update.mjs';
 
@@ -18,6 +21,7 @@ const SYSTEMS = { linux: 'linux', windows: 'windows', macos: 'macos' };
 const DNS_NAME = new RegExp(`^(${LABEL})\\.(?:${LABEL}\\.)+${LABEL}$`);
 const OLDER_MS = 30 * 24 * 3600_000;
 const lower = (name) => String(name ?? '').replace(/\.$/, '').toLowerCase();
+const suffixOf = (status) => lower(status.MagicDNSSuffix || status.Self?.DNSName?.replace(/^[^.]*\./, ''));
 
 // The person's own computers on the tailnet, as `tailscale status` (it only reads) lists them, and the tailnet's MagicDNS suffix.
 // Their own: the same tailnet user as this machine and no tag, so nobody else's machine and no phone is offered. older: not
@@ -28,7 +32,7 @@ export const tailnet = async ({ hosts = [], now = Date.now() } = {}) => {
   if (error) return { suffix: null, machines: [], ...(error.code === 'ENOENT' ? { error: 'no-tailscale', link: DOWNLOAD } : { error: 'tailscale-off' }) };
   let status;
   try { status = JSON.parse(stdout) ?? {}; } catch { return { suffix: null, machines: [], error: 'tailscale-off' }; }
-  const suffix = lower(status.MagicDNSSuffix || status.Self?.DNSName?.replace(/^[^.]*\./, ''));
+  const suffix = suffixOf(status);
   const machines = Object.values(status.Peer ?? {}).flatMap((peer) => {
     const address = lower(peer?.DNSName), name = DNS_NAME.exec(address)?.[1], os = SYSTEMS[lower(peer?.OS)];
     if (!name || !os || peer.UserID !== status.Self?.UserID || peer.Tags?.length) return [];
@@ -36,4 +40,52 @@ export const tailnet = async ({ hosts = [], now = Date.now() } = {}) => {
     return [{ name, address, host: hosts.find((host) => host.toLowerCase() === name) ?? address, os, online, older: !online && !(now - Date.parse(peer.LastSeen) < OLDER_MS) }];
   }).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   return { suffix: SUFFIX.test(suffix) ? suffix : null, machines, ...(status.BackendState && status.BackendState !== 'Running' ? { error: 'tailscale-off' } : {}) };
+};
+
+// Where tailscale says a machine on this tailnet is, or null. A machine shared in from another tailnet has another suffix.
+const tailnetAddress = async (host) => {
+  const { error, stdout } = await tailscale(['status', '--json']);
+  let status;
+  try { status = error ? {} : JSON.parse(stdout) ?? {}; } catch { status = {}; }
+  const suffix = suffixOf(status);
+  if (!suffix || !host.endsWith('.' + suffix) || (status.BackendState && status.BackendState !== 'Running')) return null;
+  const peer = Object.values(status.Peer ?? {}).find((each) => lower(each?.DNSName) === host);
+  return peer?.TailscaleIPs?.find((ip) => isIP(ip)) ?? null;
+};
+
+const looking = new Map(); // host -> the answer on its way: several calls to one machine ask tailscale once
+const addressOf = (host) => {
+  if (!looking.has(host)) looking.set(host, tailnetAddress(host).finally(() => looking.delete(host)));
+  return looking.get(host);
+};
+
+// The same call at that address. The certificate is checked against the name, as fetch does; a redirect is refused.
+const fetchAt = (address, url, { method, headers, body, signal }) => new Promise((resolve, reject) => {
+  const req = request({
+    host: address, servername: url.hostname, port: Number(url.port) || 443, path: url.pathname + url.search, method, signal,
+    headers: { ...headers, host: url.host, ...(body === undefined ? {} : { 'content-length': Buffer.byteLength(body) }) },
+  }, (res) => {
+    try {
+      if (res.statusCode >= 300 && res.statusCode < 400) throw new Error('redirected');
+      const got = new Headers();
+      for (const [name, value] of Object.entries(res.headersDistinct)) for (const each of value) got.append(name, each);
+      const empty = [204, 205].includes(res.statusCode);
+      if (empty) res.resume();
+      resolve(new Response(empty ? null : Readable.toWeb(res), { status: res.statusCode, headers: got }));
+    } catch (error) { req.destroy(); reject(error); } // a status Response does not take (999) too: thrown here, it would end the daemon
+  });
+  req.on('error', reject);
+  req.end(body);
+});
+
+// fetch for calls to another P9 (redirect: 'error', headers as an object, a text body or none). A system whose DNS does not
+// know the tailnet's names (one locked to its own DNS server) still gets there: tailscale is asked where the machine is.
+export const tailnetFetch = async (address, init) => {
+  try { return await fetch(address, init); } catch (error) {
+    const url = new URL(address);
+    if (url.protocol !== 'https:' || !['ENOTFOUND', 'EAI_AGAIN'].includes(error?.cause?.code)) throw error;
+    const ip = await addressOf(url.hostname);
+    if (!ip) throw new Error('name-not-found', { cause: error });
+    return fetchAt(ip, url, init);
+  }
 };
