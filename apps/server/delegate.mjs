@@ -271,6 +271,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const prefs = chat.db && prefsOf(chat.db);
   const readyTurns = new Map();
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
+  const isLocked = (id) => chat.lock(id).on;
+  // P9's own word to a chat, when nothing waits on whether it arrived: a note, or a message for its next turn.
+  const noteTo = (id, line) => chat.note(id, line, 'p9').catch(() => {});
+  const queueTo = (id, line) => chat.prompt?.(id, { text: line, when: 'queue' }, undefined, 'p9').catch(() => {});
   const tierOf = (provider, mode) => TIER[provider]?.[mode];
   // A mode a worker may be put in: one its agent offers on this computer (agy lists no Auto where its sandbox is not rolled
   // out, and refuses it). While that list is unknown, only modes up to the agent's own worker mode (auto), which it offers.
@@ -332,7 +336,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const title = named(to);
     if (answer === null || ['Stop here', NONE].includes(answer.trim())) {
       chat.links.set(from, to, { stopped: true });
-      chat.note(from, `The user stopped you and ${title} from writing to each other${text === null ? '' : ': your last message was not sent'}. It opens again when the user next writes in either chat.`, 'p9').catch(() => {});
+      noteTo(from, `The user stopped you and ${title} from writing to each other${text === null ? '' : ': your last message was not sent'}. It opens again when the user next writes in either chat.`);
       return { chat: from };
     }
     if (answer.trim() !== 'Continue') return `About you and ${title} writing back and forth${text === null ? '' : ' (your last message was not sent)'}:\n\n${answer}`;
@@ -348,14 +352,14 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     return { chat: to };
   }
   // A link that goes takes its question with it; a message that waited on it was never sent, and its sender is told.
-  chat.links?.gone((a, b) => { for (const act of userAsks?.lower(pairOf(a, b)) ?? []) if (act.text !== null && chat.info(act.from)) chat.note(act.from, 'Your last message to chat ' + act.to + ' was not sent: that chat and yours are no longer linked.', 'p9').catch(() => {}); });
+  chat.links?.gone((a, b) => { for (const act of userAsks?.lower(pairOf(a, b)) ?? []) if (act.text !== null && chat.info(act.from)) noteTo(act.from, 'Your last message to chat ' + act.to + ' was not sent: that chat and yours are no longer linked.'); });
   // The user wrote in one of the two instead of answering: that is their word, so the question goes, and the sender sends again
   // what still fits. In the chat they wrote in, that is said with their message; a stopped sender reads it when it next runs.
   chat.links?.onWord((id, other) => { for (const act of userAsks?.lower(pairOf(id, other)) ?? []) {
     const line = `The user wrote in ${act.from === id ? 'this chat' : 'chat ' + id}, so you and chat ${act.to} may go on. Your last ${act.text === null ? 'question' : 'message'} to it was not sent: send it again if it still fits what the user wants.`;
     if (act.from === id) chat.links.aside(id, `[P9: ${line}]`);
     else {
-      const note = () => chat.note(act.from, line, 'p9').catch(() => {}); // also when it cannot take a turn now (starting, or a Stop ending one)
+      const note = () => noteTo(act.from, line); // also when it cannot take a turn now (starting, or a Stop ending one)
       if (['stopped', 'stopping'].includes(chat.info(act.from)?.state)) note();
       else chat.prompt(act.from, { text: '[p9] ' + line, when: 'queue' }, undefined, 'p9').then((sent) => { if (sent.status >= 300) note(); }, note);
     }
@@ -366,7 +370,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // chat. null: it may go. P9's own events do not come through here, and scheduled prompts skip it.
   const wakeOf = (match) => (act) => act.kind === 'wake' && match(act);
   const leftStopped = new Set(); // from:to the user left stopped, until that chat has run. ponytail: memory only, a P9 restart asks again
-  const wakeTell = (act, why) => { if (chat.info(act.from)) chat.note(act.from, `Your ${act.question ? 'question' : 'message'} to chat ${act.to} was not sent: ${why}`, 'p9').catch(() => {}); };
+  const wakeTell = (act, why) => { if (chat.info(act.from)) noteTo(act.from, `Your ${act.question ? 'question' : 'message'} to chat ${act.to} was not sent: ${why}`); };
   async function wakeFirst(from, to, words, question) {
     await stoppedNow(to, chat.info(to));
     if (chat.info(to)?.state !== 'stopped' && !chat.idleStuck?.(to)) return null;
@@ -486,7 +490,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const mine = args.skills !== undefined && chat.info(caller) ? (await chat.projects.skillsFor(chat.info(caller))).map((s) => s.name) : [];
     // Plan readings (plan_usage's), read only when a provider is named: a signed-out one, or one at 0% left, is refused.
     const limits = usage && args?.provider !== undefined ? (await Promise.resolve().then(usage).catch(() => null))?.limits ?? null : null;
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     if (chat.paused(caller)) return PAUSED;
     const me = chat.info(caller);
     if (!text(args.text, 100_000) || (args.title !== undefined && !text(args.title, 120)) || (args.key !== undefined && (typeof args.key !== 'string' || !KEY.test(args.key)))
@@ -600,7 +604,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     // minutes): the agent lock, workers turned off, the cap, this chat's own mode, a cancelled call.
     const still = () => {
       if (signal?.aborted) return CANCELLED;
-      if (chat.lock(caller).on) return LOCKED;
+      if (isLocked(caller)) return LOCKED;
       if (shut()) return shut();
       if (chat.paused(caller)) return PAUSED; // a Pause pressed while the user was asked or the folder was made
       const now = chat.delegation(), again = modeFor(caller, { provider, mode: null }, startMode(caller, provider, args.mode));
@@ -723,7 +727,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const holdable = (lead, worker) => (!ID.test(worker ?? '') || chat.info(worker)?.parent !== lead ? { error: 'chat-not-found', detail: 'chat: a worker you started.' }
     : isLead(worker) ? bad('That worker leads a sprint of its own.') : null);
   function pauseSprint(lead, owner, worker) {
-    if (!owner && chat.lock(lead).on) return LOCKED;
+    if (!owner && isLocked(lead)) return LOCKED;
     if (!isLead(lead)) return { error: owner ? 'unknown-sprint' : 'not-a-sprint-lead' };
     if (worker !== undefined && (closing.has(lead) || chat.projects.closed(lead))) return { error: 'sprint-closed', detail: 'This sprint is closed: it holds no worker.' };
     if (worker !== undefined) return holdable(lead, worker) ?? (chat.pause(worker) ? { held: true } : { held: true, already: true });
@@ -748,7 +752,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   }
   chat.resumeLeft?.(narrow)?.catch(() => {});
   async function resumeSprint(lead, owner, worker) {
-    if (!owner && chat.lock(lead).on) return LOCKED;
+    if (!owner && isLocked(lead)) return LOCKED;
     if (!isLead(lead)) return { error: owner ? 'unknown-sprint' : 'not-a-sprint-lead' };
     if (worker !== undefined) {
       const no = holdable(lead, worker);
@@ -774,7 +778,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     // Read first, so no await sits between the checks below and starting.add.
     const away = project ? (await chat.projects.record(project))?.archived === true : false;
     if (caller && (chat.info(caller)?.project ?? null) !== project) return { error: 'unknown-sprint' };
-    if (caller && chat.lock(caller).on) return LOCKED;
+    if (caller && isLocked(caller)) return LOCKED;
     if (chat.projects.closed(sprint)) return { error: 'sprint-closed', detail: 'This sprint is closed. Make a new sprint to go on.' };
     if (chat.paused(sprint) || (caller && chat.paused(caller))) return PAUSED; // S13: a paused sprint makes no chat
     // An archived project starts nothing, from any caller: refused before anything is asked, hooked, recorded or made.
@@ -833,7 +837,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       // per chat and the modes, read again. leadMode is the one read last, so no chat is made wider than its caller is now.
       const again = () => {
         if (!signedIn()) throw new Error('session-ended');
-        if (caller && chat.lock(caller).on) return LOCKED;
+        if (caller && isLocked(caller)) return LOCKED;
         if (chat.paused(sprint) || (caller && chat.paused(caller))) return PAUSED;
         // The place held is this start's own, so it does not count against it.
         const over = reserved && full(caller, 1, false);
@@ -945,7 +949,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const lead = chat.info(sprint), prep = chat.projects.prepOf(sprint);
     if (!chat.sprintFiles.exists(sprint) || (!prep && !lead)) return { error: 'unknown-sprint' };
     if (caller && (chat.info(caller)?.project ?? null) !== (lead?.project ?? prep?.project ?? null)) return { error: 'unknown-sprint' };
-    if (caller && chat.lock(caller).on) return LOCKED;
+    if (caller && isLocked(caller)) return LOCKED;
     const no = () => {
       const end = chat.projects.closed(sprint);
       if (end) return { error: 'sprint-closed', closed: { at: new Date(end.at).toISOString(), by: end.by }, detail: 'This sprint is already closed.' };
@@ -964,7 +968,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
         const request = question(`P9: close the sprint ${quote((lead?.title ?? prep.title).slice(0, 120))}: stop every chat of it, keep its record and turn its scripts off.${inside ? ' No worker folder is removed (this chat is one of the sprint\'s).' : ' Worker folders whose work is merged and saved are removed; a saved branch not merged is kept as a git bundle beside the sprint\'s notes and its folder removed; the rest stay.'} A closed sprint is not started again.`);
         if (!await chat.approve(caller, request, signal)) return DENIED;
         if (signal?.aborted) return CANCELLED;
-        if (chat.lock(caller).on) return LOCKED;
+        if (isLocked(caller)) return LOCKED;
         if (no()) return no();
       }
       // Closing from here, after the owner's yes: a schedule due while Close was only asked keeps going (declining Close
@@ -974,7 +978,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       const refused = await hooks.fire(sprint, 'before-close', null, scripts);
       if (refused) return refused;
       // Checked again after each wait (a blocking before-close script, the record): a lock turned on meanwhile stops nothing.
-      const late = () => { if (!signedIn()) throw new Error('session-ended'); return signal?.aborted ? CANCELLED : caller && chat.lock(caller).on ? LOCKED : null; };
+      const late = () => { if (!signedIn()) throw new Error('session-ended'); return signal?.aborted ? CANCELLED : caller && isLocked(caller) ? LOCKED : null; };
       if (late()) return late();
       const record = await hooks.view(sprint), stopped = [];
       if (late()) return late();
@@ -1009,7 +1013,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     } finally { starting.delete(sprint); closing.delete(sprint); }
   }
   function newSprint(caller, args) {
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     const me = chat.info(caller);
     if (!me?.project) return { error: 'no-project', detail: 'A sprint belongs to a project: use this from a chat in one.' };
     return chat.projects.newSprint(me.project, { title: args.title }).then(({ status, error, sprint, folder }) => (status === 201 ? { sprint, folder } : { error }));
@@ -1025,7 +1029,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     return `### ${ready.item ?? task.item}\n\nCommit: ${ready.commit}${ready.claimed ? ' (claim)' : ''}\n\nChanged files:\n${files}\n\nChecks:\n${ready.results.map(({ check, result }) => `- ${check}: ${result}`).join('\n')}\n\nTokens used: ${usage}\n\nWeakest part: ${ready.weakest}`;
   }
   async function ready(caller, args, signal) {
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     const info = chat.info(caller), mine = chat.sprint(caller);
     // No task from open_chat: the first item of its work queue not yet passed (sprint method rule 4), so the next one
     // cannot be reported before this one passed review. Its checks are the worker's own (the plan line says them).
@@ -1091,7 +1095,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       if (changed.trim()) return { error: 'dirty-folder' };
     }
     if (signal?.aborted) return CANCELLED;
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     if (!stillCurrent()) return { error: 'no-active-turn' };
     const value = { item, commit: facts?.commit ?? args.commit, claimed: !facts, results: args.results, weakest: args.weakest, files: facts?.changed ?? [], at: Date.now() };
     if (card({ id: 'ready-' + caller, kind: 'markdown', text: report(task, value, { input: Number.MAX_SAFE_INTEGER, output: Number.MAX_SAFE_INTEGER }) }).error) return { error: 'report-too-large', detail: 'The completion card exceeds 8192 bytes; reduce the reported text or changed files.' };
@@ -1106,7 +1110,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     // No middle man (sprint method rule 1): the reviewer beside it gets the PR in its queue, and an idle one wakes.
     const reviewer = (chat.family?.() ?? []).find((c) => c.parent === info.parent && c.key === 'review' && c.id !== caller && !shelved(c.id));
     if (inSprint(info.parent)) { await carry(info.parent, { type: 'ready', chat: caller, at: value.at }); return { ready: value, ...(reviewer && { queued: reviewer.id }) }; } // O193
-    if (reviewer) chat.prompt(reviewer.id, { text: `[p9] Ready for review: ${item}, by ${info.title} (chat ${caller}), commit ${value.commit}. Read its report, then call verdict with that chat and commit.`, when: 'queue' }, undefined, 'p9').catch(() => {});
+    if (reviewer) queueTo(reviewer.id, `[p9] Ready for review: ${item}, by ${info.title} (chat ${caller}), commit ${value.commit}. Read its report, then call verdict with that chat and commit.`);
     return { ready: value, ...(reviewer && { queued: reviewer.id }) };
   }
   // O243: the third fix asks the lead for a step up from the model the worker runs on (its live session's, else its newest
@@ -1124,7 +1128,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     return `[p9] ${item} by ${worker.title} got its third fix` + (at < 0 ? ': give the correction to a larger model.' : up.length ? `: give the correction to a larger model (${OR.format(up)}).` : '.');
   };
   function verdict(caller, args) {
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     const found = reach(caller, args.chat), family = chat.family();
     if (!found) return { error: 'chat-not-found' };
     if (caller === args.chat || below(family, args.chat).includes(caller) || below(family, caller).includes(args.chat)) return { error: 'self-review', detail: 'A verdict comes from a chat beside the worker (another worker of the same lead, or a chat of its project), never from the worker, a chat above it or a chat below it.' };
@@ -1147,14 +1151,14 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       // O193: in a sprint carry wakes the next actor: the worker on a fix, the lead on a pass. The pass still starts the
       // worker's next item, as outside a sprint (the work queue: that message ends the old ready).
       trail(worker.parent);
-      if (args.result === 'pass') chat.prompt?.(args.chat, { text: `[p9] ${item} passed review at ${args.commit}. Start your next item.`, when: 'queue' }, undefined, 'p9').catch(() => {});
-      if (review.fixes === 3 && args.result === 'fix') chat.prompt?.(worker.parent, { text: thirdFix(item, worker), when: 'queue' }, undefined, 'p9').catch(() => {});
+      if (args.result === 'pass') queueTo(args.chat, `[p9] ${item} passed review at ${args.commit}. Start your next item.`);
+      if (review.fixes === 3 && args.result === 'fix') queueTo(worker.parent, thirdFix(item, worker));
       carry(worker.parent, { type: 'verdict', chat: caller, at: value.at }).catch(() => {});
     } else if (item && worker?.parent) {
       trail(worker.parent);
       const said = args.result === 'pass' ? `[p9] ${item} passed review at ${args.commit}. Start your next item.` : `[p9] ${item}: the reviewer asked for a fix (fix ${review.fixes}) at ${args.commit}: ${args.note}`;
-      chat.prompt?.(args.chat, { text: said, when: 'queue' }, undefined, 'p9').catch(() => {});
-      if (review.fixes === 3 && args.result === 'fix') chat.prompt?.(worker.parent, { text: thirdFix(item, worker), when: 'queue' }, undefined, 'p9').catch(() => {});
+      queueTo(args.chat, said);
+      if (review.fixes === 3 && args.result === 'fix') queueTo(worker.parent, thirdFix(item, worker));
     }
     return { verdict: value, ...(review && { review }) };
   }
@@ -1242,7 +1246,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // P9 is about to start a turn there itself (a scheduled prompt, an Ask's timer): why it may not, or the place a stopped
   // worker takes under Workers per chat, held until release(), or null.
   const mayStart = (id) => {
-    if (chat.lock(id).on) return LOCKED;
+    if (isLocked(id)) return LOCKED;
     if (shelved(id)) return SHELVED;
     const me = chat.info(id);
     return me?.parent && gone(me) ? take(me.parent) : null;
@@ -1370,7 +1374,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     remove: (sid) => (schedules ? schedules.remove(JOBS, sid) : NO_SCHEDULES),
   };
   function schedulePrompt(caller, args) {
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     // A new chat at each run is set only from the person's Schedule dialog.
     if (args && 'start' in args) return bad('start is set only by the person, in the Schedule dialog.');
     const target = args.chat ?? caller;
@@ -1418,7 +1422,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // and 'schedule' start a stopped chat with no question; the loop guard counts them.
   async function sendChat(caller, args, by = null) {
     const continued = by === 'user';
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     if (!text(args.text, 100_000) || (args.when !== undefined && !['auto', 'steer', 'queue', 'now', 'note'].includes(args.when))) return { error: 'request-refused' };
     if (args.key !== undefined && (typeof args.key !== 'string' || !KEY.test(args.key) || ID.test(args.key) || args.when === 'note'))
       return bad('key: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID, and only with a message that asks for work, never a note.');
@@ -1559,7 +1563,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const { root, privateRoot } = destination;
     const relative = absolute ? path.relative(root, file) : file;
     if (!near(caller, target)) return { error: 'chat-not-found' };
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     const reply = chat.finishedReply(target);
     if (reply === null) return { error: 'no-finished-reply' };
     const bytes = Buffer.from(reply, 'utf8');
@@ -1608,13 +1612,13 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (!args.close) return { chat: args.chat, action: 'interrupted', chats: stopped };
     // O132 / row 721: a close also archives what it stopped, so it leaves the card, the sidebar and the pinned report and
     // stays gone after a reload. archive_chat with archived: false brings one back. A locked agent may still stop, not archive.
-    if (chat.lock(caller).on) return { chat: args.chat, action: 'stopped', chats: stopped, archived: [], note: 'The agent lock is on: stopped, not archived.' };
+    if (isLocked(caller)) return { chat: args.chat, action: 'stopped', chats: stopped, archived: [], note: 'The agent lock is on: stopped, not archived.' };
     return { chat: args.chat, action: 'stopped', chats: stopped, ...shelve(stopped) };
   }
 
   // F2 (SECURITY.md § Delegate, "Archiving"): the sidebar's Archive for a chat the caller started. Never a delete.
   async function archiveChat(caller, args) {
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     if (!reach(caller, args.chat, true)) return notBelow(caller, args.chat);
     if (args.archived !== undefined && typeof args.archived !== 'boolean') return { error: 'request-refused' };
     const archived = args.archived ?? true, no = archived && unsettled(chat.info(args.chat));
@@ -1650,7 +1654,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
 
   // daemon-10 (SECURITY.md § Delegate, "Compacting"): the agent's own /compact, alone in the prompt (chat.command).
   async function compactChat(caller, args) {
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     if (!reach(caller, args.chat, true)) return notBelow(caller, args.chat);
     if (shelved(args.chat)) return SHELVED; // O132: a closed worker is archived; as send_chat and ask_chat, nothing starts it
     // A stopped worker starts again to compact, so it takes a place under the worker cap like send_chat (daemon-7),
@@ -1664,7 +1668,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
 
   // daemon-10 (SECURITY.md § Delegate, "Renaming"): the sidebar's rename, for the caller's own chat or one it started.
   function renameChat(caller, args) {
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     const target = args.chat ?? caller;
     if (target !== caller && !reach(caller, target, true)) return notBelow(caller, target);
     const result = chat.projects.chats.rename(target, { title: args.title });
@@ -1673,7 +1677,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
 
   function setRules(caller, args) {
     if (args.rules === undefined) return { rules: chat.rules(caller) };
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     if (typeof args.rules !== 'string' || args.rules.length > MAX_RULES) return { error: 'request-refused' };
     chat.setRules(caller, args.rules);
     return { rules: args.rules, sentTo: chat.family().filter((c) => c.parent === caller).length };
@@ -1699,7 +1703,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       roles: roles.parsed?.roles ?? null, ...(roles.error && { roles_error: roles.error }), row_fields: ROW_KEYS };
   }
   function sprintSetupSave(caller, args) {
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     const { sprint, ...no } = hooks.where(caller, args.sprint); if (no.error) return no;
     if (typeof args.hash !== 'string') return bad('hash: the file\'s hash from sprint_setup, or "" for a file not made yet.');
     if ([args.name !== undefined, args.role !== undefined, args.remove_role !== undefined].filter(Boolean).length !== 1) return bad('One of: name with text (a whole file), role (one row), remove_role (a worker\'s key).');
@@ -1761,7 +1765,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   }
 
   async function answerChat(caller, args, signal) {
-    if (chat.lock(caller).on) return LOCKED;
+    if (isLocked(caller)) return LOCKED;
     if (!reach(caller, args.chat, true)) return notBelow(caller, args.chat);
     const ask = chat.info(args.chat).asks.find((a) => a.request === args.request);
     if (!ask) return { error: 'no-such-request' };
@@ -1778,7 +1782,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       const title = `P9 Delegate: answer ${quote(args.answer?.optionId ?? null)} to the approval ${quote(chat.info(args.chat).title)} waits on: ${quote(ask.text)}`;
       if (!chat.loose?.(caller) && (ask.cut || title.length > TOO_LONG)) return { error: 'request-refused', guidance: CROSS_CHAT, detail: 'This approval is too long to show the user in full here; the user answers it in the worker.' };
       if (!await allowed(caller, question(title), signal)) return DENIED;
-      if (chat.lock(caller).on) return LOCKED;
+      if (isLocked(caller)) return LOCKED;
     }
     const result = chat.answer(args.chat, { request: args.request, answer: args.answer }, caller);
     return result.status === 200 ? { chat: args.chat, action: 'answered' } : { error: result.error, ...(ask.form && { guidance: CROSS_CHAT, form: ask.form }) };
@@ -1801,7 +1805,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     }
     if (args.text !== undefined) {
       // The lock, and the chat's own turn being an answer to another chat: no question leads to a second one.
-      if (chat.lock(caller).on) return LOCKED;
+      if (isLocked(caller)) return LOCKED;
       if (open) return { error: 'question-open', chat: open.chat, detail: 'You have a question open. Call ask_chat with no arguments to wait for its answer, or with cancel: true to drop it.' };
       const found = near(caller, args.chat), target = args.chat;
       // Beside: in the caller's project or linked to it by the user, and neither started the other. Checked now and again when the question's turn comes.
@@ -1844,7 +1848,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
         const me = asks.get(caller) === mine && !mine.waits && chat.info(caller);
         if (!me || (!woken && !awake(me))) return;
         const line = '[p9] ' + (chat.info(mine.chat)?.title ?? 'The chat you asked') + (outcome.error ? ' did not answer your question (' + outcome.error + ').' : ' answered your question.') + ' Call ask_chat with no arguments to read it.';
-        if (!awake(me)) return void chat.note(caller, line, 'p9').catch(() => {}); // stopped while the user was asked
+        if (!awake(me)) return void noteTo(caller, line); // stopped while the user was asked
         chat.prompt(caller, { text: line, ...(me.state === 'turn' && { when: 'steer' }) }, undefined, 'p9')
           .then((sent) => sent.status === 409 && chat.prompt(caller, { text: line, when: 'queue' }, undefined, 'p9')).catch(() => {});
       });
@@ -2000,7 +2004,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (chat.front(at) && !shelved(at)) return void lane(at, kind, text, key);
     const parent = chat.info(at);
     if (chat.notices?.()[kind] === 'message' && parent && !shelved(at) && awake(parent)) return void wake(parent, key, text);
-    chat.note(at, text, 'p9').catch(() => {});
+    noteTo(at, text);
   }
   // A line that starts the parent's turn: steered into a running one, else queued after it.
   // FIX1 (O125 point 2): the first send carries replaces too, and the held ID is kept from either path (steer held while a tool runs, or the 409 queue).
@@ -2021,7 +2025,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // lane -> the event lines sent since its last row (a queued line joins the batch: settled fires once it is drained); front -> its lane being made
   const laneIn = new Map(), making = new Map();
   // An event no lane could take (one could not be made, or its turn was refused) is a note on the front chat, never lost.
-  const lane = (front, kind, line, key) => void toLane(front, kind, line, key).catch(() => chat.note(front, line, 'p9').catch(() => {}));
+  const lane = (front, kind, line, key) => void toLane(front, kind, line, key).catch(() => noteTo(front, line));
   const laneFor = (front) => {
     const had = chat.backLane(front);
     if (had && chat.info(had)) return Promise.resolve(had);
@@ -2162,14 +2166,14 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     list_schedules: (args, caller) => (schedules ? { schedules: [...schedules.list(caller).map((x) => ({ ...x, by: 'agent' })), ...schedules.list(USER + caller).map((x) => ({ ...x, by: 'you' }))] } : NO_SCHEDULES),
     // Pause only: the user's schedule on this chat is theirs to resume, change or remove.
     pause_schedule: (args, caller) => {
-      if (chat.lock(caller).on) return LOCKED;
+      if (isLocked(caller)) return LOCKED;
       if (!schedules) return NO_SCHEDULES;
       const mine = schedules.save(caller, { id: args.id, paused: true }, caller);
       return mine.error === 'schedule-not-found' ? schedules.save(USER + caller, { id: args.id, paused: true }, caller) : mine;
     },
     chose_ask: (args, caller) => (userAsks ? userAsks.chose(caller, args) : NO_ASKS),
     withdraw_ask: (args, caller) => { if (!userAsks) return NO_ASKS; const { status, ...r } = userAsks.withdraw(args.askId, 'agent', caller); return r; },
-    remove_schedule: (args, caller) => (chat.lock(caller).on ? LOCKED : schedules ? schedules.remove(caller, args.id) : NO_SCHEDULES),
+    remove_schedule: (args, caller) => (isLocked(caller) ? LOCKED : schedules ? schedules.remove(caller, args.id) : NO_SCHEDULES),
     save_reply: (args, caller, _signal, conversation) => saveReply(caller, conversation, args),
     stop_chat: (args, caller) => stopChat(caller, args),
     list_chats: (args, caller) => listChats(caller),
