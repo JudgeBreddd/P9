@@ -244,7 +244,7 @@ export function SidebarNav({
     >
       {/* The chats, one list (first 10, the rest of a group they cut, and any running or waiting on you, then Show N more) */}
       <section data-slot="sidebar-chats" aria-label="Chats" className="flex flex-col gap-1.5">
-        {!threads.length && <div className="px-1 text-[11.5px] text-muted-foreground/70">No chats</div>}
+        {!threads.length && <div className="px-1 text-[11.5px] text-muted-foreground/[var(--thread-time,70%)]">No chats</div>}
         {shown.map((t) => (
           <ThreadCard
             key={t.id}
