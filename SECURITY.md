@@ -2610,7 +2610,8 @@ answers whichever screen the window loaded (https or http only).
     repository was public or private. If any of them has changed, nothing is sent.
   - *An edit* names the text it was made from. Changed on GitHub since, it is refused and yours stays in the box.
   - *Once.* A second press, or a retry after an answer that never came, finds the issue already made instead of making
-    another. An answer that never came is read back or reported as unknown, never as done.
+    another, unless that one was closed since. When GitHub does not list the account's newest issues, nothing is sent.
+    An answer that never came is read back or reported as unknown, never as done.
   - *Close* asks first. The confirm is bound to the account, repository, number and reason. The rest can be undone.
   - *A label* must be one the repository has, and a person one it offers. A form template opens on GitHub.
   - *Start a chat* puts only the issue's number in a new chat's message box, and nothing goes until you send it.
