@@ -113,6 +113,7 @@ import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { holdPlace } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
@@ -636,6 +637,9 @@ const PHONE_TABS: { id: "chat" | "usage" | "files" | "terminal" | "bento"; label
   { id: "terminal", label: "Terminal", Icon: SquareTerminalIcon },
   { id: "bento", label: "Bento", Icon: LayoutGridIcon },
 ]
+
+// A preview opens above the cards, whose reading place is held (hold-place.mjs): it is brought into view when it opens.
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" })
 
 function readCardHidden(): CardSection[] {
   if (typeof window === "undefined") return []
@@ -2903,7 +2907,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     )
 
     return (
-      <div data-slot="right-panel-stack" className="flex flex-col gap-3">
+      <div ref={holdPlace} data-slot="right-panel-stack" className="flex flex-col gap-3">
         {/* A pinned artifact, beside its own chat only; it comes back when that chat is opened again. */}
         {artifact && artPinned && (
           <div className={wrapClass}>
@@ -2916,7 +2920,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         )}
         {/* First, so a page is read whole at the top of the stack, not under the cards. */}
         {preview && (
-          <div className={wrapClass}>
+          <div key={preview.n} ref={intoView} className={wrapClass}>
             <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
           </div>
         )}

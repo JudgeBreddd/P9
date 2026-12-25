@@ -636,9 +636,10 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
 // A Capcom (front) chat with 30 workers, most of them done, one always busy, two waiting on an Ask, and a reviewer under a
 // worker waiting on one too: what a busy day's Capcom looks like. Its events keep coming while the test runs.
 const FRONT = '10000000-0000-4000-8000-000000000000', worker = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`, REVIEWER = '20000000-0000-4000-8000-000000000001';
-async function capcom(t, asked = true) {
+// phone: the page a phone gets, on a phone's screen: no desktop bridge, the same answers over fetch and a slower link.
+async function capcom(t, asked = true, phone = false) {
   const { server, browser } = await openDist(t);
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, colorScheme: 'dark', ...(phone && { hasTouch: true, isMobile: true }) });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const now = Date.now();
   // 1-3 work, 4-15 idle after their turn, 16-24 stopped, 25-30 archived.
@@ -653,12 +654,13 @@ async function capcom(t, asked = true) {
   const HISTORY = [{ cursor: 1, conversation: FRONT, type: 'user', at: now - 60000, data: { text: 'Start the list' } }];
   const MACROS = [1, 2, 3].map(n => ({ id: `m${n}`, name: `Macro ${n}`, kind: 'command', command: 'true' }));
   await page.addInitScript(({ LIST, HISTORY, ASKS, MACROS, FRONT, asked }) => {
+    window.__asks = ASKS;
     window.__queue = []; window.__wake = null;
     window.__push = (...e) => { window.__queue.push(...e); window.__wake?.(); };
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
-      if (action === 'asks') return { status: 200, body: { on: true, asks: asked ? ASKS : [] } };
+      if (action === 'asks') return { status: 200, body: { on: true, asks: asked ? window.__asks : [] } };
       if (action === 'macros') return { status: 200, body: { macros: MACROS } };
       if (action === 'macroRuns') return { status: 200, body: { runs: [{ id: 'r1', macro: 'm2', name: 'Macro 2', state: 'running', started: Date.now() - 5000, chat: FRONT }] } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 1 } };
@@ -670,9 +672,27 @@ async function capcom(t, asked = true) {
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY, ASKS, MACROS, FRONT, asked });
+  if (phone) {
+    await page.route(u => u.pathname === '/next/', async r => { const got = await r.fetch(); await r.fulfill({ response: got, body: (await got.text()).replace('<head>', '<head><meta name="p9-remote" content="1">') }); });
+    await page.addInitScript(() => {
+      const api = window.p9.chat; delete window.p9;
+      try { sessionStorage.setItem('p9-csrf', 'x'); localStorage.setItem('p9-csrf', 'x'); } catch {}
+      const real = window.fetch;
+      window.fetch = async (url, o = {}) => {
+        const u = new URL(String(url?.url ?? url), location.href), p = u.pathname, q = u.searchParams;
+        if (u.origin !== location.origin || /^\/(_astro|next|sw|manifest)/.test(p)) return real(url, o);
+        const say = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+        const name = p === '/chat' ? 'list' : p === '/chat/events' ? 'events' : p === '/projects' ? 'projects' : p === '/asks' ? 'asks' : /runs/.test(p) ? 'macroRuns' : /macros/.test(p) ? 'macros' : null;
+        if (!name) return say(404, { error: 'not-found' });
+        await new Promise(r => setTimeout(r, 60)); // a phone's link
+        const a = await api(name, { after: Number(q.get('after') || 0), ...(q.get('only') !== null && { only: q.get('only').split(',').filter(Boolean) }) });
+        return say(a.status, a.body);
+      };
+    });
+  }
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const row = name => page.locator('[data-slot="sidebar-thread"]', { has: page.locator('[data-slot="thread-title"]', { hasText: new RegExp(`^${name}$`) }) });
-  await row('Capcom').waitFor({ timeout: 15000 });
+  await (phone ? page.locator('[data-slot="composer"], [data-slot="chat-dock"]').first() : row('Capcom')).waitFor({ timeout: 15000 });
   // The busy workers keep talking: an event every 50 ms.
   await page.evaluate(([one]) => { let c = 100; setInterval(() => window.__push({ cursor: ++c, conversation: one, type: 'update', at: Date.now(), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x ' }, messageId: 'w1' } }), 50); }, [worker(1)]);
   const shot = async name => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); } };
@@ -751,5 +771,63 @@ test('/next card: an Asks list opened with no Ask comes into view under many wor
   await panel.locator('[data-ask-open]').waitFor({ timeout: 5000 });
   await page.waitForTimeout(500);
   assert.equal((await folder.boundingBox()).y, top, 'the card stays where it was read');
+  assert.deepEqual(errors, []);
+});
+
+for (const phone of [true, false]) test(`/next ${phone ? 'phone: the Workspace drawer' : 'desktop: the side cards'}: the line being read in an Ask stays where it is while workers and Asks above it change`, { timeout: 120000 }, async (t) => {
+  const { page, errors, ASKS } = await capcom(t, true, phone);
+  // An iPhone's browser keeps no place by itself (Chromium does: overflow-anchor).
+  await page.addStyleTag({ content: '* { overflow-anchor: none !important }' });
+  let c = 90000;
+  const push = (conversation, type, data) => page.evaluate(e => window.__push(e), { cursor: ++c, conversation, type, at: Date.now(), data });
+  const why = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the reason, long enough to read for a while on a phone.`).join('\n');
+  await page.evaluate(w => { window.__asks[0].why = w; }, why);
+  await push(ASKS[0].chat, 'ask', { ...ASKS[0], why });
+  const asks = page.getByRole('button', { name: 'Asks (3)' });
+  if (phone) await page.getByRole('button', { name: /^(Workspace panels|Toggle side cards|Open workspace|Workspace)/ }).filter({ visible: true }).first().tap();
+  await asks.click();
+  await page.locator('[data-ask-open]').nth(2).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(700); // the drawer has slid in and the list is in view
+  await page.evaluate(() => {
+    const stack = document.querySelector('[data-slot="right-panel-stack"]'), box = stack.parentElement;
+    const line = [...stack.querySelectorAll('p')].find(p => p.textContent.startsWith('Line 1 '));
+    window.__w = { box, stack, card: document.querySelector('[data-slot="workspace-panel"]'), list: document.querySelector('[data-slot="asks-panel"]'), line };
+    box.scrollTop += line.getBoundingClientRect().top - 60;
+  });
+  await page.waitForTimeout(300);
+  const at = () => page.evaluate(() => ({ y: Math.round(window.__w.line.getBoundingClientRect().top), top: Math.round(window.__w.box.scrollTop) }));
+  let was = await at();
+  assert.ok(was.top > 500, `the workers are above the Ask (scrolled ${was.top})`);
+  const same = async what => {
+    await page.waitForTimeout(500);
+    const now = await at();
+    assert.ok(Math.abs(now.y - was.y) <= 1, `${what}: the line moved ${now.y - was.y} px`);
+    assert.deepEqual(await page.evaluate(() => Object.entries(window.__w).filter(([, e]) => !e.isConnected).map(([k]) => k)), [], `${what}: the same drawer, card, list and text, not new ones`);
+  };
+  await push(worker(4), 'user', { text: 'go on' }); await same('an idle worker starts');
+  await push(worker(2), 'turn-end', { stopReason: 'end_turn' }); await same('a worker finishes');
+  await push(worker(7), 'archived', { archived: true }); await same('a worker is archived');
+  await push(worker(8), 'approval', { request: 5, title: 'Run it?', options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] }); await same('a worker needs an approval');
+  await push(worker(9), 'ask', { id: '90000000-0000-4000-8000-000000000001', chat: worker(9), folder: '/w', question: 'A new one?', options: ['Yes', 'No'], at: new Date().toISOString(), state: 'open' }); await same('a new Ask');
+  await push(ASKS[2].chat, 'ask', { ...ASKS[2], state: 'answered', answer: 'Yes' }); await same('another Ask is answered');
+  // The reader scrolls on: that is the new place.
+  await page.evaluate(() => { window.__w.box.scrollTop += 120; });
+  await page.waitForTimeout(200);
+  const on = await at();
+  assert.equal(on.y, was.y - 120, 'the scroll itself is left alone');
+  was = on;
+  await push(worker(10), 'archived', { archived: true }); await same('a worker is archived after a scroll');
+  // The window fell far behind (a phone asleep): every chat is read again, and the card's parts go and come back.
+  if (phone) {
+    await page.evaluate(id => window.__push(...Array.from({ length: 501 }, (_, i) => ({ cursor: 200000 + i, conversation: id, type: 'update', at: Date.now(), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'y ' }, messageId: 'w1' } }))), worker(1));
+    c = 300000;
+    await page.waitForTimeout(2500); await same('a full catch-up');
+  }
+  // At the top, the newest rows show: nothing is held.
+  await page.evaluate(() => { window.__w.box.scrollTop = 0; });
+  await page.waitForTimeout(200);
+  await push(worker(12), 'archived', { archived: true });
+  await page.waitForTimeout(500);
+  assert.equal((await at()).top, 0, 'at the top it stays at the top');
   assert.deepEqual(errors, []);
 });
