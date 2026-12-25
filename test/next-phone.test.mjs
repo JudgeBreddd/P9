@@ -3144,7 +3144,7 @@ test('a phone turns alerts on in Settings, picks what it gets, and turns them of
   await page.reload();
   await openAlerts();
   await alerts.getByText('This browser blocks alerts from P9.', { exact: false }).waitFor({ timeout: 15000 });
-  await page.evaluate(() => localStorage.setItem('t-said', 'granted'));
+  await page.evaluate(() => { localStorage.removeItem('t-answer'); localStorage.setItem('t-said', 'granted'); });
   await page.reload();
   await openAlerts();
   await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
