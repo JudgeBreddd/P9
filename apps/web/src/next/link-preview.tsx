@@ -58,7 +58,8 @@ export default function LinkPreview({ container, chat, store, github }: {
     let timer: number
     const close = () => { clearTimeout(timer); target = null; setResult(null) }
     const hover = (el: Element) => {
-      if (document.querySelector('[role="dialog"]:not([data-slot="link-preview"])')) return
+      // A toast is a dialog too, but not a modal one: a link beside it still shows its card.
+      if (document.querySelector('[role="dialog"]:not([aria-modal="false"]):not([data-slot="link-preview"])')) return
       const refEl = github ? el.closest<HTMLElement>("[data-github-reference]") : null
       if (refEl && container.contains(refEl) && refEl.matches(":hover")) {
         if (refEl === target) return

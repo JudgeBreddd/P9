@@ -4,7 +4,7 @@
 // none of its text goes into a message.
 import { createHash } from 'node:crypto';
 import { stillAuthorized } from './authority.mjs';
-import { ghApi, ghWhy, LIMITS } from './git-actions.mjs';
+import { ghApi, ghWhy, LIMITS, isCheckout } from './git-actions.mjs';
 import { MERGES } from './projects.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, OID = /^[0-9a-f]{40,64}$/;
@@ -66,29 +66,54 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     } catch { return refuse(502, 'gh-error'); }
   }
 
+  // What a list of pull requests asks for again at each row (find) is read once: kept until this run of code ends.
+  const now = new Map();
+  const once = (key, make) => { if (!now.size) queueMicrotask(() => now.clear()); if (!now.has(key)) now.set(key, make()); return now.get(key); };
+
   // Chats in a project linked to the repository.
   const chatsOf = (repo, archived) => {
     const linked = new Map(), yes = (project) => { if (!linked.has(project)) linked.set(project, same(link.projectGithub(project)?.repo, repo)); return linked.get(project); };
     return db.prepare('SELECT id, project FROM conversations WHERE project IS NOT NULL AND archived = ?').all(archived ? 1 : 0).filter((c) => yes(c.project)).map((c) => c.id);
   };
-  // Workers whose ledger row holds this PR's link.
-  const workersOn = (repo, number) => db.prepare("SELECT value FROM prefs WHERE key LIKE 'ledger:%'").all().flatMap(({ value }) => {
-    try { return Object.entries(JSON.parse(value)?.workers ?? {}).filter(([, w]) => { const m = PR_URL.exec(w?.pr ?? ''); return m && Number(m[2]) === number && same(m[1], repo); }).map(([id]) => id); } catch { return []; }
-  });
+  // Workers whose ledger row holds this PR's URL: latest `pr` or any earlier URL in `prs`.
+  const workersOn = (repo, number) => once('workers', () => db.prepare("SELECT value FROM prefs WHERE key LIKE 'ledger:%'").all().flatMap(({ value }) => {
+    try {
+      return Object.entries(JSON.parse(value)?.workers ?? {}).flatMap(([id, w]) => {
+        const links = [...new Set([...(w?.pr ? [w.pr] : []), ...(Array.isArray(w?.prs) ? w.prs : [])])];
+        return links.flatMap((u) => { const m = PR_URL.exec(u ?? ''); return m ? [{ id, repo: m[1], number: Number(m[2]) }] : []; });
+      });
+    } catch { return []; }
+  })).filter((w) => w.number === number && same(w.repo, repo)).map((w) => w.id);
   // A front chat's back lane is hidden from the user, so it is never a PR's chat.
-  const rows = (ids) => { const known = ids.filter((id) => UUID.test(id) && link.row(id) && !chat.laneOf(id)); return known.length ? chat.list(new Map(), known) : []; }; // last used first
+  const rows = (ids) => { const own = new Set(ids.filter((id) => UUID.test(id) && !chat.laneOf(id))); return own.size ? once('list', () => chat.list()).filter((c) => own.has(c.id)) : []; }; // last used first
+
+  // The chats last seen on a branch, in a project linked to the repository, last used first.
+  const onBranch = (repo, branch, archived = false) => rows(once(`${repo} ${archived}`, () => { const ids = new Set(chatsOf(repo, archived)); return ids.size ? link.chatsAt((id) => ids.has(id), archived) : []; }).filter((c) => c.branch === branch).map((c) => c.id));
+
+  // Every open chat on a branch, for a change that moves it under them: one of no linked project too, when its folder is
+  // a checkout of the repository.
+  async function allOn(repo, branch) {
+    const linked = new Set(chatsOf(repo, false)), at = link.chatsAt().filter((c) => c.branch === branch);
+    const here = await Promise.all(at.map((c) => linked.has(c.id) || isCheckout(c.folder, repo).catch(() => false)));
+    return rows(at.filter((_, i) => here[i]).map((c) => c.id));
+  }
 
   // The chat a PR belongs to: the user's own pick, a worker's PR link, the chat that opened it through P9 or was found
   // before, then a chat last seen on its branch. A fork's branch names nothing here. What is found is kept, so it
-  // outlives the branch and the folder.
-  function find(repo, number, branch) {
+  // outlives the branch and the folder. quick (a whole list): nothing is kept, as nobody opened the PR, and the archived
+  // chats' branches are not looked through, since the first look at each walks its events.
+  // Nobody known, in the PR's own view: the open front chat stands in (how 'fallback'). It is never kept and decides
+  // nothing about the PR, so the worker takes over as soon as its PR link is known.
+  function find(repo, number, branch, quick = false) {
     const key = 'pr-chat:' + at(repo, number), kept = get(key), had = kept?.chat && rows([kept.chat])[0];
     if (kept?.by === 'you' && (kept.chat === null || had)) return { chat: had || null, how: 'you' };
-    const on = (archived) => { const ids = branch ? new Set(chatsOf(repo, archived)) : null; return ids?.size ? rows(link.chatsAt((id) => ids.has(id), archived).filter((c) => c.branch === branch).map((c) => c.id))[0] : null; };
+    const on = (archived) => branch && !(archived && quick) ? onBranch(repo, branch, archived)[0] : null;
     const worker = rows(workersOn(repo, number)).sort((a, b) => a.archived - b.archived)[0];
     const [found, how] = worker ? [worker, 'worker'] : had && (kept.by === 'opened' || !had.archived) ? [had, kept.by] : [on(false) ?? had ?? on(true) ?? null, 'branch'];
-    if (found && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
-    return { chat: found, how: found ? how : null };
+    if (found && !quick && found.id !== kept?.chat) put(key, { chat: found.id, by: how });
+    if (found || quick) return { chat: found, how: found ? how : null };
+    const front = rows(chatsOf(repo, false).filter((id) => chat.front(id)))[0] ?? null;
+    return { chat: front, how: front ? 'fallback' : null };
   }
   const brief = (c) => ({ id: c.id, title: c.title, archived: c.archived });
   const projectOf = (id) => link.row(id)?.project ?? id;
@@ -103,7 +128,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     if (linkedRepo(id) !== repo) return refuse(409, 'github-link-changed');
     if (p.error) return p;
     const { chat: owner, how } = find(repo, n, p.branch), choices = rows(chatsOf(repo, false)).slice(0, MAX_CHOICES);
-    const setting = owner?.project && same(link.projectGithub(owner.project)?.repo, repo) ? owner.project : projectOf(id);
+    const setting = how !== 'fallback' && owner?.project && same(link.projectGithub(owner.project)?.repo, repo) ? owner.project : projectOf(id); // a stand-in chat's project decides nothing
     const pin = get('pr-auto:' + at(repo, n)), told = get('pr-verdict:' + at(repo, n));
     const github = p.latest && { APPROVED: 'approve', CHANGES_REQUESTED: 'changes' }[p.latest.state] ? { verdict: p.latest.state === 'APPROVED' ? 'approve' : 'changes', head: p.latest.commit?.oid, at: Date.parse(p.latest.submittedAt) || 0 } : null;
     const last = [github, told].filter(Boolean).sort((a, b) => b.at - a.at)[0];
@@ -269,7 +294,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
 
   return {
     read: async (id, number) => { const s = await look(id, number); return s.view ?? s; },
-    act, watch,
+    act, watch, find, allOn,
     // A pull request P9 opened from this chat (Open PR). The user's own pick stands.
     opened(id, repo, number) { const key = 'pr-chat:' + at(repo, number); if (get(key)?.by !== 'you') put(key, { chat: id, by: 'opened' }); },
   };
