@@ -101,6 +101,7 @@ export function ModelMenu({
   permissions = PERMISSIONS,
   note,
   byName = false,
+  leaving = false,
   className,
 }: {
   agents: ModelAgent[]
@@ -119,6 +120,9 @@ export function ModelMenu({
   note?: string
   // An empty chat: the click on another agent's name moves the chat there.
   byName?: boolean
+  // The chat is changing over to another agent: Reasoning, Speed and Permission are hidden (a pick would be lost with the
+  // old chat) and keep their room, so that no name moves under the pointer.
+  leaving?: boolean
   className?: string
 }) {
   const [open, setOpen] = React.useState(false)
@@ -319,7 +323,7 @@ export function ModelMenu({
           </div>
 
           {/* Right column: Reasoning levels */}
-          {efforts.length > 0 && <div data-slot="model-reasoning-column" className="flex flex-col gap-0.5 p-2">
+          {efforts.length > 0 && <div data-slot="model-reasoning-column" className={cn("flex flex-col gap-0.5 p-2", leaving && "invisible")}>
             <div className="px-2 pb-1 text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground">
               Reasoning
             </div>
@@ -355,7 +359,7 @@ export function ModelMenu({
         </div>
 
         {/* Footer: Speed toggle on left, Permissions control on right */}
-        {(speeds.length > 0 || permission) && <div className="border-t border-border bg-panel/80 px-2.5 py-2">
+        {(speeds.length > 0 || permission) && <div className={cn("border-t border-border bg-panel/80 px-2.5 py-2", leaving && "invisible")}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             {speeds.length > 0 && <ToggleGroup
               value={[config.speed]}
