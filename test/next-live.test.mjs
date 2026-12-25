@@ -697,7 +697,7 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   const a = s.chats.find(c => c.id === A);
   assert.equal(a.title, 'My name', "the agent's title does not replace a named one");
   assert.equal(a.state, 'needs-review');
-  assert.deepEqual(a.messages.filter(m => m.role === 'user').map(m => [m.author, m.text]), [['P9', 'a P9 note']], "P9's notes say P9 (its from is 'p9', not a chat) and stay in the thread");
+  assert.deepEqual(a.messages.filter(m => m.role === 'user' && !m.other).map(m => [m.author, m.text]), [['P9', 'a P9 note']], "P9's notes say P9 (its from is 'p9', not a chat) and stay in the thread");
   const named = () => store.getState().chats.find(c => c.id === A).messages.find(m => m.role === 'lane').events.map(e => e.label);
   assert.deepEqual(named(), ['Message from Old chat', 'Note from Old chat', 'Message from a deleted chat', 'Message from Old chat', 'Question from Old chat'], "another chat's are in the line, by kind and its title");
   assert.equal(new Set(a.messages.map(m => m.id)).size, a.messages.length, 'each message keeps its own id, not its sender\'s');

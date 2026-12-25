@@ -371,7 +371,7 @@ test('chat-events: a visual\'s pictures find their reply on an older page (Show 
 
 const turn = (n) => ({ conversation: 'c1', type: 'lane', data: { events: ['[p9] W' + n + ' ended its turn'], reply: 'told W' + n }, at: n });
 const reply = (s, text, mid) => applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', messageId: mid, content: { type: 'text', text } }));
-const drawnLane = (s) => toMessages(s).map((m) => (m.role === 'lane' ? 'lane' : m.role === 'steps' ? 'steps ' + m.steps?.length : m.text));
+const drawnLane = (s) => toMessages(s).filter((m) => !m.other).map((m) => (m.role === 'lane' ? 'lane' : m.role === 'steps' ? 'steps ' + m.steps?.length : m.text));
 
 test('lane line: every back-lane turn is in one line, directly above the newest front reply', () => {
   const s = chat();
@@ -425,6 +425,18 @@ test('lane line: a turn another chat\'s message started shows only the reply in 
   applyEvent(s, other({ text: 'do this' }, 1));
   reply(s, 'done', 'm1');
   assert.deepEqual(drawnLane(s), ['lane', 'done']);
+});
+
+test('lane line: a message from another chat still marks where its turn starts, with a row that is not drawn', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'mine' }, at: 1 });
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read a', status: 'completed' }));
+  reply(s, 'one', 'm1');
+  applyEvent(s, other({ text: 'do this' }, 2));
+  const rows = toMessages(s), start = rows.findLastIndex((m) => m.role === 'user');
+  assert.deepEqual([rows[start].other, rows[start].text], [true, 'do this'], 'the newest turn starts at the other chat\'s message');
+  assert.equal(rows.slice(start + 1).some((m) => m.role === 'steps'), false, 'the turn before it lends it no step');
+  assert.equal(rows.filter((m) => m.role === 'user').length, 2, 'each turn start counts');
 });
 
 test('lane line: entries from other chats are outside the newest-10 limit, in their place among the turns', () => {
