@@ -17,8 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import SECRETS from './secret-rules.mjs';
 import { AGENT_IDS } from './agents.mjs';
 import { reportFailure, short } from './failures.mjs';
-import { checkpoint } from './checkpoint.mjs';
-import { NOT_COPIED } from './ledger.mjs';
+import { checkpoint, NOT_COPIED } from './checkpoint.mjs';
 
 export const SCHEMA = 2; // PRAGMA user_version of memory.db; another value is set aside and rebuilt
 export const CAPTURE = 3; // bump when capture() changes what it writes: the next start rebuilds from the ledger
