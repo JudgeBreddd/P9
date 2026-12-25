@@ -943,12 +943,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const swappers = new Set();
   let remotePick = null, inputsAsk = null, previewOpen = null;
-  // What only a click runs loads at the first one (store-clicks.mjs). NO_CODE: why it did nothing when that code did not load.
-  const NO_CODE = 'this part of P9 did not load';
-  // Kept once loaded, so only the first click waits; a failed load is dropped, so the next click tries again.
+  // What only a click runs (store-clicks.mjs) loads once the page is up (run), or at a click before that: a page left open across
+  // an update has it already. NO_CODE: why a click did nothing when it did not load. A failed load is dropped, so the next click tries again.
+  const NO_CODE = 'this part of P9 did not load; if P9 was updated, reload the page';
   let clickCode = null;
-  const clicks = () => { clickCode ??= import('./store-clicks.mjs').then(m => m.storeClicks({ call, chats, card, refused, failedMacro, clicked, edits, keepEdit, closeEdit, editGone, editNote,
+  const clicks = () => { clickCode ??= import('./store-clicks.mjs').then(m => m.storeClicks({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote,
     fresh, replace, emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: m => previewOpen?.(m) })); clickCode.catch(() => { clickCode = null; }); return clickCode; };
+  // Why a macro did not start or stop, in the chat's note line; no text: its own words go, not a newer or another message.
+  const macroSaid = (id, macro, text) => {
+    const [m, was] = failedMacro.get(id) ?? [];
+    if (text) { refused.set(id, text); failedMacro.set(id, [macro, text]); } else if (m === macro && refused.get(id) === was) { refused.delete(id); failedMacro.delete(id); }
+    emit();
+  };
   const pickLost = id => { const s = chats.get(id); if (s) { s.swapNote = `The folder was not changed: ${NO_CODE}.`; emit(); } };
   // A worker's events may move its review record or queue (ready, a verdict, an item merged), which only the list carries:
   // read it again, at most once a second and a half while workers are busy (the old screen reads it again the same way).
@@ -1050,6 +1056,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
     show(userPicked && chats.has(active) ? active : pick()); flushNew();
+    setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
@@ -1529,9 +1536,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!run && m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
       else {
         const stop = run && call('stopMacro', { id: s.id, macro: run.macro, run: run.id }); // a Stop goes at once, whatever loads
-        clicks().then(c => c.toggleMacro(s, macroId, m, stop, trigger, done), () => {
-          done(); if (stop) return;
-          clicked.delete(key); refused.set(s.id, `${m.name} did not start: ${NO_CODE}.`); emit();
+        clicks().then(c => c.toggleMacro(s, macroId, m, stop, trigger, done), async () => {
+          const r = await stop; done();
+          if (stop) return macroSaid(s.id, macroId, r?.status !== 200 && `Not stopped (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}).`);
+          clicked.delete(key); macroSaid(s.id, macroId, `${m.name} did not start: ${NO_CODE}.`);
         });
       }
       return true;
@@ -1564,10 +1572,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (e.text === e.was) { closeEdit(e); return emit(); }
       // A phone with no signal is told at once: the call would hold the editor shut while it tries again.
       if (isRemotePhone() && offline()) { editNote(e.chat, EDIT + ' was not saved: this phone is offline. It is still open.'); return emit(); }
+      const lost = e.lost;
       e.saving = e.text; e.op = crypto.randomUUID(); e.lost = null; keepEdit(e); emit();
       await clicks().then(c => c.saveHeld(e, held), () => {
         if (edits.get(held) !== e) return;
-        e.saving = null; editNote(e.chat, EDIT + ` was not saved (${NO_CODE}). It is still open.`); keepEdit(e); emit();
+        const s = chats.get(e.chat); e.saving = null; e.lost = lost;
+        if (s?.loaded && !s.held?.some(h => h.id === held)) editGone(e, false); // its message left meanwhile
+        else { editNote(e.chat, EDIT + ` was not saved (${NO_CODE}). It is still open.`); keepEdit(e); }
+        emit();
       });
     },
     unhold(chatId, held, drop, now) {

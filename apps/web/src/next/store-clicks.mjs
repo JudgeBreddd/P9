@@ -1,5 +1,5 @@
 // What /next's live store (live-store.mjs) runs only after a click: a macro's run and output, a goal line's or queued edit's
-// save, a chat row's menu actions and the folder pickers. Loaded at the first such click, so it is not in /next's startup JS.
+// save, a chat row's menu actions and the folder pickers. Loaded once the page is up, so it is not in /next's startup JS.
 // A click's own guards (a double click, one save at a time) stay in the store, which holds them before this loads.
 import { mergeRun } from '../chat-events.mjs';
 import { touchScreen } from '../helpers.mjs';
@@ -13,7 +13,7 @@ const MACRO_WHY = { 'goal-refused': 'it has a character P9 does not keep, such a
 const code = (r, none = 'no answer') => r?.body?.error || (r?.status ? 'HTTP ' + r.status : none);
 
 // draw: emit, unless the store stopped; gone: a chat the daemon deleted; askInputs and preview: the page's own dialogs.
-export const storeClicks = ({ call, chats, card, refused, failedMacro, clicked, edits, keepEdit, closeEdit, editGone, editNote, fresh, replace, emit, EDIT, GOAL_FAIL, draw, gone, askInputs, preview }) => ({
+export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote, fresh, replace, emit, EDIT, GOAL_FAIL, draw, gone, askInputs, preview }) => ({
   async chatAction(chatId, what, v) {
     const s = chats.get(chatId); if (!s) return 'not-found';
     const id = chatId, r = await ({
@@ -50,17 +50,16 @@ export const storeClicks = ({ call, chats, card, refused, failedMacro, clicked, 
   // stop: the answer to a Stop already sent, else the macro starts. done: frees the store's one request per macro.
   async toggleMacro(s, macroId, m, stop, trigger, done) {
     // A retry that went through clears that macro's failed try's words (not a newer or another message).
-    const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error], text = what + (why ? ': ' + why : ` (${code(r)}).`); refused.set(s.id, text); failedMacro.set(s.id, [macroId, text]); emit(); };
-    const cleared = () => { const [id, text] = failedMacro.get(s.id) ?? []; if (id === macroId && refused.get(s.id) === text) { refused.delete(s.id); failedMacro.delete(s.id); } };
+    const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error], text = what + (why ? ': ' + why : ` (${code(r)}).`); macroSaid(s.id, macroId, text); };
     const changed = r => ['macro-changed', 'unknown-macro'].includes(r?.body?.error) && card.macroList(s);
     const took = r => { const c = chats.get(s.id); if (c && r.body?.run) mergeRun(c, r.body.run); };
-    if (stop) { const r = await stop; done(); if (r?.status === 200) { took(r); cleared(); emit(); } else fail(r, 'Not stopped'); return; }
+    if (stop) { const r = await stop; done(); if (r?.status === 200) { took(r); macroSaid(s.id, macroId); } else fail(r, 'Not stopped'); return; }
     // A macro with inputs asks for them first, through the page's ask (onAskInputs); Cancel (null) runs nothing, and the next click is a new one.
     const inputs = m.args?.length ? await askInputs(m)?.catch(() => null) : undefined;
     if (inputs === null) { clicked.delete(s.id + ':' + macroId); return done(); }
     const r = await call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) });
     done();
-    if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); if (m.openPreview && m.url) preview(m); } else { changed(r); fail(r, m.name + ' did not start'); }
+    if (r?.status === 201) { took(r); macroSaid(s.id, macroId); card.macroList(s); if (m.openPreview && m.url) preview(m); } else { changed(r); fail(r, m.name + ' did not start'); }
   },
   // e: the open edit, its words already marked saving; it may have closed while this loaded.
   async saveHeld(e, held) {

@@ -606,61 +606,119 @@ test('/next: a macro with inputs asks for them before it runs; Cancel runs nothi
   assert.deepEqual(errors, []);
 });
 
-// store-clicks.mjs loads at the first click that needs it. When it does not load, the click says so and nothing is sent; the
-// same click works once it loads.
-test('/next: a macro, the goal line and a chat row whose code did not load say so, send nothing, and work at the next try', { timeout: 60000 }, async (t) => {
+// store-clicks.mjs loads in the background once the page is up, or at a click before that. When it does not load, a click says
+// so and nothing is sent; the same click works once it loads.
+const CLICK_CODE = /\/store-clicks[-.][^/]*\.js(\?.*)?$/, NOT_LOADED = 'this part of P9 did not load; if P9 was updated, reload the page';
+// onCode: what a request for that file meets. runs: the macro runs the daemon lists.
+async function clickPage(t, onCode, runs = []) {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(({ LIST, HISTORY }) => {
-    window.sent = [];
+  await page.addInitScript(({ LIST, HISTORY, runs }) => {
+    window.sent = []; window.kept = HISTORY; window.later = []; let cur = 8;
+    window.push = (...events) => { for (const e of events) window.later.push({ at: Date.now(), ...e, cursor: ++cur }); };
     window.p9 = { chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
-      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events' && body.only) { if (body.only.length) window.reads = (window.reads ?? 0) + 1; return { status: 200, body: { events: window.kept.filter(e => body.only.includes(e.conversation)), cursor: cur } }; }
+      if (action === 'events') { await new Promise(r => setTimeout(r, 100)); return { status: 200, body: { events: window.later.splice(0), cursor: cur } }; }
       if (action === 'macros') return { status: 200, body: { macros: [{ id: 'm-lint', rev: 'r1', name: 'Lint', kind: 'command', command: 'pnpm lint', key: 'Alt+Shift+L' }] } };
-      if (action === 'macroRuns') return { status: 200, body: { runs: [], goal: 'Ship 0.2' } };
+      if (action === 'macroRuns') return { status: 200, body: { runs, goal: 'Ship 0.2' } };
       if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
       if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
-      if (['goalLine', 'runMacro', 'archiveChat'].includes(action)) window.sent.push(action);
+      if (['goalLine', 'runMacro', 'archiveChat', 'stopMacro', 'heldText'].includes(action)) window.sent.push(action);
       if (action === 'goalLine') return { status: 200, body: { goal: body.text } };
       if (action === 'runMacro') return { status: 201, body: { run: { id: 'r1', macro: body.macro, state: 'running', started: Date.now() } } };
+      if (action === 'stopMacro') return window.stopAnswer ?? { status: 500, body: {} };
       if (action === 'archiveChat') return { status: 200, body: {} };
       return new Promise(() => {});
     } };
-  }, { LIST, HISTORY });
-  let asked = 0;
-  await page.route(/\/store-clicks[-.][^/]*\.js(\?.*)?$/, (route) => { asked++; return route.abort(); });
+  }, { LIST, HISTORY, runs });
+  await page.route(CLICK_CODE, onCode);
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.locator('[data-macro-id="m-lint"]').waitFor({ timeout: 15000 });
   await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship 0.2');
-  assert.equal(asked, 0, 'opening the window does not ask for it');
-  const goal = page.getByRole('textbox', { name: 'Goal' }), sent = () => page.evaluate(() => window.sent);
   const archive = async () => { await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).hover(); await page.getByRole('button', { name: 'More for Old chat' }).click(); await page.getByRole('menuitem', { name: 'Archive', exact: true }).click(); };
+  return { page, errors, archive, sent: () => page.evaluate(() => window.sent), row: page.locator('[data-macro-id="m-lint"]') };
+}
 
-  await page.keyboard.press('Alt+Shift+L');
-  await page.getByText('Lint did not start: this part of P9 did not load.').waitFor({ timeout: 5000 });
+test('/next: a macro, the goal line and a chat row whose code did not load say so, send nothing, and work at the next try', { timeout: 60000 }, async (t) => {
+  let asked = 0;
+  const { page, errors, archive, sent, row } = await clickPage(t, (route) => { asked++; return route.abort(); });
+  for (const end = Date.now() + 10000; !asked;) { assert.ok(Date.now() < end, 'it loads in the background with no click'); await page.waitForTimeout(50); }
+  await page.waitForTimeout(200);
+  assert.equal(await page.getByText('did not load').count(), 0, 'a background load that fails says nothing');
+  const goal = page.getByRole('textbox', { name: 'Goal' });
+
   await goal.fill('Ship 0.3');
   await goal.press('Enter');
-  await page.getByText('(this part of P9 did not load).').first().waitFor({ timeout: 5000 });
+  await page.getByText(`(${NOT_LOADED}).`).first().waitFor({ timeout: 5000 });
   assert.equal(await goal.inputValue(), 'Ship 0.3', 'the text stays in the box');
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT click-code-failed ' + (await page.screenshot()).toString('base64'));
   await archive();
-  await page.locator('[data-slot="row-note"]').getByText('That did not work (this part of P9 did not load).').waitFor({ timeout: 5000 });
+  await page.locator('[data-slot="row-note"]').getByText(`That did not work (${NOT_LOADED}).`).waitFor({ timeout: 5000 });
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Alt+Shift+L');
+  await page.getByText(`Lint did not start: ${NOT_LOADED}.`).waitFor({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT click-code-failed ' + (await page.screenshot()).toString('base64'));
   assert.deepEqual(await sent(), [], 'nothing went to the daemon');
-  assert.ok(asked > 0);
 
   await page.unrouteAll();
+  await page.keyboard.press('Alt+Shift+L');
+  await page.locator('[data-macro-id="m-lint"][data-running="true"]').waitFor({ timeout: 5000 });
+  assert.equal(await page.getByText('Lint did not start').count(), 0, 'the macro\'s own retry clears its words');
   await goal.focus();
   await goal.press('Enter');
   await page.waitForFunction(() => window.sent.includes('goalLine'), null, { timeout: 5000 });
-  await page.evaluate(() => document.activeElement?.blur());
-  await page.keyboard.press('Alt+Shift+L');
-  await page.locator('[data-macro-id="m-lint"][data-running="true"]').waitFor({ timeout: 5000 });
   await archive();
   await page.locator('[data-slot="row-note"]').getByText('Archived Old chat').waitFor({ timeout: 5000 });
-  assert.deepEqual(await sent(), ['goalLine', 'runMacro', 'archiveChat']);
-  assert.equal(await page.getByText('this part of P9 did not load').count(), 0, 'the words are gone');
+  assert.deepEqual(await sent(), ['runMacro', 'goalLine', 'archiveChat']);
+  assert.equal(await page.getByText('did not load').count(), 0, 'the words are gone');
+  assert.equal(await row.getAttribute('data-running'), 'true');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a page left open across an update still archives a chat, its click code loaded after the first paint', { timeout: 60000 }, async (t) => {
+  const { page, errors, archive } = await clickPage(t, (route) => route.continue());
+  const code = () => page.evaluate(() => performance.getEntriesByType('resource').find(e => /\/store-clicks[-.]/.test(e.name) && e.responseEnd)?.startTime ?? null);
+  let at; for (const end = Date.now() + 10000; (at = await code()) == null;) { assert.ok(Date.now() < end, 'it loads with no click'); await page.waitForTimeout(50); }
+  const paint = await page.evaluate(() => performance.getEntriesByName('first-contentful-paint')[0].startTime);
+  assert.ok(at > paint, `asked for at ${at} ms, after the first paint at ${paint} ms`);
+  await page.unrouteAll();
+  await page.route('**/_astro/**', (route) => route.fulfill({ status: 404, body: 'not found' })); // the update took the old build's files
+  await archive();
+  await page.locator('[data-slot="row-note"]').getByText('Archived Old chat').waitFor({ timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a macro\'s Stop that fails says so when its code did not load, and one that works clears the words', { timeout: 60000 }, async (t) => {
+  const { page, errors, sent } = await clickPage(t, (route) => route.abort(), [{ id: 'r1', macro: 'm-lint', state: 'running', started: Date.now() }]);
+  await page.locator('[data-macro-id="m-lint"][data-running="true"]').waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Stop Lint', exact: true }).click();
+  await page.getByText('Not stopped (HTTP 500).').waitFor({ timeout: 5000 });
+  assert.deepEqual(await sent(), ['stopMacro'], 'the Stop itself went');
+  await page.evaluate(() => { window.stopAnswer = { status: 200, body: { run: { id: 'r1', macro: 'm-lint', state: 'ended', started: 1, ended: 2 } } }; });
+  await page.getByRole('button', { name: 'Stop Lint', exact: true }).click();
+  await page.getByText('Not stopped').waitFor({ state: 'detached', timeout: 5000 });
+  assert.deepEqual(await sent(), ['stopMacro', 'stopMacro']);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a queued message that left while its edit\'s code failed to load gives the words back to the box', { timeout: 60000 }, async (t) => {
+  let fail; const failing = new Promise((r) => { fail = r; });
+  const { page, errors, sent } = await clickPage(t, async (route) => { await failing; return route.abort(); });
+  await page.evaluate((A) => window.push({ conversation: A, type: 'held', data: { id: 'h1', text: 'then fix the docs', when: 'queue' } }), A);
+  await page.getByRole('button', { name: 'Edit it where it waits' }).click();
+  const editor = page.getByRole('textbox', { name: 'Edit this queued message (Enter saves, Esc cancels)' });
+  await editor.fill('then fix the docs and tests');
+  await editor.press('Enter');
+  // The window fell a full page of events behind, so it reads the chat again: the message is not in it any more.
+  await page.evaluate((B) => { window.reads = 0; window.push(...Array.from({ length: 500 }, () => ({ conversation: B, type: 'noop', data: {} }))); }, B);
+  await page.waitForFunction(() => window.reads > 0, null, { timeout: 5000 });
+  await page.waitForTimeout(300);
+  fail();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value === 'then fix the docs and tests', null, { timeout: 5000 });
+  await page.getByText('was not saved: the message left first', { exact: false }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await sent(), []);
   assert.deepEqual(errors, []);
 });
 
