@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openLedger, NOT_COPIED } from '../apps/server/ledger.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
+import { NOT_COPIED } from '../apps/server/checkpoint.mjs';
 import { boot, call, events, until } from './delegate-helpers.mjs';
 
 const text = (event) => event.data?.content?.text;
