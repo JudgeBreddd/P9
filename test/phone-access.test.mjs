@@ -528,7 +528,7 @@ test('at 390 px a phone commits, edits a macro, links a checkout and adds a skil
   await skills.getByRole('button', { name: 'Add skill' }).click();
   const added = page.getByRole('dialog', { name: 'phone-project' });
   await added.getByRole('button', { name: 'Switch on', exact: true }).waitFor();
-  assert.deepEqual(await sticksOut(page, '[data-slot="dialog-content"]'), [], 'the skill window fits 390 px');
+  assert.deepEqual(await sticksOut(page, '[data-slot="skill-window"]'), [], 'the skill window fits 390 px');
   await both(page, 'phone-skill-added');
   await added.getByRole('button', { name: 'Switch on', exact: true }).click();
   await skills.locator('[data-slot="project-skill"][data-on]').waitFor();
