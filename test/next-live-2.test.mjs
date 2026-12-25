@@ -1589,6 +1589,73 @@ test('/next live: Open plan on a plan approval and Open beside the plan bar show
   assert.deepEqual(errors, []);
 });
 
+test('/next live: a full-screen artifact keeps its size while it fades out, and its title shows whole letters', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact panel Shipping page\n<p>x</p>\n```\n' }, messageId: 'm3' });
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => action === 'list' ? { status: 200, body: { conversations: LIST, lists: {} } }
+      : action === 'events' && body.only ? { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } }
+      : new Promise(() => {}) };
+  }, { LIST, HISTORY: [...HISTORY, art] });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: 'Artifacts (1)' }).click();
+  const shot = async name => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
+  const view = page.locator('[data-slot="artifact-view"]'), row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Shipping page HTML', exact: true });
+  const button = name => view.getByRole('button', { name, exact: true });
+  const full = page.locator('[data-slot="artifact-view"][data-full]');
+  // A new size is slid to, so it is read once the slide has ended.
+  const size = () => view.evaluate(async e => { e.offsetWidth; await Promise.all(e.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))); return [e.offsetWidth, e.offsetHeight]; });
+  const ended = () => page.evaluate(() => Promise.all(document.querySelector('[data-slot="artifact-view"]').getAnimations().map(a => a.finished)));
+  const title = async (what) => {
+    const [text, line] = await view.getByRole('heading', { name: 'Shipping page' }).evaluate(e => [e.scrollHeight, e.clientHeight]);
+    assert.ok(text <= line, `${what}: the title's letters are ${text} px high in a line of ${line} px`);
+  };
+  await row.click();
+  await ended();
+  const normal = await size();
+  await shot('artifact-title-window');
+  await title('in a window');
+  for (const [what, leave] of [['Escape', () => page.keyboard.press('Escape')], ['Back to list', () => button('Back to list').click()], ['Pin', () => button('Pin').click()]]) {
+    if (!(await view.count())) await row.click();
+    assert.deepEqual(await size(), normal, what + ': it opens in a window, whatever it was closed as');
+    await button('Full screen').click();
+    await full.waitFor();
+    assert.deepEqual(await size(), [1440, 900], what + ': full screen');
+    await ended();
+    if (what === 'Escape') { await shot('artifact-title-full'); await title('full screen'); }
+    // The fade out held still, so its size can be read.
+    const held = await page.addStyleTag({ content: '[data-slot="artifact-view"][data-closed] { animation-duration: 60s !important; }' });
+    await leave();
+    await page.waitForFunction(() => document.querySelector('[data-slot="artifact-view"][data-closed]')?.getAnimations().length);
+    assert.deepEqual(await size(), [1440, 900], what + ': it keeps the whole screen while it fades');
+    await held.evaluate(el => { document.querySelector('[data-slot="artifact-view"]').getAnimations().forEach(a => a.finish()); el.remove(); });
+    await view.waitFor({ state: 'detached' });
+  }
+  // Pinned from full screen: the card says pinned, not full screen; Full screen there fills the screen, Pin there gives the window.
+  const card = page.locator('[data-slot="artifact-pinned"]');
+  const pressed = name => card.getByRole('button', { name, exact: true }).getAttribute('aria-pressed');
+  await card.waitFor();
+  assert.deepEqual([await pressed('Pin'), await pressed('Full screen')], ['true', 'false']);
+  await card.getByRole('button', { name: 'Full screen', exact: true }).click();
+  await full.waitFor();
+  assert.deepEqual(await size(), [1440, 900], 'from the card to full screen');
+  await button('Pin').click();
+  await view.waitFor({ state: 'detached' });
+  await card.getByRole('button', { name: 'Pin', exact: true }).click();
+  await view.waitFor();
+  assert.deepEqual(await size(), normal, 'from the card to its window');
+  await ended();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await size();
+  const left = (await view.boundingBox()).x;
+  assert.ok(left >= 0, 'the window is inside the phone-sized screen: ' + left);
+  await title('on a phone-sized window');
+  await shot('artifact-title-phone');
+  assert.deepEqual(errors, []);
+});
+
 test('/next live: a chat starts with no sample chips; an artifact opens in its frame from its chip or its row, which add no chip', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
