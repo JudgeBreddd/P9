@@ -134,7 +134,19 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
   await said.filter({ hasText: 'Pull request #7 is ready for review.' }).waitFor();
   assert.deepEqual((await sent())[0], { action: 'ready', root: '/w', branch: 'feat/x', number: 7, prHead: 'abc1234' });
   // Fix: the task goes into the chat's box, nothing is sent.
-  await prGo.filter({ hasText: 'Fix' }).click();
+  const fix = prGo.filter({ hasText: 'Fix' });
+  await fix.evaluate(button => {
+    // The Ready toast is still up. Check where focus goes in the frame after Fix.
+    window.fixFocus = new Promise(resolve => {
+      window.addEventListener('click', function onFix(event) {
+        if (!button.contains(event.target)) return;
+        window.removeEventListener('click', onFix);
+        requestAnimationFrame(() => resolve(document.activeElement?.getAttribute('aria-label')));
+      });
+    });
+  });
+  await fix.click();
+  assert.equal(await page.evaluate(() => window.fixFocus), 'Message composer');
   const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
   await page.waitForFunction(() => /failing checks/.test(document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]')?.value));
   assert.equal(await box.inputValue(), 'Pull request #7 (Add the thing) has failing checks:\n- lint https://ci.example/1\nFind why each fails, fix it, and push.');
@@ -3480,7 +3492,9 @@ test('/next: Settings → Chat Focus sets Notices, Archive unused chats, Stop id
   await w.getByText('Set by hand in p9.slice, so P9 leaves it alone.').waitFor();
   assert.deepEqual([await pick('Memory P9 may use').innerText(), await pick('Memory P9 may use').isDisabled()], ['6G', true]);
   await again(() => { window.limit = { ...window.limit, kind: 'none', max: null }; });
-  await w.getByText('Only on Linux, with P9 installed as a service.').waitFor();
+  await w.getByText('A set limit needs Linux, with P9 installed as a service.').waitFor();
+  assert.equal(await w.getByText('idle chats go to swap first').count(), 0, 'nothing is swapped without a limit');
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT settings-no-limit ' + (await page.screenshot()).toString('base64')); }
   assert.equal(await pick('Memory P9 may use').innerText(), 'Not set');
   await again(() => { window.limitStatus = 404; });
   await w.getByText('Memory P9 may use: the P9 this window is on does not have it yet.').waitFor();

@@ -27,6 +27,7 @@ import { deleteOld } from './retention.mjs';
 import { chatSlice, idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
 import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
 import { biggestCommand, stopCommand } from './chat-command.mjs';
+import { ownMachine, ownPrograms } from './own-programs.mjs';
 const P9_IDLE_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_IDLE_CHECK_MS) > 0 ? Number(process.env.P9_IDLE_CHECK_MS) : 300_000; // tests: check sooner
 const P9_KEEP_WARM_MS = process.env.P9_TEST_HOME && Number(process.env.P9_KEEP_WARM_MS) > 0 ? Number(process.env.P9_KEEP_WARM_MS) : 60_000;
 const P9_LIMIT_CHECK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_LIMIT_CHECK_MS) > 0 ? Number(process.env.P9_LIMIT_CHECK_MS) : 30_000;
@@ -211,18 +212,21 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only, kept: (id) => mcp.ownerAsks?.warm.kept(id) }); // the idle-chats stop
   // Near p9.slice's cap, the oldest quiet chat stops (memory-guard.mjs). Tests name a fake slice folder.
   const testing = process.env.P9_TEST_HOME;
-  const slice = testing ? process.env.P9_TEST_SLICE : chatSlice();
-  const machineNow = () => (!testing ? readMachine() : process.env.P9_TEST_MACHINE ? readMachine({ proc: process.env.P9_TEST_MACHINE, cgroup: process.env.P9_TEST_MACHINE }) : Promise.resolve(null));
+  const own = process.platform === 'linux' ? null : ownPrograms(); // no slice there: P9 adds up its own programs
+  const slice = own ? null : testing ? process.env.P9_TEST_SLICE : chatSlice();
+  const unitOf = (id) => chat.scopes().find((c) => c.id === id)?.unit;
+  const machineNow = () => (!testing ? (own ? ownMachine() : readMachine()) : process.env.P9_TEST_MACHINE ? readMachine({ proc: process.env.P9_TEST_MACHINE, cgroup: process.env.P9_TEST_MACHINE }) : Promise.resolve(null));
   // What a memory limit is judged by: this machine's RAM and what P9 holds that the kernel cannot drop.
   const memoryRoom = async () => {
     const [m, r] = await Promise.all([machineNow(), slice ? readSlice(slice) : null]);
     return { ...(m && { total: m.total }), used: r?.held ?? 0 };
   };
-  const memory = startMemoryGuard({ dir: slice, machine: machineNow,
+  const ownJob = own ? { job: (id) => own.job(unitOf(id)) } : {}; // a job its agent left running, where no scope tells
+  const memory = startMemoryGuard({ dir: slice, machine: machineNow, ...(own && { whole: () => own.read(chat.scopes().map((c) => c.unit)), part: async (unit) => own.size(unit) }),
     scopes: () => chat.scopes(),
     // The chats that could stop now, by the idle stop's own rules, none stopped.
-    idle: () => { const ids = []; stopUnused({ chat, db: ledger.db, oldest: Infinity, stop: (id) => { ids.push(id); return true; } }); return ids; },
-    command: async (folder) => biggestCommand(folder),
+    idle: () => { const ids = []; stopUnused({ chat, db: ledger.db, oldest: Infinity, ...ownJob, stop: (id) => { ids.push(id); return true; } }); return ids; },
+    command: async (folder) => (own ? own.biggest(folder) : biggestCommand(folder)),
     tell: (id, text) => { chat.remark(id, text).catch(() => {}); },
     // Under the test home it checks only when a test asks, so a slow test machine says nothing to other tests' screens.
     everyMs: testing ? Number(process.env.P9_MEMORY_CHECK_MS) || 0 : undefined,
@@ -232,7 +236,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       const list = chat.list(undefined, chat.liveFamily()), byId = new Map(list.map((c) => [c.id, c]));
       const live = list.filter((c) => chat.isLive(c.id)).map((c) => ({ id: c.id, state: c.state }));
       if (level !== 'at' && !chat.stopAfter()) return { live, stopped: [] };
-      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, except, ...(level === 'at' ? { job: () => false } : {}) }).map((id) => ({ id, title: byId.get(id)?.title })) };
+      return { live, stopped: stopUnused({ chat, db: ledger.db, oldest: 1, list, except, ...(level === 'at' ? { job: () => false } : ownJob) }).map((id) => ({ id, title: byId.get(id)?.title })) };
     } });
   // archived = done with: stop it once idle. Archives in one turn (the unused-chats check's many) share one pass.
   let archivedNow = null;
@@ -294,7 +298,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   let auth = null; // made with the phone listener: at the start with the remote flags, or later by openRemote below
   links = createMachineLinks({ db: ledger.db, machine });
-  // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
+  // Server mode's Dev Focus (threat model row 50): Linux and Mac daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
   // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): pv.sock (0600) beside it, the tunnel's third forward.
   const preview = transport === 'unix' && state ? previewSock(path.join(state, 'pv.sock'), macros.previewAllowed) : null;
@@ -883,11 +887,15 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/held-text', async (c) => reply(c, chat.editHeld(c.req.param('id'), await json(c), c.req.header('x-p9-op'))));
   // Stop command (memory-guard.mjs): ends the one command a memory notice named, never the chat.
   api.post('/chat/:id/stop-command', async (c) => {
-    const body = await json(c), unit = chat.scopeOf(c.req.param('id'));
+    const body = await json(c), unit = unitOf(c.req.param('id'));
     if (!body || typeof body !== 'object' || Object.keys(body).sort().join() !== 'pid,start' || !Number.isSafeInteger(body.pid) || !/^\d{1,20}$/.test(body.start)) return c.json({ error: 'bad-request' }, 400);
+    if (own && unit) return reply(c, await own.stop(chat.scopes().map((x) => x.unit), unit, body));
     return reply(c, unit && slice ? await stopCommand(path.join(slice, unit + '.scope'), body) : { status: 409, error: 'command-gone' });
   });
   api.post('/chat/:id/stop', async (c) => reply(c, await chat.stop(c.req.param('id'), c.req.header('content-type') ? await json(c) : {})));
+  // Switch the chat to another agent (chat.mjs switch): its plan's room is read here, as a worker's start reads it.
+  api.post('/chat/:id/switch', async (c) => reply(c, await chat.switch(c.req.param('id'), await json(c), { limits: (await usageNow()).limits })));
+  api.post('/chat/:id/handover/skip', (c) => reply(c, chat.skipHandover(c.req.param('id'))));
   // Hand off (PH5): the chat stops; a new P9 terminal opens in its folder with the claude command typed in. The user
   // presses Enter, so nothing reaches claude.ai before they do.
   api.post('/chat/:id/handoff', async (c) => {

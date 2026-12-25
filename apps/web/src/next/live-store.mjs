@@ -2,7 +2,7 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (the Files and Tasks panels, a project's scripts) still comes from base, the fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, answerContent } from '../chat-events.mjs';
+import { applyEvent, agentKey, SWITCHED, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { defaultEffort } from '../../../../packages/protocol/effort.mjs';
 import { raises } from '../../../../packages/protocol/index.mjs';
@@ -110,8 +110,11 @@ const partsOf = e => {
 // Plain data (a message as toMessages makes it) equal all the way down.
 export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)
   && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && same(a[k], b[k])));
-export function toMessages(s, titleOf = () => null, skip = null) {
-  const out = [], lane = [], author = NAMES[s.agent] ?? s.agent;
+export function toMessages(s, titleOf = () => null, skip = null, div = null) {
+  const out = [], lane = [];
+  // A reply is named by the agent that wrote it: in a switched chat, the ones above a divider by the agent it left.
+  const first = s.events.find(e => e.t === 'switched')?.from ?? s.agent;
+  let author = NAMES[first] ?? first;
   let front = null; // the chat agent's newest reply, where the back lane's line goes
   let last = null; // that reply while later text would still join it (chat-events sameReply): a working agent may still add to it
   // An Ask (apply's 'ask', above): one block, where it was first asked, in its newest state (Show earlier can put an older
@@ -169,6 +172,8 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && stamp(e.at)) });
     // An agent not signed in here: its error has the old screen's Sign in, which opens the setup wizard.
     // level colours it (an error red, a warning amber); restart: an agent asked for a restart of P9 (request_restart).
+    // A switch to another agent: one line where it happened. div: its words (switch-store.mjs divider), once that has loaded.
+    else if (e.t === 'switched') { author = NAMES[e.to] ?? e.to; if (div) out.push({ id, role: 'steps', switched: div(e), ...(e.at && stamp(e.at)) }); }
     else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
@@ -214,7 +219,8 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
 
 // sendCap: how long a send keeps asking under its one ID (liveCall); a source checkout's test run can shorten it.
 // usage: the plan windows' read (window.p9.usage) for the card (live-card.mjs). pickFolder: the window's folder picker.
-export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000, preload = globalThis.window?.p9?.agents, usage = globalThis.window?.p9?.usage, pickFolder = globalThis.window?.p9?.pickFolder, peer = false) {
+// loadSwitch: reads the part that changes a chat's agent (switch-store.mjs), which is not in the startup JS.
+export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCap = globalThis.window?.p9?.sendCap || 600000, preload = globalThis.window?.p9?.agents, usage = globalThis.window?.p9?.usage, pickFolder = globalThis.window?.p9?.pickFolder, peer = false, loadSwitch = () => import('./switch-store.mjs')) {
   const chats = new Map(), listeners = new Set();
   const cachedTails = new Map();
   let cachedConvs = null, cacheTimer = null, prefetching = false, userPicked = false;
@@ -430,7 +436,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let creating = 0;
   let profiles = [];
   const fresh = s => !!s?.loaded && s.more === undefined && !busy(s) && !swaps.has(s.id) && !s.events.some(e => e.t === 'user');
+  // The menu of an empty chat, also while it is being replaced (swapTo: the agent it goes to, shown as picked until the change ends).
+  const offers = s => !!s && !s.profile && !!agentList && (fresh(s) || swaps.has(s.id));
   const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
+  // A chat with a message in it keeps its thread when another agent's model is picked in its menu (the daemon's
+  // switch), where an empty chat is replaced. Both (switch-store.mjs) load when a chat's menu is first drawn, or with
+  // the first change-over, and the screen draws again then. A load that failed is tried again after 3 s, not at every draw.
+  let sw = null, swLoad = null;
+  const needSw = () => swLoad ??= loadSwitch().then(m => { sw = m.makeSwitch(chats, call, emit, busy, live, () => agentList, () => profiles, card.limits, () => stopped, NAMES, PROFILE_AGENT, swaps, made, hidden, stubOf, swappers, show, () => active, created, swapEnd, fresh, replace); emit(); }, () => { setTimeout(() => { swLoad = null; }, 3000); });
   // What the chat itself still runs: the turn, an ask it waits on, or background tasks past the turn. The side bar's Stop session
   // shows for it and the status line counts it as running.
   const runs = s => s.state !== 'stopped' && !!(s.working || s.pending || s.tasks);
@@ -469,7 +482,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
     report: (c => c ? { key: reportKey(s, c), text: c.text, worker: chats.get(c.id.slice(6))?.title ?? null } : null)(reportOf(s)),
     goal: (plan => s.front && plan.length ? statusOf(plan) : s.goal?.objective ? { title: s.goal.objective, steps: plan, ...(plan.length && { plan: planMd(s) }), agent: { status: s.goal.status ?? 'active', checks: s.goal.iterations ?? 0, lastCheck: s.goal.lastReason ?? null, fixed: !sendable(s) } } : plan.length ? { title: 'Plan', steps: plan, plan: planMd(s) } : null)(planSteps(s)),
-    messages: s.id === active && s.loaded ? keep([...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s))), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m)) : [], loading: s.id === active && !s.loaded,
+    messages: s.id === active && s.loaded ? keep([...toMessages(s, id => chats.get(id)?.title, reportLine(s, reportOf(s)), sw?.divider), ...phoneQueue(s.id), ...workerAsks(s)].map(m => m.ask && answered.has(m.id.replace(':ask:', ':')) ? { ...m, ask: { ...m.ask, sending: true } } : m.userAsk ? { ...m, userAsk: askOf(m.userAsk) } : m)) : [], loading: s.id === active && !s.loaded,
     // The user's own prompts, oldest first, for Up and Down in the box: not another chat's, a note, an answer or one joined from several senders.
     prompts: s.id === active ? ownPrompts(s.events) : [],
     // The agent's guess at the next message, for the empty box; not one the user dismissed (dropGuess), nor behind a send on its way, nor where nothing can be sent.
@@ -486,6 +499,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     folderPick: !s.project && fresh(s), // an empty chat outside a project can start again in another folder (pickFolder)
     // The lost picks, also on the line above the box: a send from the box with the menu shut still says what goes without.
     pickNote: s.id === active ? [said(live(s).lost), s.swapNote].filter(Boolean).join(' ') || null : null,
+    // A switched chat whose new agent is still owed its handover: it goes in front of the next message. The line above
+    // the box says so, and its x switches back (cancelSwitch).
+    handoverTo: s.id === active && sw?.due(s) || null,
+    handoverBack: s.id === active && !!sw?.back(s),
   });
   // The card's rows are the open chat's, never the seeded ones: empty until the chat has loaded.
   const NO_CARD = { goal: null, macros: [], usage: { windows: [] }, artifacts: [], changes: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] }, git: { st: null, run: null } };
@@ -518,7 +535,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -563,7 +580,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const startOn = (g, p) => { const mine = p ? p === eff && startEffort : starts?.[g]?.model, m = starts ? listDef[g] : listMark[g] ?? listDef[g];
       return mine && (p ? p.options : lastModels[g]?.options)?.some(o => o.value === mine) ? mine : p ? m?.pickers?.[p.id] : m?.model; };
     const dflt = (g, p, o) => !s?.profile && !String(g).startsWith('profile:') && !/default/i.test(o.name) && o.value === startOn(g, p) ? o.name + ' (Default)' : o.name;
-    const name = s?.profile?.name || runner?.name || NAMES[a] || a, choices = p => p ? p.options.map(o => ({ value: o.value, label: dflt(a, p, o) })) : [];
+    const name = s?.profile?.name || runner?.name || NAMES[a] || a;
+    // sm: a started chat's rail and the other agents' rows (switch-store.mjs menu), once that has loaded; until then the
+    // chat lists only its own agent. me: its own rail, which a profile chat has as its profile's.
+    const sm = (s && (sw ?? void needSw()))?.menu(s, a, name), me = sm?.me ?? a;
+    const choices = p => p ? p.options.map(o => ({ value: o.value, label: dflt(a, p, o) })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
     const next = [modelPick && named(modelPick), modePick, ...[eff, fast, planP].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
     const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
@@ -579,21 +600,25 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.
-      // ponytail: an agent that has reported no model list yet has no row to click; it shows once any chat reads its list.
+      // An agent that has reported no model list yet has no row to pick: the click on its name is the pick (byName, and
+      // setModelConfig with no model). A started chat's names only browse: its pick is always a row.
       // The provider profiles that list a model follow (Claude behind another provider's models), as 'profile:<id>' (the old
       // New chat menu's rows).
-      agents: !s ? [] : s.profile || !fresh(s) || !agentList ? [{ id: a, name, icon: 'bot' }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name, icon: 'bot' })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name, icon: 'bot' }))],
+      // A started chat offers them too: a pick there switches the chat, after a confirm (setModelConfig). off: why an
+      // agent's rows cannot be picked now. A profile chat's own profile can list other models: they are rows of its rail.
+      agents: !s ? [] : sm ? sm.agents
+        : !offers(s) ? [{ id: a, name }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name }))],
       // Another agent's row has the ID agent + newline + model (no model ID holds a newline): the menu hands back only the
       // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
-      models: [...options.map(o => [a, o]), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
-        ...(s && !s.profile && fresh(s) && agentList ? profiles : []).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
-        .map(([g, o]) => ({ id: g === a ? o.value : g + '\n' + o.value, name: dflt(g, null, o), agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' }))
+      models: [...options.map(o => [me, o, true]), ...(sm?.rows ?? []), ...(offers(s) ? agentList : []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
+        ...(offers(s) ? profiles : []).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
+        .map(([g, o, mine, off]) => ({ id: mine ? o.value : g + '\n' + o.value, name: dflt(g, null, o), agentId: g, favorite: favs.has((mine ? a : g) + ':' + o.value), shortcut: '', ...(off && { off }) }))
         // The menu tells rows apart by name for the keyboard (model-menu's cmdk value, which it trims), so no two rows share
         // one once trimmed: a name an earlier row has gets its agent's name, then a number, until none has it.
         .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || profiles.find(p => 'profile:' + p.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
           while (this.has(n)) n = `${b} (${g}${k > 1 ? ' ' + k : ''})`, k++; this.add(n); return n === r.name ? r : { ...r, name: n }; }, new Set()),
-      modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
-      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note },
+      modelConfig: { agentId: (offers(s) && swaps.has(s.id) ? s.swapTo : me) ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
+      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note, byName: offers(s) },
     };
   };
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
@@ -695,6 +720,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const TIERS = ['Reads only: changes nothing.', 'Asks before each action.', 'Edits files.', 'Acts with a reviewer.'];
   const picks = s => ({ modelPick: s.modelPick, pick: { ...s.pick } });
+  // Plays a chat's read history into f. One that holds a switch is played from the agent the chat had before it, with
+  // none of the lists it has now, so each agent's model list is filed as its own; it ends on the chat's agent as the list gave it.
+  const replay = (f, events) => {
+    const d = events.find(e => e.type === 'switched')?.data, now = [f.agent, f.profile, f.modePick];
+    if (d) { f.agent = d.from; f.profile = d.fromProfile ?? null; for (const k of SWITCHED) f[k] = undefined; }
+    for (const ev of events) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
+    if (d) [f.agent, f.profile, f.modePick] = now;
+  };
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
   const take = ev => {
     if (ev.type === 'archived' && ev.data?.archived && ev.data.auto) archive(m => m.autoArchived({ ...ev.data.auto, ids: [ev.conversation] }));
@@ -738,7 +771,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // all stay in the bell. A Stop the user pressed says nothing.
     const run = ev.type === 'macro' && ev.data?.run, end = run && { exited: [undefined, ' finished'], failed: ['bad', run.why === 'launch' ? ' could not start' : ' failed with exit code ' + run.code], lost: ['warn', ': P9 lost track of it'] }[run.state];
     if (end) tell({ kind: 'macro', txt: run.name + end[1], ...(end[0] && { level: end[0] }) });
-    settle(s, was);
+    // A switch changed the agent: the picks from before it were the old agent's (the reducer keeps or drops them).
+    if (ev.type === 'switched') { sw?.landed(s); settle(s); } else settle(s, was);
     // The old screen's rule (toBox): a held message of the user's own, taken back or cancelled by a Stop, goes back in the box.
     // An open edit against the event, in stream order (the old screen's editSeen): its own save's held-text (its op) closes it,
     // another window's moves an untouched editor along and leaves typing alone; its message leaving closes it (editGone).
@@ -800,11 +834,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const was = picks(s), opts = s.events.filter(e => e.opt != null);
     const f = { ...s, events: [], held: [], loose: undefined, early: undefined, buf: undefined, reading: false, loadError: null, loaded: true, stale: false, endSeen: false, guess: null };
     tailed(f, r?.body ?? { events: [] });
-    for (const ev of r?.body.events ?? []) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
+    replay(f, [...r?.body.events ?? [], ...s.buf]);
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
     f.tasks = s.tasks; // likewise the list's count of background tasks: the tail's last one may be from a process now gone
     f.taskList = s.taskList;
-    for (const ev of s.buf) try { apply(f, ev, null, { lists: newLists, commands: on.commands }); } catch {}
     for (const o of opts) if (!f.events.some(e => e.t === 'user' && e.text === o.text)) f.events.push(o);
     settle(f, was);
     if (chats.get(s.id) === s) chats.set(s.id, f);
@@ -905,41 +938,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const loadProfiles = async () => { for (;;) { const r = await call('profiles', {}); if (stopped) return;
     if (r?.status === 200 && Array.isArray(r.body?.profiles)) { profiles = r.body.profiles; emit(); return; }
     if (r?.status && r.status < 500 && r.body?.error !== 'outcome-unknown') return; await pause(3000); } };
-  // A new agent (or a profile's other model) for an empty chat: a new chat is made where it was, then the empty one is
-  // deleted only if it is still empty (the daemon checks); else the new one goes and the old stays (the old screen's
-  // replaceEmpty). The page moves the box's draft and files (onReplaced) before the new chat is shown. folder: a picked
-  // folder for the new chat (pickFolder), else the old one's.
-  // project: the picked project for the new chat (pickProject, with no folder, so the daemon starts it in the project's work folder).
-  const replace = async (s, agent, model, profile = null, folder = s.folder, project = s.project) => {
-    const old = s.id; swaps.add(old); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
+  // An empty chat's change to another agent, profile, folder or project: a new chat is made where it was and the empty
+  // one goes (switch-store.mjs replace, which says how). Its start is here, in the click's own tick, so a message sent
+  // meanwhile waits in the box and a second pick starts nothing; the rest loads with the switch. created: a create
+  // came back. swapEnd: the change-over ended with words for the line above the box. A file that would not load ends
+  // it the same way, with the old chat and its box as they were.
+  const created = () => { if (!--creating) for (const x of hidden) if (!made.has(x)) hidden.delete(x); };
+  const swapEnd = (old, id, words) => { swaps.delete(old); made.delete(id); hidden.delete(id); const c = chats.get(old); if (c) { c.swapNote = words; if (c.gone) on.deleted(c); } emit(); };
+  const NOSWAP = 'The chat could not be replaced.';
+  const replace = async (s, ...to) => {
+    swaps.add(s.id); s.swapTo = to[0].agentId ?? to[0]; s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
-    // The folder goes too, so the new chat starts where the old one did ('' is the workspace itself); a ':' value is the daemon's own marker, found again from the project.
-    const r = await call('create', { provider: agent, ...(project && { project }), ...(typeof folder === 'string' && !folder.startsWith(':') && { folder }), ...(profile && { profile: profile.id, model }) });
-    const id = r?.status === 201 && r.body?.conversation;
-    if (id) { made.add(id); hidden.add(id); }
-    if (!--creating) for (const x of hidden) if (!made.has(x)) hidden.delete(x);
-    const end = words => { swaps.delete(old); made.delete(id); hidden.delete(id); const c = chats.get(old); if (c) { c.swapNote = words; if (c.gone) on.deleted(c); } emit(); };
-    if (!id) return end(chatFailed('create', r?.body, 0) ?? 'The chat could not be replaced.');
-    if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, folder, created: Date.now(), profile: profile && { ...profile, model } }), loaded: true });
-    // The quick note goes along. The delete takes the old chat's, so it is copied first, and a failed copy keeps the old
-    // chat (404: a daemon with no quick notes). So does typing that never reached the machine (a failed save, an open choice).
-    const settled = await import('./quick-note-state.mjs').then(m => m.settleNote(old, args => call('quickNote', { id: old, ...args }))).catch(() => false);
-    const n = settled && await call('quickNote', { id: old });
-    if (n?.status !== 404 && !(n?.status === 200 && (!n.body?.text || (await call('quickNote', { id, text: n.body.text, rev: 0 }))?.status === 200))) { call('deleteChat', { id, empty: true }); chats.delete(id); return end('The chat could not be replaced.'); }
-    const d = await call('deleteChat', { id: old, empty: true });
-    // Refused (a message got there first, a move, or the agent would not stop): the old one is still there, so the new goes.
-    // An answer that never came (the connection dropped, or outcome-unknown at the call's deadline) may be a delete done: the box moves anyway, and the old chat, if
-    // it is still there, stays in the list rather than take the draft with it.
-    if (!s.gone && [400, 409, 500].includes(d?.status) && d.body?.error !== 'outcome-unknown') { call('deleteChat', { id, empty: true }); chats.delete(id); return end(d.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : 'The chat could not be replaced.'); }
-    const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick;
-    // A new folder only (same agent and profile): the picks made in the box go along, as on the old screen.
-    if (folder !== s.folder && agent === s.agent) Object.assign(c, { modelPick: s.modelPick, modePick: s.modePick, pick: s.pick });
-    // The git repository folder set on the empty chat goes along (the delete took its own).
-    if (typeof s.repo === 'string') await call('repoChat', { id, folder: s.repo }).then(r => { if (r?.status === 200) c.repo = s.repo; });
-    await Promise.all([...swappers].map(fn => Promise.resolve(fn(old, id)).catch(() => {})));
-    swaps.delete(old); made.delete(id); hidden.delete(id); s.swapNote = null;
-    if (s.gone || d?.status === 200 || d?.status === 404) chats.delete(old);
-    if (active === old) show(id); else emit();
+    if (!sw) await needSw();
+    return sw ? sw.replace(s, ...to) : (created(), swapEnd(s.id, 0, NOSWAP));
   };
   const swappers = new Set();
   let remotePick = null, inputsAsk = null, previewOpen = null;
@@ -948,7 +959,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const NO_CODE = 'this part of P9 did not load; if P9 was updated, reload the page';
   let clickCode = null;
   const clicks = () => { clickCode ??= import('./store-clicks.mjs').then(m => m.storeClicks({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote,
-    fresh, replace, emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: m => previewOpen?.(m) })); clickCode.catch(() => { clickCode = null; }); return clickCode; };
+    emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: m => previewOpen?.(m) })); clickCode.catch(() => { clickCode = null; }); return clickCode; };
   // Why a macro did not start or stop, in the chat's note line; no text: its own words go, not a newer or another message.
   const macroSaid = (id, macro, text) => {
     const [m, was] = failedMacro.get(id) ?? [];
@@ -997,7 +1008,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const was = new Map(chats); chats.clear();
     for (const c of l.body.conversations ?? []) {
       const o = was.get(c.id), s = stubOf(c);
-      if (o) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k];
+      if (o && agentKey(o.agent, o.profile) === agentKey(s.agent, s.profile)) for (const k of ['modelPick', 'pick', 'modePick']) if (o[k] !== undefined) s[k] = o[k]; // not a chat switched meanwhile: they were the other agent's
       // Keep cached/loaded events on screen while the fresh tail loads in the background so reopening never flashes blank.
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
@@ -1037,7 +1048,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         for (const c of cached.conversations) {
           const s = stubOf(c), t = cached.tails?.[c.id];
           if (t?.events?.length) {
-            for (const ev of t.events) try { apply(s, ev, null, { lists: newLists, commands: on.commands }); } catch {}
+            replay(s, t.events);
             s.loaded = true; s.stale = true; s.more = t.more;
             cachedTails.set(c.id, t);
           }
@@ -1607,7 +1618,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
-    pickFolder(id) { return clicks().then(c => c.pickFolder(this, id), () => pickLost(id)); },
+    async pickFolder(id) {
+      const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
+      if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
+      const picked = await this.pickDir();
+      if (picked === undefined) return;
+      // What the pick comes to (refused, the same folder, a message sent meanwhile, a new chat there) loads with the switch.
+      if (!sw) await needSw();
+      if (sw) return sw.folder(s, picked);
+      s.swapNote = NOSWAP; emit();
+    },
     // The chat's git repository folder, from the Workspace card's menu: the window's folder picker (clear: the chat's own
     // folder again), checked by the daemon as a chat folder is. A refusal is said on the line above the box (swapNote).
     pickRepo(id, clear) { return clicks().then(c => c.pickRepo(this, id, clear), () => pickLost(id)); },
@@ -1619,15 +1639,16 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return true;
     },
     // A pick in the model menu, for the open chat: kept until the chat reports it (the old screen's pillPick). Picking what
-    // the chat itself reported it is on clears the pick. Another agent's model (or another of a profile's) on an empty chat
-    // replaces the chat; on a started one it is not offered, and is ignored.
+    // the chat itself reported it is on clears the pick. On a started chat, another agent's model asks, then switches the
+    // chat to that agent (switch-store.mjs).
     setModelConfig(patch) {
       const s = chats.get(active); if (!s) return;
-      // A profile's row on an empty chat: a new Claude chat on that profile and model (its first model when only the profile was picked).
-      const prof = typeof patch.agentId === 'string' && patch.agentId.startsWith('profile:') && profiles.find(p => 'profile:' + p.id === patch.agentId);
-      if (prof) { const model = (patch.modelId ?? '').replace(/^[^\n]*\n/, '') || prof.models?.[0]; return void (!s.profile && fresh(s) && model && replace(s, PROFILE_AGENT, model, { id: prof.id, name: prof.name })); }
-      if (patch.agentId && patch.agentId !== s.agent) return void (!s.profile && fresh(s) && agentList?.some(x => x.id === patch.agentId) && replace(s, patch.agentId, (patch.modelId ?? '').replace(/^[^\n]*\n/, '')));
-      if (s.profile && fresh(s) && patch.modelId && patch.modelId !== s.profile.model && live(s).options.some(o => o.value === patch.modelId)) return void replace(s, s.agent, patch.modelId, s.profile);
+      if (sw?.pick(s, patch.modelId)) return;
+      // Another agent's row, a profile's, or another of a profile's models, on an empty chat: the chat is replaced.
+      // Which chat it becomes loads with the switch (switch-store.mjs target); the start is here, in the click's tick,
+      // and so is the check that the profile offers the model, which the chat's list stops showing once it is marked.
+      if (patch.agentId && patch.agentId !== s.agent) return void (fresh(s) && replace(s, patch));
+      if (s.profile && fresh(s) && patch.modelId && patch.modelId !== s.profile.model && live(s).options.some(o => o.value === patch.modelId)) return void replace(s, patch);
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
       if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
@@ -1648,6 +1669,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (s && (answer === 'yes' || answer === 'never')) { if (answer === 'never') store('p9-mode-ok:' + a.mode, '1'); setMode(s, a.mode); }
       emit();
     },
+    // The question before a switch, answered ('yes' switches), and the x on "Handover to … when you send" (switch-store.mjs).
+    answerSwitch(answer) { sw?.answer(answer); },
+    cancelSwitch(id) { sw?.cancel(chats.get(id)); },
     // Settings' Unrestricted mode: the chats already open follow it (the old screen's rule). On: each goes to its agent's
     // loosest mode. Off: one on that mode, or with it picked, goes back to the mode a new chat starts in. A profile chat
     // keeps its profile's mode.

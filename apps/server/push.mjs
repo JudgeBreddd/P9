@@ -12,7 +12,7 @@ const HOSTS = [/^(?:[a-z0-9-]+\.)*push\.apple\.com$/, /^fcm\.googleapis\.com$/, 
 const SUBJECT = 'https://github.com/JudgeBreddd/P9';
 // Each switch, in the order Settings shows them, and how it starts.
 export const SWITCHES = { needs: true, asks: true, finished: false };
-const WORDS = { approval: 'Needs your approval', question: 'Has a question for you', ask: 'Asked you something', finished: 'Finished', failed: 'Stopped with an error' };
+const WORDS = { approval: 'This chat needs your approval', question: 'This chat has a question for you', ask: 'This chat asked you something', finished: 'This chat finished', failed: 'This chat stopped with an error' };
 const REFUSED = { status: 400, error: 'request-refused' };
 
 export function pushHost(endpoint) {
@@ -129,7 +129,7 @@ export function createPush({ db, chat, asks, on = () => true, fetch = globalThis
     if (!row) return { status: 409, error: 'push-off' };
     if (recent.length >= TESTS_A_MINUTE) return { status: 429, error: 'too-many' };
     tests.set(device, [...recent, now]);
-    return send(row, { title: 'P9', body: 'Test alert: this device gets them.', badge: waiting().length }, { retries: [] });
+    return send(row, { title: 'P9', body: 'This is a test. Choose which alerts you get in P9, under Settings > Alerts.', badge: waiting().length }, { retries: [] });
   }
   return { shown: (device) => ({ status: 200, ...shown(device) }), save, off, test, look, sweep, stop: () => { for (const timer of held.values()) clearTimeout(timer); held.clear(); } };
 }

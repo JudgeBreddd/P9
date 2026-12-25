@@ -1,5 +1,5 @@
 // What /next's live store (live-store.mjs) runs only after a click: a macro's run and output, a goal line's or queued edit's
-// save, a chat row's menu actions and the folder pickers. Loaded once the page is up, so it is not in /next's startup JS.
+// save, a chat row's menu actions and the git folder's picker. Loaded once the page is up, so it is not in /next's startup JS.
 // A click's own guards (a double click, one save at a time) stay in the store, which holds them before this loads.
 import { mergeRun } from '../chat-events.mjs';
 import { touchScreen } from '../helpers.mjs';
@@ -13,7 +13,7 @@ const MACRO_WHY = { 'goal-refused': 'it has a character P9 does not keep, such a
 const code = (r, none = 'no answer') => r?.body?.error || (r?.status ? 'HTTP ' + r.status : none);
 
 // draw: emit, unless the store stopped; gone: a chat the daemon deleted; askInputs and preview: the page's own dialogs.
-export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote, fresh, replace, emit, EDIT, GOAL_FAIL, draw, gone, askInputs, preview }) => ({
+export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote, emit, EDIT, GOAL_FAIL, draw, gone, askInputs, preview }) => ({
   async chatAction(chatId, what, v) {
     const s = chats.get(chatId); if (!s) return 'not-found';
     const id = chatId, r = await ({
@@ -79,17 +79,6 @@ export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, ed
     else if (err !== 'not-held') editNote(e.chat, EDIT + (unsure ? ' got no sure answer, so it may or may not be saved.' : ' was not saved (' + (err || 'HTTP ' + r.status) + ').') + ' It is still open.');
     if (edits.get(held) === e) keepEdit(e);
     emit();
-  },
-  async pickFolder(store, id) {
-    const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
-    if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
-    const picked = await store.pickDir();
-    const note = picked === null ? 'Choose a folder inside the workspace, or turn off both restrictions to choose another folder.' : null;
-    if (note) { s.swapNote = note; return emit(); }
-    if (typeof picked !== 'string' || picked === s.folder || chats.get(id) !== s) return;
-    // A message went while the picker was open: the chat stays where it started, and the box says why.
-    if (!fresh(s)) { s.swapNote = 'This chat has a message now, so it stays in its folder.'; return emit(); }
-    await replace(s, s.agent, s.profile?.model, s.profile, picked);
   },
   async pickRepo(store, id, clear) {
     const s = chats.get(id); if (!s) return;

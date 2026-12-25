@@ -119,7 +119,7 @@ import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
 import { referenceParts } from "./github-reference.mjs"
-import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
+import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
@@ -132,6 +132,10 @@ import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
+// A switch to another agent: its divider, the handover line above the box and the question before it (switch-ui.tsx).
+const SwitchLazy = lazy(() => import("./switch-ui"))
+const SwitchPart = (p: React.ComponentProps<typeof SwitchLazy>) => <React.Suspense fallback={null}><SwitchLazy {...p} /></React.Suspense>
+let switchAsked = false
 const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
 const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
 const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
@@ -250,6 +254,9 @@ type ChatMessage = {
   time?: string
   timeFull?: string // the full date and time, on hover
   divider?: string
+  // live: the chat went on with another agent here (live-store toMessages): who to whom, who asked, the mode line when
+  // the mode had to narrow, and the handover the new agent is given
+  switched?: { from: string; to: string; fromModel?: string; toModel?: string; by: string; mode?: string; handover?: string }
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
@@ -589,6 +596,8 @@ type ChatThread = {
   halting?: boolean
   commands?: { name: string; desc: string }[]
   pickNote?: string | null
+  handoverBack?: boolean // live: the x on that line can still take the switch back whole
+  handoverTo?: string | { writing: string; to: string } | null // live: a switched chat's new agent, still owed its handover: it goes with the next message; both agents while the old one writes its own
   folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
 }
 
@@ -1379,8 +1388,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
   // When this window last sent (the Stop guard, STOP_GUARD): another chat opened starts clean.
-  const sentAt = React.useRef(0)
-  React.useEffect(() => { setAttachSay(null); sentAt.current = 0 }, [activeId])
+  const sentAt = React.useRef<ReturnType<typeof stamp> | null>(null)
+  React.useEffect(() => { setAttachSay(null); sentAt.current = null }, [activeId])
   // A reply's link opens outside P9 through main (p9:open-link checks the address again), after the old screen's question
   // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
   // no preload follows it. A code block's Copy copies the block and says so on the button.
@@ -1436,10 +1445,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   const addText = (t: string, id?: string) => patchDraft((d) => ({ ...d, text: d.text ? d.text + "\n" + t : t }), id)
   // A closing dialog holds the cursor until it has faded, then gives it back to what opened it: the box takes it after that,
-  // behind its text (one drawn just now starts in front).
+  // behind its text (one drawn just now starts in front). A toast is a dialog too, but not a modal one: it holds no cursor.
   const typeIn = (box: () => HTMLTextAreaElement | null, frames = 60) => {
     requestAnimationFrame(() => {
-      if (frames && document.querySelector('[role="dialog"]')) return typeIn(box, frames - 1)
+      if (frames && document.querySelector('[role="dialog"]:not([aria-modal="false"])')) return typeIn(box, frames - 1)
       const b = box()
       b?.focus()
       b?.setSelectionRange(b.value.length, b.value.length)
@@ -2480,27 +2489,27 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // Esc in the box stops a running turn. Pressed with nobody acting in this window lately (a key sent from elsewhere), it
   // first asks for a second press. With the slash list showing, Esc is left to it.
-  const acted = React.useRef(0)
+  const acted = React.useRef<ReturnType<typeof stamp> | null>(null)
   React.useEffect(() => {
-    const on = (e: Event) => { if ((e as KeyboardEvent).key !== "Escape") acted.current = Date.now() }
+    const on = (e: Event) => { if ((e as KeyboardEvent).key !== "Escape") acted.current = stamp() }
     window.addEventListener("keydown", on, true); window.addEventListener("pointerdown", on, true)
     return () => { window.removeEventListener("keydown", on, true); window.removeEventListener("pointerdown", on, true) }
   }, [])
   const escKey = (e: React.KeyboardEvent) => {
     if (e.key !== "Escape" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || !activeChat || e.target !== composerBox()) return
     if (!(isLive ? activeChat.canStop && !activeChat.stopping : activeChat.state === "running")) return
-    const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0 || !!hashKey.current, acted: acted.current, now: Date.now() })
+    const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0 || !!hashKey.current, idle: msSince(acted.current) })
     if (does === "pass") return
     e.preventDefault(); e.stopPropagation()
     if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id, "escape-key"); return }
-    acted.current = Date.now(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
+    acted.current = stamp(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
   }
   // The turn the hint was about is over.
   const stoppable = !!activeChat && (isLive ? !!activeChat.canStop : activeChat.state === "running")
   React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)) }, [stoppable])
   // The composer's Stop: a tap just after this window sent was meant for Send (STOP_GUARD).
   const guarded = (stop: () => void) => () => {
-    if (Date.now() - sentAt.current < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
+    if (msSince(sentAt.current) < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
     setAttachSay((s) => (s === STOP_AGAIN || s === ESC_AGAIN ? null : s)); stop()
   }
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
@@ -2529,7 +2538,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), ...(isPhone && { phone: true }) })
     if (!sent) return
     followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
-    sentAt.current = Date.now()
+    sentAt.current = stamp()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
     // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
@@ -3553,6 +3562,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
+                      {msg.switched && <SwitchPart sw={msg.switched} time={msg.time} timeFull={msg.timeFull} />}
                       {msg.divider && (
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
@@ -3840,6 +3850,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {(() => { const held = activeChat?.messages.flatMap((m) => (m.held ? [m.held] : [])) ?? []; return held.length > 0 && <QueuedLine held={held} /> })()}
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
+              {activeChat?.handoverTo && <SwitchPart to={activeChat.handoverTo} cancel={activeChat.handoverBack ? () => (store as { cancelSwitch?: (id: string) => void }).cancelSwitch?.(activeChat.id) : undefined} />}
               {activeChat?.goal && (
                 <div className="group/goal flex flex-wrap items-start justify-end gap-1">
                   {/* Open, the bar takes the whole line on a phone, and the agent's goal buttons move into its Open plan row, small. */}
@@ -4294,6 +4305,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </DialogContent>
             </Dialog>
           ) })()}
+        {/* The question before a switch (the live store's switchAsk): loaded at the first one, then kept, so it closes as it opened. */}
+        {(switchAsked ||= !!(snap as { switchAsk?: unknown }).switchAsk) && <SwitchPart ask={(snap as { switchAsk?: { title: string; text: string } | null }).switchAsk ?? null} answer={(a) => (store as { answerSwitch?: (a: string) => void }).answerSwitch?.(a)} />}
         {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">

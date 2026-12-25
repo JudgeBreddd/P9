@@ -74,7 +74,7 @@ const AGENT = { claude: 'Claude Code', codex: 'Codex' };
 const relative = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !value.includes('\0') && !path.isAbsolute(value)
   && value.split(/[\\/]/).every((part) => part && part !== '.' && part !== '..');
 
-export function createMove({ db, ledger, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined }) {
+export function createMove({ db, ledger, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined, owed = () => false }) {
   const moves = ownership && path.join(ownership, 'moves');
   const staged = (name) => path.join(moves, name);
   // An Unrestricted-mode chat's folder is absolute (v0.1.6 U4); resolve keeps it as is.
@@ -155,6 +155,8 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
   // Why a chat cannot leave now, or null.
   async function stays(conversation) {
     if (!AGENT[conversation.provider]) return refused(409, 'move-unavailable', { message: 'Only a Claude Code or Codex chat without a provider profile can move.' });
+    // Switched to another agent and not messaged since: what that agent is owed of the chat is kept on this computer.
+    if (owed(conversation.id)) return refused(409, 'move-unavailable', { message: 'This chat was switched to another agent and has had no message since. Send it a message first.' });
     if (!ID.test(conversation.session ?? '')) return refused(409, 'move-unavailable', { message: 'This chat has no ' + AGENT[conversation.provider] + ' session yet. Send it a message first.' });
     if (!moves) return refused(503, 'move-unavailable', { message: 'This P9 cannot stage a move.' });
     if (conversation.state === 'turn') return refused(409, 'turn-running', { message: BUSY });
@@ -204,8 +206,9 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
         if (result !== 'stopped') return { status: 500, result };
         stillAuthorized();
         keepMove(id, { move: randomUUID(), to: to ? { machineId: to.machineId, name: to.name } : null });
-        // A prompt that came in once the Stop finished wins: the chat is in a turn again, and stays here.
-        if (!db.prepare("UPDATE conversations SET state = 'moving' WHERE id = ? AND state = 'stopped'").run(id).changes) { dropPref.run('move:' + id); return refused(409, 'turn-running', { message: BUSY }); }
+        // A prompt that came in once the Stop finished wins: the chat is in a turn again, and stays here. So does a switch
+        // to another agent meanwhile: the session checked above is no longer the chat's.
+        if (!db.prepare("UPDATE conversations SET state = 'moving' WHERE id = ? AND state = 'stopped' AND provider = ? AND session = ?").run(id, conversation.provider, conversation.session).changes) { dropPref.run('move:' + id); return refused(409, 'turn-running', { message: BUSY }); }
         emit(id, 'moving', to && { host: to.name, machine: to.machineId });
       } else if (!paused.move) keepMove(id, { move: randomUUID(), to: null });
       lastPiece.set(id, Date.now());
