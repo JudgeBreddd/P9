@@ -157,7 +157,8 @@ async function startDaemon(t, entry, fixturePaths, extra) {
 // Where a start hung: the files the daemon wrote (how far it got; this path has no log file) and, on Windows, every
 // process under the host with its CPU time and command line (runs 39732594547 and 39736142911 printed nothing in 20 s).
 function stuck(pid, directory) {
-  let text = '\nfiles: ' + readdirSync(directory, { recursive: true }).join(', ');
+  // withFileTypes: a linked folder is named, not listed.
+  let text = '\nfiles: ' + readdirSync(directory, { recursive: true, withFileTypes: true }).map((e) => path.relative(directory, path.join(e.parentPath, e.name))).join(', ');
   if (process.platform !== 'win32') return text;
   const script = `$all = Get-CimInstance Win32_Process; $tree = @(${pid}); do { $n = $tree.Count; $tree = @($tree + ($all | `
     + `Where-Object { $tree -contains $_.ParentProcessId } | ForEach-Object ProcessId) | Select-Object -Unique) } while ($tree.Count -gt $n); `
