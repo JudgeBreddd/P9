@@ -1093,6 +1093,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // an archived chat's agent as soon as it is idle, never mid-turn.
   const archivedHooks = new Set();
   settledHooks.add((id) => { if (archivedHooks.size && row(id)?.archived) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
+  const unarchivedHooks = new Set(); // called when a chat is brought back from Archived (delegate.mjs: its Asks)
   const askedHooks = new Set(); // O84: called when a chat starts waiting on an approval or question (delegate.mjs: the parent's note)
   // A7 list_chats: a chat's model and context use, from its newest config and usage_update events. Read from the ledger
   // once per chat (gauge, below), then kept current here.
@@ -3177,7 +3178,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
     changed: () => { projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
-    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
+    stop: (id) => stopConversation(id), restored: (id) => { for (const hook of unarchivedHooks) { try { hook(id); } catch {} } }, settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // The archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
@@ -4739,6 +4740,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }),
     settled: (hook) => { settledHooks.add(hook); },
     archived: (hook) => { archivedHooks.add(hook); },
+    unarchived: (hook) => { unarchivedHooks.add(hook); },
     projectsChanged: (hook) => { projectHooks.add(hook); },
     wakeAll: () => { for (const wake of listeners) wake('github'); }, // not an event: the live poll answers now, with server.mjs's counts
     asked: (hook) => { askedHooks.add(hook); },
