@@ -497,6 +497,7 @@ test('/next: while an empty chat changes over to another agent, the menu hides t
       assert.equal(await codex.getAttribute('aria-pressed'), 'true', `${label}: the menu still says where the chat is going`);
       await page.evaluate((yes) => { const go = window.answer; window.answer = null; go(yes); }, taken);
       await menu.getByText(taken ? 'Vast' : 'Huge').first().waitFor({ timeout: 5000 });
+      await menu.locator('[data-slot="permissions-trigger"]').waitFor({ timeout: 5000 }); // its own fade shows it a frame after the new agent's rows
       assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [...(taken ? fresh : old), 'Mode'], `${label}: ${taken ? 'then the new agent\'s' : 'a refused change brings them back'}`);
       assert.equal(await modes.isVisible(), true, `${label}: the panel is open again too`);
     }
