@@ -54,6 +54,7 @@
     "electron-updater": "6.8.11",
     "hono": "4.13.23",
     "parse5": "8.0.0",
+    "web-push": "4.0.0",
     "ws": "8.23.1"
   },
   "devDependencies": {
@@ -281,6 +282,10 @@
         {
           "from": ".build/node-mac/bin/node",
           "to": "daemon/node"
+        },
+        {
+          "from": ".build/editor/reh.tar.gz",
+          "to": "editor/reh.tar.gz"
         },
         {
           "from": ".build/tmux/tmux",

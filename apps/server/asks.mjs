@@ -53,6 +53,9 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
       : r.due !== null && { ifNoAnswer: { choice: r.fallback, at: new Date(r.due).toISOString() } }) });
   // The live update (event 'ask', the Ask as shown) goes on the asking chat, or on the new chat an answer opened in its place.
   const push = (id, opened) => { const r = get(id); const at = opened ?? (chat.info(r.chat) ? r.chat : null); if (at) chat.askChanged(at, shown(r)); };
+  // Told once, when the user first sees an Ask (alerts, push.mjs).
+  const openedHooks = new Set();
+  const isOpen = (id) => { for (const hook of openedHooks) { try { hook(shown(get(id))); } catch {} } };
   for (const id of reopened) push(id); // an open window still shows it as being sent: its 'ask' event says it is open again
   const prune = () => db.prepare("DELETE FROM asks WHERE state IN ('answered', 'withdrawn') AND closed < ?").run(now() - KEEP_MS);
   const OPEN = "state IN ('open', 'delivering')";
@@ -103,7 +106,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
       .run(id, caller, me.folder ?? '', me.project ?? null, me.provider, question.trim(), recommended?.trim() ?? null, options ? JSON.stringify(options.map((o) => o.trim())) : null, why?.trim() ?? null, now(), held ? 'held' : 'open',
         me.mode ?? chat.lastMode?.(caller) ?? null, some ? JSON.stringify((ticked ?? []).map((o) => o.trim())) : null, perms ?? null,
         fallback?.trim() ?? null, minutes, fallback === null || held ? null : now() + minutes * MINUTE); // held: its time starts when the user sees it (release)
-    if (!held) { push(id); arm(); }
+    if (!held) { push(id); arm(); isOpen(id); }
     return { askId: id, detail: 'Asked. Keep working on what it does not touch: the answer comes into this chat as a message from the user.'
       + (fallback === null ? '' : ` With none ${minutes} min after the user sees it, P9 tells you to go on with your choice. Going on sooner: chose_ask.`) };
   }
@@ -113,7 +116,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     const me = chat.info(about), id = randomUUID();
     db.prepare("INSERT INTO asks (id, chat, folder, project, provider, question, options, why, at, state, act) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)")
       .run(id, about, me.folder, me.project ?? null, me.provider, question, JSON.stringify(options), why ?? null, now(), JSON.stringify(act));
-    push(id);
+    push(id); isOpen(id);
     return id;
   }
   const raised = (match) => db.prepare(`SELECT id, act FROM asks WHERE act IS NOT NULL AND ${OPEN}`).all().map((r) => ({ id: r.id, act: JSON.parse(r.act) })).filter((r) => match(r.act));
@@ -271,13 +274,15 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   };
   // A held Ask, shown to the user (the front chat's lane could not answer it). held(id): its row while held, else null.
   const held = (id) => { const r = get(id); return r?.state === 'held' ? r : null; };
-  const release = (id) => { if (db.prepare("UPDATE asks SET state = 'open', due = CASE WHEN chosen IS NULL THEN ? + minutes * ? END WHERE id = ? AND state = 'held'").run(now(), MINUTE, id).changes) { push(id); arm(); } };
+  const release = (id) => { if (db.prepare("UPDATE asks SET state = 'open', due = CASE WHEN chosen IS NULL THEN ? + minutes * ? END WHERE id = ? AND state = 'held'").run(now(), MINUTE, id).changes) { push(id); arm(); isOpen(id); } };
   // Every Ask a chat has open or held, withdrawn by P9 (its front chat worker was archived: nobody is left to need the answer).
   const closeAll = (one) => { for (const { id } of db.prepare("SELECT id FROM asks WHERE chat = ? AND state IN ('open', 'held')").all(one)) if (close(id, "state = 'withdrawn', withdrawnBy = 'p9'", [])) push(id); };
   const openOf = (one) => db.prepare("SELECT id, question FROM asks WHERE chat = ? AND state = 'open' ORDER BY at LIMIT 1").get(one) ?? null;
+  // The Asks that wait on the user: one its agent already went on from waits for nothing.
+  const waiting = () => db.prepare("SELECT id, chat FROM asks WHERE state = 'open' AND chosen IS NULL").all();
   // A question the chat still waits on: not one it went on from with its own choice, nor P9's own.
   const unanswered = (one) => Boolean(db.prepare("SELECT 1 FROM asks WHERE chat = ? AND state = 'open' AND chosen IS NULL AND act IS NULL LIMIT 1").get(one));
   const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
   arm();
-  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, unanswered, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
+  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, unanswered, waiting, opened: (hook) => { openedHooks.add(hook); }, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
 }

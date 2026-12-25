@@ -97,6 +97,9 @@ export const projectRoutes = (uuid) => {
     // act: { act: 'pick' | 'send' | 'auto-off', ... } posts it, checked by the server (pr-review.mjs); without one, the read.
     githubReview: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && only(rest)
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/review`, act],
+    // act: { act: 'label' | 'update' | 'continue' | ..., ... } posts it, checked by the server (pr-manage.mjs).
+    githubManage: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && !Object.keys(rest).length
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/manage`, act],
     // The same shape for the Comments tab (pr-comments.mjs): 'reply', 'comment', 'resolve' or 'like', or its read.
     githubComments: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && only(rest)
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/comments`, act],

@@ -1,9 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-// Each Windows runner writes a latest.yml naming only its own installer, and a release holds one latest.yml. This keeps
+// Each Windows runner writes a latest.yml naming only its own installer, each Mac a latest-mac.yml, and a release holds one of each. This keeps
 // the first file's top level (version, path, sha512, releaseDate) and lists every installer under files:, where
-// electron-updater picks the .exe whose name holds its own process.arch (findFile in its Provider.js).
+// electron-updater picks the file whose name holds its own process.arch (findFile in its Provider.js, filterFilesForArch in
+// its MacUpdater.js).
 // electron-builder writes the file with js-yaml's dump, so files: is a block of lines indented two spaces.
 export function mergeLatest(texts) {
   const parts = texts.map((text) => ({ version: /^version: (.+)$/m.exec(text)?.[1], files: /^files:\n((?: {2}.*\n)+)/m.exec(text)?.[1] }));

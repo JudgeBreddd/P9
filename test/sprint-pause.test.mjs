@@ -77,6 +77,9 @@ test('Pause sprint: a paused sprint\'s workers start no turn for what agents sen
     const sent = await lead.tool('send_chat', { chat: id.w1, text });
     assert.ok(sent.held, 'a paused sprint\'s worker took the lead\'s message: ' + JSON.stringify(sent));
   }
+  // A paused worker takes no switch: what is kept for it was written for the agent it is on.
+  const moved = await lead.tool('send_chat', { chat: id.w1, text: 'pause-move', provider: 'codex' });
+  assert.deepEqual([moved.error, (await rows(instance)).find((c) => c.id === id.w1).provider], ['sprint-paused', 'claude'], JSON.stringify(moved));
   // The press: desktop route, no fields, a sprint only; the lead hears of it once; the page and rows say Paused.
   assert.deepEqual([got.status, got.body], [200, { paused: true }]);
   assert.equal((await call(instance, `/sprints/${sprint}/pause`, 'POST', { by: 'x' })).status, 400, 'the press has no fields');

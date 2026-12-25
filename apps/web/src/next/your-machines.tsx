@@ -14,7 +14,7 @@ import { addLinkedPeers } from "./peer-auth.mjs"
 import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
 import { noLocal } from "./keys.mjs"
-import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, type Job, type Machine, type Tailnet } from "./link-machine"
+import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
 
 type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number }
 type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number }
@@ -71,6 +71,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       unsubList = null
       setCat(next)
       if (next) {
+        next.retryUnavailable()
         setList(next.list())
         unsubList = next.subscribe((items: MachineEntry[]) => setList(items))
       } else {
@@ -129,23 +130,26 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   React.useEffect(() => {
     if (!outbound || !chat) return
     let dead = false
+    const warning = `P9 could not check or finish the link with ${outbound.peerName}. Check that P9 and Tailscale are running on both machines. P9 will keep checking until the request expires.`
     const check = async () => {
       const r = await chat("machineLink", { complete: outbound.requestId }).catch(() => null)
-      if (dead || !r) return
-      if (r.status === 200 && r.body?.link) {
+      if (dead) return
+      if (r?.status === 200 && r.body?.link) {
         const link = r.body.link as LinkRecord
         endCode(outbound.requestId)
         setPeerUrl("")
         setNote("")
         if (cat && link.origin) cat.addMachine({ id: link.machineId, address: link.origin, name: link.name })
         loadLinks()
-      } else if (r.status === 404) {
+      } else if (r?.status === 404) {
         endCode(outbound.requestId)
-        setNote("Link request expired or was refused. Start a new request to try again.")
-      } else if (r.status === 409) {
+        setNote(`The request to link ${outbound.peerName} expired or was refused. Start a new request to try again.`)
+      } else if (r?.status === 409) {
         endCode(outbound.requestId)
         setNote(`${outbound.peerName} is already linked to this machine.`)
-      }
+      } else if (!r || r.status >= 400 && r.body?.error !== "approval-required") {
+        setNote(warning)
+      } else setNote((current) => current === warning ? "" : current)
     }
     // A phone may send 600 changes an hour, and each check is one: slower there.
     const timer = setInterval(() => void check(), isDesktop ? 2000 : 4000)
@@ -173,6 +177,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const busyLinking = linking || running(ssh.job)
   const cut = list.filter((m) => linkedIds.has(m.id) && lost.includes(m.address))
 
+  // Hold keeps the machine out of new-chat choices: the box's machine chip lists it as on hold, and New chat passes it over.
   const toggleHold = async (m: MachineEntry, hold: boolean) => {
     setBusy((b) => ({ ...b, [m.id]: true }))
     setNote("")
@@ -230,7 +235,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     replaceCode()
     target.current = { host, origin }
     const started = await ssh.start({ ssh: host })
-    if (started === "no-answer") setNote("P9 did not answer. Try again in a moment.")
+    if (started === "no-answer") setNote(`This P9 did not answer when starting the link to ${host}. Try again in a moment.`)
     else if (started !== "started") await askCode(origin)
   }
 
@@ -243,7 +248,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       const refused: Record<string, string> = {
         "already-linked": `${clean} is already linked to this machine.`,
         "self-link": `${clean} is this machine.`,
-        "too-many-pending": "Too many link requests are waiting. Approve or refuse them, or try again in 10 minutes.",
+        "too-many-pending": `Too many requests are waiting to start the link to ${clean}. Approve or refuse pending requests, or try again in 10 minutes.`,
         "rate-limited": `${clean} has had too many link requests. Try again in 5 minutes.`,
         // What a P9 from before linking answers to every call it does not know.
         "login-required": `${clean} runs a P9 that is too old to link. Update P9 there, then try again.`,
@@ -251,7 +256,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         "name-not-found": `P9 could not look up the name ${new URL(clean).hostname}. Check the spelling, and that Tailscale is on here and lists that machine.`,
         "peer-unreachable": `${clean} did not answer. Make sure that machine is on and Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`,
       }
-      setNote((why ? why + ", so P9 asked for a code instead. " : "") + (refused[r?.body?.error] ?? `Could not reach ${clean} (${r?.body?.error || "no answer"}). Make sure Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`))
+      setNote((Object.hasOwn(refused, r?.body?.error) ? refused[r.body.error] : requestFailed(clean)) + (why ? " " + why.replace(/[.]?$/, ".") : ""))
     }
   }
 
@@ -266,7 +271,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const startSsh = async (body: Parameters<typeof ssh.start>[0]) => {
     setNote("")
     const started = await ssh.start(body)
-    if (started !== "started") setNote(started === "refused" ? "Check the user name and password: P9 can't use what you typed." : "P9 did not answer. Try again in a moment.")
+    if (started !== "started") setNote(started === "refused" ? `P9 could not start the SSH link to ${body.ssh}. Check the user name and password, then try again.` : `This P9 did not answer when starting the link to ${body.ssh}. Try again in a moment.`)
   }
 
   const answerRequest = async (req: LinkRequest, approve: boolean) => {
@@ -275,7 +280,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     const r = await (approve
       ? chat("machineLink", { approve: req.id })
       : chat("machineLink", { refuse: req.id })).catch(() => null)
-    if (r?.status !== 200) setNote(`Could not ${approve ? "approve" : "refuse"} ${req.name}; it may have expired.`)
+    if (r?.status !== 200) setNote(`Could not ${approve ? "approve" : "refuse"} the link request from ${req.name}. If it expired, start a new request on ${req.name}.`)
     loadLinks()
   }
 
@@ -311,7 +316,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
               <MachineIcon icon={m.icon} kind={m.kind} className="size-4" />
               <span data-slot="machine-status" className={"text-xs font-medium " + statusClass}>{statusText}</span>
               {m.status === "connected" && (
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <label title="Keeps this machine out of new-chat choices" className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Checkbox
                     aria-label={"Hold " + m.name}
                     checked={m.hold}
@@ -349,16 +354,21 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       )}
       {canLink && outbound && (
         <div data-slot="machine-link-code" className="flex items-center justify-between gap-3 py-2 text-xs">
-          <span>{outbound.why && `${outbound.why}, so link with a code instead. `}Approve code <strong className="font-mono text-sm">{outbound.code}</strong> on {outbound.peerName}, in its Settings under Your machines. You can close this page: P9 links them once you approve.</span>
+          <div className="space-y-1">
+            <p className="text-sm">Approve code <strong className="font-mono">{outbound.code}</strong> on {outbound.peerName} to finish.</p>
+            {outbound.why && <p className="text-muted-foreground">{outbound.why.replace(/[.]?$/, ".")}</p>}
+            <p className="text-muted-foreground">If that P9 window is showing another machine, switch it to This computer first. Open Settings → Remote Connect → Your machines and approve the matching code.</p>
+          </div>
           <Button variant="ghost" size="sm" onClick={() => void cancelCode(outbound)}>Cancel</Button>
         </div>
       )}
       {canLink && (
         <div data-slot="machine-link" className="flex flex-col">
           <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Link a machine</span>
+          {isDesktop && <p className="py-1.5 text-xs text-muted-foreground">Linking turns on the private HTTPS address. If a Linux machine has no P9, linking over SSH installs the full app there to run all the time.</p>}
           {isDesktop && tailnet && <MachineList tailnet={tailnet} linked={linkedHosts} busy={busyLinking} where={where} again={lookAgain} pick={(m: Machine) => void linkTo(m.host, "https://" + m.address)} />}
           {ssh.job && <LinkProgress key={ssh.job.phase + ssh.job.error} job={ssh.job} where={where} start={(body) => void startSsh(body)} cancel={ssh.cancel} dismiss={ssh.clear}
-            code={originOf(ssh.job) ? () => { const origin = originOf(ssh.job!)!; ssh.clear(); void askCode(origin) } : undefined} />}
+            code={originOf(ssh.job) ? () => { const job = ssh.job!; const origin = originOf(job)!; ssh.clear(); void askCode(origin, job.phase === "failed" ? linkWhy(job, true) : undefined) } : undefined} />}
           <form className="flex items-center gap-2 py-2" onSubmit={(e) => void startLink(e)}>
             <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} onFocus={() => void readTailnet()} placeholder="Machine name or https address" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />
             <Button type="submit" disabled={busyLinking}>{busyLinking ? "Linking…" : "Link machine"}</Button>

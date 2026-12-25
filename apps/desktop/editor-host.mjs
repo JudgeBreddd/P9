@@ -3,27 +3,29 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFile, chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { childEnv } from '../server/child-env.mjs';
-import { SLICE, windowsJobCommand } from '../server/process-tree.mjs';
+import { descendants, processStart, SLICE, stillAlive, windowsJobCommand } from '../server/process-tree.mjs';
 
 // os.homedir(), not a named import: the server's test daemon swaps os.homedir for its fixture home (test/home-fixture.mjs).
-const home = os.homedir(), win = process.platform === 'win32';
+const home = os.homedir(), win = process.platform === 'win32', mac = process.platform === 'darwin';
 // Windows: per user under %LOCALAPPDATA%\P9 (no admin), beside the daemon's own state.
 export const EDITOR_DIR = win ? path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'P9') : path.join(home, '.local', 'share', 'p9');
 // The one VSCodium REH P9 is tested with (1.121.03429, docs/guide.md has the download and its SHA-256).
 export const EDITOR_COMMIT = '824c4c46a288b839f13b24022655329c2aeb9f81';
-// D5 (threat model row 52): the REH download for each Linux processor, with the SHA-256 VSCodium publishes beside it (x64's
-// is the guide's). P9_EDITOR_SERVER_URL/_SHA256 are for tests only; they give no more than P9_EDITOR_HOST already does.
-const REH = 'https://github.com/VSCodium/vscodium/releases/download/1.121.03429/vscodium-reh-linux-';
+// D5 (threat model row 52): the REH download for each Linux and Mac processor, with the SHA-256 VSCodium publishes beside it
+// (the guide has x64's). P9_EDITOR_SERVER_URL/_SHA256 are for tests only; they give no more than P9_EDITOR_HOST already does.
+const REH = 'https://github.com/VSCodium/vscodium/releases/download/1.121.03429/vscodium-reh-';
 export const EDITOR_DOWNLOADS = {
-  x64: [REH + 'x64-1.121.03429.tar.gz', '9b27e6957f7cca9b52686eb9866db131e75d37d180ea5ba0f6cdf44b799f75d9'],
-  arm64: [REH + 'arm64-1.121.03429.tar.gz', '30713cc768ac2727731484d6fcc93b56a1cc0a102dc4c9bc92eff1d7c4d37282'],
+  x64: [REH + 'linux-x64-1.121.03429.tar.gz', '9b27e6957f7cca9b52686eb9866db131e75d37d180ea5ba0f6cdf44b799f75d9'],
+  arm64: [REH + 'linux-arm64-1.121.03429.tar.gz', '30713cc768ac2727731484d6fcc93b56a1cc0a102dc4c9bc92eff1d7c4d37282'],
+  'darwin-x64': [REH + 'darwin-x64-1.121.03429.tar.gz', '3d1c8fe48cfa968a8bf36216da46904e04fb15942c6a3dc9823426c8e2ed267e'],
+  'darwin-arm64': [REH + 'darwin-arm64-1.121.03429.tar.gz', 'e0b41d232c072fa6ed33c3a965838eead015fa02a6a8eede2c734aaa45398c1b'],
 };
 export const OPEN_LOG = win ? path.join(EDITOR_DIR, 'state', 'open-in-vscode.jsonl') : path.join(home, '.local', 'state', 'p9', 'open-in-vscode.jsonl');
 const LOOPBACK = '127.0.0.1';
@@ -52,6 +54,36 @@ export async function stablePort(name, kept = [], others = new Set(), server = n
 // Windows: the host runs in a Job Object made at process creation (scripts/windows-host.ps1 -Mode Job, as chats do); the
 // PowerShell owner holds the only job handle, so ending it closes the handle and Windows kills the whole tree.
 const windowsHosts = new Map();
+// A Mac has neither a scope nor a job: the host leads its own process group, and what it started is listed (ps) when it stops.
+const macHosts = new Map();
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// Ends the process at pid, its group and all it started, terminals that left the group included: SIGTERM, then SIGKILL for
+// what is left after a second. Synchronous, and true only when ps confirms that nothing is left. start: its start time, when
+// the pid comes from a file and may be another program's by now: nothing is signalled unless ps confirms it is the same one.
+export function endHostTree(pid, start = null) {
+  const under = descendants(pid), all = [{ pid, start: start ?? processStart(pid) }, ...under ?? []];
+  let left = stillAlive(all);
+  if (!left && start) return false;
+  if (left && !left.some((each) => each.pid === pid)) return true;
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    for (const each of [-pid, ...(left ?? [{ pid }]).map((p) => p.pid)]) try { process.kill(each, signal); } catch { /* already gone */ }
+    for (let tries = 0; tries < 10 && (left = stillAlive(all))?.length !== 0; tries++) pause(100);
+  }
+  return under !== null && left?.length === 0;
+}
+// A P9 that crashed leaves its Mac editor running (Linux's service manager and Windows' job end theirs). Each running editor
+// has a record in its data folder; one whose P9 is gone is ended at the next start. One whose P9 still runs is left alone.
+const RECORD = /^host-[\w-]+\.json$/;
+export function endLeftHosts(data) {
+  for (const name of readdirSync(data).filter((each) => RECORD.test(each))) {
+    const file = path.join(data, name);
+    let host = null;
+    try { host = JSON.parse(readFileSync(file, 'utf8')); } catch { /* cut short by the crash: nothing to go by */ }
+    const known = Number.isSafeInteger(host?.pid) && host.pid > 1 && host.start;
+    if (known && stillAlive([{ pid: host.owner, start: host.ownerStart }])?.length !== 0) continue;
+    if (!known || endHostTree(host.pid, host.start)) rmSync(file, { force: true });
+  }
+}
 // Stops the host's scope and waits; if systemd cannot stop it in time, kills everything in it, with systemd or without. Synchronous so a quit handler can use it.
 // The .scope suffix matters: a bare name means name.service, which does not exist, and the stop silently does nothing.
 // unit: a bare name is the desktop's scope; a name ending in .service is the daemon's editor (startEditorHost service).
@@ -67,10 +99,19 @@ export function stopEditorHost(unit) {
     // Windows desktop, 2026-10-17); waiting for them too would need the owner to hand back a job handle.
     for (let tries = 0; tries < 50; tries++) {
       try { process.kill(owner.pid, 0); } catch { return true; }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      pause(100);
     }
     console.error('p9: editor host ' + unit + ' may have survived its job owner being killed');
     return false;
+  }
+  if (mac) {
+    const host = macHosts.get(unit);
+    macHosts.delete(unit);
+    if (!host) return true;
+    const ended = endHostTree(host.child.pid);
+    if (ended) rmSync(host.record, { force: true });
+    else console.error('p9: editor host ' + unit + ' may have survived SIGKILL');
+    return ended;
   }
   const stopped = spawnSync('systemctl', ['--user', 'stop', full], { stdio: 'ignore', timeout: 10000 });
   if (stopped.status === 0) return true;
@@ -91,7 +132,7 @@ export function stopEditorHost(unit) {
       let events = '';
       try { events = readFileSync(path.join(scope, 'cgroup.events'), 'utf8'); } catch (error) { if (error.code === 'ENOENT') return true; }
       if (/^populated 0$/m.test(events)) return true;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      pause(100);
     }
   }
   console.error('p9: editor host ' + unit + ' may have survived stop, kill and cgroup.kill');
@@ -117,11 +158,12 @@ export async function hostWritable(data, file, kind = 'write') {
 export async function startEditorHost({ host = process.env.P9_EDITOR_HOST ?? path.join(EDITOR_DIR, 'codium-server'), address = LOOPBACK, data = path.join(EDITOR_DIR, 'editor'),
   unit = 'p9-editor-host-' + randomBytes(4).toString('hex'), timeout = 30000, signal, socket, port: listen = 0, service = false } = {}) {
   if (address !== LOOPBACK) throw new Error('editor-host-loopback-only');
-  if (process.platform !== 'linux' && !win) throw new Error('editor-host-unsupported-platform');
+  if (process.platform !== 'linux' && !win && !mac) throw new Error('editor-host-unsupported-platform');
   const commit = JSON.parse(await readFile(path.join(host, 'product.json'), 'utf8')).commit;
   if (commit !== EDITOR_COMMIT) throw new Error('editor-host-commit-mismatch');
   await mkdir(data, { recursive: true, mode: 0o700 });
   if (win) userOnly(data, true); else await chmod(data, 0o700);
+  if (mac) endLeftHosts(data);
   // The token goes in an owner-only file: any local user can read a process's argv. A new file each start, so an old
   // file's looser mode never carries over.
   const token = randomBytes(32).toString('hex'), tokenFile = path.join(data, 'connection-token');
@@ -129,21 +171,23 @@ export async function startEditorHost({ host = process.env.P9_EDITOR_HOST ?? pat
   await writeFile(tokenFile, token, { mode: 0o600, flag: 'wx' });
   if (win) userOnly(tokenFile);
   // A transient scope or service (Linux) or Job Object (Windows) holds the whole tree (extension host, pty host, language servers),
-  // so stopping it leaves nothing behind. Windows runs the REH's node.exe directly: its bin\codium-server.cmd only does that,
-  // and a .cmd would need a shell.
+  // so stopping it leaves nothing behind; a Mac has endHostTree. Windows and a Mac run the REH's node directly: its
+  // bin/codium-server only does that, and Windows' .cmd would need a shell.
   // service (Linux, the daemon's editor): a scope keeps its starter's NoNewPrivileges and umask, and the daemon's unit has
   // NoNewPrivileges=yes and UMask=0077, so sudo failed in a Dev Focus terminal and its files came out owner-only. A transient
   // service is started by the user's systemd instead, with neither and with the user's login umask, like the Terminal tab's
   // tmux server (terminals.mjs). The whole editor server gets it, extensions included: they run as the user anyway, as in an
   // editor the user starts. --pipe keeps the server's output on this child, which lives until the service ends; env -i
   // gives the service exactly childEnv(), as the scope had. Agents' tool shells stay in their scopes, flag and umask kept.
-  service &&= !win;
+  // A Mac's daemon has the same umask, from its plist, and no such flag: a sh gives the editor the usual one and becomes it.
+  const usualUmask = service && mac ? ['/bin/sh', '-c', 'umask 022; exec "$@"', 'sh'] : [];
+  service &&= !win && !mac;
   const name = service ? unit + '.service' : unit;
-  const server = win ? [path.join(host, 'node.exe'), path.join(host, 'out', 'server-main.js')]
+  const server = win || mac ? [path.join(host, win ? 'node.exe' : 'node'), path.join(host, 'out', 'server-main.js')]
     : service ? ['systemd-run', '--user', '--pipe', '--quiet', '--collect', '--service-type=exec', '--same-dir', '--slice=' + SLICE, '--unit=' + name, '--',
       '/usr/bin/env', '-i', ...Object.entries(childEnv()).map(([key, value]) => key + '=' + value), path.join(host, 'bin', 'codium-server')]
       : ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=' + SLICE, '--unit=' + unit, path.join(host, 'bin', 'codium-server')];
-  const argv = [...server,
+  const argv = [...usualUmask, ...server,
     ...(socket ? ['--socket-path', socket] : ['--host', LOOPBACK, '--port', String(listen)]), '--connection-token-file', tokenFile, '--user-data-dir', path.join(data, 'data'),
     // Server state (workspaceStorage, which the Python extension writes on activation) defaults to ~/.vscodium-server, outside
     // the folder the dev view lets through; keep all of it in the owner-only data folder.
@@ -151,8 +195,15 @@ export async function startEditorHost({ host = process.env.P9_EDITOR_HOST ?? pat
     '--extensions-dir', path.join(data, 'extensions'), '--disable-telemetry', '--accept-server-license-terms'];
   const full = win ? windowsJobCommand(argv) : argv;
   // signal: a quit before systemd has made the scope (so stopping it finds nothing) still kills the server itself.
-  const child = spawn(full[0], full.slice(1), { shell: false, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv(), signal, killSignal: 'SIGKILL', windowsHide: true });
+  const child = spawn(full[0], full.slice(1), { shell: false, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv(), signal, killSignal: 'SIGKILL', windowsHide: true, detached: mac });
   if (win) windowsHosts.set(unit, child);
+  if (mac && child.pid) {
+    const record = path.join(data, 'host-' + unit + '.json');
+    macHosts.set(unit, { child, record });
+    writeFileSync(record, JSON.stringify({ pid: child.pid, start: processStart(child.pid), owner: process.pid, ownerStart: processStart(process.pid) }), { mode: 0o600 });
+    // It ended by itself: what is left of its group goes now, before the system gives its pid to another program.
+    child.once('exit', () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* none left */ } macHosts.delete(unit); rmSync(record, { force: true }); });
+  }
   const port = await new Promise((resolve, reject) => {
     let output = '';
     const timer = setTimeout(() => reject(new Error('editor-host-timeout')), timeout);
@@ -179,7 +230,7 @@ export const editorProblem = error => error?.code === 'ENOENT' && /product\.json
   : error?.message === 'editor-host-commit-mismatch' ? 'other-release' : 'failed';
 export const editorDownload = (platform = process.platform, arch = process.arch) => {
   if (process.env.P9_EDITOR_SERVER_URL) return [process.env.P9_EDITOR_SERVER_URL, process.env.P9_EDITOR_SERVER_SHA256];
-  return platform === 'linux' ? EDITOR_DOWNLOADS[arch] ?? null : null;
+  return EDITOR_DOWNLOADS[platform === 'linux' ? arch : platform + '-' + arch] ?? null;
 };
 
 // Server mode's Dev Focus (threat model row 50): the server's daemon runs one REH on an owner-only Unix socket in its state
@@ -187,7 +238,7 @@ export const editorDownload = (platform = process.platform, arch = process.arch)
 // runs on the same computer never shares its token file. One start or install at a time; a host that exited starts again.
 export function daemonEditor({ socket, unit, host, data = path.join(EDITOR_DIR, 'editor-server'), start = startEditorHost, install = installEditorHost }) {
   let queue = Promise.resolve(), running = null;
-  const name = win ? unit : unit + '.service';
+  const name = win || mac ? unit : unit + '.service'; // as startEditorHost names it: only Linux has a service
   const serial = job => (queue = queue.then(job, job));
   return {
     start: () => serial(async () => {
@@ -221,7 +272,7 @@ export async function installEditorHost({ dir = EDITOR_DIR, download = editorDow
   const temp = await mkdtemp(path.join(dir, '.editor-download-'));
   try {
     const file = path.join(temp, 'reh.tar.gz'), hash = createHash('sha256');
-    // An absolute path is the copy the AppImage carries (item 16): read from disk, checked the same way as a download.
+    // An absolute path is the copy the AppImage or the Mac app carries (item 16): read from disk, checked the same way as a download.
     const source = path.isAbsolute(url) ? createReadStream(url)
       : await fetch(url, { signal: AbortSignal.timeout(timeout) }).then(response => response.ok && response.body ? Readable.fromWeb(response.body) : null, () => null);
     if (!source) throw new Error('editor-download-failed');
@@ -274,7 +325,7 @@ export function windowsCode(environment = process.env) {
 // Containment is checked on real paths, so a symlink inside the workspace cannot point VS Code outside it. A name with a
 // colon-number part (notes:12) is refused: code -g would read it as a line number. On Windows any colon after the drive
 // is refused: it names an NTFS alternate stream (a.txt:x).
-export async function openInCode({ workspace, name, line, reason, code = process.env.P9_CODE ?? (win ? windowsCode() : '/usr/bin/code') }) {
+export async function openInCode({ workspace, name, line, reason, code = process.env.P9_CODE ?? (win ? windowsCode() : mac ? '/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code' : '/usr/bin/code') }) {
   if (typeof name !== 'string' || !Number.isSafeInteger(line) || line < 1 || typeof reason !== 'string' || !reason.trim() || reason.length > 500) return { ok: false, error: 'request-refused' };
   const [real, file] = await Promise.all([realpath(workspace), realpath(path.resolve(workspace, name))]).catch(() => []);
   if (!file || !file.startsWith(real + path.sep) || file.split(':').slice(1).some(part => /^\d+$/.test(part))
