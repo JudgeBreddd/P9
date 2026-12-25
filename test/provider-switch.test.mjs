@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { daemon, ledgerPath, root } from './helpers.mjs';
-import { call, connect, events, fake, pause, rows, until } from './delegate-helpers.mjs';
+import { agent, call, connect, events, fake, pause, rows, until } from './delegate-helpers.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { handover } from '../apps/server/handover.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
@@ -41,6 +41,13 @@ const switches = async (instance, id) => (await events(instance, id)).filter((e)
 // The handover blocks in the newest prompt an agent got.
 const handed = (instance) => JSON.parse(lines(instance, 'prompts.log').at(-1)).filter((text) => text.startsWith('[P9: this chat was switched'));
 const END = '\n\n[P9: the handover ends here. The message to act on follows.]\n\n';
+const KEY = 'sk-profile-test-0f3a9c71d2e84b56'; // made up; no service knows it
+// Waits until the plans' reading (GET /usage) is what ready asks for.
+const plans = async (instance, ready) => {
+  let limits;
+  for (let i = 0; i < 60 && !(limits && ready(limits)); i += 1) { limits = (await call(instance, '/usage')).body.limits; if (!ready(limits ?? {})) await pause(250); }
+  assert.ok(limits && ready(limits), 'plans not read: ' + JSON.stringify(limits));
+};
 const BIG = CATALOG.find((a) => a.id === 'claude').ladder[2]; // a model the stand-in agent lists that is not its default
 
 test('Switch: Claude to Codex and back keeps the thread; the new agent gets the handover once, the old one its own session and only what came since', { timeout: 180000 }, async (t) => {
@@ -115,7 +122,6 @@ test('Switch: the mode never widens, across Claude, Antigravity, Codex and a pro
 
   // A provider profile's model is an agent of its own: a new session with the profile's address, and the handover.
   await call(instance, '/file-protection', 'POST', { on: false });
-  const KEY = 'sk-profile-test-0f3a9c71d2e84b56'; // made up; no service knows it
   const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: KEY })).body;
   assert.equal((await switchTo(instance, id, { provider: 'claude', profile: profile.id, model: 'not-listed' })).status, 400);
   assert.equal((await switchTo(instance, id, { provider: 'claude', profile: profile.id })).status, 400);
@@ -214,11 +220,7 @@ test('Switch: an agent signed out, or with none of its plan left, is refused wit
   const full = path.join(dir, 'full.mjs');
   fs.writeFileSync(full, `process.env.FAKE_CODEX_USAGE = 'full';\nawait import(${JSON.stringify(path.join(root, 'test/fake-codex-app-server.mjs'))});\n`);
   const instance = await start(t, { args: [...usage.slice(0, 2), '--codex-usage', full], signedIn: false });
-  const read = async (ready) => {
-    let limits;
-    for (let i = 0; i < 60 && !(limits && ready(limits)); i += 1) { limits = (await call(instance, '/usage')).body.limits; if (!ready(limits ?? {})) await pause(250); }
-    assert.ok(limits && ready(limits), 'plans not read: ' + JSON.stringify(limits));
-  };
+  const read = (ready) => plans(instance, ready);
   const id = await create(instance);
   assert.match(await turn(instance, id, 'hello'), /^echo:hello/);
   await read((l) => l.claude && l.signedOut?.includes('codex'));
@@ -230,7 +232,14 @@ test('Switch: an agent signed out, or with none of its plan left, is refused wit
   const spent = await switchTo(instance, id, { provider: 'codex' });
   assert.deepEqual([spent.status, spent.body.error, spent.body.why, spent.body.detail], [409, 'provider-refused', 'no-room', 'codex has 0% of its plan left. Name another provider (plan_usage).'], JSON.stringify(spent.body));
   assert.deepEqual([await providerOf(instance, id), (await switches(instance, id)).length], ['claude', 0]);
-  console.log('PASS Switch room: codex signed out refused (' + out.body.why + '), codex at 0% refused (' + spent.body.why + '), nothing written');
+  // A worker's starter gets the same refusal through send_chat, by field.
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
+  await a.done(kid);
+  const none = await a.tool('send_chat', { chat: kid, text: 'again', provider: 'codex' });
+  assert.deepEqual([none.error, none.field, none.detail, await providerOf(instance, kid)], ['provider-refused', 'provider', spent.body.detail, 'claude'], JSON.stringify(none));
+  console.log('PASS Switch room: codex signed out refused (' + out.body.why + '), codex at 0% refused (' + spent.body.why + '), by send_chat too, nothing written');
 });
 
 // Every message asks whether the chat was switched. In a chat that never was, the answer must not come from walking
@@ -326,4 +335,125 @@ test('Switch: a handover too long to hold the whole chat names a read_chat curso
   }
   assert.deepEqual(missing.filter((mark) => !read.includes(mark)), [], 'left out of the handover and not reached from its cursor');
   console.log('PASS Switch: a ' + text.length + '-char handover left out ' + missing.length + ' of ' + marks.length + ' messages; read_chat after ' + after + ' reached all of them in ' + pages + ' pages');
+});
+
+test('Switch by send_chat: a worker\'s starter moves it to another agent with a message, no wider than the starter; refused with nothing changed as a note, from another chat, during a turn and for an agent signed out; list_chats shows each switch', { timeout: 240000 }, async (t) => {
+  const instance = await start(t, { args: usage, signedIn: false });
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
+  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
+  const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' }), kid = made.chat;
+  assert.match((await a.done(kid)).last, /^echo:hello/);
+  // The user widens the worker past its starter.
+  assert.equal(await turn(instance, kid, 'mode', { mode: 'Bypass permissions' }), 'mode:bypassPermissions');
+  const state = async () => [await providerOf(instance, kid), (await switches(instance, kid)).length, (await events(instance, kid)).filter((e) => e.type === 'user').length];
+  const before = await state();
+  const no = async (who, args, error, field) => {
+    const r = await who.tool('send_chat', { chat: kid, text: 'again', ...args });
+    assert.deepEqual([r.error, r.field], [error, field], JSON.stringify(r));
+    assert.deepEqual(await state(), before, 'a refused switch changed the chat or sent the message: ' + JSON.stringify(args));
+    return r;
+  };
+  assert.match((await no(a, { provider: 'codex', when: 'note' }, 'request-refused')).detail, /never a note/);
+  await no(a, { provider: 'nope' }, 'request-refused');
+  assert.match((await no(a, { provider: 'profile:none' }, 'provider-refused', 'provider')).detail, /no provider profile by that id/);
+  assert.equal((await no(b, { provider: 'codex' }, 'request-refused')).detail, 'Only the chat that started a worker can change its provider.');
+  await plans(instance, (l) => l.claude && l.signedOut?.includes('codex'));
+  assert.match((await no(a, { provider: 'codex' }, 'provider-refused', 'provider')).detail, /^codex is signed out\./);
+  fs.mkdirSync(path.join(instance.directory, '.codex'), { recursive: true });
+  fs.writeFileSync(path.join(instance.directory, '.codex', 'auth.json'), '{}');
+  await plans(instance, (l) => !l.signedOut?.includes('codex'));
+  // A running turn keeps its agent, whatever when says.
+  await a.tool('send_chat', { chat: kid, text: 'slow' });
+  await until(instance, (event) => event.conversation === kid && event.data?.content?.text === 'working');
+  const busy = await a.tool('send_chat', { chat: kid, text: 'again', provider: 'codex', when: 'queue' });
+  assert.equal(busy.error, 'turn-running', JSON.stringify(busy));
+  assert.match(busy.detail, /wait_chat.*stop_chat/);
+  assert.deepEqual([await providerOf(instance, kid), (await switches(instance, kid)).length], ['claude', 0]);
+  await call(instance, `/chat/${kid}/cancel`, 'POST', {});
+  assert.equal((await a.done(kid)).state, 'idle');
+  // The switch and its message: Codex takes the handover with it, in a mode no wider than the starter's own. The starter
+  // is in Manual, and Read-only is Codex's widest mode under that.
+  const moved = await a.tool('send_chat', { chat: kid, text: 'mode', provider: 'codex' });
+  assert.deepEqual([moved.sent, moved.switched], ['started a turn', { from: 'claude', to: 'codex', mode: 'Read-only', resumes: false, narrowed: true }], JSON.stringify(moved));
+  assert.match((await a.done(kid)).last, /^mode:read-only/, 'the message ran wider than the chat that sent it');
+  assert.equal(await providerOf(instance, kid), 'codex');
+  assert.deepEqual((await switches(instance, kid)).map((s) => [s.from, s.to, s.by]), [['claude', 'codex', a.conversation]]);
+  assert.deepEqual(handed(instance).map((text) => /switched from Claude to Codex/.test(text)), [true]);
+  // The agent it is on already: nothing switches and the message goes, so a call sent twice is safe. Still its starter's alone.
+  const same = await a.tool('send_chat', { chat: kid, text: 'config', provider: 'codex' });
+  assert.deepEqual([same.sent, same.switched], ['started a turn', undefined], JSON.stringify(same));
+  assert.match((await a.done(kid)).last, /^config:/);
+  assert.deepEqual([(await switches(instance, kid)).length, handed(instance).length], [1, 0]);
+  assert.equal((await b.tool('send_chat', { chat: kid, text: 'again', provider: 'codex' })).error, 'request-refused');
+  // A provider profile is named as open_chat names it; a model it does not list is refused before anything changes.
+  const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: KEY })).body;
+  const unlisted = await a.tool('send_chat', { chat: kid, text: 'again', provider: 'profile:' + profile.id, model: 'not-listed' });
+  assert.deepEqual([unlisted.error, unlisted.field, await providerOf(instance, kid)], ['provider-refused', 'model', 'codex'], JSON.stringify(unlisted));
+  const far = await a.tool('send_chat', { chat: kid, text: 'hello', provider: 'profile:' + profile.id });
+  assert.deepEqual([far.sent, far.switched?.from, far.switched?.to], ['started a turn', 'codex', `profile:${profile.id}/glm-5.3`], JSON.stringify(far));
+  assert.match((await a.done(kid)).last, /^echo:hello/);
+  assert.equal((await switchTo(instance, kid, { provider: 'codex' })).status, 200);
+  // list_chats: a switched chat's history of agents, and no such field on a chat never switched.
+  const listed = (await b.tool('list_chats')).chats;
+  const history = listed.find((c) => c.id === kid).switches;
+  assert.deepEqual(history.map((s) => [s.from, s.to, s.by]), [['claude', 'codex', a.conversation], ['codex', `profile:${profile.id}/glm-5.3`, a.conversation], [`profile:${profile.id}/glm-5.3`, 'codex', 'user']], JSON.stringify(history));
+  assert.ok(history.every((s) => Object.keys(s).join() === 'from,to,at,by' && new Date(s.at).toISOString() === s.at), JSON.stringify(history));
+  assert.equal(Object.hasOwn(listed.find((c) => c.id === a.conversation), 'switches'), false);
+  // An effort the agent named does not list is refused before anything changes, as a model is.
+  const at = await state();
+  const odd = await a.tool('send_chat', { chat: kid, text: 'again', provider: 'claude', effort: 'nope' });
+  assert.deepEqual([odd.error, odd.field, await state()], ['provider-refused', 'effort', at], JSON.stringify(odd));
+  assert.match(odd.detail, /claude has no effort "nope" \(low, medium, high\)/);
+  // A message too long once quoted is refused before the switch, not after it.
+  const long = await a.tool('send_chat', { chat: kid, text: '[P9:' + 'x'.repeat(99_996), provider: 'claude' });
+  assert.deepEqual([long.error, long.reason, (await state())[0], (await state())[1]], ['chat-not-sendable', 'text-too-long', at[0], at[1]], JSON.stringify(long).slice(0, 300));
+  // A switch the chat itself refuses (a background task still runs) sends nothing and leaves the worker as it was.
+  assert.equal((await switchTo(instance, kid, { provider: 'claude' })).status, 200);
+  assert.match(await turn(instance, kid, 'bg-hold'), /bg-hold reply$/);
+  const held = await state();
+  const task = await a.tool('send_chat', { chat: kid, text: 'again', provider: 'codex' });
+  assert.deepEqual([task.error, task.switched, await state()], ['tasks-running', undefined, held], JSON.stringify(task));
+  assert.match(task.detail, /nothing was sent/);
+  assert.match(await turn(instance, kid, 'bg-release'), /bg-release reply$/);
+  console.log('PASS Switch by send_chat: refused as a note, from another chat, mid-turn, signed out; switched in ' + moved.switched.mode + ' with one handover; same agent sends only; ' + history.length + ' switches listed');
+});
+
+test('Switch by send_chat: outside Unrestricted the user is asked first, as for a new worker, and a no leaves the worker where it was', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
+  const a = await agent(t, instance);
+  const ask = async (after) => until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', after);
+  const answer = (asked, optionId) => call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId } });
+  const opening = a.tool('open_chat', { text: 'hello', title: 'Kid' });
+  let asked = await ask(a.cursor);
+  await answer(asked, 'allow');
+  const kid = (await opening).chat;
+  assert.match((await a.done(kid)).last, /^echo:hello/);
+  const sentTo = async () => (await events(instance, kid)).filter((e) => e.type === 'user').length;
+  const before = await sentTo();
+  // The question names the worker and both agents, and nothing has switched while it waits.
+  let moving = a.tool('send_chat', { chat: kid, text: 'mode', provider: 'codex' });
+  asked = await ask(asked.cursor);
+  assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: switch the worker "Kid" from Claude to Codex\. Its chat so far goes to Codex as a handover\.$/);
+  assert.deepEqual([await providerOf(instance, kid), (await switches(instance, kid)).length], ['claude', 0], 'the worker switched before the user answered');
+  await answer(asked, 'reject');
+  const no = await moving;
+  assert.deepEqual([no.error, await providerOf(instance, kid), (await switches(instance, kid)).length, await sentTo()], ['not-allowed', 'claude', 0, before], JSON.stringify(no));
+  moving = a.tool('send_chat', { chat: kid, text: 'mode', provider: 'codex' });
+  asked = await ask(asked.cursor);
+  await answer(asked, 'allow');
+  const yes = await moving;
+  assert.deepEqual([yes.sent, yes.switched?.from, yes.switched?.to], ['started a turn', 'claude', 'codex'], JSON.stringify(yes));
+  await a.done(kid);
+  // The agent it is on already is no switch, so nothing is asked.
+  const same = await a.tool('send_chat', { chat: kid, text: 'hello', provider: 'codex' });
+  assert.deepEqual([same.sent, same.switched], ['started a turn', undefined], JSON.stringify(same));
+  // What the message's own length refuses is refused before the user is asked, not after a yes.
+  await a.done(kid);
+  const asks = async () => (await events(instance, a.conversation)).filter((e) => e.type === 'approval').length, had = await asks();
+  const long = await Promise.race([a.tool('send_chat', { chat: kid, text: '[P9:' + 'x'.repeat(99_996), provider: 'claude' }), new Promise((r) => setTimeout(r, 5000, { error: 'asked' }))]);
+  assert.deepEqual([long.error, long.reason, await asks()], ['chat-not-sendable', 'text-too-long', had], JSON.stringify(long).slice(0, 300));
+  console.log('PASS Switch by send_chat asks: the user was asked before the switch, a no changed nothing, a yes switched to ' + yes.switched.to);
 });
