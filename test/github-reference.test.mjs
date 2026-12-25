@@ -1154,8 +1154,9 @@ test('git.reference() lists conflicting files against the base commit GitHub nam
   g('checkout', '--detach', 'main'); const manyBase = await many('ours');
   g('checkout', 'main');
   // #50: the base commit is here. #51: it is not (nothing fetched it yet). #52: more files conflict than are listed.
+  // #53: neither commit is here, so fetching the base would not be enough.
   const responses = {};
-  for (const [n, base, head = featSha] of [[50, baseSha], [51, 'f'.repeat(40)], [52, manyBase, manyHead]]) Object.assign(responses, {
+  for (const [n, base, head = featSha] of [[50, baseSha], [51, 'f'.repeat(40)], [52, manyBase, manyHead], [53, 'f'.repeat(40), 'e'.repeat(40)]]) Object.assign(responses, {
     [`repos/example/shop/issues/${n}`]: { title: 'Conflicting PR', state: 'open', body: 'Body', pull_request: {}, comments: 0, user: { login: 'ann' } },
     [`repos/example/shop/issues/${n}/comments?per_page=30`]: [],
     [`repos/example/shop/pulls/${n}`]: { head: { ref: 'feat' }, additions: 2, deletions: 2, changed_files: 2 },
@@ -1178,6 +1179,7 @@ console.log(JSON.stringify(r[key]));`, { mode: 0o755 });
   assert.equal(pr.status, 200);
   assert.deepEqual(pr.conflictFiles, ['a.txt', 'b.txt'], 'against the commit GitHub names, not the older local main');
   assert.equal('conflictFilesCut' in pr, false);
+  assert.equal('conflictBaseMissing' in pr, false);
   const cut = await git.reference(id, '52');
   assert.equal(cut.conflictFiles.length, 50, 'the first 50 of 52');
   assert.equal(cut.conflictFilesCut, true, 'and the answer says the list is cut');
@@ -1185,6 +1187,9 @@ console.log(JSON.stringify(r[key]));`, { mode: 0o755 });
   assert.equal(far.status, 200);
   assert.equal(far.mergeable, 'CONFLICTING');
   assert.equal('conflictFiles' in far, false, 'no list, rather than one made from an older base, when the base commit is not here');
+  assert.equal(far.conflictBaseMissing, true, 'and the answer says that is why (O644)');
+  const gone = await git.reference(id, '53');
+  assert.deepEqual([gone.status, 'conflictFiles' in gone, 'conflictBaseMissing' in gone], [200, false, false], 'no list and no reason given when the head is not here either');
   assert.equal(g('status', '--porcelain'), '', 'working tree stays untouched');
   assert.equal(g('rev-parse', '--abbrev-ref', 'HEAD'), 'main');
 });
@@ -1192,7 +1197,7 @@ console.log(JSON.stringify(r[key]));`, { mode: 0o755 });
 test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallback, and Fix findings bullets + inline list (desktop and phone)', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY, chunk } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
-  const history = [...HISTORY, chunk(9, LIST[0].id, 'Inspect #41 #42 #43 #44 #45 #46 #47 #48 #49 #50 #51 #52.')];
+  const history = [...HISTORY, chunk(9, LIST[0].id, 'Inspect #41 #42 #43 #44 #45 #46 #47 #48 #49 #50 #51 #52 #53 #54.')];
   const HEAD = 'a'.repeat(40);
   const reviewFindings = (items) => 'Review round 1\n\n```json\n' + JSON.stringify({ findings: items }) + '\n```';
   const PRS = {
@@ -1254,6 +1259,9 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     // #49: behind its base, said once (the count). #50: checks that could not be read are not called "No checks".
     49: { title: 'PR GitHub calls behind', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'MERGEABLE', mergeState: 'BEHIND', checks: [{ name: 'linux', state: 'SUCCESS', url: null, seconds: 6 }], comments: [], manage: { ahead: 2, behind: 2, conflicts: false }, review: { chat: null, how: null } },
     50: { title: 'PR with unread checks', state: 'OPEN', draft: false, checksState: null, mergeable: 'MERGEABLE', mergeState: 'UNKNOWN', checks: null, comments: [], manage: { ahead: 1, behind: 0, conflicts: false }, review: { chat: null, how: null } },
+    // #53: conflicts, and no list because the base commit is not in the folder yet: one line says so. #54: no list for another reason: no line.
+    53: { title: 'PR whose base is not fetched', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'CONFLICTING', mergeState: 'DIRTY', conflictBaseMissing: true, checks: [], comments: [], manage: { ahead: 1, behind: 3, conflicts: true }, review: { chat: null, how: null } },
+    54: { title: 'PR with conflicts and no list', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'CONFLICTING', mergeState: 'DIRTY', checks: [], comments: [], manage: { ahead: 1, behind: 3, conflicts: true }, review: { chat: null, how: null } },
     46: { title: 'Clean PR behind base', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'MERGEABLE', mergeState: 'CLEAN', checks: [{ name: 'linux', state: 'SUCCESS', url: null, seconds: 6 }], comments: [], manage: { ahead: 2, behind: 1, conflicts: false }, review: { chat: null, how: null } },
   };
   for (const [label, viewport] of [['desktop', { width: 1280, height: 820 }], ['phone', { width: 390, height: 844 }]]) {
@@ -1430,6 +1438,29 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
 
+    // #53: no file list, and the reason under "Has conflicts with main" (O644). A list (#42 above) or no known reason (#54): no such line.
+    await page.getByRole('button', { name: '#53', exact: true }).first().click();
+    dialog = page.getByRole('dialog', { name: '#53 PR whose base is not fetched' });
+    const why = dialog.locator('[data-slot="pr-conflicts-unlisted"]');
+    await why.waitFor();
+    assert.equal(await why.textContent(), 'The conflicting files can’t be listed until the latest main is fetched.');
+    assert.equal(await dialog.locator('[data-slot="pr-status-ready"]').textContent(), 'Has conflicts with main');
+    assert.equal(await dialog.locator('[data-slot="pr-conflicts"]').count(), 0);
+    assert.ok((await why.boundingBox()).y > (await dialog.locator('[data-slot="pr-status-ready"]').boundingBox()).y, 'the line is under the status line');
+    await dialog.getByRole('button', { name: 'Manage' }).waitFor();
+    if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-base-not-fetched-${label}-dark ` + (await page.screenshot()).toString('base64')); }
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    for (const [n, slot] of [[42, 'pr-conflicts'], [54, 'pr-status-ready']]) {
+      await page.getByRole('button', { name: `#${n}`, exact: true }).first().click();
+      dialog = page.getByRole('dialog', { name: `#${n} ${PRS[n].title}` });
+      await dialog.locator(`[data-slot="${slot}"]`).waitFor();
+      await dialog.getByRole('button', { name: 'Manage' }).waitFor();
+      assert.equal(await dialog.locator('[data-slot="pr-conflicts-unlisted"]').count(), 0, `#${n} has no "can’t be listed" line`);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+    }
+
     if (label === 'desktop') {
       // ready '': no readiness text at all.
       for (const [n, tone, ready, branchText] of [[43, 'grey', 'Draft', null], [44, 'purple', null, null], [45, 'green', 'Blocked', null], [46, 'green', 'Ready to merge', '2 ahead, 1 behind main'], [47, 'blue', 'Waiting on checks', null], [49, 'green', '', '2 ahead, 2 behind main'], [50, 'blue', '', '1 ahead · up to date with main']]) {
@@ -1447,6 +1478,29 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'hidden' });
       }
+    }
+    if (label === 'desktop') {
+      // A short window (O659): with the conflict list open, the tab's content still ends inside the dialog, which scrolls
+      // to it when the rows above leave it no room (#51: the cut list's own line makes the header taller).
+      await page.setViewportSize({ width: 1280, height: 560 });
+      const short = [];
+      for (const [n, more] of [[48, 37], [51, 47]]) {
+        await page.getByRole('button', { name: `#${n}`, exact: true }).first().click();
+        dialog = page.getByRole('dialog', { name: `#${n} ${PRS[n].title}` });
+        await dialog.getByRole('button', { name: 'Manage' }).waitFor();
+        await dialog.getByRole('button', { name: `and ${more} more` }).click();
+        await dialog.getByRole('button', { name: 'Show fewer' }).waitFor();
+        await dialog.evaluate((d) => Promise.all(d.getAnimations({ subtree: true }).map((x) => x.finished.catch(() => {}))));
+        const scrolled = await dialog.evaluate((d) => { d.scrollTop = d.scrollHeight; return d.scrollTop; });
+        const panel = await dialog.getByRole('tabpanel').first().boundingBox(), box = await dialog.boundingBox();
+        console.log(`P9_O659 #${n} panel ${Math.round(panel.y)}..${Math.round(panel.y + panel.height)} dialog ${Math.round(box.y)}..${Math.round(box.y + box.height)} scrolled ${Math.round(scrolled)}`);
+        assert.ok(panel.height >= 119, `#${n}: the tab's content keeps its 120 px in a short window, has ${panel.height}`);
+        if (panel.y + panel.height > box.y + box.height + 1) short.push(`#${n}: the tab's content ends at ${Math.round(panel.y + panel.height)}, the dialog at ${Math.round(box.y + box.height)}`);
+        if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-short-window-${n}-desktop-dark ` + (await page.screenshot()).toString('base64')); }
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+      }
+      assert.deepEqual(short, [], 'in a window 560 px tall');
     }
     assert.deepEqual(errors, [], label);
     await page.close();
