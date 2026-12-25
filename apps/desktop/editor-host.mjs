@@ -1,7 +1,7 @@
 // Dev Focus editor host: VSCodium's remote extension host (REH), started by the desktop on loopback only.
 // It runs extensions, terminals and language servers as you; their direct disk writes are "runs as you, not guarded" (SECURITY.md surface 5).
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFile, chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
@@ -286,7 +286,15 @@ export async function installEditorHost({ dir = EDITOR_DIR, download = editorDow
   if (!download) throw new Error('editor-download-unavailable');
   const [url, sha256] = download;
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const temp = await mkdtemp(path.join(dir, '.editor-download-'));
+  // P9 quit during an install leaves its temp folder: the name carries the process id, and one whose process is gone is removed.
+  for (const name of await readdir(dir)) {
+    const pid = Number(/^\.editor-download-(\d+)-/.exec(name)?.[1]);
+    if (!pid) continue;
+    try { process.kill(pid, 0); } catch (error) {
+      if (error.code === 'ESRCH') await rm(path.join(dir, name), { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  const temp = await mkdtemp(path.join(dir, '.editor-download-' + process.pid + '-'));
   try {
     const file = path.join(temp, 'reh.tar.gz'), hash = createHash('sha256');
     // An absolute path is the copy the installed app carries (item 16, all but a source checkout): read from disk, checked the same way as a download.

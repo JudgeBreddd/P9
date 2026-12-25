@@ -1,7 +1,7 @@
 // Opens the installed Windows app as a person would, with its network blocked, and uses Dev Focus: the editor server the
 // installer carries is put in place at the first start, Ctrl+2 opens the editor, its terminal runs a command, and closing P9
 // leaves no editor behind. For a throwaway Windows machine (GitHub's), P9 installed: windows-installer.yaml runs it on a
-// fresh install and after an update. It adds and removes a firewall rule. Argument: a name for this run's screenshots.
+// fresh install and after an update. It turns the firewall on and adds a rule, and puts both back. Argument: a name for this run's screenshots.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -27,6 +27,7 @@ const SITE = 'https://github.com/VSCodium/vscodium/releases';
 
 await mkdir(out, { recursive: true });
 if (existsSync(server)) throw new Error('the editor server is already here, so this would prove nothing: ' + server);
+const off = powershell("(Get-NetFirewallProfile | Where-Object { $_.Enabled -ne 'True' }).Name -join ','");
 powershell(`Set-NetFirewallProfile -All -Enabled True; $null = New-NetFirewallRule -DisplayName '${RULE}' -Direction Outbound -Action Block -Program '${exe}'`);
 let app;
 try {
@@ -72,6 +73,6 @@ try {
   throw error;
 } finally {
   await Promise.race([app?.close().catch(() => {}), sleep(30000)]);
-  powershell(`Remove-NetFirewallRule -DisplayName '${RULE}'`);
+  powershell(`Remove-NetFirewallRule -DisplayName '${RULE}'` + (off ? `; Set-NetFirewallProfile -Name ${off} -Enabled False` : ''));
 }
 process.exit(0);

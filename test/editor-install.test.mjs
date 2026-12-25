@@ -76,11 +76,14 @@ test('D5: install checks the SHA-256 and the commit, keeps an old install, and l
   await assert.rejects(installEditorHost({ dir, download: [otherServed.url, other.sha256] }), /editor-host-commit-mismatch/);
   assert.deepEqual(await readdir(dir), []);
 
-  // The good one installs.
+  // The good one installs, and clears what a P9 that quit during an install left; one still running keeps its folder.
+  const gone = '.editor-download-' + spawnSync('true').pid + '-abcdef', running = '.editor-download-' + process.pid + '-abcdef';
+  for (const name of [gone, running]) { await mkdir(path.join(dir, name)); await writeFile(path.join(dir, name, 'reh.tar.gz'), 'cut short'); }
   assert.deepEqual(await installEditorHost({ dir, download: [url, good.sha256] }), { installed: path.join(dir, 'codium-server') });
   assert.equal(JSON.parse(await readFile(path.join(dir, 'codium-server', 'product.json'), 'utf8')).commit, EDITOR_COMMIT);
   assert.ok(existsSync(path.join(dir, 'codium-server', 'bin', 'codium-server')));
-  assert.deepEqual(await readdir(dir), ['codium-server']);
+  assert.deepEqual((await readdir(dir)).sort(), [running, 'codium-server']);
+  await rm(path.join(dir, running), { recursive: true });
 
   // Installing again keeps the old folder beside the new one, never deleted.
   await writeFile(path.join(dir, 'codium-server', 'mine.txt'), 'kept');
