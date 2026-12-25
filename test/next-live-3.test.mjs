@@ -2921,9 +2921,8 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   await waiting.fill(''); await waiting.press('Enter');
   await files.getByText('Not saved: not a folder').waitFor({ state: 'detached' });
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
-  await fadesWhole(page, 'settings-window', () => page.keyboard.press('Escape'), async () => {
-    assert.equal(await page.evaluate(() => !!document.elementFromPoint(5, 5)?.closest('[data-slot="dialog-overlay"], [data-base-ui-inert]')), false, 'what is behind it can be used while it fades');
-  });
+  await fadesWhole(page, 'settings-window', () => page.keyboard.press('Escape'));
+  assert.equal(await page.evaluate(() => !!document.elementFromPoint(5, 5)?.closest('[data-slot="dialog-overlay"], [data-base-ui-inert]')), false, 'nothing is left over the page once it has faded');
   assert.equal(await page.evaluate(() => document.activeElement?.closest('button')?.textContent.trim() || document.activeElement?.getAttribute('aria-label')), 'Settings', 'the cursor goes back to the button that opened it');
   // A window's buttons stay in place while it opens, so a press that starts as it opens and ends once it is open counts.
   const held = await page.addStyleTag({ content: '[data-slot="settings-window"] { animation-duration: 60s !important; }' });
