@@ -28,7 +28,7 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
     GIT_CONFIG_GLOBAL: x.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: x.GIT_CONFIG_NOSYSTEM, GIT_INDEX_FILE: x.GIT_INDEX_FILE,
     GIT_EDITOR: x.GIT_EDITOR, GIT_LITERAL_PATHSPECS: x.GIT_LITERAL_PATHSPECS, SSH_AUTH_SOCK: x.SSH_AUTH_SOCK,
     GIT_CONFIG_COUNT: x.GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0: x.GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0: x.GIT_CONFIG_VALUE_0,
-    ...(x.english && { LC_ALL: 'C.UTF-8', LANGUAGE: 'C' }) }; // for an answer read by its words
+    ...(x.english ? { LC_ALL: 'C.UTF-8', LANGUAGE: 'C' } : {}) }; // for an answer read by its words
   return new Promise((resolve) => {
     const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env },
     (err, stdout = '', stderr = '') => {
