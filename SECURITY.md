@@ -1078,6 +1078,14 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   goes on with by itself after its turn ended (a background task of its own finished) is not a
   turn, and a message from any chat that reaches this one is read at that work's next step, as
   before.
+- **A worker's provider.** `send_chat` with `provider` switches a worker to another agent or provider profile and
+  sends the message as its first turn there; the worker's chat so far goes to that agent as a handover. Only the chat
+  that started the worker may, only while it is idle or stopped, never with a note, and never while it is paused or
+  held. It passes the gates a new worker on that agent passes: you are asked first unless the mode is Unrestricted or
+  the sender is the front chat you turned on, a sprint's blocking `before-new-worker` script may refuse it, and an
+  agent signed out or with none of its plan left is refused. The message runs no wider than its sender. In a sprint
+  the agent must be one a roles.json row other than the lead's starts, and the worker lands on a row's model and
+  effort. A model or effort the agent does not list, or a message too long to send, is refused before the switch.
 - **Notes (`send_chat` with `when: note`).** A note passes information on and asks for nothing: a
   result, a branch that is ready, something found. It is the one message that is not held to the
   sender's mode, and the one that reaches a worker's parent when the two share no project. What
