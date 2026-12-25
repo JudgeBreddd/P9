@@ -420,7 +420,7 @@ Anyone on your tailnet can open the join page and use up its rate limit, though 
 
 ## Notifications
 
-Cards show what needs you, such as an agent waiting for your answer or items waiting on you. Click a card to open its chat or item. The bell (Notification Center) keeps the cards you set aside, older items and system notices until you dismiss them.
+Cards show what needs you, such as an agent waiting for your answer or items waiting on you. Click a card to open its chat or item. The bell (Notification Center) keeps the cards you set aside, older items and system notices until you dismiss them. The x on a finished or failed chat clears that one; **Dismiss all** clears them all and the notices, and leaves what still needs you. A remote's missing setup item stays until you press its own x. A worker that finishes under Capcom gets no card there, since Capcom reports to you; one that fails does, and so does one whose Capcom chat is archived.
 
 ## Anymouse
 
