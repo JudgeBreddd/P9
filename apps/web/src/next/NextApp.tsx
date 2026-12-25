@@ -1344,11 +1344,26 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     beforeLogin.add(signIn)
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Words typed (or kept) with no chat open go to the chat the first list opens, after its own draft, in the draw that
+  // shows it. Once: with none opened (no chats, or a New chat waits for them) they stay in the box of no chat.
+  const listDrawn = React.useRef(false)
+  React.useLayoutEffect(() => {
+    if (listDrawn.current || !keptIds || !liveReady) return
+    listDrawn.current = true
+    const w = drafts[""], id = snap.activeChatId
+    if (w && id) setDrafts(({ "": _, ...all }) => {
+      const was = all[id]
+      return { ...all, [id]: !was || empty(was) ? { ...was, ...w } : { ...was, text: [was.text, w.text].filter(Boolean).join("\n"), names: [...(was.names ?? []), ...(w.names ?? [])] } }
+    })
+  })
+  // The chat shown because it is the only one, or the first, is opened, so the next one to come in does not take its place.
+  // Not under a project's page, which opening a chat closes.
+  const showsUnopened = !pane && isLive && liveReady && !snap.activeChatId && !projectPage && activeChat?.id
+  React.useEffect(() => { if (showsUnopened) store.selectChat(showsUnopened) }, [showsUnopened, store])
   React.useEffect(() => {
     if (!keptIds || !liveReady || liveError || chatsIn === false) return
     setKeptIds(null)
-    const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => !have.has(id))
-    if (gone.includes("")) typedRef.current = false
+    const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => id && !have.has(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
   }, [keptIds, liveReady, liveError, chatsIn, chats])
   const keptWas = React.useRef<Record<string, Draft>>({})

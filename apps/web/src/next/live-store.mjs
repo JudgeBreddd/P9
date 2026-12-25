@@ -1114,7 +1114,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     error = null; if (!ready) setTimeout(drainAll); ready = true;
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
-    show(userPicked && chats.has(active) ? active : pick()); flushNew();
+    // A New chat already asked for, with words typed: no other chat is shown first, the words stay in view until it opens.
+    show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : pick()); flushNew();
     setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
