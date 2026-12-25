@@ -139,7 +139,7 @@ test('a linked machine that stops answering stays listed as offline, takes no ne
   const advance = async (ms) => { t.mock.timers.tick(ms); await new Promise((resolve) => setImmediate(resolve)); };
   let online = true;
   const made = [];
-  const store = (name) => { const chats = [{ id: name + '-chat', fresh: true, usedAt: 1 }]; let active = chats[0].id; const st = { start: () => st, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
+  const store = (name) => { const chats = [{ id: name + '-chat', fresh: true, saidAt: name === 'desk' ? 3 : 2, usedAt: 1 }, { id: name + '-busy', saidAt: 1, usedAt: 9 }]; let active = chats[0].id; const st = { start: () => st, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
     getState: () => ({ chats, activeChatId: active, projects: [{ id: name + '-project' }], archivedProjects: [], openAsks: [], live: { error: null, offline: false, ready: true } }),
     selectChat: (id) => { active = id; return true; }, addChat: async () => { made.push(name); return chats[0].id; } }; return st; };
   const catalog = createMachineCatalog({
@@ -149,18 +149,19 @@ test('a linked machine that stops answering stays listed as offline, takes no ne
   });
   const { machine } = catalog.addMachine({ address: 'https://peer.tailnet.ts.net' });
   const multi = createMultiStore(store('desk'), catalog, { createStore: () => store('peer') });
-  const on = () => { const s = multi.getState(); return { chats: s.chats.map((c) => [c.id, c.machineId]).sort(), machines: s.machines.map((m) => [m.id, m.status]), chatsIn: s.chatsIn }; };
+  const on = () => { const s = multi.getState(); return { chats: s.chats.map((c) => [c.id, c.machineId]), machines: s.machines.map((m) => [m.id, m.status]), chatsIn: s.chatsIn }; };
   try {
+    // The order is the user's last message, not an agent's (usedAt), with the other machine there or away.
     // Before the linked machine has answered once, this page's own chats say their machine already.
-    assert.deepEqual(on(), { chats: [['desk-chat', 'local']], machines: [['local', 'connecting'], [machine.id, 'connecting']], chatsIn: false });
+    assert.deepEqual(on(), { chats: [['desk-chat', 'local'], ['desk-busy', 'local']], machines: [['local', 'connecting'], [machine.id, 'connecting']], chatsIn: false });
     catalog.start();
     await advance(0);
-    const both = { chats: [['desk-chat', 'desk'], ['peer-chat', 'peer']], machines: [['desk', 'connected'], ['peer', 'connected']], chatsIn: true };
+    const both = { chats: [['desk-chat', 'desk'], ['peer-chat', 'peer'], ['desk-busy', 'desk'], ['peer-busy', 'peer']], machines: [['desk', 'connected'], ['peer', 'connected']], chatsIn: true };
     assert.deepEqual(on(), both);
     catalog.pick('peer');
     online = false;
     for (const ms of [30_000, 500, 1_000]) await advance(ms);
-    assert.deepEqual(on(), { chats: [['desk-chat', 'desk']], machines: [['desk', 'connected'], ['peer', 'offline']], chatsIn: false });
+    assert.deepEqual(on(), { chats: [['desk-chat', 'desk'], ['desk-busy', 'desk']], machines: [['desk', 'connected'], ['peer', 'offline']], chatsIn: false });
     assert.equal(await multi.pickMachine('desk-chat', 'peer'), false, 'it cannot be picked');
     await multi.addChat({});
     assert.deepEqual(made, ['desk'], 'New chat passes over it, though it is the pick');
@@ -169,7 +170,7 @@ test('a linked machine that stops answering stays listed as offline, takes no ne
     assert.deepEqual(on(), both);
     // Unlinked, the page is a single machine's again: no machine on its chats, so no chip.
     catalog.removeMachine('peer');
-    assert.deepEqual(on(), { chats: [['desk-chat', undefined]], machines: [['desk', 'connected']], chatsIn: true });
+    assert.deepEqual(on(), { chats: [['desk-chat', undefined], ['desk-busy', undefined]], machines: [['desk', 'connected']], chatsIn: true });
   } finally {
     multi.stop();
   }
