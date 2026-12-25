@@ -1202,14 +1202,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
     if (!bridge?.getStatus || pane) return
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
-    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then(async (r) => {
+    const ask = () => void bridge.getStatus!().catch(() => null).then(async (answer) => {
+      const r = answer ?? ({ status: "unavailable" } as Status)
       const words = await import("../daemon-label.mjs").catch(() => null) // its own file, so the first draw does not wait for it
       if (gone) return
       const ok = r.status === "ok", remote = r.mode === "server"
-      loadedFrom.current ??= remote ? r.host ?? "" : ""
+      if (answer) loadedFrom.current ??= remote ? r.host ?? "" : "" // a failed ask names no machine
+      // Main stopped there until Try again: the line says why, also on a remote shown connected.
+      const stopped = remote && !!words?.STOPPED.test(r.error ?? "")
       // Its chats are in: it was reached, whatever an older status still says.
-      const up = ok || (remote && !!r.host && r.host === loadedFrom.current && readyNow.current)
-      if (words && (!remote || ok || shown !== r.host)) {
+      const up = ok || (remote && !stopped && !!r.host && r.host === loadedFrom.current && readyNow.current)
+      if (words && (!remote || ok || stopped || shown !== r.host)) {
         const [text, title] = words.daemonLabel(remote && up ? { ...r, status: "ok" } : r)
         setDaemon({ text, title, remote: remote && up ? r.host : undefined, background: r.background })
       }

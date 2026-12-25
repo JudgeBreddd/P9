@@ -3192,7 +3192,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
       const call = (name) => async (...args) => { if (name !== 'server' || args.length) window.__calls.push([name, ...args]); return name === 'sshKey' ? window.__key : { ok: true }; };
       window.p9 = {
         // A fresh object each answer, as over IPC; window.__hold keeps every answer out until the test lets them go.
-        getStatus: () => window.__hold ? new Promise(r => window.__held.push(() => r({ ...window.__status }))) : Promise.resolve({ ...window.__status }),
+        getStatus: () => window.__hold ? new Promise(r => window.__held.push(() => r({ ...window.__status }))) : window.__status ? Promise.resolve({ ...window.__status }) : Promise.reject(new Error('no answer')),
         server: call('server'), sshAnswer: call('sshAnswer'), remoteAdmin: call('remoteAdmin'), remoteKeep: call('remoteKeep'), sshKey: call('sshKey'),
         chat: async (action, body) => {
           if (action === 'list' && window.__down) return { status: 503, body: { error: 'daemon-unavailable' } };
@@ -3231,6 +3231,40 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   assert.equal(await draft.inputValue(), 'A long draft that must survive');
   await page.locator('[data-slot="daemon-status"]').getByText('Connected to box', { exact: true }).waitFor({ timeout: 5000 });
   assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 1, 'the status got through');
+  // Main counts itself connected only at the first ok, so the machine is read again then, not when the chats came in.
+  assert.equal(await page.evaluate(() => window.__up), 0, 'no p9:remote-up before the first ok');
+  // Its question opens over the draft being typed: it takes the keyboard itself, so a typed key answers nothing.
+  await set(page, { status: 'ok', ...box, background: true, ask: true });
+  const asked = page.locator('[data-slot="keep-ask"]');
+  await asked.getByText('How should P9 run on box?', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.__up), 1, 'p9:remote-up at the first ok');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-slot="keep-ask"]'), null, { timeout: 5000 });
+  await page.keyboard.press('Space'); await page.keyboard.press('Enter');
+  assert.deepEqual(await calls(page), [], 'a typed key chooses nothing');
+  await asked.getByRole('button', { name: 'Temporary' }).click();
+  await asked.waitFor({ state: 'detached' });
+  // A login main stopped on (it waits for Try again) opens the layer though this remote was shown connected.
+  await set(page, { status: 'unavailable', ...box, error: 'ssh-host-key-changed' });
+  await page.locator('[data-slot="connecting"]').getByRole('button', { name: 'Try again' }).waitFor({ timeout: 8000 });
+  await page.locator('[data-slot="daemon-status"]').getByText('The remote\'s ssh host key has changed, so P9 will not connect or ask for a password.', { exact: true }).waitFor();
+  await set(page, { status: 'unavailable', ...box, error: 'ssh-missing' });
+  await page.locator('[data-slot="connecting"]').getByText(/^This computer has no ssh program/).waitFor();
+  await page.locator('[data-slot="connecting"]').getByRole('button', { name: 'Try again' }).waitFor();
+  await page.close();
+
+  // The first status ask fails: the next answer still says which machine this window is on, so its loaded chats count.
+  ({ page } = await open(null));
+  await set(page, { status: 'unavailable', ...box, error: 'server-connecting' });
+  await page.locator('[data-slot="daemon-status"]').getByText('Connected to box', { exact: true }).waitFor({ timeout: 8000 });
+  assert.equal(await page.locator('[data-slot="connecting"]').count(), 0);
+  await page.close();
+
+  // Switching to another remote: the chats still here are the old machine's, so the layer opens for the new one.
+  ({ page } = await open({ status: 'ok', ...box }));
+  await page.locator('[data-slot="daemon-status"]').getByText('Connected to box', { exact: true }).waitFor();
+  await set(page, { status: 'unavailable', mode: 'server', host: 'other', error: 'server-connecting' });
+  await page.locator('[data-slot="connecting"]').getByText('Connecting to other', { exact: true }).waitFor({ timeout: 8000 });
+  assert.equal(await page.getByText('Connected to other', { exact: true }).count(), 0);
   await page.close();
 
   // Connecting, with no chats yet: the layer, its title and the old words; Use this computer instead goes back.
