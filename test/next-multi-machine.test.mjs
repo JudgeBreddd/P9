@@ -831,6 +831,10 @@ test('O524: New chat with no project starts on the machine picked in the box, an
   assert.deepEqual(multi.getState().machines.map((m) => !!m.down), [false, true, false]);
   assert.equal(await multi.pickMachine('here8', 'far'), false);
   far.down = false;
+  // This page's own machine not answering (a restart) is still where its New chat goes: not to a machine nobody picked.
+  kept.set('pick', 'here'); here.down = true;
+  assert.deepEqual([multi.newChatAgents(null)[0].id, multi.getState().machines.some((m) => m.down)], ['claude', false]);
+  kept.set('pick', 'far'); here.down = false;
   // The agents offered for a new chat are those of the machine it starts on, whichever chat is open.
   assert.deepEqual(multi.newChatAgents(null).map((a) => a.id), ['codex']);
   kept.set('pick', 'here'); multi.selectChat('far3');

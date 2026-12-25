@@ -68,8 +68,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   // The list says connected from its last check; a machine whose own store has since stopped hearing from it is down.
   const down = (id) => !!storeFor(id)?.getState(false).live?.offline;
   // The machines that can take a new chat now: connected, not on hold, and still answering. The one rule for New chat,
-  // a pick and the chip's list.
-  const takers = () => catalog.connectable().filter((m) => !down(m.id));
+  // a pick and the chip's list. This page's own machine stays in while it does not answer (a restart): New chat then
+  // says so here, and does not start on a machine nobody picked.
+  const takers = () => catalog.connectable().filter((m) => m.local || !down(m.id));
   // Where New chat with no project starts: the machine picked in the box's chip on this device while it can take one,
   // else this page's own machine, else the first that can.
   // ponytail: no automatic fallback by weight or load; a pick that cannot take the chat is passed over for this page's own.
@@ -178,7 +179,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     for (const [mId, st] of allStores()) {
       const m = catalog.get(mId);
       const s = st === activeSt ? activeState : st === primaryStore ? primaryState : st.getState(false);
-      if (s.live?.offline) gone.add(mId);
+      if (s.live?.offline && !m?.local) gone.add(mId);
       if (!s.live?.ready) chatsIn = false;
       for (const c of s.chats ?? []) {
         // A chat sent to another machine is on both under one id: one row, the copy that can still go on. While it moves that
