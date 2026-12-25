@@ -1,6 +1,7 @@
 // A desktop view laid over part of /next (the Preview panel's page, Dev Focus's editor) draws above the page, so it steps
 // aside for what this page opens over it: a dialog anywhere, or a menu, popover, tooltip or toast reaching over its place.
-export const MODAL = '[data-slot="dialog-content"], [role="dialog"], [role="alertdialog"]'
+// role$=dialog is dialog and alertdialog. A toast has one of them too, and says it is not modal.
+export const MODAL = '[data-slot=dialog-content],[role$=dialog]:not([aria-modal=false])'
 // A menu is matched by its role too: one that names its own slot (a chat row's menu) is still a menu. A popover and a
 // notice carry the dialog role too, but they are not modal: a popup placed beside its trigger has a side (data-side), and
 // a notice is a toast (or a chat row's note: Archived, with its Undo).
