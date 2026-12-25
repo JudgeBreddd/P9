@@ -4292,11 +4292,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       chatsAt: (of = () => true, archived = false) => db.prepare('SELECT id FROM conversations WHERE archived = ?').all(archived ? 1 : 0).filter((r) => of(r.id))
         .map((r) => { const at = lastFolder(r.id); return { id: r.id, folder: at?.folder, branch: at?.branch }; }).filter((r) => typeof r.folder === 'string'),
       // Switch branch: whether a chat has work in flight, and each open chat that has, with the folders it works in (where it
-      // starts, and the git repository folder set for it).
+      // starts, and the git repository folder set for it) and its project's linked checkout.
       chatWorking: (id) => api.working(id),
       workingChats: () => Promise.all(db.prepare('SELECT * FROM conversations WHERE archived = 0').all().filter((r) => api.working(r.id)).map(async (r) => {
-        const repo = repoOf(r.id), start = await startOf(r).catch(() => null);
-        return { id: r.id, title: r.title, folders: [start, repo === null ? null : folderPath(repo)].filter((f) => typeof f === 'string') };
+        const repo = repoOf(r.id), start = await startOf(r).catch(() => null), linked = projects.githubOf(r.project)?.folder;
+        return { id: r.id, title: r.title, folders: [start, repo === null ? null : folderPath(repo)].filter((f) => typeof f === 'string'), linked: linked ? folderPath(linked) : null };
       })),
       record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch

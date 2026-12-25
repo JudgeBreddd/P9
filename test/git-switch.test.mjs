@@ -76,8 +76,10 @@ test('Switch branch is refused for each thing that stops it, says which, and cha
   await mkdir(path.join(repo, '.git', 'info'), { recursive: true }); await writeFile(path.join(repo, '.git', 'info', 'exclude'), 'inner\npkg\n.env\n');
   await mkdir(path.join(repo, 'pkg'));
   for (const folders of [[repo], [path.join(repo, 'pkg')], [top, repo]]) { w.chats = [{ ...other, folders }]; await stops('folder-in-use', /Prices in cents, is working in this folder/); }
+  // One that starts outside the repository, in a project linked to this folder, works here too.
+  w.chats = [{ ...other, folders: [top], linked: repo }]; await stops('folder-in-use', /Prices in cents/);
   g(repo, 'worktree', 'add', '-q', '-b', 'held', inner);
-  w.chats = [{ ...other, folders: [inner] }, { ...other, folders: [repo + '-2'] }, { ...other, folders: [] }, { id, title: 'me', folders: [repo] }];
+  w.chats = [{ ...other, folders: [inner] }, { ...other, folders: [repo + '-2'] }, { ...other, folders: [] }, { ...other, folders: [inner], linked: repo }, { id, title: 'me', folders: [repo] }];
   assert.equal((await git.branches(id)).off, null); w.chats = [];
   // A branch open in another folder is listed with that folder, and refused with it.
   const at = g(inner, 'rev-parse', '--show-toplevel');
@@ -89,6 +91,7 @@ test('Switch branch is refused for each thing that stops it, says which, and cha
   // A merge under way, with nothing left to change in the files.
   g(repo, 'update-ref', 'refs/heads/other', 'HEAD'); await writeFile(path.join(repo, '.git', 'MERGE_HEAD'), g(repo, 'rev-parse', 'HEAD') + '\n');
   await stops('in-progress', /^A merge is not finished/); await rm(path.join(repo, '.git', 'MERGE_HEAD'));
+  g(repo, 'bisect', 'start'); await stops('in-progress', /^A bisect is not finished/); g(repo, 'bisect', 'reset');
   // Commits on no branch.
   g(repo, 'switch', '-q', '--detach'); await commit(repo, 'stray.txt'); await stops('detached-commits', /commits on no branch/); g(repo, 'switch', '-q', 'main');
   // An ignored file the other branch tracks is kept: git stops.

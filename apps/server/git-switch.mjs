@@ -1,7 +1,7 @@
 // Switch branch on the Git card (SECURITY.md § Git actions): the linked checkout's branches, local and on its remote, and
 // a switch of that folder to one of them. Only from a clean folder nothing is under way in, that no chat is working in.
 // git-actions.mjs makes it with its own runners, folder rules and one-action-at-a-time lock.
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { stillAuthorized } from './authority.mjs';
 
@@ -25,12 +25,15 @@ export function createSwitch({ look, run, read, folderOf, repoOf, treesOf, busy,
     return st.error ? refuse(409, st.error) : { cwd: st.root, st, github: f.github };
   }
 
-  // Another chat working in this folder, or null. A folder inside another worktree of the repository is that one's.
+  // Another chat working in this folder, or null. A folder inside another worktree of the repository is that one's. A chat
+  // with no folder in the repository works in its project's linked checkout, as its Git card does.
   async function other(id, root, trees) {
-    const at = await real(root), rest = (await Promise.all(trees.map((w) => real(w.folder)))).filter((w) => w !== at && inside(at, w));
+    const at = await real(root), all = await Promise.all(trees.map((w) => real(w.folder))), rest = all.filter((w) => w !== at && inside(at, w));
     for (const c of await link.workingChats()) {
       if (c.id === id) continue;
-      for (const folder of await Promise.all(c.folders.map(real))) if (inside(at, folder) && !rest.some((w) => inside(w, folder))) return { id: c.id, title: c.title };
+      const folders = await Promise.all(c.folders.map(real));
+      if (c.linked && !folders.some((f) => all.some((w) => inside(w, f)))) folders.push(await real(c.linked));
+      if (folders.some((f) => inside(at, f) && !rest.some((w) => inside(w, f)))) return { id: c.id, title: c.title };
     }
     return null;
   }
@@ -39,6 +42,10 @@ export function createSwitch({ look, run, read, folderOf, repoOf, treesOf, busy,
   async function why(id, { cwd, st }, trees) {
     if (link.chatWorking(id)) return refuse(409, 'chat-working');
     if (st.op) return refuse(409, 'in-progress', { op: st.op });
+    // git switch only warns in a bisect, and read (every action's) does not count one.
+    const bisect = await look(cwd, ['rev-parse', '--git-path', 'BISECT_LOG']);
+    if (bisect.code !== 0) return refuse(409, 'status-failed');
+    if (await stat(path.resolve(cwd, bisect.stdout.trim())).then(() => true, () => false)) return refuse(409, 'in-progress', { op: 'bisect' });
     if (st.unmerged) return refuse(409, 'unmerged');
     if (st.files.length) return refuse(409, 'dirty');
     if (st.branch === null) {
@@ -75,7 +82,7 @@ export function createSwitch({ look, run, read, folderOf, repoOf, treesOf, busy,
     const to = b.to;
     if (!str(to, 255) || !to || to.startsWith('-')) return refuse(400, 'bad-branch');
     const f = await folderOf(id); if (!f.cwd) return f;
-    const slot = await repoOf(f.cwd);
+    const slot = await repoOf(f.cwd), end = Date.now() + actionMs, left = () => Math.max(1000, end - Date.now()); // one deadline for all of it
     if (busy.has(slot)) return refuse(409, 'busy');
     busy.add(slot);
     try {
@@ -98,7 +105,7 @@ export function createSwitch({ look, run, read, folderOf, repoOf, treesOf, busy,
       const failed = (step, r) => ({ status: 409, body: { error: 'step-failed', step, output: r.out, done } });
       if (made) {
         stillAuthorized();
-        const fe = await run('git', ['fetch', '--no-tags', '--recurse-submodules=no', '--', 'origin', `+refs/heads/${to}:${from}`], { cwd, timeout: actionMs, env });
+        const fe = await run('git', ['fetch', '--no-tags', '--recurse-submodules=no', '--', 'origin', `+refs/heads/${to}:${from}`], { cwd, timeout: left(), env });
         if (fe.code !== 0) return failed('fetch', fe);
         done.push('fetch');
         h = await check(); if (!h.cwd) return h; // the fetch can take minutes
@@ -106,14 +113,14 @@ export function createSwitch({ look, run, read, folderOf, repoOf, treesOf, busy,
       stillAuthorized();
       // A chat that began a turn while the folder was read is caught here, with nothing awaited before git starts.
       if (link.chatWorking(id)) return refuse(409, 'chat-working');
-      const r = await run('git', ['switch', '--no-recurse-submodules', '--no-overwrite-ignore', ...(made ? ['--no-track', '-c', to, from] : ['--no-guess', to])], { cwd, timeout: actionMs, env });
+      const r = await run('git', ['switch', '--no-recurse-submodules', '--no-overwrite-ignore', ...(made ? ['--no-track', '-c', to, from] : ['--no-guess', to])], { cwd, timeout: left(), env });
       const now = await read(cwd, h.github);
       // A post-checkout hook that fails makes git exit non-zero after the switch is done.
       if (r.code !== 0 && (now.error || now.branch !== to)) return failed('switch', r);
       done.push('switch');
       // The upstream as push sets it: --track is refused where no fetch refspec maps origin/<branch>.
       let tracked = true;
-      if (made) for (const [k, v] of [['remote', 'origin'], ['merge', 'refs/heads/' + to]]) tracked = (await run('git', ['config', `branch.${to}.${k}`, v], { cwd, timeout: actionMs })).code === 0 && tracked;
+      if (made) for (const [k, v] of [['remote', 'origin'], ['merge', 'refs/heads/' + to]]) tracked = (await run('git', ['config', `branch.${to}.${k}`, v], { cwd, timeout: left() })).code === 0 && tracked;
       const git = made ? await read(cwd, h.github) : now;
       return { status: 200, body: { done, branch: to, made, ...(!tracked && { tracked }), ...(r.code !== 0 && { hook: r.out }), git: git.error ? null : git } };
     } finally { busy.delete(slot); }

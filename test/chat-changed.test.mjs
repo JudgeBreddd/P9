@@ -67,8 +67,12 @@ test('workingChats names each chat with work in flight, with its start folder an
   made.run(a, 'a', 'turn', Date.now(), 0, 'one'); made.run(b, 'b', 'idle', Date.now(), 0, 'two'); made.run(c, 'c', 'turn', Date.now(), 1, 'one'); made.run(d, 'd', 'idle', Date.now(), 0, 'two');
   ledger.db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'repo')").run('repo:' + a);
   ledger.db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, 'handed-off', '{}', ?)").run(d, Date.now());
+  // d's project is linked to a checkout its chats do not start in.
+  const project = '00000000-0000-4000-8000-0000000000aa';
+  ledger.db.prepare('UPDATE conversations SET project = ? WHERE id = ?').run(project, d);
+  ledger.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('project-github:' + project, JSON.stringify({ repo: 'example/repo', folder: 'repo' }));
   assert.deepEqual((await chat.macroLink.workingChats()).sort((x, y) => x.id.localeCompare(y.id)),
-    [{ id: a, title: 'a', folders: [path.join(dir, 'one'), path.join(dir, 'repo')] }, { id: d, title: 'd', folders: [path.join(dir, 'two')] }]);
+    [{ id: a, title: 'a', folders: [path.join(dir, 'one'), path.join(dir, 'repo')], linked: null }, { id: d, title: 'd', folders: [path.join(dir, 'two')], linked: path.join(dir, 'repo') }]);
   assert.deepEqual([a, b, c, d].map((id) => chat.macroLink.chatWorking(id)), [true, false, false, true]);
 });
 
