@@ -19,7 +19,7 @@ export default function ChatDialogs<T extends Chat>({ workerNotes, setWorkerNote
       <Dialog open={!!workerNotes} onOpenChange={(open) => { if (!open) setWorkerNotes(null) }}>
         <DialogContent data-slot="worker-notes" aria-describedby={undefined} className="sm:max-w-2xl">
           <DialogTitle className="truncate pr-6 leading-normal">Notes · {workerNotes?.title}</DialogTitle>
-          <pre data-notes-text className="h-[70vh] overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{workerNotes?.text}</pre>
+          <pre data-notes-text className="h-[50vh] overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">{workerNotes?.text}</pre>
         </DialogContent>
       </Dialog>
       <Dialog open={!!renaming} onOpenChange={(open) => { if (!open) setRenaming(null) }}>
