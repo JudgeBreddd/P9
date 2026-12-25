@@ -5087,6 +5087,7 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
     const st = () => JSON.parse(sessionStorage.getItem('fake') || '{"writable":false,"down":0,"changes":0,"saved":[],"installs":[],"cli":false,"claude":false,"login":{},"asked":[]}');
     const put = s => sessionStorage.setItem('fake', JSON.stringify(s));
     window.fake = { get: st, put };
+    { const f = st(); if (f.downNext) { f.down = f.downNext; delete f.downNext; put(f); } } // from this page's start on
     window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), mission: async () => new Promise(() => {}),
       getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', nextChat: true }),
       setSettings: async s => { const f = st(); f.saved.push(s.name); put(f); return s; },
@@ -5227,7 +5228,8 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   await wiz.waitFor({ state: 'hidden' });
   await page.locator('[data-slot="bell"][aria-label="Notification Center"]').waitFor();
   // A second start: no wizard by itself; Settings → Setup opens it, and a daemon not answering says so, with Retry.
-  await page.evaluate(() => { const f = window.fake.get(); f.down = 2; window.fake.put(f); });
+  // Set as the new page starts: closing the wizard reads the setup once more, and a late one here would use one up.
+  await page.evaluate(() => { const f = window.fake.get(); f.downNext = 2; window.fake.put(f); });
   await page.reload();
   await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
   await page.waitForFunction(() => window.fake.get().down === 1); // the start's own read
