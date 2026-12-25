@@ -156,13 +156,14 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     if (e.t !== 'approval' && e.t !== 'question') steps = null;
     if (e.t === 'user') {
       if (e.cur != null) turn = e.cur;
+      // Another chat's note, message or question is not the user's: it is an entry in the lane's line, named by its kind and
+      // sender, so the thread holds only what the user and the agent said. A row that is not drawn (other) keeps its place, so
+      // what reads a turn from its start still finds it.
+      const who = e.ask || e.info || e.from;
+      if (typeof who === 'string' && who !== 'p9') { lane.push({ id, label: `${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, status: 'done', detail: e.text ?? '', detailLabel: 'What it said', other: true }); out.push({ id, role: 'user', text: e.text ?? '', other: true }); return; }
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
-      // Another chat's note, message or question is not the user's: it is an entry in the lane's line, named by its kind and
-      // sender, so the thread holds only what the user and the agent said.
-      const who = e.ask || e.info || e.from;
-      if (typeof who === 'string' && who !== 'p9') { lane.push({ id, label: `${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, status: 'done', detail: e.text ?? '', detailLabel: 'What it said', other: true }); return; }
       // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
       const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });

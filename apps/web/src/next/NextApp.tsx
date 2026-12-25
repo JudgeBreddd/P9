@@ -246,6 +246,7 @@ type ChatMessage = {
   role: "user" | "assistant" | "steps" | "lane" // lane: the back lane's line (lane-line.tsx)
   events?: (Step & { other?: boolean })[] // the line's newest back-lane turns and what other chats sent (other), oldest first
   dropped?: boolean // older ones are not in it
+  other?: boolean // another chat's message: its turn starts here, and it is drawn in the lane's line, not as a row
   author?: string
   time?: string
   timeFull?: string // the full date and time, on hover
@@ -3573,6 +3574,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
 
                 if (msg.role === "user") {
+                  if (msg.other) return null
                   return (
                     <div key={msg.id} className="flex flex-col items-end gap-1">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
