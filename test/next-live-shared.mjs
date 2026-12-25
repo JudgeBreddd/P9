@@ -135,3 +135,15 @@ export const swapBridge = ({ list, history = [], deleted = () => ({ status: 200,
 };
 export const N0 = '44444444-4444-4444-8444-444444444440', N1 = '44444444-4444-4444-8444-444444444441';
 export const LONG = HISTORY.map(e => e.cursor === 7 ? ev(7, A, 'update', { ...e.data, content: { type: 'text', text: 'Live commit is 4b33af2a.' + '\n\nThe deploy log says so.'.repeat(60) } }) : e);
+
+// The pull request and issue views' buttons on a phone: the desktop's height, and an unseen rim that takes a tap 3px past
+// each edge (github-review.tsx, TAP). Answers what is wrong, one line each; scrolls each button into view first. No button, or
+// one that is off and so takes no tap, is wrong too: neither was checked.
+export const smallButtons = (buttons, high = 28) => buttons.evaluateAll((all, high) => !all.length ? ['no buttons'] : all.flatMap((b) => {
+  b.scrollIntoView({ block: 'center' });
+  const r = b.getBoundingClientRect(), x = (r.left + r.right) / 2, wrong = [];
+  if (b.offsetHeight !== high) wrong.push(`${b.textContent}: ${b.offsetHeight}px high`);
+  if (b.disabled) wrong.push(`${b.textContent}: off, so its tap was not checked`);
+  else for (const [say, y] of [['above', r.top - 3], ['below', r.bottom + 3]]) if (document.elementFromPoint(x, y)?.closest('button') !== b) wrong.push(`${b.textContent}: a tap 3px ${say} it misses`);
+  return wrong;
+}), high);
