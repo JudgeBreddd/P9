@@ -42,6 +42,7 @@ import { createGithubCache } from './github-cache.mjs';
 import { createPrChecks } from './pr-checks.mjs';
 import { createPrComments } from './pr-comments.mjs';
 import { createPrManage } from './pr-manage.mjs';
+import { createIssueManage } from './issue-manage.mjs';
 import { createPrReview } from './pr-review.mjs';
 import { createPrWake } from './pr-wake.mjs';
 import { PR_EVERY_MS } from './delegate.mjs';
@@ -286,6 +287,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const prChecks = createPrChecks({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request checks
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const prManage = createPrManage({ chat, linkedRepo: git.linkedRepo, find: prReview.find, allOn: prReview.allOn, wrote: github.wrote }); // SECURITY.md § Managing a pull request
+  const issueManage = createIssueManage({ linkedRepo: git.linkedRepo, wrote: github.wrote }); // SECURITY.md § Issues
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
   const makeAuth = () => {
@@ -1010,6 +1012,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/github/:number/manage', async (c) => reply(c, await prManage.read(c.req.param('id'), c.req.param('number'))));
   api.post('/chat/:id/github/:number/manage', async (c) => reply(c,
     await prManage.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
+  // An issue's title, text, labels, people and state, or with 'new' as the number a new one (SECURITY.md § Issues): the
+  // desktop and a signed-in phone, no MCP tool.
+  api.get('/chat/:id/github/:number/issue', async (c) => reply(c, await issueManage.read(c.req.param('id'), c.req.param('number'))));
+  api.post('/chat/:id/github/:number/issue', async (c) => reply(c,
+    await issueManage.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   // Its review threads and comments, and the user's Reply, Resolve, Comment and 👍 (SECURITY.md § Pull request comments).
   api.get('/chat/:id/github/:number/comments', async (c) => reply(c, await prComments.read(c.req.param('id'), c.req.param('number'))));
   api.post('/chat/:id/github/:number/comments', async (c) => reply(c,

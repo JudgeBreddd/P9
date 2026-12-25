@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 import GithubReferences, { call, messages, onGithub } from "./github-reference-dialog"
+import { NewIssue, type IssueAnswer } from "./github-issue"
 import { refStateWord, refTone } from "./github-ref-state.mjs"
 import { RefSymbol } from "./github-refs-store"
 import { checksWord, mainWords, NOBODY, OLD_MS, pick, reposOf, rowsOf, sorted, span } from "./github-rows.mjs"
@@ -18,6 +19,7 @@ type Item = {
   draft?: boolean; branch?: string; checks?: string | null; mergeable?: string; additions?: number; deletions?: number; comments?: number; wakeStopped?: boolean
   chat: { id: string; title: string; state: string } | null; stalled: string | null
 }
+type Opened = Pick<Item, "repo" | "number"> & Partial<Item>
 type Data = { age?: number; problem?: string; me: string; totals: { pulls: number; issues: number }; main: object | null; pulls: Item[]; issues: Item[] }
 type Reading = { data?: Data; at?: number; error?: string; id?: string } // id: the project that answered
 type Kind = "pulls" | "issues"
@@ -108,9 +110,9 @@ function Row({ x, now, many, onOpen, onChat }: { x: Item; now: number; many: boo
 
 // GitHub: the open pull requests and issues of every repository a project links. A row opens the view a #N in a chat
 // opens (github-reference-dialog.tsx), which is where everything is done to one.
-export default function GithubPage({ projects, chats, store, openLink, Markdown, onChat, onClose }: {
+export default function GithubPage({ projects, chats, store, openLink, Markdown, onChat, onIssue, onClose }: {
   projects: Project[]; chats: Chat[]; store: any
-  openLink: (url: string) => void; Markdown: React.ComponentProps<typeof GithubReferences>["Markdown"]; onChat: (id: string) => void; onClose: () => void
+  openLink: (url: string) => void; Markdown: React.ComponentProps<typeof GithubReferences>["Markdown"]; onChat: (id: string) => void; onIssue: (chat: string, n: number) => void; onClose: () => void
 }) {
   const repos = reposOf(projects), key = repos.map((r) => r.id + " " + r.repo).join("\n")
   const [reads, setReads] = React.useState<Record<string, Reading>>({})
@@ -122,6 +124,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
   const only = repos.some((r) => r.repo === picked) ? picked : "" // one unlinked since is no filter
   const [filters, setFilters] = React.useState(NONE)
   const [open, setOpen] = React.useState<{ n: number; chat: string; project: string | null; at: number; carryOn: boolean } | null>(null)
+  const [making, setMaking] = React.useState(false)
   const change = (part: Partial<ReturnType<typeof kept>>) => setView((v) => {
     const next = { ...v, ...part }
     try { localStorage.setItem(KEPT, JSON.stringify(next)) } catch { /* used until the page closes */ }
@@ -172,7 +175,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
 
   // The view reads and works from a chat: the row's own, else the newest of the project that answered, else of
   // another that links the repository, else the project itself.
-  const openRow = (x: Item, carryOn = false) => {
+  const openRow = (x: Opened, carryOn = false) => {
     const r = repos.find((y) => y.repo === x.repo)
     if (!r) return
     const from = reads[r.repo]?.id ?? r.id
@@ -243,6 +246,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
               <ToggleGroupItem value="pulls">Pull requests <span className="text-muted-foreground tabular-nums">{total("pulls")}</span></ToggleGroupItem>
               <ToggleGroupItem value="issues">Issues <span className="text-muted-foreground tabular-nums">{total("issues")}</span></ToggleGroupItem>
             </ToggleGroup>
+            {!pulls && <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-9" onClick={() => setMaking(true)}>New issue</Button>}
             {pulls && (
               <ToggleGroup aria-label="Show" size="sm" variant="outline" value={[view.show]} onValueChange={(v: string[]) => v[0] && change({ show: v[0] as Show })}>
                 <ToggleGroupItem value="needs">Needs me <span className="text-muted-foreground tabular-nums">{inRepo.filter((x) => x.needs).length}</span></ToggleGroupItem>
@@ -293,7 +297,10 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
           })}
         </>
       )}
-      {open && <GithubReferences key={open.at} first={open.n} carryOn={open.carryOn} chat={open.chat} project={open.project} store={viewStore} openLink={openLink} Markdown={Markdown} onChat={onChat} pane="page" />}
+      {open && <GithubReferences key={open.at} first={open.n} carryOn={open.carryOn} chat={open.chat} project={open.project} store={viewStore} openLink={openLink} Markdown={Markdown} onChat={onChat} onIssue={onIssue} pane="page" />}
+      {making && <NewIssue repos={repos.map((r) => r.repo)} first={only || repos[0]?.repo || ""} openLink={openLink} close={() => setMaking(false)}
+        call={(repo, act) => { const r = repos.find((y) => y.repo === repo); return call("githubIssue", { id: reads[repo]?.id ?? r?.id ?? "", ...(act && { act }) }) as Promise<IssueAnswer> }}
+        made={(repo, number, showing) => { void read(); if (showing) { setMaking(false); open1.current({ repo, number }) } }} />}
     </div>
   )
 }
