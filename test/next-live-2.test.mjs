@@ -397,6 +397,7 @@ test('/next: an agent with no model list yet can be clicked in an empty chat: it
         if (action === 'deleteChat') return { status: 200, body: {} };
         if (action === 'prompt') return { status: 202, body: {} };
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        if (action === 'events') return new Promise((r) => { window.push = (events) => r({ status: 200, body: { events, cursor: 9 } }); });
         return new Promise(() => {});
       } };
     });
@@ -450,8 +451,14 @@ test('/next: an agent with no model list yet can be clicked in an empty chat: it
     await take(2);
     assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [false, true], `${label}: the old agent can be clicked again`);
     assert.equal(await menu.getByText('Deep', { exact: false }).count() > 0, true, `${label}: with its models`);
+    // Clicked back while the change is out, which is not taken: the chat is Codex's, also in the menu once its models are read.
     await agent('Codex').click();
+    await page.waitForFunction(() => window.answer);
+    await agent('Claude').click();
     await take(3);
+    await page.evaluate(() => window.push([{ cursor: 9, conversation: 'chat-4', type: 'config', at: Date.now(), data: { model: { current: 'fresh', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } }]));
+    await menu.getByText('Fresh', { exact: false }).first().waitFor({ timeout: 5000 });
+    assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [true, false], `${label}: its models arriving do not move the menu to the agent of an earlier click`);
     await page.keyboard.press('Escape');
     assert.equal(await box.inputValue(), 'Hello from the box', `${label}: the message came along`);
     await page.getByRole('button', { name: 'Send', exact: true }).click();

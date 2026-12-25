@@ -35,6 +35,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 export type ModelAgent = {
   id: string
   name: string
+  // Why its rows cannot be picked now: its rail button is dimmed, and its list says this in one line.
+  off?: string
 }
 
 export type ModelOption = {
@@ -44,6 +46,8 @@ export type ModelOption = {
   favorite: boolean
   shortcut: string
   extra?: boolean
+  // A row that cannot be picked now (its agent's off says why): shown greyed.
+  off?: boolean
 }
 
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max"
@@ -96,6 +100,7 @@ export function ModelMenu({
   permission = true,
   permissions = PERMISSIONS,
   note,
+  byName = false,
   className,
 }: {
   agents: ModelAgent[]
@@ -112,6 +117,8 @@ export function ModelMenu({
   permissions?: PermissionChoice[]
   // One line over the lists: a list still loading or failed, or a pick that takes effect with the next message.
   note?: string
+  // An empty chat: the click on an agent's name moves the chat there when it, or the chat's own agent, lists no model to pick.
+  byName?: boolean
   className?: string
 }) {
   const [open, setOpen] = React.useState(false)
@@ -126,9 +133,10 @@ export function ModelMenu({
   const PermIcon = TIER_ICON[currentPerm.tier] ?? ShieldAlertIcon
 
   // A rail with nothing in it (no stars yet, or an agent this chat's menu does not list) opens on the chat's own agent.
-  // While the chat's own agent lists no model, no other agent looks selected: nothing ticked would say where the chat is.
+  // An agent whose name is the pick (byName) looks selected only once the chat is on it.
   const lists = (id: string) => models.some((m) => m.agentId === id)
-  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : lists(railFilter) && lists(config.agentId)
+  const picksByName = (id: string) => byName && id !== config.agentId && !(lists(id) && lists(config.agentId))
+  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : lists(railFilter) && !picksByName(railFilter)
   const rail = !railHas && config.agentId ? config.agentId : railFilter
   const filteredByRail = models.filter((m) => {
     if (rail === "favorites") return m.favorite
@@ -138,6 +146,10 @@ export function ModelMenu({
   const baseModels = filteredByRail.filter((m) => !m.extra)
   const extraModels = filteredByRail.filter((m) => m.extra)
   const visibleModels = showMore ? filteredByRail : baseModels.length > 0 ? baseModels : filteredByRail
+  // Favorites lists rows of several agents: it says each reason its greyed rows are off, once.
+  const railOff = rail === "favorites"
+    ? [...new Set(visibleModels.filter((m) => m.off).map((m) => agents.find((a) => a.id === m.agentId)?.off).filter(Boolean))].join(" ")
+    : agents.find((a) => a.id === rail)?.off
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -209,15 +221,17 @@ export function ModelMenu({
                   title={ag.name}
                   aria-pressed={selected}
                   onClick={() => {
-                    setRailFilter(ag.id)
-                    // No model to pick yet, on that agent or on the chat's own: the click is the pick.
-                    if (ag.id !== config.agentId && !(lists(ag.id) && lists(config.agentId))) onChange({ modelId: "", agentId: ag.id })
+                    if (!picksByName(ag.id)) return setRailFilter(ag.id)
+                    // The rail then follows the chat: a click the store does not take must not move it later.
+                    setRailFilter("")
+                    onChange({ modelId: "", agentId: ag.id })
                   }}
                   className={cn(
                     "h-8 max-w-full rounded-lg sm:w-full sm:justify-start",
                     selected
                       ? "bg-accent text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                    ag.off && ag.id !== config.agentId && "opacity-50"
                   )}
                 >
                   <span className="truncate">{ag.name}</span>
@@ -228,6 +242,11 @@ export function ModelMenu({
 
           {/* Middle: searchable model list */}
           <div className="flex min-w-0 flex-col border-b border-border sm:border-r sm:border-b-0">
+            {railOff && (
+              <div data-slot="model-menu-off" role="status" className="border-b border-border px-3 py-1.5 text-[11.5px] text-muted-foreground">
+                {railOff}
+              </div>
+            )}
             <Command className="rounded-none! bg-transparent p-1">
               <CommandInput placeholder="Search models..." aria-label="Search models" />
               <CommandList className="next-scroll max-h-[220px]">
@@ -244,6 +263,7 @@ export function ModelMenu({
                         key={m.id}
                         value={`${m.name} ${m.shortcut}`}
                         data-checked={isCurrent ? "true" : "false"}
+                        disabled={m.off}
                         onSelect={() => {
                           onChange({ modelId: m.id, agentId: m.agentId })
                         }}

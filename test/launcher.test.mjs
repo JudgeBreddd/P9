@@ -128,7 +128,7 @@ test('a rollback stops the daemon, rolls p9.db back with the older version\'s le
   // The kept copy: real node and the real ledger.mjs, with what it imports.
   const old = path.join(share, 'daemon', '3.0.0'), repo = fileURLToPath(new URL('..', import.meta.url));
   await writeFile(path.join(old, 'node'), `#!/bin/sh\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
-  for (const file of ['apps/server/ledger.mjs', 'apps/server/checkpoint.mjs', 'packages/protocol/index.mjs']) {
+  for (const file of ['apps/server/ledger.mjs', 'apps/server/agents.mjs', 'apps/server/checkpoint.mjs', 'packages/protocol/index.mjs']) {
     await mkdir(path.dirname(path.join(old, file)), { recursive: true });
     await copyFile(path.join(repo, file), path.join(old, file));
   }

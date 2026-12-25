@@ -269,7 +269,7 @@ const connection = acp.connectAgent(stream, {
     // saying late, it closes its output first and exits 600 ms after, as a slow exit does.
     if (existsSync('slow-config')) {
       const ms = Number(readFileSync('slow-config', 'utf8')) || 3000; writeFileSync('config-started', '');
-      for (const end = Date.now() + ms; Date.now() < end;) {
+      for (const end = performance.now() + ms; performance.now() < end;) {
         if (existsSync('exit-config')) { if (readFileSync('exit-config', 'utf8') === 'late') { process.stdout.end(); await new Promise((resolve) => setTimeout(resolve, 600)); } process.exit(3); }
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
@@ -1266,7 +1266,8 @@ const connection = acp.connectAgent(stream, {
       cancelled.delete(sessionId);
       for (let i = 1; i <= n; i++) {
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool-' + i, title: 'Run tool ' + i, kind: 'execute', status: 'in_progress' } });
-        for (const end = Date.now() + ms; Date.now() < end && !cancelled.has(sessionId);) await new Promise((resolve) => setTimeout(resolve, 20));
+        // The monotonic clock: a wall clock set back mid-tool would make the tool outlast what a test waits for.
+        for (const end = performance.now() + ms; performance.now() < end && !cancelled.has(sessionId);) await new Promise((resolve) => setTimeout(resolve, 20));
         if (cancelled.has(sessionId)) return { stopReason: 'cancelled' };
         if (text === 'tool-open') break;
         await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'tool-' + i, status: 'completed' } });
