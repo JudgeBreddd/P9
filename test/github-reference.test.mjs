@@ -428,6 +428,7 @@ test('# in the message box lists the linked repo\'s open PRs and issues; picking
           if (pathname.startsWith('/_astro/')) return fetchReal(url, init);
           if (/^\/chat\/[^/]+\/github$/.test(pathname)) { window.acts.push('pulls'); return Promise.resolve(Response.json(refs)); }
           if (/^\/chat\/[^/]+\/github\/21$/.test(pathname)) return Promise.resolve(Response.json(pull21));
+          if (/^\/chat\/[^/]+\/github\/21\//.test(pathname)) return Promise.resolve(Response.json({}, { status: 404 })); // a P9 without the view's other reads
           if ((init?.method ?? 'GET') !== 'GET') window.acts.push(init.method + ' ' + pathname);
           if (pathname === '/chat') return Promise.resolve(Response.json({ conversations: LIST, lists: {} }));
           if (pathname === '/projects') return Promise.resolve(Response.json({ projects }));

@@ -101,22 +101,28 @@ export function nextNightly({ version = pkg.version, head, tests, docs = false, 
   return { version: `${core}-beta.${n}`, tag: `v${core}-beta.${n}`, last };
 }
 
-// Every file a nightly's draft must hold before it is published.
-export const draftFiles = version => [
+// Every file a nightly's draft must hold before it is published; without mac, a nightly whose Mac build failed. The
+// Mac's .dmg is what a person downloads, its .zip what P9's updater takes; the .dmg says its chip in words (package-mac.mjs).
+const CHIPS = { x64: 'intel', arm64: 'apple-chip' };
+const macFiles = (version, arch) => [`p9-event-horizon-${version}-mac-${arch}.zip`, `p9-event-horizon-${version}-mac-${CHIPS[arch]}.dmg`];
+export const draftFiles = (version, mac = true) => [
   ...['x64', 'arm64'].flatMap(arch => [`p9-event-horizon-${version}-windows-${arch}.exe`, `p9-event-horizon-${version}-windows-${arch}.exe.blockmap`]),
   `p9-event-horizon-${version}-linux-x86_64.AppImage`, 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64', 'latest.yml', 'latest-linux.yml',
+  ...(mac ? [...['x64', 'arm64'].flatMap(arch => [...macFiles(version, arch), `p9-event-horizon-${version}-mac-${arch}.zip.blockmap`, `SHA256SUMS-mac-${arch}`]), 'latest-mac.yml'] : []),
 ];
 
-// The draft as an installed app would take it: every file there, both feeds naming this version and only attached
-// files, each with the size attached and the sha512 of the installer itself, and each SHA256SUMS line its sha256.
-// assets: [{ name, size }]. files: { name: text } for the two feeds and three SHA256SUMS files. hashes: { installer:
+// The draft as an installed app would take it: every file there (the Mac's all or none), each feed naming this version
+// and only attached files, each with the size attached and the sha512 of the installer itself, and each SHA256SUMS line
+// its sha256.
+// assets: [{ name, size }]. files: { name: text } for the feeds and the SHA256SUMS files. hashes: { installer:
 // { sha256 (hex), sha512 (base64) } } of the downloaded installers. Returns the problems.
 export function checkDraft(version, assets, files, hashes) {
-  const problems = [], byName = new Map(assets.map(a => [a.name, a]));
-  for (const name of draftFiles(version)) if (!byName.has(name)) problems.push(`${name} is not on the draft`);
+  const problems = [], byName = new Map(assets.map(a => [a.name, a])), mac = assets.some(a => /-mac[-.]/.test(a.name));
+  for (const name of draftFiles(version, mac)) if (!byName.has(name)) problems.push(`${name} is not on the draft`);
   const feeds = {
     'latest.yml': ['x64', 'arm64'].map(arch => `p9-event-horizon-${version}-windows-${arch}.exe`),
     'latest-linux.yml': [`p9-event-horizon-${version}-linux-x86_64.AppImage`],
+    ...(mac && { 'latest-mac.yml': ['x64', 'arm64'].flatMap(arch => macFiles(version, arch)) }),
   };
   const sha512 = (feed, name, given) => {
     if (given !== hashes[name]?.sha512) problems.push(`${feed}'s sha512 for ${name} is ${given ?? 'missing'}, not the file's ${hashes[name]?.sha512 ?? '(not downloaded)'}`);
@@ -133,11 +139,12 @@ export function checkDraft(version, assets, files, hashes) {
     }
     if (urls.sort().join() !== [...want].sort().join()) problems.push(`${feed} lists ${urls.join(', ') || 'no files'}, not ${want.join(', ')}`);
     const target = /^path: (\S+)$/m.exec(text)?.[1];
-    if (!want.includes(target)) problems.push(`${feed}'s path is ${target ?? 'missing'}`);
+    if (!want.includes(target) || target.endsWith('.dmg')) problems.push(`${feed}'s path is ${target ?? 'missing'}`);
     else sha512(feed, target, /^sha512: (\S+)$/m.exec(text)?.[1]);
   }
-  const sums = { 'SHA256SUMS-x64': feeds['latest.yml'][0], 'SHA256SUMS-arm64': feeds['latest.yml'][1], 'SHA256SUMS-linux-x64': feeds['latest-linux.yml'][0] };
-  for (const [file, installer] of Object.entries(sums)) {
+  const sums = { 'SHA256SUMS-x64': [feeds['latest.yml'][0]], 'SHA256SUMS-arm64': [feeds['latest.yml'][1]], 'SHA256SUMS-linux-x64': feeds['latest-linux.yml'],
+    ...(mac && { 'SHA256SUMS-mac-x64': macFiles(version, 'x64'), 'SHA256SUMS-mac-arm64': macFiles(version, 'arm64') }) };
+  for (const [file, installer] of Object.entries(sums).flatMap(([file, installers]) => installers.map(installer => [file, installer]))) {
     const line = (files[file] ?? '').split('\n').map(l => l.trim().split(/\s+\*?/)).find(([, name]) => name === installer);
     if (!line) problems.push(`${file} does not list ${installer}`);
     else if (line[0] !== hashes[installer]?.sha256) problems.push(`${file}'s ${installer} is not the file on the draft (${hashes[installer]?.sha256 ?? 'not downloaded'})`);
@@ -206,12 +213,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (refusal) { console.log(refusal); process.exitCode = 1; }
   } else if (command === 'check-draft') {
     // check-draft <version> <assets json> <sha256sum out> <sha512sum out> <latest.yml> <latest-linux.yml> <SHA256SUMS-x64>
-    // <-arm64> <-linux-x64>: the sums of the downloaded installers, then the files' text.
+    // <-arm64> <-linux-x64> <latest-mac.yml> <SHA256SUMS-mac-x64> <-mac-arm64>: the sums of the downloaded installers, then the files' text.
     const [version, assets, sums256, sums512, ...texts] = args, hashes = {};
     const sums = text => text.split('\n').map(l => /^([0-9a-f]+) [ *](.+)$/.exec(l.trim())).filter(Boolean);
     for (const [, hex, name] of sums(sums256)) (hashes[name] ??= {}).sha256 = hex;
     for (const [, hex, name] of sums(sums512)) (hashes[name] ??= {}).sha512 = Buffer.from(hex, 'hex').toString('base64');
-    const names = ['latest.yml', 'latest-linux.yml', 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64'];
+    const names = ['latest.yml', 'latest-linux.yml', 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64', 'latest-mac.yml', 'SHA256SUMS-mac-x64', 'SHA256SUMS-mac-arm64'];
     const problems = checkDraft(version, JSON.parse(assets), Object.fromEntries(names.map((name, i) => [name, texts[i] ?? ''])), hashes);
     for (const problem of problems) console.log(`::error::${problem}`);
     if (problems.length) process.exitCode = 1;

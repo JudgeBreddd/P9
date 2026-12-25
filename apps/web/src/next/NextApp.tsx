@@ -132,6 +132,10 @@ import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
+// A switch to another agent: its divider, the handover line above the box and the question before it (switch-ui.tsx).
+const SwitchLazy = lazy(() => import("./switch-ui"))
+const SwitchPart = (p: React.ComponentProps<typeof SwitchLazy>) => <React.Suspense fallback={null}><SwitchLazy {...p} /></React.Suspense>
+let switchAsked = false
 const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
 const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
 const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
@@ -157,6 +161,7 @@ const CarryStrip = lazy(() => import("./carry-ui"), "CarryStrip")
 const RemoteConnect = lazy(() => import("./remote-connect"))
 const MacWelcome = lazy(() => import("./mac-welcome"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
+const MachineChip = lazy(() => import("./machine-chip"), "MachineChip")
 const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
 const GithubReferences = lazy(() => import("./github-reference-dialog"))
@@ -250,6 +255,9 @@ type ChatMessage = {
   time?: string
   timeFull?: string // the full date and time, on hover
   divider?: string
+  // live: the chat went on with another agent here (live-store toMessages): who to whom, who asked, the mode line when
+  // the mode had to narrow, and the handover the new agent is given
+  switched?: { from: string; to: string; fromModel?: string; toModel?: string; by: string; mode?: string; handover?: string }
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
@@ -589,7 +597,10 @@ type ChatThread = {
   halting?: boolean
   commands?: { name: string; desc: string }[]
   pickNote?: string | null
+  handoverBack?: boolean // live: the x on that line can still take the switch back whole
+  handoverTo?: string | { writing: string; to: string } | null // live: a switched chat's new agent, still owed its handover: it goes with the next message; both agents while the old one writes its own
   folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
+  fresh?: boolean // live: an empty chat, which can start again on another machine (the box's machine chip)
 }
 
 function readSavedSidebarWidth(): number {
@@ -1295,6 +1306,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // written a moment after a change, and at once when the page is hidden or left (a phone may never come back to it).
   const keepDrafts = !pane && isLive
   // The kept boxes' chats, until the first chat list says which of them still exist (a gone chat's box is then dropped).
+  // With machines linked, that waits for every machine's chats (chatsIn): a box may be for a chat on one not read yet.
+  const chatsIn = (snap as { chatsIn?: boolean }).chatsIn
   const [keptIds, setKeptIds] = React.useState<string[] | null>(null)
   React.useEffect(() => {
     if (!keepDrafts) return
@@ -1316,11 +1329,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
-    if (!keptIds || !liveReady || liveError) return
+    if (!keptIds || !liveReady || liveError || chatsIn === false) return
     setKeptIds(null)
     const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => !have.has(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
-  }, [keptIds, liveReady, liveError, chats])
+  }, [keptIds, liveReady, liveError, chatsIn, chats])
   const keptWas = React.useRef<Record<string, Draft>>({})
   React.useEffect(() => {
     if (!keepDrafts) return
@@ -1436,10 +1449,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   const addText = (t: string, id?: string) => patchDraft((d) => ({ ...d, text: d.text ? d.text + "\n" + t : t }), id)
   // A closing dialog holds the cursor until it has faded, then gives it back to what opened it: the box takes it after that,
-  // behind its text (one drawn just now starts in front).
+  // behind its text (one drawn just now starts in front). A toast is a dialog too, but not a modal one: it holds no cursor.
   const typeIn = (box: () => HTMLTextAreaElement | null, frames = 60) => {
     requestAnimationFrame(() => {
-      if (frames && document.querySelector('[role="dialog"]')) return typeIn(box, frames - 1)
+      if (frames && document.querySelector('[role="dialog"]:not([aria-modal="false"])')) return typeIn(box, frames - 1)
       const b = box()
       b?.focus()
       b?.setSelectionRange(b.value.length, b.value.length)
@@ -2604,8 +2617,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     // This chat's macros, as its card's Run button runs them.
     const macros = (snap.macros as { id: string; title: string; running?: boolean }[]).filter((m) => m.title.toLowerCase().includes(q))
       .map((m) => [m.title, () => store.toggleMacro(m.id, "run"), undefined, m.running ? "Macro · running" : "Macro"])
-    // A New chat row for each agent this computer has (the old screen's New Claude and New Codex session).
-    const starts = ((store as { startable?: () => { id: string; name: string }[] }).startable?.() ?? [])
+    // A New chat row for each agent the machine it would start on has (the old screen's New Claude and New Codex session).
+    const from = store as { startable?: () => { id: string; name: string }[]; newChatAgents?: (project: string | null) => { id: string; name: string }[] }
+    const starts = (from.newChatAgents?.(snap.selectedProjectId === "all" ? null : snap.selectedProjectId) ?? from.startable?.() ?? [])
       .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
     // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
     const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
@@ -3522,7 +3536,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <span className="truncate">{activeChat.projectId ? projectName(activeChat.projectId) : "Choose project"}</span>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="center" className="w-60">
-                        {snap.projects.map((p: { id: string; name: string; icon?: string; color?: string }) => (
+                        {/* With machines linked, only the projects on this chat's machine: a chat joins a project where it runs. */}
+                        {snap.projects.filter((p: { machineId?: string }) => !activeChat.machineId || !p.machineId || p.machineId === activeChat.machineId).map((p: { id: string; name: string; icon?: string; color?: string }) => (
                           <DropdownMenuItem key={p.id} disabled={activeChat.projectId === p.id} onClick={() => void joinProject(activeChat, p.id)}>
                             <ProjectIcon icon={p.icon} color={p.color} /><span className="min-w-0 flex-1 truncate">{p.name}</span>{activeChat.projectId === p.id && <CheckIcon />}
                           </DropdownMenuItem>
@@ -3553,6 +3568,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
+                      {msg.switched && <SwitchPart sw={msg.switched} time={msg.time} timeFull={msg.timeFull} />}
                       {msg.divider && (
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
@@ -3840,6 +3856,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {(() => { const held = activeChat?.messages.flatMap((m) => (m.held ? [m.held] : [])) ?? []; return held.length > 0 && <QueuedLine held={held} /> })()}
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
+              {activeChat?.handoverTo && <SwitchPart to={activeChat.handoverTo} cancel={activeChat.handoverBack ? () => (store as { cancelSwitch?: (id: string) => void }).cancelSwitch?.(activeChat.id) : undefined} />}
               {activeChat?.goal && (
                 <div className="group/goal flex flex-wrap items-start justify-end gap-1">
                   {/* Open, the bar takes the whole line on a phone, and the agent's goal buttons move into its Open plan row, small. */}
@@ -4044,6 +4061,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
                 leading={
                   <>
+                  {/* With two or more machines, the one this chat is on; on an empty chat, a menu to start it on another (not in split view's other pane, which only says it). */}
+                  {activeChat?.machineId && ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2 && (
+                    <React.Suspense fallback={null}>
+                      <MachineChip machines={(snap as unknown as { machines: import("./machines.mjs").MachineEntry[] }).machines} at={activeChat.machineId} pick={!pane && !!activeChat.fresh && !activeChat.loading}
+                        onPick={(id) => void (store as unknown as { pickMachine?: (chat: string, machine: string) => Promise<boolean> }).pickMachine?.(activeChat.id, id)} />
+                    </React.Suspense>
+                  )}
                   {/* Its own calendar icon keeps it apart from the cache light's clock. */}
                   {isLive && activeChat && (
                     <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
@@ -4294,6 +4318,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </DialogContent>
             </Dialog>
           ) })()}
+        {/* The question before a switch (the live store's switchAsk): loaded at the first one, then kept, so it closes as it opened. */}
+        {(switchAsked ||= !!(snap as { switchAsk?: unknown }).switchAsk) && <SwitchPart ask={(snap as { switchAsk?: { title: string; text: string } | null }).switchAsk ?? null} answer={(a) => (store as { answerSwitch?: (a: string) => void }).answerSwitch?.(a)} />}
         {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">

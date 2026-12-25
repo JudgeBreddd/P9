@@ -92,7 +92,12 @@ fs.writeFileSync('kid-' + (process.argv[2] ?? 'go'), String(kid.pid)); console.l
 });
 
 test('Sprint scripts: Start approves the scripts by the file\'s hash and P9 runs only that copy, each with the sprint\'s state on stdin; a blocking failure refuses by name; a file edited after Start runs nothing', { timeout: 300000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  // The second agent is signed in, so a switch to it is not refused for that.
+  const instance = await daemon(t, undefined, false, async ({ workspace }) => {
+    const home = path.join(path.dirname(workspace), '.codex');
+    fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(path.join(home, 'auth.json'), '{}\n');
+    return { args: ['--acp-override', fake] };
+  });
   const ws = instance.workspace, repo = path.join(ws, 'repo');
   fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); g(repo, 'add', 'a.txt'); g(repo, 'commit', '-qm', 'a');
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
@@ -246,6 +251,19 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
   // before-ready: told the worker, its item and commit; the state now lists the worker.
   const turns = async () => (await events(instance, made.chat)).filter((e) => e.type === 'turn-end').length;
   await eventually(turns, 'the worker\'s first turn');
+  // A switch of a worker's agent passes the same blocking script: refused by name, and the worker stays on its agent.
+  const cx = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation; // P9 reads that agent's model and effort lists
+  await call(instance, `/chat/${cx}/prompt`, 'POST', { text: 'config' });
+  await eventually(async () => (await events(instance, cx)).some((e) => e.type === 'turn-end'), 'the second agent\'s lists');
+  const three = [lead, { key: 'w1', ...low }, { key: 'w2', ...low }];
+  write('roles.json', JSON.stringify({ folder: 'repo', roles: [...three, { ...low, key: 'cx', provider: 'codex', effort: 'medium' }] }));
+  fs.writeFileSync(path.join(ws, 'refuse-before-new-worker'), '');
+  const moved = await L.tool('send_chat', { chat: made.chat, text: 'mcp', provider: 'codex' });
+  assert.deepEqual([moved.error, moved.script, moved.point, (await rows(instance)).find((r) => r.id === made.chat).provider], ['script-refused', 'gate', 'before-new-worker', 'claude'], JSON.stringify(moved));
+  const told = out().filter((r) => r.point === 'before-new-worker').at(-1).subject;
+  assert.deepEqual([told.chat, told.key, told.provider, told.model], [made.chat, 'w1', 'codex', low.model], JSON.stringify(told));
+  fs.rmSync(path.join(ws, 'refuse-before-new-worker'));
+  write('roles.json', JSON.stringify({ folder: 'repo', roles: three }));
   assert.equal((await L.tool('send_chat', { chat: made.chat, text: 'mcp' })).error, undefined);
   const W = await attach(t, instance, made.chat);
   await eventually(async () => (await turns()) >= 2, 'the worker\'s second turn');
