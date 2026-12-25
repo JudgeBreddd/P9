@@ -1968,9 +1968,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O273: the no-write mode (the lock's, a solo turn's) is taken as set only when the answer names it; one the answer does
   // not name is a set that failed, so every path that waits on it (start, toggle, prompt) treats it so. Any other mode the
   // answer leaves out is taken as the one asked for. So session.mode is NARROW only once the agent has confirmed it.
-  const setMode = (session, provider, value = modeFor(provider), tell = true, ms) => setOption(session, 'mode', value, (result) => {
+  // strict (a start): so is every other mode, but for the one an agent is known to run instead (FALLBACK).
+  const setMode = (session, provider, value = modeFor(provider), tell = true, ms, strict = false) => setOption(session, 'mode', value, (result) => {
     const named = result?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
-    if (value === NARROW[provider] && named !== value) { session.mode = named; throw new Error('The agent did not confirm its no-write mode.'); }
+    if (named !== value && (value === NARROW[provider] || (strict && (named === undefined || FALLBACK[provider]?.[value] !== named)))) {
+      session.mode = named;
+      throw strict && !locked ? restoreFailed(modeName(provider, value)) : new Error('The agent did not confirm its no-write mode.');
+    }
     session.mode = named ?? value;
     if (tell) tellMode(session, provider, value); // P6: the phone's pill shows the mode set
     return result;
@@ -2086,10 +2090,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The lock's mode wins. Otherwise restore the chat's last mode if it is one of P9's for this agent.
     if (!locked && mode !== session.mode && Object.values(MODES[conversation.provider]).includes(mode)) {
       try {
-        await setMode(session, conversation.provider, mode, false);
-        if (session.mode === mode || fellBack(session, conversation.provider, mode)) return;
-      } catch {}
-      throw restoreFailed(modeName(conversation.provider, mode));
+        await setMode(session, conversation.provider, mode, false, undefined, true);
+      } catch { throw restoreFailed(modeName(conversation.provider, mode)); }
     }
   };
   const reject = (request) => {
@@ -2746,7 +2748,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           session.sessionId = conversation.session;
           // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
           // Publish the mode after restore, so a failed start leaves the saved mode available for retry.
-          await bounded(setMode(session, conversation.provider, undefined, false));
+          // Refused, only a chat that goes on in another mode does: carry asks for that one, and the agent must name it.
+          await bounded(setMode(session, conversation.provider, undefined, false, undefined, true).catch((error) => {
+            const next = selection?.mode ?? was.mode;
+            if (locked || next === START[conversation.provider] || !Object.values(MODES[conversation.provider]).includes(next)) throw error;
+            session.mode = undefined;
+          }));
           await bounded(carry(session, conversation, resumed?.configOptions ?? resumeOptions, was, selection));
           resumeOptions = undefined;
           const label = (item) => item?.options?.find((o) => o.value === item.current)?.name ?? item?.current ?? 'unknown';
@@ -2768,13 +2775,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           session.sessionId = created.sessionId;
           if (pool && session.stopping) await closeLate();
           if (pool) joinPool(pool, session);
-          db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
           // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
           // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
           // A switched chat's new agent starts in the mode the switch found for it (api.switch), never its own wider start
           // mode. Read before anything is set, and a set that fails ends the start: no turn runs in another mode.
           const mapped = !locked && switchedAt(conversation.id) ? Object.values(MODES[conversation.provider]).find((value) => value === lastPicks(conversation.id).mode) : undefined;
-          await bounded(setMode(session, conversation.provider, mapped, TELL_START[conversation.provider] || locked || mapped !== undefined));
+          // The agent must name that mode. Refused, the chat starts only in another one the message asks for, named too.
+          await bounded(setMode(session, conversation.provider, mapped, TELL_START[conversation.provider] || locked || mapped !== undefined, undefined, true).catch((error) => {
+            if (locked || !selection?.mode || selection.mode === (mapped ?? START[conversation.provider])) throw error;
+            return setMode(session, conversation.provider, selection.mode, true, undefined, true);
+          }));
+          // Kept only now: a session that never had a turn cannot be resumed (Claude), so a start that stopped here starts a new one.
+          db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
           emit(conversation.id, 'connected', { session: session.sessionId });
           session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
           models(session, conversation.id, created.configOptions);

@@ -117,6 +117,25 @@ test('Switch: to Claude in Auto on a model without it, the chat starts in Accept
   assert.equal(await turn(await restart(t, instance, 'state-no-auto'), id, 'mode'), 'mode:acceptEdits');
 });
 
+// O649: the switch found a mode for the new agent; the agent must name it, or the chat's start stops with nothing sent.
+for (const { from, left, to, name, asked, run, pick, picked } of [
+  { from: 'codex', left: 'Read-only', to: 'claude', name: 'Plan', asked: 'plan', run: 'acceptEdits', pick: 'Manual', picked: 'default' },
+  { from: 'claude', left: 'Accept edits', to: 'codex', name: 'Workspace access', asked: 'workspace-write', run: 'agent-full-access', pick: 'Read-only', picked: 'read-only' },
+  { from: 'claude', left: 'Accept edits', to: 'agy', name: 'Accept edits', asked: 'accept-edits', run: 'default', pick: 'Plan', picked: 'plan' },
+]) test(`Switch: the start stops before sending when ${to} answers with another mode than the switch's`, { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const id = await create(instance, { provider: from });
+  await turn(instance, id, 'mode', { mode: left });
+  assert.equal((await switchTo(instance, id, { provider: to })).body.mode, name);
+  fs.writeFileSync(path.join(instance.workspace, 'other-mode'), `${asked}=${run}`);
+  const after = (await events(instance, id)).at(-1).cursor;
+  for (const again of [false, true]) assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode' })).status, 502, again ? 'the retry' : 'the first message');
+  const seen = (await events(instance, id)).filter((e) => e.cursor > after);
+  assert.match(seen.find((e) => e.type === 'error').data.message, new RegExp(`could not restore ${name} mode.*Nothing was sent`));
+  assert.equal(said(seen), '', 'the new agent got a message');
+  assert.equal(await turn(instance, id, 'mode', { mode: pick }), 'mode:' + picked);
+});
+
 test('Switch: the mode never widens, across Claude, Antigravity, Codex and a provider profile; a failed first turn keeps the handover owed', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const id = await create(instance);

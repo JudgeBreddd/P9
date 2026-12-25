@@ -1975,6 +1975,47 @@ for (const { name, asked, run } of [{ name: 'Auto', asked: 'auto', run: 'bypassP
   });
 }
 
+// O649: a start goes on only when the agent names the mode asked for. A new chat asks for the agent's start mode, and a resume
+// asks for it first too. Another picked mode, once the agent confirms it, starts the chat.
+const START_MODES = [
+  { provider: 'claude', name: 'Manual', asked: 'default', run: 'acceptEdits', pick: 'Plan', picked: 'plan' },
+  { provider: 'codex', name: 'Auto review', asked: 'agent', run: 'agent-full-access', pick: 'Read-only', picked: 'read-only' },
+  { provider: 'agy', name: 'Default', asked: 'default', run: 'accept-edits', pick: 'Plan', picked: 'plan' },
+];
+for (const { provider, name, asked, run, pick, picked } of START_MODES) for (const { how, file, holds } of [
+  { how: 'answers with another mode', file: 'other-mode', holds: `${asked}=${run}` }, { how: 'names no mode', file: 'quiet-config', holds: '' },
+]) for (const resumed of [false, true]) {
+  test(`${resumed ? 'resume' : 'new chat'}: the start stops before sending when ${provider} ${how} for its start mode`, async (t) => {
+    let instance = await start(t), after = 0;
+    const dir = instance.workspace, id = await create(instance, provider), plain = { text: 'mode' };
+    if (resumed) {
+      const done = await NO_AUTO.send(instance, id, { mode: name }, 0);
+      assert.equal(NO_AUTO.ran(id, done.seen), 'mode:' + asked);
+      after = done.end;
+      instance = await NO_AUTO.restartIn(t, instance, 'state-start-mode');
+    }
+    await writeFile(path.join(dir, file), holds);
+    await writeFile(path.join(dir, 'calls.log'), '');
+    const reply = await call(instance, `/chat/${id}/prompt`, 'POST', plain);
+    assert.equal(reply.status, 502, reply.text);
+    const { hit } = await until(instance, (e) => e.type === 'error' && e.conversation === id, after);
+    assert.match(hit.data.message, new RegExp(`could not restore ${name} mode.*Nothing was sent.*choose another mode`));
+    assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', plain)).status, 502, 'the retry must ask for the mode again');
+    if (file === 'other-mode') {
+      const next = await until(instance, (e) => e.type === 'error' && e.conversation === id && e.cursor > hit.cursor, hit.cursor);
+      const calls = await readFile(path.join(dir, 'calls.log'), 'utf8');
+      assert.doesNotMatch(calls, / prompt$/m);
+      // The first start's session never had a turn, and Claude cannot resume such a one.
+      if (!resumed) assert.equal(calls.match(/ new$/gm)?.length, 2, 'the retry did not start its own session: ' + calls);
+      assert.equal(NO_AUTO.ran(id, (await NO_AUTO.send(instance, id, { mode: pick }, next.hit.cursor)).seen), 'mode:' + picked, 'another mode did not start the chat');
+    } else {
+      assert.doesNotMatch(await readFile(path.join(dir, 'calls.log'), 'utf8'), / prompt$/m);
+      await unlink(path.join(dir, file));
+      assert.equal(NO_AUTO.ran(id, (await NO_AUTO.send(instance, id, {}, hit.cursor)).seen), 'mode:' + asked, 'a retry the agent confirms did not start the chat');
+    }
+  });
+}
+
 // O32, Codex: resume first sets Codex's own safe mode (contracts.md rule 2), which is a mode event too; the chat still goes
 // back to the mode it was last in, not that one.
 test('resume: a Codex chat goes back to its own mode, not the one resume sets first', async (t) => {
