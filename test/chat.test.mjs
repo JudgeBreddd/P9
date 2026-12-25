@@ -2000,6 +2000,41 @@ for (const { again, says = '' } of [{ again: {} }, { again: {}, says: 'Invalid M
   });
 }
 
+// The messages waiting at that restart asked for the mode the chat was in, Auto, so they go on in Manual with it. Only they do:
+// one the user sends after it with Auto picked is refused, and they keep Manual over one more restart.
+for (const then of ['nothing more', 'a new pick of Auto', 'one more restart']) {
+  test(`Auto turned off: the messages waiting at the restart go in order, in Manual (then ${then})`, async (t) => {
+    const first = await start(t), id = await create(first);
+    const send = (instance, text) => json(call(instance, `/chat/${id}/prompt`, 'POST', { text, mode: 'Auto', when: 'queue' }));
+    assert.equal((await send(first, 'slow')).status, 202);
+    const { cursor } = await until(first, said(id, 'working'));
+    const waiting = [];
+    for (const text of [then === 'nothing more' ? 'mode' : 'gate', 'mode']) waiting.push((await send(first, text)).body.held);
+    assert.ok(waiting.every(Boolean), 'both messages wait');
+    await writeFile(path.join(first.workspace, 'auto-off'), '');
+    let now = await NO_AUTO.restartIn(t, first, 'state-auto-off-waiting');
+    let picked;
+    if (then !== 'nothing more') {
+      await until(now, said(id, 'gating'), cursor);
+      await until(now, (e) => e.type === 'held' && e.conversation === id && e.data.again, cursor); // the second waits again
+      if (then === 'a new pick of Auto') picked = (await send(now, 'mode')).body.held;
+      else now = await NO_AUTO.restartIn(t, now, 'state-auto-off-waiting-2');
+      await writeFile(path.join(first.workspace, 'go'), '');
+    }
+    const gone = (e, held) => e.conversation === id && (e.type === 'user' ? e.data.held?.includes(held) : e.type === 'unheld' && e.data.id === held);
+    const last = await until(now, (e) => gone(e, waiting[1]), cursor);
+    assert.equal(last.hit.type, 'user', `the second message was not sent: ${JSON.stringify(last.hit.data)}`);
+    const { hit, seen } = await until(now, (e) => e.conversation === id && e.cursor > last.hit.cursor && (e.type === 'turn-end' || (e.type === 'unheld' && e.data.id === waiting[1])), cursor);
+    assert.equal(hit.type, 'turn-end', `the second message was handed back: ${JSON.stringify(hit.data)}`);
+    assert.ok(seen.findIndex((e) => gone(e, waiting[0])) < seen.findIndex((e) => gone(e, waiting[1])), 'out of order');
+    assert.deepEqual(seen.filter(said(id, 'mode:')).map((e) => e.data.content.text), then === 'nothing more' ? ['mode:default', 'mode:default'] : ['mode:default']);
+    assert.equal(seen.some((e) => e.type === 'mode' && e.conversation === id && e.data.mode === 'auto'), false, 'Auto was used after the restart');
+    if (!picked) return;
+    const end = await until(now, (e) => e.conversation === id && e.type === 'unheld' && e.data.id === picked, cursor);
+    assert.equal(end.hit.data.why, 'mode-failed', 'a new pick of Auto is refused, not run in another mode');
+  });
+}
+
 test('Auto turned off: a resuming message that was not sent leaves nothing behind for the next pick of Auto', async (t) => {
   const first = await start(t);
   const id = await create(first);
