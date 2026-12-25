@@ -77,7 +77,13 @@ async function asWritten(name, text, source) {
   return [...STARTS, sum(now.join(''))].includes(sum(text.slice(head.length)));
 }
 
-// root: the checkout the service runs (an update's new tree is built elsewhere: source). -> { moved: [file names], node, own:
+// Whole or not at all: a full disk fails the copy beside the file, never the file itself.
+async function replace(at, text, mode) {
+  try { await writeFile(at + '.new', text, { mode }); await chmod(at + '.new', mode); await rename(at + '.new', at); }
+  catch (error) { await rm(at + '.new', { force: true }).catch(() => {}); throw error; }
+}
+
+// root: the checkout the service runs (an update's new tree is built elsewhere: source). -> { units: [names], moved: [file names], node, own:
 // [{ unit, node, version }] a Node the person chose that has the flaw FIXED names, edited: [{ file, node }] a p9 command or
 // start script the person changed that still names P9's old Node, and the Node the service runs }. Throws, with every file
 // as it was, when Node cannot be placed or a file cannot be written: the caller stops there and the running P9 is untouched.
@@ -92,7 +98,7 @@ export async function moveServiceNode({ root = here, source = here, home = os.ho
     const main = runs(texts.map((each) => each.text), home)?.main;
     if (main && ours(main)) { units.push({ unit, texts }); files.push(...texts); }
   }
-  if (!units.length) return { moved: [], node: null, pinned, own, edited };
+  if (!units.length) return { units: [], moved: [], node: null, pinned, own, edited };
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64', target = path.join(home, '.local', 'share', 'p9', `node-v${pinned}-linux-${arch}`, 'bin', 'node');
   const next = (text) => moved(text, { home, node: target, pinned, ours });
   // The other two files install.sh writes with a Node in them: the p9 command and a server's start script. Changed only while
@@ -109,16 +115,14 @@ export async function moveServiceNode({ root = here, source = here, home = os.ho
     const written = [];
     try {
       for (const { file, text, next } of changes) {
-        const { mode } = await stat(file), at = real(file); // a linked drop-in stays a link
-        written.push({ at, text, mode: mode & 0o777 });
-        await writeFile(at + '.new', next, { mode: mode & 0o777 });
-        await chmod(at + '.new', mode & 0o777);
-        await rename(at + '.new', at);
+        const mode = (await stat(file)).mode & 0o777, at = real(file); // a linked drop-in stays a link
+        await replace(at, next, mode);
+        written.push({ at, text, mode });
       }
       // Here, not left to the update's swap: the swaps of 0.1.6 to 0.1.9 restart without a reload, so systemd would start the old line.
       await reload();
     } catch (error) {
-      for (const { at, text, mode } of written) { await rm(at + '.new', { force: true }).catch(() => {}); await writeFile(at, text, { mode }).catch(() => {}); }
+      for (const { at, text, mode } of written) await replace(at, text, mode).catch(() => {});
       try { await reload(); } catch {} // back to the old lines
       throw error;
     }
@@ -131,15 +135,16 @@ export async function moveServiceNode({ root = here, source = here, home = os.ho
     const version = node === target ? pinned : node && await versionOf(node);
     if (!version || older(version, FIXED)) own.push({ unit, node, version });
   }
-  return { moved: changes.map((each) => each.name), node: changes.length ? target : null, pinned, own, edited: edited.map((each) => ({ ...each, node: service ?? target })) };
+  return { units: units.map((each) => each.unit), moved: changes.map((each) => each.name), node: changes.length ? target : null, pinned, own, edited: edited.map((each) => ({ ...each, node: service ?? target })) };
 }
 // What a person with their own Node, or their own version of one of P9's files, is told by the update's setup notice and by
-// install.sh: one sentence each.
-export const leftWords = ({ own, edited, pinned }) => [...own.map((each) => ownWords(each, pinned)), ...edited.map(editedWords)];
+// install.sh: the reason once, then what to do for each. The update keeps 1000 characters of it.
+export const leftWords = ({ own, edited, pinned }) => own.length + edited.length
+  ? [`Node 26 before ${FIXED} has a critical security flaw (CVE-2026-143945).`, ...own.map((each) => ownWords(each, pinned)), ...edited.map(editedWords)] : [];
 const editedWords = ({ file, node }) => `You changed ${file}, so P9 left it as it is, and it still names an older Node. `
-  + `Node 26 before ${FIXED} has a critical security flaw (CVE-2026-143945). In that file, put the Node P9's service runs: ${node}.`;
+  + `In that file, put the Node P9's service runs: ${node}.`;
 const ownWords = ({ unit, node, version }, pinned) => `P9's service ${unit} runs your own Node ${version ?? '(its version could not be read)'}${node ? ` at ${node}` : ''}. `
-  + `Node 26 before ${FIXED} has a critical security flaw (CVE-2026-143945). P9 left your Node as it is: update it to ${pinned} or newer, then restart P9.`;
+  + `P9 left your Node as it is: update it to ${pinned} or newer, then restart P9.`;
 
 if (import.meta.main) {
   const result = await moveServiceNode().catch((error) => {
@@ -150,16 +155,21 @@ if (import.meta.main) {
   if (result.moved.length) {
     console.log(`P9's service now names Node ${result.pinned} (${result.node}). Changed: ${result.moved.join(', ')}. P9 uses it from its next restart.`);
   }
-  if (process.argv.includes('--restart')) {
-    const state = path.join(process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid()}`, 'p9-foundation');
+  if (process.argv.includes('--restart') && !result.units.length) {
+    console.log(`No service of yours runs the P9 in ${here}, so nothing was restarted. Run: bash ${path.join(here, 'scripts', 'install.sh')}`
+      + (existsSync(path.join(os.homedir(), '.local', 'share', 'p9', 'run', 'background')) ? ' --headless --background' : ''));
+    process.exit(1);
+  }
+  for (const unit of process.argv.includes('--restart') ? result.units : []) {
+    const state = path.join(process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid()}`, unit);
     const before = (await health(state).catch(() => null))?.boot;
-    execFileSync('systemctl', ['--user', 'restart', 'p9-foundation'], { stdio: 'inherit', timeout: 120_000 });
+    execFileSync('systemctl', ['--user', 'restart', unit], { stdio: 'inherit', timeout: 120_000 });
     let now = null;
     for (const end = Date.now() + 5 * 60_000; Date.now() < end && !now; await new Promise((resolve) => setTimeout(resolve, 500))) {
       const answer = await health(state).catch(() => null);
       if (answer && answer.boot !== before) now = answer;
     }
-    if (!now) { console.log('P9 restarted but does not answer yet. See: journalctl --user -u p9-foundation'); process.exit(1); }
+    if (!now) { console.log(`P9 restarted but does not answer yet. See: journalctl --user -u ${unit}`); process.exit(1); }
     console.log(`P9 ${now.version} is running on Node ${now.node ?? '(not reported)'}.`);
   }
 }

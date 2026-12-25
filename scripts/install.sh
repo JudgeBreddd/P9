@@ -33,8 +33,9 @@ admin_run() {
 }
 # P9's own Node from nodejs.org, checked against the pinned SHA-256 from
 # nodejs.org/dist/v26.15.1/SHASUMS256.txt (the same list package-windows.mjs pins its Windows zip from).
+# $1, optional: the most seconds the download may take, so it ends and cleans up before a caller's own limit kills it.
 place_node() {
-  local arch sum tmp url
+  local arch sum tmp url limit=${1:+timeout $1}
   case "$(uname -m)" in
     x86_64) arch=x64 sum=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd ;;
     aarch64 | arm64) arch=arm64 sum=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5 ;;
@@ -46,7 +47,7 @@ place_node() {
     mkdir -p -- "$share"
     tmp=$(mktemp -d "$share/.download-XXXXXX")
     url="https://nodejs.org/dist/v26.15.1/$name.tar.gz"
-    if ! { if command -v curl >/dev/null; then curl -fsSL -o "$tmp/node.tar.gz" "$url"; else wget -q -O "$tmp/node.tar.gz" "$url"; fi; }; then
+    if ! { if command -v curl >/dev/null; then $limit curl -fsSL -o "$tmp/node.tar.gz" "$url"; else $limit wget -q -O "$tmp/node.tar.gz" "$url"; fi; }; then
       rm -f -- "$tmp/node.tar.gz"; rmdir -- "$tmp"
       echo "Node could not be downloaded from nodejs.org; nothing was installed."
       exit 1
@@ -62,7 +63,7 @@ place_node() {
   fi
 }
 # --place-node: only that, and where it is on the last line, for scripts/service-node.mjs.
-if [ "${1:-}" = --place-node ]; then place_node; echo "$share/$name/bin/node"; exit 0; fi
+if [ "${1:-}" = --place-node ]; then place_node 420; echo "$share/$name/bin/node"; exit 0; fi
 run_dir="$HOME/.local/share/p9/run"
 workspace=$(realpath -m -- "${1:-$HOME/work}")
 cd "$(dirname -- "$0")/.."

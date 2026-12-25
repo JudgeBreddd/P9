@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -78,7 +78,7 @@ test('service Node: one the person chose is left and named with its version; a f
     const result = await moveServiceNode(p9.options);
     assert.deepEqual([result.moved, readFileSync(file, 'utf8'), p9.did], [[], text, { placed: 0, reloads: 0 }]);
     assert.deepEqual(result.own, named ? [{ unit: 'p9-foundation', node: own, version }] : []);
-    if (named) assert.match(leftWords(result)[0], new RegExp(`your own Node 26\\.12\\.0 at .*CVE-2026-143945.*update it to ${PINNED} or newer, then restart P9`));
+    if (named) assert.match(leftWords(result).join(' '), new RegExp(`CVE-2026-143945.*your own Node 26\\.12\\.0 at .*update it to ${PINNED} or newer, then restart P9`));
     // In a drop-in over P9's unit: the drop-in is what runs, so it is named and left.
     const over = await install(t, { more: { 'p9-foundation.service.d/node.conf': `[Service]\nExecStart=\nExecStart=${own} $MAIN\n` } });
     assert.equal((await moveServiceNode(over.options)).own.length, named ? 1 : 0);
@@ -122,12 +122,18 @@ test('service Node: a p9 command or start script the person changed is left as i
     assert.deepEqual(result.moved.sort(), [name === 'p9' ? 'start' : 'p9', 'p9-foundation.service'].sort());
     assert.equal(readFileSync(edited, 'utf8'), mine, 'left as it is');
     assert.deepEqual(result.edited, [{ file: edited, node: p9.target }]);
-    assert.ok(leftWords(result)[0].startsWith(`You changed ${edited}, so P9 left it as it is`) && leftWords(result)[0].endsWith(`the Node P9's service runs: ${p9.target}.`), leftWords(result)[0]);
+    assert.ok(leftWords(result)[1].startsWith(`You changed ${edited}, so P9 left it as it is`) && leftWords(result)[1].endsWith(`the Node P9's service runs: ${p9.target}.`), leftWords(result)[1]);
     // Named again at the next update, until the person does it; nothing is downloaded for it.
     assert.deepEqual([(await moveServiceNode(p9.options)).edited.length, p9.did.placed], [1, 1]);
     await writeFile(edited, mine.replaceAll(p9.was, p9.target).replaceAll(path.dirname(p9.was) + ':', path.dirname(p9.target) + ':'));
     assert.deepEqual((await moveServiceNode(p9.options)).edited, []);
   }
+});
+
+test('service Node: what is left alone fits the 1000 characters an update keeps', () => {
+  const home = '/srv/homes/a-rather-long-user-name', node = `${home}/.nvm/versions/node/v26.14.0/bin/node`;
+  const words = leftWords({ pinned: PINNED, own: [{ unit: 'p9-foundation', node, version: '26.14.0' }], edited: [`${home}/.local/bin/p9`, `${home}/.local/share/p9/run/start`].map((file) => ({ file, node })) }).join(' ');
+  assert.ok(words.length < 1000, String(words.length)); assert.equal(words.split('CVE-').length, 2);
 });
 
 test('service Node: a failed download, write or reload leaves every file as it was and says why', { skip }, async (t) => {
@@ -138,7 +144,9 @@ test('service Node: a failed download, write or reload leaves every file as it w
   // The second file cannot be written (its .new is a folder): the first is put back.
   const stuck = await install(t, { more });
   await mkdir(path.join(stuck.units, 'p9-foundation.service.d/remote.conf.new/x'), { recursive: true });
+  const untouched = path.join(stuck.units, 'p9-foundation.service.d/remote.conf'), before = statSync(untouched, { bigint: true }).ctimeNs;
   await assert.rejects(moveServiceNode(stuck.options));
+  assert.equal(statSync(untouched, { bigint: true }).ctimeNs, before, 'the file that was never replaced is not written to put it back');
   assert.ok(stuck.same(), 'a failed write'); assert.equal(stuck.did.reloads, 1, 'systemd is told of the old lines again');
   const reload = await install(t, { more });
   let calls = 0;
@@ -175,6 +183,12 @@ test('service Node: a wrong checksum, no network and a Node that does not start 
     assert.equal(existsSync(p9.target), left);
     assert.deepEqual(readdirSync(p9.share).filter((name) => name.startsWith('.download')), [], 'no temp folder left');
   }
+  // A download that is too slow ends by its own limit, so install.sh still cleans up.
+  const slow = await install(t), slowly = await tools(slow.home);
+  await slowly.stub('timeout', 'echo "$1 $2" > "$HOME/limit"\nexit 124');
+  assert.match(move(slow, slowly.PATH).stdout, /could not be downloaded/);
+  assert.equal(readFileSync(path.join(slow.home, 'limit'), 'utf8'), '420 curl\n');
+  assert.ok(slow.same()); assert.deepEqual(readdirSync(slow.share).filter((name) => name.startsWith('.download')), []);
   const p9 = await install(t), { PATH } = await tools(p9.home);
   const result = move(p9, PATH);
   assert.deepEqual(JSON.parse(result.stdout.trim().split('\n').at(-1)).moved, ['p9-foundation.service'], result.stdout + result.stderr);
@@ -203,4 +217,11 @@ test('service Node: the command an update by hand ends with moves the unit, rest
   const again = await run();
   assert.equal(again.status, 0, again.out);
   assert.equal(again.out.trim(), `P9 9.9.9 is running on Node ${PINNED}.`, 'the second run only restarts');
+  // No service runs this checkout: nothing is restarted, and the command that fits this install is named.
+  await rm(file);
+  for (const [marker, ends] of [[false, 'install.sh'], [true, 'install.sh --headless --background']]) {
+    if (marker) { await mkdir(path.join(p9.share, 'run'), { recursive: true }); await writeFile(path.join(p9.share, 'run/background'), ''); }
+    const none = await run();
+    assert.equal(none.status, 1); assert.match(none.out, /nothing was restarted\. Run: bash /); assert.ok(none.out.trim().endsWith(ends), none.out);
+  }
 });
