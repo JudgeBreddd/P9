@@ -103,6 +103,8 @@ test('Capcom lanes: a plain parent still gets today\'s note when its worker ends
 // The back lane's line (lane-line.tsx): its button, and where it and the newest reply are drawn.
 const laneLine = (page, label) => page.locator('[data-slot="lane-line"]').getByRole('button', { name: label, exact: true });
 const top = async (locator) => (await locator.boundingBox()).y;
+// Both places read in one frame: a chat just opened still settles by a few lines, and two reads can fall either side of it.
+const above = async (upper, lower) => upper.evaluate((a, b) => a.getBoundingClientRect().top < b.getBoundingClientRect().top, await lower.elementHandle());
 const frames = (page) => page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
 const shotOf = (page) => async (name) => { await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
 // Ordinary talk first, so the screenshots are of a chat and not of the helper's setup turn.
@@ -133,7 +135,7 @@ test('Capcom lanes: the back lane\'s turns are one line above the newest reply; 
   const line = laneLine(page, 'Back lane · 2 events');
   await line.waitFor({ timeout: 20000 });
   assert.equal(await page.locator('[data-slot="lane-line"]').count(), 1);
-  assert.ok(await top(line) < await top(reply('how are the workers')), 'the line is above the newest reply');
+  assert.ok(await above(line, reply('how are the workers')), 'the line is above the newest reply');
   const w1 = page.getByText(/^W1 ended its turn/), w2 = page.getByText(/^W2 ended its turn/);
   assert.equal(await w1.count() + await w2.count(), 0, 'closed: no event is drawn');
   await shot('lanes-closed');
@@ -166,8 +168,8 @@ test('Capcom lanes: the back lane\'s turns are one line above the newest reply; 
   await turn(instance, p.conversation, 'and now');
   await reply('and now').waitFor({ timeout: 20000 });
   await frames(page);
-  assert.ok(await top(reply('how are the workers')) < await top(line), 'below the older reply');
-  assert.ok(await top(line) < await top(reply('and now')), 'above the newest reply');
+  assert.ok(await above(reply('how are the workers'), line), 'below the older reply');
+  assert.ok(await above(line, reply('and now')), 'above the newest reply');
   assert.equal(await line.getAttribute('aria-expanded'), 'true', 'it stays open as it moves');
   assert.equal(await line.evaluate((n) => n === document.activeElement), true, 'focus stays on it');
 
