@@ -161,6 +161,7 @@ const CarryStrip = lazy(() => import("./carry-ui"), "CarryStrip")
 const RemoteConnect = lazy(() => import("./remote-connect"))
 const MacWelcome = lazy(() => import("./mac-welcome"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
+const MachineChip = lazy(() => import("./machine-chip"), "MachineChip")
 const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
 const GithubReferences = lazy(() => import("./github-reference-dialog"))
@@ -599,6 +600,7 @@ type ChatThread = {
   handoverBack?: boolean // live: the x on that line can still take the switch back whole
   handoverTo?: string | { writing: string; to: string } | null // live: a switched chat's new agent, still owed its handover: it goes with the next message; both agents while the old one writes its own
   folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
+  fresh?: boolean // live: an empty chat, which can start again on another machine (the box's machine chip)
 }
 
 function readSavedSidebarWidth(): number {
@@ -1304,6 +1306,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // written a moment after a change, and at once when the page is hidden or left (a phone may never come back to it).
   const keepDrafts = !pane && isLive
   // The kept boxes' chats, until the first chat list says which of them still exist (a gone chat's box is then dropped).
+  // With machines linked, that waits for every machine's chats (chatsIn): a box may be for a chat on one not read yet.
+  const chatsIn = (snap as { chatsIn?: boolean }).chatsIn
   const [keptIds, setKeptIds] = React.useState<string[] | null>(null)
   React.useEffect(() => {
     if (!keepDrafts) return
@@ -1325,11 +1329,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
-    if (!keptIds || !liveReady || liveError) return
+    if (!keptIds || !liveReady || liveError || chatsIn === false) return
     setKeptIds(null)
     const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => !have.has(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
-  }, [keptIds, liveReady, liveError, chats])
+  }, [keptIds, liveReady, liveError, chatsIn, chats])
   const keptWas = React.useRef<Record<string, Draft>>({})
   React.useEffect(() => {
     if (!keepDrafts) return
@@ -2613,8 +2617,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     // This chat's macros, as its card's Run button runs them.
     const macros = (snap.macros as { id: string; title: string; running?: boolean }[]).filter((m) => m.title.toLowerCase().includes(q))
       .map((m) => [m.title, () => store.toggleMacro(m.id, "run"), undefined, m.running ? "Macro · running" : "Macro"])
-    // A New chat row for each agent this computer has (the old screen's New Claude and New Codex session).
-    const starts = ((store as { startable?: () => { id: string; name: string }[] }).startable?.() ?? [])
+    // A New chat row for each agent the machine it would start on has (the old screen's New Claude and New Codex session).
+    const from = store as { startable?: () => { id: string; name: string }[]; newChatAgents?: (project: string | null) => { id: string; name: string }[] }
+    const starts = (from.newChatAgents?.(snap.selectedProjectId === "all" ? null : snap.selectedProjectId) ?? from.startable?.() ?? [])
       .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
     // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
     const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
@@ -3531,7 +3536,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <span className="truncate">{activeChat.projectId ? projectName(activeChat.projectId) : "Choose project"}</span>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="center" className="w-60">
-                        {snap.projects.map((p: { id: string; name: string; icon?: string; color?: string }) => (
+                        {/* With machines linked, only the projects on this chat's machine: a chat joins a project where it runs. */}
+                        {snap.projects.filter((p: { machineId?: string }) => !activeChat.machineId || !p.machineId || p.machineId === activeChat.machineId).map((p: { id: string; name: string; icon?: string; color?: string }) => (
                           <DropdownMenuItem key={p.id} disabled={activeChat.projectId === p.id} onClick={() => void joinProject(activeChat, p.id)}>
                             <ProjectIcon icon={p.icon} color={p.color} /><span className="min-w-0 flex-1 truncate">{p.name}</span>{activeChat.projectId === p.id && <CheckIcon />}
                           </DropdownMenuItem>
@@ -4055,6 +4061,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
                 leading={
                   <>
+                  {/* With two or more machines, the one this chat is on; on an empty chat, a menu to start it on another (not in split view's other pane, which only says it). */}
+                  {activeChat?.machineId && ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2 && (
+                    <React.Suspense fallback={null}>
+                      <MachineChip machines={(snap as unknown as { machines: import("./machines.mjs").MachineEntry[] }).machines} at={activeChat.machineId} pick={!pane && !!activeChat.fresh && !activeChat.loading}
+                        onPick={(id) => void (store as unknown as { pickMachine?: (chat: string, machine: string) => Promise<boolean> }).pickMachine?.(activeChat.id, id)} />
+                    </React.Suspense>
+                  )}
                   {/* Its own calendar icon keeps it apart from the cache light's clock. */}
                   {isLive && activeChat && (
                     <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}

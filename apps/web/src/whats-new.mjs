@@ -32,5 +32,6 @@ export const WHATS_NEW = {
     "A dim picture of space glows slowly behind your chats. Turn it off in Settings > General, under Theme.",
     "The bell: an x clears a finished or failed chat, and Dismiss all clears those and the notices, not what needs you.",
     "Switch a chat to another agent from its Model menu: the conversation stays, and the new agent gets a handover.",
+    "With machines linked, a chip in the message box picks where a new chat runs. Hold in Settings keeps a machine out.",
   ],
 };

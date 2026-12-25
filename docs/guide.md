@@ -369,6 +369,10 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 
 **From a phone.** The same page on a phone links the machine it is signed in to, always with a code: the list and linking over SSH are in the desktop app. A phone can approve a waiting request too.
 
+**Which machine a chat runs on.** With two or more machines, the message box names the chat's machine. On a new chat with no message yet, that name is a menu: pick another machine and the chat starts there, with what you typed. The pick is kept on this device, so the next New chat with no project starts there too. A chat in a project starts on the project's machine. A machine that can't take a chat is listed with the reason (Offline, On hold, too old) and can't be picked.
+
+**Hold** beside a machine in the list keeps it out of those choices: New chat passes it over and the menu won't pick it. Its chats stay in the list and keep working.
+
 **Unlink** on either machine ends the link.
 
 ## Phone
