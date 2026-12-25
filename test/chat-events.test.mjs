@@ -410,7 +410,7 @@ test('lane line: a message, a note and a question from another chat are entries 
   const s = chat();
   applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'mine' }, at: 1 });
   reply(s, 'one', 'm1');
-  applyEvent(s, other({ text: 'please look' }, 2));
+  applyEvent(s, other({ text: 'please look' }, Date.now()));
   applyEvent(s, other({ text: 'for your information', info: true }, 3));
   applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'a note event', from: 'c2' }, at: 4 });
   applyEvent(s, other({ text: 'which branch?', ask: true }, 5));
@@ -421,8 +421,11 @@ test('lane line: a message, a note and a question from another chat are entries 
   assert.equal(lineOf(s).events.some((e) => e.detailLabel), false, 'its words are chat text, under no heading');
   // Each row says when it came and how it starts, so several from one sender read apart.
   assert.match(lineOf(s).events[0].label, /^Message from Beta · \d\d:\d\d · please look$/);
-  applyEvent(s, other({ text: 'x'.repeat(200) + '\nsecond line' }, 6));
+  applyEvent(s, other({ text: 'x'.repeat(200) + '\nsecond line' }, Date.now()));
   assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d · x{80}$/);
+  // One from an earlier day says its day, as a sent message does.
+  applyEvent(s, other({ text: 'old news' }, Date.now() - 3 * 86400000));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \S.* \d\d:\d\d · old news$/);
 });
 
 test('lane line: a turn another chat\'s message started shows only the reply in the thread', () => {

@@ -75,10 +75,15 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await entries.nth(6).getByRole('button', { name: /copy/i }).waitFor();
   assert.deepEqual(await sticksOut(page, '[data-slot="lane-line"]'), []);
   await shot('others-phone-entry-opened');
+  // One that comes in while an entry is being read joins the list; the entry stays where it is, still open.
+  assert.match((await b.tool('send_chat', { chat: A, text: 'one more came in', when: 'note' })).sent, /^as a note/);
+  await page.locator('[data-slot="lane-line"]').getByText('15 events').waitFor();
+  assert.equal(await entries.count(), 11);
+  assert.equal(await said.getByText('Second paragraph').isVisible(), true);
   await entries.nth(6).getByRole('button').first().click();
   // Show older brings the rest; none is out of reach.
   await page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Show older' }).click();
-  assert.equal(await entries.count(), 14);
+  assert.equal(await entries.count(), 15);
   assert.match(await entries.first().innerText(), /^Note from Beta · \d\d:\d\d · note 1/);
   assert.equal(await page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Show older' }).count(), 0);
   await shot('others-phone-show-older');
@@ -86,7 +91,7 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   // Hide steps hides the agent's steps, not what other chats sent.
   await page.getByRole('button', { name: 'Hide steps' }).click();
   await page.getByRole('button', { name: 'Show steps' }).waitFor();
-  await line.waitFor();
-  assert.equal(await entries.count(), 14);
+  await page.locator('[data-slot="lane-line"]').getByText('15 events').waitFor();
+  assert.equal(await entries.count(), 15);
   assert.deepEqual(errors, []);
 });
