@@ -2139,9 +2139,15 @@ Switching a started chat's agent (the Model menu; `POST /chat/:id/switch`, on bo
 keeps the chat, its folder and its rules and changes only the agent it runs on. Nothing starts at the switch: the new
 agent starts with the chat's next message.
 - **No wider mode.** The chat lands on a mode of the new agent no wider than the one it had. When that agent has none
-  as narrow, the switch is refused 409 `mode-refused`. Codex's Plan is not one of its modes but a switch of its own,
-  and it is not carried: a Codex chat that had Plan on lands on the mode it had under Plan, which can act where Plan
-  did not.
+  as narrow, the switch is refused 409 `mode-refused`. Codex's Plan is not one of its modes but a switch of its own:
+  a chat with it on counts as the narrowest tier, whatever mode is under it, so the agent it goes to only plans too.
+  The mode the chat had is the one the window's Mode menu shows: the window sends it with the switch (`mode`), so a
+  mode picked there and not sent yet counts, as it would with the next message. It is the user's own pick, the same
+  one a message would carry, and it is taken only when it names a mode of the chat's agent (or Plan). A switch an
+  agent asks for carries none: the chat's own last report decides there. One switch does not go by the menu alone: a
+  switch straight back to the agent the chat just left, with nothing sent between, gives the chat the mode it had
+  there, which can be wider than the one the agent between could offer. A mode the user picked on the agent between
+  and has not sent holds when it is narrower than that; a wider one is dropped.
 - **Refused with nothing written** while the agent lock is on, during a turn, while the agent waits on your answer or
   has background tasks, for a chat that is archived, was sent to another machine or is handed off to Remote Control,
   and for an agent that is signed out or has none of its plan left. A model is taken only with a provider profile, and only one that profile lists.

@@ -93,9 +93,9 @@
       "source": "_engine/registry/ui/composer.tsx",
       "target": "src/components/ui/composer.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "689bb883f9fe4d1b2c46b8f35ec0f46e39f5119c1736095f5d26c9f3cc5e1d87",
+      "sha256": "70b77e329dea2bcd71f8ce78c21e04bd5e0363a8b6f9f33f2ee1c6f00ded8660",
       "origin": "p9/composed/composer",
-      "customizations": "onMarkClick hit-tests [data-mark-click] spans in the marks overlay without altering textarea editing or selection. Not in DUWOP yet; carry over."
+      "customizations": "onMarkClick hit-tests [data-mark-click] spans in the marks overlay without altering textarea editing or selection. The bottom row's right group takes the room it needs before a growing item on its left (max-w-max, a high grow, ml-auto). Not in DUWOP yet; carry over."
     },
     {
       "registry": "context-ring",

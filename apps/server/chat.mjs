@@ -4053,7 +4053,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // user or has background tasks, for an agent signed out or with none of its plan left, and when no mode of the new
     // agent is as narrow as the chat's, so a switch never widens what the chat may do. A model is named only with a
     // profile; any other agent's model and effort come with the next message, as on every message.
-    // limits: GET /usage's. by: 'user', or the chat whose agent asked.
+    // limits: GET /usage's. by: 'user', or the chat whose agent asked. body.mode: the mode the user's window shows.
     // Skip, while the agent the chat left writes its handover: the message goes on with P9's own record.
     skipHandover(id) { const skip = writing.get(id); skip?.(); return skip ? { status: 200 } : refused(409, 'not-writing'); },
     async switch(id, body, { limits = null, by = 'user' } = {}) {
@@ -4061,7 +4061,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       await live.get(id)?.warm?.done;
       if (!ID.test(id) || !row(id)) return refused(404, 'unknown-conversation');
       const to = body?.provider, chosen = body?.profile === undefined ? null : profiles.get(body.profile);
-      if (!PROVIDERS.has(to) || (body.profile !== undefined ? to !== PROFILE_AGENT || !chosen || !chosen.models.includes(body.model) : body.model !== undefined)) return refused(400, 'request-refused');
+      if (!PROVIDERS.has(to) || (body.mode !== undefined && typeof body.mode !== 'string') || (body.profile !== undefined ? to !== PROFILE_AGENT || !chosen || !chosen.models.includes(body.model) : body.model !== undefined)) return refused(400, 'request-refused');
       const profile = chosen && { id: chosen.id, name: chosen.name, model: body.model }, toKey = agentKey(to, profile);
       if (closing) return refused(503, 'shutting-down');
       if (switching.has(id)) return refused(409, 'turn-running');
@@ -4079,14 +4079,24 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (session?.tasks?.size) return refused(409, 'tasks-running');
         const no = profile ? null : noRoom(limits, to);
         if (no) return { ...refused(409, 'provider-refused'), ...no };
-        const said = api.info(id).mode ?? lastOf(id, 'mode')?.name;
-        const fromMode = TIER[c.provider][said] === undefined ? Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === START[c.provider]) : said, tier = TIER[c.provider][fromMode];
+        // The user's own switch says what the window's Mode menu shows, so a mode picked there and not sent yet counts: the
+        // agent hears of a pick only with the next message. With none sent (an agent's switch), or one that is not this
+        // agent's, the chat's own report decides, which is also what a message with no pick of its own would run in.
+        const shown = by === 'user' && (body.mode === 'Plan' || Object.hasOwn(TIER[c.provider], body.mode ?? '')) ? body.mode : null;
+        const said = shown && Object.hasOwn(TIER[c.provider], shown) ? shown : api.info(id).mode ?? lastOf(id, 'mode')?.name;
+        // An agent whose plan mode is a switch of its own, beside its modes (Codex): with it on the chat only plans, so it
+        // counts as the narrowest tier whatever mode is under it. The window names it Plan by its own reading of the
+        // agent's pickers; the report is read by the picker's value.
+        const plans = shown ? shown === 'Plan' : (lastPicks(id).config?.pickers ?? []).some((p) => p?.category === 'collaboration_mode' && /plan/i.test(String(p.current)));
+        const fromMode = TIER[c.provider][said] === undefined ? Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === START[c.provider]) : said, tier = plans ? 0 : TIER[c.provider][fromMode];
         // A switch straight back to the agent the chat just left, with nothing sent to the one between (a cancelled
         // switch): the chat gets the mode it had there, not the narrower one the agent between could offer.
         let back; try { back = JSON.parse(db.prepare("SELECT json_set(json_remove(data, '$.handover'), '$.cursor', cursor) AS data FROM events WHERE conversation = ? AND type = 'switched' AND json_valid(data) ORDER BY cursor DESC LIMIT 1").get(id)?.data ?? 'null'); } catch { back = null; }
         const undo = back && agentKey(back.from, back.fromProfile) === toKey && modesIn(to, offered).includes(back.fromMode)
           && !db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? LIMIT 1").get(id, back.cursor);
-        const mode = undo ? back.fromMode : modeUnder(to, tier, offered);
+        // Unless the Mode menu shows a narrower one, picked on the agent between and not sent: that pick holds.
+        const picked = undo && shown && shown !== back.mode && tier < TIER[to][back.fromMode];
+        const mode = undo && !picked ? back.fromMode : modeUnder(to, tier, offered);
         return mode === undefined ? refused(409, 'mode-refused') : { c, was, mode, fromMode, narrowed: TIER[to][mode] < tier };
       };
       let plan = check();
