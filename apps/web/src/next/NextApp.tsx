@@ -244,7 +244,7 @@ type Change = { id: string; path: string; name: string; kind: string; add: numbe
 type ChatMessage = {
   id: string
   role: "user" | "assistant" | "steps" | "lane" // lane: the back lane's line (lane-line.tsx)
-  events?: Step[] // the line's newest back-lane turns, oldest first
+  events?: (Step & { other?: boolean })[] // the line's newest back-lane turns and what other chats sent (other), oldest first
   dropped?: boolean // older ones are not in it
   author?: string
   time?: string
@@ -3547,7 +3547,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   )
                 }
                 // Hide steps takes the back lane's line with the steps.
-                if (msg.role === "lane") return hideSteps ? null : <LaneLine key={msg.id} events={msg.events!} dropped={msg.dropped} phone={isPhone} onToggle={laneToggled} />
+                if (msg.role === "lane") { const shown = hideSteps ? msg.events!.filter((e) => e.other) : msg.events!; return shown.length ? <LaneLine key={msg.id} events={shown} dropped={!hideSteps && msg.dropped} phone={isPhone} onToggle={laneToggled} /> : null }
                 if (msg.role === "steps") {
                   // Hide steps: the tool calls and thinking go; a notice and a tool's pictures stay.
                   if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null

@@ -6,17 +6,17 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { StepList, type Step } from "@/components/ui/tool-steps"
 
 /**
- * The back lane's turns as one line across the chat, its label in a break at the middle so it never reads as a group of
- * steps. Opened, the newest turns, oldest first. The whole line is the button.
+ * The back lane's turns and what other chats sent (other) as one line across the chat, its label in a break at the middle
+ * so it never reads as a group of steps. Opened, its entries, oldest first. The whole line is the button.
  */
-export function LaneLine({ events, dropped, phone, onToggle }: { events: Step[]; dropped?: boolean; phone?: boolean; onToggle: () => void }) {
+export function LaneLine({ events, dropped, phone, onToggle }: { events: (Step & { other?: boolean })[]; dropped?: boolean; phone?: boolean; onToggle: () => void }) {
   const [open, setOpen] = React.useState(false)
   return (
     <Collapsible data-slot="lane-line" open={open} onOpenChange={(next) => { setOpen(next); onToggle() }} className="flex flex-col gap-1.5">
       {/* The look of shadcn's marker, separator variant: a rule on each side, drawn by the button itself. */}
       <CollapsibleTrigger className={cn("group/lane flex w-full items-center gap-2 rounded-sm font-mono text-xs text-muted-foreground outline-none transition-colors before:mr-1 before:h-px before:min-w-4 before:flex-1 before:bg-border after:ml-1 after:h-px after:min-w-4 after:flex-1 after:bg-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50", phone && "min-h-11")}>
         <span className="flex items-center gap-1 whitespace-nowrap">
-          {`Back lane · ${dropped ? "last " : ""}${events.length} ${events.length === 1 ? "event" : "events"}`}
+          {`${events.every((e) => e.other) ? "Other chats" : "Back lane"} · ${dropped ? "last " : ""}${events.length} ${events.length === 1 ? "event" : "events"}`}
           <ChevronRight className="size-3.5 transition-transform group-data-[panel-open]/lane:rotate-90" />
         </span>
       </CollapsibleTrigger>

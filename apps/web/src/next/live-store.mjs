@@ -159,9 +159,12 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
-      // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
-      // A message P9 sent again after a restart (repeat) says so, as the agent was told.
-      const who = e.ask || e.info || e.from, by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
+      // Another chat's note, message or question is not the user's: it is an entry in the lane's line, named by its kind and
+      // sender, so the thread holds only what the user and the agent said.
+      const who = e.ask || e.info || e.from;
+      if (typeof who === 'string' && who !== 'p9') { lane.push({ id, label: `${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, status: 'done', detail: e.text ?? '', other: true }); return; }
+      // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
+      const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
     } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
@@ -178,8 +181,10 @@ export function toMessages(s, titleOf = () => null, skip = null) {
     // later work would push it out of sight (the old screen pins it under the transcript).
     else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
   });
-  // The back lane's line sits directly above the newest front reply (none yet: at the end) and holds the newest 10 turns.
-  if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.slice(-10), dropped: lane.length > 10 });
+  // The lane's line sits directly above the newest front reply (none yet: at the end) and holds the back lane's newest 10
+  // turns, and every entry from another chat.
+  const turnsIn = lane.filter(x => !x.other), old = turnsIn.slice(0, -10);
+  if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.filter(x => !old.includes(x)), dropped: old.length > 0 });
   // The reply still being written has no controls (NextApp's row under a message).
   if (s.working && last) last.writing = true;
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
