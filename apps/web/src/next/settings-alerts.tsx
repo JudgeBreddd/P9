@@ -44,7 +44,7 @@ export default function AlertsPage() {
       <p className="py-3 text-xs text-muted-foreground">
         An alert waits 10 seconds, and is not sent if you answer or open the chat first. It holds the chat's title and what it needs,
         never replies, commands or file names. It is encrypted, so only this device can read it; the push company (Apple, Google or
-        Mozilla) sees that something was sent, and when. Alerts come from the P9 you opened here, not from its linked machines.
+        Mozilla) sees that something was sent, and when. Alerts come from the P9 you opened here, not from its linked machines. On a computer, the browser must be running.
       </p>
     </div>
   )

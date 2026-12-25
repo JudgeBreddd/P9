@@ -204,6 +204,7 @@ test('the test alert goes at once, to that device only, a few a minute', async (
   assert.deepEqual(await s.push.test('ipad'), { status: 409, error: 'push-off' });
   assert.deepEqual(await s.push.test('phone'), { status: 200, result: 'sent' });
   assert.equal(s.sent[0].said.title, 'P9');
+  assert.equal(s.sent[0].said.body, 'This is a test. Choose which alerts you get in P9, under Settings > Alerts.');
   for (let i = 0; i < 5; i += 1) await s.push.test('phone');
   assert.equal((await s.push.test('phone')).status, 429);
   assert.equal(s.push.off('phone').on, false);
