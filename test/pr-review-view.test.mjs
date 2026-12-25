@@ -2,6 +2,7 @@
 // daemon does (pr-review.mjs; its own tests are in pr-review.test.mjs). And the project page's choice for merging.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { openDist, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
 
 const HEAD = 'a'.repeat(40), MOVED = 'b'.repeat(40);
@@ -185,6 +186,47 @@ test('on a phone the review fits, with full-size touch targets', { timeout: 9000
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-review-confirm-phone');
   assert.deepEqual(p.errors, []);
+});
+
+// Every dropdown and right-click menu takes the popover's own solid colour, whatever data-slot it is given: at 70% the text behind it read through.
+test('menus are solid in every theme: no text shows through "Choose a chat" or a menu with its own slot', { timeout: 90000 }, async (t) => {
+  for (const name of ['dropdown-menu', 'context-menu']) assert.doesNotMatch(await readFile(new URL(`../apps/web/src/components/ui/${name}.tsx`, import.meta.url), 'utf8'), /bg-popover\//, `${name} is painted see-through`);
+  const themes = new Set([...(await readFile(new URL('../apps/web/src/styles/next-themes.css', import.meta.url), 'utf8')).matchAll(/data-theme="([^"]+)"/g)].map(m => m[1]));
+  assert.ok(themes.size > 5);
+  const p = await openPr(t, await openDist(t), { phone: true, review: { chat: null, how: null } });
+  const solid = async (menu, what) => {
+    await menu.waitFor();
+    const seen = await menu.evaluate((el, themes) => {
+      const html = document.documentElement, ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), was = html.dataset.theme;
+      el.style.transition = 'none'; // a theme's colour is read at once, not on its way there
+      const seen = ['', ...themes].map((theme) => {
+        if (theme) html.dataset.theme = theme; else delete html.dataset.theme;
+        const probe = document.body.appendChild(document.createElement('i')); probe.style.backgroundColor = 'var(--popover)';
+        const bg = getComputedStyle(el).backgroundColor, popover = getComputedStyle(probe).backgroundColor; probe.remove();
+        ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = bg; ctx.fillRect(0, 0, 1, 1);
+        return { theme, bg, popover, alpha: ctx.getImageData(0, 0, 1, 1).data[3] };
+      });
+      if (was) html.dataset.theme = was; else delete html.dataset.theme;
+      el.style.transition = '';
+      return seen;
+    }, [...themes]);
+    for (const s of seen) { assert.equal(s.bg, s.popover, `${what}, theme ${s.theme || 'P9'}`); assert.equal(s.alpha, 255, `${what} is see-through in theme ${s.theme || 'P9'}: ${s.bg}`); }
+  };
+  await p.slot('pr-chat').getByRole('button', { name: 'Choose a chat' }).tap();
+  await solid(p.page.locator('[data-slot="dropdown-menu-content"]'), 'Choose a chat');
+  await p.shot('solid-menu-phone');
+  await p.page.evaluate(() => { document.documentElement.dataset.theme = 'aphrodite-charcoal'; });
+  await p.shot('solid-menu-phone-charcoal');
+  await p.page.evaluate(() => { delete document.documentElement.dataset.theme; });
+  assert.deepEqual(p.errors, []);
+
+  const d = await openPr(t, await openDist(t));
+  await d.page.keyboard.press('Escape'); await d.dialog.waitFor({ state: 'hidden' });
+  const row = d.page.locator('[data-slot="sidebar-thread"]').first();
+  await row.hover(); await row.locator('[aria-haspopup="menu"]').click();
+  await solid(d.page.locator('[data-slot="thread-menu"]'), 'a chat row\'s menu');
+  await d.shot('solid-menu-thread-desktop');
+  assert.deepEqual(d.errors, []);
 });
 
 test('the project page keeps what Approve does about merging', { timeout: 60000 }, async (t) => {

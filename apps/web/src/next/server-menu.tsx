@@ -70,7 +70,7 @@ export default function ServerMenu({ line, machine, reread, addMachine }: {
       </DropdownMenuTrigger>
       {/* Solid, not the shared see-through glass: it opens over the card's own buttons. Lined up with the line's end so it
           stays inside the card at the window's right edge. */}
-      <DropdownMenuContent align="end" sideOffset={4} className="w-64 bg-popover before:hidden">
+      <DropdownMenuContent align="end" sideOffset={4} className="w-64">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Work on</DropdownMenuLabel>
           {!noLocal() && <DropdownMenuItem data-slot="server-row" aria-current={!host || undefined} onClick={() => go(null)} className="text-xs">
