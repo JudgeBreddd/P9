@@ -18,6 +18,7 @@ the handlers and security boundary here are new code.
 | qrcode-generator (build time, bundled into the phone page) | MIT |
 | gridstack (build time, bundled into the Mission board) | MIT |
 | @hono/node-server | MIT |
+| web-push | MPL-2.0 (its http_ece and proxy-agent-negotiate are MIT, published without a licence file; the texts are in third-party/) |
 | astro | MIT |
 | @astrojs/react | MIT |
 | react / react-dom | MIT |

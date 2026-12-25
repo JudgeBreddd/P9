@@ -9,7 +9,8 @@ export const PACE_MS = 15_000, SLOW_MS = 60_000, STALE_MS = 5000, WIDE_MS = 50_0
 export const LEFT = { low: 1000, stop: 300 };
 const PER_CALL = 10, OPEN = 100, READ_TIMEOUT = 30_000, CARD_MS = 120_000, KEEP_DAYS = 30 * 86_400_000, KEEP_MAX = 500_000;
 
-const OID = /^[0-9a-f]{40,64}$/, FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+export const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+const OID = /^[0-9a-f]{40,64}$/;
 const word = (v) => typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v : null;
 const count = (n) => Number.isInteger(n) && n >= 0 ? n : null;
 const when = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) ? v : null;
@@ -20,12 +21,15 @@ const lc = (repo) => String(repo).toLowerCase();
 // read is 1 for all of them, so only while that page asks.
 const ROW = (wide) => 'number title createdAt updatedAt author{__typename login}' + (wide ? ' labels(first:20){nodes{name color}} assignees(first:10){nodes{login}}' : '');
 const PULL = 'isDraft state headRefName headRefOid baseRefName isCrossRepository mergeable reviewDecision additions deletions mergedAt statusCheckRollup{state}';
+// When somebody last did something on it: a commit, a comment, a review or a force push. updatedAt moves on a label too.
+const QUIET = ' timelineItems(last:1,itemTypes:[PULL_REQUEST_COMMIT,ISSUE_COMMENT,PULL_REQUEST_REVIEW,HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on PullRequestCommit{commit{committedDate}} ... on IssueComment{createdAt} ... on PullRequestReview{submittedAt} ... on HeadRefForcePushedEvent{createdAt}}}';
 const newest = (states, n) => `states:${states},first:${n},orderBy:{field:UPDATED_AT,direction:DESC}`;
 const queryOf = (n, wide) => `query(${Array.from({ length: n }, (_, i) => `$o${i}:String!,$n${i}:String!`).join(',')}){rateLimit{remaining resetAt}${wide ? ' viewer{login}' : ''} ${Array.from({ length: n }, (_, i) =>
   `r${i}:repository(owner:$o${i},name:$n${i}){nameWithOwner squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed${wide ? ' defaultBranchRef{name target{... on Commit{history(first:30){nodes{oid parents(first:1){nodes{oid}} statusCheckRollup{state}}}}}}' : ''} `
-  + `pullRequests(${newest('OPEN', OPEN)}){totalCount nodes{${ROW(wide)} ${PULL}}} merged:pullRequests(${newest('MERGED', 20)}){nodes{${ROW()} ${PULL}}} closed:pullRequests(${newest('CLOSED', 10)}){nodes{${ROW()} ${PULL}}} `
+  + `pullRequests(${newest('OPEN', OPEN)}){totalCount nodes{${ROW(wide)} ${PULL}${wide ? QUIET : ''}}} merged:pullRequests(${newest('MERGED', 20)}){nodes{${ROW()} ${PULL}}} closed:pullRequests(${newest('CLOSED', 10)}){nodes{${ROW()} ${PULL}}} `
   + `issues(${newest('OPEN', OPEN)}){totalCount nodes{${ROW(wide)} comments{totalCount}}}}`).join(' ')}}`;
 
+const quietOf = (x) => { const e = x.timelineItems?.nodes?.[0]; return when(e?.commit?.committedDate ?? e?.submittedAt ?? e?.createdAt) ?? when(x.createdAt); };
 const rowOf = (x, kind, wide) => ({ number: x.number, kind, title: text(x.title, 300), state: word(x.state) ?? 'OPEN',
   author: text(x.author?.login, 100), bot: x.author?.__typename === 'Bot', opened: when(x.createdAt), updated: when(x.updatedAt),
   ...(kind === 'issue' ? { comments: count(x.comments?.totalCount) } : {
@@ -33,7 +37,7 @@ const rowOf = (x, kind, wide) => ({ number: x.number, kind, title: text(x.title,
     checks: word(x.statusCheckRollup?.state), mergeable: word(x.mergeable), review: word(x.reviewDecision),
     additions: count(x.additions), deletions: count(x.deletions), mergedAt: when(x.mergedAt) }),
   ...(wide && { labels: (x.labels?.nodes ?? []).map((l) => ({ name: text(l?.name, 100), color: /^[0-9a-f]{6}$/i.test(l?.color) ? l.color : null })),
-    assignees: (x.assignees?.nodes ?? []).map((a) => text(a?.login, 100)) }) });
+    assignees: (x.assignees?.nodes ?? []).map((a) => text(a?.login, 100)), ...(kind === 'pull' && { quietAt: quietOf(x) }) }) });
 
 // gh(args, { timeout }) -> { code, stdout, out } and why(result) -> 'missing' | 'signed-out' | 'error': git-actions.mjs's.
 // changed(): something a page shows is different; changes counts them.
@@ -86,7 +90,7 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
 
   // A repository's answer into its rows. An open one missing from a list GitHub returned was closed, merged, or is past the
   // newest OPEN: its state is no longer known, never guessed, and no list shows it. A wide answer older than what is kept
-  // gives only what no plain read has: labels, assignees, the default branch.
+  // gives only what no plain read has: labels, assignees, when it was last touched, the default branch.
   function store(repo, x, wide, main, began) {
     const t = now(), key = lc(repo), was = factsOf(repo), late = older(repo, began), rows = new Map(sql.all.all(key).map((r) => [r.number, r.data]));
     if (late && !(wide && was)) return false;
@@ -98,8 +102,8 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
     const put = (number, row) => { const data = JSON.stringify(row); if (data !== rows.get(number)) { sql.put.run(key, number, data, t); differs = true; } };
     all(() => {
       for (const [number, row] of listed) {
-        const old = parse(rows.get(number)), labels = row.labels ?? old?.labels ?? [], assignees = row.assignees ?? old?.assignees ?? [];
-        if (!newer(number)) put(number, { ...row, labels, assignees }); else if (old) put(number, { ...old, labels, assignees });
+        const old = parse(rows.get(number)), labels = row.labels ?? old?.labels ?? [], assignees = row.assignees ?? old?.assignees ?? [], quietAt = row.quietAt ?? old?.quietAt, more = { labels, assignees, ...(quietAt && { quietAt }) };
+        if (!newer(number)) put(number, { ...row, ...more }); else if (old) put(number, { ...old, ...more });
       }
       const came = { pull: Array.isArray(x.pullRequests?.nodes), issue: Array.isArray(x.issues?.nodes) };
       for (const [number, data] of rows) { const row = parse(data); if (row?.state === 'OPEN' && came[row.kind] && !listed.has(number) && !newer(number)) put(number, { ...row, state: null }); }
@@ -141,8 +145,8 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
   // A read, unless the newest one is younger than maxAge or GitHub's limits say to wait.
   const read = (maxAge = STALE_MS) => reading ?? (until > now() || now() - startedAt < (low ? Math.max(maxAge, SLOW_MS) : maxAge) || !linked().size ? Promise.resolve() : start());
   // After P9 changed something on GitHub: a read that starts after it. settled() waits for that one, so nothing shows the
-  // state from before the change as the answer to it.
-  const wrote = () => { const mine = after = (reading ?? Promise.resolve()).then(() => until > now() ? undefined : start()).finally(() => { if (after === mine) after = null; }); return mine; };
+  // state from before the change as the answer to it. wide: the repository whose labels or people changed, which only a wide read has.
+  const wrote = (wide) => { const mine = after = ((wide ? wides.get(lc(wide)) : reading) ?? Promise.resolve()).then(() => until > now() ? undefined : wide ? readWide(wide, 0) : start()).finally(() => { if (after === mine) after = null; }); return mine; };
 
   function readWide(repo, maxAge = WIDE_MS) {
     const key = lc(repo);
@@ -212,6 +216,15 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
       if (!f) return { error: wait ?? whyOf(factsOf(repo), wide) ?? 'error' };
       const rows = sql.all.all(lc(repo)).map((r) => parse(r.data)).filter(Boolean).sort((a, b) => (a.updated ?? '') < (b.updated ?? '') ? 1 : (a.updated ?? '') > (b.updated ?? '') ? -1 : b.number - a.number);
       return { ...f, error: wait ?? whyOf(f, wide), age: Math.max(0, now() - (wide ? f.wideAt : f.at)), rows };
+    },
+    // A pull request's state ('open', 'closed' or 'merged') for P9's watch on a worker's (delegate.mjs), from a read no
+    // older than STALE_MS; null when this reader does not know it.
+    async state(repo, number) {
+      if (!linked().has(lc(repo))) return null;
+      await read();
+      const f = factsOf(repo);
+      if (!f?.at || f.error || now() - f.at > CARD_MS) return null;
+      return parse(sql.one.get(lc(repo), Number(number))?.data)?.state?.toLowerCase() ?? null;
     },
     // The open PR from a branch of the repository itself (not a fork's of the same name): { name, methods, pull }. pull
     // null: it has none. null: not known here, as the repository is not linked, not read yet or not lately, or has more than are read.

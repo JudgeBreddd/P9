@@ -302,7 +302,7 @@ test('a phone\'s Settings has every page but Dev Focus, with what a phone can us
   await win.getByText('Reload window').waitFor();
   // Every page but Dev Focus, which holds only a computer's own switches.
   const go = (name) => win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
-  assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allTextContents(), ['General', 'Chat Focus', 'Skills', 'Git', 'Bento', 'Remote Connect']);
+  assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allTextContents(), ['General', 'Chat Focus', 'Skills', 'Git', 'Bento', 'Alerts', 'Remote Connect']);
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
   // The docs are a plain link (no window bridge to open them); there is no old screen to go back to.
   const docs = win.getByRole('link', { name: 'P9 docs on GitHub' });
@@ -1817,9 +1817,12 @@ test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops termi
   await picker.waitFor();
   assert.equal(await picker.getByRole('menuitemradio').count(), 2, 'both terminals are in the picker');
   assert.equal(await picker.getByRole('menuitemradio', { checked: true }).count(), 1);
-  // Two terminals made within the same minute read apart, and the picker's time is the button's, in one format.
+  // Two terminals made within the same minute read apart (two made in the same second share a name: by id they are still two), and
+  // the picker's time is the button's, in one format.
   const names = await picker.getByRole('menuitemradio').allInnerTexts(), open = (await choose.innerText()).replace('Terminal · ', '').trim();
-  assert.equal(new Set(names).size, 2, 'the two terminals read apart: ' + names.join(' | '));
+  const seconds = (await server.desk('/terminals')).body.terminals.filter((x) => x.id === first[0] || x.id === made[0]).map((x) => Math.floor(x.created / 1000));
+  assert.equal(seconds.length, 2);
+  assert.equal(new Set(names).size, new Set(seconds).size, 'the two terminals read apart: ' + names.join(' | '));
   assert.ok((await picker.getByRole('menuitemradio', { checked: true }).innerText()).includes(open), `the button's ${open} is in the open terminal's picker name`);
   for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: 844 });
@@ -2897,6 +2900,33 @@ test('a phone\'s /next opens the Chats list on a swipe right from the left half,
   assert.deepEqual(errors, []);
 });
 
+// The offer of alerts is a toast that stays until it is answered, so a toast that blocked the swipe blocked it for good.
+test('a phone\'s /next opens the Chats list on a swipe beside a toast, and a swipe on the toast only dismisses it', { timeout: 120000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-swipe-toast', { hasTouch: true });
+  const chats = page.getByRole('dialog', { name: 'Chats' }), toast = page.locator('[data-slot="toast"]');
+  await page.context().addInitScript(pushStandIn);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  // Another chat waits, so the offer comes up over this one.
+  const other = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + other + '/prompt', 'POST', { text: 'permission' })).status, 202);
+  await toast.filter({ hasText: 'Get an alert when a chat needs you?' }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(700); // its slide in
+  await shot(page, 'phone-next-swipe-toast');
+  await drag(page, { x: 150, y: 300 }, { x: 300, y: 310 });
+  await chats.waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await chats.waitFor({ state: 'detached', timeout: 5000 });
+  const at = await toast.boundingBox(), y = at.y + at.height / 2;
+  // Watched, not looked at after: a list that opened under the finger could be shut again by the same swipe's end.
+  await page.evaluate(() => { window.opened = 0; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches('[role=dialog]:not([data-slot=toast])') || n.querySelector('[role=dialog]:not([data-slot=toast])'))) window.opened += 1; }).observe(document.body, { childList: true, subtree: true }); });
+  await drag(page, { x: 60, y }, { x: 250, y });
+  await toast.waitFor({ state: 'detached', timeout: 5000 });
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.opened), 0, 'the swipe that dismisses a toast does not open the Chats list, not even for a moment');
+  assert.deepEqual(errors, []);
+});
+
 // The bar: nobody is sent to a terminal (ported from phone-no-terminal.test.mjs, the old phone page). tmux missing where P9
 // runs: the phone cannot carry the admin password, so its Terminal says in words that this step is finished in the P9
 // desktop app on a computer: no command, no terminal button, no Copy. The daemon's /terminals answers tmux-not-found (routed).
@@ -2962,6 +2992,9 @@ test('the phone\'s /next reads its app files once; a next open, a reload or a ne
   };
   // phonePage loaded /next twice already (sign-in, then the CSRF reload); the worker takes the page over and keeps the files.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 20000 });
+  // The click-only code loads a little after the page (live-store.mjs run): the worker keeps it too, so it is read once like the rest.
+  const clickCode = () => page.evaluate(async () => { for (const key of await caches.keys()) if ((await (await caches.open(key)).keys()).some((r) => /\/store-clicks[-.]/.test(r.url))) return true; return false; });
+  for (let i = 0; !(await clickCode()); i++) { assert.ok(i < 100, 'the worker keeps the click-only code'); await page.waitForTimeout(200); }
   assert.equal(await load('next-open', () => page.goto(server.origin + '/next/')), 0, 'a next open reads no app file again');
   assert.equal(await load('reload', () => page.reload()), 0, 'a reload reads no app file again');
   assert.equal(await load('new-login', async () => { await page.goto(server.origin + '/login'); await page.goto(server.origin + '/next/'); }), 0, 'a new sign-in reads no app file again');
@@ -3039,5 +3072,183 @@ test('a phone shows the agent\'s guess as a line above the box: a tap puts it in
   await page.getByText('echo:run the tests and tell me what failed', { exact: true }).waitFor({ timeout: 30000 });
   assert.deepEqual(posts, ['run the tests and tell me what failed']);
   assert.equal(await line.count(), 0, 'a newer message is in the chat');
+  assert.deepEqual(errors, []);
+});
+
+// Alerts: the browser's own sign-up with a push company needs the internet and a person's yes, so both are stood in for;
+// the page, the service worker's handlers and the daemon's routes are the real ones.
+const bothThemes = async (page, name) => { for (const theme of ['light', 'dark']) {
+  await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+  await shot(page, name + '-' + theme);
+} };
+const pushStandIn = () => {
+  window.asked = 0;
+  let sub = null, said = localStorage.getItem('t-said') ?? 'default';
+  Object.defineProperty(Notification, 'permission', { get: () => said, configurable: true });
+  Notification.requestPermission = async () => { window.asked += 1; said = localStorage.getItem('t-answer') ?? 'granted'; localStorage.setItem('t-said', said); return said; };
+  const b64 = (n, first) => btoa(String.fromCharCode(...Uint8Array.from({ length: n }, (_, i) => (i ? 7 : first)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const made = (key) => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/stand-in', options: { applicationServerKey: key },
+    toJSON: () => ({ keys: { p256dh: b64(65, 4), auth: b64(16, 1) } }), unsubscribe: async () => { sub = null; return true; } });
+  PushManager.prototype.getSubscription = async () => sub;
+  PushManager.prototype.subscribe = async ({ applicationServerKey }) => (sub = made(applicationServerKey.buffer ?? applicationServerKey));
+};
+
+test('a phone turns alerts on in Settings, picks what it gets, and turns them off; the first chat that waits offers it once', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const { device, session } = await signedIn(t, server, 'next-alerts');
+  const { page } = device, errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await device.context.addInitScript(pushStandIn);
+  // As an iPhone, whose own Settings hold how alerts look and sound, until the last step.
+  await device.context.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => (localStorage.getItem('t-linux') ? 'Mozilla/5.0 (X11; Linux x86_64)' : 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)') }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const own = async () => (await server.remote('/push', { session })).body;
+  const until = async (check, what) => { for (let i = 0; i < 100; i++) { if (await check()) return; await page.waitForTimeout(100); } throw new Error('timed out: ' + what); };
+  assert.equal((await server.remote('/push')).status, 401, 'signed in only');
+  assert.equal((await server.desk('/push')).status, 404, 'the desktop has no such route');
+  assert.equal((await server.remote('/push/save', { method: 'POST', session, body: { subscription: { endpoint: 'https://127.0.0.1/x', keys: {} } } })).body.error, 'push-host-refused');
+  assert.equal((await own()).on, false);
+
+  // The offer comes when a chat first waits, and asks the browser only on its tap.
+  const offer = page.locator('[data-slot="toast"]').filter({ hasText: 'Get an alert when a chat needs you?' });
+  await page.locator('[data-thread-chat]').first().waitFor({ timeout: 30000 });
+  assert.equal(await offer.count(), 0);
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'permission' })).status, 202);
+  await offer.waitFor({ timeout: 30000 });
+  assert.equal(await page.evaluate(() => window.asked), 0, 'nothing is asked before the tap');
+  assert.equal((await own()).waiting, 1);
+  await bothThemes(page, 'phone-next-alerts-offer');
+  await page.reload();
+  await page.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1500);
+  assert.equal(await offer.count(), 0, 'offered once');
+
+  // Turned on from the offer, it says which part is set in P9 and which in the device's own Settings.
+  await page.evaluate(() => localStorage.removeItem('p9-push-offered'));
+  await page.reload();
+  await offer.filter({ hasText: 'in P9, under Settings > Alerts' }).getByRole('button', { name: 'Turn on' }).click({ timeout: 30000 });
+  await page.locator('[data-slot="toast"]').filter({ hasText: 'Alerts are on' }).filter({ hasText: 'in P9, under Settings > Alerts' }).filter({ hasText: "this device's own Settings app, under Notifications, then P9" }).waitFor({ timeout: 15000 });
+  await bothThemes(page, 'phone-next-alerts-turned-on');
+  await page.evaluate(() => { for (const k of ['p9-push', 't-said']) localStorage.removeItem(k); });
+  await server.remote('/push/off', { method: 'POST', session, body: {} });
+  await page.reload();
+  await page.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 30000 });
+
+  const win = page.locator('[data-slot="settings-window"]'), alerts = win.locator('[data-slot="settings-alerts"]');
+  const openAlerts = async () => {
+    await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Alerts', exact: true }).click();
+  };
+  await openAlerts();
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).waitFor({ timeout: 15000 });
+  assert.equal(await alerts.getByRole('checkbox').count(), 0, 'no switches while off');
+  await bothThemes(page, 'phone-next-alerts-off');
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
+  const box = (name) => alerts.getByRole('checkbox', { name });
+  await box('A chat needs you').waitFor({ timeout: 15000 });
+  await alerts.getByText("Sound and banners are set in this device's own Settings app, under Notifications, then P9.").waitFor();
+  assert.deepEqual(await Promise.all(['A chat needs you', 'A new Ask', 'A chat finished or failed'].map((n) => box(n).isChecked())), [true, true, false]);
+  assert.equal(await page.evaluate(() => window.asked), 1);
+  await box('A chat finished or failed').click();
+  await until(async () => (await own()).finished === true, 'the switch is saved');
+  await bothThemes(page, 'phone-next-alerts-on');
+  assert.deepEqual(await sticksOut(page, '[data-slot="settings-window"]'), []);
+  // The dev space reaches no push company: the page says so in words.
+  await alerts.getByRole('button', { name: 'Send a test alert' }).click();
+  await alerts.getByRole('alert').filter({ hasText: 'did not take the alert' }).waitFor({ timeout: 20000 });
+  await alerts.getByRole('button', { name: 'Turn off' }).click();
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).waitFor({ timeout: 15000 });
+  assert.equal((await own()).on, false);
+  // A no is not asked again; the page says where to change it.
+  await page.evaluate(() => { localStorage.setItem('t-answer', 'denied'); });
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
+  const blocked = alerts.getByText('Alerts are off for P9 on this device.', { exact: false });
+  await blocked.first().waitFor({ timeout: 15000 });
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).waitFor({ state: 'detached', timeout: 15000 });
+  assert.equal(await blocked.count(), 1, 'said once');
+  await bothThemes(page, 'phone-next-alerts-blocked');
+  // Any other browser: the words name the browser's settings, not an iPhone's.
+  await page.evaluate(() => localStorage.setItem('t-linux', '1'));
+  await page.reload();
+  await openAlerts();
+  await alerts.getByText('This browser blocks alerts from P9.', { exact: false }).waitFor({ timeout: 15000 });
+  await page.evaluate(() => { localStorage.removeItem('t-answer'); localStorage.setItem('t-said', 'granted'); });
+  await page.reload();
+  await openAlerts();
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
+  await alerts.getByText("Sound and banners are set in this device's or browser's own notification settings.").waitFor({ timeout: 15000 });
+  assert.deepEqual(errors, []);
+});
+
+test('an alert shows what the daemon sent; its tap opens that chat in the open page with no reload, or a new page when P9 is closed', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const made = async () => (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const about = await made();
+  await made(); // the newest, open by default
+  const { page, errors } = await phonePage(t, server, 'next-alert-tap');
+  const shown = () => page.locator('[data-thread-chat]').first().getAttribute('data-thread-chat').catch(() => null);
+  const until = async (check, what) => { for (let i = 0; i < 150; i++) { if (await check()) return; await page.waitForTimeout(100); } throw new Error('timed out: ' + what); };
+  await until(async () => ![null, about].includes(await shown()), 'another chat is open');
+  const worker = page.context().serviceWorkers()[0] ?? await page.context().waitForEvent('serviceworker', { timeout: 20000 });
+  // Only what the system would do is recorded: showing the notice, the icon's number, focusing a window, opening one.
+  await worker.evaluate(() => {
+    self.did = [];
+    self.registration.showNotification = async (title, options) => { self.did.push(['shown', title, options.body, options.tag, options.data.chat]); };
+    for (const name of ['setAppBadge', 'clearAppBadge']) self.navigator[name] = async (n) => { self.did.push(['badge', n ?? 0]); };
+    WindowClient.prototype.focus = async function () { self.did.push(['focus', new URL(this.url).pathname]); return this; };
+    self.clients.openWindow = async (url) => { self.did.push(['open', url]); return null; };
+    self.fire = async (type, extra) => { const jobs = [], e = Object.assign(new Event(type), { ...extra, waitUntil: (job) => jobs.push(job) }); self.dispatchEvent(e); await Promise.all(jobs); return self.did.splice(0); };
+  });
+  const push = (text) => worker.evaluate((text) => self.fire('push', { data: { json: () => JSON.parse(text) } }), text);
+  assert.deepEqual(await push(JSON.stringify({ title: 'Fix the login page', body: 'Needs your approval', chat: about, badge: 2 })), [['badge', 2], ['shown', 'Fix the login page', 'Needs your approval', about, about]]);
+  assert.deepEqual((await push('not json')).map((d) => d[0]), ['shown'], 'never a silent push');
+  const tap = (chat) => worker.evaluate((chat) => self.fire('notificationclick', { notification: { close() {}, data: { chat } } }), chat);
+  await page.evaluate(() => { window.sameLoad = true; });
+  // Settings is open over the chat: the tap closes it.
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-slot="settings-window"]').waitFor();
+  assert.deepEqual(await tap(about), [['focus', '/next/']]);
+  await until(async () => (await shown()) === about, 'the tapped chat opens');
+  await page.locator('[data-slot="settings-window"]').waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal(await page.evaluate(() => window.sameLoad), true, 'no reload');
+  assert.deepEqual(errors, []);
+  await page.goto('about:blank');
+  assert.deepEqual(await tap(about), [['open', '/next/#chat=' + about]]);
+});
+
+test('a phone\'s /next shows a chat a usage limit stopped its row with full-width buttons, and the drawer its clock', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'codex', title: 'Long build' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'limit-error Your usage limit is reached, try again in 2 hours.' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-limit');
+  const line = page.locator('[data-slot="limit-line"]'), wait = async () => (await server.desk('/chat/' + id + '/limit')).body.limit;
+  await line.waitFor({ timeout: 30000 });
+  assert.match(await line.locator('p').innerText(), /^Your Codex limit resets (at )?.+ \((in 2 h|in 1 h 59 m)\)$/);
+  const boxes = await line.getByRole('button').evaluateAll((bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, fits: r.height >= 44 && r.width > 300 && r.right <= innerWidth }; }));
+  assert.deepEqual(boxes, [{ text: 'Resume at reset', fits: true }, { text: 'Resume now', fits: true }]);
+  await shot(page, 'phone-limit-off');
+  await line.getByRole('button', { name: 'Resume at reset' }).click();
+  await line.getByRole('button', { name: "Don't resume" }).waitFor({ timeout: 10000 });
+  assert.equal((await wait()).waiting, true);
+  await shot(page, 'phone-limit-waiting');
+  await page.evaluate(() => document.documentElement.classList.toggle('dark'));
+  await shot(page, 'phone-limit-waiting-other');
+  await page.evaluate(() => document.documentElement.classList.toggle('dark'));
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.locator('[data-slot="thread-limit"]').waitFor({ timeout: 10000 });
+  await shot(page, 'phone-limit-row');
+  await page.keyboard.press('Escape');
+  await line.getByRole('button', { name: "Don't resume" }).click();
+  await line.getByRole('button', { name: 'Resume at reset' }).waitFor({ timeout: 10000 });
+  assert.equal((await wait()).off, 'cancelled');
+  // Armed from the desktop, it shows here with no reload.
+  assert.equal((await server.desk('/chat/' + id + '/limit', 'POST', { action: 'at-reset' })).status, 200);
+  await line.getByRole('button', { name: "Don't resume" }).waitFor({ timeout: 10000 });
   assert.deepEqual(errors, []);
 });

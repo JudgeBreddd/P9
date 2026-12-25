@@ -30,6 +30,15 @@ test('ten callers at once make one read, and every linked repository is in it on
   assert.deepEqual([numbers(all[0]), numbers(all[1])], [[2], [1]]);
 });
 
+test("a worker's pull request: its state is from one read, and unknown where this reader cannot say", async () => {
+  const hub = fakeHub({ [SHOP]: repoOf(SHOP, [pull(1)]) });
+  const cache = cacheOf([SHOP], { gh: hub.gh });
+  assert.equal(await cache.state('Example/Shop', '1'), 'open');
+  assert.equal(await cache.state(SHOP, 7), null, 'not in what it read');
+  assert.equal(await cache.state('example/other', 1), null, 'not linked');
+  assert.equal(hub.calls.length, 1);
+});
+
 test('it reads every 15 s while a page is on screen, and not at all when none is', async (t) => {
   clock(t);
   const hub = fakeHub({ [SHOP]: repoOf(SHOP, [pull(1)]) }), cache = cacheOf([SHOP], { gh: hub.gh });
@@ -192,6 +201,19 @@ test('after P9 changed something, nothing is shown from a read that began before
   await early;
   assert.equal((await after).rows[0].state, 'MERGED');
   assert.equal(hub.calls.length, 3);
+});
+
+test('after P9 changed a label or a person, the page is told and shows it without waiting for its next wide read', async () => {
+  const hub = fakeHub({ [SHOP]: repoOf(SHOP, [pull(1, { labels: { nodes: [{ name: 'old', color: null }] } })]) }), cache = cacheOf([SHOP], { gh: hub.gh });
+  const labels = async () => (await cache.list(SHOP, { wide: true })).rows[0].labels.map((l) => l.name);
+  assert.deepEqual(await labels(), ['old']);
+  let open; hub.hold = new Promise((resolve) => { open = resolve; });
+  const early = cache.list(SHOP, { wide: true, fresh: true }), before = cache.changes(); // out before the change
+  await turn();
+  hub.repos[SHOP] = repoOf(SHOP, [pull(1, { labels: { nodes: [{ name: 'new', color: null }] } })]);
+  void cache.wrote('Example/Shop'); open(); await early; await cache.settled();
+  assert.equal(cache.changes(), before + 1);
+  assert.deepEqual([await labels(), hub.calls.length], [['new'], 3]);
 });
 
 test('rows not opened or changed for 30 days go, but never an open one GitHub still lists', async () => {

@@ -1125,6 +1125,7 @@ test('every process the server starts gets childEnv(); only launchTree adds name
   const FIXED = { P9_PHONE: 'terminal opened from the phone', P9_NO_GREETING: 'terminal welcome hidden',
     GIT_TERMINAL_PROMPT: 'git never asks', GIT_OPTIONAL_LOCKS: 'git status takes no lock', SSH_ASKPASS_REQUIRE: 'git never asks', GIT_PAGER: 'git never pages', GH_PROMPT_DISABLED: 'gh never asks (Capcom\'s PR watch)',
     PATH: 'toolPath(): the daemon\'s own node folder too, for pnpm', CI: 'the update\'s pnpm runs non-interactive',
+    TAILSCALE_BE_CLI: 'Tailscale\'s Mac app answers as the command, with no window',
     LC_ALL: 'a Mac\'s ps answers in one language', TZ: 'a Mac\'s ps answers in one time zone',
     P9_SCRIPT_SOCKET: 'O189: a sprint script\'s run, the desktop socket', P9_SCRIPT_TOKEN: 'O189: a sprint script\'s run, its own token',
     // MC-15 shell-edits.mjs: its snapshot's private git folder; the values are paths it builds or constants, none read from the repo.
@@ -1859,7 +1860,7 @@ test('resume: the agent starts on the chat\'s own model, so P9 sets no model aft
 test('resume reports settings the agent refused without sending a notice in the prompt', { timeout: 120000 }, async (t) => {
   const first = await start(t);
   const id = await create(first);
-  assert.equal((await call(first, `/chat/${id}/prompt`, 'POST', { text: 'config', model: 'opus', config: { effort: 'high' }, mode: 'Plan' })).status, 202);
+  assert.equal((await call(first, `/chat/${id}/prompt`, 'POST', { text: 'config', model: 'opus', config: { effort: 'high' } })).status, 202);
   const done = await until(first, (e) => e.type === 'turn-end' && e.conversation === id);
   await writeFile(path.join(first.workspace, 'refuse-resume-settings'), '');
   first.child.kill('SIGTERM');
@@ -1869,9 +1870,40 @@ test('resume reports settings the agent refused without sending a notice in the 
   const result = await until(second, (e) => e.type === 'turn-end' && e.conversation === id, done.cursor);
   const resume = result.seen.find((e) => e.type === 'resumed');
   // O39: the model is no longer put back by a setting the agent can refuse; the adapter starts the resume on it.
-  assert.deepEqual(resume.data.restoreNotice, ['Effort: Medium', 'Mode: Manual']);
+  assert.deepEqual(resume.data.restoreNotice, ['Effort: Medium']);
   assert.ok(result.seen.some(said(id, 'echo:hello')), 'agent received only the original prompt');
 });
+
+for (const { provider, name, pick, value, text, result, choose, chosen } of [
+  { provider: 'claude', name: 'Plan', pick: { mode: 'Plan' }, value: 'plan', text: 'mode', result: 'mode:plan', choose: { mode: 'Manual' }, chosen: 'mode:default' },
+  { provider: 'claude', name: 'Auto', pick: { mode: 'Auto' }, value: 'auto', text: 'mode', result: 'mode:auto', choose: { mode: 'Manual' }, chosen: 'mode:default' },
+  { provider: 'codex', name: 'Read-only', pick: { mode: 'Read-only' }, value: 'read-only', text: 'mode', result: 'mode:read-only', choose: { mode: 'Workspace access' }, chosen: 'mode:workspace-write' },
+  { provider: 'codex', name: 'Plan', pick: { config: { collaboration_mode: 'plan' } }, value: 'plan', text: 'config', result: 'collaboration_mode=plan', choose: { config: { collaboration_mode: 'default' } }, chosen: 'collaboration_mode=default' },
+]) for (const { how, file } of [{ how: 'refuses', file: 'fail-mode' }, { how: 'answers with another mode than', file: 'ignore-mode' }]) {
+  test(`resume stops before sending when ${provider} ${how} the saved ${name} mode`, async (t) => {
+    const first = await start(t);
+    const id = await create(first, provider);
+    const send = (instance, body = {}) => call(instance, `/chat/${id}/prompt`, 'POST', { text, ...body });
+    assert.equal((await send(first, pick)).status, 202);
+    const done = await until(first, (e) => e.type === 'turn-end' && e.conversation === id);
+    assert.ok(done.seen.some((e) => said(id, '')(e) && e.data.content.text.includes(result)));
+    const refusal = path.join(first.workspace, file), calls = path.join(first.workspace, 'calls.log');
+    await writeFile(refusal, value);
+    await writeFile(calls, '');
+    await writeFile(path.join(first.workspace, 'report-resume-settings'), '');
+    first.child.kill('SIGTERM');
+    await once(first.child, 'exit');
+    const second = await restart(t, first, 'state-refused-mode');
+    const reply = await send(second);
+    assert.equal(reply.status, 502, reply.text);
+    const { hit } = await until(second, (e) => e.type === 'error' && e.conversation === id, done.cursor);
+    assert.match(hit.data.message, new RegExp(`could not restore ${name} mode.*send.*again`, 'i'));
+    assert.doesNotMatch(await readFile(calls, 'utf8'), / prompt$/m);
+    assert.equal((await send(second)).status, 502, 'the retry must still enforce the saved mode');
+    assert.equal((await send(second, choose)).status, 202, 'the newly selected mode should work while the old mode is refused');
+    await until(second, (e) => said(id, '')(e) && e.data.content.text.includes(chosen), hit.cursor);
+  });
+}
 
 // O32, Codex: resume first sets Codex's own safe mode (contracts.md rule 2), which is a mode event too; the chat still goes
 // back to the mode it was last in, not that one.

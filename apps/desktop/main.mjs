@@ -196,12 +196,14 @@ export async function createDesktop({ state, open } = {}) {
   // Item 16 (threat model row 52): the AppImage carries the pinned editor server (package-linux.mjs) and installs it from that
   // copy, checked against the same SHA-256 as the download, when ~/.local/share/p9's is missing or another release (a first
   // start, or an update that moved the pin). Dev Focus's Install uses the copy too, so no network is needed. Logs, never throws.
-  const editorCopy = appImage ? [path.join(process.resourcesPath, 'editor', 'reh.tar.gz'), EDITOR_DOWNLOADS.x64[1]] : undefined;
+  // The Mac app carries its chip's own (package-mac.mjs).
+  const editorKey = appImage ? 'x64' : process.platform === 'darwin' && app.isPackaged ? 'darwin-' + process.arch : null;
+  const editorCopy = editorKey ? [path.join(process.resourcesPath, 'editor', 'reh.tar.gz'), EDITOR_DOWNLOADS[editorKey][1]] : undefined;
   let editorInstall = null;
   const installEditor = () => editorInstall ??= installEditorHost({ download: editorCopy }).finally(() => { editorInstall = null; });
   if (editorCopy) readFile(path.join(EDITOR_DIR, 'codium-server', 'product.json'), 'utf8').then(text => JSON.parse(text).commit, () => null)
-    .then(commit => commit === EDITOR_COMMIT || installEditor().then(() => console.log('P9: editor server installed from the AppImage'),
-      error => console.error('P9: the editor server was not installed from the AppImage: ' + error.message)));
+    .then(commit => commit === EDITOR_COMMIT || installEditor().then(() => console.log('P9: editor server installed from the ' + (appImage ? 'AppImage' : 'app')),
+      error => console.error('P9: the editor server was not installed from the ' + (appImage ? 'AppImage' : 'app') + ': ' + error.message)));
   const webDist = fileURLToPath(new URL('../web/dist/', import.meta.url));
   const appSite = async () => {
     const page = new URL(PAGE_URL).pathname;
@@ -807,7 +809,7 @@ export async function createDesktop({ state, open } = {}) {
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
-    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['moveAway', 'movePart', 'movePut', 'moveLand'].includes(action) ? 120_000 : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubComments', 'githubChecks', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
+    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['moveAway', 'movePart', 'movePut', 'moveLand'].includes(action) ? 120_000 : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubManage', 'githubComments', 'githubChecks', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts'].includes(action) || action === 'githubReference' || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
     // window-10: Start sprint waits for the lead's agent (up to a minute) and then each chat under it, staggered. The daemon
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a

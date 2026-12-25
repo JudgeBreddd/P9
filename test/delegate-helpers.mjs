@@ -1,7 +1,9 @@
 // Shared by delegate.test.mjs and delegate-schedule.test.mjs (O195 split the O140 scheduled-prompt tests out, so no
 // file nears CI's per-file limit): a daemon on the stand-in agent, its routes, its events, and an MCP client per chat.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 // The real MCP SDK client, as in mcp.test.mjs: the tools are called the way an agent's adapter calls them.
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
@@ -50,3 +52,31 @@ export async function connect(t, instance, conversation, after = 0) {
   return { conversation, tool, done, cursor, list };
 }
 export const rows = async (instance) => (await call(instance, '/chat')).body.conversations;
+// A started sprint (Start refuses a model P9 has not seen, so one chat reads the model list first), its lead on 'mcp',
+// and one worker w1; hook is the blocking before-close script's code.
+export async function watchSprint(t, hook, env) {
+  const instance = await start(t, env);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const warm = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  await call(instance, `/chat/${warm}/prompt`, 'POST', { text: 'config' });
+  await until(instance, (e) => e.conversation === warm && e.data?.content?.text?.startsWith('config:'));
+  const repo = path.join(instance.workspace, 'repo'); fs.mkdirSync(repo);
+  execFileSync('git', ['-C', repo, 'init', '-q', '-b', 'main']); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+  execFileSync('git', ['-C', repo, 'add', '-A']); execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'a']);
+  const project = (await call(instance, '/projects', 'POST', { name: 'Watch', work: { kind: 'new', parent: '', name: 'watch' } })).body.project.id;
+  const sp = (await call(instance, '/projects/' + project + '/sprints', 'POST', { title: 'Watch' })).body, sprint = sp.sprint;
+  const role = (key) => ({ key, provider: 'claude', model: 'haiku', effort: 'low' });
+  fs.writeFileSync(path.join(sp.folder, 'sprint.md'), '# Plan\n\n- [ ] a1: the piece. Role: w1.\n');
+  fs.writeFileSync(path.join(sp.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: [role('lead')] }));
+  fs.writeFileSync(path.join(sp.folder, 'roles/lead.work.md'), 'mcp');
+  const wait = path.join(instance.workspace, 'wait.mjs'); fs.writeFileSync(wait, hook);
+  fs.writeFileSync(path.join(sp.folder, 'hooks.json'), JSON.stringify({ scripts: [{ name: 'wait', command: process.execPath + ' ' + wait, point: 'before-close', blocking: true }] }));
+  const hooks = (await call(instance, '/projects/' + project)).body.project.sprints.find((x) => x.lead === sprint).files.find((f) => f.name === 'hooks.json').hash;
+  const started = await call(instance, `/sprints/${sprint}/start`, 'POST', { hooks }); assert.equal(started.status, 200, JSON.stringify(started));
+  fs.writeFileSync(path.join(sp.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: ['lead', 'w1'].map(role) }));
+  const L = await connect(t, instance, sprint);
+  const made = await L.tool('open_chat', { text: 'mcp', key: 'w1' }); assert.ok(made.chat && !made.error, JSON.stringify(made));
+  await L.done(made.chat);
+  const w = await connect(t, instance, made.chat);
+  return { instance, project, sprint, made, L, w };
+}

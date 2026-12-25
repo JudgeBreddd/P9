@@ -2,13 +2,15 @@
 import { Checkbox } from "@/components/ui/checkbox"
 import { say } from "./say"
 
-export const PAGES = ["General", "Chat Focus", "Skills", "Dev Focus", "Git", "Bento", "Remote Connect"] as const
+export const PAGES = ["General", "Chat Focus", "Skills", "Dev Focus", "Git", "Bento", "Alerts", "Remote Connect"] as const
 export type SettingsAt = { page: (typeof PAGES)[number]; id: string }
 export type Saved = { zoom: number; name: string } & Record<string, unknown>
 export type Focus = "chat" | "dev" | "bento"
 export type Runners = { agents: { id: string; name: string }[]; profiles: { id: string; name: string; models: string[]; baseUrl: string; secret?: "key" | "command" | "none" }[] }
 
 const p9 = () => (window as any).p9
+// Every iOS browser is WebKit; an iPad asking for the desktop site says Macintosh, with touch.
+export const onIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
 export const onPhone = () => !p9() && !!document.querySelector('meta[name="p9-remote"]')
 
 let saved: Saved | null = null
