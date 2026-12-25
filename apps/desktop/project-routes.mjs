@@ -88,7 +88,7 @@ export const projectRoutes = (uuid) => {
     gitBranches: ({ id, ...rest }) => uuid(id) && only(rest) && ['GET', `/chat/${id}/git/branches`],
     // One changed file's diff; the server takes only a path its own status lists.
     gitDiff: ({ id, file, ...rest }) => uuid(id) && typeof file === 'string' && file.length <= 4096 && only(rest) && ['GET', `/chat/${id}/git/diff?file=${encodeURIComponent(file)}`],
-    // merge: { repo, prHead, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference),
+    // merge: { repo, prHead, method?, confirm? } posts the merge instead, checked by the server (git-actions.mjs mergeReference),
     // as gitAct's act is. kept: as it was last opened, at once.
     githubReference: ({ id, number, diff, merge, kept, summary, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (diff === undefined || diff === true)
       && (kept === undefined || kept === true && !diff && !merge && !summary)

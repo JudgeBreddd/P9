@@ -129,7 +129,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   const autoOk = v.auto.offered || v.auto.on
   const wanted = mergePick ?? v.merge
   const merge: Merge = v.auto.on ? "auto" : (wanted === "agent" && !toChat) || (wanted === "auto" && !autoOk) ? "me" : wanted
-  const methods = v.methods ?? [], method = merge === "auto" && !v.auto.on && methods.length > 1 ? methodPick && methods.includes(methodPick) ? methodPick : methods[0] : null
+  const methods = v.methods ?? [], method = verdict === "approve" && merge === "auto" && !v.auto.on && methods.length > 1 ? methodPick && methods.includes(methodPick) ? methodPick : methods[0] : null
   const steps = ([["auto", verdict === "approve" && merge === "auto"], ["github", toGithub], ["chat", toChat]] as [Step, boolean][]).filter(([k, on]) => on && !done.includes(k)).map(([k]) => k)
   const missing = verdict !== "approve" && !note.trim() ? "Write a note first." : to === "chat" && !chat ? "Choose a chat first." : toChat && chat!.archived ? "That chat is archived. Unarchive it first." : v.auto.stale && verdict === "approve" ? WHY["auto-stale"] : ""
   const says = (m: Merge) => m === "me" && !toChat ? "You merge it yourself." : MERGE_SAYS[m]

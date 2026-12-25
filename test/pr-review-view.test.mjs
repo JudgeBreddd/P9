@@ -204,6 +204,14 @@ test('your own pull request with no chat has no Approve; auto-merge offers the m
   const one = await openPr(t, dist, { review: { methods: ['SQUASH'] } });
   await one.start('Approve'); await one.radio('Auto-merge').click();
   assert.equal(await one.dialog.getByRole('radiogroup', { name: 'How it merges' }).count(), 0, 'one method: nothing to choose');
+  // A project set to Auto-merge: only an approval says how; the daemon refuses a method with any other verdict.
+  const ask = await openPr(t, dist, { review: { merge: 'auto', methods: ['SQUASH', 'MERGE'] } });
+  for (const name of ['Ask', 'Request changes']) {
+    await ask.start(name); await ask.note('Why this way?');
+    await ask.button('Send').click();
+    await ask.slot('pr-sent').waitFor();
+  }
+  assert.deepEqual((await ask.acts()).map(a => [a.verdict, 'merge' in a, 'method' in a]), [['ask', false, false], ['changes', false, false]]);
 });
 
 test('on a phone the review fits, its buttons are the small size, with room around them for a finger', { timeout: 90000 }, async (t) => {

@@ -1173,11 +1173,12 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   }
 
   // body: { action: 'merge' | 'ready', root, branch (what the card showed), number, prHead (the PR's head commit the row
-  // showed), confirm? (merge: the token of the 'confirm-merge' refusal) }. Acts on the branch's open PR as View PR finds
-  // it, only while it is still that number at that head (new commits since the row was drawn refuse). Ready marks a
-  // draft ready for review. Merge asks first ('confirm-merge' names the PR, its base and the method: the repository's
-  // allowed one, squash first), then merges by GitHub's own merge pinned to the confirmed head (its sha field, as
-  // gh pr merge --match-head-commit): GitHub refuses if new commits landed, and its required checks and rules hold.
+  // showed), method? (merge: one the repository allows), confirm? (merge: the token of the 'confirm-merge' refusal) }.
+  // Acts on the branch's open PR as View PR finds it, only while it is still that number at that head (new commits since
+  // the row was drawn refuse). Ready marks a draft ready for review. Merge asks first ('confirm-merge' names the PR, its
+  // base and the method: the one asked for, else the first allowed, squash first), then merges by GitHub's own merge
+  // pinned to the confirmed head (its sha field, as gh pr merge --match-head-commit): GitHub refuses if new commits
+  // landed, and its required checks and rules hold.
   // This repository's own merge scripts do not run.
   async function prAct(id, b) {
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
