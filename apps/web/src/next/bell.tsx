@@ -1,6 +1,8 @@
 // The bell and the Notification Center: chats that need
 // you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
-// opens and shuts it, as the old palette's key. A chat row opens that chat in Chat focus; a notice row opens its
+// opens and shuts it, as the old palette's key. A finished or failed chat's x clears its unseen mark, so the side bar's
+// too; Dismiss all does that for each of them and for the kept notices, and leaves what is still true. A finished worker
+// under a front chat has no row, since that chat reports it; a failed one has. A chat row opens that chat in Chat focus; a notice row opens its
 // one-notice window (the old kind 'alert'), whose Back and Dismiss return here. A notice says how long ago it happened
 // (its clock time on hover); one that asks for a restart of P9 has a Restart P9 button where this window can restart it.
 import * as React from "react"
@@ -16,7 +18,7 @@ import { ago } from "./live-store.mjs"
 import { serviceNote } from "../wiz-err.mjs"
 import { keyText } from "./keys.mjs"
 
-type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
+type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null; front?: boolean; parentId?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
 const when = (a: Notice) => { const t = ago(a.at); return t === "now" ? "just now" : t + " ago" }
 // A remote's setup notice dismissed stays dismissed for those commands (helpers.mjs setupStep), as on the old screen.
@@ -29,7 +31,7 @@ export const restart = async () => {
   if (note) say(note, true)
 }
 
-export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id: string) => void; cmds?: { set: (group: string, entries: unknown[]) => void } }) {
+export function Bell({ chats, open: openChat, clear, cmds }: { chats: Chat[]; open: (id: string) => void; clear: (id: string) => void; cmds?: { set: (group: string, entries: unknown[]) => void } }) {
   const [shown, setShown] = React.useState(false)
   const kept = React.useSyncExternalStore(notices.subscribe, notices.get)
   const open = React.useSyncExternalStore(notices.subscribe, alertWindow.get)
@@ -47,27 +49,35 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
       sub: folder + (fresh[0].project ? " · " + fresh[0].project : ""), at: fresh.length === 1 ? fresh[0].name : null }] : []),
     ...(old ? [{ key: "waiting", title: (old === 1 ? "1 item" : old + " items") + " in " + folder, sub: "waiting", at: null }] : []),
   ]
-  const rows = [
-    ...needs,
+  const byId = new Map(chats.map((c) => [c.id, c]))
+  const reported = (c?: Chat, seen = new Set<string>()): boolean => !!c?.parentId && !seen.has(c.id) && (!!byId.get(c.parentId)?.front || reported(byId.get(c.parentId), seen.add(c.id)))
+  const ended = [
     ...chats.filter((c) => c.unseen === "failed" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} failed` })),
-    ...chats.filter((c) => c.unseen === "done" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} finished` })),
+    ...chats.filter((c) => c.unseen === "done" && c.state !== "needs-review" && !reported(c)).map((c) => ({ c, title: `${c.agent} finished` })),
   ]
+  const rows = [...needs, ...ended]
   const setup = useSetupRow() // the Set up row, while a setup check fails (setup-open.tsx)
   const n = rows.length + items.length + (setup ? 1 : 0) + kept.length
   React.useEffect(() => { if (shown) waiting.reload() }, [shown]) // the center reads the folder fresh when it opens
   // Its key and its command-list row are one registry entry (the page's Ctrl+K list runs the keys).
   React.useEffect(() => cmds?.set("bell", [["Notification Center", () => setShown((v) => !v), { hint: "Ctrl Shift N", key: (e: KeyboardEvent) => e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyN" }]]), [cmds])
-  const chatRow = (c: Chat, title: string) => (
-    <li key={c.id}>
+  const x = (act: () => void) => (
+    <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={act}>
+      <XIcon className="size-3.5" />
+    </Button>
+  )
+  const chatRow = (c: Chat, title: string, done = false) => (
+    <li key={c.id} className={done ? "flex items-start gap-2 pr-2" : undefined}>
       <Button
         variant="ghost"
         data-slot="center-chat"
-        className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left"
+        className={"h-auto flex-col items-start gap-0 px-2 py-1.5 text-left " + (done ? "min-w-0 flex-1" : "w-full")}
         onClick={() => { setShown(false); openChat(c.id) }}
       >
         <span className="text-[13px] font-medium">{title}</span>
         <span className="w-full truncate text-[12px] font-normal text-muted-foreground">{c.title}</span>
       </Button>
+      {done && x(() => clear(c.id))}
     </li>
   )
   return (
@@ -97,7 +107,7 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
             <DialogDescription>Nothing waiting on you.</DialogDescription>
           ) : (
             <ul className="-mx-2 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
-              {rows.slice(0, needs.length).map(({ c, title }) => chatRow(c, title))}
+              {needs.map(({ c, title }) => chatRow(c, title))}
               {items.map((x) => (
                 <li key={x.key}>
                   <Button
@@ -111,7 +121,7 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
                   </Button>
                 </li>
               ))}
-              {rows.slice(needs.length).map(({ c, title }) => chatRow(c, title))}
+              {ended.map(({ c, title }) => chatRow(c, title, true))}
               {setup && (
                 <li>
                   <Button variant="ghost" data-slot="center-setup" className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left"
@@ -135,12 +145,13 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
                       <span className="text-xs text-muted-foreground" title={clock(a)}>{a.kind} · {when(a)}</span>
                     </span>
                   </Button>
-                  <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={() => drop(a)}>
-                    <XIcon className="size-3.5" />
-                  </Button>
+                  {x(() => drop(a))}
                 </li>
               ))}
             </ul>
+          )}
+          {ended.length + kept.length > 0 && (
+            <Button variant="outline" size="sm" className="justify-self-end" onClick={() => { ended.forEach(({ c }) => clear(c.id)); kept.forEach(drop) }}>Dismiss all</Button>
           )}
         </DialogContent>
       </Dialog>

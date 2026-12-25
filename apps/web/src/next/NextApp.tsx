@@ -4187,7 +4187,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </span>
           )
         })()}
-        <Bell chats={snap.chats} cmds={cmds} open={openNoticed} />
+        <Bell chats={snap.chats} cmds={cmds} open={openNoticed} clear={(id) => (store as { dismissUnseen?: (id: string) => void }).dismissUnseen?.(id)} />
         {isPhone && <React.Suspense fallback={null}><Alerts chats={snap.chats}
           open={(id) => { setSettingsOpen(false); setSettingsAt(null); setMobileDrawer(null); setRowGo({ id, at: Date.now() }); return openNoticed(id) }} /></React.Suspense>}
         {githubView}

@@ -30,5 +30,6 @@ export const WHATS_NEW = {
     "Updates: an old Claude Code or Codex no longer asks for a terminal command unless its Update button did not work.",
     "Alerts on your phone when a chat needs you, even with P9 closed. Turn them on there in Settings > Alerts.",
     "A dim picture of space glows slowly behind your chats. Turn it off in Settings > General, under Theme.",
+    "The bell: an x clears a finished or failed chat, and Dismiss all clears those and the notices, not what needs you.",
   ],
 };
