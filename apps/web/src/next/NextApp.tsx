@@ -118,7 +118,8 @@ import { machineLine, machineName, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
-import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes } from "../composer.mjs"
+import { referenceParts } from "./github-reference.mjs"
+import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
@@ -320,6 +321,11 @@ const repliesVersion = () => codeColoursVersion() + "/" + pathsSeen
 const named = (text: string, names: { title: string; agent?: string }[], box?: boolean, github?: boolean) => nameParts(text, names).map((p, k) =>
   typeof p !== "string" ? <span key={k} data-slot="at-name" className={box ? undefined : "font-semibold"} style={{ color: agentColour(p.agent), WebkitTextStroke: box ? "0.5px" : undefined }}>@{p.title}</span>
     : github ? <GitHubText key={k} text={p} /> : p)
+const markBox = (text: string, names: { title: string; agent?: string }[], prTones?: Record<number, string>) =>
+  prTones ? referenceParts(text).map((p, k) => typeof p === "number" && prTones[p]
+    ? <span key={k} data-slot="pr-mark" data-mark-click={String(p)} data-pr-tone={prTones[p]} className="underline">#{p}</span>
+    : <React.Fragment key={k}>{named(typeof p === "number" ? `#${p}` : p, names, true)}</React.Fragment>)
+    : named(text, names, true)
 // The words beside a quote's pick, on one line and cut at a word, so a quote stays a line or two long.
 const NEAR = 40
 const nearBefore = (t: string) => { const s = t.replace(/\s+/g, " "); return s.length > NEAR ? "…" + s.slice(-NEAR).replace(/^\S*\s(?=\S)/, "") : s }
@@ -1373,8 +1379,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // it, so one shown is newer than the chat's sendError and is said first.
   const [attachSay, setAttachSay] = React.useState<string | null>(null)
   // When this window last sent (the Stop guard, STOP_GUARD): another chat opened starts clean.
-  const sentAt = React.useRef(0)
-  React.useEffect(() => { setAttachSay(null); sentAt.current = 0 }, [activeId])
+  const sentAt = React.useRef<ReturnType<typeof stamp> | null>(null)
+  React.useEffect(() => { setAttachSay(null); sentAt.current = null }, [activeId])
   // A reply's link opens outside P9 through main (p9:open-link checks the address again), after the old screen's question
   // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
   // no preload follows it. A code block's Copy copies the block and says so on the button.
@@ -2421,7 +2427,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const atWord = isLive ? /(?:^|\s)@([^\s@]*)$/.exec(draft)?.[1] : undefined
   const atFor = atWord !== undefined && names.some((n) => n.title === atWord) ? undefined : atWord
   const inBox = namesIn(draft, names)
-  const boxMarks = inBox.length ? named(draft, inBox, true) : undefined
+  const [prRefs, setPrRefs] = React.useState<{ chat: string; tones: Record<number, string> }>({ chat: "", tones: {} })
+  const onPrRefs = React.useCallback((tones: Record<number, string>) => setPrRefs({ chat: activeId, tones }), [activeId])
+  const activePrTones = githubRepo && draft.includes("#") && prRefs.chat === activeId ? prRefs.tones : undefined
+  const hasPrMarks = !!activePrTones && Object.keys(activePrTones).length > 0
+  const boxMarks = inBox.length || hasPrMarks ? markBox(draft, inBox, hasPrMarks ? activePrTones : undefined) : undefined
   const linked = (activeChat?.links ?? []).flatMap((id) => chats.find((c) => c.id === id) ?? [])
   const onSlashKey = (e: React.KeyboardEvent) => {
     const first = slashList[0]
@@ -2470,27 +2480,27 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // Esc in the box stops a running turn. Pressed with nobody acting in this window lately (a key sent from elsewhere), it
   // first asks for a second press. With the slash list showing, Esc is left to it.
-  const acted = React.useRef(0)
+  const acted = React.useRef<ReturnType<typeof stamp> | null>(null)
   React.useEffect(() => {
-    const on = (e: Event) => { if ((e as KeyboardEvent).key !== "Escape") acted.current = Date.now() }
+    const on = (e: Event) => { if ((e as KeyboardEvent).key !== "Escape") acted.current = stamp() }
     window.addEventListener("keydown", on, true); window.addEventListener("pointerdown", on, true)
     return () => { window.removeEventListener("keydown", on, true); window.removeEventListener("pointerdown", on, true) }
   }, [])
   const escKey = (e: React.KeyboardEvent) => {
     if (e.key !== "Escape" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || !activeChat || e.target !== composerBox()) return
     if (!(isLive ? activeChat.canStop && !activeChat.stopping : activeChat.state === "running")) return
-    const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0 || !!hashKey.current, acted: acted.current, now: Date.now() })
+    const does = escapeDoes(e.nativeEvent, { popup: slashList.length > 0 || !!hashKey.current, idle: msSince(acted.current) })
     if (does === "pass") return
     e.preventDefault(); e.stopPropagation()
     if (does === "stop") { setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)); store.toggleThreadState(activeChat.id, "escape-key"); return }
-    acted.current = Date.now(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
+    acted.current = stamp(); setAttachSay(ESC_AGAIN) // this press is the act, so a second one stops
   }
   // The turn the hint was about is over.
   const stoppable = !!activeChat && (isLive ? !!activeChat.canStop : activeChat.state === "running")
   React.useEffect(() => { if (!stoppable) setAttachSay((s) => (s === ESC_AGAIN || s === STOP_AGAIN ? null : s)) }, [stoppable])
   // The composer's Stop: a tap just after this window sent was meant for Send (STOP_GUARD).
   const guarded = (stop: () => void) => () => {
-    if (Date.now() - sentAt.current < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
+    if (msSince(sentAt.current) < STOP_GUARD) { setAttachSay(STOP_AGAIN); return }
     setAttachSay((s) => (s === STOP_AGAIN || s === ESC_AGAIN ? null : s)); stop()
   }
   const onBoxKeyCapture = (e: React.KeyboardEvent) => {
@@ -2519,7 +2529,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), ...(isPhone && { phone: true }) })
     if (!sent) return
     followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
-    sentAt.current = Date.now()
+    sentAt.current = stamp()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
     // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
@@ -3943,6 +3953,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
                 textareaProps={{ "aria-label": "Message composer" }}
                 marks={boxMarks}
+                onMarkClick={hasPrMarks ? (v) => window.dispatchEvent(new CustomEvent(pane ? "p9-github-pane" : "p9-github", { detail: Number(v) })) : undefined}
                 className="border border-transparent focus-within:border-ring/50"
                 trailing={
                   <>
@@ -4061,7 +4072,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               />
               {(linked.length > 0 || (githubRepo && draft.includes("#"))) && activeChat && <React.Suspense fallback={null}>
                 <LinkRow links={linked} compact={isPhone} onOpen={handleSelectThread}
-                  pr={githubRepo && draft.includes("#") ? { chat: activeChat.id, draft, onRemove: setDraft } : undefined}
+                  pr={githubRepo && draft.includes("#") ? { chat: activeChat.id, draft, pane: !!pane, onRemove: setDraft, onRefs: onPrRefs } : undefined}
                   onUnlink={(c) => {
                   patchDraft((d) => ({ ...d, names: d.names?.filter((n) => n.id !== c.id) })) // still in the box: words now, no link
                   void chatAct(activeChat, "unlink", c.id)
