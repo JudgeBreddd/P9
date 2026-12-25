@@ -1,7 +1,7 @@
 // The Mac form of the file guard's walk. Linux anchors every step on /proc/self/fd with O_NOFOLLOW; macOS has no such
 // folder, so each name is opened, listed, linked, renamed and deleted relative to its parent's open handle, with openat
 // and its family. index.mjs talks to `calls`, which has the names of the node:fs/promises functions it uses on Linux.
-// ponytail: node:ffi is experimental in Node 26.14 and these calls are synchronous; each one is a single name. The bytes go
+// ponytail: node:ffi is experimental in Node 26.15 and these calls are synchronous; each one is a single name. The bytes go
 // through Node's own file handles, off the main thread.
 import { closeSync, constants } from 'node:fs';
 import { open as openPath } from 'node:fs/promises';

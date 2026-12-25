@@ -1198,20 +1198,30 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!project) return
     setMacroEdit({ project, macro: id ? project.macros.find((m: { id: string }) => m.id === id) ?? null : null })
   }
+  // The machine this window was loaded from (the first answer): its chats say nothing of a remote being switched to.
+  const loadedFrom = React.useRef<string | null>(null)
+  const readyNow = React.useRef(liveReady)
+  React.useEffect(() => { readyNow.current = liveReady }, [liveReady])
   const askNow = React.useRef(() => {})
   React.useEffect(() => {
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
     if (!bridge?.getStatus || pane) return
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
-    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then(async (r) => {
+    const ask = () => void bridge.getStatus!().catch(() => null).then(async (answer) => {
+      const r = answer ?? ({ status: "unavailable" } as Status)
       const words = await import("../daemon-label.mjs").catch(() => null) // its own file, so the first draw does not wait for it
       if (gone) return
       const ok = r.status === "ok", remote = r.mode === "server"
-      if (words && (!remote || ok || shown !== r.host)) {
-        const [text, title] = words.daemonLabel(r)
-        setDaemon({ text, title, remote: remote && ok ? r.host : undefined, background: r.background })
+      if (answer) loadedFrom.current ??= remote ? r.host ?? "" : "" // a failed ask names no machine
+      // Main stopped there until Try again: the line says why, also on a remote shown connected.
+      const stopped = remote && !!words?.STOPPED.test(r.error ?? "")
+      // Its chats are in: it was reached, whatever an older status still says.
+      const up = ok || (remote && !stopped && !!r.host && r.host === loadedFrom.current && readyNow.current)
+      if (words && (!remote || ok || stopped || shown !== r.host)) {
+        const [text, title] = words.daemonLabel(remote && up ? { ...r, status: "ok" } : r)
+        setDaemon({ text, title, remote: remote && up ? r.host : undefined, background: r.background })
       }
-      if (remote && ok) shown = r.host ?? ""
+      if (remote && up) shown = r.host ?? ""
       // One timer: an ask now that answers while a timed ask is out does not start a second loop.
       clearTimeout(timer)
       if (remote) setRemote(r)
@@ -4486,7 +4496,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {!pane && <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
         {!isPhone && statusLine}
         {noMachine && <React.Suspense fallback={null}><MacWelcome /></React.Suspense>}
-        {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
+        {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} loaded={liveReady && !!remote.host && remote.host === loadedFrom.current} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
         {newProject && (
           <React.Suspense fallback={null}>

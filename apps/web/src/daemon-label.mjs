@@ -20,6 +20,9 @@ export const REMOTE_WHY = {
   'ssh-missing': 'This computer has no ssh program, which P9 needs to reach a remote. Install the OpenSSH client (Windows: Settings > System > Optional features; Linux: the openssh-client package; macOS has it), then press Try again.',
 };
 
+// Where main stops trying until the person's Try again.
+export const STOPPED = /^ssh-(refused|cancelled|failed|host-key-changed|key-needed|missing)$/;
+
 // A Mac's background service that did not start (launchd.mjs setUpMac).
 /** @type {Record<string, [string, string]>} */
 const MAC_WHY = {

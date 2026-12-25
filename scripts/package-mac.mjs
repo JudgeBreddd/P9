@@ -16,8 +16,8 @@ const chip = { x64: 'intel', arm64: 'apple-chip' }[process.arch];
 if (process.platform !== 'darwin' || !chip) throw new Error('build-on-a-mac');
 if (!process.env.npm_execpath) throw new Error('run-with-pnpm-package-mac');
 const build = path.join(root, '.build'), out = path.join(root, 'dist', 'mac');
-// nodejs.org/dist/v26.14.0/SHASUMS256.txt, the version package-linux.mjs carries.
-const NODE = '26.14.0', NODE_SHA256 = { arm64: '1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe', x64: 'beb83702da2b17cef03a9b714ece776ccdc4cc424c21d6403e4f5d12d9a74ce8' }[process.arch];
+// nodejs.org/dist/v26.15.1/SHASUMS256.txt, the version package-linux.mjs carries.
+const NODE = '26.15.1', NODE_SHA256 = { arm64: '61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515', x64: 'e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32' }[process.arch];
 // tmux as bare-machine.sh builds it for Linux, here on macOS's own ncurses, and on jemalloc as tmux asks of a Mac
 // build (macOS's calloc does not always zero memory). What goes into it is pinned; the libraries' checksums are the ones
 // Homebrew's formulas pin too.
