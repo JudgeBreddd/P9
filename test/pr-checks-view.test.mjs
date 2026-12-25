@@ -2,7 +2,7 @@
 // daemon does (pr-checks.mjs; its own tests are in pr-checks.test.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+import { openDist, smallButtons, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
 import { linkName } from './helpers.mjs';
 
 const HEAD = 'a'.repeat(40), gh = (run, job) => `https://github.com/example/shop/actions/runs/${run}/job/${job}`;
@@ -134,11 +134,11 @@ test('after a push Run again stops and offers Refresh; an older P9 keeps GitHub\
   assert.deepEqual([...p.errors, ...old.errors, ...failed.errors, ...part.errors], []);
 });
 
-test('on a phone the list, the question and the log fit, and the buttons are big enough to press', { timeout: 90000 }, async (t) => {
+test('on a phone the list, the question and the log fit, and the buttons are small with room to press', { timeout: 90000 }, async (t) => {
   const p = await openChecks(t, await openDist(t), { phone: true }), unit = p.row('Unit tests (linux)'), fits = async () => assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await button(unit, 'Run again').click(); await p.confirm.waitFor(); await p.shot('checks-again-phone'); await fits();
-  for (const b of [button(unit, 'Log'), button(p.confirm, 'Run again'), button(p.dialog, 'Run all failed (2)')]) assert.ok((await b.boundingBox()).height >= 43);
+  const wrong = [...await smallButtons(button(p.dialog, 'Log'), 24), ...await smallButtons(button(p.row('Lint'), 'Run again'), 24), ...await smallButtons(p.confirm.getByRole('button')), ...await smallButtons(button(p.dialog, 'Run all failed (2)'))];
   await button(p.confirm, 'Cancel').click(); await button(unit, 'Log').click(); await p.log.waitFor(); await p.shot('checks-log-phone'); await fits();
-  assert.ok((await button(p.dialog, 'Full log').boundingBox()).height >= 43);
+  wrong.push(...await smallButtons(p.dialog.locator('[data-slot="github-check"]').getByRole('button', { name: /^(All checks|Full log|Open on GitHub)/ }), 24)); assert.deepEqual(wrong, []);
   assert.deepEqual(p.errors, []);
 });
