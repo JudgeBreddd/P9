@@ -1954,6 +1954,64 @@ test('/next: the bell\'s x clears one finished or failed chat, Dismiss all the r
   assert.deepEqual(errors, []);
 });
 
+test('/next: with P9 open in two windows, a chat cleared or opened in one leaves the other\'s bell without a reload, and one that finished meanwhile stays', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const errors = [], id = n => `99999999-9999-4999-8999-${String(n).padStart(12, '0')}`;
+  const chat = (n, title, more) => ({ id: id(n), provider: 'claude', title, folder: '/w', project: 'p1', created: T0, used: T0 - n, state: 'idle', ...more });
+  const list = [...LIST.filter(c => c.id === A || c.id === B), chat(1, 'Broken build'), chat(2, 'Nightly notes'), chat(3, 'Port scan'),
+    chat(4, 'Late one', { state: 'turn', turnAt: T0 }), chat(5, 'Late two', { state: 'turn', turnAt: T0 }),
+    ...Array.from({ length: 40 }, (_, i) => chat(10 + i, `Done ${i + 1}`))];
+  await context.addInitScript(({ list, HISTORY, unseen }) => {
+    if (!localStorage.getItem('p9-unseen')) localStorage.setItem('p9-unseen', JSON.stringify(unseen));
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { list, HISTORY, unseen: { [id(1)]: 'failed', [id(2)]: 'done', [id(3)]: 'done', ...Object.fromEntries(list.slice(-40).map(c => [c.id, 'done'])) } });
+  const open = async () => {
+    const page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const center = page.locator('[data-slot="notification-center"]');
+    return { page, center, bell: page.locator('[data-slot="bell"]'), row: title => center.locator('li', { hasText: title }),
+      counted: n => page.locator(`[data-slot="bell"][aria-label="Notification Center${n ? ` (${n})` : ''}"]`).waitFor({ timeout: 5000 }) };
+  };
+  const one = await open(), two = await open();
+  await one.counted(43); await two.counted(43);
+  await one.bell.click(); await two.bell.click();
+  // A turn ends and only the second window has heard of it when the first clears another chat.
+  await two.page.evaluate(e => window.push(e), ev(9, id(4), 'turn-end', { stopReason: 'end_turn' }));
+  await two.counted(44);
+  await one.row('Nightly notes').getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await two.counted(43);
+  assert.deepEqual([await two.row('Nightly notes').count(), await two.row('Late one').count()], [0, 1], 'its x: the other window drops that chat and keeps the one that finished');
+  // Opening it is reading it.
+  await one.row('Broken build').locator('[data-slot="center-chat"]').click();
+  await two.counted(42);
+  assert.equal(await two.row('Broken build').count(), 0, 'opened there, gone here');
+  // Dismiss all: gone in the other window too, in a few draws, not one for each chat.
+  await two.page.evaluate(() => { window.draws = 0; new MutationObserver(() => window.draws++).observe(document.querySelector('[data-slot="bell"]'), { attributeFilter: ['aria-label'] }); });
+  await one.bell.click();
+  await one.center.getByRole('button', { name: 'Dismiss all' }).click();
+  await two.counted(0);
+  const draws = await two.page.evaluate(() => window.draws);
+  assert.ok(draws <= 5, `the other window drew ${draws} times for one Dismiss all`);
+  // Both still hear of the next one.
+  for (const w of [one, two]) await w.page.evaluate(e => window.push(e), ev(10, id(5), 'turn-end', { stopReason: 'end_turn' }));
+  await one.counted(1); await two.counted(1);
+  assert.deepEqual(errors, []);
+});
+
 test('/next: P9\'s own events are notices kept in the bell: a chat it stopped for idle time or memory, near its memory limit, restarting, not answering and back up', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
