@@ -1379,6 +1379,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     assert.ok(await list.getByRole('button', { name: 'Show fewer' }).isVisible(), 'Show fewer stays in view below the open list');
     await roomy('open');
     assert.deepEqual(await dialog.locator('[data-slot="dialog-header"]').evaluate((h) => [h.scrollHeight - h.clientHeight, h.scrollWidth - h.clientWidth]), [0, 0], 'with room for it, the open list does not make the header scroll');
+    assert.equal(await dialog.evaluate((d) => { const box = d.querySelector('[data-slot="pr-scroll"]') ?? d; return box.scrollHeight - box.clientHeight; }), 0, `${label}: nor the view`);
     if (label === 'phone') rims(await taps(), '#48 open');
     if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-many-conflicts-open-${label}-dark ` + (await page.screenshot()).toString('base64')); }
     // By keyboard the count line keeps the focus as it closes and opens the list, so the next Tab goes on from it.
@@ -1492,28 +1493,41 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
         await dialog.waitFor({ state: 'hidden' });
       }
     }
-    if (label === 'desktop') {
-      // A short window (O659): with the conflict list open, the tab's content still ends inside the dialog, which scrolls
+    {
+      // A short window, and a phone with its browser's bars showing: with the conflict list open, the tab's content still ends inside the dialog, which scrolls
       // to it when the rows above leave it no room (#51: the cut list's own line makes the header taller).
-      await page.setViewportSize({ width: 1280, height: 560 });
+      const size = label === 'desktop' ? { width: 1280, height: 560 } : { width: 390, height: 664 };
+      await page.setViewportSize(size);
       const short = [];
-      for (const [n, more] of [[48, 37], [51, 47]]) {
+      for (const n of [48, 51]) {
         await page.getByRole('button', { name: linkName(n) }).first().click();
         dialog = page.getByRole('dialog', { name: `#${n} ${PRS[n].title}` });
         await dialog.getByRole('button', { name: 'Manage' }).waitFor();
-        await dialog.getByRole('button', { name: `and ${more} more` }).click();
+        await dialog.getByRole('button', { name: /^and \d+ more$/ }).click();
         await dialog.getByRole('button', { name: 'Show fewer' }).waitFor();
         await dialog.evaluate((d) => Promise.all(d.getAnimations({ subtree: true }).map((x) => x.finished.catch(() => {}))));
-        const scrolled = await dialog.evaluate((d) => { d.scrollTop = d.scrollHeight; return d.scrollTop; });
+        // The open list is in view without scrolling the header, and the close button stays in view and on top at the end.
+        const listed = await dialog.evaluate((d) => {
+          const h = d.querySelector('[data-slot="dialog-header"]'), c = d.querySelector('[data-slot="pr-conflicts"]'), last = [...c.querySelectorAll('button')].at(-1).getBoundingClientRect();
+          return { hidden: h.scrollHeight - h.clientHeight, past: Math.max(0, Math.round(last.bottom - h.getBoundingClientRect().bottom)) };
+        });
+        if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-short-window-top-${n}-${label}-dark ` + (await page.screenshot()).toString('base64')); }
+        const scrolled = await dialog.evaluate((d) => { const box = d.querySelector('[data-slot="pr-scroll"]') ?? d; box.scrollTop = box.scrollHeight; return box.scrollTop; });
+        const x = await dialog.evaluate((d) => {
+          const r = d.querySelector('[data-slot="dialog-close"]').getBoundingClientRect(), b = d.getBoundingClientRect();
+          return { top: Math.round(r.top - b.top), right: Math.round(b.right - r.right), hit: !!document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)?.closest('[data-slot="dialog-close"]') };
+        });
+        if (listed.hidden || listed.past) short.push(`#${n}: ${listed.hidden}px of the header show only by scrolling it`);
+        if (x.top !== 8 || x.right !== 8 || !x.hit) short.push(`#${n}: at the end of the view the close button is ${x.top}px from the dialog's top, ${x.hit ? 'on top' : 'covered or out of view'}`);
         const panel = await dialog.getByRole('tabpanel').first().boundingBox(), box = await dialog.boundingBox();
         console.log(`P9_O659 #${n} panel ${Math.round(panel.y)}..${Math.round(panel.y + panel.height)} dialog ${Math.round(box.y)}..${Math.round(box.y + box.height)} scrolled ${Math.round(scrolled)}`);
         assert.ok(panel.height >= 119, `#${n}: the tab's content keeps its 120 px in a short window, has ${panel.height}`);
         if (panel.y + panel.height > box.y + box.height + 1) short.push(`#${n}: the tab's content ends at ${Math.round(panel.y + panel.height)}, the dialog at ${Math.round(box.y + box.height)}`);
-        if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-short-window-${n}-desktop-dark ` + (await page.screenshot()).toString('base64')); }
+        if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-short-window-${n}-${label}-dark ` + (await page.screenshot()).toString('base64')); }
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'hidden' });
       }
-      assert.deepEqual(short, [], 'in a window 560 px tall');
+      assert.deepEqual(short, [], `in a window ${size.width} x ${size.height}`);
     }
     assert.deepEqual(errors, [], label);
     await page.close();

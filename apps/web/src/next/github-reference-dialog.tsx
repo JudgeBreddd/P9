@@ -548,10 +548,11 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   </div>
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col gap-3 has-[[data-all]]:overflow-y-auto max-sm:h-dvh max-sm:gap-2 max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
-        {/* With the whole conflict list open the tab's content keeps 120px: the list shrinks first, then the header scrolls, and in
-            a window too short for both the view itself scrolls, so nothing ends below its edge. */}
-        <DialogHeader className="-mx-1 px-1 has-[[data-all]]:min-h-24 has-[[data-all]]:overflow-y-auto">
+      <DialogContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl has-[[data-all]]:[&>[data-slot=dialog-close]:not(:hover)]:bg-popover">
+        {/* With the whole conflict list open the tab's content keeps 120px: the list shrinks first, then the header scrolls. In a
+            short window the header keeps its height and this box scrolls. The close button is outside it, so it stays in view. */}
+        <div data-slot="pr-scroll" className="-m-4 flex min-h-0 flex-1 flex-col gap-3 p-4 has-[[data-all]]:overflow-y-auto max-sm:gap-2">
+        <DialogHeader className="-mx-1 px-1 [@media(min-height:48rem)]:has-[[data-all]]:min-h-24 [@media(min-height:48rem)]:has-[[data-all]]:overflow-y-auto">
           <DialogTitle className="pr-8 break-words">{item ? <><span className="text-link">#{number}</span> {item.title}</> : `GitHub reference #${number}`}</DialogTitle>
           <DialogDescription render={<div />} data-slot="pr-header" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             {item && <>
@@ -603,8 +604,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
             <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
             <div className="flex gap-2">
               <Button type="button" size="sm" className={TAP} disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
-              {/* Focus lands on Cancel: a second Enter on "Merge pull request…" must never merge. */}
-              <Button type="button" variant="ghost" size="sm" className={TAP} autoFocus disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
+              {/* Focus lands on Cancel: a second Enter on "Merge pull request…" must never merge. Its ring shows after a click too. */}
+              <Button type="button" variant="ghost" size="sm" className={cn("focus:border-ring focus:ring-3 focus:ring-ring/50", TAP)} autoFocus disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
             </div>
           </section>}
           {mergeError && <p role="alert" data-slot="pr-merge-error" className="shrink-0 text-sm text-destructive">{mergeError}</p>}
@@ -675,6 +676,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
               </div>)}
           </div>
         </>}
+        </div>
       </DialogContent>
     </Dialog>
   )
