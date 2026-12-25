@@ -37,6 +37,10 @@ export const CATALOG = Object.freeze([
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
     acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
+    // fallback: on a model that cannot run Auto, claude-agent-acp runs Accept edits instead, and says so.
+    fallback: Object.freeze({ auto: 'acceptEdits' }),
+    // refused: Auto can be turned off in Claude's own settings, and is then refused; a chat saved in it resumes in Manual.
+    refused: Object.freeze({ auto: 'default' }),
     start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'claude-json', poll: 'claude-sdk', staleMs: STALE, pool: 'claude', hideSignedOut: false, apiPrice: true },
     signedOut: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal, run claude and log in. Then start a new chat.',
     why: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
@@ -73,18 +77,24 @@ const each = (pick) => Object.freeze(Object.fromEntries(CATALOG.map((a) => [a.id
 export const AGENT_IDS = Object.freeze(CATALOG.map((a) => a.id));
 // The agent a provider profile (Settings > Profiles: a model and key of its own) runs on.
 export const PROFILE_AGENT = 'claude';
+// What an agent's own session, and its share of a chat's usage, is kept under: a profile's model is an agent of its own.
+export const agentKey = (provider, profile) => (profile ? `profile:${profile.id}/${profile.model}` : provider);
 // The tables the server reads, keyed by agent id.
 export const MODES = each((a) => Object.freeze(Object.fromEntries(Object.entries(a.modes).map(([name, m]) => [name, m.value]))));
 export const TIER = each((a) => Object.freeze(Object.fromEntries(Object.entries(a.modes).sort((x, y) => x[1].tier - y[1].tier).map(([name, m]) => [name, m.tier]))));
 export const NARROW = each((a) => a.narrow);
 export const START = each((a) => a.start);
+// The narrower mode an agent is known to run for one it cannot (by mode value); any other different answer is a refusal.
+export const FALLBACK = each((a) => a.fallback ?? {});
+// The mode a resume goes on in when the agent refuses the saved one: the start mode it is in already, never a wider one.
+export const REFUSED = each((a) => a.refused ?? {});
 export const AUTO = each((a) => a.auto);
 // The front chat's name (CAPCOM-PLAN phase 8), the one place it is written: every prompt, tool text, refusal and the
 // /front route that says it reads this, and the window shows what /front answers.
 export const FRONT_NAME = 'Capcom';
 // The provider rule, in the front chat's prompt and on every back-lane event (an agent that takes no system prompt, or one
 // that compacted, still has it in front of it).
-export const PROVIDER_RULE = FRONT_NAME + ' provider rule: name each worker\'s provider by its work left (plan_usage workLeft; by % left only where a size is not known) and the task\'s size. Plans differ in size, so a lower % left can hold more work. A quick task can run on a plan with little left; a long one needs much more. Any signed-in provider may be named; one signed out or at 0% left is refused.';
+export const PROVIDER_RULE = FRONT_NAME + ' provider rule: name each worker\'s provider by its work left (plan_usage workLeft; by % left only where a size is not known) and the task\'s size. Plans differ in size, so a lower % left can hold more work. A quick task can run on a plan with little left; a long one needs much more. Any signed-in provider may be named; one signed out or at 0% left is refused. send_chat with provider moves a worker you started to another provider and carries its chat over.';
 export const GOALS = each((a) => a.goals === true); // keeps a /goal until it finds it met (the front chat's workers, delegate.mjs)
 export const HOUR_CACHE = each((a) => a.hourCache === true); // its prompt cache lasts an hour, restarted by each read (keep-warm.mjs)
 export const API_PRICED = each((a) => a.usage.apiPrice === true);
@@ -125,6 +135,15 @@ export const offersMode = (agent, value, offered = {}) => {
   const a = CATALOG.find((x) => x.id === agent);
   return a?.modesFrom !== 'session' ? true : offered[agent] ? offered[agent].includes(value) : null;
 };
+// The tier of a mode an agent may be put in on this computer, undefined for one it may not. While the list it offers is
+// unknown, only modes up to its own worker mode (auto), which it offers.
+export const modeTier = (agent, mode, offered) => {
+  const tier = TIER[agent]?.[mode], has = offersMode(agent, MODES[agent]?.[mode], offered);
+  return has === false || has === null && !(tier <= TIER[agent]?.[AUTO[agent]]) ? undefined : tier;
+};
+export const modesIn = (agent, offered) => Object.keys(TIER[agent]).filter((m) => modeTier(agent, m, offered) !== undefined);
+// The widest mode of an agent at or under a tier.
+export const modeUnder = (agent, tier, offered) => modesIn(agent, offered).filter((m) => TIER[agent][m] <= tier).sort((a, b) => TIER[agent][b] - TIER[agent][a])[0];
 // GET /agents: what a window may know about each agent. No paths, no commands, no adapter package. CAT-1e: short, pick and
 // account are the setup wizard's name and lines for it; signIn is its sign-in kind (SIGN_IN_KIND).
 // While that list is unknown the window offers only the start mode.

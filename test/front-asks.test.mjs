@@ -215,8 +215,10 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   const instance = await start(t, { PATH: bin + path.delimiter + process.env.PATH });
   const { p, l, w, worker } = await setUp(t, instance);
   assert.ok((await l.tool('ledger', { chat: worker, status: 'PR open, waiting on a colour', pr: 'https://github.com/acme/demo/pull/7' })).workers[worker].pr);
+  hold(instance, true); // else the lane's turn may end first, which shows the Ask by itself
   const asked = await w.tool('ask_user', { question: 'Pick a colour?', recommended: 'red', options: ['red', 'blue'], ifNoAnswer: 'wait' });
   assert.deepEqual(await l.tool('pass_ask', { ask: asked.askId }), { ask: asked.askId, passed: 'to the user' });
+  hold(instance, false);
   const { _electron } = await import('@playwright/test');
   const { versionSeen } = await import('./helpers.mjs');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-capcom-')), profile = path.join(home, 'profile');
@@ -252,4 +254,27 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   await shot('capcom-prompt-popover');
   assert.ok(p.conversation);
   console.log('PASS Capcom screens: Status bar, Asks panel, prompt popover');
+});
+
+test('Capcom Asks: a worker\'s own worker archived withdraws its open Ask, as a worker\'s does', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const { w } = await setUp(t, instance);
+  // A worker starting its own worker asks the user first: allowed.
+  const at = await cursor(instance), opening = w.tool('open_chat', { text: 'hello', title: 'Reviewer' });
+  const { hit } = await until(instance, (e) => e.conversation === w.conversation && e.type === 'approval', at);
+  await call(instance, `/chat/${w.conversation}/answer`, 'POST', { request: hit.data.request, answer: { optionId: hit.data.options.find((o) => o.kind === 'allow_once').optionId } });
+  const made = await opening;
+  assert.ok(made.chat, JSON.stringify(made));
+  await w.tool('wait_chat', { chat: made.chat });
+  const from = await cursor(instance);
+  await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'mcp' });
+  const r = await connect(t, instance, made.chat, from);
+  const asked = await r.tool('ask_user', { question: 'Read it all?', ifNoAnswer: 'wait' });
+  const state = async () => (await call(instance, '/asks?state=all')).body.asks.find((a) => a.id === asked.askId)?.state;
+  assert.equal(await state(), 'open', JSON.stringify(asked));
+  await w.tool('wait_chat', { chat: made.chat });
+  const gone = await w.tool('archive_chat', { chat: made.chat });
+  assert.ok(!gone.error, JSON.stringify(gone));
+  assert.equal(await state(), 'withdrawn');
+  console.log('PASS Capcom Asks: a nested worker\'s Ask closes with it');
 });

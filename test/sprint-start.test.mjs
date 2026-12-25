@@ -371,7 +371,12 @@ test('Start sprint: an agent\'s start_sprint holds its lead\'s place while the u
 });
 
 test('Sprint roles: a worker the lead opens for a role starts on its roles.json row and is named for it, whatever Who may start workers says; a value the row does not start is refused by field', { timeout: 180000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  // Codex signed in, so a switch to it is not refused for that.
+  const instance = await daemon(t, undefined, false, async ({ workspace }) => {
+    const codex = path.join(path.dirname(workspace), '.codex');
+    fs.mkdirSync(codex, { recursive: true }); fs.writeFileSync(path.join(codex, 'auth.json'), '{}\n');
+    return { args: ['--acp-override', fake] };
+  });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   await call(instance, '/file-protection', 'POST', { on: false });
   // P9 learns Claude's model and effort lists when it first runs.
@@ -414,6 +419,32 @@ test('Sprint roles: a worker the lead opens for a role starts on its roles.json 
   }
   assert.equal((await L.tool('send_chat', { chat: same.chat, text: 'config', model: 'opus', effort: 'high' })).error, undefined);
   assert.match((await L.tool('wait_chat', { chat: same.chat })).last, /^config:model=opus,effort=high,/, 'a role\'s worker did not move to another row\'s model');
+  // A switch is bound the same way: only to an agent a roles.json row (not the lead's) starts, and the worker lands on
+  // that row's model and effort, whatever the agent's own default is.
+  const off = await L.tool('send_chat', { chat: same.chat, text: 'config', provider: 'codex' });
+  assert.deepEqual([off.error, off.role, off.field], ['role-refused', 'window', 'provider'], JSON.stringify(off));
+  const learn = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
+  await call(instance, `/chat/${learn}/prompt`, 'POST', { text: 'config' });
+  await config(instance, learn);
+  const win = JSON.parse(fs.readFileSync(path.join(s.folder, 'roles.json'), 'utf8')).roles.find((r) => r.key === 'window'); // its row as it stands
+  write('roles.json', JSON.stringify({ roles: [lead, win, { ...win, key: 'spare', provider: 'codex' }] }));
+  const other = await L.tool('send_chat', { chat: same.chat, text: 'config', provider: 'codex', model: lead.model });
+  assert.deepEqual([other.error, other.role, other.field, (await rows(instance)).find((r) => r.id === same.chat).provider], ['role-refused', 'window', 'model', 'claude'], JSON.stringify(other));
+  const across = await L.tool('send_chat', { chat: same.chat, text: 'config', provider: 'codex' });
+  assert.deepEqual([across.error, across.switched?.to], [undefined, 'codex'], JSON.stringify(across));
+  assert.match((await L.tool('wait_chat', { chat: same.chat })).last, /^config:model=haiku,effort=low,/, 'a switched role\'s worker did not land on its row');
+  // With two rows on the agent named, the worker lands on its own key's row, not the first.
+  write('roles.json', JSON.stringify({ roles: [lead, { ...win, key: 'elder', model: lead.model, effort: lead.effort }, win, { ...win, key: 'spare', provider: 'codex' }] }));
+  const home = await L.tool('send_chat', { chat: same.chat, text: 'config', provider: 'claude' });
+  assert.deepEqual([home.error, home.switched?.to], [undefined, 'claude'], JSON.stringify(home));
+  assert.match((await L.tool('wait_chat', { chat: same.chat })).last, /^config:model=haiku,effort=low,/, 'a switched worker did not land on its own key\'s row');
+  // A call that also moves the worker to another role lands on that role's row, not the row of the role it leaves.
+  write('roles.json', JSON.stringify({ roles: [lead, win, { ...win, key: 'spare', provider: 'codex' }, { key: 'deep', provider: 'codex', model: lead.model, effort: lead.effort }] }));
+  const both = await L.tool('send_chat', { chat: same.chat, text: 'config', provider: 'codex', key: 'deep' });
+  assert.deepEqual([both.error, both.switched?.to], [undefined, 'codex'], JSON.stringify(both));
+  await L.tool('wait_chat', { chat: same.chat }); // that message began with the notice of the new key, so the next one reads the settings
+  assert.equal((await L.tool('send_chat', { chat: same.chat, text: 'config' })).error, undefined);
+  assert.match((await L.tool('wait_chat', { chat: same.chat })).last, new RegExp(`^config:model=${lead.model},effort=${lead.effort},`), 'a worker moved to another role did not land on that role\'s row');
   // FIX1 (#225): a role on a provider profile is named as its row writes it, profile:<id>; another profile, or another
   // agent, is refused by field and makes nothing.
   const post = async (name) => (await call(instance, '/profiles', 'POST', { name, baseUrl: 'https://models.example.test/api/', models: ['glm-5.3'], key: 'sk-profile-test-0f3a9c71d2e84b56' })).body.profile.id;

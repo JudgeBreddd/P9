@@ -4,26 +4,14 @@
 // The page runs on the built /next with the window's bridge answering as the daemon does.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
+import { openDist } from './next-live-shared.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const distDir = path.join(root, 'apps/web/dist');
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', D = '44444444-4444-4444-8444-444444444444';
 const shot = async (page, name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
 
 let server, browser;
 test.before(async () => {
-  server = http.createServer(async (req, res) => {
-    let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
-  });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  browser = await chromium.launch();
+  ({ server, browser } = await openDist({ after() {} })); // one for the whole file, closed below
 });
 test.after(async () => { await browser?.close(); server?.close(); });
 
@@ -278,14 +266,23 @@ test('/next split view: the right pane\'s empty chat changing agent stays in the
   await box.waitFor();
   await box.fill('Words for the new agent');
   await pane.getByRole('button', { name: 'Model and reasoning menu' }).click();
+  // What the pane shows at every change of the page: it never closes, and never draws one of the other chats.
+  await page.evaluate(() => {
+    const seen = window.__seen = new Set(), look = () => seen.add(((t) => !t ? 'closed' : ['Deploy check', 'Release notes', 'Docs pass'].find((x) => t.includes(x)) ?? 'its own')(document.querySelector('[data-slot="split-pane"]')?.textContent));
+    look(); new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
   await page.getByRole('button', { name: 'Codex', exact: true }).click();
-  await page.getByRole('option', { name: /Model Y/ }).click();
+  await page.getByRole('option', { name: /Model Y/ }).click(); // the menu stays open through the change
   await page.waitForFunction(() => window.__calls.some(([a]) => a === 'deleteChat'));
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Empty one' }).waitFor({ state: 'detached' });
   await page.waitForTimeout(500);
   await shot(page, 'split-swapped');
   assert.equal(await pane.count(), 1, 'the split stays on');
   assert.equal(await box.inputValue(), 'Words for the new agent', 'the words moved with the chat');
+  assert.deepEqual(await page.evaluate(() => [...window.__seen]), ['its own']);
   await shows(left, 'Alpha reply.');
+  await pane.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.waitForFunction(() => window.__calls.some(([a]) => a === 'prompt'));
+  assert.equal(await page.evaluate(() => window.__calls.find(([a]) => a === 'prompt')[1].id), N, 'sent to the new chat');
   assert.deepEqual(errors, []);
 });

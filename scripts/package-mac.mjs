@@ -5,18 +5,19 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { bundleDaemon } from './bundle-daemon.mjs';
+import { EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { pingAddress } from '../apps/desktop/ping.mjs';
 
 // The Mac app for this machine's own chip: a .dmg a person installs from and the .zip P9's updater takes (mac.mjs). The same
-// steps as package-linux.mjs: a pinned Node and tmux for the daemon (launchd.mjs runs it from inside the app), the notices, the
-// daemon bundle, then electron-builder. ponytail: Dev Focus's editor server is not carried yet.
+// steps as package-linux.mjs: a pinned Node and tmux for the daemon (launchd.mjs runs it from inside the app), Dev Focus's editor
+// server, the notices, the daemon bundle, then electron-builder.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const chip = { x64: 'intel', arm64: 'apple-chip' }[process.arch];
 if (process.platform !== 'darwin' || !chip) throw new Error('build-on-a-mac');
 if (!process.env.npm_execpath) throw new Error('run-with-pnpm-package-mac');
 const build = path.join(root, '.build'), out = path.join(root, 'dist', 'mac');
-// nodejs.org/dist/v26.14.0/SHASUMS256.txt, the version package-linux.mjs carries.
-const NODE = '26.14.0', NODE_SHA256 = { arm64: '1c65aaa7d4f1a86e3448f09c536ea45f6e23e2ef472390eee080e9a8deb9a1fe', x64: 'beb83702da2b17cef03a9b714ece776ccdc4cc424c21d6403e4f5d12d9a74ce8' }[process.arch];
+// nodejs.org/dist/v26.15.1/SHASUMS256.txt, the version package-linux.mjs carries.
+const NODE = '26.15.1', NODE_SHA256 = { arm64: '61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515', x64: 'e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32' }[process.arch];
 // tmux as bare-machine.sh builds it for Linux, here on macOS's own ncurses, and on jemalloc as tmux asks of a Mac
 // build (macOS's calloc does not always zero memory). What goes into it is pinned; the libraries' checksums are the ones
 // Homebrew's formulas pin too.
@@ -94,6 +95,10 @@ await mkdir(runtime, { recursive: true });
 // after an update.
 run('/usr/bin/tar', ['-xzf', await fetched(`https://nodejs.org/dist/v${NODE}/${nodeName}.tar.gz`, NODE_SHA256), '-C', runtime, '--strip-components=1', `${nodeName}/bin/node`, `${nodeName}/LICENSE`]);
 const tmuxBuilt = await buildTmux();
+// Dev Focus's editor server, whole: the app installs it from this copy at its first start (main.mjs editorCopy).
+const [editorUrl, editorHash] = EDITOR_DOWNLOADS['darwin-' + process.arch];
+await mkdir(path.join(build, 'editor'), { recursive: true });
+await copyFile(await fetched(editorUrl, editorHash), path.join(build, 'editor', 'reh.tar.gz'));
 pnpm(['build']);
 // The usage ping's address, only when the release sets P9_PING_URL; the folder always exists, empty without it.
 await mkdir(path.join(build, 'ping'), { recursive: true });
@@ -104,6 +109,10 @@ await mkdir(path.join(licenses, 'fonts'), { recursive: true });
 for (const file of ['LICENSE', 'LICENSES.md', 'third-party/DUWOP-LICENSE.md', 'third-party/SOLID-GLASS-LICENSE.md']) await copyFile(path.join(root, file), path.join(licenses, path.basename(file)));
 await copyFile(path.join(runtime, 'LICENSE'), path.join(licenses, 'node-LICENSE'));
 for (const [name, , , file] of TMUX) await copyFile(path.join(tmuxBuilt, name, file), path.join(licenses, name + '-LICENSE'));
+await writeFile(path.join(licenses, 'editor-server-NOTICE.md'), '# Dev Focus editor server\n\nresources/editor/reh.tar.gz is VSCodium\'s remote '
+  + 'extension host, unchanged, from ' + editorUrl + ' (SHA-256 ' + editorHash + '). VSCodium and Code - OSS are released under the MIT '
+  + 'licence: https://github.com/VSCodium/vscodium/blob/master/LICENSE and https://github.com/microsoft/vscode/blob/main/LICENSE.txt. '
+  + 'The licences of the packages it includes are inside the archive, beside each package.\n');
 const fonts = Object.keys(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).devDependencies).filter((name) => name.startsWith('@fontsource'));
 for (const font of fonts) await copyFile(path.join(root, 'node_modules', font, 'LICENSE'), path.join(licenses, 'fonts', font.slice(1).replace('/', '-') + '-LICENSE'));
 // package.json and teh.mjs must be copies in .build: electron-builder leaves a file an extraResources entry names out of app.asar.
@@ -120,5 +129,7 @@ pnpm(['dlx', 'electron-builder@26.15.3', '--mac', '--' + process.arch, '--publis
 { env: { ...process.env, CSC_FOR_PULL_REQUEST: 'true' } });
 const files = (await readdir(out)).filter((name) => /\.(dmg|zip)$/.test(name)).sort();
 if (files.length !== 2) throw new Error('mac-files-built: ' + files.join(', '));
+const feed = await readFile(path.join(out, 'latest-mac.yml'), 'utf8');
+if (files.some((name) => !feed.includes('- url: ' + name + '\n')) || !/^path: .*\.zip$/m.test(feed)) throw new Error('latest-mac.yml does not name both files:\n' + feed);
 await writeFile(path.join(out, 'SHA256SUMS-mac-' + process.arch), (await Promise.all(files.map(async (name) =>
   createHash('sha256').update(await readFile(path.join(out, name))).digest('hex') + '  ' + name))).join('\n') + '\n');

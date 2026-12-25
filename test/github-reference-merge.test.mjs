@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createGit } from '../apps/server/git-actions.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { cacheOf, fakeHub, pull, repoOf } from './github-cache-shared.mjs';
+import { linkName } from './helpers.mjs';
 
 test('the desktop sends a PR merge as a POST and refuses one asking for the diff too', () => {
   const { githubReference } = chatRoutes([]), id = randomUUID(), merge = { repo: 'example/shop', prHead: 'a'.repeat(40) };
@@ -88,7 +89,7 @@ test('the PR viewer confirms a merge before sending the reviewed head', { timeou
       } };
     }, { LIST, history, repo, sha });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+    await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
     const dialog = page.getByRole('dialog', { name: '#13 Update prices' });
     await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
     const confirmation = dialog.getByRole('region', { name: 'Confirm merge' });
@@ -127,12 +128,64 @@ test('after new commits refuse a merge, the PR viewer reads the PR again and pin
     } };
   }, { LIST, history, repo, old, moved });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+  await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
   const dialog = page.getByRole('dialog', { name: '#13 Update prices' });
   await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
   await page.waitForFunction(() => window.mergeCalls.length === 1);
   await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
   await dialog.getByRole('region', { name: 'Confirm merge' }).getByText('bbbbbbb').waitFor();
   assert.deepEqual(await page.evaluate(() => window.mergeCalls), [old, moved]);
+  await page.close();
+});
+
+test('merge confirmation appears above review controls with focus, and step-failed shows GitHub refusal text', { timeout: 60000 }, async (t) => {
+  const { openDist, LIST, HISTORY, smallButtons } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, hasTouch: true });
+  const repo = 'example/shop', sha = 'a'.repeat(40);
+  const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13.' } } } : e);
+  await page.addInitScript(({ LIST, history, repo, sha }) => {
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo, folder: 'checkout' } }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'githubReview') return { status: 200, body: { repo, number: 13, account: 'sam', author: 'ann', mine: false, state: 'OPEN', draft: false, head: sha, chat: null, how: null, choices: [], reviewed: null, merge: 'me', auto: { on: false, stale: false, offered: false, why: 'repo', ended: false } } };
+      if (action === 'githubReference' && !body.merge && !body.kept) return { status: 200, body: {
+        repo, number: 13, title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, head: sha, url: `https://github.com/${repo}/pull/13`, comments: [], checks: [],
+      } };
+      if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
+      if (action === 'githubReference' && body.merge) {
+        if (body.merge.confirm === 'tok') return { status: 409, body: { error: 'step-failed', step: 'merge-pr', output: 'Required status check missing' } };
+        return { status: 409, body: { error: 'confirm-merge', token: 'tok', title: 'Update prices', repo, base: 'main', method: 'squash', prHead: sha } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, history, repo, sha });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
+  const dialog = page.getByRole('dialog', { name: '#13 Update prices' });
+  await dialog.getByRole('button', { name: 'Approve' }).waitFor();
+  await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
+  const confirm = dialog.getByRole('region', { name: 'Confirm merge' });
+  await confirm.waitFor();
+  const order = await dialog.evaluate((el) => {
+    const c = el.querySelector('section[aria-label="Confirm merge"]');
+    const r = el.querySelector('section[aria-label="Your review"]');
+    return c && r ? Boolean(c.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING) : false;
+  });
+  assert.equal(order, true, 'Confirm merge sits directly below pr-actions, above Your review');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cancel', 'focus lands on Cancel: a second Enter never merges');
+  const ring = await confirm.getByRole('button', { name: 'Cancel' }).evaluate(async (b) => {
+    await Promise.all(b.getAnimations().map((a) => a.finished.catch(() => {}))); // the ring fades in
+    return getComputedStyle(b).boxShadow;
+  });
+  assert.match(ring, /0px 0px 0px 3px/, 'and its ring shows it, after a mouse click too');
+  if (!process.env.GITHUB_ACTIONS) {
+    await page.waitForTimeout(300);
+    console.log('P9_SHOT pr-view-merge-confirm-desktop-dark ' + (await page.screenshot()).toString('base64'));
+  }
+  assert.deepEqual(await smallButtons(confirm.getByRole('button')), []);
+  await confirm.getByRole('button', { name: 'Confirm merge' }).click();
+  await dialog.locator('[data-slot="pr-merge-error"]').filter({ hasText: 'GitHub did not merge it: Required status check missing' }).waitFor();
   await page.close();
 });

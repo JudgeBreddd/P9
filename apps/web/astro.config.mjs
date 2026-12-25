@@ -15,6 +15,7 @@ export default defineConfig({
     resolve: {
       alias: {
         cn: fileURLToPath(new URL('./src/lib/utils.ts', import.meta.url)),
+        '@radix-ui/react-dialog': fileURLToPath(new URL('./src/lib/no-radix-dialog.mjs', import.meta.url)),
       },
     },
   },

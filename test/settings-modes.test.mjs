@@ -10,7 +10,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { AZURE, FIXTURE, OTHERS } from './azure-fixture.mjs';
 // Phase 18 row 2: the Settings page. Threat model row 15 case 4 (the settings IPC refuses any other shape and leaves the
@@ -41,8 +41,7 @@ test('Settings on /next: refused shapes leave the file alone; zoom, focus modes 
   const env = { ...process.env, P9_OPEN_URL: browser, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const launch = async () => {
     const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-    const proc = app.process();
-    t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+    instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
     const page = await app.firstWindow();
     await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 30000 });
     return { app, page };
@@ -148,8 +147,7 @@ test('Security settings on /next: Unrestricted asks once through main\'s File pr
   await mkdir(profile); await versionSeen(profile);
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -236,8 +234,7 @@ const missionDaemon = (t, signedIn, args = []) => daemon(t, undefined, false, as
 const launchOn = async (t, instance, profile) => {
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const page = await app.firstWindow();
   await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 30000 });
   return { app, page };

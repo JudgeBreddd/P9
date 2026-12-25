@@ -128,8 +128,10 @@ export async function updateServer({ state, check, version, checkout, host, tell
     const { job, result, report } = answer?.status === 200 ? answer.body : {};
     // O301: what the remote still lacks, from its dependency check, also when no poll saw a phase after that check.
     const missing = report?.id === id && Array.isArray(report.missing) ? { missing: report.missing } : {};
+    // The Node the answering server runs on, from the server itself (one before 0.2.0 does not say).
+    const node = typeof answer?.body?.node === 'string' ? { node: answer.body.node } : {};
     if (result?.id === id) {
-      const done = result.ok ? { phase: 'done', host, version: target.version, ...missing } : { phase: 'rolled-back', host, version: target.version, reason: result.reason, rolledBack: result.rolledBack, steps: names(result.steps) };
+      const done = result.ok ? { phase: 'done', host, version: target.version, ...node, ...missing } : { phase: 'rolled-back', host, version: target.version, reason: result.reason, rolledBack: result.rolledBack, steps: names(result.steps) };
       tell(done);
       return done;
     }
@@ -142,7 +144,7 @@ export async function updateServer({ state, check, version, checkout, host, tell
       const event = { phase: job.phase, host, version: target.version, turns: job.turns, missing: job.missing };
       const key = JSON.stringify(event);
       if (key !== last) { last = key; tell(event); }
-    } else if (now?.version === target.version) { tell({ phase: 'done', host, version: target.version, ...missing }); return { phase: 'done' }; }
+    } else if (now?.version === target.version) { tell({ phase: 'done', host, version: target.version, ...node, ...missing }); return { phase: 'done' }; }
   }
   return { phase: 'left' };
 }

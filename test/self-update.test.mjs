@@ -275,6 +275,42 @@ test('update: a newer version builds beside the checkout, waits for the turn, th
   assert.deepEqual([refused.status, refused.error], [503, 'updating']);
 });
 
+// CVE-2026-143945: the unit names one Node by its version, so the update moves it to the new version's pin before the swap.
+// The new tree's dependency check is this checkout's real one, down to install.sh; only the download is a stand-in.
+test('update: the service moves to the new Node before the swap; a bad download stops the update with the unit and the running P9 as they were', { skip, timeout: 60000 }, async (t) => {
+  const pinned = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).engines.node, arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const deps = `export { ensureDependencies } from ${JSON.stringify(path.join(root, 'scripts/deps.mjs'))};\n`;
+  for (const good of [false, true]) {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'p9-upd-home-'));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const instance = await server(t, { env: { HOME: home } }), bin = path.join(path.dirname(instance.share), 'bin'), share = path.join(home, '.local', 'share', 'p9');
+    const at = (version) => path.join(share, `node-v${version}-linux-${arch}`, 'bin', 'node'), unit = path.join(home, '.config', 'systemd', 'user', 'p9-foundation.service');
+    await sh(path.join(bin, 'systemctl'), `echo "$*" >> '${bin}/systemctl.log'\n`);
+    await sh(path.join(bin, 'curl'), 'while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done\necho tarball > "$out"\n');
+    await sh(path.join(bin, 'sha256sum'), `cat >/dev/null\nexit ${good ? 0 : 1}\n`);
+    await sh(path.join(bin, 'tar'), `case "$*" in *node.tar.gz*) ;; *) exec /usr/bin/tar "$@";; esac\nwhile [ $# -gt 0 ]; do [ "$1" = -C ] && d=$2; shift; done\n`
+      + `mkdir -p "$d/node-v${pinned}-linux-${arch}/bin"\nf="$d/node-v${pinned}-linux-${arch}/bin/node"\nprintf '#!/bin/sh\\necho v${pinned}\\n' > "$f"\nchmod +x "$f"\n`);
+    const text = `[Service]\nExecStart="${at('26.10.0')}" "${instance.source}/apps/server/main.mjs"\n`;
+    await mkdir(path.dirname(unit), { recursive: true }); await writeFile(unit, text);
+    const pushed = await push(instance, await archive(NEXT, { 'scripts/deps.mjs': deps }), NEXT);
+    assert.equal(pushed.status, 202, JSON.stringify(pushed));
+    const ended = await until(async () => { const j = await job(instance); return ['failed', 'restarting'].includes(j?.phase) && j; }, 'the update ended', 40000);
+    if (good) {
+      assert.equal(ended.phase, 'restarting', JSON.stringify(ended));
+      assert.equal(await readFile(unit, 'utf8'), text.replace(at('26.10.0'), at(pinned)));
+      assert.deepEqual(await lines(path.join(bin, 'systemctl.log')), ['--user daemon-reload']);
+      await swapCall(instance);
+    } else {
+      assert.deepEqual([ended.phase, ended.error], ['failed', 'dependency-check-failed'], JSON.stringify(ended));
+      assert.match(ended.logTail, /Node was not updated, so P9 was not either: .*does not match its pinned checksum/);
+      assert.equal(await readFile(unit, 'utf8'), text);
+      assert.deepEqual([await lines(instance.log.run), await leftovers(instance)], [[], []], 'no swap, and the new tree is gone');
+      const status = await call(instance, '/update/status');
+      assert.deepEqual([status.version, status.node], [VERSION, process.versions.node], 'the running P9 answers, with its Node');
+    }
+  }
+});
+
 // Agents survive a server update (holders.mjs): with holders on, a running turn outlives the restart, so the update does
 // not wait for it; it writes the pass with a deadline just before the swap and tells the swap where it is. The holders
 // themselves, on a real user manager: test/systemd/survive-update.mjs.
@@ -401,7 +437,7 @@ test('update, laptop: the done event carries the whole setup list from the repor
   const restarting = await until(async () => { const j = await job(instance); return j?.phase === 'restarting' && j; }, 'the swap started', 30000);
   await writeFile(path.join(updateFolder(instance), 'result.json'), JSON.stringify({ id: restarting.id, version: NEXT, from: VERSION, ok: true, steps: [] }));
   assert.equal((await following).phase, 'done');
-  assert.deepEqual(events.at(-1), { phase: 'done', host: 'test', version: NEXT, missing: [{ id: 'sandbox', why: 'window', command }] }, JSON.stringify(events.at(-1)).slice(0, 300));
+  assert.deepEqual(events.at(-1), { phase: 'done', host: 'test', version: NEXT, node: process.versions.node, missing: [{ id: 'sandbox', why: 'window', command }] }, JSON.stringify(events.at(-1)).slice(0, 300));
 });
 
 // W1: ask first, one rule for every build kind. ask names both versions; "Not now" leaves the server as

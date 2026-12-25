@@ -6,6 +6,7 @@ import { TAIL_MAX, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs'
 import { projectRoutes } from './project-routes.mjs';
 
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+const lookOf = look => { const ids = Array.isArray(look) ? look.filter(uuid).slice(0, 16) : []; return ids.length ? '&look=' + ids.join(',') : ''; };
 // The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel,
 // and the Bento board (k9/, k9-board.mjs). An action not here is refused
 // (test/next-live-2.test.mjs checks the list).
@@ -28,6 +29,7 @@ export const NEXT_ACTIONS = [
   'moveState', 'moveAway', 'movePart', 'moveDone', 'movePut', 'moveCancel', 'moveLand',
   'handoff',
   'fork',
+  'switch', 'skipHandover',
   'asks',
   'answerAsk',
   'withdrawAsk',
@@ -88,6 +90,7 @@ export const NEXT_ACTIONS = [
   'repoChat',
   'archiveChat',
   'askableChat',
+  'prWakeChat',
   'unlinkChat',
   'gitAct',
   'saveMacro',
@@ -97,8 +100,11 @@ export const NEXT_ACTIONS = [
   'gitDiff',
   'githubReference',
   'githubReview',
+  'githubManage',
+  'githubIssue',
   'githubComments',
   'githubChecks',
+  'githubFiles',
   'githubPulls',
   'githubArtifacts',
   'lock',
@@ -107,9 +113,14 @@ export const NEXT_ACTIONS = [
   'notices',
   'autoArchive',
   'idleStop',
+  'prWake',
   'memoryLimit',
   'stopCommand',
+  'limitResume',
+  'limitAct',
   'gitWriter',
+  'prWords',
+  'prDismissed',
   'profileSave',
   'profileRemove',
   'devices',
@@ -193,13 +204,14 @@ export const chatRoutes = (AGENT_IDS) => {
     // Linked peer discovery and one-time pass relay for phone sessions.
     machinePeer: b => !Object.keys(b).length ? ['GET', '/machines/peers'] : Object.keys(b).join() === 'machineId' && uuid(b.machineId) && ['POST', '/machines/pass-for', { machineId: b.machineId }],
     // only/until (E2): one chat's history, or the chats still running at launch; the daemon checks them again.
+    // look: the chats a focused window has on screen, so no alert is sent about them; one the daemon could not know is left out, and the read goes on.
     // tail (P20, with only): the newest tail blocks of each of those chats. shots: images as places.
     // github: sent while the page is on screen, the count of GitHub changes it last heard (-1: none yet).
-    events: ({ after = 0, wait = 0, only, until, tail, github }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
+    events: ({ after = 0, wait = 0, only, until, tail, github, look }) => Number.isSafeInteger(after) && after >= 0 && Number.isSafeInteger(wait) && wait >= 0 && wait <= 8000
       && (only === undefined || Array.isArray(only) && only.length <= 100 && only.every(uuid)) && (until === undefined || Number.isSafeInteger(until) && until >= 0)
       && (tail === undefined || only !== undefined && Number.isSafeInteger(tail) && tail >= 1 && tail <= TAIL_MAX)
       && (github === undefined || Number.isSafeInteger(github) && github >= -1)
-      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}`],
+      && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}${lookOf(look)}`],
     create: body => ['POST', '/chat', body],
     chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
     linkPreview: ({ url }) => webLink(url) && ['POST', LINK_PREVIEW_ROUTE, { url }],
@@ -217,7 +229,14 @@ export const chatRoutes = (AGENT_IDS) => {
     stop: ({ id: chat, close, ...rest }) => uuid(chat) && (close === undefined || close === true) && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop`, ...(close ? [{ close }] : [])],
     handoff: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/handoff`],
     fork: ({ id: chat, at }) => uuid(chat) && Number.isSafeInteger(at) && ['POST', `/chat/${chat}/fork`, { at }], // a new chat up to the reply holding event at
-
+    // The chat goes on with another agent, or with a provider profile's model (named only with a profile). The daemon checks the rest.
+    // mode: the mode the window's Mode menu shows, so one picked and not sent yet counts.
+    switch: ({ id: chat, provider, profile, model, mode, ...rest }) => uuid(chat) && typeof provider === 'string' && provider.length <= 100 && !Object.keys(rest).length
+      && (profile === undefined ? model === undefined : typeof profile === 'string' && profile.length <= 100 && typeof model === 'string' && model.length <= 200)
+      && (mode === undefined || (typeof mode === 'string' && mode.length <= 100))
+      && ['POST', `/chat/${chat}/switch`, { provider, ...(profile !== undefined && { profile, model }), ...(mode !== undefined && { mode }) }],
+    // Skip, while the agent a switched chat left writes its handover: the message goes on with P9's own record.
+    skipHandover: ({ id: chat, ...rest }) => uuid(chat) && !Object.keys(rest).length && ['POST', `/chat/${chat}/handover/skip`],
     // Provider profiles (threat model "Provider profiles"): the daemon checks the body and never sends a key back.
     profiles: () => ['GET', '/profiles'],
     profileSave: body => ['POST', '/profiles', body],
@@ -261,6 +280,11 @@ export const chatRoutes = (AGENT_IDS) => {
     delegation: body => !Object.keys(body).length ? ['GET', '/delegation'] : ['POST', '/delegation', body],
     // Settings > New chats start in: {} reads them, anything else saves them (the daemon checks the shape).
     newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],
+    // Settings > Git: {} reads the words marked as personal in a pull request, { words } saves them.
+    prWords: body => !Object.keys(body).length ? ['GET', '/pr-words'] : typeof body.words === 'string' && Object.keys(body).length === 1 && ['POST', '/pr-words', body],
+    // A pull request's view: what was dismissed in it, or with key and on, one more or one less (the daemon checks the shape).
+    prDismissed: ({ repo, number, key, on, ...rest }) => typeof repo === 'string' && Number.isSafeInteger(number) && !Object.keys(rest).length
+      && (key === undefined && on === undefined ? ['GET', `/pr-dismissed?repo=${encodeURIComponent(repo)}&number=${number}`] : ['POST', '/pr-dismissed', { repo, number, key, on }]),
     // Settings > Git: {} reads who writes commit and PR text, anything else saves it (the daemon checks the shape).
     gitWriter: body => !Object.keys(body).length ? ['GET', '/git-writer'] : ['POST', '/git-writer', body],
     // Settings > Notices: {} reads them, anything else saves them (the daemon checks the shape).
@@ -281,7 +305,11 @@ export const chatRoutes = (AGENT_IDS) => {
       : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
     // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
     nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
+    // Resume chats when usage resets: {} reads the switch, on saves it; and one chat's own buttons.
+    limitResume: ({ on }) => on === undefined ? ['GET', '/limit-resume'] : typeof on === 'boolean' && ['POST', '/limit-resume', { on }],
+    limitAct: ({ id: item, action }) => uuid(item) && ['at-reset', 'now', 'cancel'].includes(action) && ['POST', `/chat/${item}/limit`, { action }],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
+    prWake: body => !Object.keys(body).length ? ['GET', '/pr-wake'] : ['POST', '/pr-wake', body],
     memoryLimit: body => !Object.keys(body).length ? ['GET', '/memory-limit'] : ['POST', '/memory-limit', body],
     stopCommand: ({ id: chat, pid, start, ...rest }) => uuid(chat) && Number.isSafeInteger(pid) && typeof start === 'string' && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop-command`, { pid, start }],
   };

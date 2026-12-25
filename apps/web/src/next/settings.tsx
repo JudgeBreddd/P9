@@ -12,18 +12,20 @@ import type { SkillsApi } from "./project-skills"
 import { say } from "./say"
 import { openSetup } from "./setup-open"
 import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
-import { serviceNote } from "../wiz-err.mjs"
+import { WIZ_ERR } from "../wiz-err.mjs"
+import { serviceNote } from "./service-note.mjs"
 import { PING_NOTE } from "../helpers.mjs"
 import { FILE_PROTECTION_RISK, serverUpdateNotice } from "../../../../packages/protocol/index.mjs"
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 import { applyTheme, spaceArt } from "./look"
-import { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
-export { Box, PAGES, cleanName, focusOn, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
+import { Box, PAGES, cleanName, focusOn, onIOS, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
+export { Box, PAGES, cleanName, focusOn, onIOS, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
 
 const ChatFocusPage = lazy(() => import("./settings-chat"))
 const GitPage = lazy(() => import("./settings-git"))
 const RemotePage = lazy(() => import("./settings-remote"))
+const AlertsPage = lazy(() => import("./settings-alerts"))
 const Skills = lazy(() => import("./project-skills"))
 const Profiles = lazy(() => import("./settings-profiles"))
 const Pets = lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup })))
@@ -32,7 +34,7 @@ const Sessions = lazy(() => import("./session-controls"))
 const Sprints = lazy(() => import("./settings-delegation"))
 const p9 = () => (window as any).p9
 
-export function Row({ title, note, bad, children }: { title: string; note?: string; bad?: boolean; children: React.ReactNode }) {
+export function Row({ title, note, bad, children }: { title: string; note?: string; bad?: boolean; children?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-3 py-2">
       <span className="flex min-w-0 flex-1 basis-48 flex-col">
@@ -252,7 +254,7 @@ const service = async (repair: boolean, setBusy: Busy) => {
   setBusy(repair ? "mtRepair" : "mtRestart")
   const r = await (repair ? p9().repairService() : p9().restartService()).catch(() => ({ error: (repair ? "repair" : "restart") + "-failed" }))
   setBusy(null)
-  const note = serviceNote(r, repair)
+  const note = serviceNote(r, repair, WIZ_ERR)
   if (note) say(note, true)
 }
 const rebuild = async (setBusy: Busy) => {
@@ -407,8 +409,9 @@ function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; project
 export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills, projects, machines }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
-  // A phone has every page but Dev Focus, which holds only this computer's own switches; a page with no daemon has General alone.
-  const pages = p9()?.chat ? PAGES : onPhone() ? PAGES.filter((n) => n !== "Dev Focus") : []
+  // A phone has every page but Dev Focus, which holds only this computer's own switches; the window has its own notices, so
+  // no Alerts; a page with no daemon has General alone.
+  const pages = p9()?.chat ? PAGES.filter((n) => n !== "Alerts") : onPhone() ? PAGES.filter((n) => n !== "Dev Focus") : []
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
       {open && (
@@ -428,6 +431,7 @@ export function SettingsWindow({ open, close, follow, runners, at, reloadProfile
                 : page === "Skills" ? <SkillsPage api={skills} projects={projects} machines={machines} />
                 : page === "Dev Focus" ? <FocusBox f="dev" />
                 : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
+                : page === "Alerts" ? <React.Suspense fallback={null}><AlertsPage /></React.Suspense>
                 : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
                 : <React.Suspense fallback={null}><FocusBox f="bento" /><BentoPage /></React.Suspense>}
             </section>
