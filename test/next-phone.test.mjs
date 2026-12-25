@@ -25,7 +25,7 @@ const fakeFetch = (answer = () => ({ status: 200, json: async () => ({ ok: true 
 };
 
 // Closes every notice. One behind another has no Close of its own until it is in front.
-const closeNotices = async (page) => { while (await page.locator('[data-slot="toast-content"]').count()) { await page.getByRole('button', { name: 'Close toast' }).first().click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(600); } };
+const closeNotices = async (page) => { const up = page.locator('[data-slot="toast-content"]'); for (const end = Date.now() + 15000; await up.count();) { if (Date.now() > end) assert.fail('still up: ' + (await up.allInnerTexts()).join(' | ')); await page.getByRole('button', { name: 'Close toast' }).first().click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(600); } };
 
 test('the phone chat names the shared routes, with the CSRF token and operation ID on writes', async () => {
   const f = fakeFetch();
@@ -2190,16 +2190,32 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   await dlg.getByRole('button', { name: 'Repeat' }).click();
   await dlg.locator('input[name="every"]').fill('120');
   await shot(page, 'phone-next-schedules-new');
+  // Every frame of its notice, coming, staying and going: how far it lies over the message box, and whether a leaving one takes taps.
+  await page.evaluate(() => {
+    const seen = window.__notice = { over: -Infinity, taps: 0, left: 0 };
+    const look = () => {
+      const dock = document.querySelector('[data-slot="chat-dock"]')?.getBoundingClientRect().top;
+      for (const t of document.querySelectorAll('[data-slot="toast"]')) {
+        seen.over = Math.max(seen.over, t.getBoundingClientRect().bottom - dock);
+        if (t.hasAttribute('data-ending-style')) { seen.left++; if (getComputedStyle(t).pointerEvents !== 'none') seen.taps++; }
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
   await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
   await dlg.waitFor({ state: 'hidden' });
   assert.deepEqual(await kept(), [['Check the nightly and say what broke', false, null], ['Summarise the open PRs', false, 120]], 'the new one reached the daemon');
   await card.locator('[data-slot="schedule-row"]', { hasText: 'Summarise the open PRs' }).waitFor({ timeout: 10000 }); // the card read them again
-  // "Scheduled: every 2 h." is up now. It keeps clear of the message box from its first frame, so the clock takes the next tap.
+  // "Scheduled: every 2 h." is up now.
   await page.locator('[data-slot="toast"]').waitFor();
-  const clear = await page.evaluate(() => { const top = (slot) => document.querySelector(`[data-slot="${slot}"]`).getBoundingClientRect(); return top('chat-dock').top - top('toast').bottom; });
-  assert.ok(clear >= 0, `the notice lies ${-clear}px over the message box`);
   await page.keyboard.press('Escape'); // the card's drawer
   await bothThemes(page, 'phone-next-schedules-notice');
+  await closeNotices(page);
+  const seen = await page.evaluate(() => window.__notice);
+  assert.ok(seen.over <= 0, `the notice lay ${seen.over}px over the message box`);
+  assert.ok(seen.left > 0, 'it was seen leaving');
+  assert.equal(seen.taps, 0, 'a leaving notice takes no tap');
   // Edit the first one's text; pause it; remove the new one, from the composer's clock.
   await open();
   await row('Check the nightly').getByRole('button', { name: 'Edit' }).click();
@@ -3102,6 +3118,11 @@ test('a phone turns alerts on in Settings, picks what it gets, and turns them of
   await offer.waitFor({ timeout: 30000 });
   assert.equal(await page.evaluate(() => window.asked), 0, 'nothing is asked before the tap');
   assert.equal((await own()).waiting, 1);
+  // The question it is about can be answered while the offer is up.
+  for (const name of ['Allow', 'Reject']) {
+    const free = await page.getByRole('button', { name, exact: true }).evaluate((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); });
+    assert.ok(free, name + ' is under the notice');
+  }
   await bothThemes(page, 'phone-next-alerts-offer');
   await page.reload();
   await page.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 30000 });
