@@ -3223,6 +3223,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     writeOnce, ownWriter,
     installed: async (provider) => Boolean(adapterOverride || await found(BINARY[provider]).catch(() => false)), // Claude and Codex too: P9 ships none
+    quoted, // another chat's text as prompt() will send it, for a length checked before anything changes
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
     offeredModes: () => offered, // review 670 #6
     search, // O200
@@ -4576,6 +4577,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     agentOf,
     startNote: (id, text) => { if (text) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('start:' + id, text); },
     gauge,
+    // A chat's last 20 switches, oldest first, for list_chats: the agent it left, the one it went to, when, and who asked
+    // ('user', or the chat whose agent did). Read through the index of switches, so a chat never switched costs nothing.
+    switches: (id) => db.prepare("SELECT json_remove(data, '$.handover') AS data, at FROM events WHERE conversation = ? AND type = 'switched' AND json_valid(data) ORDER BY cursor DESC LIMIT 20").all(id).reverse()
+      .map((e) => { const d = JSON.parse(e.data); return { from: agentKey(d.from, d.fromProfile), to: agentKey(d.to, d.profile), at: new Date(e.at).toISOString(), by: d.by }; }),
     profileOf,
     startFolder: (id) => startOf(row(id)).catch(() => null),
     startTarget: (id) => startTarget(row(id)).catch(() => null),
