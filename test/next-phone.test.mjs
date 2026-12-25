@@ -2191,7 +2191,12 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   await dlg.waitFor({ state: 'hidden' });
   assert.deepEqual(await kept(), [['Check the nightly and say what broke', false, null], ['Summarise the open PRs', false, 120]], 'the new one reached the daemon');
   await card.locator('[data-slot="schedule-row"]', { hasText: 'Summarise the open PRs' }).waitFor({ timeout: 10000 }); // the card read them again
+  // "Scheduled: every 2 h." is up now. It keeps clear of the message box from its first frame, so the clock takes the next tap.
+  await page.locator('[data-slot="toast"]').waitFor();
+  const clear = await page.evaluate(() => { const top = (slot) => document.querySelector(`[data-slot="${slot}"]`).getBoundingClientRect(); return top('chat-dock').top - top('toast').bottom; });
+  assert.ok(clear >= 0, `the notice lies ${-clear}px over the message box`);
   await page.keyboard.press('Escape'); // the card's drawer
+  await shot(page, 'phone-next-schedules-notice');
   // Edit the first one's text; pause it; remove the new one, from the composer's clock.
   await open();
   await row('Check the nightly').getByRole('button', { name: 'Edit' }).click();

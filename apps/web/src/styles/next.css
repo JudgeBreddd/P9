@@ -416,6 +416,13 @@ body.kbd .next-phone-nav { display: none; }
 }
 /* In the phone's Changes view they sit above its foot: Push is the next press after "Committed". */
 body:has([data-slot="changes"]) [data-slot="toast-viewport"] { bottom: calc(env(safe-area-inset-bottom) + 3.5rem); }
+/* In a phone's chat they sit above the message box, whose buttons and the bottom nav stay free: one comes in where it will
+   stay, not up through them, and one sliding away takes no tap. */
+body:has([data-slot="phone-nav"]):has([data-slot="chat-dock"]) [data-slot="toast-viewport"] {
+  bottom: calc(env(safe-area-inset-bottom) + 9.5rem);
+  [data-slot="toast"][data-starting-style] { transform: none; opacity: 0; }
+  [data-slot="toast"][data-ending-style] { pointer-events: none; }
+}
 
 /* The app window draws its own minimize, maximize and close buttons over the top bar's right end (the window-controls
    overlay, titlebar-area-*); the bar leaves their room and drags the window, as the old screen's .topbar does. In a
