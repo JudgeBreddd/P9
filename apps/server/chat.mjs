@@ -2695,12 +2695,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const bounded = (step) => Promise.race([step, exited, limit]);
     // Stopped while session/new or session/resume ran: that Stop could not close a session it did not know yet, or the
     // agent may reopen it after the Stop's close, and the shared process runs on. So it is closed here and leaves the pool.
-    const closeLate = async () => {
+    const closeSession = async () => {
       if (proc.child.exitCode === null) await Promise.race([(session.capabilities?.sessionCapabilities?.close ? session.agent.closeSession({ sessionId: session.sessionId }) : session.agent.cancel({ sessionId: session.sessionId })).catch(() => {}), wait(800)]);
       if (pool.sessions.get(session.sessionId) === session) pool.sessions.delete(session.sessionId);
       pool.early.delete(session.sessionId);
-      throw Object.assign(new Error('stopping'), { status: 409 });
     };
+    const closeLate = async () => { await closeSession(); throw Object.assign(new Error('stopping'), { status: 409 }); };
     try {
       session.window = await bounded(Promise.resolve(sizing));
       // O52: P9 asks for the ACP version in ACP_ASK; the agent answers the one it speaks, and acp-v2.mjs translates a 2.
@@ -2758,10 +2758,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           session.sessionId = conversation.session;
           // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
           // Publish the mode after restore, so a failed start leaves the saved mode available for retry.
-          // Refused, only a chat that goes on in another mode does: carry asks for that one, and the agent must name it.
+          // Refused, only a chat that goes on in another mode does: carry asks for that one, and the agent must name it. An
+          // agent that is signed out says so instead (agentError).
           await bounded(setMode(session, conversation.provider, undefined, false, undefined, true).catch((error) => {
             const next = selection?.mode ?? was.mode;
-            if (locked || next === START[conversation.provider] || !Object.values(MODES[conversation.provider]).includes(next)) throw error;
+            if (locked || error?.code === -32000 || next === START[conversation.provider] || !Object.values(MODES[conversation.provider]).includes(next)) throw error;
             session.mode = undefined;
           }));
           await bounded(carry(session, conversation, resumed?.configOptions ?? resumeOptions, was, selection));
@@ -2790,10 +2791,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // A switched chat's new agent starts in the mode the switch found for it (api.switch), never its own wider start
           // mode. Read before anything is set, and a set that fails ends the start: no turn runs in another mode.
           const mapped = !locked && switchedAt(conversation.id) ? Object.values(MODES[conversation.provider]).find((value) => value === lastPicks(conversation.id).mode) : undefined;
-          // The agent must name that mode. Refused, the chat starts only in another one the message asks for, named too.
-          await bounded(setMode(session, conversation.provider, mapped, TELL_START[conversation.provider] || locked || mapped !== undefined, undefined, true).catch((error) => {
-            if (locked || !selection?.mode || selection.mode === (mapped ?? START[conversation.provider])) throw error;
-            return setMode(session, conversation.provider, selection.mode, true, undefined, true);
+          // A mode picked with the message goes before both, told by the prompt. The agent must name the one asked for, and one
+          // it refuses with an error reads the same to the user, unless it is signed out (agentError).
+          const picked = locked ? undefined : selection?.mode, value = picked ?? mapped;
+          await bounded(setMode(session, conversation.provider, value, !picked && (TELL_START[conversation.provider] || locked || mapped !== undefined), undefined, true).catch((error) => {
+            throw !locked && Number.isInteger(error?.code) && error.code !== -32000 ? restoreFailed(modeName(conversation.provider, value ?? START[conversation.provider])) : error;
           }));
           // Kept only now: a session that never had a turn cannot be resumed (Claude), so a start that stopped here starts a new one.
           db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
@@ -2814,8 +2816,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A shared process that never answered its start is ended with every chat waiting on it; else only this chat leaves.
       if (pool && !pool.ready) pool.users.clear();
       let result;
-      if (pool) result = await leavePool(pool, session);
-      else { proc.child.stdin.end(); await Promise.race([session.exited, wait(1000)]); result = await endTree(proc); }
+      if (pool) {
+        // A new session whose start failed is never resumed, so it does not stay open in the process others share.
+        if (session.sessionId && !conversation.session) await closeSession();
+        result = await leavePool(pool, session);
+      } else { proc.child.stdin.end(); await Promise.race([session.exited, wait(1000)]); result = await endTree(proc); }
       // Review 670 #2, r3 2: an agent P9 does not ship (no adapter: AGY) runs the owner's own binary. A start that failed
       // because it is missing says so plainly, on the failed start's own path (no lookup before the start, so nothing waits there).
       // ponytail: found() also looks in ~/.local/bin and P9's bin folder, but the binary is started by name (PATH only).

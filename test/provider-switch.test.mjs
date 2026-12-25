@@ -136,6 +136,17 @@ for (const { from, left, to, name, asked, run, pick, picked } of [
   assert.equal(await turn(instance, id, 'mode', { mode: pick }), 'mode:' + picked);
 });
 
+test('Switch: to Claude in Auto with Auto turned off, the start stops with the plain message, and another mode starts it', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const id = await create(instance, { provider: 'codex' });
+  await turn(instance, id, 'mode', { mode: 'Auto review' });
+  assert.equal((await switchTo(instance, id, { provider: 'claude' })).body.mode, 'Auto');
+  fs.writeFileSync(path.join(instance.workspace, 'auto-off'), '');
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode' })).status, 502);
+  assert.match((await events(instance, id)).filter((e) => e.type === 'error').at(-1).data.message, /could not restore Auto mode.*Nothing was sent.*choose another mode/);
+  assert.equal(await turn(instance, id, 'mode', { mode: 'Manual' }), 'mode:default');
+});
+
 test('Switch: the mode never widens, across Claude, Antigravity, Codex and a provider profile; a failed first turn keeps the handover owed', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const id = await create(instance);

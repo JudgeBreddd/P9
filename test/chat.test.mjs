@@ -2068,9 +2068,53 @@ for (const { provider, name, asked, run, pick, picked } of START_MODES) for (con
   });
 }
 
+// The mode picked with a chat's first message is a start too: a narrower one named in its place stops it as well.
+for (const { provider, name, asked, run } of [
+  { provider: 'claude', name: 'Accept edits', asked: 'acceptEdits', run: 'default' },
+  { provider: 'codex', name: 'Full access', asked: 'agent-full-access', run: 'agent' },
+  { provider: 'agy', name: 'Accept edits', asked: 'accept-edits', run: 'default' },
+]) test(`new chat: the start stops before sending when ${provider} answers with another mode than the one picked`, async (t) => {
+  const instance = await start(t), dir = instance.workspace, id = await create(instance, provider);
+  await writeFile(path.join(dir, 'other-mode'), `${asked}=${run}`);
+  await writeFile(path.join(dir, 'calls.log'), '');
+  for (const again of [false, true]) assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: name })).status, 502, again ? 'the retry' : 'the first message');
+  const { hit } = await until(instance, (e) => e.type === 'error' && e.conversation === id, 0);
+  assert.match(hit.data.message, new RegExp(`could not restore ${name} mode.*Nothing was sent`));
+  assert.doesNotMatch(await readFile(path.join(dir, 'calls.log'), 'utf8'), / prompt$/m);
+  await unlink(path.join(dir, 'other-mode'));
+  const done = await NO_AUTO.send(instance, id, { mode: name }, hit.cursor);
+  assert.equal(NO_AUTO.ran(id, done.seen), 'mode:' + asked);
+  assert.equal(NO_AUTO.told(id, done.seen).name, name);
+});
+
+test('resume: an agent signed out when its mode is set says so, not that the mode failed', async (t) => {
+  const first = await start(t), id = await create(first);
+  const done = await NO_AUTO.send(first, id, { mode: 'Plan' }, 0);
+  await writeFile(path.join(first.workspace, 'mode-signed-out'), '');
+  const second = await NO_AUTO.restartIn(t, first, 'state-mode-signed-out');
+  assert.equal((await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode' })).status, 502);
+  const { hit } = await until(second, (e) => e.type === 'error' && e.conversation === id, done.end);
+  assert.match(hit.data.message, /sign/i);
+  assert.doesNotMatch(hit.data.message, /could not restore/);
+});
+
+test('new chat: a stopped Codex start closes its session in the process another chat shares', async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--acp-share', 'codex'] }));
+  const dir = instance.workspace, other = await create(instance, 'codex'), id = await create(instance, 'codex');
+  const { end } = await NO_AUTO.send(instance, other, {}, 0);
+  await writeFile(path.join(dir, 'other-mode'), 'agent=read-only');
+  await writeFile(path.join(dir, 'closes.log'), '');
+  for (let n = 0; n < 2; n += 1) assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode' })).status, 502);
+  const closed = (await readFile(path.join(dir, 'closes.log'), 'utf8')).split('\n').filter(Boolean);
+  assert.equal(closed.length, 2, 'a stopped start left its session open');
+  assert.equal(new Set(closed).size, 2);
+  await unlink(path.join(dir, 'other-mode'));
+  await NO_AUTO.send(instance, other, {}, end);
+});
+
 for (const resumed of [false, true]) test(`${resumed ? 'resume' : 'new chat'}: agy naming no mode starts the chat, but never in its no-write mode`, async (t) => {
   let instance = await start(t), after = 0;
-  const dir = instance.workspace, id = await create(instance, 'agy'), plan = resumed ? await create(instance, 'agy') : id;
+  const dir = instance.workspace, id = await create(instance, 'agy'), plan = await create(instance, 'agy');
   if (resumed) {
     await NO_AUTO.send(instance, id, { mode: 'Accept edits' }, 0);
     after = (await NO_AUTO.send(instance, plan, { mode: 'Plan' }, 0)).end;
@@ -2081,7 +2125,7 @@ for (const resumed of [false, true]) test(`${resumed ? 'resume' : 'new chat'}: a
   assert.equal(NO_AUTO.ran(id, done.seen), resumed ? 'mode:accept-edits' : 'mode:default');
   await writeFile(path.join(dir, 'calls.log'), '');
   const reply = await call(instance, `/chat/${plan}/prompt`, 'POST', { text: 'mode', ...(!resumed && { mode: 'Plan' }) });
-  assert.equal(reply.status, resumed ? 502 : 500, reply.text);
+  assert.equal(reply.status, 502, reply.text);
   assert.doesNotMatch(await readFile(path.join(dir, 'calls.log'), 'utf8'), / prompt$/m);
 });
 
