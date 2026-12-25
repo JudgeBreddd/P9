@@ -6,6 +6,7 @@ import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
+import { TAP, TAPS } from "./github-review"
 
 type Chat = { id: string; title: string | null; archived: boolean }
 type Label = { name: string; color: string | null }
@@ -13,6 +14,7 @@ type Method = "MERGE" | "REBASE"
 export type Manage = {
   account: string; state: string; draft: boolean; head: string; author: string | null; base: string
   /** null: GitHub did not say (its base branch is gone). */
+  ahead?: number | null
   behind: number | null
   conflicts: boolean
   labels: Label[]; assignees: string[]; reviewers: string[]; teams: string[]
@@ -64,7 +66,7 @@ function Many({ label, now, all, off, set }: { label: string; now: string[]; all
   </DropdownMenu>
 }
 
-export function GithubManage({ repo, head, state, carryOn, call, unarchive, openChat, refresh, startChat }: {
+export function GithubManage({ repo, head, state, carryOn, call, unarchive, openChat, refresh, startChat, onBranch }: {
   repo: string
   /** The commit the view shows: what Update branch covers. */
   head: string
@@ -79,6 +81,8 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
   refresh: () => void
   /** Work on PR; none while that is on its way. */
   startChat?: () => void
+  /** Reports ahead/behind base back to the PR header so it reuses this read without duplicating GraphQL calls. */
+  onBranch?: (info: { ahead: number | null; behind: number | null; base: string }) => void
 }) {
   const [answer, setAnswer] = React.useState<ManageAnswer | null>(null)
   const [attempt, setAttempt] = React.useState(0)
@@ -97,11 +101,16 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
   }, [attempt, head, state])
   React.useEffect(() => () => clearTimeout(later.current), [])
   const v = answer?.status === 200 && answer.body?.can ? answer.body as Manage : null
+  const onBranchRef = React.useRef(onBranch)
+  onBranchRef.current = onBranch
+  React.useEffect(() => {
+    if (v) onBranchRef.current?.({ ahead: v.ahead ?? null, behind: v.behind, base: v.base })
+  }, [v?.ahead, v?.behind, v?.base]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // A P9 too old for this read has no such route.
   if (answer && !v && (answer.body?.error === "daemon-outdated" || (answer.status === 404 && !answer.body?.error))) return null
   if (!v) return <div data-slot="pr-manage" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-    {answer ? <><span role="alert">Its labels, people and branch could not be read.</span><Button type="button" variant="outline" size="xs" className="pointer-coarse:h-9" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></> : <span role="status">Reading its branch and people…</span>}
+    {answer ? <><span role="alert">Its labels, people and branch could not be read.</span><Button type="button" variant="outline" size="xs" className={TAP} onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></> : <span role="status">Reading its branch and people…</span>}
   </div>
 
   const open = v.state === "OPEN", chat = v.chat, text = words ?? v.text
@@ -131,8 +140,9 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
   const people = v.choices.people.map((name) => ({ name, color: null }))
 
   return <section aria-label="Manage" data-slot="pr-manage" className="flex flex-col gap-2">
-    <div className="flex flex-wrap items-center gap-2 text-xs pointer-coarse:[&>button]:h-11">
-      {open && v.behind !== null && <span data-slot="pr-behind" className="text-muted-foreground">{!v.behind ? `Up to date with ${v.base}` : `${commits(v.behind)} behind ${v.base}`}{v.conflicts && (v.behind ? ". It has conflicts, so it can’t be updated here" : ". It has conflicts")}</span>}
+    <div className={`flex flex-wrap items-center gap-2 text-xs ${TAPS}`}>
+      {/* Up to date is the header's to say (onBranch); here only what Update branch or a conflict needs. */}
+      {open && v.behind !== null && (!!v.behind || v.conflicts) && <span data-slot="pr-behind" className="text-muted-foreground">{!v.behind ? `Up to date with ${v.base}` : `${commits(v.behind)} behind ${v.base}`}{v.conflicts && (v.behind ? ". It has conflicts, so it can’t be updated here" : ". It has conflicts")}</span>}
       {open && !!v.behind && !v.conflicts && v.can.branch && <>
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run(update("MERGE"))}>Update branch…</Button>
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run(update("REBASE"))}>Update with rebase…</Button>

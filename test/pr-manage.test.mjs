@@ -58,8 +58,8 @@ async function setup(t, prs) {
   const gh = await github(t, prs), before = process.env.PATH, id = randomUUID();
   process.env.PATH = gh.bin + path.delimiter + before; t.after(() => { process.env.PATH = before; });
   const c = (title, more) => ({ id: randomUUID(), title, archived: false, state: 'stopped', used: Date.parse('2026-12-20T10:00:00Z'), ...more });
-  const w = { repo: REPO, owner: c('Builder'), on: [], live: new Set(), idle: [], handed: new Set(), sent: [], read: 0, wide: [], worked: null, answer: { status: 202 } };
-  const manage = createPrManage({ linkedRepo: (x) => x === id ? w.repo : undefined, find: () => ({ chat: w.owner }), allOn: async () => w.on, wrote: (wide) => { w.read++; w.wide.push(wide); },
+  const w = { repo: REPO, owner: c('Builder'), how: 'worker', on: [], live: new Set(), idle: [], handed: new Set(), sent: [], read: 0, wide: [], worked: null, answer: { status: 202 } };
+  const manage = createPrManage({ linkedRepo: (x) => x === id ? w.repo : undefined, find: () => ({ chat: w.owner, how: w.how }), allOn: async () => w.on, wrote: (wide) => { w.read++; w.wide.push(wide); },
     chat: { isLive: (x) => w.live.has(x), idleLive: () => w.idle, workedAt: () => w.worked, handedOff: (x) => w.handed.has(x), projects: { chats: { used() {} } },
       prompt: async (to, body) => { if (w.answer.status < 300) w.sent.push({ to, ...body }); return w.answer; },
       note: async (to, note, from) => { w.sent.push({ to, note, from }); return { status: 202 }; } } });
@@ -160,6 +160,13 @@ test('Update with rebase is refused while a chat works on the branch; a cut-off 
   await s.gh.set((x) => { x.fail = 'lost'; });
   assert.deepEqual([(await s.confirmed(rebase)).status, s.w.sent.length], [200, 2], 'it landed: the chats are told');
   assert.match(s.w.sent[0].note, /rebased onto main, so its commits have new IDs/);
+  // A fallback (Capcom) chat is not checked out on the PR's branch: it never blocks rebase and gets no branch-moved note.
+  s.w.sent.length = 0; s.w.on = []; s.w.owner = s.c('Capcom', { state: 'turn' }); s.w.how = 'fallback';
+  await s.gh.set((x) => { x.prs[13].headRefOid = A; x.prs[13].baseRef.compare.behindBy = 1; delete x.fail; });
+  const fbRes = await s.confirmed(rebase);
+  assert.equal(fbRes.status, 200, 'busy fallback chat does not block rebase');
+  assert.deepEqual(fbRes.told, [], 'fallback chat is not notified of branch rewrite');
+  assert.deepEqual(s.w.sent, []);
 });
 
 test('Continue says what changed since the chat stopped, in words the user can edit, to that chat only', { skip }, async (t) => {
@@ -170,6 +177,10 @@ test('Continue says what changed since the chat stopped, in words the user can e
   assert.equal(text, `Carry on with pull request #13 in example/shop: https://github.com/example/shop/pull/13\n\nSince you last worked on it:\n- Its checks are failing.\n- 2 new comments or reviews from bo, cy.\n- It is 2 commits behind main.\n\nLook at where it stands on GitHub, then finish what is left.`);
   s.w.worked = Date.parse(at('08')); assert.match((await s.read()).text, /- 3 new comments or reviews from early, bo, cy\./, 'used moves on a note, worked does not');
   assert.equal(continueText({ repo: REPO, number: 1, base: 'x y: do this', behind: 1, conflicts: true, checks: null, voices: [], since: 0 }).includes('do this'), false, 'an odd branch name is not quoted');
+  // A stand-in (the front chat, when the pull request's own chat is not known) never worked on it: no "since you last".
+  s.w.how = 'fallback';
+  assert.equal((await s.read()).text, `Take over pull request #13 in example/shop, whose own chat was not found: https://github.com/example/shop/pull/13\n\nWhere it stands:\n- Its checks are failing.\n- It is 2 commits behind main.\n\nLook at where it stands on GitHub, then finish what is left.`);
+  s.w.how = 'worker';
   const go = { act: 'continue', chat: s.w.owner.id, text: 'Carry on, please.' };
   assert.equal((await s.act({ ...go, chat: randomUUID() })).error, 'chat-not-offered');
   s.w.owner.archived = true; assert.equal((await s.act(go)).error, 'chat-archived'); s.w.owner.archived = false;

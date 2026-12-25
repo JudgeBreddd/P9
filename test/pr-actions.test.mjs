@@ -220,11 +220,11 @@ test('a send that fails keeps the view open with the reason; closed meanwhile, a
   assert.deepEqual(p.errors, []);
 });
 
-test('on a phone the three wrap with full-size touch targets, and Explain is sent', { timeout: 90000 }, async (t) => {
+test('on a phone the three wrap at the desktop\'s size, and Explain is sent', { timeout: 90000 }, async (t) => {
   const p = await openPr(t, await openDist(t), { phone: true });
   const row = p.dialog.locator('[data-slot="pr-actions"]');
   const heights = await row.locator('button').evaluateAll(bs => bs.map(b => b.offsetHeight));
-  assert.ok(heights.length === 6 && heights.every(h => h >= 44), 'touch targets: ' + heights);
+  assert.ok(heights.length === 6 && heights.every(h => h === 28), 'the desktop\'s size, so the top stays short: ' + heights);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="pr-actions"]'), []);
   await p.shot('pr-actions-phone-dark');
   await p.page.evaluate(() => document.documentElement.classList.remove('dark'));
