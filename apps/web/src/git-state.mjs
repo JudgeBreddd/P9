@@ -164,7 +164,7 @@ export function failText(r) {
   }
   if (b.error === 'staged-in-way' && b.files?.length) {
     const few = (l) => l.slice(0, 3).join(', ') + (l.length > 3 ? ' and more' : ''), it = b.files.length === 1 ? 'it' : 'them';
-    return `Your staged ${few(b.files)} would be lost: the new commits have a file where ${b.files.length === 1 ? 'its folder is' : 'their folders are'} (${few(b.at)}). Unstage ${it} and move ${it} out of the way first. Nothing was changed.`;
+    return `Your staged ${few(b.files)} would be lost: the new commits put ${few(b.at)} in ${b.files.length === 1 ? 'its' : 'their'} place. Unstage ${it} and move ${it} out of the way first. Nothing was changed.`;
   }
   return named(b) ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
     : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
