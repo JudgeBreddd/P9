@@ -2772,7 +2772,8 @@ answers whichever screen the window loaded (https or http only).
   remote's own URL and fetch refspec, as a terminal fetch, with the person's ssh agent), then `git merge --ff-only` to
   exactly the fetched commit: never a merge commit or a rebase. A branch with commits the upstream lacks answers 409
   `diverged` and keeps them; uncommitted changes the new commits would overwrite make git refuse (409 `pull-dirty`, the
-  changes stay), as does an untracked or ignored file they track (409 `files-in-way`, with the names; `--no-overwrite-ignore`),
+  changes stay), as does an untracked or ignored file they track (409 `files-in-way`, with the names; `--no-overwrite-ignore`,
+  and on a branch with no commit yet `git switch -c` to the fetched commit, since a merge there ignores that flag),
   other uncommitted changes are carried, as git does. Hooks the repository has for a merge run as they
   would in a terminal.
 - **View PR reads GitHub through the person's own `gh`.** `GET /chat/:id/git/pr` reads

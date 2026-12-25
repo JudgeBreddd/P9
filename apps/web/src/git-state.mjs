@@ -150,8 +150,9 @@ export function newBranchText(b, to) {
 export function failText(r) {
   const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
   if (b.error === 'files-in-way' && b.files?.length) {
-    const n = b.files.length, one = n === 1;
-    return `Git would replace ${b.files.slice(0, 3).join(', ')}${n > 3 ? ` and ${n - 3} more` : ''} here with the incoming ${one ? 'version' : 'versions'}. Move or rename ${one ? 'it' : 'them'} first. Nothing was changed.`;
+    const n = b.files.length, one = n === 1, dirs = b.files.some((f) => f.endsWith('/'));
+    return `Git would replace ${b.files.slice(0, 3).join(', ')}${n > 3 ? ' and more' : ''} here with the incoming ${one ? 'version' : 'versions'}. `
+      + (dirs ? 'Move your ignored or untracked files out of the way first; leave the rest of a folder.' : `Move or rename ${one ? 'it' : 'them'} first.`) + ' Nothing was changed.';
   }
   return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
     : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
