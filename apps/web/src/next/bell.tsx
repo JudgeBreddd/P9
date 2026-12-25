@@ -13,7 +13,7 @@ import { openSetup, useSetupRow } from "./setup-open"
 import { setupApply } from "./remote-notices"
 import { SETUP_NAMES, WINDOW_ONLY } from "../helpers.mjs"
 import { ago } from "./live-store.mjs"
-import { serviceNote } from "../wiz-err.mjs"
+import { serviceNote } from "./service-note.mjs"
 import { keyText } from "./keys.mjs"
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null }
@@ -24,8 +24,15 @@ const drop = (a: Notice) => { notices.dismiss(a); if (a.kind === "remote setup" 
 const clock = (a: Notice) => (a.at ? new Date(a.at).toLocaleString() : "")
 const p9 = () => (window as any).p9
 // The Settings Maintenance restart (serviceNote): main asks first and answers once the new P9 answers.
+// Why one failed is in words that load once the page is up (Bell), or at a click before that. The restart never waits for
+// them: a failed one gives them two seconds, then says its error's own code.
+let words: Record<string, string[]> | undefined
+const loadWords = () => import("../wiz-err.mjs").then((m) => { words = m.WIZ_ERR }, () => {})
 export const restart = async () => {
-  const note = serviceNote(await p9().restartService().catch(() => ({ error: "restart-failed" })), false)
+  const load = words ? null : loadWords()
+  const r = await p9().restartService().catch(() => ({ error: "restart-failed" }))
+  if (load && r.error) await Promise.race([load, new Promise((done) => setTimeout(done, 2000))])
+  const note = serviceNote(r, false, words)
   if (note) say(note, true)
 }
 
@@ -54,6 +61,8 @@ export function Bell({ chats, open: openChat, cmds }: { chats: Chat[]; open: (id
   ]
   const setup = useSetupRow() // the Set up row, while a setup check fails (setup-open.tsx)
   const n = rows.length + items.length + (setup ? 1 : 0) + kept.length
+  // After the first paint and the first reads; a phone has no Restart P9 button, so it never asks for them.
+  React.useEffect(() => { if (!p9()?.restartService) return; const t = setTimeout(loadWords, 2000); return () => clearTimeout(t) }, [])
   React.useEffect(() => { if (shown) waiting.reload() }, [shown]) // the center reads the folder fresh when it opens
   // Its key and its command-list row are one registry entry (the page's Ctrl+K list runs the keys).
   React.useEffect(() => cmds?.set("bell", [["Notification Center", () => setShown((v) => !v), { hint: "Ctrl Shift N", key: (e: KeyboardEvent) => e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyN" }]]), [cmds])

@@ -98,6 +98,7 @@ export const NEXT_ACTIONS = [
   'gitDiff',
   'githubReference',
   'githubReview',
+  'githubManage',
   'githubComments',
   'githubChecks',
   'githubPulls',

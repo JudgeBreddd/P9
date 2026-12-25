@@ -54,19 +54,19 @@ async function setup(t, prs) {
   process.env.PATH = gh.bin + path.delimiter + before; t.after(() => { process.env.PATH = before; });
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT, project TEXT, archived INTEGER, used INTEGER, branch TEXT)');
-  const w = { repo: REPO, merge: {}, lanes: {}, handed: new Set(), sent: [], answer: { status: 202 } }, P = randomUUID(), Q = randomUUID(); // Q: a project with no link
+  const w = { repo: REPO, merge: {}, lanes: {}, fronts: new Set(), linked: new Set(), folders: {}, lists: 0, handed: new Set(), sent: [], answer: { status: 202 } }, P = randomUUID(), Q = randomUUID(); // Q: a project with no link
   let used = 0;
   const add = (title, { branch = null, project = P, archived = 0 } = {}) => { const id = randomUUID(); db.prepare('INSERT INTO conversations VALUES (?,?,?,?,?,?)').run(id, title, project, archived, used += 1, branch); return id; };
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) ?? null;
   const chat = {
-    list: (_, ids) => ids.map(row).sort((a, b) => b.used - a.used).map((r) => ({ id: r.id, title: r.title, project: r.project, archived: !!r.archived })),
-    laneOf: (id) => w.lanes[id] ?? null, handedOff: (id) => w.handed.has(id),
+    list: () => { w.lists++; return db.prepare('SELECT * FROM conversations').all().sort((a, b) => b.used - a.used).map((r) => ({ id: r.id, title: r.title, project: r.project, archived: !!r.archived })); },
+    laneOf: (id) => w.lanes[id] ?? null, front: (id) => w.fronts.has(id), handedOff: (id) => w.handed.has(id),
     projects: { mergeOf: (id) => w.merge[id] ?? 'me', chats: { used() {} } },
     prompt: async (id, body) => { if (w.answer.status < 300) w.sent.push({ to: id, ...body }); return w.answer; },
     note: async (id, text, from, title) => { if (w.answer.status < 300) w.sent.push({ to: id, note: text, from, title }); return w.answer; },
   };
-  const link = { row, projectGithub: (id) => id === P && w.repo ? { repo: w.repo } : undefined,
-    chatsAt: (of, archived = false) => db.prepare('SELECT id, branch FROM conversations WHERE archived = ?').all(archived ? 1 : 0).filter((c) => of(c.id)).map((c) => ({ id: c.id, folder: '/x', branch: c.branch })) };
+  const link = { row, projectGithub: (id) => (id === P || w.linked.has(id)) && w.repo ? { repo: w.repo } : undefined,
+    chatsAt: (of = () => true, archived = false) => db.prepare('SELECT id, branch FROM conversations WHERE archived = ?').all(archived ? 1 : 0).filter((c) => of(c.id)).map((c) => ({ id: c.id, folder: w.folders[c.id] ?? '/x', branch: c.branch })) };
   const linkedRepo = (id) => row(id) ? link.projectGithub(row(id).project)?.repo ?? null : link.projectGithub(id)?.repo;
   const review = createPrReview({ db, chat, link, linkedRepo, every: 0 });
   const read = (n = '13', id = P) => review.read(id, n), act = (body, n = '13') => review.act(P, n, body);
@@ -91,9 +91,15 @@ test('a pull request names its chat: worker link, opened by P9, branch, remember
   assert.deepEqual(await of('13'), [null, null], 'no chat was on that branch');
   s.add('Unlinked project', { branch: 'fix-cards', project: s.Q });
   assert.deepEqual(await of('13'), [null, null], 'a chat of a project not linked to it does not count');
-  const old = s.add('Archived', { branch: 'fix-cards', archived: 1 });
+  const old = s.add('Archived', { branch: 'fix-cards', archived: 1 }), kept = () => s.db.prepare("SELECT key FROM prefs WHERE key LIKE 'pr-chat:%'").all().length;
   assert.deepEqual([(await s.read()).chat, (await s.read()).how], [{ id: old, title: 'Archived', archived: true }, 'branch'], 'an archived chat when it is all there is');
-  s.add('First', { branch: 'fix-cards' }); const last = s.add('Second', { branch: 'fix-cards' });
+  s.db.exec('DELETE FROM prefs'); const lists = s.w.lists;
+  const first = s.add('First', { branch: 'fix-cards' }); const last = s.add('Second', { branch: 'fix-cards' });
+  for (let n = 1; n <= 50; n++) assert.equal(s.review.find(REPO, n, 'fix-cards', true).chat.id, last);
+  assert.deepEqual([kept(), s.w.lists - lists], [0, 1], 'a whole list keeps nothing and reads the chats once');
+  s.edit(first, { used: 100 }); await 0;
+  assert.equal(s.review.find(REPO, 13, 'fix-cards', true).chat.id, first, 'so the chat used since is named');
+  s.edit(first, { used: 0 });
   assert.deepEqual(await of('13'), ['Second', 'branch'], 'of two, the one used last');
   s.edit(last, { branch: 'main' });
   assert.deepEqual(await of('13'), ['Second', 'branch'], 'remembered after its branch is gone');
@@ -114,6 +120,15 @@ test('a pull request names its chat: worker link, opened by P9, branch, remember
   assert.equal((await s.read('99')).error, 'github-reference-unavailable');
   assert.equal((await s.read('13', randomUUID())).status, 404);
   assert.deepEqual(await s.gh.wrote(), [], 'reading and picking write nothing to GitHub');
+});
+
+test('everyone on a branch: a chat outside the project too, when its folder is a checkout of the repository', async (t) => {
+  const s = await setup(t, {}), git = async (url) => { const dir = await mkdtemp(path.join(s.gh.bin, 'repo-')); execFileSync('git', ['init', '-q'], { cwd: dir }); execFileSync('git', ['remote', 'add', 'origin', url], { cwd: dir }); return dir; };
+  s.add('Linked', { branch: 'fix-cards' }); s.add('Elsewhere', { branch: 'main' });
+  const loose = s.add('Loose', { branch: 'fix-cards', project: null }), other = s.add('Other', { branch: 'fix-cards', project: null });
+  s.add('Gone', { branch: 'fix-cards', project: null }); s.add('Archived', { branch: 'fix-cards', archived: 1 });
+  s.w.folders = { [loose]: await git('https://github.com/Example/Shop.git'), [other]: await git('https://github.com/example/tools.git') };
+  assert.deepEqual((await s.review.allOn(REPO, 'fix-cards')).map((c) => c.title), ['Loose', 'Linked']);
 });
 
 test('Approve says what happens about merging, to the right chat, once; nothing goes when the PR moved', async (t) => {
@@ -342,4 +357,51 @@ test('the daemon delivers it as the user\'s message, keeps the project\'s choice
     assert.equal(r.status, 401, `${method} ${route}`);
   }
   for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /pr-review|prReview|\/review['"`]|pr-comments|prComments|\/comments['"`]|pr-checks|prChecks|\/checks['"`]|pr-words|prWords|pr-dismissed|prDismissed/i, file);
+});
+
+test('find() keeps every PR a worker made (prs); with nobody known the open front chat stands in, never saved, and decides no merge setting', async (t) => {
+  const s = await setup(t, {
+    20: pr(20, { headRefName: 'first-pr' }),
+    21: pr(21, { headRefName: 'o600-mac-agents' }),
+    22: pr(22, { headRefName: 'fork-branch', isCrossRepository: true }),
+    23: pr(23, { headRefName: 'unknown-branch' }),
+  });
+  // The front chat sits in a second project linked to the same repository, whose agents merge.
+  s.w.linked.add(s.Q); s.w.merge[s.Q] = 'agent';
+  const front = s.add('Capcom', { branch: 'master', project: s.Q });
+  const worker = s.add('O600 worker', { branch: 'master' });
+  s.add('Other worker', { branch: 'master' });
+  s.w.fronts.add(front);
+  // Ledger keeps both PR #20 (in prs) and newer PR #10 (in pr) on the same worker.
+  s.db.prepare('INSERT INTO prefs VALUES (?, ?)').run('ledger:' + front, JSON.stringify({
+    workers: { [worker]: { pr: 'https://github.com/example/shop/pull/10', prs: ['https://github.com/example/shop/pull/20', 'https://github.com/example/shop/pull/10'] } },
+  }));
+  // Multiple PRs in worker ledger: #20 matches via prs even after newer #10 became pr.
+  const r20 = await s.review.read(front, '20');
+  assert.equal(r20.chat?.id, worker, 'earlier PR in worker.prs still resolves to worker');
+  assert.deepEqual([r20.how, r20.merge], ['worker', 'me'], 'a known chat\'s project decides how the PR merges');
+  // Nothing guesses a chat from what chats said: a branch nobody is on, and a fork's, get the stand-in too.
+  for (const n of ['21', '22']) {
+    const r = await s.review.read(front, n);
+    assert.deepEqual([r.chat?.id, r.how], [front, 'fallback'], n);
+    assert.equal(s.db.prepare("SELECT value FROM prefs WHERE key = ?").get('pr-chat:example/shop#' + n), undefined, n);
+  }
+  // Unknown PR #23 falls back to open front chat WITHOUT saving to pr-chat:, so a later worker takes over.
+  const r23a = await s.review.read(front, '23');
+  assert.equal(r23a.chat?.id, front, 'unknown PR falls back to open front chat');
+  assert.equal(r23a.how, 'fallback');
+  assert.deepEqual([(await s.read('23')).how, (await s.read('23')).merge], ['fallback', 'me'], 'the stand-in\'s project does not');
+  assert.equal(s.db.prepare("SELECT value FROM prefs WHERE key = 'pr-chat:example/shop#23'").get(), undefined, 'fallback is not saved');
+  // Once P9 learns the worker owns #23, the worker takes over automatically.
+  s.db.prepare('UPDATE prefs SET value = ? WHERE key = ?').run(JSON.stringify({
+    workers: { [worker]: { pr: 'https://github.com/example/shop/pull/23', prs: ['https://github.com/example/shop/pull/20', 'https://github.com/example/shop/pull/23'] } },
+  }), 'ledger:' + front);
+  const r23b = await s.review.read(front, '23');
+  assert.equal(r23b.chat?.id, worker, 'worker takes over once known');
+  assert.equal(r23b.how, 'worker');
+  // Owner pick ("None of these") still wins over fallback.
+  await s.act({ act: 'pick', chat: null }, '23');
+  const r23c = await s.review.read(front, '23');
+  assert.equal(r23c.chat, null);
+  assert.equal(r23c.how, 'you');
 });

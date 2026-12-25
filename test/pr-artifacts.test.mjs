@@ -240,12 +240,13 @@ test('the Artifacts tab counts them, draws screenshots first with their pictures
   }
 });
 
-test('no artifacts: no tab; an older commit\'s says so; one picture failing leaves the rest', { timeout: 120000 }, async (t) => {
+test('no artifacts: shows Artifacts 0; an older commit\'s says so; one picture failing leaves the rest', { timeout: 120000 }, async (t) => {
   const dist = await openDist(t);
   const none = await openPr(t, dist, [says()]);
-  await none.page.waitForFunction(() => window.asked.length === 1);
-  await none.page.waitForTimeout(300);
-  assert.equal(await none.tab.count(), 0);
+  await none.tab.waitFor();
+  assert.equal(await none.tab.textContent(), 'Artifacts0');
+  await none.tab.click();
+  await none.dialog.getByText('No artifacts.').waitFor();
 
   const p = await openPr(t, dist, [says({ ...shots, commit: OLD })], { pictures: [{ error: 'picture-unavailable' }, { ...GREEN }] });
   await p.tab.click();
