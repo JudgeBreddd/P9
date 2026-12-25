@@ -35,7 +35,7 @@ import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { reportFailure, short } from './failures.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { limitLine, onlyBusy, ownLimit, readLimit } from './usage-limit.mjs';
-import { dropWait, recordWait, viewOf as limitView, waiting as limitWait } from './limit-resume.mjs';
+import { dropWait, endWait, recordWait, viewOf as limitView, waiting as limitWait } from './limit-resume.mjs';
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
@@ -4182,13 +4182,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           mode, ...(fromMode && { fromMode }), ...(narrowed && { narrowed: true }), by, ...(session && { resumes: true }), ...(unwritten && { unwritten }), ...(text && { handover: text }) };
         const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'), drop = db.prepare('DELETE FROM prefs WHERE key = ?');
         // One write: the chat's agent, its session, its profile, the sessions kept and the handover owed change together or not at all.
+        let waited = false;
         const written = emit(id, 'switched', data, () => {
           db.prepare('UPDATE conversations SET provider = ?, session = ? WHERE id = ?').run(to, session, id);
           put.run('sessions:' + id, JSON.stringify(sessions));
           if (profile) put.run('profile:' + id, JSON.stringify(profile)); else drop.run('profile:' + id);
           if (text) put.run('handover:' + id, 'true'); else drop.run('handover:' + id);
+          waited = endWait(db, id);
         }, true);
         if (!written) return refused(500, 'switch-failed');
+        if (waited) tellLimit(id);
         gauges.delete(id);
         // The mode the new agent starts in (connect), and what every screen's mode pill shows until it does.
         emit(id, 'mode', { mode: MODES[to][mode], name: mode, lock: false });

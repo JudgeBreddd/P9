@@ -83,6 +83,9 @@ export function dropWait(db, id) {
   return was;
 }
 
+// The chat goes to another agent: its wait goes with the switch, so a switch back does not bring it back. True when it had one.
+export const endWait = (db, id) => db.prepare('DELETE FROM prefs WHERE key = ?').run(KEY + id).changes > 0;
+
 // When a full window of this reading resets: ms, null with room in every window, or undefined when one is full with no
 // reset time. since: a reading older than this says nothing of a window whose reset it does not name.
 const fullUntil = (reading, now, since) => {
