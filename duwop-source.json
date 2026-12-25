@@ -338,7 +338,7 @@
       "source": "_engine/registry/ui/model-menu.tsx",
       "target": "src/components/ui/model-menu.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "2401dbaa34c0d11987de18d1729e6dbca22f592f905b78143f07762b621f2d84",
+      "sha256": "2dc3b17eccb4da8cdbe4918730c022eebe27db30288f1fb64f9b5cb7cb58fc8c",
       "origin": "p9/composed/model-menu"
     },
     {
