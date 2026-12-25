@@ -1217,6 +1217,8 @@ test('Git actions: Pull on a branch with no commit yet stops at an ignored file 
   await put('.env', 'MINE=1\n'); await put('mine.txt', 'staged\n'); g(repo, 'add', 'mine.txt');
   let r = await pull(); assert.equal(await env(), 'MINE=1\n', 'the ignored file was replaced');
   assert.deepEqual([r.status, r.error, r.files, g(repo, 'status', '--porcelain')], [409, 'files-in-way', ['.env'], 'A  mine.txt\n'], JSON.stringify(r));
+  // A failing post-checkout hook does not make a finished Pull read as failed.
+  await put('.git/hooks/post-checkout', '#!/bin/sh\nexit 1\n'); await chmod(path.join(repo, '.git/hooks/post-checkout'), 0o755);
   await gone('.env'); r = await pull();
   assert.equal(r.status, 200, JSON.stringify(r)); assert.deepEqual([r.git.branch, r.git.head, r.git.upstream], ['main', tip, 'origin/main']);
   assert.equal(await env(), 'THEIRS=1\n'); assert.equal(g(repo, 'status', '--porcelain'), 'A  mine.txt\n', 'a staged file is carried');
