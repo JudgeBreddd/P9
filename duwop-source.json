@@ -290,9 +290,9 @@
       "source": "_engine/registry/ui/dialog.tsx",
       "target": "src/components/ui/dialog.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "86b29e0722b10f7e39227fc7be77fc033216f67cc0b9ca799ef884407d1b2322",
+      "sha256": "d81881f22cd0cac9daf62bd067a9c15c9d6f56a25dca1bbfcfb470b0aa02c9d6",
       "origin": "shadcn/base-nova/dialog",
-      "customizations": "No longer matches source at commit: windows fade with no zoom. Not in DUWOP yet; carry over."
+      "customizations": "No longer matches source at commit: windows fade with no zoom, and keep their content, inert, while they close. Not in DUWOP yet; carry over."
     },
     {
       "registry": "input-group",

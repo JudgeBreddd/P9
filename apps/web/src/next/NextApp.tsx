@@ -885,6 +885,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [settingsUp, setSettingsUp] = React.useState(false) // stays true until the closed window has faded out
+  if (settingsOpen && !settingsUp) setSettingsUp(true)
   const [updatesOpen, setUpdatesOpen] = React.useState(false)
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
@@ -1084,7 +1086,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }))
   const [drafts, setDrafts] = pane?.drafts ?? ownDrafts
 
-  const sidebarElRef = React.useRef<HTMLDivElement>(null)
+  const sidebarElRef = React.useRef<HTMLDivElement | null>(null)
   const chatMainRef = React.useRef<HTMLElement>(null)
   const composerBox = () => composerIn(chatMainRef.current)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
@@ -2725,7 +2727,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   )
   const renderSidebarContent = () => (
     <div
-      ref={sidebarElRef}
+      ref={(el) => { if (el) sidebarElRef.current = el }} // the drawer's copy, still fading out, must not clear the wide one's
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
@@ -4309,7 +4311,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
-        {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
+        {settingsUp && <React.Suspense fallback={null}><SettingsWindow closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}

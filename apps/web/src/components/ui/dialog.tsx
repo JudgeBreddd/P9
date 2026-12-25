@@ -5,8 +5,14 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 
+const Closing = React.createContext(false)
+
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  return (
+    <Closing.Provider value={props.open === false}>
+      <DialogPrimitive.Root data-slot="dialog" {...props} />
+    </Closing.Provider>
+  )
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
@@ -37,20 +43,22 @@ function DialogOverlay({
   )
 }
 
-function DialogContent({
-  className,
-  children,
-  showCloseButton = true,
-  ...props
-}: DialogPrimitive.Popup.Props & {
+function DialogContent(now: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
 }) {
+  // What a window shows is often cleared by the same click that closes it, so while it fades out it keeps what it last
+  // showed. That is only a picture by then: inert, so a second click or key cannot run its buttons again.
+  const closing = React.useContext(Closing)
+  const last = React.useRef(now)
+  if (!closing) last.current = now
+  const { className, children, showCloseButton = true, ...props } = last.current
   return (
     <DialogPortal>
       <DialogOverlay />
       {/* It fades with no zoom: a zoom moves its buttons from under a press made as it opens. */}
       <DialogPrimitive.Popup
         data-slot="dialog-content"
+        inert={closing}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full grid-cols-1 max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
           className

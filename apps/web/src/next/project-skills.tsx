@@ -39,6 +39,9 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
   const [note, setNote] = React.useState("")
   // digest: of the files the dialog shows; switching on sends it, so P9 refuses a skill changed since (skill-changed).
   const [open, setOpen] = React.useState<{ skill: Skill; text?: string; files?: string[]; changed?: string[]; digest?: string; failed?: string } | null>(null)
+  const last = React.useRef(open) // the window's words stay through its own fade-out
+  if (open) last.current = open
+  const shown = open ?? last.current
   const [busy, setBusy] = React.useState(false)
 
   React.useEffect(() => {
@@ -108,29 +111,29 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
       {note && !open && <p role="status" className="px-2 text-xs text-destructive">{note}</p>}
 
       <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null) }}>
-        {open && (
-          <DialogContent className="sm:max-w-2xl">
-            <DialogTitle>{open.skill.name}</DialogTitle>
+        {shown && (
+          <DialogContent data-slot="skill-window" className="sm:max-w-2xl">
+            <DialogTitle>{shown.skill.name}</DialogTitle>
             <DialogDescription>
-              {open.skill.changed ? "Its files changed since it was switched on, so agents are not given it. Read it again, then switch it on."
-                : open.skill.on ? "On: agents in " + scope + " see its name and description and read it when the work calls for it."
+              {shown.skill.changed ? "Its files changed since it was switched on, so agents are not given it. Read it again, then switch it on."
+                : shown.skill.on ? "On: agents in " + scope + " see its name and description and read it when the work calls for it."
                 : "Off. Read it first: switched on, agents in " + scope + " may follow it and run its scripts under the chat's approvals."}
             </DialogDescription>
             <pre data-slot="skill-text" className="max-h-[50vh] overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
-              {open.failed ? `Could not read SKILL.md: ${open.failed}.` : open.text ?? "Reading…"}
+              {shown.failed ? `Could not read SKILL.md: ${shown.failed}.` : shown.text ?? "Reading…"}
             </pre>
-            {!!open.files?.length && (
+            {!!shown.files?.length && (
               <p data-slot="skill-files" className="text-xs text-muted-foreground">
-                Files: {open.files.map((f, i) => <React.Fragment key={f}>{i ? ", " : ""}{open.changed?.includes(f) ? <span className="text-destructive">{f} (changed)</span> : f}</React.Fragment>)}
-                {open.changed?.filter((f) => !open.files?.includes(f)).map((f) => <span key={f} className="text-destructive">, {f} (removed)</span>)}
+                Files: {shown.files.map((f, i) => <React.Fragment key={f}>{i ? ", " : ""}{shown.changed?.includes(f) ? <span className="text-destructive">{f} (changed)</span> : f}</React.Fragment>)}
+                {shown.changed?.filter((f) => !shown.files?.includes(f)).map((f) => <span key={f} className="text-destructive">, {f} (removed)</span>)}
               </p>
             )}
             {note && <p role="status" className="text-xs text-destructive">{note}</p>}
             <DialogFooter>
-              <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={busy} onClick={() => void act(open.skill.name, "remove")}>Remove</Button>
-              {open.skill.on && !open.skill.changed
-                ? <Button type="button" variant="outline" disabled={busy} onClick={() => void act(open.skill.name, false)}>Switch off</Button>
-                : <Button type="button" disabled={busy || !open.digest} onClick={() => void act(open.skill.name, true)}>{open.skill.on ? "Switch on again" : "Switch on"}</Button>}
+              <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={busy} onClick={() => void act(shown.skill.name, "remove")}>Remove</Button>
+              {shown.skill.on && !shown.skill.changed
+                ? <Button type="button" variant="outline" disabled={busy} onClick={() => void act(shown.skill.name, false)}>Switch off</Button>
+                : <Button type="button" disabled={busy || !shown.digest} onClick={() => void act(shown.skill.name, true)}>{shown.skill.on ? "Switch on again" : "Switch on"}</Button>}
             </DialogFooter>
           </DialogContent>
         )}
