@@ -26,7 +26,7 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await settled(server, A);
   assert.equal((await call(server, `/chat/${A}/askable`, 'POST', { on: true })).status, 200);
   // Eleven notes first, the last a long one, so the line holds more than it lists at once.
-  for (let n = 1; n <= 11; n++) assert.match((await b.tool('send_chat', { chat: A, text: n < 11 ? `note ${n}` : LONG, when: 'note' })).sent, /^as a note/);
+  for (let n = 1; n <= 11; n++) assert.match((await b.tool('send_chat', { chat: A, text: n === 2 ? 'note 2 wombat' : n < 11 ? `note ${n}` : LONG, when: 'note' })).sent, /^as a note/);
   assert.match((await b.tool('send_chat', { chat: A, text: 'the build is green on my side' })).sent, /^started a turn/);
   await until(server, (e) => e.conversation === A && e.data?.content?.text?.includes('echo:the build is green'));
   await settled(server, A);
@@ -93,5 +93,21 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await page.getByRole('button', { name: 'Show steps' }).waitFor();
   await page.locator('[data-slot="lane-line"]').getByText('15 events').waitFor();
   assert.equal(await entries.count(), 15);
+
+  // A search pick of what another chat sent opens the line and that entry, behind Show older, and its words flash there.
+  await page.locator('[data-slot="lane-line"]').getByRole('button', { name: /^Back lane/ }).click();
+  await page.getByRole('button', { name: 'Search chats' }).click();
+  await page.locator('input[aria-label="Search chats"]').fill('wombat');
+  const hit = page.locator('[data-slot="command-item"]', { hasText: 'wombat' }).filter({ hasNotText: 'Claude:' }).first();
+  await hit.waitFor({ timeout: 30000 });
+  const cursor = await hit.getAttribute('data-search-hit');
+  await hit.click();
+  await page.waitForFunction((cursor) => {
+    const el = document.querySelector(`[data-slot="lane-line"] [data-cur="${cursor}"]`), view = document.querySelector('[data-slot="thread-scroll"]');
+    if (!el) return false;
+    const a = el.getBoundingClientRect(), b = view.getBoundingClientRect();
+    return a.top >= b.top - 1 && a.bottom <= b.bottom + 1 && [...(CSS.highlights.get('p9-quote-flash') ?? [])].some((r) => r.toString().toLowerCase() === 'wombat');
+  }, cursor, { timeout: 30000 });
+  await shot('others-phone-search-pick');
   assert.deepEqual(errors, []);
 });
