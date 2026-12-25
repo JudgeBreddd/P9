@@ -24,8 +24,8 @@ const fakeFetch = (answer = () => ({ status: 200, json: async () => ({ ok: true 
   return { calls, fetch: async (url, init) => { calls.push({ url, ...init }); return answer(url, init); } };
 };
 
-// Closes every notice. One behind another has no Close of its own until it is in front.
-const closeNotices = async (page) => { const up = page.locator('[data-slot="toast-content"]'); for (const end = Date.now() + 15000; await up.count();) { if (Date.now() > end) assert.fail('still up: ' + (await up.allInnerTexts()).join(' | ')); await page.getByRole('button', { name: 'Close toast' }).first().click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(600); } };
+// Closes every notice, by its slot: Close is hidden from a role lookup until the stack is opened.
+const closeNotices = async (page) => { const up = page.locator('[data-slot="toast-content"]'); for (const end = Date.now() + 15000; await up.count();) { if (Date.now() > end) assert.fail('still up: ' + (await up.allInnerTexts()).join(' | ')); await page.locator('[data-slot="toast-close"]').evaluateAll((l) => l[0]?.click()); await page.waitForTimeout(600); } };
 
 test('the phone chat names the shared routes, with the CSRF token and operation ID on writes', async () => {
   const f = fakeFetch();
@@ -3095,7 +3095,11 @@ const pushStandIn = () => {
 // thread at its end, and none of the message box's buttons.
 async function noticeClear(page, answers, what) {
   for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]]) for (const keyboard of ['', 'shrinks', 'lies over, at the top', 'lies over, scrolled']) {
-    await page.setViewportSize({ width, height: keyboard === 'shrinks' ? height - 260 : height });
+    const tall = keyboard === 'shrinks' ? height - 260 : height;
+    await page.setViewportSize({ width, height: tall });
+    // The page's own resize comes a frame later and works the keyboard out anew: past it before one is laid over.
+    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && Math.round(visualViewport.height) === h, [width, tall], { timeout: 5000 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     await page.evaluate(async ([height, keyboard]) => {
       // As after a turn of the phone, so the page's tallest is this size's; the shrunk page keeps the full size's.
       if (!keyboard) dispatchEvent(new Event('orientationchange'));
@@ -3105,7 +3109,8 @@ async function noticeClear(page, answers, what) {
         document.body.classList.add('kbd');
       }
     }, [height, keyboard]);
-    await page.waitForFunction((up) => document.body.classList.contains('kbd') === up, !!keyboard, { timeout: 5000 });
+    await page.waitForFunction((up) => document.body.classList.contains('kbd') === up, !!keyboard, { timeout: 5000 })
+      .catch((e) => { throw new Error(`the page did not see its keyboard ${keyboard ? 'come' : 'go'}: ${what}, ${width}x${height}, ${keyboard || 'none'}`, { cause: e }); });
     await page.waitForTimeout(300);
     const under = await page.evaluate((answers) => {
       const dock = document.querySelector('[data-slot="chat-dock"]'), notices = [...document.querySelectorAll('[data-slot="toast"]')].map((n) => n.getBoundingClientRect());
@@ -3113,7 +3118,7 @@ async function noticeClear(page, answers, what) {
       const end = () => { for (const s of document.querySelectorAll('.next-scroll')) s.scrollTop = 1e9; };
       const shown = (e) => e.getClientRects().length > 0, named = (b) => b.getAttribute('aria-label') || b.textContent.trim() || b.placeholder;
       const asked = [...document.querySelectorAll('[data-slot="ask-card"] button, [data-ask-open] button')].filter((b) => shown(b) && answers.includes(named(b)));
-      const free = (b) => { const r = b.getBoundingClientRect(); return !notices.some((n) => r.left < n.right && n.left < r.right && r.top < n.bottom && n.top < r.bottom); };
+      const free = (b) => { const r = b.getBoundingClientRect(); return !notices.some((n) => r.left < n.right && n.left < r.right && r.top < n.bottom && n.top < r.bottom) && !document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[data-slot="toast"]'); };
       // Above a keyboard the answers may not all fit at once: each is scrolled to, as a finger would.
       const reach = (b) => { end(); if (document.body.classList.contains('kbd')) b.scrollIntoView({ block: 'end' }); return free(b); };
       const under = [...asked.filter((b) => !reach(b)), ...[...dock.querySelectorAll('button')].filter((b) => shown(b) && !free(b))];
@@ -3157,10 +3162,16 @@ test("on a phone, a notice leaves an Ask's answers free", { timeout: 120000 }, a
   await ask.waitFor({ timeout: 30000 });
   await page.locator('[data-slot="toast"]:not([data-starting-style])').filter({ hasText: 'Get an alert when a chat needs you?' }).waitFor({ timeout: 30000 });
   await noticeClear(page, ['Wait', 'Ship', 'None of these'], 'an open Ask');
-  // Answered, the notice that is still up goes above the message box.
+  // Answered, with the notice still up: the message box as it grows, by a suggested reply and by a file.
   await ask.getByRole('button', { name: 'Wait', exact: true }).click();
   await ask.waitFor({ state: 'detached', timeout: 15000 });
-  await noticeClear(page, [], 'nothing asked');
+  await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'guess run the tests and tell me what failed' });
+  await page.locator('[data-slot="chat-dock"] [data-slot="next-guess"]').waitFor({ timeout: 20000 });
+  await noticeClear(page, [], 'a suggested reply');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await page.locator('[data-slot="chat-dock"] [data-slot="attach-chip"]').waitFor({ timeout: 10000 });
+  await noticeClear(page, [], 'a file attached');
 });
 
 test('a phone turns alerts on in Settings, picks what it gets, and turns them off; the first chat that waits offers it once', { timeout: 120000 }, async (t) => {
