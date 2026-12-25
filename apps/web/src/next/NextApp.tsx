@@ -248,7 +248,7 @@ type Change = { id: string; path: string; name: string; kind: string; add: numbe
 type ChatMessage = {
   id: string
   role: "user" | "assistant" | "steps" | "lane" // lane: the back lane's line (lane-line.tsx)
-  events?: (Step & { other?: boolean })[] // the line's newest back-lane turns and what other chats sent (other), oldest first
+  events?: (Step & { other?: boolean; cur?: number })[] // the line's newest back-lane turns and what other chats sent (other), oldest first
   dropped?: boolean // older ones are not in it
   other?: boolean // another chat's message: its turn starts here, and it is drawn in the lane's line, not as a row
   author?: string
@@ -1728,7 +1728,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const view = threadScrollRef.current
       if (view?.dataset.threadChat !== h.chat) continue
       let el: HTMLElement | null = null, best = -1
-      for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
+      // What another chat sent is an entry of the lane's line: the line, its older entries, then the entry are opened, one a frame.
+      const line = view.querySelector<HTMLElement>('[data-slot="lane-line"]'), at = line?.dataset.curs?.split(" ").indexOf(String(cursor)) ?? -1
+      if (line && at >= 0) {
+        el = line.querySelector<HTMLElement>(`[data-cur="${cursor}"]`)
+        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), count = line.dataset.curs!.split(" ").length
+        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : rows.length < count ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : rows[at].ariaExpanded === "true" ? null : rows[at])?.click()
+      } else for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
       if (!el) continue
       el.scrollIntoView({ block: "center" })
       // The words where the hit's lines are, else their first place in the message (Markdown may have changed the lines).
@@ -3556,11 +3562,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </div>
                   )
                 }
-                // Hide steps takes the back lane's line with the steps.
+                // Hide steps takes the back lane's turns with the steps and keeps what other chats sent.
                 // The line's entries; one from another chat opens to its words as chat text, as a sent message is drawn.
                 if (msg.role === "lane") {
                   const shown = (hideSteps ? msg.events!.filter((e) => e.other) : msg.events!).map((e) => e.other && e.detail ? { ...e, detail: undefined, body: (
-                    <div data-slot="lane-said" className="whitespace-pre-wrap font-sans text-[13.5px] leading-relaxed text-foreground">
+                    <div data-slot="lane-said" data-cur={e.cur} className="whitespace-pre-wrap font-sans text-[13.5px] leading-relaxed text-foreground">
                       {sentBody(e.detail ?? "", (t) => named(t, activeChat?.names ?? NO_NAMES, false, !!githubRepo))}
                       <div data-slot="msg-controls">{copyOf(e.detail ?? "")}</div>
                     </div>) } : e)
