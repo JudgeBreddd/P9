@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyEvent, prependPage, answerContent } from '../apps/web/src/chat-events.mjs';
-import { toMessages, apply } from '../apps/web/src/next/live-store.mjs';
+import { toMessages, apply, laneStart } from '../apps/web/src/next/live-store.mjs';
 import { cutText, grow, inputText } from '../apps/web/src/helpers.mjs';
 import { inputKept } from '../apps/server/chat.mjs';
 
@@ -572,3 +572,46 @@ test('chat-events: the handover the agent a switched chat left wrote goes on tha
   assert.deepEqual(wrote(t), [undefined, { by: 'p9', why: 'timeout' }]);
 });
 
+
+test('lane line: two turns that other chats\' messages start, with nothing said between them, share one group of steps', () => {
+  const s = chat(), tool = (id) => applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: id, title: 'run ' + id, status: 'completed' }));
+  applyEvent(s, other({ text: 'first job' }, 1));
+  tool('t1');
+  applyEvent(s, other({ text: 'second job' }, 2));
+  tool('t2');
+  assert.deepEqual(drawnLane(s), ['steps 2', 'lane'], 'one group, not two with no row between them');
+  const rows = toMessages(s), start = rows.findLastIndex((m) => m.role === 'user');
+  assert.equal(rows[start].text, 'second job');
+  assert.equal(rows.slice(start + 1).findLast((m) => m.role === 'steps').steps.at(-1).label, 'run t2', 'the newest turn still finds its step after its start');
+  // Something said between them keeps two groups.
+  const said = chat();
+  applyEvent(said, other({ text: 'first job' }, 1));
+  applyEvent(said, up({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'run a', status: 'completed' }));
+  reply(said, 'done', 'm1');
+  applyEvent(said, other({ text: 'second job' }, 2));
+  applyEvent(said, up({ sessionUpdate: 'tool_call', toolCallId: 'b', title: 'run b', status: 'completed' }));
+  assert.deepEqual(drawnLane(said), ['steps 1', 'lane', 'done', 'steps 1']);
+});
+
+test('lane line: an entry says when its message was sent again, is cut between characters, and ends in no bare separator', () => {
+  const s = chat();
+  applyEvent(s, other({ text: 'again', repeat: true }, Date.now()));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d · sent again after a restart, may be a repeat · again$/);
+  applyEvent(s, other({ text: 'x'.repeat(79) + '😀😀' }, Date.now()));
+  assert.match(lineOf(s).events.at(-1).label, /· x{79}😀$/u, 'the cut keeps the whole character');
+  applyEvent(s, other({ text: '\n  \nthe real first line\nmore' }, Date.now()));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d · the real first line$/);
+  applyEvent(s, other({ text: '' }, Date.now()));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d$/);
+});
+
+test('lane line: the opened list starts at the entry it started with, whatever is hidden or dropped before it', () => {
+  const list = (ids) => ids.map((id) => ({ id }));
+  const all = list(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l']);
+  assert.equal(laneStart(all, 'c'), 2, 'opened at the newest 10');
+  assert.equal(laneStart(all.filter((e) => e.id !== 'a'), 'c'), 1, 'one before it went: the same first entry');
+  assert.equal(laneStart([...all, { id: 'm' }], 'c'), 2, 'one that comes in joins the list');
+  assert.equal(laneStart(all.slice(0, 6), 'c'), 0, 'never fewer than the newest 10');
+  assert.equal(laneStart(all.filter((e) => e.id !== 'c'), 'c'), 1, 'its own entry gone: the newest 10');
+  assert.equal(laneStart(all, null), 0, 'Show older lists them all');
+});
