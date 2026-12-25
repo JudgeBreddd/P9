@@ -197,6 +197,7 @@ test('/next Updates popover: Antigravity has its row, with Update when it is beh
     });
     await arrow.click();
     const list = page.locator('[data-slot="updates-list"]');
+    if (width >= 768) await page.mouse.move(width / 2, 200); // off the arrow, so its hover text does not cover the row
     await list.getByText('Antigravity 1.6.4 is out (this computer has 1.5.0).').waitFor();
     await shots('behind');
     await list.getByRole('button', { name: 'Update', exact: true }).click();
