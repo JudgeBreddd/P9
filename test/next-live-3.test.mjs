@@ -1782,6 +1782,11 @@ test('live store: a turn that ends off screen leaves its unseen mark until the c
   b.push(ev(13, A, 'turn-end', { stopReason: 'end_turn' }), ev(14, B, 'turn-end', { stopReason: 'end_turn' }));
   s = await until(store, s => mark(s, B) === 'done');
   assert.equal(mark(s, A), 'failed', 'a turn-end does not wipe the failed mark');
+  // Cleared in the bell, then its next turn ends: marked again.
+  store.dismissUnseen(B);
+  s = await until(store, s => mark(s, B) === null);
+  b.push(ev(15, B, 'turn-end', { stopReason: 'end_turn' }));
+  await until(store, s => mark(s, B) === 'done');
 });
 
 test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Center, a notice waits there until dismissed, a row opens its chat', { timeout: 60000 }, async (t) => {
@@ -1842,6 +1847,97 @@ test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Cen
   await chats.filter({ hasText: 'Codex finished' }).click();
   await center.waitFor({ state: 'detached' });
   await page.locator('[data-slot="bell"][aria-label="Notification Center (2)"]').waitFor({ timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test('/next: the bell\'s x clears one finished or failed chat, Dismiss all the rest and the notices, not a chat that needs you; a front chat\'s finished worker has no row, a failed one has; cleared rows stay gone after a reload', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const id = n => `8888888${n}-8888-4888-8888-888888888888`, [OLD, LEFT, SHELVED, HELPER] = [1, 2, 3, 4].map(n => `7777777${n}-7777-4777-8777-777777777777`);
+  const chat = (n, title, more) => ({ id: id(n), provider: 'claude', title, folder: '/w', project: 'p1', created: T0, used: T0 - n, state: 'idle', ...more });
+  const list = [...LIST.filter(c => c.id === A || c.id === B),
+    chat(1, 'Which port?', { waiting: true }), chat(2, 'Front', { front: true }),
+    chat(3, 'Front worker', { parent: id(2) }), chat(4, 'Its reviewer', { parent: id(3) }), chat(5, 'Broken worker', { parent: id(2) }),
+    chat(6, 'Lead'), chat(7, 'Lead worker', { parent: id(6) }), chat(8, 'Nightly notes'),
+    { ...chat(1, 'Old front', { front: true, archived: true }), id: OLD }, { ...chat(9, 'Old front worker', { parent: OLD }), id: LEFT },
+    { ...chat(9, 'Shelved worker', { parent: id(2), archived: true }), id: SHELVED }, { ...chat(9, 'Its helper', { parent: SHELVED }), id: HELPER },
+    ...Array.from({ length: 70 }, (_, i) => ({ ...chat(9, `Done ${i + 1}`), id: `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, used: T0 - 100 - i }))];
+  await page.addInitScript(({ list, HISTORY, unseen }) => {
+    if (!localStorage.getItem('p9-unseen')) localStorage.setItem('p9-unseen', JSON.stringify(unseen));
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { list, HISTORY, unseen: { [id(3)]: 'done', [id(4)]: 'done', [id(5)]: 'failed', [id(7)]: 'done', [id(8)]: 'done', [LEFT]: 'done', [HELPER]: 'done' } });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const bell = page.locator('[data-slot="bell"]'), center = page.locator('[data-slot="notification-center"]');
+  const counted = n => page.locator(`[data-slot="bell"][aria-label="Notification Center${n ? ` (${n})` : ''}"]`).waitFor({ timeout: 15000 });
+  const rows = center.locator('[data-slot="center-chat"]'), kept = center.locator('[data-slot="center-notice"]');
+  const all = center.getByRole('button', { name: 'Dismiss all' });
+  const x = title => center.locator('li', { hasText: title }).getByRole('button', { name: 'Dismiss', exact: true });
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('p9-unseen')));
+  const shot = async name => {
+    if (process.env.GITHUB_ACTIONS) return;
+    for (const [size, viewport] of [['desk', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) for (const look of ['light', 'dark']) {
+      await page.setViewportSize(viewport);
+      await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark');
+      await page.waitForTimeout(500);
+      console.log(`P9_SHOT ${name}-${size}-${look} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  await counted(6);
+  await page.evaluate(e => window.push(e), ev(9, B, 'stopped', { by: 'idle', minutes: 30 }));
+  await counted(7);
+  await bell.click();
+  await kept.waitFor();
+  assert.deepEqual(await rows.allInnerTexts(), ['Claude needs you\nWhich port?', 'Claude failed\nBroken worker', 'Claude finished\nLead worker', 'Claude finished\nNightly notes', 'Claude finished\nOld front worker', 'Claude finished\nIts helper'],
+    'a worker that finished under a front chat, and one below that, has no row; a failed one has, and so has another lead\'s, and one whose front chat or lead is archived and told nothing');
+  await x('Old front worker').click(); await x('Its helper').click();
+  await counted(5);
+  assert.equal(await x('Which port?').count(), 0, 'a chat that needs you has no x');
+  await shot('bell-clear');
+  // Another window cleared Lead worker: this one's x saves its own chat only and does not write that mark back.
+  await page.evaluate(k => { const all = JSON.parse(localStorage.getItem('p9-unseen')); delete all[k]; localStorage.setItem('p9-unseen', JSON.stringify(all)); }, id(7));
+  await x('Nightly notes').click();
+  await counted(4);
+  assert.equal(await center.isVisible(), true, 'an x leaves the center open and opens no chat');
+  assert.deepEqual(Object.keys(await stored()).sort(), [id(3), id(4), id(5)]);
+  await all.click();
+  await counted(1);
+  assert.deepEqual(await rows.allInnerTexts(), ['Claude needs you\nWhich port?'], 'Dismiss all leaves the chat that needs you');
+  assert.deepEqual([await kept.count(), await all.count()], [0, 0], 'the notices go too, and the button with them');
+  await shot('bell-cleared');
+  await page.reload();
+  await counted(1);
+  await bell.click();
+  await rows.first().waitFor();
+  assert.deepEqual(await rows.allInnerTexts(), ['Claude needs you\nWhich port?'], 'what was cleared stays gone after a reload');
+  // Seventy finished chats: the list scrolls and Dismiss all stays on screen under it, on the phone too.
+  await page.evaluate(ids => localStorage.setItem('p9-unseen', JSON.stringify(Object.fromEntries(ids.map(i => [i, 'done'])))), list.slice(-70).map(c => c.id));
+  await page.reload();
+  await counted(71);
+  await bell.click();
+  await all.waitFor();
+  await shot('bell-long');
+  for (const [width, height] of [[390, 844], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const [button, list70] = [await all.boundingBox(), await center.locator('ul').boundingBox()];
+    assert.ok(button.y >= list70.y + list70.height && button.y + button.height <= height, `under the list and on screen at ${width}: ` + JSON.stringify([button, list70]));
+  }
+  await all.click();
+  await counted(1);
   assert.deepEqual(errors, []);
 });
 
