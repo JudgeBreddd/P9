@@ -39,6 +39,8 @@ export const CATALOG = Object.freeze([
     acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
     // fallback: on a model that cannot run Auto, claude-agent-acp runs Accept edits instead, and says so.
     fallback: Object.freeze({ auto: 'acceptEdits' }),
+    // refused: Auto can be turned off in Claude's own settings, and is then refused; a chat saved in it resumes in Manual.
+    refused: Object.freeze({ auto: 'default' }),
     start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'claude-json', poll: 'claude-sdk', staleMs: STALE, pool: 'claude', hideSignedOut: false, apiPrice: true },
     signedOut: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal, run claude and log in. Then start a new chat.',
     why: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
@@ -84,6 +86,8 @@ export const NARROW = each((a) => a.narrow);
 export const START = each((a) => a.start);
 // The narrower mode an agent is known to run for one it cannot (by mode value); any other different answer is a refusal.
 export const FALLBACK = each((a) => a.fallback ?? {});
+// The mode a resume goes on in when the agent refuses the saved one: the start mode it is in already, never a wider one.
+export const REFUSED = each((a) => a.refused ?? {});
 export const AUTO = each((a) => a.auto);
 // The front chat's name (CAPCOM-PLAN phase 8), the one place it is written: every prompt, tool text, refusal and the
 // /front route that says it reads this, and the window shows what /front answers.
