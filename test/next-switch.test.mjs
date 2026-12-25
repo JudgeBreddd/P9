@@ -54,7 +54,7 @@ test('a started chat\'s menu lists the other agents, and a pick there asks befor
 
   store.setModelConfig({ modelId: 'claude\nquick', agentId: 'claude' });
   s = store.getState();
-  assert.deepEqual(s.switchAsk, { title: 'Switch this chat to Claude?', text: 'Claude gets a handover of this chat; its tool output, pictures and reasoning are not copied.' });
+  assert.deepEqual(s.switchAsk, { title: 'Switch this chat to Claude?', text: 'Claude gets a handover of this chat; pictures, reasoning and most tool output are not copied.' });
   assert.deepEqual(switches(), [], 'nothing is switched before the answer');
   store.answerSwitch('no');
   assert.equal(store.getState().switchAsk, null);
@@ -395,7 +395,7 @@ for (const [name, viewport] of VIEWS) test(`/next draws a switch to another agen
   // The question: Cancel changes nothing; Switch is the plain primary button, and on a phone it is at the bottom.
   const ask = page.locator('[data-slot="switch-ask"]');
   await ask.waitFor();
-  assert.match(await ask.innerText(), /Switch this chat to Claude\?[\s\S]*Claude gets a handover of this chat; its tool output, pictures and reasoning are not copied\./);
+  assert.match(await ask.innerText(), /Switch this chat to Claude\?[\s\S]*Claude gets a handover of this chat; pictures, reasoning and most tool output are not copied\./);
   await shot('ask');
   const box = await ask.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the question fits the screen');

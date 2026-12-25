@@ -2135,6 +2135,32 @@ routes, so the desktop and a paired phone (with its passkey session) can call it
 delete from the chat's menu already does: at most, one chat that was never sent to is gone, and the new chat is in the
 same folder or project.
 
+Switching a started chat's agent (the Model menu; `POST /chat/:id/switch`, on both listeners like the other chat routes)
+keeps the chat, its folder and its rules and changes only the agent it runs on. Nothing starts at the switch: the new
+agent starts with the chat's next message.
+- **No wider mode.** The chat lands on a mode of the new agent no wider than the one it had. When that agent has none
+  as narrow, the switch is refused 409 `mode-refused`. Codex's Plan is not one of its modes but a switch of its own,
+  and it is not carried: a Codex chat that had Plan on lands on the mode it had under Plan, which can act where Plan
+  did not.
+- **Refused with nothing written** while the agent lock is on, during a turn, while the agent waits on your answer or
+  has background tasks, for a chat that is archived, was sent to another machine or is handed off to Remote Control,
+  and for an agent that is signed out or has none of its plan left. A model is taken only with a provider profile, and only one that profile lists.
+- **What the new agent is given.** P9's own record of the chat, built from its ledger and quoted as history under a P9
+  line that says none of it is a message to act on. Pictures and the old agent's reasoning are not copied. Tool
+  calls go as one line each (the command or tool name, its exit code, the paths it named), and two of them also
+  carry what they printed: the end of the latest command's output and of the latest file change's, up to 2,000
+  characters each. So a secret the agent's last command printed is in the record. The agent the chat left may write
+  a handover of its own first (Delegate, "A switched chat's handover"). The chat's divider shows both. A message
+  sent after the switch that no turn answered goes again with the next one, marked as history, and is not on the
+  divider. A switch to a provider profile sends all of it to the profile's address with the next message, as any
+  message to that profile goes there.
+- **Sessions.** The session of the agent the chat left stays on your computer; a switch back resumes it and gives it
+  only what happened since. A profile's address and key go only to that profile's own sessions: its chats, and the
+  hidden sessions it writes in (a handover when the chat leaves it; Git text when it is the writer picked in
+  Settings). Another agent's handover session never gets them.
+- **Only when asked.** You switch from the menu, after a confirm; an agent that started the chat can switch it with
+  `send_chat` (Delegate, "A worker's provider"). P9 never switches a chat by itself.
+
 While a chat is in a project, its agent reads that project's added files without asking you (threat model row N1d:
 putting the chat in the project is the permission): only Claude's read and search tools (Read, Glob, Grep), only paths
 inside that project's own `files/` after links are resolved, answered once each time and never as a lasting rule. The
