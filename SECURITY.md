@@ -2493,8 +2493,8 @@ answers whichever screen the window loaded (https or http only).
   pass `git check-ref-format --branch` and not start with `-`. A branch only `origin` has is fetched by its full name
   first, and all of this is checked again after. Git runs with `--no-overwrite-ignore`, so an ignored file the other
   branch tracks stops the switch instead of being replaced. The repository's `post-checkout` hook runs, as in a terminal.
-  Not seen: a program the user or an ended shell left running there, a chat of another project working there by
-  full path, and a turn that starts while git is switching.
+  Not seen: a program the user or an ended shell left running there, a chat of another project, or one with its
+  own worktree of the repository, working there by full path, and a turn that starts while git is switching.
 - **Work on PR.** `POST /chat/:id/git` with `{ action: 'work-pr', number }` takes a PR number of 1 to 2147483647 (else 400 `bad-pr`) and
   needs the project's linked GitHub checkout (else 409 `github-not-linked`). It reads that PR from the linked repo and refuses one that is not open (`pr-closed`),
   whose head is in another repository (`pr-from-fork`), or whose branch fails `git check-ref-format --branch` or starts
