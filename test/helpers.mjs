@@ -353,3 +353,6 @@ export async function openFiles(page, timeout = 20000) {
   await page.locator('[data-slot="command-item"]', { hasText: 'Toggle files pane' }).first().click();
   await tree.waitFor({ state: 'visible', timeout });
 }
+// The accessible name of a #N link in a message: "#13" until P9 has read its state, then "#13 (open)", "#13 (conflicts)" and
+// so on (refStateWord). P9 reads it once the pointer has rested on the link, so a lookup by "#13" alone can come too late.
+export const linkName = (n) => new RegExp(`^#${n}( \\([a-z ]+\\))?$`);

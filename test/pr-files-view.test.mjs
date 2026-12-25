@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDist, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+import { linkName } from './helpers.mjs';
 
 const HEAD = 'a'.repeat(40), HOME = '/ho' + 'me/sam'; // joined here, so the repository's own scans do not read it as someone's
 const lines = (n, word) => Array.from({ length: n }, (_, i) => `+const ${word}${i + 1} = ${i + 1};`);
@@ -42,7 +43,7 @@ async function openPull(t, { server, browser }, { phone = false, head = HEAD, tr
     } };
   }, { list: LIST, history, pull: { ...PULL, head }, talk: TALK, diff: DIFF, truncated, files, notes });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: linkName(13) }).first();
   for (let left = 6; ; left--) {
     if (!await dialog.count()) await link.click({ timeout: 15000 });
     try { await dialog.getByRole('tab', { name: /^Diff/ }).waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
