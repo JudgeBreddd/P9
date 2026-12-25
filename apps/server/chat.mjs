@@ -48,7 +48,7 @@ import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, agentLabel, handover, unanswered } from './handover.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1968,10 +1968,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O273: the no-write mode (the lock's, a solo turn's) is taken as set only when the answer names it; one the answer does
   // not name is a set that failed, so every path that waits on it (start, toggle, prompt) treats it so. Any other mode the
   // answer leaves out is taken as the one asked for. So session.mode is NARROW only once the agent has confirmed it.
-  // strict (a start): so is every other mode, but for the one an agent is known to run instead (FALLBACK).
+  // strict (a start): so is every other mode, but for the one an agent is known to run instead (FALLBACK), and an answer that
+  // names none from an agent not proven to name it (UNPROVEN).
   const setMode = (session, provider, value = modeFor(provider), tell = true, ms, strict = false) => setOption(session, 'mode', value, (result) => {
     const named = result?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
-    if (named !== value && (value === NARROW[provider] || (strict && (named === undefined || FALLBACK[provider]?.[value] !== named)))) {
+    if (named !== value && (value === NARROW[provider] || (strict && (named === undefined ? !UNPROVEN[provider] : FALLBACK[provider]?.[value] !== named)))) {
       session.mode = named;
       throw strict && !locked ? restoreFailed(modeName(provider, value)) : new Error('The agent did not confirm its no-write mode.');
     }

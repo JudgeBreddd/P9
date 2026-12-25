@@ -2027,7 +2027,8 @@ for (const { how, saved, pick, off } of [{ how: 'the agent ends instead of answe
 }
 
 // O649: a start goes on only when the agent names the mode asked for. A new chat asks for the agent's start mode, and a resume
-// asks for it first too. Another picked mode, once the agent confirms it, starts the chat.
+// asks for it first too. Another picked mode, once the agent confirms it, starts the chat. agy is not proven to name a mode
+// it was set to (UNPROVEN, agents.mjs), so an answer of its that names none has its own test below.
 const START_MODES = [
   { provider: 'claude', name: 'Manual', asked: 'default', run: 'acceptEdits', pick: 'Plan', picked: 'plan' },
   { provider: 'codex', name: 'Auto review', asked: 'agent', run: 'agent-full-access', pick: 'Read-only', picked: 'read-only' },
@@ -2035,7 +2036,7 @@ const START_MODES = [
 ];
 for (const { provider, name, asked, run, pick, picked } of START_MODES) for (const { how, file, holds } of [
   { how: 'answers with another mode', file: 'other-mode', holds: `${asked}=${run}` }, { how: 'names no mode', file: 'quiet-config', holds: '' },
-]) for (const resumed of [false, true]) {
+].filter((c) => provider !== 'agy' || c.file === 'other-mode')) for (const resumed of [false, true]) {
   test(`${resumed ? 'resume' : 'new chat'}: the start stops before sending when ${provider} ${how} for its start mode`, async (t) => {
     let instance = await start(t), after = 0;
     const dir = instance.workspace, id = await create(instance, provider), plain = { text: 'mode' };
@@ -2066,6 +2067,23 @@ for (const { provider, name, asked, run, pick, picked } of START_MODES) for (con
     }
   });
 }
+
+for (const resumed of [false, true]) test(`${resumed ? 'resume' : 'new chat'}: agy naming no mode starts the chat, but never in its no-write mode`, async (t) => {
+  let instance = await start(t), after = 0;
+  const dir = instance.workspace, id = await create(instance, 'agy'), plan = resumed ? await create(instance, 'agy') : id;
+  if (resumed) {
+    await NO_AUTO.send(instance, id, { mode: 'Accept edits' }, 0);
+    after = (await NO_AUTO.send(instance, plan, { mode: 'Plan' }, 0)).end;
+    instance = await NO_AUTO.restartIn(t, instance, 'state-agy-quiet');
+  }
+  await writeFile(path.join(dir, 'quiet-config'), '');
+  const done = await NO_AUTO.send(instance, id, {}, after);
+  assert.equal(NO_AUTO.ran(id, done.seen), resumed ? 'mode:accept-edits' : 'mode:default');
+  await writeFile(path.join(dir, 'calls.log'), '');
+  const reply = await call(instance, `/chat/${plan}/prompt`, 'POST', { text: 'mode', ...(!resumed && { mode: 'Plan' }) });
+  assert.equal(reply.status, resumed ? 502 : 500, reply.text);
+  assert.doesNotMatch(await readFile(path.join(dir, 'calls.log'), 'utf8'), / prompt$/m);
+});
 
 // O32, Codex: resume first sets Codex's own safe mode (contracts.md rule 2), which is a mode event too; the chat still goes
 // back to the mode it was last in, not that one.
