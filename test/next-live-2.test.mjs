@@ -3176,7 +3176,8 @@ test('/next desktop: a chat idle after its turn with a background task counts as
 
 // Remote mode on /next: the old screen's connecting layer and asks, drawn from the status bar's getStatus poll. Each
 // password goes to main once and its field is empty when its window opens again; the chunk loads only in remote mode.
-test('/next remote connect: the connecting layer, the ssh and admin password windows, the window after connecting and the Keep note', { timeout: 90000 }, async (t) => {
+// A /next page whose desktop bridge answers with the status a test sets, for the two remote connect tests.
+async function remotePages(t) {
   const { server, browser } = await openDist(t);
   const errors = [];
   const open = async (status, down = false, hold = false) => {
@@ -3212,16 +3213,14 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   const set = (page, s) => page.evaluate(s => { window.__status = s; }, s);
   const calls = page => page.evaluate(() => window.__calls);
   const box = { mode: 'server', host: 'box' };
+  return { errors, open, set, calls, box };
+}
 
-  // This computer: the remote chunk is never fetched.
-  let { page, scripts } = await open({ status: 'ok' });
-  await page.locator('[data-slot="daemon-status"]').getByText('Daemon connected', { exact: true }).waitFor();
-  assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 0, 'no remote chunk on this computer');
-  await page.close();
-
+test('/next remote connect over loaded chats: a late status opens no layer, a typed key chooses nothing, a login that stopped shows', { timeout: 90000 }, async (t) => {
+  const { errors, open, set, calls, box } = await remotePages(t);
   // The remote's chats are in while a status asked before the tunnel was up still says connecting: no layer over them, and
   // typing goes on. The layer used to open there with its one button focused, so a typed space went back to this computer.
-  ({ page, scripts } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }, false, true));
+  let { page, scripts } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }, false, true);
   const draft = page.locator('[data-slot="chat-dock"] textarea');
   await draft.click(); await page.keyboard.type('A long');
   await page.evaluate(() => { window.__hold = false; for (const go of window.__held.splice(0)) go(); });
@@ -3265,6 +3264,17 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await set(page, { status: 'unavailable', mode: 'server', host: 'other', error: 'server-connecting' });
   await page.locator('[data-slot="connecting"]').getByText('Connecting to other', { exact: true }).waitFor({ timeout: 8000 });
   assert.equal(await page.getByText('Connected to other', { exact: true }).count(), 0);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('/next remote connect: the connecting layer, the ssh and admin password windows, the window after connecting and the Keep note', { timeout: 90000 }, async (t) => {
+  const { errors, open, set, calls, box } = await remotePages(t);
+
+  // This computer: the remote chunk is never fetched.
+  let { page, scripts } = await open({ status: 'ok' });
+  await page.locator('[data-slot="daemon-status"]').getByText('Daemon connected', { exact: true }).waitFor();
+  assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 0, 'no remote chunk on this computer');
   await page.close();
 
   // Connecting, with no chats yet: the layer, its title and the old words; Use this computer instead goes back.
