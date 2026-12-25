@@ -31,6 +31,7 @@ export const WHATS_NEW = {
     "Updates: an old Claude Code or Codex no longer asks for a terminal command unless its Update button did not work.",
     "Alerts on your phone when a chat needs you, even with P9 closed. Turn them on there in Settings > Alerts.",
     "A dim picture of space glows slowly behind your chats. Turn it off in Settings > General, under Theme.",
+    "The bell: an x clears a finished or failed chat, and Dismiss all clears those and the notices, not what needs you.",
     "With two or more machines linked, each chat in the sidebar says which machine it is on, by name.",
     "Switch a chat to another agent from its Model menu: the conversation stays, and the new agent gets a handover.",
     "With machines linked, a chip in the message box picks where a new chat runs. Hold in Settings keeps a machine out.",
