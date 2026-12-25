@@ -52,7 +52,7 @@ function Write({ at, label, verb, as, post, always, children }: { at: string; la
   </div>
 }
 
-export function GithubComments({ where, pull, call, stamp, refresh, jump, card, flat, count }: {
+export function GithubComments({ where, pull, call, stamp, refresh, jump, card, flat, onRead }: {
   /** The repository and number, as in owner/name#1. */
   where: string
   pull: boolean
@@ -67,8 +67,8 @@ export function GithubComments({ where, pull, call, stamp, refresh, jump, card, 
   card: (c: Said, later: Said[], end: React.ReactNode) => React.ReactNode
   /** The view's own flat list: what shows when this read is not there. */
   flat: React.ReactNode
-  /** How many this read found. */
-  count: (n: number) => void
+  /** What it read, and whether some was left out; null when the read is not there. */
+  onRead: (read: { comments: Said[]; cut: boolean; old: boolean } | null) => void
 }) {
   const [answer, setAnswer] = React.useState<CommentsAnswer | null>(null)
   const [old, setOld] = React.useState(false)
@@ -87,7 +87,7 @@ export function GithubComments({ where, pull, call, stamp, refresh, jump, card, 
   React.useEffect(() => { void load() }, [stamp, again]) // eslint-disable-line react-hooks/exhaustive-deps
   const v = answer?.status === 200 ? answer.body as Talk : null
   const all = React.useMemo(() => v ? [...v.comments, ...v.reviews, ...v.threads.flatMap((t) => t.comments)].sort((a, b) => (a.at ?? "").localeCompare(b.at ?? "")) : [], [v])
-  React.useEffect(() => { if (v) count(all.length) }, [all]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (answer) onRead(v && { comments: all, old, cut: v.missing.comments + v.missing.reviews + v.missing.threads > 0 || v.threads.some((t) => t.missing > 0) }) }, [answer, old]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // What the view already has stays readable while this is on its way.
   if (!answer) return <><p role="status" className="mb-2 text-xs text-muted-foreground">Reading replies and threads…</p>{flat}</>

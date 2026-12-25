@@ -41,6 +41,11 @@ the Node it carries. No administrator rights, nothing outside the home folder. I
 and cookie are in the owner-only .p9 folder of the home folder. A Mac has no memory limit
 for chats, and P9 says so.
 
+On a Mac the Dev Focus editor server runs in a process group of its own, with no scope or job
+around it. Stopping it lists what it started and ends that too, terminals included, and one a
+crashed P9 left behind is ended at the next start. A process whose parent ended before the stop is
+not on that list and lives on.
+
 P9 serializes its own saves per file and checks the content hash before replacement.
 It writes and syncs a temporary file in the target directory, rechecks the path and
 content, renames it over the target, then syncs the directory. Existing permission
@@ -534,7 +539,7 @@ enrollment mutation; a missing or different Origin is 403.
   - **Where P9 sends.** Only https, on the usual port, to `push.apple.com` and its subdomains, `fcm.googleapis.com` and
     `push.services.mozilla.com` and its subdomains. Any other address is refused when it is saved and checked again before
     each send, and a redirect is not followed, so a device cannot aim P9 at another server.
-  - **What an alert holds:** the chat's title, one of five fixed lines ("Needs your approval"), the chat's id and how many
+  - **What an alert holds:** the chat's title, one of five fixed lines ("This chat needs your approval"), the chat's id and how many
     things wait on you. Never replies, commands, questions or file names. It is encrypted for that one browser; the push
     company sees the device's address there, this computer's internet address, P9's public key and project page, the size,
     the time, and a per-chat code (the chat's id) that lets a newer alert replace an older one. The title shows on a
@@ -2508,6 +2513,14 @@ answers whichever screen the window loaded (https or http only).
   - *Run again asks first*, since it uses CI minutes. It is pinned to the commit you were shown and stops if newer ones
     came. A double press starts one run. An answer that never came is looked up, and said to be unknown if it still is
     not clear.
+- **Pull request marks.** The pull request view marks likely personal info (home folders, email addresses, private network
+  addresses, phone numbers, keys and your own words) in its description, comments and the diff's added lines. It is a
+  hint, never a promise: it blocks nothing and says "It can miss things", and what was cut or not read is named as not
+  checked. The check runs in the page. Your words are kept on this machine (prefs `pr-words`, `GET`/`POST /pr-words`,
+  desktop and phone, at most 5,000 characters): no agent tool reads them, no log has them and GitHub is never sent them.
+  Dismiss stops one mark counting in that pull request, on every device that opens this P9. P9 keeps only a SHA-256 of the mark and
+  its whole line (prefs `pr-dismissed:<repo>#<number>`, `GET`/`POST /pr-dismissed`, the newest 2,000), so a changed line
+  is flagged again. No agent tool reads or sets it, and a list that cannot be read hides nothing.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
