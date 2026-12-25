@@ -65,8 +65,18 @@ if ($Rollback) {
     # The task is started again whatever happens here (finally): a failure must not leave the daemon down.
     try {
       Stop-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction SilentlyContinue
-      $daemons = { Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.ExecutablePath -like ((Join-Path $root 'daemon') + '\*\node.exe') } }
-      & $daemons | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+      # That ends only conhost.exe. The launcher's PowerShell lives on, and one the installer started a moment ago has no
+      # node.exe yet: ending node.exe alone let it start one afterwards. So both are ended, until neither is left.
+      $launch = Join-Path $PSScriptRoot 'p9-launch.ps1'
+      $daemons = { Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'powershell.exe'" | Where-Object {
+        if ($_.Name -eq 'node.exe') { $_.ExecutablePath -like ((Join-Path $root 'daemon') + '\*\node.exe') }
+        else { $_.ProcessId -ne $PID -and ([string]$_.CommandLine).Contains($launch) -and $_.CommandLine -like '* -Payload *' } } }
+      for ($try = 0; $try -lt 10; $try++) {
+        $left = @(& $daemons)
+        if (-not $left.Count) { break }
+        Note ('stopping ' + (($left | ForEach-Object { $_.Name + ' ' + $_.ProcessId }) -join ', '))
+        $left | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
+      }
       # p9.db is swapped only under a stopped daemon: one still writing would lose what it writes to the old file.
       if (@(& $daemons).Count) { Note 'the daemon did not stop; p9.db left as is' } else {
         $env:P9_BACK_LEDGER = Join-Path $daemon 'apps\server\ledger.mjs'; $env:P9_BACK_FILE = Join-Path $root 'p9.db'
