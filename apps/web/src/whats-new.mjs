@@ -27,6 +27,7 @@ export const WHATS_NEW = {
     "A pull request and the lists of them open at once, as P9 last read them; the lists then keep up by themselves.",
     "Claude's guess at your next message shows in grey in the empty box: Tab, or a tap on the phone, puts it in.",
     "Blue is running, amber waits on you, a chat's Stop reddens when pointed at, and the Updates arrow fills as P9 downloads.",
+    "A pull request's news wakes its chat: checks finished, a conflict or a review. Turn it off in Settings > Chat Focus.",
     "Codex can guess your next message too. Turn it on in Settings > Chat Focus; it uses a bit more of your Codex plan.",
     "Updates: an old Claude Code or Codex no longer asks for a terminal command unless its Update button did not work.",
     "Alerts on your phone when a chat needs you, even with P9 closed. Turn them on there in Settings > Alerts.",

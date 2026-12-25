@@ -117,7 +117,7 @@ export function ModelMenu({
   permissions?: PermissionChoice[]
   // One line over the lists: a list still loading or failed, or a pick that takes effect with the next message.
   note?: string
-  // An empty chat: the click on an agent's name moves the chat there when it, or the chat's own agent, lists no model to pick.
+  // An empty chat: the click on another agent's name moves the chat there.
   byName?: boolean
   className?: string
 }) {
@@ -134,9 +134,8 @@ export function ModelMenu({
 
   // A rail with nothing in it (no stars yet, or an agent this chat's menu does not list) opens on the chat's own agent.
   // An agent whose name is the pick (byName) looks selected only once the chat is on it.
-  const lists = (id: string) => models.some((m) => m.agentId === id)
-  const picksByName = (id: string) => byName && id !== config.agentId && !(lists(id) && lists(config.agentId))
-  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : lists(railFilter) && !picksByName(railFilter)
+  const picksByName = (id: string) => byName && id !== config.agentId
+  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : !picksByName(railFilter) && models.some((m) => m.agentId === railFilter)
   const rail = !railHas && config.agentId ? config.agentId : railFilter
   const filteredByRail = models.filter((m) => {
     if (rail === "favorites") return m.favorite

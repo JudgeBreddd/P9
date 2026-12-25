@@ -16,7 +16,7 @@ type Label = { name: string; color: string | null; needs: boolean }
 type Item = {
   number: number; title: string; author: string; bot: boolean; opened: string; updated: string; labels: Label[]; assignees: string[]
   repo: string; needs: boolean
-  draft?: boolean; branch?: string; checks?: string | null; mergeable?: string; additions?: number; deletions?: number; comments?: number
+  draft?: boolean; branch?: string; checks?: string | null; mergeable?: string; additions?: number; deletions?: number; comments?: number; wakeStopped?: boolean
   chat: { id: string; title: string; state: string } | null; stalled: string | null
 }
 type Opened = Pick<Item, "repo" | "number"> & Partial<Item>
@@ -82,6 +82,7 @@ function Row({ x, now, many, onOpen, onChat }: { x: Item; now: number; many: boo
           <span>{x.author || "deleted account"}</span>
           {x.draft && <span>Draft</span>}
           {x.mergeable === "CONFLICTING" && <span>Conflicts</span>}
+          {x.wakeStopped && <span className="text-(--status-amber)">P9 stopped waking its chat</span>}
           {!!x.comments && <span>{count(x.comments, "comment")}</span>}
           {!!x.assignees.length && <span>Assigned to {x.assignees.join(", ")}</span>}
           <span>Changed {span(now - Date.parse(x.updated))} ago</span>

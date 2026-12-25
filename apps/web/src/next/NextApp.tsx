@@ -113,6 +113,7 @@ import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { chosenName, machineLine, machineName, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
@@ -567,6 +568,7 @@ type ChatThread = {
   pinned: boolean
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
+  prWake?: boolean // live: false once its menu turned off waking for its PR's news
   links?: string[] // live: the chats it is linked to, the newest first
   names?: { title: string; agent?: string }[] // live, the open chat: linked chats' names its messages may hold
   usedAt?: number
@@ -714,7 +716,8 @@ type Store = ReturnType<typeof createFakeStore>
 // pane, so a chat's unsent words stay with it in either pane and a handed-back message goes in its box once.
 type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
 export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: boolean; drafts: Drafts }; demo?: Store } = {}) {
-  const [store, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
+  const [own, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
+  const store = pane?.store ?? own // a pane whose chat is replaced is handed the new chat's
   const storeRef = React.useRef(store)
   storeRef.current = store
   const [isPhone] = React.useState(onPhone)
@@ -767,7 +770,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The Preview panel: a macro's preview address, from its row's Open preview or a run with Open preview on run.
   // Each open is a new one (n), so a run of the same macro loads its page again.
   const [preview, setPreview] = React.useState<(import("./preview").PreviewAt & { n: number }) | null>(null)
-  const showPreview = (at: import("./preview").PreviewAt) => { setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); setCardsPref(true) }
+  const showPreview = (at: import("./preview").PreviewAt) => { showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); setCardsPref(true) }
   // A window under 1400px at start opens with the cards closed, so the chat has the full width; the header button opens them.
   const [roomy] = React.useState(() => typeof window === "undefined" || window.innerWidth >= 1400)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
@@ -1268,7 +1271,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [activeChat?.id, activeChat?.loading, messageCount > 0, drawnWhole]) // not the count: each new row would put the full draw off
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
-  // Pinned, it stays at the top of the side stack beside its own chat; full, the view fills the window; list, it was opened
+  // Pinned, it stays at the top of the side stack (under an open preview) beside its own chat; full, the view fills the window; list, it was opened
   // from the Artifacts panel, so Back to list returns there. Stepping versions of the open artifact keeps all three.
   const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean; pinned?: boolean; full?: boolean; list?: boolean } | null>(null)
   const artPinned = !!artifact?.open && !!artifact.pinned && artifact.chat === activeChat?.id
@@ -1277,7 +1280,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
   // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
   // them (pane.clear), so neither column runs under them.
-  const [split, setSplit] = React.useState<{ on: boolean; id: string | null }>({ on: false, id: null })
+  // next: the chat that replaces it (another agent picked while it was empty), shown once the list has it; key: the pane
+  // stays the same one through that, its open menu too.
+  const [splitAt, setSplit] = React.useState<{ on: boolean; id: string | null; next?: string; key?: string | null }>({ on: false, id: null })
+  const split = chats.some((c) => c.id === splitAt.next) ? { ...splitAt, id: splitAt.next! } : splitAt
   const splitShown = !pane && isDesktop && !isPhone && snap.focus === "chat" && split.on && chats.some((c) => c.id === split.id)
   const clearCards = !pane && floatStack && hasRightPanel && !splitShown
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
@@ -1508,7 +1514,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
-    if (!pane) setSplit((s) => (s.id === old ? { ...s, id } : s)) // a replaced right-pane chat stays in the right pane
+    if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
     chatsSeen.current = chatsSeen.current.map((x) => (x === old ? id : x))
     for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
@@ -2143,7 +2149,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [picture, setPicture] = React.useState<PictureAt | null>(null)
   // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
   const [notes, setNotes] = React.useState<ArtNotes | null>(null)
-  const openArtifact = (a: Artifact, list?: boolean) => {
+  // auto: a turn's end opened it, not a press, so the cards someone is reading stay where they are.
+  const openArtifact = (a: Artifact, list?: boolean, auto?: boolean) => {
+    if (a.mode === "pinned" && !auto) showTop()
     const chat = activeChat?.id ?? "", key = `${chat}\n${noteKind(a.kind)}\n${a.src}`
     setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
     // Pinned shows in the side cards, so they open as Pin's button opens them.
@@ -2167,7 +2175,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {artifact.list && !inPanel && <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => { setArtifact({ ...artifact, open: false, full: false }); setShowArtifacts(true) }}>Back to list</Button>}
       <Button type="button" variant={artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.pinned} className="shrink-0"
         title={artifact.pinned ? "Back into its own window" : "Keep it open beside this chat"}
-        onClick={() => { if (!artifact.pinned) setCardsPref(true); setArtifact({ ...artifact, open: true, full: false, pinned: !artifact.pinned }) }}>Pin</Button>
+        onClick={() => { if (!artifact.pinned) { setCardsPref(true); showTop() } setArtifact({ ...artifact, open: true, full: false, pinned: !artifact.pinned }) }}>Pin</Button>
       <Button type="button" variant={artifact.full ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.full} className="shrink-0"
         onClick={() => setArtifact({ ...artifact, open: true, pinned: false, full: !artifact.full })}>Full screen</Button>
     </>
@@ -2195,7 +2203,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
     found.forEach((a) => seen.add(artSig(a)))
     const last = found.at(-1), mine = artifact?.open && artifact.chat === c.id
-    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length && !notes?.draft.trim() && !notes?.sel))) { openArtifact(last); turnSeen.current.open = false }
+    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length && !notes?.draft.trim() && !notes?.sel))) { openArtifact(last, undefined, true); turnSeen.current.open = false }
   }, [activeChat?.id, activeChat?.state, activeChat?.loading, activeChat?.messages?.[0], activeChat?.messages?.at(-1)]) // eslint-disable-line react-hooks/exhaustive-deps
   // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
   const sendNotes = () => {
@@ -2443,6 +2451,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
           <MessageCircleQuestionIcon />{t.askable ? "Close to questions" : "Open to questions"}
         </DropdownMenuItem>
+        {githubOf(t) && <DropdownMenuItem data-slot="chat-pr-wake" onClick={() => chatAct(t, "prWake", t.prWake === false)}>
+          <ZapIcon />{t.prWake === false ? "Wake on PR news" : "Don't wake on PR news"}
+        </DropdownMenuItem>}
         <DropdownMenuItem variant="destructive" onClick={() => setDeleting(t)}><Trash2Icon />Delete…</DropdownMenuItem>
         {snap.projects.length > 0 && <p className="px-1.5 py-1 text-[11.5px] leading-snug text-muted-foreground">It reads a project's instructions and files from its next message; its folder and files stay where they are.</p>}
       </DropdownMenuContent>
@@ -2947,7 +2958,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     )
 
     return (
-      <div data-slot="right-panel-stack" className="flex flex-col gap-3">
+      <div ref={holdPlace} data-slot="right-panel-stack" className="flex flex-col gap-3">
+        {/* First, so a page is read whole at the top of the stack, not under the cards. */}
+        {preview && (
+          <div className={wrapClass}>
+            <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
+          </div>
+        )}
         {/* A pinned artifact, beside its own chat only; it comes back when that chat is opened again. */}
         {artifact && artPinned && (
           <div className={wrapClass}>
@@ -2956,12 +2973,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>
               </div>
             </Panel>
-          </div>
-        )}
-        {/* First, so a page is read whole at the top of the stack, not under the cards. */}
-        {preview && (
-          <div className={wrapClass}>
-            <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
           </div>
         )}
 
@@ -4150,7 +4161,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           </div>
         )}
       </main>
-      {splitShown && splitStore && <NextApp key={split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
+      {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
 
       {/* Desktop right-side floating glass overlay: sits above everything in main area */}
       {floatStack && hasRightPanel && (
