@@ -174,3 +174,16 @@ export async function fadesWhole(page, slot, close, during = async () => {}) {
   await held.evaluate((e, s) => { document.querySelector(s).getAnimations().forEach((a) => a.finish()); e.remove(); }, sel);
   await win.waitFor({ state: 'detached' });
 }
+
+// Puts an open file, artifact or pull request (its slot, or its locator) out of sight as a user would, unsaved text and all: from the side panel to its Files tab, or
+// with no Files tab by hiding the panel; from a window with Escape.
+export async function putAway(page, view = 'file-editor') {
+  const side = page.locator('[data-slot="side-panel"]'), tree = side.locator('[data-tab="tree"]');
+  if (await tree.count()) await tree.click();
+  else if (await side.count()) await page.getByRole('button', { name: 'Toggle side panel' }).click();
+  else await page.keyboard.press('Escape');
+  await (typeof view === 'string' ? page.locator(`[data-slot="${view}"]`) : view).waitFor({ state: 'detached' });
+}
+
+// A pull request's or issue's view, or the list of them, by its title: a window, or the side panel's tab in front.
+export const refView = (page, name) => page.getByRole('dialog', { name }).or(page.locator('[data-slot="side-view"]').filter({ has: page.getByRole('heading', { name }) }));

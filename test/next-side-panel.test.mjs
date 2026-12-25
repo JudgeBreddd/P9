@@ -1,0 +1,203 @@
+// The side panel beside the chat (next/side-panel.tsx): what opens as a tab, tabs kept by chat and across a reload, unsaved
+// text, the keyboard, an Ask arriving while it is open, and the widths and layouts that keep the windows.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { A, B, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
+import { fileTextIs } from './file-text.mjs';
+import { linkName } from './helpers.mjs';
+
+const F = '```';
+const HISTORY = [
+  ev(1, A, 'user', { text: 'What changed?' }),
+  ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit app.js', kind: 'edit', status: 'completed', content: [{ type: 'diff', path: '/w/src/app.js', oldText: 'let a = 1\n', newText: 'let a = 2\n' }] }),
+  chunk(3, A, `See #13 and \`notes.md\` and \`src/app.js\`.\n\n${F}html artifact panel Price table\n<h1>Prices</h1>\n${F}\n`),
+  ev(4, A, 'turn-end', { stopReason: 'end_turn' }),
+  ev(5, B, 'user', { text: 'Old question' }), chunk(6, B, 'Old answer.'), ev(7, B, 'turn-end', { stopReason: 'end_turn' }),
+];
+
+async function open(t, { width = 1440, height = 900 } = {}) {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width, height } }), errors = [];
+  page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push('console: ' + m.text()));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const queue = []; let wake = null;
+    window.__push = (...e) => { queue.push(...e); wake?.(); };
+    window.saves = [];
+    const disk = { 'notes.md': 'first\nsecond\n', 'src/app.js': 'let a = 2\n' };
+    const repo = 'example/shop';
+    window.p9 = {
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo, folder: 'checkout' } }] } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 7 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 7 } };
+        if (action === 'events') {
+          if (!queue.length) await new Promise((r) => { wake = r; });
+          const events = queue.splice(0);
+          return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map((e) => e.cursor)) } };
+        }
+        if (action === 'chatPaths') return { status: 200, body: { found: body.paths.filter((p) => disk[p]).map((p) => ({ text: p, real: '/w/' + p, type: 'text', rel: p })) } };
+        if (action === 'githubReference') return { status: 200, body: { repo, number: Number(body.number), title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, methods: ['squash'], head: 'a'.repeat(40), url: `https://github.com/${repo}/pull/13`, comments: [], checks: [] } };
+        return new Promise(() => {});
+      },
+      mission: async (action, body) => {
+        if (action === 'read') return { status: 200, body: { content: disk[body.path], hash: 'h' } };
+        if (action === 'list') return { status: 200, body: { entries: body.path === 'src' ? [{ name: 'app.js' }] : [{ name: 'src', directory: true }, { name: 'notes.md' }] } };
+        if (action === 'save') { window.saves.push(body); disk[body.path] = body.content; return { status: 200, body: { hash: 'h2' } }; }
+        return new Promise(() => {});
+      },
+    };
+  }, { LIST: LIST.map((c) => c.id === B ? { ...c, project: 'p1' } : c), HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const reply = page.locator('[data-reply]').first();
+  await reply.getByRole('button', { name: linkName(13) }).waitFor({ timeout: 15000 });
+  const dark = (on) => page.evaluate((d) => document.documentElement.classList.toggle('dark', d), on);
+  await dark(true);
+  const panel = page.locator('[data-slot="side-panel"]');
+  return { page, errors, panel, dark,
+    pr: () => reply.getByRole('button', { name: linkName(13) }).click(),
+    file: (p) => reply.locator(`[data-path-link][data-path="${p}"]`).click(),
+    artifact: () => page.getByRole('button', { name: 'Open the artifact Price table' }).first().click(),
+    chat: (name) => page.locator('[data-slot="sidebar-thread-card"]', { hasText: name }).click(),
+    tabs: () => panel.getByRole('tab').evaluateAll((all) => all.map((e) => (e.ariaSelected === 'true' ? '*' : '') + e.dataset.tab)),
+    shot: async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); } } };
+}
+
+test('/next side panel: each kind opens as one tab beside the chat, the cards hide and come back, and each chat keeps its own across a reload', { timeout: 120000 }, async (t) => {
+  const { page, errors, panel, dark, pr, file, artifact, chat, tabs, shot } = await open(t);
+  const cards = page.getByRole('button', { name: /^Artifacts \(\d+\)$/ }), box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await cards.waitFor();
+  await pr();
+  await panel.getByRole('button', { name: 'Merge pull request…' }).waitFor();
+  assert.equal(await cards.count(), 0, 'the cards are hidden while it is open');
+  assert.equal(await page.getByRole('dialog').count(), 0, 'no window over the chat');
+  await shot('side-pr-1440');
+  await file('notes.md'); await fileTextIs(page, 'second');
+  await shot('side-file-1440');
+  await artifact(); await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Prices' }).waitFor({ timeout: 15000 });
+  await shot('side-artifact-1440');
+  await panel.getByRole('button', { name: 'Open in a new tab' }).click();
+  await page.getByRole('menuitem', { name: 'Files' }).click();
+  await panel.locator('[data-slot="files-panel"] [data-file="notes.md"]').waitFor();
+  await shot('side-tree-1440');
+  const all = ['ref:13', 'file:notes.md', 'artifact:Price table', '*tree'];
+  assert.deepEqual(await tabs(), all);
+  // Opened again: gone to.
+  await pr(); await file('notes.md'); await artifact();
+  assert.deepEqual(await tabs(), ['ref:13', 'file:notes.md', '*artifact:Price table', 'tree']);
+  // Sizes: the chat and the panel each keep their room, and nothing leaves the window.
+  for (const width of [1280, 1920]) for (const skin of ['dark', 'light']) {
+    await page.setViewportSize({ width, height: 900 }); await dark(skin === 'dark');
+    for (const id of ['ref:13', 'file:notes.md', 'artifact:Price table', 'tree']) {
+      await panel.locator(`[data-tab="${id}"]`).click();
+      await panel.locator('[data-slot="side-view"]').waitFor();
+      await shot(`side-${id.split(':')[0]}-${width}-${skin}`);
+    }
+    const p = await panel.boundingBox(), b = await box.boundingBox();
+    assert.ok(p.width >= 340 && p.x + p.width <= width && b.x + b.width <= p.x + 1, `${width}: ${JSON.stringify([p, b])}`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 }); await dark(true);
+  // Another chat has none; back, and after a reload, they are as they were.
+  await chat('Old chat'); await page.getByText('Old answer.', { exact: true }).waitFor();
+  assert.equal(await panel.count(), 0); await cards.or(page.locator('[data-slot="workspace-folder-btn"]')).first().waitFor();
+  await chat('Deploy check'); await panel.waitFor();
+  const kept = ['ref:13', 'file:notes.md', 'artifact:Price table', '*tree'];
+  assert.deepEqual(await tabs(), kept);
+  await page.reload(); await panel.waitFor({ timeout: 15000 });
+  assert.deepEqual(await tabs(), kept, 'after a reload');
+  await panel.locator('[data-tab="artifact:Price table"]').click();
+  await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Prices' }).waitFor({ timeout: 15000 });
+  // The cards' button keeps the tabs; the last tab closed closes the panel, and the cards are back.
+  await panel.getByRole('button', { name: 'Show the side cards' }).click();
+  await cards.waitFor(); assert.equal(await panel.count(), 0);
+  await page.getByRole('button', { name: 'Toggle side panel' }).click(); await panel.waitFor();
+  for (const id of ['ref:13', 'file:notes.md', 'artifact:Price table', 'tree']) await panel.locator(`[data-tab="${id}"]`).click({ button: 'middle' });
+  await panel.waitFor({ state: 'detached' }); await cards.waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('/next side panel: unsaved text outlives a tab, a chat and a hidden panel, and closing its tab asks', { timeout: 90000 }, async (t) => {
+  const { page, errors, panel, pr, file, chat, tabs, shot } = await open(t);
+  await file('notes.md'); await fileTextIs(page, 'second');
+  const text = page.locator('[data-slot="file-text"] .cm-content'), dot = panel.locator('[data-tab="file:notes.md"] [data-slot="tab-unsaved"]');
+  await text.click(); await page.keyboard.press('Control+End'); await page.keyboard.type('third');
+  await dot.waitFor();
+  await pr(); await panel.locator('[data-tab="file:notes.md"]').click(); await fileTextIs(page, 'third');
+  await chat('Old chat'); await panel.waitFor({ state: 'detached' });
+  await chat('Deploy check'); await fileTextIs(page, 'third');
+  await panel.getByRole('button', { name: 'Show the side cards' }).click();
+  await page.getByRole('button', { name: 'Toggle side panel' }).click(); await fileTextIs(page, 'third');
+  const ask = page.locator('[data-slot="side-unsaved"]'), x = panel.locator('[data-slot="side-tab"]', { has: page.locator('[data-tab="file:notes.md"]') }).locator('[data-slot="side-tab-close"]');
+  await x.click(); await ask.waitFor(); await shot('side-unsaved');
+  await ask.getByRole('button', { name: 'Keep editing' }).click(); await ask.waitFor({ state: 'detached' });
+  await fileTextIs(page, 'third'); await dot.waitFor();
+  await x.click(); await ask.getByRole('button', { name: 'Discard and close' }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-tab="file:notes.md"]'));
+  assert.deepEqual(await tabs(), ['*ref:13']);
+  await file('notes.md'); await fileTextIs(page, 'second');
+  assert.ok(!(await text.innerText()).includes('third'), 'discarded');
+  assert.deepEqual(await page.evaluate(() => window.saves), [], 'nothing saved by itself');
+  assert.deepEqual(errors, []);
+});
+
+test('/next side panel: arrows, Enter, Delete and Escape; dragged width kept; an Ask and an artifact arriving do not take its place', { timeout: 90000 }, async (t) => {
+  const { page, errors, panel, pr, file, artifact, tabs, shot } = await open(t);
+  await pr(); await file('notes.md'); await artifact();
+  const at = () => page.evaluate(() => document.activeElement?.dataset.tab ?? document.activeElement?.getAttribute('aria-label'));
+  await panel.locator('[data-tab="artifact:Price table"]').focus();
+  await page.keyboard.press('ArrowRight'); assert.equal(await at(), 'ref:13', 'round to the first');
+  assert.deepEqual(await tabs(), ['ref:13', 'file:notes.md', '*artifact:Price table'], 'arrows move, they do not open');
+  await page.keyboard.press('Enter'); assert.equal((await tabs())[0], '*ref:13');
+  await page.keyboard.press('Delete');
+  await page.waitForFunction(() => document.activeElement?.dataset.tab === 'file:notes.md');
+  assert.deepEqual(await tabs(), ['*file:notes.md', 'artifact:Price table']);
+  await page.keyboard.press('Escape');
+  assert.equal(await at(), 'Message composer'); assert.equal(await panel.count(), 1, 'Escape leaves it open');
+  // Dragged over the artifact's frame, which must not take the pointer.
+  await panel.locator('[data-tab="artifact:Price table"]').click();
+  await page.locator('[data-slot="artifact-view"] iframe').waitFor();
+  const before = await panel.boundingBox(), grip = await page.getByRole('separator', { name: 'Resize side panel' }).boundingBox();
+  const drag = async (by) => { const g = await page.getByRole('separator', { name: 'Resize side panel' }).boundingBox(); await page.mouse.move(g.x + g.width / 2, g.y + 200); await page.mouse.down(); await page.mouse.move(g.x + by, g.y + 200, { steps: 12 }); await page.mouse.up(); };
+  assert.ok(grip);
+  await drag(-80); const wide = await panel.boundingBox();
+  assert.ok(Math.abs(wide.width - before.width - 80) < 12, `wider: ${before.width} to ${wide.width}`);
+  await drag(120); const thin = await panel.boundingBox();
+  assert.ok(thin.width < wide.width - 60, `narrower, over the frame: ${wide.width} to ${thin.width}`);
+  await page.waitForTimeout(400);
+  await page.reload(); await panel.waitFor({ timeout: 15000 });
+  assert.ok(Math.abs((await panel.boundingBox()).width - thin.width) < 6, 'the width is kept');
+  // An Ask arrives: its block is in the chat, on screen, beside the panel.
+  const id = '55555555-5555-4555-8555-555555555555';
+  await page.evaluate((e) => window.__push(e), ev(8, A, 'ask', { id, chat: A, folder: '/w', question: 'Ship it tonight?', options: ['Yes', 'No'], at: new Date().toISOString(), state: 'open' }));
+  const block = page.locator(`[data-ask-block="${id}"]`);
+  await block.getByRole('button', { name: 'Yes', exact: true }).waitFor({ timeout: 10000 });
+  await page.waitForFunction((id) => { const r = document.querySelector(`[data-ask-block="${id}"]`).getBoundingClientRect(), p = document.querySelector('[data-slot="side-panel"]').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= p.left; }, id, { timeout: 5000 });
+  await shot('side-ask-arrives');
+  // An artifact from the agent waits behind the tab being read.
+  await page.evaluate((e) => window.__push(...e), [ev(9, A, 'user', { text: 'Another' }), chunk(10, A, `Here:\n\n${F}html artifact panel Second\n<h1>Two</h1>\n${F}\n`), ev(11, A, 'turn-end', { stopReason: 'end_turn' })]);
+  await panel.locator('[data-tab="artifact:Second"] [data-slot="tab-fresh"]').waitFor({ timeout: 10000 });
+  assert.deepEqual(await tabs(), ['file:notes.md', '*artifact:Price table', 'artifact:Second']);
+  await shot('side-artifact-waits');
+  assert.deepEqual(errors, []);
+});
+
+test('/next side panel: a narrow window and a phone keep the windows, and widening it again brings the tabs back', { timeout: 90000 }, async (t) => {
+  const { page, errors, panel, pr, file, shot } = await open(t);
+  await pr(); await panel.waitFor();
+  await page.setViewportSize({ width: 820, height: 900 });
+  await panel.waitFor({ state: 'detached' });
+  await pr();
+  const dialog = page.getByRole('dialog', { name: '#13 Update prices' });
+  await dialog.waitFor(); await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Toggle side panel' }).count(), 0, 'no panel button on a phone');
+  await file('notes.md'); await fileTextIs(page, 'second');
+  assert.equal(await panel.count(), 0);
+  await shot('side-phone-file');
+  await page.keyboard.press('Escape'); await page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached' });
+  await pr(); await dialog.waitFor(); await shot('side-phone-pr'); await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await panel.waitFor();
+  assert.deepEqual(errors, []);
+});

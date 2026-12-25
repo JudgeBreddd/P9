@@ -11,7 +11,7 @@ import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
 import { MAX_TEXT, quoted, modes } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, putAway, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
 
 test('live store: during an agent change the old chat stays open and the new one stays out of the list until the box has moved', async (t) => {
   const E = 'chat-s6';
@@ -1415,15 +1415,14 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await ends(15, 'Nothing new.');
   await page.getByText('Nothing new.', { exact: true }).waitFor();
   assert.equal(await view.count(), 0, 'the artifact from before the page opened does not open');
-  // The side cards closed (as in a window under 1400 px): Pin below opens them, so the pinned artifact shows.
+  // The side cards closed (as in a window under 1400 px): an artifact still gets its tab.
   const cards = page.getByRole('button', { name: 'Toggle side cards' });
   if (await cards.getAttribute('aria-pressed') === 'true') await cards.click();
   await page.waitForFunction(() => document.querySelector('[aria-label="Toggle side cards"]')?.getAttribute('aria-pressed') === 'false', null, { timeout: 3000 });
   await turn(20, 'one');
   await frame.getByText('one', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await view.getByRole('heading').innerText(), 'Demo page', 'one version has no version count');
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
+  await putAway(page, 'artifact-view');
   await turn(30, 'two');
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
   assert.equal(await view.getByRole('heading').innerText(), 'Demo page · version 2 of 2');
@@ -1434,63 +1433,30 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT versions ' + (await page.screenshot()).toString('base64'));
   await view.getByRole('button', { name: 'Newer version' }).click();
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
-  // Full screen fills the window; Pin keeps it beside its chat with no dialog over the chat; Pin again puts it back.
-  await view.getByRole('button', { name: 'Full screen' }).click();
-  await page.locator('[data-slot="artifact-view"][data-full]').waitFor();
-  await page.waitForFunction(() => { const r = document.querySelector('[data-slot="artifact-view"]').getBoundingClientRect(); return r.width >= innerWidth - 2 && r.height >= innerHeight - 2; }, null, { timeout: 3000 })
-    .catch(async () => assert.fail(`full screen fills the window: ${JSON.stringify(await view.boundingBox())} in ${JSON.stringify(page.viewportSize())}`));
-  await view.getByRole('button', { name: 'Full screen' }).click();
-  await page.locator('[data-slot="artifact-view"]:not([data-full])').waitFor();
-  await view.getByRole('button', { name: 'Pin' }).click();
-  const pinned = page.locator('[data-slot="artifact-pinned"]');
-  await pinned.waitFor({ timeout: 5000 });
-  await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByText('two', { exact: true }).waitFor({ timeout: 15000 });
-  await view.waitFor({ state: 'detached' });
-  await page.locator('[data-slot="chat-dock"] textarea').first().click({ timeout: 5000 }); // the chat is not covered
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pinned ' + (await page.screenshot()).toString('base64'));
-  await pinned.getByRole('button', { name: 'Pin' }).click();
-  await pinned.waitFor({ state: 'detached' });
+  // Full screen fills the window, over its tab; pressed again it is back in the tab, and the chat is not covered.
+  const full = page.locator('[data-slot="artifact-view"][data-full]'), tab = page.locator('[data-slot="side-view"] [data-slot="artifact-view"]');
+  await tab.getByRole('button', { name: 'Full screen' }).click();
+  await full.waitFor();
+  await page.waitForFunction(() => { const r = document.querySelector('[data-slot="artifact-view"][data-full]').getBoundingClientRect(); return r.width >= innerWidth - 2 && r.height >= innerHeight - 2; }, null, { timeout: 3000 })
+    .catch(async () => assert.fail(`full screen fills the window: ${JSON.stringify(await full.boundingBox())} in ${JSON.stringify(page.viewportSize())}`));
+  await full.getByRole('button', { name: 'Full screen' }).click();
+  await full.waitFor({ state: 'detached' });
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
-  // Pinned from cards that are scrolled down: they come up to show it.
-  await page.setViewportSize({ width: 1440, height: 320 });
-  const stackAt = () => page.evaluate(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return { top: Math.round(box.scrollTop), end: box.scrollHeight - box.clientHeight }; });
-  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
-  await page.evaluate(() => { document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop = 9999; });
-  await page.waitForTimeout(200);
-  assert.ok((await stackAt()).top > 40, 'the cards are scrolled: ' + JSON.stringify(await stackAt()));
-  await view.getByRole('button', { name: 'Pin' }).click();
-  await pinned.waitFor({ timeout: 5000 });
-  await page.waitForTimeout(400);
-  assert.equal((await stackAt()).top, 0, 'the pinned artifact is in view');
-  await pinned.getByRole('button', { name: 'Pin' }).click();
-  await pinned.waitFor({ state: 'detached' });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  await page.locator('[data-slot="chat-dock"] textarea').first().click({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT artifact-tab ' + (await page.screenshot()).toString('base64'));
   // A turn ending with the view open on the same title, nothing typed: the new version takes the view.
   await ends(40, 'Here:\n\n```html artifact panel Demo page\n<p>three</p>\n```\n');
   await view.getByRole('heading', { name: 'Demo page · version 3 of 3' }).waitFor({ timeout: 10000 });
   await frame.getByText('three', { exact: true }).waitFor();
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
-  // One the agent pins opens by itself as its turn ends: cards being read lower down stay where they are.
-  await page.setViewportSize({ width: 1440, height: 320 });
-  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
-  await page.evaluate(() => { document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop = 9999; });
-  await page.waitForTimeout(200);
-  const lastCard = () => page.evaluate(() => Math.round(document.querySelector('[data-slot="right-panel-stack"]').lastElementChild.getBoundingClientRect().bottom));
-  const read = await lastCard();
-  assert.ok((await stackAt()).top > 40, 'the cards are scrolled: ' + JSON.stringify(await stackAt()));
+  // Another one arriving while a tab is read opens behind it, with a dot, until it is looked at.
   await ends(44, 'Here:\n\n```html artifact pinned Board\n<p>board</p>\n```\n');
-  await pinned.waitFor({ timeout: 10000 });
-  await page.waitForTimeout(400);
-  assert.ok(Math.abs(await lastCard() - read) <= 1, `an artifact that opens by itself moves nothing: ${read} to ${await lastCard()}`);
-  // Its chip, pressed, brings it into view.
-  await page.getByRole('button', { name: 'Open the artifact Board' }).click();
-  await page.waitForTimeout(400);
-  assert.equal((await stackAt()).top, 0, 'the pressed artifact is in view');
-  await pinned.getByRole('button', { name: 'Close' }).click();
-  await pinned.waitFor({ state: 'detached' });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  const board = page.getByRole('tab', { name: /^Board/ });
+  await board.locator('[data-slot="tab-fresh"]').waitFor({ timeout: 10000 });
+  assert.match(await view.getByRole('heading').innerText(), /^Demo page/, 'the tab being read stays in front');
+  await board.click();
+  await frame.getByText('board', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-slot="tab-fresh"]').count(), 0, 'looked at: no dot');
+  await putAway(page, 'artifact-view');
   // A turn with no user message and no new artifact (one the agent started) opens nothing again.
   await ends(50, 'All done.');
   await page.getByText('All done.', { exact: true }).waitFor();
@@ -1508,36 +1474,26 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await ends(70, 'Later.');
   await page.getByText(/Later\.$/).waitFor();
   assert.equal(await view.count(), 0, 'an artifact from a turn that ended off screen does not open at a later turn end');
-  // The fence's mode word picks how a new artifact opens: pinned beside its chat (the side cards open for it), full, or the panel.
-  if (await cards.getAttribute('aria-pressed') === 'true') await cards.click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="Toggle side cards"]')?.getAttribute('aria-pressed') === 'false', null, { timeout: 3000 });
+  // The fence's mode word picks how a new artifact opens: pinned and panel in a tab, full over the window.
   await ends(80, 'Pinned:\n\n```html artifact pinned Pinned one\n<p>kept</p>\n```\n');
-  await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByText('kept', { exact: true }).waitFor({ timeout: 15000 });
-  assert.equal(await view.count(), 0, 'pinned opens no dialog over the chat');
-  assert.equal(await cards.getAttribute('aria-pressed'), 'true', 'the side cards opened for it');
-  await pinned.getByRole('button', { name: 'Pin', exact: true }).click();
-  await view.waitFor();
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
+  await frame.getByText('kept', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await page.getByRole('dialog').count(), 0, 'pinned opens no dialog over the chat');
+  await putAway(page, 'artifact-view');
   await ends(90, 'Full:\n\n```html artifact full Full one\n<p>wide</p>\n```\n');
-  await page.locator('[data-slot="artifact-view"][data-full]').waitFor({ timeout: 10000 });
+  await full.waitFor({ timeout: 10000 });
   await frame.getByText('wide', { exact: true }).waitFor({ timeout: 15000 });
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
+  await putAway(page, 'artifact-view');
   await ends(100, 'Plain:\n\n```html artifact Plain one\n<p>plain</p>\n```\n');
   // No mode word: a visual reply, drawn in the reply itself; nothing opens over the chat or beside it.
   await page.locator('[data-slot="visual"]').frameLocator('iframe').getByText('plain', { exact: true }).waitFor({ timeout: 15000 });
-  assert.equal(await view.count(), 0, 'no mode word: no dialog');
-  assert.equal(await pinned.count(), 0, 'no mode word: not pinned');
+  assert.equal(await view.count(), 0, 'no mode word: no window and no tab');
   await ends(110, 'Panel:\n\n```html artifact panel Panel one\n<p>panel</p>\n```\n');
-  await page.locator('[data-slot="artifact-view"]:not([data-full])').waitFor({ timeout: 10000 });
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
-  // Its chip opens it again in its own mode.
+  await tab.waitFor({ timeout: 10000 });
+  await putAway(page, 'artifact-view');
+  // Its chip opens it again in its own tab.
   await page.getByRole('button', { name: 'Open the artifact Pinned one' }).first().click();
-  await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByText('kept', { exact: true }).waitFor({ timeout: 15000 });
-  assert.equal(await view.count(), 0);
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT fence-pinned ' + (await page.screenshot()).toString('base64'));
+  await frame.getByText('kept', { exact: true }).waitFor({ timeout: 15000 });
+  assert.equal(await page.getByRole('tab', { name: /^Pinned one/ }).getAttribute('aria-selected'), 'true');
   assert.deepEqual(errors, []);
 });
 
@@ -1576,8 +1532,7 @@ test('/next live: Open plan on a plan approval and Open beside the plan bar show
   assert.equal(await view.getByRole('heading', { name: 'Plan' }).count(), 1);
   await frame.getByRole('heading', { name: 'The fix' }).waitFor({ timeout: 15000 });
   await frame.getByText('Patch the parser', { exact: true }).waitFor();
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
+  await putAway(page, 'artifact-view');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT plan-bar ' + (await page.screenshot()).toString('base64'));
   await page.locator('[data-slot="goal-bar"]').getByRole('button').first().click();
   await page.getByTitle('Open the plan to comment on it').click();
@@ -1603,51 +1558,38 @@ test('/next live: a full-screen artifact keeps its size while it fades out, and 
   await page.getByRole('button', { name: 'Artifacts (1)' }).click();
   const shot = async name => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
   const view = page.locator('[data-slot="artifact-view"]'), row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Shipping page HTML', exact: true });
-  const button = name => view.getByRole('button', { name, exact: true });
   const full = page.locator('[data-slot="artifact-view"][data-full]');
   // A new size is slid to, so it is read once the slide has ended.
-  const size = () => view.evaluate(async e => { e.offsetWidth; await Promise.all(e.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))); return [e.offsetWidth, e.offsetHeight]; });
-  const ended = () => page.evaluate(() => Promise.all(document.querySelector('[data-slot="artifact-view"]').getAnimations().map(a => a.finished)));
+  const size = () => view.last().evaluate(async e => { e.offsetWidth; await Promise.all(e.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))); return [e.offsetWidth, e.offsetHeight]; });
+  const ended = () => page.evaluate(() => Promise.all([...document.querySelectorAll('[data-slot="artifact-view"]')].at(-1).getAnimations().map(a => a.finished)));
   const title = async (what) => {
-    const [text, line] = await view.getByRole('heading', { name: 'Shipping page' }).evaluate(e => [e.scrollHeight, e.clientHeight]);
+    const [text, line] = await view.last().getByRole('heading', { name: 'Shipping page' }).evaluate(e => [e.scrollHeight, e.clientHeight]);
     assert.ok(text <= line, `${what}: the title's letters are ${text} px high in a line of ${line} px`);
   };
+  const tab = page.locator('[data-slot="side-view"] [data-slot="artifact-view"]');
   await row.click();
-  await ended();
-  const normal = await size();
-  await shot('artifact-title-window');
-  await title('in a window');
-  for (const [what, leave] of [['Escape', () => page.keyboard.press('Escape')], ['Back to list', () => button('Back to list').click()], ['Pin', () => button('Pin').click()]]) {
-    if (!(await view.count())) await row.click();
-    assert.deepEqual(await size(), normal, what + ': it opens in a window, whatever it was closed as');
-    await button('Full screen').click();
+  await tab.waitFor();
+  await shot('artifact-title-tab');
+  await title('in a tab');
+  for (const [what, leave] of [['Escape', () => page.keyboard.press('Escape')], ['Full screen', () => full.getByRole('button', { name: 'Full screen', exact: true }).click()]]) {
+    await tab.getByRole('button', { name: 'Full screen', exact: true }).click();
     await full.waitFor();
-    assert.deepEqual(await size(), [1440, 900], what + ': full screen');
     await ended();
+    assert.deepEqual(await size(), [1440, 900], what + ': full screen');
     if (what === 'Escape') { await shot('artifact-title-full'); await title('full screen'); }
     // The fade out held still, so its size can be read.
     const held = await page.addStyleTag({ content: '[data-slot="artifact-view"][data-closed] { animation-duration: 60s !important; }' });
     await leave();
     await page.waitForFunction(() => document.querySelector('[data-slot="artifact-view"][data-closed]')?.getAnimations().length);
     assert.deepEqual(await size(), [1440, 900], what + ': it keeps the whole screen while it fades');
-    await held.evaluate(el => { document.querySelector('[data-slot="artifact-view"]').getAnimations().forEach(a => a.finish()); el.remove(); });
-    await view.waitFor({ state: 'detached' });
+    await held.evaluate(el => { document.querySelector('[data-slot="artifact-view"][data-closed]').getAnimations().forEach(a => a.finish()); el.remove(); });
+    await full.waitFor({ state: 'detached' });
+    assert.equal(await tab.isVisible(), true, what + ': back in its tab');
   }
-  // Pinned from full screen: the card says pinned, not full screen; Full screen there fills the screen, Pin there gives the window.
-  const card = page.locator('[data-slot="artifact-pinned"]');
-  const pressed = name => card.getByRole('button', { name, exact: true }).getAttribute('aria-pressed');
-  await card.waitFor();
-  assert.deepEqual([await pressed('Pin'), await pressed('Full screen')], ['true', 'false']);
-  await card.getByRole('button', { name: 'Full screen', exact: true }).click();
-  await full.waitFor();
-  assert.deepEqual(await size(), [1440, 900], 'from the card to full screen');
-  await button('Pin').click();
-  await view.waitFor({ state: 'detached' });
-  await card.getByRole('button', { name: 'Pin', exact: true }).click();
-  await view.waitFor();
-  assert.deepEqual(await size(), normal, 'from the card to its window');
-  await ended();
+  // With no room for the panel it is a window, from full screen too.
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open the artifact Shipping page' }).click();
+  await view.waitFor();
   await size();
   const left = (await view.boundingBox()).x;
   assert.ok(left >= 0, 'the window is inside the phone-sized screen: ' + left);
@@ -1696,37 +1638,40 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
     assert.equal(await view.locator('iframe').getAttribute('sandbox'), 'allow-scripts', what + ': in the sandboxed frame');
     await page.frameLocator('[data-slot="artifact-view"] iframe').getByText(shows, { exact: true }).waitFor({ timeout: 15000 });
     assert.equal(await view.getByRole('alert').count(), 0, what + ': no error under it');
-    await page.keyboard.press('Escape');
-    await view.waitFor({ state: 'detached' });
+    await putAway(page, 'artifact-view');
   };
   await page.getByRole('button', { name: 'Open the artifact Demo page' }).click();
   await opens('its chip in the reply');
   const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page HTML', exact: true });
   await row.click();
   await opens('its panel row');
-  // Its buttons stay in place while it opens: a press that starts as it opens and ends once it is open still counts.
+  // In a window its buttons stay in place while it opens: a press that starts as it opens and ends once it is open still counts.
+  await page.setViewportSize({ width: 820, height: 900 });
   const slow = await page.addStyleTag({ content: '[data-slot="artifact-view"] { animation-duration: 60s !important; }' });
-  await row.click();
+  await page.getByRole('button', { name: 'Open the artifact Demo page' }).click();
   await page.waitForFunction(() => document.querySelector('[data-slot="artifact-view"]')?.getAnimations().length);
-  const at = await view.getByRole('button', { name: 'Back to list' }).boundingBox();
+  const at = await view.getByRole('button', { name: 'Close', exact: true }).boundingBox();
   await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
   await page.mouse.down();
   await slow.evaluate((el) => { document.querySelector('[data-slot="artifact-view"]').getAnimations().forEach((a) => a.finish()); el.remove(); });
   await page.mouse.up();
   await view.waitFor({ state: 'detached', timeout: 10000 });
-  // Opened from the row, Back to list closes it onto the Artifacts panel; opened from its chip, there is no Back to list.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await row.waitFor();
+  // From the row or its chip a tab has no Back to list; put away, the Artifacts panel is as it was.
   await row.click();
-  await view.getByRole('button', { name: 'Back to list' }).click();
-  await view.waitFor({ state: 'detached' });
+  await view.waitFor();
+  assert.equal(await view.getByRole('button', { name: 'Back to list' }).count(), 0, 'in a tab: no Back to list');
+  await putAway(page, 'artifact-view');
   await row.waitFor();
   await page.getByRole('button', { name: 'Open the artifact Demo page' }).click();
   await view.waitFor();
   assert.equal(await view.getByRole('button', { name: 'Back to list' }).count(), 0, 'from its chip: no Back to list');
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
+  await putAway(page, 'artifact-view');
   await page.getByRole('button', { name: 'Open the artifact Counter' }).click();
   await opens('a React one, its runtimes read through the frame page', 'Counter', 'drawn by react');
   assert.equal(await chipsIn(), 0, 'opening it put no chip in the box');
+  if (await view.count()) await putAway(page, 'artifact-view');
   const box = page.locator('[data-slot="chat-dock"] textarea').first();
   await box.fill('look at this');
   await box.press('Enter');
@@ -1774,8 +1719,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   await view.waitFor();
   await page.frameLocator('[data-slot="artifact-view"] iframe').getByText(/Edit 2 of 2/).waitFor({ timeout: 15000 });
   await shot('next-chat-change-diff');
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
+  await putAway(page, 'artifact-view');
   if (!(await list.count())) { await page.getByRole('button', { name: 'Artifacts (2)' }).click(); await panel.getByRole('tab', { name: /^Changes/ }).click(); }
   // Open in Dev only on an absolute path; it asks the desktop for the newest write's first changed line.
   const fileRow = name => list.locator(':scope > div').filter({ has: page.locator('[data-slot="panel-row"]', { hasText: name }) });
@@ -2915,7 +2859,7 @@ test('/next live: comments on an artifact: picked text, several comments, sent a
     await view.waitFor();
     await page.frameLocator('[data-slot="artifact-view"] iframe').locator('p').waitFor({ timeout: 15000 });
   };
-  const close = async () => { await view.getByRole('heading').focus(); await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); };
+  const close = () => putAway(page, 'artifact-view');
   await open('Demo page');
   assert.equal(await send(1).isDisabled(), true, 'nothing to send yet');
   // A pick in the frame (its page tells the window what is selected) shows above the comment box.

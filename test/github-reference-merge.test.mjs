@@ -8,6 +8,7 @@ import { createGit } from '../apps/server/git-actions.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { cacheOf, fakeHub, pull, repoOf } from './github-cache-shared.mjs';
 import { linkName } from './helpers.mjs';
+import { refView } from './next-live-shared.mjs';
 
 test('the desktop sends a PR merge as a POST and refuses one asking for the diff too', () => {
   const { githubReference } = chatRoutes([]), id = randomUUID(), merge = { repo: 'example/shop', prHead: 'a'.repeat(40) };
@@ -110,7 +111,7 @@ test('the merge button has a menu of the methods the repository allows, squash f
     }, { LIST, history, repo, sha, methods });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     await page.getByRole('button', { name: linkName(13) }).first().click({ timeout: 15000 });
-    const dialog = page.getByRole('dialog', { name: '#13 Update prices' }), choose = dialog.getByRole('button', { name: 'Choose how to merge' }), confirm = dialog.getByRole('region', { name: 'Confirm merge' });
+    const dialog = refView(page, '#13 Update prices'), choose = dialog.getByRole('button', { name: 'Choose how to merge' }), confirm = dialog.getByRole('region', { name: 'Confirm merge' });
     const main = dialog.getByRole('button', { name: 'Merge pull request…' });
     await main.waitFor();
     if (methods.length === 1) { assert.equal(await choose.count(), 0, 'one method: a plain button'); await context.close(); continue; }
@@ -176,7 +177,7 @@ test('the PR viewer confirms a merge before sending the reviewed head', { timeou
     }, { LIST, history, repo, sha });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
-    const dialog = page.getByRole('dialog', { name: '#13 Update prices' });
+    const dialog = refView(page, '#13 Update prices');
     await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
     const confirmation = dialog.getByRole('region', { name: 'Confirm merge' });
     await confirmation.getByText('aaaaaaa').waitFor();
@@ -215,7 +216,7 @@ test('after new commits refuse a merge, the PR viewer reads the PR again and pin
   }, { LIST, history, repo, old, moved });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
-  const dialog = page.getByRole('dialog', { name: '#13 Update prices' });
+  const dialog = refView(page, '#13 Update prices');
   await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
   await page.waitForFunction(() => window.mergeCalls.length === 1);
   await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
@@ -249,7 +250,7 @@ test('merge confirmation appears above review controls with focus, and step-fail
   }, { LIST, history, repo, sha });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
-  const dialog = page.getByRole('dialog', { name: '#13 Update prices' });
+  const dialog = refView(page, '#13 Update prices');
   await dialog.getByRole('button', { name: 'Approve' }).waitFor();
   await dialog.getByRole('button', { name: 'Merge pull request…' }).click();
   const confirm = dialog.getByRole('region', { name: 'Confirm merge' });

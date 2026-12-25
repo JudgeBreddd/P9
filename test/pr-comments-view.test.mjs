@@ -2,7 +2,7 @@
 // answering as the daemon does (pr-comments.mjs; its own tests are in pr-comments.test.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist, smallButtons, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+import { openDist, putAway, smallButtons, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
 
 const FINDINGS = 'Verdict: needs a fix.\n\n```json\n{"findings":[{"n":1,"file":"cart.mjs:4","summary":"Rounds twice"}]}\n```';
 const at = (h) => `2026-12-01T${h}:00:00Z`, said = (id, h, author, body, more) => ({ id, body, author, association: 'OWNER', at: at(h), up: { count: 0, mine: false }, ...more });
@@ -134,7 +134,7 @@ test('words outlive a failed read and a closed view, and a reply goes once thoug
 
   // Closed while it posts, and refused: the reason is said, and the words are there when it opens again.
   await p.replies({ status: 409, body: { error: 'github-refused', output: 'Not now.' } });
-  await p.at('PRRT_1').getByRole('button', { name: 'Reply' }).click(); await p.page.keyboard.press('Escape');
+  await p.at('PRRT_1').getByRole('button', { name: 'Reply' }).click(); await putAway(p.page, p.dialog);
   await p.page.getByText('Your reply did not go through').waitFor();
   await p.dialog.waitFor({ state: 'detached' }); await p.link.click(); await p.tab('Comments');
   assert.equal(await reply.inputValue(), 'Half a thought.');
@@ -142,8 +142,8 @@ test('words outlive a failed read and a closed view, and a reply goes once thoug
   // Opened again before GitHub answers, and the answer is not known: the open view reads once more, so a reply that landed shows.
   await p.page.evaluate(() => { window.gate = new Promise(r => { window.answerNow = r; }); });
   await p.replies({ status: 502, body: { error: 'post-unknown' } });
-  await p.at('PRRT_1').getByRole('button', { name: 'Reply' }).click(); await p.page.keyboard.press('Escape');
-  await p.dialog.waitFor({ state: 'detached' }); await p.link.click(); await p.tab('Comments');
+  await p.at('PRRT_1').getByRole('button', { name: 'Reply' }).click(); await putAway(p.page, p.dialog);
+  await p.link.click(); await p.tab('Comments');
   await p.at('PRRT_1').getByRole('button', { name: 'Posting…' }).waitFor();
   const reads = await p.page.evaluate(() => { const n = window.reads; window.gate = undefined; window.answerNow(); return n; });
   await p.page.waitForFunction((n) => window.reads === n + 1, reads);
