@@ -3637,7 +3637,7 @@ test('/next: words typed with no chat open go along to the new chat, however lat
       await chats.getByRole('button', { name: /^New chat/ }).first().click();
       await page.waitForFunction((n) => window.calls.filter(([a]) => a === 'create').length === n, n);
     };
-    const open = async (title) => { await list(); await chats.getByText(title, { exact: true }).first().click(); await page.waitForFunction(() => document.querySelector('textarea[aria-label="Message composer"]')?.value === ''); };
+    const open = async (title, words = '') => { await list(); await chats.getByText(title, { exact: true }).first().click(); await page.waitForFunction((w) => document.querySelector('textarea[aria-label="Message composer"]')?.value === w, words); };
     const made = () => page.evaluate(() => window.answer({ status: 201, body: { conversation: 'new-1' } }));
     await box.fill('Before.');
     await press(1);
@@ -3655,18 +3655,19 @@ test('/next: words typed with no chat open go along to the new chat, however lat
       await page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Other chat' }));
       await open('Other chat');
     }
-    if (way === 'its own row') {
+    if (way === 'typed' || way === 'its own row') { // the daemon's usual order: the row is there before the create is answered
       await page.evaluate(() => window.say('new-1', 'created', { ...window.calls.find(([a]) => a === 'create')[1], title: 'Early row' }));
-      await open('Early row');
-      await box.fill('More.');
-      want += '\nMore.';
+      if (way === 'its own row') { await open('Early row', want); await box.click(); await box.press('End'); }
+      await box.pressSequentially(' More.');
+      want += ' More.';
     }
-    await page.waitForFunction((w) => window.seen.at(-1) === w, way === 'its own row' ? 'More.' : way === 'another chat' ? '' : want); // the last letter is drawn
+    await page.waitForFunction((w) => window.seen.at(-1) === w, way === 'another chat' ? '' : want); // the last letter is drawn
     const from = await page.evaluate(() => window.seen.length);
     await made();
     await page.waitForTimeout(700);
     assert.equal(await box.inputValue(), want, `${at}: the new chat's box has the words`);
-    if (way === 'typed' || way === 'refused') {
+    if (way !== 'another chat') {
+      assert.deepEqual(await page.evaluate(() => window.seen.slice(window.seen.indexOf('Before.')).filter((v) => !v.startsWith('Before.'))), [], `${at}: the box was never without the words`);
       assert.deepEqual(await page.evaluate((n) => window.seen.slice(n), from), [], `${at}: the box did not change as the chat opened`);
       await box.pressSequentially(' On.'); // the cursor stayed where it was
       want += ' On.';

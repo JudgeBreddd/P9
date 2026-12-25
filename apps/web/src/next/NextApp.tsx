@@ -1513,8 +1513,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
     chatsSeen.current = chatsSeen.current.map((x) => (x === old ? id : x))
     for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
-    // Only New chat's row, opened before its create was answered, can have words of its own by now: they come after.
-    const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all, own = rest[id]; return was ? { ...rest, [id]: own ? { ...was, ...own, text: [was.text, own.text].filter(Boolean).join("\n") } : was } : all }
+    const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
     draftsRef.current = move(draftsRef.current)
     setDrafts(move)
     movedRef.current.set(old, id)
