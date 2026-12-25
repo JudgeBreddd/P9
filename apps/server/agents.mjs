@@ -64,7 +64,7 @@ export const CATALOG = Object.freeze([
       'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 } },
     // agy 1.5 refuses auto where its OS terminal sandbox is not rolled out ("Auto mode is not available"), so a sprint worker starts in Accept edits.
     // modesFrom (review 670 #6): the window offers only the modes agy's own session lists on this computer (chat.mjs offeredModes).
-    // unproven: no real agy answer to a mode set has been read yet, only the mode list a new session gives (O649).
+    // unproven: a new session lists agy's modes, but no real answer to a mode set has been read.
     unproven: true, modesFrom: 'session', acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
     // first (r4 1): a new chat in the window starts in Default, not the sprint worker's Accept edits; the user picks any other.
     start: 'default', auto: 'Accept edits', first: 'Default', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: 'agy-cli', staleMs: STALE, pool: 'agy', hideSignedOut: true },
