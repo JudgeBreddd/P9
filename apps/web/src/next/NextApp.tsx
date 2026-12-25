@@ -827,7 +827,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [phoneBack, navOpen])
   // On a phone in Chat Focus, a swipe right from the left half of the screen opens the Chats list (edge-swipe.mjs). Not while a window is over the page (a
   // picture, a menu, an ask: its backdrop reaches the edge too), nor on something scrolled sideways (a code block, a table:
-  // the drag scrolls it back).
+  // the drag scrolls it back), nor on a toast (the drag dismisses it; one elsewhere on the page does not count).
   const chatFocus = snap.focus === "chat"
   React.useEffect(() => {
     if (isDesktop || !chatFocus || navOpen) return
@@ -836,7 +836,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const t = e.touches[0]
       let sideways = false
       for (let el = e.target as Element | null; el && !sideways; el = el.parentElement) sideways = el.scrollLeft > 0
-      start = e.touches.length === 1 && fromEdge(t.clientX, window.innerWidth) && !sideways && !document.querySelector("[role=dialog],[role=alertdialog],[role=menu]") ? { x: t.clientX, y: t.clientY } : null
+      start = e.touches.length === 1 && fromEdge(t.clientX, window.innerWidth) && !sideways && !(e.target as Element).closest("[data-slot=toast]") && !document.querySelector(MODAL + ",[role=menu]") ? { x: t.clientX, y: t.clientY } : null
     }
     const move = (e: TouchEvent) => {
       const t = e.touches[0]
