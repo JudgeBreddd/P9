@@ -92,11 +92,27 @@ export const opened = async (b, id = A) => { const store = createLiveStore(creat
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const distDir = path.join(root, 'apps/web/dist');
 export const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
+// Runs in the page before P9 does. A test's stand-in bridge that leaves the live poll open would put "Cannot reach P9" on the
+// screen 20 s in, so its poll ends empty a little after the wait it asked for, as the daemon's does (which answers first, if
+// real). The open poll is not lost: the next one takes it up, so events the test sends later still arrive.
+const answerPolls = () => {
+  const p9 = window.p9, chat = p9?.chat; if (!chat) return;
+  let open = null, newest = 0, last = {};
+  p9.chat = async (action, body, ...rest) => {
+    if (action !== 'events' || !body?.wait || body.only) return chat.call(p9, action, body, ...rest);
+    const n = ++newest, asked = open ?? chat.call(p9, action, body, ...rest); open = null;
+    let timer; const r = await Promise.race([asked, new Promise(res => { timer = setTimeout(res, body.wait + 2000); })]);
+    clearTimeout(timer);
+    if (r) { if (r.status === 200) last = r.body; return r; }
+    if (n === newest) open = asked;
+    return { status: 200, body: { ...last, events: [], cursor: body.after } };
+  };
+};
 // A static server for apps/web/dist and a browser, both closed when the test ends.
 export async function openDist(t) {
   const server = http.createServer(async (req, res) => {
     let f = path.join(distDir, new URL(req.url, 'http://x').pathname);
-    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); res.end(await readFile(f)); } catch { res.writeHead(404); res.end(); }
+    try { if ((await stat(f)).isDirectory()) f = path.join(f, 'index.html'); res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' }); const file = await readFile(f); res.end(f.endsWith('index.html') ? file.toString().replace(/<head[^>]*>/, m => `${m}<script>(${answerPolls})()</script>`) : file); } catch { res.writeHead(404); res.end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
