@@ -82,11 +82,19 @@ export function readStatus({ ok, out }) {
 }
 export const macStatus = async (run = launchctl) => ({ installed: existsSync(macPlaces().plist), ...readStatus(await run('print', target())) });
 
-// Out and in again: bootout stops the daemon (SIGTERM, then SIGKILL after ExitTimeOut) and returns before it has gone, and a
-// bootstrap before then is refused.
-export async function reload({ run = launchctl, wait = sleep, plist = macPlaces().plist } = {}) {
+// bootout stops the daemon (SIGTERM, then SIGKILL after ExitTimeOut) and returns before it has gone, so launchd is asked until
+// it no longer knows the service. False: still there after 30 seconds.
+async function bootout(run, wait) {
   await run('bootout', target());
-  for (let i = 0; i < 60 && (await run('print', target())).ok; i++) await wait(500);
+  for (let i = 0; i < 60; i++) {
+    if (!(await run('print', target())).ok) return true;
+    await wait(500);
+  }
+  return false;
+}
+// Out and in again: a bootstrap before the old one has gone is refused.
+export async function reload({ run = launchctl, wait = sleep, plist = macPlaces().plist } = {}) {
+  await bootout(run, wait);
   await run('enable', target());
   let last;
   for (let i = 0; i < 10; i++) {
@@ -96,7 +104,12 @@ export async function reload({ run = launchctl, wait = sleep, plist = macPlaces(
   }
   return { error: 'service-refused', detail: last.why };
 }
-export const unload = async (run = launchctl) => { await run('bootout', target()); await rm(macPlaces().plist, { force: true }); };
+// Whether the service has gone. One that stays keeps its plist, so the uninstall can be run again; force removes it anyway.
+export async function unload({ run = launchctl, wait = sleep, plist = macPlaces().plist, force = false } = {}) {
+  const gone = await bootout(run, wait);
+  if (gone || force) await rm(plist, { force: true });
+  return gone;
+}
 
 // The daemon this copy of P9 carries: the app's resources, or the folder this file runs from (p9 doctor). null in a source
 // checkout, and for an app opened from its disk image or its download folder, whose path is gone after it quits (mac-swap.mjs).

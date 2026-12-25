@@ -33,14 +33,14 @@ if (own && (values.unit === 'p9-foundation.service' || existsSync(path.join(own,
   process.exitCode = 1;
 }
 let stopped = process.exitCode !== 1;
-if (!mac) try { execFileSync('systemctl', ['--user', 'disable', '--now', values.unit], { stdio: 'ignore' }); } catch { stopped = false; }
-// Without the unit file nothing can stop what is still running, so a failed stop keeps it (release r1 R1-6).
+if (mac) { if (stopped || values.force) stopped = await unload({ force: values.force }); }
+else try { execFileSync('systemctl', ['--user', 'disable', '--now', values.unit], { stdio: 'ignore' }); } catch { stopped = false; }
+// Without the unit file (a Mac: the plist) nothing can stop what is still running, so a failed stop keeps it (release r1 R1-6).
 if (!stopped && !values.force) {
   console.log('P9_SERVICE_KEPT ' + named + ': stop failed; check ' + check + ', then run again (--force removes it anyway)');
   process.exit(1);
 }
-if (mac) await unload();
-else {
+if (!mac) {
   rmSync(path.join(directory, values.unit), { force: true });
   rmSync(path.join(directory, values.unit + '.d'), { recursive: true, force: true });
   execFileSync('systemctl', ['--user', 'daemon-reload']);
