@@ -703,7 +703,7 @@ test('quote context: the sentence around a pick, the nearest match, and the line
   assert.equal(nearestAt('ab ab ab', 'ab', 4), 3);
   assert.equal(nearestAt('ab ab ab', 'ab', 7), 6);
   assert.equal(nearestAt('changed', 'gone', 0), -1);
-  assert.equal(quoted([{ text: 'the pick', before: 'The second has ', after: ' inside it.', comment: 'why?' }], 'go'), '> the pick\n\nContext: "The second has [quoted part] inside it."\n\nwhy?\n\ngo');
+  assert.equal(quoted([{ text: 'the pick', before: 'The second has ', after: ' inside it.', comment: 'why?' }], 'go'), '> the pick\n\nIn context: The second has [quoted part] inside it.\n\nwhy?\n\ngo');
   assert.equal(quoted([{ text: 'all of it', comment: '' }], 'go'), '> all of it\n\ngo', 'a quote with no context sends as before');
 });
 
@@ -970,7 +970,7 @@ test('/next quotes a reply or the part selected, with a comment, and sends it as
   await box.fill('and');
   await box.press('Enter');
   await page.waitForFunction(() => window.__calls.filter(c => c[0] === 'prompt').length === 4);
-  assert.equal((await prompts())[3], '> Reading\n\nContext: "[quoted part] it now."\n\nthis one\n\nand');
+  assert.equal((await prompts())[3], '> Reading\n\nIn context: [quoted part] it now.\n\nthis one\n\nand');
   // Two quoted sends refused late, while a newer chip of the same reply is being edited: the words come back in order,
   // the chips in send order ahead of the newer one, and the open pencil still saves the chip it was opened on.
   const quote = async (n, c) => { await page.getByRole('button', { name: 'Quote this reply' }).nth(n).click(); await boxIn.fill(c); await boxIn.press('Enter'); await gone(); };

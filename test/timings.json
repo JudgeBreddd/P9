@@ -246,6 +246,7 @@
   "profiles.test.mjs": 19,
   "projects.test.mjs": 20,
   "provider-usage.test.mjs": 5,
+  "push.test.mjs": 1,
   "quarantine.test.mjs": 3,
   "queue-replace.test.mjs": 3,
   "queued-messages.test.mjs": 362,

@@ -246,7 +246,10 @@ test('Delegate: send, wait, read, list and stop reach a chat\'s own workers; ano
     assert.equal((await b.tool(name, { chat: made.chat, ...args })).error, 'chat-not-found', name + ' from another chat');
     assert.equal((await a.tool(name, { chat: b.conversation, ...args })).error, 'chat-not-found', name + ' on a chat it did not start');
   }
-  assert.equal((await a.tool('read_chat', { chat: a.conversation })).error, 'chat-not-found', 'a chat is not its own target');
+  // A chat reads its own chat (after a switch, what the handover left out); it is no target for anything else.
+  assert.equal((await a.tool('read_chat', { chat: a.conversation })).error, undefined, 'a chat reads its own chat');
+  for (const [name, args] of [['wait_chat', {}], ['send_chat', { text: 'x' }], ['stop_chat', {}]])
+    assert.equal((await a.tool(name, { chat: a.conversation, ...args })).error, 'chat-not-found', name + ': a chat is not its own target');
   assert.deepEqual((await events(instance, made.chat)).filter((e) => e.type === 'user').map((e) => e.data.text), ['hello', 'second'], 'the refused sends reached nothing');
 
   // A question the worker asks: its parent may answer. An approval: only the user.
