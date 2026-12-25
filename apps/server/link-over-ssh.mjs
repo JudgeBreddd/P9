@@ -163,7 +163,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     let tunnel = null, unlinked = false, asked = null;
     // On Windows every call is its own ssh login and PowerShell start.
     const there = async (method, route, body, timeout = tunnel.windows ? WINDOWS_MS : undefined) => {
-      const answer = await daemonRequest(tunnel.state, method, route, body, randomUUID(), timeout);
+      // The tunnel's folder is removed when its ssh ends (remote.mjs), so a file missing there is the connection lost, not a file this machine lacks.
+      const answer = await daemonRequest(tunnel.state, method, route, body, randomUUID(), timeout).catch((error) => { throw error?.code === 'ENOENT' ? new Error('dropped') : error; });
       if (answer.status === 401) throw new Error('server-not-answering');
       return answer;
     };
@@ -260,7 +261,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
         if (job.signal.aborted) return { phase: 'cancelled' };
         const known = /^(ssh|server)-[a-z0-9-]+$/.test(error.message);
         const code = String(error.code ?? error.message);
-        if (!known) console.error(JSON.stringify({ event: 'P9_LINK_FAILED', phase: state.phase, code: code.slice(0, 80) }));
+        // call and file say what a system error was about (open desktop.json, spawn ssh): in this machine's log only, never on the card.
+        if (!known) console.error(JSON.stringify({ event: 'P9_LINK_FAILED', phase: state.phase, code: code.slice(0, 80), call: text(error.syscall, 40)?.split(' ')[0], file: text(error.path) && path.basename(error.path).slice(0, 80) }));
         // The card shows the code only when it is one short word (ENOENT, timeout): raw text can hold a path, a name or an address.
         return { phase: 'failed', failedAt: state.phase, error: known ? error.message : 'link-failed', code: known ? undefined : CODE.test(code) ? code : 'unknown', knownHosts: error.knownHosts ?? undefined, unlinked };
       }).then((end) => { set(end); ended = Date.now(); running = null; forgetPassword(host); });

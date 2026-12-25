@@ -37,7 +37,9 @@ export const linkWhy = (job: Job, reasonOnly = false) => {
   const name = nameOf(job)
   const closing = job.failedAt === "approving" ? "approving the request" : job.failedAt === "completing" ? "finishing the link" : ""
   const prefix = closing ? `P9 stopped while ${closing} with ${name}. ` : ""
-  const advice = (reason: string, action: string) => reasonOnly ? reason : reason + " " + action
+  // ENOENT: a file or program is missing on this machine, so advice about the other machine would point the wrong way.
+  const here = job.code === "ENOENT" ? "P9 could not find a file or program it needs on this machine. Try again." : ""
+  const advice = (reason: string, action: string) => reasonOnly ? reason : reason + " " + (here || action)
   const said: Record<string, string> = {
     "link-request-failed": requestFailed(name),
     "invalid-peer-response": closing ? `P9 could not verify the reply from ${name}. Update P9 there, then try again.` : requestFailed(name),
@@ -65,13 +67,11 @@ export const linkWhy = (job: Job, reasonOnly = false) => {
   if (Object.hasOwn(said, job.error ?? "")) return prefix + said[job.error ?? ""]
   if (closing) return advice(prefix.trim(), "Check that P9 and Tailscale are running on both machines, then try again.")
   if (NO_SSH.test(job.error ?? "")) return `P9 on ${name} did not answer over SSH`
-  if (job.failedAt === "linking") return requestFailed(name, reasonOnly)
+  if (job.failedAt === "linking") return here ? advice(requestFailed(name, true), here) : requestFailed(name, reasonOnly)
   if (job.failedAt === "address") return said["address-failed"]
   if (job.failedAt === "updating") return said["update-failed"]
-  // ENOENT: this computer lacks a file or program, so advice about the other machine would point the wrong way.
-  const here = job.code === "ENOENT" ? "P9 could not find a file or program it needs on this computer. Try again." : ""
-  if (job.failedAt === "installing") return advice(`P9 stopped while installing on ${name}.`, here || "Check that the machine is online and has room to install P9, then try again.")
-  return advice(`P9 stopped while connecting to ${name} over SSH.`, here || "Check that SSH can reach it, then try again.")
+  if (job.failedAt === "installing") return advice(`P9 stopped while installing on ${name}.`, "Check that the machine is online and has room to install P9, then try again.")
+  return advice(`P9 stopped while connecting to ${name} over SSH.`, "Check that SSH can reach it, then try again.")
 }
 
 // The one job P9 runs. ended: it stopped or finished while this page was open; mine: it was started from here.
