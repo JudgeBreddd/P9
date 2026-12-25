@@ -81,9 +81,9 @@ test('closeApp waits for an app that only dies after SIGTERM', { skip: process.p
     stubborn.stdout.once('data', () => { clearTimeout(timer); resolve(); });
     stubborn.once('exit', (code, signal) => { clearTimeout(timer); reject(new Error(`the child exited before announcing readiness (code ${code}, signal ${signal})`)); });
   });
-  const before = Date.now();
+  const before = performance.now();
   await closeApp({ process: () => stubborn, close: () => Promise.reject(new Error('close failed')) });
-  assert.ok(Date.now() - before >= 400, 'teardown waited for the exit, not the signal');
+  assert.ok(performance.now() - before >= 400, 'teardown waited for the exit, not the signal');
   assert.ok(stubborn.exitCode !== null || stubborn.signalCode !== null, 'the app is gone before teardown returns');
 });
 
