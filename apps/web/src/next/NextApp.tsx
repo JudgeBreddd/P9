@@ -2905,6 +2905,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
     return (
       <div ref={holdPlace} data-slot="right-panel-stack" className="flex flex-col gap-3">
+        {/* First, so a page is read whole at the top of the stack, not under the cards. */}
+        {preview && (
+          <div key={preview.n} ref={showTop} className={wrapClass}>
+            <React.Suspense fallback={null}><PreviewPanel at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
+          </div>
+        )}
         {/* A pinned artifact, beside its own chat only; it comes back when that chat is opened again. */}
         {artifact && artPinned && (
           <div ref={showTop} className={wrapClass}>
@@ -2913,12 +2919,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>
               </div>
             </Panel>
-          </div>
-        )}
-        {/* First, so a page is read whole at the top of the stack, not under the cards. */}
-        {preview && (
-          <div key={preview.n} ref={showTop} className={wrapClass}>
-            <React.Suspense fallback={null}><PreviewPanel at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
           </div>
         )}
 

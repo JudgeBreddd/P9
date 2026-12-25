@@ -1,6 +1,6 @@
 // Hold the reader's place in a stack of cards: rows that come or go above what is being read (a worker starts, an Ask is
-// answered) never move it. Safari has no scroll anchoring, so an iPhone's drawer lurched; Chrome's is switched off here,
-// so every browser keeps the place the same way.
+// answered) never move it. For a browser with no scroll anchoring of its own (Safari, so every iPhone); one that has it
+// (Chromium: the desktop app) is left to it.
 import { gap, restTop } from './stick.mjs';
 
 // What is in view, in order, each with its place in the content: a card reaching out over the top is looked into, so the
@@ -24,8 +24,7 @@ function marksIn(el, stack) {
 // A ref for the stack inside its scroller (a React ref: what it returns stops it).
 export function holdPlace(stack) {
   const el = stack?.parentElement;
-  if (!el || typeof ResizeObserver === 'undefined') return;
-  el.style.overflowAnchor = 'none';
+  if (!el || typeof ResizeObserver === 'undefined' || globalThis.CSS?.supports?.('overflow-anchor', 'auto')) return;
   // top: where the reader is; left: where the view was left, less than top while the content is too short to reach it.
   let top = 0, left = 0, marks = [], wait;
   const record = () => { clearTimeout(wait); wait = 0; top = left = restTop(el); marks = marksIn(el, stack); };
@@ -58,7 +57,7 @@ export function holdPlace(stack) {
   el.addEventListener('scroll', onScroll, { passive: true });
   document.addEventListener('pointerdown', onPress, true);
   rows.observe(stack, { childList: true, subtree: true, characterData: true });
-  size.observe(stack);
+  size.observe(stack); size.observe(el); // el: a keyboard that closes, a window made taller
   record();
   return () => {
     clearTimeout(wait); rows.disconnect(); size.disconnect();

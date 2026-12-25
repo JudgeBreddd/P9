@@ -637,10 +637,15 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
 // worker waiting on one too: what a busy day's Capcom looks like. Its events keep coming while the test runs.
 const FRONT = '10000000-0000-4000-8000-000000000000', worker = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`, REVIEWER = '20000000-0000-4000-8000-000000000001';
 // phone: the page a phone gets, on a phone's screen: no desktop bridge, the same answers over fetch and a slower link.
-async function capcom(t, asked = true, phone = false) {
+async function capcom(t, asked = true, phone = false, unanchored = false) {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, colorScheme: 'dark', ...(phone && { hasTouch: true, isMobile: true }) });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // unanchored: a browser with no scroll anchoring, as Safari: it says so, and keeps no place.
+  if (unanchored) await page.addInitScript(() => {
+    const has = CSS.supports.bind(CSS); CSS.supports = (...a) => !String(a[0]).includes('overflow-anchor') && has(...a);
+    addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: '* { overflow-anchor: none !important }' })));
+  });
   const now = Date.now();
   // 1-3 work, 4-15 idle after their turn, 16-24 stopped, 25-30 archived.
   const state = n => (n <= 3 ? 'turn' : n <= 15 ? 'idle' : 'stopped');
@@ -775,9 +780,8 @@ test('/next card: an Asks list opened with no Ask comes into view under many wor
 });
 
 for (const phone of [true, false]) test(`/next ${phone ? 'phone: the Workspace drawer' : 'desktop: the side cards'}: the line being read in an Ask stays where it is while workers and Asks above it change`, { timeout: 120000 }, async (t) => {
-  const { page, errors, ASKS } = await capcom(t, true, phone);
-  // An iPhone's browser keeps no place by itself (Chromium does: overflow-anchor).
-  await page.addStyleTag({ content: '* { overflow-anchor: none !important }' });
+  // An iPhone's browser keeps no place by itself; Chromium, the desktop app's, does (overflow-anchor).
+  const { page, errors, ASKS } = await capcom(t, true, phone, phone);
   let c = 90000;
   const push = (conversation, type, data) => page.evaluate(e => window.__push(e), { cursor: ++c, conversation, type, at: Date.now(), data });
   const why = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the reason, long enough to read for a while on a phone.`).join('\n');
@@ -823,6 +827,7 @@ for (const phone of [true, false]) test(`/next ${phone ? 'phone: the Workspace d
     c = 300000;
     await page.waitForTimeout(2500); await same('a full catch-up');
   }
+  if (!phone) return assert.deepEqual(errors, []);
   // At the end of the list the last Ask is answered, and the shorter list pulls the view up: that is the place now, after
   // a moment or at the next press, so an Ask that comes later moves nothing.
   let n = 1;
@@ -842,15 +847,25 @@ for (const phone of [true, false]) test(`/next ${phone ? 'phone: the Workspace d
     n++;
     await last('open'); await same(`${how}: an Ask after the last was answered`);
   }
+  // The view gets taller at the end of the list (the keyboard closes): the place is where that leaves it.
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.__w.box.scrollTop = 99999; });
+  await page.waitForTimeout(200);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  was = await at();
+  await push(worker(3), 'approval', { request: 6, title: 'Run it?', options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] }); await same('an approval after the view got taller');
   // A bounce past the end (iOS): a change that moves nothing writes nothing over it.
   await page.evaluate(() => { window.__w.box.scrollTop = 99999; });
   await page.waitForTimeout(200);
   const wrote = await page.evaluate(async () => {
     const { box, line } = window.__w, end = box.scrollHeight - box.clientHeight, wrote = [];
     Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => end + 30, set: v => wrote.push(v) });
+    box.getBoundingClientRect = () => { const r = Element.prototype.getBoundingClientRect.call(box); return new DOMRect(r.x, r.y + 30, r.width, r.height); }; // the rows sit 30 px higher in it
     line.firstChild.data = line.firstChild.data.replace('Line 1 ', 'Line 1. ');
     await new Promise(r => setTimeout(r, 300));
-    delete box.scrollTop;
+    delete box.scrollTop; delete box.getBoundingClientRect;
     return wrote;
   });
   assert.deepEqual(wrote, [], 'a bounce is left alone');
