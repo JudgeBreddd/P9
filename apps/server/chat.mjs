@@ -3096,7 +3096,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
     changed: () => { projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
-    stop: (id) => stopConversation(id), restored: (id) => { for (const hook of unarchivedHooks) { try { hook(id); } catch {} } }, settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
+    stop: (id) => stopConversation(id), restored: (id) => { for (const hook of unarchivedHooks) { try { hook(id); } catch {} } }, settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // The archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
