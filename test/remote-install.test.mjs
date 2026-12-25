@@ -370,7 +370,7 @@ test('one install: a drop-in naming an old node and source follows the install, 
   await writeFile(path.join(d, 'gone.conf'), gone);
   await writeFile(path.join(d, 'dev.conf'), dev);
   await writeFile(path.join(d, 'env.conf'), '[Service]\nEnvironment="A=1"\n');
-  const head = '"/s/node-v26.14.0-linux-x64/bin/node" "' + main + '"';
+  const head = '"/s/node-v26.15.1-linux-x64/bin/node" "' + main + '"';
   assert.deepEqual(await followDropins(units, 'p9-foundation', head, [main]), [{ name: 'gone.conf', text: gone }, { name: 'remote.conf', text: remote }]);
   assert.equal(await readFile(path.join(d, 'remote.conf'), 'utf8'), '[Service]\nExecStart=\nExecStart=' + head + flags + '\n');
   assert.equal(await readFile(path.join(d, 'gone.conf'), 'utf8'), '[Service]\nExecStart=\nExecStart=' + head + '\n');

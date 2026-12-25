@@ -87,6 +87,15 @@ export async function placeTmux({ arch = process.arch, bin = binFolder('linux'),
   return 'placed';
 }
 
+// A version's numbers, so 0.177.10 sorts after 0.177.4.
+const numbers = (version) => version.split('.').map(Number);
+export const NODE_FIXED = '26.15.1'; // the first Node 26 without CVE-2026-143945 (p9 doctor and scripts/service-node.mjs name an older one)
+export const older = (version, min) => {
+  const [a, b] = [numbers(version), numbers(min)];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
+  return false;
+};
+
 // A program on PATH, in ~/.local/bin (where Claude's own installer puts it) or in P9's bin folder.
 export async function found(name, { platform = process.platform, env = process.env, home = os.homedir() } = {}) {
   const folders = [...(env.PATH ?? env.Path ?? '').split(path.delimiter), path.join(home, '.local', 'bin'), binFolder(platform, env, home)].filter(Boolean);

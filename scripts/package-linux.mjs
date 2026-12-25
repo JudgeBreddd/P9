@@ -13,10 +13,10 @@ import { TMUX_SHA256, TMUX_URL } from '../apps/server/deps.mjs';
 // then electron-builder. x64 only. ponytail: an arm64 AppImage needs an arm64 runner and Node's linux-arm64 pin.
 const root = fileURLToPath(new URL('../', import.meta.url));
 if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('build-on-linux-x64');
-const version = '26.14.0';
+const version = '26.15.1';
 const nodeName = `node-v${version}-linux-x64`;
-// nodejs.org/dist/v26.14.0/SHASUMS256.txt, the same pin as install.sh.
-const archiveHash = 'a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c';
+// nodejs.org/dist/v26.15.1/SHASUMS256.txt, the same pin as install.sh.
+const archiveHash = '1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd';
 const build = path.join(root, '.build');
 const archive = path.join(build, `${nodeName}.tar.gz`);
 const runtime = path.join(build, 'node-linux');

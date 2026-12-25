@@ -261,7 +261,7 @@ export async function writeCommand(home = os.homedir()) {
 // or one that is gone gets that head, its own flags kept; one that runs another P9 that is still there (a dev clone) is left
 // alone. -> [{ name, text }]: each drop-in rewritten with its old text, so a failed install can put it back.
 const RUNS_MAIN = /^ExecStart=(?:"(?:[^"\\]|\\.)*" )*"((?:[^"\\]|\\.)*\/apps\/server\/main\.mjs)"/gm;
-const unitPath = (quoted) => quoted.replace(/\\(.)|%%|\$\$/g, (all, one) => one ?? all[0]);
+export const unitPath = (quoted) => quoted.replace(/\\(.)|%%|\$\$/g, (all, one) => one ?? all[0]);
 // The main.mjs the unit's last P9 ExecStart names, unquoted, or null.
 export const unitMain = (text) => { const all = [...text.matchAll(RUNS_MAIN)]; return all.length ? unitPath(all.at(-1)[1]) : null; };
 export async function followDropins(directory, unit, head, mains = []) {

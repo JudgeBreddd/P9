@@ -40,7 +40,7 @@ gh auth status >/dev/null 2>&1 || gh auth login -h github.com -p https --web && 
 
 It signs you in to GitHub if needed, clones P9 to `~/p9`, checks the other tools, builds, installs the Dev Focus editor server, starts the daemon and ends with `Open P9:` and the command that opens it. The workspace is `~/work`; for another folder, run `bash ~/p9/scripts/install.sh <folder>` instead of the last part.
 
-- **Node.** Without Node 26.14.0, the script downloads P9's own copy from nodejs.org into `~/.local/share/p9` (checked against a pinned SHA-256; your system Node is left alone) and prints the PATH line to add to `~/.bashrc`.
+- **Node.** Without Node 26.15.1, the script downloads P9's own copy from nodejs.org into `~/.local/share/p9` (checked against a pinned SHA-256; your system Node is left alone) and prints the PATH line to add to `~/.bashrc`.
 - **tmux.** Without it, the script downloads P9's pinned static tmux into P9's own folder (SHA-256 checked, no admin password), and asks your package manager only if that fails.
 - **Admin steps.** For what only your package manager can supply (`curl`, `libatomic1`, the AppArmor rule for P9's window), it shows the reason, then the command, then asks y/N. It never runs `sudo` unasked.
 - **If a step failed** after the clone worked, fix what it printed and run `bash ~/p9/scripts/install.sh` again.
@@ -48,7 +48,7 @@ It signs you in to GitHub if needed, clones P9 to `~/p9`, checks the other tools
 By hand, the same steps are:
 
 ```sh
-node --version   # must print v26.14.0
+node --version   # must print v26.15.1
 git clone https://github.com/JudgeBreddd/p9.git ~/p9 && cd ~/p9
 command -v pnpm || npm install -g pnpm@12.27.0
 pnpm install --frozen-lockfile
@@ -460,7 +460,7 @@ Connecting to a remote whose P9 is 0.1.6 or later but older than this one asks f
 
 A source checkout never updates itself.
 
-- **Update.** First move any private root `AGENTS.md` or `CLAUDE.md` out of the clone: since 0.1.9 the repository tracks both, and the pull replaces a local file of the same name (see [UPGRADE.md](../UPGRADE.md)). Then `git pull && pnpm install --frozen-lockfile && pnpm build`, then `systemctl --user restart p9-foundation`. Before a new build changes the state database, it copies the old one to `p9.db.v<N>.bak` beside it. A migration that dies halfway is undone on the next start.
+- **Update.** First move any private root `AGENTS.md` or `CLAUDE.md` out of the clone: since 0.1.9 the repository tracks both, and the pull replaces a local file of the same name (see [UPGRADE.md](../UPGRADE.md)). Then `git pull && pnpm install --frozen-lockfile && pnpm build`, then `node scripts/service-node.mjs --restart`, which moves P9's service to the Node this version needs, restarts it and says which Node it runs on. Before a new build changes the state database, it copies the old one to `p9.db.v<N>.bak` beside it. A migration that dies halfway is undone on the next start.
 - **Roll back.** Stop the daemon, check out the older version, then run `node scripts/rollback.mjs` to restore the newest backup (the current file is kept beside it). Phones sign in again afterwards, and a phone you revoked stays revoked. If the checked-out build already opens the current file, it says `state-current` and changes nothing. Then `pnpm install --frozen-lockfile && pnpm build`, `systemctl --user start p9-foundation` and [`p9 doctor`](#p9-doctor). A build older than the state file refuses to open it rather than damage it.
 
 ### Uninstall

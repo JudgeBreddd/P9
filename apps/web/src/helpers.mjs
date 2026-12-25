@@ -381,7 +381,7 @@ export function serverUpdateNotice(u) {
     building: [on + ' is building ' + u.version + ' beside the running copy.', 'ok'],
     'waiting-turns': [on + ' will update to ' + u.version + ': waiting for ' + u.turns + ' chat' + (u.turns === 1 ? '' : 's') + ' to finish ' + (u.turns === 1 ? 'its' : 'their') + ' turn.', 'ok'],
     restarting: [on + ' is restarting on ' + u.version + '.', 'ok'],
-    done: [on + ' is now ' + u.version + '.', 'ok', true],
+    done: [on + ' is now ' + u.version + (u.node ? ', running on Node ' + u.node : '') + '.', 'ok', true],
     'rolled-back': [on + (u.rolledBack ? ' did not start on ' + u.version + ' and went back to its old copy (' + u.reason + ').' : ' did not start on ' + u.version + ' and could not go back by itself (' + u.reason + '): see journalctl --user -u p9-foundation on the remote (or journalctl _SYSTEMD_USER_UNIT=p9-foundation.service where the journal is kept in memory).'), 'bad', true],
     failed: [on + ' was not updated to ' + u.version + ': ' + why + '. It runs on as before.', 'bad', true],
     'timed-out': [on + ' did not finish updating to ' + u.version + ' within ' + u.minutes + ' minutes. Connect again to see where it stands.', 'bad', true],
@@ -401,7 +401,7 @@ export function serverUpdateNotice(u) {
 // O301: what a remote still lacks after an update (apps/server/deps.mjs ensureDependencies), as its own notice.
 // Only these phases come after the dependency check; before it the job's list is still empty, which is not "all fixed".
 export const AFTER_CHECK = new Set(['waiting-turns', 'restarting', 'done']);
-export const SETUP_NAMES = { tmux: 'tmux', ssh: 'SSH client', sandbox: 'Window sandbox rule' };
+export const SETUP_NAMES = { tmux: 'tmux', ssh: 'SSH client', sandbox: 'Window sandbox rule', node: 'Node' };
 // Items P9 runs on without: ssh is only for Remote mode, and the sandbox rule only for a window opened on that computer.
 export const OPTIONAL = new Set(['ssh', 'sandbox']), WINDOW_ONLY = new Set(['sandbox']);
 export function setupNotice(missing) {
@@ -437,7 +437,7 @@ export function setupStep(record, ev) {
 export const setupShown = record => Object.entries(record).filter(([, v]) => v?.state === 'shown').map(([id, v]) => ({ id, why: v.why, command: v.command || null }));
 export const setupHtml = a => `<p>P9 never runs an admin command by itself. To add an item, paste its command in a terminal on ${esc(a.host)}; it asks for that computer's password.</p>`
   + a.setup.map(m => `<h4>${esc(SETUP_NAMES[m.id] ?? m.id)}</h4><p>${esc(m.why ?? '')}</p>${WINDOW_ONLY.has(m.id) ? '<p class="muted sm">Nothing is broken on this connection without it.</p>' : ''}`
-    + (m.command ? copyCode(`<pre><code>${esc(m.command)}</code></pre>`) : '<p class="muted sm">P9 knows no install command for this computer.</p>')).join('');
+    + (m.command ? copyCode(`<pre><code>${esc(m.command)}</code></pre>`) : m.id === 'node' ? '' : '<p class="muted sm">P9 knows no install command for this computer.</p>')).join('');
 // O12 piece 3 (#617 r2): whether a folder answer replaces what a window shows. A read answers with a 'folder' event, so a
 // cursor newer than the shown one wins; an answer with no cursor (the transport failed, a 503) replaces only an empty line.
 export const folderTakes = (cursor, shownAt) => (typeof cursor === 'number' ? cursor > (shownAt ?? -1) : shownAt === undefined);

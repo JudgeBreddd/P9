@@ -184,7 +184,7 @@ function SetupItems({ a }: { a: Notice }) {
           {m.why && <span>{m.why}</span>}
           {WINDOW_ONLY.has(m.id) && <span className="text-xs text-muted-foreground">Nothing is broken on this connection without it.</span>}
           {m.command ? <pre className="overflow-x-auto rounded-md bg-muted px-2 py-1 font-mono text-xs select-all">{m.command}</pre>
-            : <span className="text-xs text-muted-foreground">P9 knows no install command for this computer.</span>}
+            : m.id !== 'node' && <span className="text-xs text-muted-foreground">P9 knows no install command for this computer.</span>}
         </div>
       ))}
     </div>

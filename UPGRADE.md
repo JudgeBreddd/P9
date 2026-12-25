@@ -1,5 +1,23 @@
 # Upgrading P9
 
+## To 0.1.11 (beta)
+
+A security patch for 0.1.10, with no other change.
+
+- **P9's service moves to Node 26.15.1.** Node 26 before 26.15.1 has a critical flaw,
+  [CVE-2026-143945](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability), and P9 runs on
+  Node 26. An update of a Linux source install (a remote too) now downloads Node 26.15.1 from nodejs.org, checks it, and
+  changes the Node path in P9's own service file and its drop-ins. If any of that fails, the update stops and the P9 you
+  have keeps running. The old Node stays on disk. The AppImage and the Windows and Mac apps carry their own Node.
+  - From 0.1.6 or later, the in-app update does this.
+  - From 0.1.5 or older, or by hand, in P9's folder: `git pull && bash scripts/install.sh`, then
+    `pnpm install --frozen-lockfile && pnpm build && node scripts/service-node.mjs --restart`. The last line it prints
+    names the Node P9 is running on.
+  - If you pointed the service at a Node of your own, P9 leaves it and tells you: update that Node to 26.15.1 or newer,
+    then `systemctl --user restart p9-foundation`.
+  - The `p9` command (`~/.local/bin/p9`) and a server's start script (`~/.local/share/p9/run/start`) name the same Node and
+    move too, while they are as P9 wrote them. If you changed one, P9 leaves it and tells you which Node to put in it.
+
 ## To 0.1.10 (beta)
 
 A patch for 0.1.9: fixes only, cut from 0.1.9 without the work on the next version.

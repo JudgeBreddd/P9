@@ -57,7 +57,7 @@ jobs:
           fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
           package-manager-cache: false
       - name: Main is green and ahead of the last nightly; the next version
         id: next
@@ -130,7 +130,7 @@ jobs:
           ref: ${{ needs.gate.outputs.head }}
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
           package-manager-cache: false
       # Each step makes its thing only when missing, so a rerun of this job goes on from where it stopped.
       - name: The draft pre-release
@@ -193,7 +193,7 @@ jobs:
           ref: ${{ needs.gate.outputs.head }}
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
           package-manager-cache: false
       # Read only, so it also runs on a retry after this release went public.
       - name: The draft holds every file, and its feeds name them

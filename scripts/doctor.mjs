@@ -13,6 +13,7 @@ import { shareRoot, readState, writeState, rolledBack, launcherCommand, sanitize
 import { issueLink } from '../apps/server/anymouse.mjs';
 import { unitOf, windowsTaskName, windowsStateRoot } from '../apps/server/windows.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
+import { NODE_FIXED, older } from '../apps/server/deps.mjs';
 import { SCHEMA } from '../apps/server/ledger.mjs';
 import { probeServer } from '../apps/desktop/remote.mjs';
 import { newer } from '../apps/server/update.mjs';
@@ -439,11 +440,17 @@ export async function diagnose(c) {
   } else if (c.root && answer.from && !sameInstall(answer.from, c.root, c.platform)) {
     // The doctor is another copy than the one the service runs. A restart starts the same copy again (and drops
     // every chat), so the fix is which copy runs, never a restart.
-    lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` }, copiesLine(c, answer));
+    lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` + (answer.node ? ` It runs on Node ${answer.node}.` : '') }, copiesLine(c, answer));
   } else if (answer.version !== c.version) {
     lines.push({ ok: false, key: 'version', text: `The server runs P9 ${answer.version}, but P9 ${c.version} is installed here.`, act: 'restart',
       fix: `Restart it, so it runs the installed version. Confirm: p9 doctor shows "The server answers: P9 ${c.version}."` });
-  } else lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` });
+  } else lines.push({ ok: true, text: `The server answers: P9 ${answer.version}.` + (answer.node ? ` It runs on Node ${answer.node}.` : '') });
+  // An update by hand can leave the service on the old Node (an older install.sh's printed line restarts without moving it).
+  if (answer.node && older(answer.node, NODE_FIXED)) {
+    const from = answer.from ?? c.root, mover = c.platform === 'linux' && from && await c.exists(path.join(from, 'scripts', 'service-node.mjs'));
+    lines.push({ ok: false, key: 'node', text: `The server runs on Node ${answer.node}, which has a critical security flaw (CVE-2026-143945), fixed in ${NODE_FIXED}.`,
+      fix: (mover ? `In ${from} run: node scripts/service-node.mjs --restart (if it names a Node of your own, update that Node first).` : 'Update P9: its newest version brings the fixed Node.') + ` Confirm: p9 doctor shows a server on Node ${NODE_FIXED} or newer.` });
+  }
   // Which copy of P9 is which: the issue reader needs both folders, and the node, to tell a stale copy from a stale service.
   if (c.root && !lines.some((l) => l.key === 'copies')) lines.push({ ok: true, mark: '', text: answer.from
     ? (path.resolve(answer.from) === path.resolve(c.root) ?`This doctor and the server run the same copy of P9: ${c.root} (doctor's node ${c.nodeVersion}).`

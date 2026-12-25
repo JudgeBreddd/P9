@@ -83,7 +83,7 @@ export function failureWords({ host, error }) {
     'unpack-failed': ['the downloaded file did not unpack', 'To download it again, ' + retry + log],
     incomplete: ['the file sent to it arrived incomplete', 'Connect again to send it again.'],
     'build-failed': ['the new version did not build', 'Nothing changed on ' + host + '. To try again, ' + retry + log],
-    'dependency-check-failed': ['the check for the programs the new version needs did not run', 'Nothing changed on ' + host + '. To try again, ' + retry + log],
+    'dependency-check-failed': ['the check of its Node and the other programs the new version needs did not finish', 'P9 on ' + host + ' keeps running as it was. Check that ' + host + ' can reach nodejs.org, then ' + retry + log],
     'restart-not-started': ['the restart into the new version did not start', 'Run systemctl --user status p9-foundation on ' + host + ', then ' + retry + '.'],
   }[error] ?? [error, 'To try again, ' + retry + log];
   return { why, fix };
@@ -154,8 +154,10 @@ export async function updateServer({ state, check, version, checkout, host, tell
     const { job, result, report } = answer?.status === 200 ? answer.body : {};
     // O301: what the remote still lacks, from its dependency check, also when no poll saw a phase after that check.
     const missing = report?.id === id && Array.isArray(report.missing) ? { missing: report.missing } : {};
+    // The Node the answering server runs on, from the server itself (one before 0.1.11 does not say).
+    const node = typeof answer?.body?.node === 'string' ? { node: answer.body.node } : {};
     if (result?.id === id) {
-      const done = result.ok ? { phase: 'done', host, version: target.version, ...missing } : { phase: 'rolled-back', host, version: target.version, reason: result.reason, rolledBack: result.rolledBack, steps: names(result.steps) };
+      const done = result.ok ? { phase: 'done', host, version: target.version, ...node, ...missing } : { phase: 'rolled-back', host, version: target.version, reason: result.reason, rolledBack: result.rolledBack, steps: names(result.steps) };
       tell(done);
       return done;
     }
@@ -168,7 +170,7 @@ export async function updateServer({ state, check, version, checkout, host, tell
       const event = { phase: job.phase, host, version: target.version, turns: job.turns, missing: job.missing };
       const key = JSON.stringify(event);
       if (key !== last) { last = key; tell(event); }
-    } else if (now?.version === target.version) { tell({ phase: 'done', host, version: target.version, ...missing }); return { phase: 'done' }; }
+    } else if (now?.version === target.version) { tell({ phase: 'done', host, version: target.version, ...node, ...missing }); return { phase: 'done' }; }
   }
   return { phase: 'left' };
 }

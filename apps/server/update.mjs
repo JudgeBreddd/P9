@@ -249,7 +249,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       const result = folder && await readFile(path.join(folder, 'result.json'), 'utf8').then(JSON.parse).catch(() => null);
       const report = folder && await readFile(path.join(folder, 'missing.json'), 'utf8').then(JSON.parse).catch(() => null);
       const current = job && (({ log, ...rest }) => ({ ...rest, logTail: job.phase === 'failed' ? log.slice(-1500) : undefined }))(job);
-      return { status: 200, version, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}), ...(report ? { report } : {}) };
+      return { status: 200, version, node: process.versions.node, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}), ...(report ? { report } : {}) };
     },
     // For the phone's Mission tab: what it says while the server is updating.
     brief: () => (active() ? { phase: job.phase, version: job.version, turns: job.turns } : null),

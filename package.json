@@ -1,6 +1,6 @@
 {
   "name": "p9",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "private": true,
   "license": "PolyForm-Shield-1.0.0",
   "bin": {
@@ -10,7 +10,7 @@
   "type": "module",
   "packageManager": "pnpm@12.27.0",
   "engines": {
-    "node": "26.15.0"
+    "node": "26.15.1"
   },
   "scripts": {
     "postinstall": "node -e \"require('electron')\"",
