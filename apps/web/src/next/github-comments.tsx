@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { TAP, TAPS } from "./github-review"
 
 /** up: GitHub's count of 👍 and whether the account's own is on; null where it may leave none. */
 export type Said = { id: string; body: string; author: string; association: string | null; at: string | null; up: { count: number; mine: boolean } | null; pending?: boolean; state?: string | null }
@@ -44,7 +45,7 @@ function Write({ at, label, verb, as, post, always, children }: { at: string; la
   const { text, busy } = React.useSyncExternalStore(watch, () => kept.get(at) ?? NONE)
   return <div className="flex flex-col gap-1.5">
     <Textarea aria-label={label} placeholder={`${label}…`} rows={1} maxLength={65536} className="max-h-60 min-h-9 shrink-0" disabled={busy} value={text} onChange={(e) => keep(at, { text: e.target.value })} />
-    <div className="flex flex-wrap items-center gap-2 pointer-coarse:*:data-[slot=button]:h-11">
+    <div className={`flex flex-wrap items-center gap-2 ${TAPS}`}>
       <Button type="button" variant="outline" size="sm" disabled={busy || !text.trim()} onClick={() => void post()}>{busy ? "Posting…" : verb}</Button>
       {children}
       {(always || !!text.trim()) && <span data-slot="posts-as" className="min-w-0 text-xs wrap-anywhere text-muted-foreground">Posts as <b className="font-medium text-foreground">{as[0]}</b> on {as[1]}</span>}
@@ -150,7 +151,7 @@ export function GithubComments({ where, pull, call, stamp, refresh, jump, card, 
       {t.missing > 0 && <p className="text-xs text-muted-foreground">{t.missing} earlier {t.missing === 1 ? "reply" : "replies"} not shown. Open on GitHub shows them.</p>}
       {t.comments.map(one)}
       {t.canReply ? <Write label="Reply" verb="Reply" as={as} at={where + t.id} post={() => post(t.id, { act: "reply", thread: t.id }, "Your reply")}>{settle}</Write>
-        : <div className="flex flex-wrap items-center gap-2">{settle}<span className="text-xs text-muted-foreground">GitHub does not let {v.account} reply here.</span></div>}
+        : <div className={`flex flex-wrap items-center gap-2 ${TAPS}`}>{settle}<span className="text-xs text-muted-foreground">GitHub does not let {v.account} reply here.</span></div>}
       {!t.canResolve && <p className="text-xs text-muted-foreground">GitHub does not let {v.account} {t.resolved ? "unresolve" : "resolve"} this: it takes the pull request’s author or write access.</p>}
       {oops(t.id)}
     </section>
@@ -163,7 +164,7 @@ export function GithubComments({ where, pull, call, stamp, refresh, jump, card, 
     {v.missing.threads > 0 && <p className="text-xs text-muted-foreground">{many(v.missing.threads, "older thread")} not shown, so some may still be open. Open on GitHub shows them.</p>}
     {!all.length && !older && !v.missing.threads && <p className="text-muted-foreground">No comments.</p>}
     {shown.map((x) => x.el())}
-    {done.length > 0 && <Button type="button" variant="ghost" size="sm" data-slot="resolved-threads" aria-expanded={!folded} className="self-start pointer-coarse:h-11" onClick={() => setFolded(!folded)}>{folded ? "Show" : "Hide"} {many(done.length, "resolved thread")}</Button>}
+    {done.length > 0 && <Button type="button" variant="ghost" size="sm" data-slot="resolved-threads" aria-expanded={!folded} className={`self-start ${TAP}`} onClick={() => setFolded(!folded)}>{folded ? "Show" : "Hide"} {many(done.length, "resolved thread")}</Button>}
     {!folded && done.map(thread)}
     <section aria-label="New comment" className="flex flex-col gap-1.5 pt-1">
       {v.locked && <p className="text-xs text-muted-foreground">This conversation is locked. GitHub takes comments only from people with write access.</p>}
