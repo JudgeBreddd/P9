@@ -291,11 +291,12 @@ test('/next sidebar: never shows "This computer", a raw id, or a full .ts.net ad
   page.on('pageerror', (e) => errors.push(e.message));
   try {
     // Primary /machine returns 404 so catalog keeps default name "This computer"; server() still knows self='workbox'.
+    let named = false, rigUp = true;
     await page.exposeFunction('__p9Primary', (action, payload) => (
-      action === 'machine' ? { status: 404, body: { error: 'not-found' } } : tA(action, payload)
+      action === 'machine' && !named ? { status: 404, body: { error: 'not-found' } } : tA(action, payload)
     ));
     await page.exposeFunction('__p9Peer', (address, action, payload) => {
-      if (address === 'https://studio-rig.tail1234.ts.net') return tB(action, payload);
+      if (rigUp && address === 'https://studio-rig.tail1234.ts.net') return tB(action, payload);
       return { status: 503, body: { error: 'daemon-unavailable' } };
     });
 
@@ -332,6 +333,19 @@ test('/next sidebar: never shows "This computer", a raw id, or a full .ts.net ad
     assert.equal(remoteText, 'studio-rig', 'remote card strips .ts.net suffix');
     assert.doesNotMatch(localText, /this computer|550e8400|\.ts\.net/i);
     assert.doesNotMatch(remoteText, /this computer|550e8400|\.ts\.net/i);
+
+    // A name chosen for this computer in Settings wins over the one its daemon answers with ("Home Server"), also when the
+    // only other machine is off as P9 starts.
+    named = true;
+    await page.addInitScript(() => { const server = window.p9.server; window.p9.server = async () => ({ ...await server(), names: { '': 'Desk' } }); });
+    for (rigUp of [true, false]) {
+      await page.reload();
+      await rowLocal.waitFor({ timeout: 20000 });
+      if (rigUp) await rowRemote.waitFor({ timeout: 20000 });
+      await page.waitForFunction(() => document.body.textContent.includes('This computer (Desk)'), null, { timeout: 10000 });
+      await page.waitForTimeout(1000); // the daemon's own name has arrived by now
+      assert.equal(await rowLocal.locator('[data-slot="thread-machine"]').allTextContents().then((x) => x.join()), 'Desk', `the chosen name, other machine ${rigUp ? 'on' : 'off'}`);
+    }
     assert.deepEqual(errors, [], 'no page errors');
   } finally {
     await page.close();

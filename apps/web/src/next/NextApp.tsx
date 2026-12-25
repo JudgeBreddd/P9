@@ -114,7 +114,7 @@ const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
-import { machineLine, machineName, type Machine } from "./machine"
+import { chosenName, machineLine, machineName, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
@@ -2093,8 +2093,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const rowMachines = (snap as { machines?: { id: string; local?: boolean; name: string }[] }).machines ?? []
   const showMachineIcons = rowMachines.length >= 2
   const rowMachineIcon = (c: { machineId?: string; machineName?: string }) => {
-    const m = showMachineIcons ? rowMachines.find((x) => x.id === c.machineId) : undefined
-    const name = m?.local && m.name === "This computer" ? machineName(machine, machine?.host ?? "") : m?.name
+    // No other machine connected yet: the chats are this P9's own and carry no machineId.
+    const m = showMachineIcons ? rowMachines.find((x) => (c.machineId ? x.id === c.machineId : x.local)) : undefined
+    const host = machine?.host ?? ""
+    const name = m?.local ? chosenName(machine, host) || (m.name === "This computer" ? machineName(machine, host) : m.name) : m?.name
     return name?.replace(/\..*\.ts\.net$/i, "") || undefined
   }
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
