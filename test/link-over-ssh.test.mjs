@@ -768,6 +768,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     assert.equal(codes.length, sent, 'a catch-all failure waits for the user to choose the code');
     await shots('machine-link-ssh-fallback');
     await tab.setViewportSize({ width: 390, height: 844 });
+    await failed.scrollIntoViewIfNeeded(); // the whole card, whatever sits above it at this width
     await shots('machine-link-ssh-fallback-phone');
     await tab.setViewportSize({ width: 1440, height: 900 });
     await button('Use a code instead').click();
