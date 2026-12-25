@@ -400,15 +400,16 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await rowServer.waitFor({ timeout: 20000 });
   await rowLaptop.waitFor({ timeout: 20000 });
 
-  // Both rows show their mono machine icons.
-  const serverIcon = rowServer.locator('[data-slot="thread-machine"] [data-slot="machine-icon"]');
-  const laptopIcon = rowLaptop.locator('[data-slot="thread-machine"] [data-slot="machine-icon"]');
-  await serverIcon.waitFor({ timeout: 10000 });
-  await laptopIcon.waitFor({ timeout: 10000 });
-  assert.equal(await serverIcon.getAttribute('data-icon'), 'server');
-  assert.equal(await laptopIcon.getAttribute('data-icon'), 'laptop');
-  assert.match(await serverIcon.locator('svg').getAttribute('class'), /text-muted-foreground/);
-  assert.doesNotMatch(await serverIcon.locator('svg').getAttribute('class'), /text-(red|orange|green|teal|sky|violet|pink)-/);
+  // Both rows show their muted machine names instead of symbols.
+  const serverName = rowServer.locator('[data-slot="thread-machine"]');
+  const laptopName = rowLaptop.locator('[data-slot="thread-machine"]');
+  await serverName.waitFor({ timeout: 10000 });
+  await laptopName.waitFor({ timeout: 10000 });
+  assert.equal((await serverName.textContent())?.trim(), 'Home Server');
+  assert.equal((await laptopName.textContent())?.trim(), 'Work Laptop');
+  assert.equal(await serverName.locator('svg').count(), 0);
+  assert.match(await serverName.getAttribute('class') ?? '', /text-muted-foreground/);
+  assert.doesNotMatch(await serverName.getAttribute('class') ?? '', /text-(red|orange|green|teal|sky|violet|pink)-/);
 
   // Asks from both machines show in the Asks panel; answering the laptop Ask delivers to Daemon B.
   // A harmless chat behind the panel: the other chats' transcripts hold the MCP env, which must stay out of the shots.
@@ -901,9 +902,9 @@ test('O524: New chat with no project starts on the machine picked in the box, an
   assert.equal(multi.getState().chatsIn, false);
 });
 
-test('skills: a project\'s go to its machine, the ones for all projects to this P9 or the machine named, and Browse fits only this P9\'s', async () => {
-  const sent = [], store = (name, project) => ({ start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true,
-    getState: () => ({ chats: [{ id: 'c-' + name }], activeChatId: null, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: {} }), addSkill: (...a) => { sent.push([name, ...a]); } });
+test('skills and the bell\'s x: a project\'s go to its machine, the ones for all projects to this P9 or the machine named, and Browse fits only this P9\'s', async () => {
+  const sent = [], cleared = [], store = (name, project) => ({ start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true,
+    getState: () => ({ chats: [{ id: 'c-' + name }], activeChatId: null, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: {} }), addSkill: (...a) => { sent.push([name, ...a]); }, dismissUnseen: (id) => { cleared.push([name, id]); } });
   const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
   const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {} },
     { createStore: () => store('far', 'p-far') });
@@ -913,6 +914,8 @@ test('skills: a project\'s go to its machine, the ones for all projects to this 
   for (const id of ids) multi.addSkill(id, '/s');
   assert.deepEqual(sent, [['here', null, '/s'], ['far', null, '/s'], ['here', 'p-here', '/s'], ['far', 'p-far', '/s']]);
   assert.deepEqual(ids.map((id) => multi.skillsHere(id)), [true, false, true, false]);
+  for (const id of ['c-here', 'c-far']) multi.dismissUnseen(id); // the bell's x: each on its own machine
+  assert.deepEqual(cleared, [['here', 'c-here'], ['far', 'c-far']]);
 });
 
 test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes an https address; nothing else gets looser', () => {

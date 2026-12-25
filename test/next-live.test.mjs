@@ -697,8 +697,9 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   const a = s.chats.find(c => c.id === A);
   assert.equal(a.title, 'My name', "the agent's title does not replace a named one");
   assert.equal(a.state, 'needs-review');
-  assert.deepEqual(a.messages.filter(m => m.role === 'user').map(m => [m.author, m.text]), [['Old chat', 'from B'], ['P9', 'a P9 note'], ['Old chat', 'a note'], ['a deleted chat', 'from a gone chat'], ['Old chat', 'sent before titles were kept'], ['Old chat', 'a question']],
-    "P9's notes say P9 (its from is 'p9', not a chat), another chat's say its title (the old screen's senderName)");
+  assert.deepEqual(a.messages.filter(m => m.role === 'user' && !m.other).map(m => [m.author, m.text]), [['P9', 'a P9 note']], "P9's notes say P9 (its from is 'p9', not a chat) and stay in the thread");
+  const named = () => store.getState().chats.find(c => c.id === A).messages.find(m => m.role === 'lane').events.map(e => e.label.split(' · ')[0]);
+  assert.deepEqual(named(), ['Message from Old chat', 'Note from Old chat', 'Message from a deleted chat', 'Message from Old chat', 'Question from Old chat'], "another chat's are in the line, by kind and its title");
   assert.equal(new Set(a.messages.map(m => m.id)).size, a.messages.length, 'each message keeps its own id, not its sender\'s');
   assert.equal(s.chats.find(c => c.id === D).state, 'running', 'a run nobody prompted is Working before it is opened');
   assert.equal(s.chats.find(c => c.id === E).state, 'running', "the daemon's turn state is Working");
@@ -707,18 +708,17 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   b.push(ev(9, A, 'answered', { request: 'r1', answer: { outcome: { outcome: 'selected', optionId: 'y' } } }));
   s = await until(store, s => s.chats.find(c => c.id === A).state !== 'needs-review');
   assert.ok(!s.chats.find(c => c.id === A).messages.some(m => m.ask), 'the answered approval is gone');
-  assert.equal(s.chats.find(c => c.id === A).messages.at(-1).divider, 'You chose: Allow');
+  assert.equal(s.chats.find(c => c.id === A).messages.findLast(m => m.role !== 'lane').divider, 'You chose: Allow');
   b.push(ev(10, A, 'turn-end', { stopReason: 'end_turn' }));
   s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
   // A rename of the sender redraws each heading with no send-time title (a note, an old message), with no reload.
   b.push(ev(11, B, 'created', { title: 'Old chat renamed' }));
-  s = await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.author === 'Old chat renamed'));
-  const authors = () => store.getState().chats.find(c => c.id === A).messages.filter(m => m.role === 'user').map(m => m.author);
-  assert.deepEqual(authors(), ['Old chat', 'P9', 'Old chat renamed', 'a deleted chat', 'Old chat renamed', 'Old chat renamed']);
-  // Deleting the sender redraws the same headings as a deleted chat; a send-time title stays.
+  await until(store, () => named().some(l => l.endsWith('Old chat renamed')));
+  assert.deepEqual(named(), ['Message from Old chat', 'Note from Old chat renamed', 'Message from a deleted chat', 'Message from Old chat renamed', 'Question from Old chat renamed']);
+  // Deleting the sender redraws the same entries as a deleted chat; a send-time title stays.
   b.push(ev(12, B, 'deleted', {}));
-  await until(store, () => authors().at(-1) === 'a deleted chat');
-  assert.deepEqual(authors(), ['Old chat', 'P9', 'a deleted chat', 'a deleted chat', 'a deleted chat', 'a deleted chat']);
+  await until(store, () => named().at(-1) === 'Question from a deleted chat');
+  assert.deepEqual(named(), ['Message from Old chat', 'Note from a deleted chat', 'Message from a deleted chat', 'Message from a deleted chat', 'Question from a deleted chat']);
 });
 
 // A chat by an agent the catalog added (not one of the two built in) shows the catalog's short name as its agent and as
@@ -4942,6 +4942,7 @@ test('live store: the model menu reads every agent\'s list, keeps a profile chat
     { id: D, provider: 'third', title: 'Third agent', folder: '/w', created: T0, used: T0 + 5000, state: 'idle' },
     { id: E, provider: 'claude', title: 'Profile chat', folder: '/w', created: T0, used: T0 + 4000, state: 'idle', profile: { id: 'pr1', name: 'Lab', model: 'lab-1' } },
   ];
+  const own = s => s.agents.find(a => a.id === s.modelConfig.agentId);
   // The kept lists are shared with the tests before this one: these are newer than any of theirs.
   const lists = () => ({ claude: { state: 'ok', at: 9e12, model: { current: 'quick', options: o('deep', 'quick') }, pickers: [effort('high')] },
     third: { state: 'ok', at: 9e12, model: { current: 'tone', options: o('tone', 'ttwo') }, pickers: [] } });
@@ -4971,7 +4972,7 @@ test('live store: the model menu reads every agent\'s list, keeps a profile chat
   assert.deepEqual([sends(b)[1].model, sends(b)[1].config], ['deep', undefined], 'no effort goes the chat was not given again');
   // An agent outside Claude and Codex: its list from the list reply, picked before its first message; its current model is no pick.
   store.selectChat(D);
-  s = await until(store, s => s.activeChatId === D && s.agents[0]?.name === 'Third' && s.chats.find(c => c.id === D).loading === false);
+  s = await until(store, s => s.activeChatId === D && own(s)?.name === 'Third' && s.chats.find(c => c.id === D).loading === false);
   assert.deepEqual(mine(s).map(m => m.id), ['tone', 'ttwo']);
   // A chat that has not reported starts on the agent's default, not on what the list last reported: picking that one is a pick.
   store.setModelConfig({ modelId: 'tone' });
@@ -4981,7 +4982,7 @@ test('live store: the model menu reads every agent\'s list, keeps a profile chat
   // A profile chat offers only its own model, by the profile's name; another agent's model is not taken.
   store.selectChat(E);
   s = await until(store, s => s.activeChatId === E);
-  assert.deepEqual([mine(s).map(m => m.id), s.modelConfig.modelId, s.agents[0].name], [['lab-1'], 'lab-1', 'Lab']);
+  assert.deepEqual([mine(s).map(m => m.id), s.modelConfig.modelId, own(s).name], [['lab-1'], 'lab-1', 'Lab']);
   store.setModelConfig({ modelId: 'deep' });
   assert.equal(store.getState().modelConfig.modelId, 'lab-1');
 });
@@ -5580,6 +5581,48 @@ test('live store: an empty chat offers each provider profile and its models; pic
   assert.deepEqual([made.provider, made.profile, made.model], ['claude', 'pr1', 'm2']);
 });
 
+test('live store: an empty profile chat offers the other agents and profiles, and goes to one by name', async (t) => {
+  const P = 'chat-s7';
+  for (const [agentId, want, model] of [['other', ['other', undefined], ''], ['profile:pr2', ['claude', 'pr2'], 'z1']]) {
+    const b = swapBridge({ list: [{ id: P, provider: 'claude', title: 'Profile', folder: '/w', created: T0, used: T0, state: 'idle', profile: { id: 'pr1', name: 'Router', model: 'm1' } }],
+      profiles: [{ id: 'pr1', name: 'Router', models: ['m1', 'm2'] }, { id: 'pr2', name: 'Second', models: ['z1', 'z2'] }] });
+    const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, s => s.activeChatId === P && s.chats.find(c => c.id === P).loading === false && s.agents.length === 4);
+    assert.deepEqual(store.getState().agents.map(a => a.id), ['codex', 'other', 'profile:pr1', 'profile:pr2'], 'in one order whichever the chat is on, its own profile once');
+    assert.deepEqual(store.getState().models.map(m => [m.agentId, m.id.split('\n').at(-1)]), [['profile:pr1', 'm1'], ['profile:pr1', 'm2'], ['codex', 'm'], ['other', 'x'], ['other', 'y'], ['profile:pr2', 'z1'], ['profile:pr2', 'z2']]);
+    store.setModelConfig({ agentId });
+    assert.equal(store.getState().modelConfig.agentId, agentId, 'it looks picked at once');
+    await until(store, s => s.activeChatId === N0);
+    const made = b.calls.find(([a]) => a === 'create')[1];
+    assert.deepEqual([made.provider, made.profile], want);
+    assert.deepEqual([store.getState().modelConfig.agentId, store.getState().modelConfig.modelId], [agentId, model], 'with no model picked for it: an agent starts on its own default, a profile on its first model');
+  }
+});
+
+test('live store: a model picked while an empty chat is on its way to its agent or profile is taken once it is there', async (t) => {
+  const E = 'chat-s8';
+  for (const [agentId, modelId, want] of [['other', 'other\ny', [['other', undefined, undefined]]], ['profile:pr1', 'profile:pr1\nm2', [['claude', 'pr1', 'm1'], ['claude', 'pr1', 'm2']]]]) {
+    let go; const held = new Promise(r => { go = r; });
+    const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }], profiles: [{ id: 'pr1', name: 'Router', models: ['m1', 'm2'] }],
+      deleted: () => held.then(() => ({ status: 200, body: {} })) });
+    const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 3);
+    store.setModelConfig({ agentId });
+    store.setModelConfig({ agentId, modelId });
+    store.setModelConfig({ agentId }); // the same name again keeps the model picked
+    store.setModelConfig({ agentId: 'codex', modelId: 'm' });
+    go();
+    const s = await until(store, s => s.activeChatId === (want.length > 1 ? N1 : N0));
+    assert.deepEqual([s.modelConfig.agentId, s.modelConfig.modelId], [agentId, modelId.split('\n')[1]], 'the model clicked is the one shown');
+    assert.deepEqual(b.calls.filter(([a]) => a === 'create').map(([, x]) => [x.provider, x.profile, x.model]), want);
+    assert.equal(await store.sendMessage(s.activeChatId, 'Go'), null);
+    const sent = b.calls.find(([a]) => a === 'prompt')[1];
+    assert.deepEqual([sent.id, sent.model], [s.activeChatId, agentId === 'other' ? 'y' : undefined], 'and the message goes there on it');
+  }
+});
+
 test('live store: an empty profile chat may take another of the profile\'s models (a new chat); a started one is asked before it switches to it', async (t) => {
   const P = 'chat-s4', Q = 'chat-s5', pr = { id: 'pr1', name: 'Router', model: 'm1' };
   const list = [{ id: P, provider: 'claude', title: 'Profile', folder: '/w', created: T0, used: T0 + 5000, state: 'idle', profile: pr },
@@ -5587,9 +5630,9 @@ test('live store: an empty profile chat may take another of the profile\'s model
   const b = swapBridge({ list, history: [ev(1, Q, 'user', { text: 'hi' }), ev(2, Q, 'turn-end', { stopReason: 'end_turn' })], profiles: [{ id: 'pr1', name: 'Router', models: ['m1', 'm2'] }] });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.chats.find(c => c.id === P).loading === false && s.models.length === 2);
-  assert.deepEqual(store.getState().agents.map(a => a.id), ['claude'], 'a profile chat offers no other agent');
-  store.setModelConfig({ modelId: 'm2', agentId: 'claude' });
+  await until(store, s => s.activeChatId === P && s.chats.find(c => c.id === P).loading === false && s.models.filter(m => m.agentId === 'profile:pr1').length === 2);
+  assert.equal(store.getState().modelConfig.agentId, 'profile:pr1', 'its own name is its profile\'s');
+  store.setModelConfig({ modelId: 'm2', agentId: 'profile:pr1' });
   await until(store, s => s.activeChatId === N0);
   const made = b.calls.find(([a]) => a === 'create')[1];
   assert.deepEqual([made.provider, made.profile, made.model], ['claude', 'pr1', 'm2']);
@@ -5653,4 +5696,46 @@ test('live store: the poll carries the GitHub count only while the page is on sc
   doc.hidden = false;
   await next();
   assert.deepEqual([await next(), told], [2, 2], 'shown again, it hears of what it missed');
+});
+
+// Last in the file: their newer model lists stay with this page, where the tests above would read them.
+test('live store: an empty chat moved to an agent by name starts on that agent\'s saved defaults, as a new chat does; a model picked meanwhile wins', async (t) => {
+  const E = 'chat-s10', o = (...v) => v.map(x => ({ value: x, name: x.toUpperCase() }));
+  const effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'low', options: o('low', 'high') };
+  // The kept lists are shared with the tests before this one: these are newer than any of theirs.
+  const lists = () => ({ codex: { state: 'ok', at: 9.95e12, model: { current: 'm', options: o('m') }, pickers: [] }, other: { state: 'ok', at: 9.95e12, model: { current: 'x', options: o('x', 'y', 'z') }, pickers: [effort] } });
+  for (const [saved, pick, want] of [[{ model: 'y', effort: 'high' }, null, ['y', { effort: 'high' }]], [{ model: 'gone' }, null, [undefined, undefined]], [{ model: 'y' }, 'z', ['z', undefined]]]) {
+    const b = bridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }], lists, history: [],
+      act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex' }, { id: 'other', name: 'Other' }] } } : a === 'newChatDefaults' ? { status: 200, body: { other: saved } }
+        : a === 'create' ? { status: 201, body: { conversation: N0 } } : a === 'prompt' ? { status: 202, body: {} } : ['deleteChat', 'quickNote'].includes(a) && { status: 200, body: { text: '', rev: 0 } } });
+    const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 2 && (saved.model === 'gone' || s.models.some(m => m.name === 'Y (Default)')));
+    store.setModelConfig({ agentId: 'other' });
+    if (pick) store.setModelConfig({ agentId: 'other', modelId: 'other\n' + pick });
+    await until(store, s => s.activeChatId === N0);
+    assert.equal(await store.sendMessage(N0, 'Go'), null);
+    assert.deepEqual([sends(b)[0].model, sends(b)[0].config], want, 'the message goes on what the menu marks (Default), or on the model picked');
+  }
+});
+
+test('live store: in an empty chat the question before a loosened mode names the chat\'s own agent or profile, and a profile\'s star is its own', async (t) => {
+  const E = 'chat-s11', modes = [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }];
+  const was = globalThis.localStorage; globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  t.after(() => { if (was === undefined) delete globalThis.localStorage; else globalThis.localStorage = was; });
+  for (const [provider, profile, name] of [['claude', undefined, 'Claude'], ['claude', { id: 'pr1', name: 'Router', model: 'x' }, 'Router']]) {
+    const b = bridge({ list: [{ id: E, provider, title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle', profile }], history: [],
+      lists: () => ({ other: { state: 'ok', at: 9.97e12, model: { current: 'x', options: [{ value: 'x', name: 'X' }] }, pickers: [] }, claude: { state: 'ok', at: 9.97e12, model: { current: 'x', options: [{ value: 'x', name: 'X' }] }, pickers: [] } }),
+      act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'other', name: 'Other', modes }, { id: 'claude', name: 'Claude', modes }] } } : a === 'newChatDefaults' ? { status: 200, body: { other: { model: 'x' } } } : a === 'profiles' && { status: 200, body: { profiles: [{ id: 'pr1', name: 'Router', models: ['x'] }] } } });
+    const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 3 && s.modelMenu.permissions.length && b.calls.some(([a]) => a === 'newChatDefaults'));
+    assert.equal(store.getState().agents[0].name, 'Other', 'another agent is listed first');
+    store.setModelConfig({ permission: 'Free' });
+    assert.equal(store.getState().modeAsk?.title, `Turn on Free for ${name}?`);
+    if (!profile) continue;
+    assert.deepEqual(store.getState().models.filter(m => m.agentId === 'other').map(m => m.name), ['X (Default)'], 'another agent\'s default is marked here too');
+    store.toggleFavoriteModel('x');
+    assert.deepEqual(store.getState().models.filter(m => m.favorite).map(m => m.agentId), ['profile:pr1'], 'not Claude\'s model of the same ID');
+  }
 });

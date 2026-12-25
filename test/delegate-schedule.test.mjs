@@ -5,11 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import path from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { restart } from './helpers.mjs';
-import { start, call, pause, until, events, agent, connect, rows } from './delegate-helpers.mjs';
+import { start, call, pause, until, events, agent, connect, rows, watchSprint } from './delegate-helpers.mjs';
 
 // O140: prompts the daemon sends at a time. Real minutes: the first run is 2 s out, then every minute, with a SIGTERM
 // restart between the first and second run, so the second and third come from what the restarted daemon read back.
@@ -114,35 +113,6 @@ test('O140 other chat: a once prompt scheduled to a busy chat waits for its turn
   console.log('PASS O140 other chat: held while busy (when ' + held.hit.data.when + '), sent after its turn end, once, from its owner; list empty');
 });
 
-
-// O141: a started sprint (Start refuses a model P9 has not seen, so one chat reads the model list first), its lead on 'mcp',
-// and one worker w1; hook is the blocking before-close script's code.
-async function watchSprint(t, hook) {
-  const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const warm = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
-  await call(instance, `/chat/${warm}/prompt`, 'POST', { text: 'config' });
-  await until(instance, (e) => e.conversation === warm && e.data?.content?.text?.startsWith('config:'));
-  const repo = path.join(instance.workspace, 'repo'); mkdirSync(repo);
-  execFileSync('git', ['-C', repo, 'init', '-q', '-b', 'main']); writeFileSync(path.join(repo, 'a.txt'), 'a\n');
-  execFileSync('git', ['-C', repo, 'add', '-A']); execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'a']);
-  const project = (await call(instance, '/projects', 'POST', { name: 'Watch', work: { kind: 'new', parent: '', name: 'watch' } })).body.project.id;
-  const sp = (await call(instance, '/projects/' + project + '/sprints', 'POST', { title: 'Watch' })).body, sprint = sp.sprint;
-  const role = (key) => ({ key, provider: 'claude', model: 'haiku', effort: 'low' });
-  writeFileSync(path.join(sp.folder, 'sprint.md'), '# Plan\n\n- [ ] a1: the piece. Role: w1.\n');
-  writeFileSync(path.join(sp.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: [role('lead')] }));
-  writeFileSync(path.join(sp.folder, 'roles/lead.work.md'), 'mcp');
-  const wait = path.join(instance.workspace, 'wait.mjs'); writeFileSync(wait, hook);
-  writeFileSync(path.join(sp.folder, 'hooks.json'), JSON.stringify({ scripts: [{ name: 'wait', command: process.execPath + ' ' + wait, point: 'before-close', blocking: true }] }));
-  const hooks = (await call(instance, '/projects/' + project)).body.project.sprints.find((x) => x.lead === sprint).files.find((f) => f.name === 'hooks.json').hash;
-  const started = await call(instance, `/sprints/${sprint}/start`, 'POST', { hooks }); assert.equal(started.status, 200, JSON.stringify(started));
-  writeFileSync(path.join(sp.folder, 'roles.json'), JSON.stringify({ folder: 'repo', roles: ['lead', 'w1'].map(role) }));
-  const L = await connect(t, instance, sprint);
-  const made = await L.tool('open_chat', { text: 'mcp', key: 'w1' }); assert.ok(made.chat && !made.error, JSON.stringify(made));
-  await L.done(made.chat);
-  const w = await connect(t, instance, made.chat);
-  return { instance, project, sprint, made, L, w };
-}
 
 // O141: the lead's usage watch is its own scheduled prompt (sprint-files.mjs LEAD). Closing the sprint pauses every schedule
 // its chats own, so a closed sprint's lead or worker is never woken by one; the schedules stay listed, paused.

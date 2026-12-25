@@ -96,9 +96,9 @@ test('live store: an empty profile chat whose model left the profile still offer
   const b = swapBridge({ list: [{ id: P, provider: 'claude', title: 'Profile', folder: '/w', created: T0, used: T0, state: 'idle', profile: pr }], profiles: [{ id: 'pr2', name: 'Router', models: ['new'] }] });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.models.length === 2);
-  assert.deepEqual([store.getState().models.map(m => m.id), store.getState().modelConfig.modelId], [['old', 'new'], 'old']);
-  store.setModelConfig({ modelId: 'new', agentId: 'claude' });
+  await until(store, s => s.activeChatId === P && mine(s).length === 2);
+  assert.deepEqual([mine(store.getState()).map(m => m.id), store.getState().modelConfig.modelId], [['old', 'new'], 'old']);
+  store.setModelConfig({ modelId: 'new', agentId: 'profile:pr2' });
   await until(store, s => s.activeChatId === N0);
   assert.equal(b.calls.find(([a]) => a === 'create')[1].model, 'new');
 });
@@ -194,8 +194,8 @@ test('live store: a profile list that failed at start is read again, so an empty
     profiles: () => asked++ ? { status: 200, body: { profiles: [{ id: 'pr3', name: 'Router', models: ['a', 'b'] }] } } : { status: 500, body: { error: 'daemon-unavailable' } } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.models.length === 2);
-  assert.deepEqual(store.getState().models.map(m => m.id), ['a', 'b']);
+  await until(store, s => s.activeChatId === P && mine(s).length === 2);
+  assert.deepEqual(mine(store.getState()).map(m => m.id), ['a', 'b']);
   assert.ok(asked >= 2, 'the list was read again after the failed read');
 });
 
@@ -208,8 +208,8 @@ test('live store: a profile read that ends outcome-unknown at the call\'s deadli
       : (Date.now = () => real() + 120000, { status: 409, body: { error: 'outcome-unknown' } }) });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { Date.now = real; store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.models.length === 2);
-  assert.deepEqual(store.getState().models.map(m => m.id), ['a', 'b']);
+  await until(store, s => s.activeChatId === P && mine(s).length === 2);
+  assert.deepEqual(mine(store.getState()).map(m => m.id), ['a', 'b']);
   assert.ok(asked >= 2, 'the list was read again after the read that got no answer');
 });
 
@@ -331,6 +331,7 @@ test('/next on a phone: every agent and provider profile in the model menu can b
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     await page.addInitScript(({ agents, profiles }) => {
+      let made = 0;
       const lists = Object.fromEntries(agents.map((a) => [a.id, { state: 'ok', at: 1, def: { model: 'm-' + a.id, pickers: {} }, model: { current: 'm-' + a.id, options: [{ value: 'm-' + a.id, name: a.name + ' model' }] }, pickers: [] }]));
       window.p9 = { chat: async (action, body) => {
         if (action === 'agents') return { status: 200, body: { agents } };
@@ -338,7 +339,9 @@ test('/next on a phone: every agent and provider profile in the model menu can b
         if (action === 'list') return { status: 200, body: { conversations: [], lists } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
-        if (action === 'create') return { status: 201, body: { conversation: 'new-chat' } };
+        if (action === 'create') return { status: 201, body: { conversation: 'new-chat-' + ++made } };
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'deleteChat') return { status: 200, body: {} };
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
         return new Promise(() => {});
       } };
@@ -363,13 +366,187 @@ test('/next on a phone: every agent and provider profile in the model menu can b
         return el.contains(at) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; });
       assert.equal(hit, true, `${label}: ${name} is on screen with nothing over it`);
       await b.tap();
+      await rail.locator('button[aria-pressed="true"]').getByText(name, { exact: true }).waitFor({ timeout: 5000 }).catch(() => {});
       assert.equal(await b.getAttribute('aria-pressed'), 'true', `${label}: a tap picks ${name}`);
+      // The tap moves the empty chat there; the next one is taken once it has.
+      await page.getByText('Changing over', { exact: false }).first().waitFor({ state: 'detached', timeout: 5000 });
     }
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT phone-${label}-last ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
     // The models under the row are still there to pick.
     const row = page.locator('[data-slot="model-menu-popover"] [data-slot="command-item"]').first();
     await row.scrollIntoViewIfNeeded();
     assert.equal(await row.isVisible(), true, `${label}: the last one's models are listed`);
+    await context.close();
+  }
+});
+
+// The name that looks selected in an empty chat's menu is where its next message goes: agent, provider profile and back.
+test('/next: a click on an agent\'s or a provider profile\'s name moves an empty chat there, and the message goes to the one shown', { timeout: 120000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const to = { Claude: ['claude', null], Codex: ['codex', null], Router: ['claude', 'pr1'] };
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const path of [['Codex'], ['Router'], ['Codex', 'Router', 'Claude'], ['Router', 'Codex']]) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage(), at = `${label}, ${path.join(' then ')}`;
+    await page.addInitScript(() => {
+      window.calls = []; let made = 0;
+      const list = (id, name) => ({ state: 'ok', at: 1, model: { current: id, options: [{ value: id, name }] }, pickers: [] });
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }, { id: 'codex', name: 'Codex', modes: [] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [{ id: 'pr1', name: 'Router', models: ['router-large', 'router-small'] }] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: { claude: list('deep', 'Deep'), codex: list('wide', 'Wide') } } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return { status: 201, body: { conversation: 'chat-' + ++made } };
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'deleteChat') return { status: 200, body: {} };
+        if (action === 'prompt') return { status: 202, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
+    await (phone ? page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }) : page.getByRole('button', { name: 'New chat', exact: true }).first()).click();
+    const box = page.getByRole('textbox', { name: 'Message composer' }), rail = page.locator('[data-slot="model-agent-rail"]');
+    // The names are in the menu once the chat is there; only then type, as the box before it is not the chat's.
+    const names = async () => { await page.locator('[data-slot="model-menu-trigger"]').click(); await rail.getByRole('button', { name: 'Router', exact: true }).waitFor({ timeout: 10000 }); };
+    await names();
+    await page.keyboard.press('Escape');
+    await rail.waitFor({ state: 'detached' });
+    await box.fill('Hello from the box');
+    await names();
+    await page.waitForTimeout(400); // the menu's opening move
+    for (const [i, name] of path.entries()) {
+      const b = rail.getByRole('button', { name, exact: true });
+      assert.equal(await b.count(), 1, `${at}: ${name} is in the menu`);
+      const place = await b.boundingBox();
+      await b.click();
+      await page.waitForFunction((n) => window.calls.filter(([a]) => a === 'deleteChat').length === n, i + 1, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      assert.equal(await b.getAttribute('aria-pressed'), 'true', `${at}: ${name} is the one shown`);
+      assert.deepEqual([(await b.boundingBox()).x, (await rail.locator('button').allInnerTexts()).slice(1).map((x) => x.trim())], [place.x, ['Claude', 'Codex', 'Router']], `${at}: no name moves under the pointer, and a profile chat lists the agents too`);
+      if (path.length === 1 && name === 'Router' && !process.env.GITHUB_ACTIONS) console.log(`P9_SHOT profile-menu-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    }
+    await page.keyboard.press('Escape');
+    assert.equal(await box.inputValue(), 'Hello from the box', `${at}: the message came along`);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'));
+    const went = await page.evaluate(() => { const of = (x) => window.calls.filter(([a]) => a === x).map(([, b]) => b), made = of('create'); return of('prompt').map((p) => made[p.id.slice(5) - 1]).map((c) => [c.provider, c.profile ?? null]); });
+    assert.deepEqual(went, [to[path.at(-1)]], `${at}: the message goes to ${path.at(-1)}`);
+    await context.close();
+  }
+});
+
+// While the change is out the chat shown is still the old one, which is then deleted: a Reasoning, Speed or Permission pick would be lost with it.
+test('/next: while an empty chat changes over to another agent, the menu hides the old agent\'s Reasoning, Speed and Permission', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.calls = []; let made = 0;
+      const o = (...v) => v.map((x) => ({ value: x.toLowerCase(), name: x }));
+      const list = (model, efforts, speeds) => ({ state: 'ok', at: 1, model: { current: model.toLowerCase(), options: o(model) }, pickers: [
+        { id: 'effort', name: 'Effort', category: 'thought_level', current: efforts[0].toLowerCase(), options: o(...efforts) },
+        { id: 'fast', name: 'Fast', category: 'model_config', current: speeds[0].toLowerCase(), options: o(...speeds) }] });
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Careful', tier: 1 }] }, { id: 'codex', name: 'Codex', modes: [{ name: 'Watchful', tier: 1 }] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: { claude: list('Deep', ['Low', 'Huge'], ['Calm', 'Quick']), codex: list('Wide', ['Tiny', 'Vast'], ['Steady', 'Rapid']) } } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') {
+          if (made && !(await new Promise((r) => { window.answer = r; }))) return { status: 409, body: { error: 'refused' } };
+          return { status: 201, body: { conversation: 'chat-' + ++made } };
+        }
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'deleteChat') return { status: 200, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
+    await (phone ? page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }) : page.getByRole('button', { name: 'New chat', exact: true }).first()).click();
+    const menu = page.locator('[data-slot="model-menu-popover"]'), codex = page.locator('[data-slot="model-agent-rail"]').getByRole('button', { name: 'Codex', exact: true });
+    const shot = async (n) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT swap-controls-${label}-${n} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); };
+    const shown = async (...names) => { const text = await menu.innerText(), mode = await menu.locator('[data-slot="permissions-trigger"]').isVisible(); return names.filter((n) => n === 'Mode' ? mode : text.includes(n)); };
+    const old = ['Low', 'Huge', 'Calm', 'Quick'], fresh = ['Tiny', 'Vast', 'Steady', 'Rapid'];
+    await page.locator('[data-slot="model-menu-trigger"]').click();
+    await codex.waitFor({ timeout: 10000 });
+    await page.waitForTimeout(400); // the menu's opening move
+    assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [...old, 'Mode'], `${label}: the chat's own agent's controls are in the menu`);
+    const modes = menu.locator('[data-slot="permissions-panel"]');
+    await menu.locator('[data-slot="permissions-trigger"]').click();
+    await modes.waitFor();
+    await page.waitForTimeout(400); // the panel's opening move
+    const at = await codex.boundingBox();
+    // Refused: the chat stays, and so do its controls.
+    for (const taken of [false, true]) {
+      await codex.click();
+      await page.waitForFunction(() => window.answer);
+      await page.waitForTimeout(300);
+      await shot(`out-${taken}`);
+      assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [], `${label}: none of them while the change is out`);
+      assert.equal(await modes.isVisible(), false, `${label}: nor the open Permission panel`);
+      assert.deepEqual(await codex.boundingBox(), at, `${label}: and no name moves under the pointer`);
+      assert.equal(await codex.getAttribute('aria-pressed'), 'true', `${label}: the menu still says where the chat is going`);
+      await page.evaluate((yes) => { const go = window.answer; window.answer = null; go(yes); }, taken);
+      await menu.getByText(taken ? 'Vast' : 'Huge').first().waitFor({ timeout: 5000 });
+      assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [...(taken ? fresh : old), 'Mode'], `${label}: ${taken ? 'then the new agent\'s' : 'a refused change brings them back'}`);
+      assert.equal(await modes.isVisible(), true, `${label}: the panel is open again too`);
+    }
+    await shot('after');
+    await context.close();
+  }
+});
+
+// The names keep one order, so with many of them the chat's own can sit below the menu's edge.
+test('/next: the model menu opens with the chat\'s own agent in view, however long the list', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.calls = []; let made = 0;
+      const agents = Array.from({ length: 16 }, (_, i) => ({ id: 'agent' + (i + 1), name: 'Agent ' + (i + 1), modes: [] }));
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return { status: 201, body: { conversation: 'chat-' + ++made } };
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'deleteChat') return { status: 200, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
+    await (phone ? page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }) : page.getByRole('button', { name: 'New chat', exact: true }).first()).click();
+    const last = page.locator('[data-slot="model-agent-rail"]').getByRole('button', { name: 'Agent 16', exact: true }), menu = page.locator('[data-slot="model-menu-popover"]');
+    await page.locator('[data-slot="model-menu-trigger"]').click();
+    await last.click();
+    await page.waitForFunction(() => window.calls.some(([a]) => a === 'deleteChat'));
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    await page.locator('[data-slot="model-menu-trigger"]').click();
+    await last.waitFor();
+    await page.waitForTimeout(500); // the menu's opening move
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT own-name-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    const [n, m, f] = [await last.boundingBox(), await menu.boundingBox(), await menu.getByRole('combobox', { name: 'Search models' }).boundingBox()];
+    assert.equal(await last.getAttribute('aria-pressed'), 'true', `${label}: the chat is on the last agent`);
+    assert.ok(n.y >= m.y && n.y + n.height <= m.y + m.height, `${label}: its name is inside the menu (${n.y}-${n.y + n.height} in ${m.y}-${m.y + m.height})`);
+    assert.ok(f.y >= m.y && f.y + f.height <= m.y + m.height, `${label}: and the models stay in view beside it`);
+    assert.equal(await page.evaluate(() => document.scrollingElement.scrollTop), 0, `${label}: the page did not scroll`);
     await context.close();
   }
 });
@@ -773,12 +950,10 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.getByText('Old chat', { exact: true }).first().click();
   await page.waitForFunction(() => document.querySelector('[data-slot="model-menu-trigger"]')?.innerText.trim() === 'gone');
   await trigger.click();
-  // Old chat has no message, so it may change agent: the Claude rail still picked lists Claude's models, and its own rail its own.
-  await pop.getByText('Quick', { exact: true }).waitFor();
-  await pop.getByRole('button', { name: 'Codex', exact: true }).click();
+  // Old chat has no message, so a click on a name would move it: its menu opens on its own agent, whatever rail was picked before.
   await pop.getByText('Fresh', { exact: true }).waitFor();
   assert.equal(await pop.locator('[data-slot="model-menu-note"]').innerText(), 'This chat was on gone, which Codex no longer lists. Pick one of these.');
-  // Picking another agent's model replaces the chat; a file chosen in a picker opened while it changes over lands in the
+  // The click on another agent's name replaces the chat, and a model picked while it changes over is the new chat's; a file chosen in a picker opened while it changes over lands in the
   // new chat's box.
   await pop.getByRole('button', { name: 'Claude', exact: true }).click();
   await pop.getByText('Deep', { exact: true }).click();
@@ -1275,12 +1450,46 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await pinned.getByRole('button', { name: 'Pin' }).click();
   await pinned.waitFor({ state: 'detached' });
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  // Pinned from cards that are scrolled down: they come up to show it.
+  await page.setViewportSize({ width: 1440, height: 320 });
+  const stackAt = () => page.evaluate(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return { top: Math.round(box.scrollTop), end: box.scrollHeight - box.clientHeight }; });
+  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
+  await page.evaluate(() => { document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop = 9999; });
+  await page.waitForTimeout(200);
+  assert.ok((await stackAt()).top > 40, 'the cards are scrolled: ' + JSON.stringify(await stackAt()));
+  await view.getByRole('button', { name: 'Pin' }).click();
+  await pinned.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(400);
+  assert.equal((await stackAt()).top, 0, 'the pinned artifact is in view');
+  await pinned.getByRole('button', { name: 'Pin' }).click();
+  await pinned.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
   // A turn ending with the view open on the same title, nothing typed: the new version takes the view.
   await ends(40, 'Here:\n\n```html artifact panel Demo page\n<p>three</p>\n```\n');
   await view.getByRole('heading', { name: 'Demo page · version 3 of 3' }).waitFor({ timeout: 10000 });
   await frame.getByText('three', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await view.waitFor({ state: 'detached' });
+  // One the agent pins opens by itself as its turn ends: cards being read lower down stay where they are.
+  await page.setViewportSize({ width: 1440, height: 320 });
+  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
+  await page.evaluate(() => { document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop = 9999; });
+  await page.waitForTimeout(200);
+  const lastCard = () => page.evaluate(() => Math.round(document.querySelector('[data-slot="right-panel-stack"]').lastElementChild.getBoundingClientRect().bottom));
+  const read = await lastCard();
+  assert.ok((await stackAt()).top > 40, 'the cards are scrolled: ' + JSON.stringify(await stackAt()));
+  await ends(44, 'Here:\n\n```html artifact pinned Board\n<p>board</p>\n```\n');
+  await pinned.waitFor({ timeout: 10000 });
+  await page.waitForTimeout(400);
+  assert.ok(Math.abs(await lastCard() - read) <= 1, `an artifact that opens by itself moves nothing: ${read} to ${await lastCard()}`);
+  // Its chip, pressed, brings it into view.
+  await page.getByRole('button', { name: 'Open the artifact Board' }).click();
+  await page.waitForTimeout(400);
+  assert.equal((await stackAt()).top, 0, 'the pressed artifact is in view');
+  await pinned.getByRole('button', { name: 'Close' }).click();
+  await pinned.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1440, height: 900 });
   // A turn with no user message and no new artifact (one the agent started) opens nothing again.
   await ends(50, 'All done.');
   await page.getByText('All done.', { exact: true }).waitFor();
@@ -3168,9 +3377,10 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10,
     syncthing: { laptop: [], server: [] }, summary: { laptopNewer: 1, serverNewer: 1 }, list: [{ path: 'a.txt', text: 'newer here' }], deleteList: ['gone.txt'] };
   // after: the chat a reload must open (the mark "Open it" leaves); late: the chat list's first read fails, as on a remote
-  // whose list comes after this window loads.
-  const open = async (list, { after = null, late = false } = {}) => {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  // whose list comes after this window loads. sky: the hole's sky is drawn. This browser has no graphics card, so the
+  // processors draw it and every press waits behind it (45 s over this test): only the part that looks at the sky has it.
+  const open = async (list, { after = null, late = false, sky = false } = {}) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: sky ? 'no-preference' : 'reduce' });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
@@ -3245,7 +3455,6 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   assert.ok(await fx.getByText('· 1.0 MB of 2.5 MB', { exact: true }).isVisible());
   assert.equal(await fx.getByRole('progressbar').getAttribute('aria-valuenow'), '40');
   await page.locator('[data-slot="chat-main"][data-pulled]').waitFor({ state: 'attached' });
-  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(1600); console.log('P9_SHOT move-fx ' + (await page.screenshot()).toString('base64')); }
   await fx.getByRole('button', { name: 'Cancel' }).click();
   assert.deepEqual(await calls(page, 'cancelMove'), [[A]]);
   await move(page, { id: A, phase: 'landing', host: 'box', percent: 90 });
@@ -3364,6 +3573,32 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   ({ page } = await open(LIST, { after: B, late: true }));
   await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]', { hasText: 'Old chat' }).waitFor({ timeout: 10000 });
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-after-move')), null, 'the mark is used once');
+  await page.close();
+
+  // The sky: drawn while the moving chat is shown, not while another chat is, and again back on it.
+  ({ page } = await open(LIST, { sky: true }));
+  await page.evaluate(() => { window.__drawn = 0; const p = WebGLRenderingContext.prototype, draw = p.drawArrays; p.drawArrays = function (...a) { window.__drawn++; return draw.apply(this, a); }; });
+  const drawn = () => page.evaluate(() => window.__drawn), more = async () => { const n = await drawn(); await page.waitForFunction(n => window.__drawn > n, n, { timeout: 15000 }); };
+  // The move's file loads with the first press; its plan never answers, so only main's events draw.
+  await page.evaluate(() => { window.p9.xferPlan = () => new Promise(() => {}); });
+  await page.locator('[data-slot="send-remote"]').click();
+  await page.waitForFunction(() => document.querySelector('#moveSky'));
+  await move(page, { id: A, phase: 'uploading', host: 'box', percent: 40, bytes: { sent: 1048576, total: 2621440 } });
+  await more();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(1600); console.log('P9_SHOT move-fx ' + (await page.screenshot()).toString('base64')); }
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
+  await page.locator('[data-slot="move-fx"]').waitFor({ state: 'hidden' });
+  const hidden = await drawn();
+  await page.waitForTimeout(1000);
+  assert.equal(await drawn(), hidden, 'nothing is drawn behind another chat');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
+  await more();
+  // The move ends while the sky is drawn: the hole goes, and the drawing with it.
+  await move(page, { id: A, phase: 'failed', host: 'box' });
+  await page.locator('[data-slot="move-fx"]').waitFor({ state: 'hidden' });
+  const ended = await drawn();
+  await page.waitForTimeout(1000);
+  assert.equal(await drawn(), ended, 'nothing is drawn once the move has ended');
   await page.close();
   assert.deepEqual(errors, []);
 });

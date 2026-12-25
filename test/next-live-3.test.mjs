@@ -702,6 +702,87 @@ test('/next: a page left open across an update still archives a chat, its click 
   assert.deepEqual(errors, []);
 });
 
+// Why a restart failed is in wiz-err.mjs, which loads in the background once the page is up, or at a click before that. The
+// restart itself never waits for it; without it the toast has the error's own code. onWords: what a request for it meets.
+const WORDS = /\/wiz-err[-.][^/]*\.js(\?.*)?$/, WHY = 'P9\'s background service is not installed. Run P9\'s installer again (P9\'s guide, under Install), then Retry.';
+async function restartPage(t, onWords, bridge = true) {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  let asked = 0;
+  await page.addInitScript(({ LIST, HISTORY, bridge }) => {
+    window.restarts = 0;
+    window.p9 = { ...(bridge && { restartService: async () => { window.restarts++; return { error: 'service-missing' }; } }), chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY: [...HISTORY, ev(9, A, 'restart-request', { reason: 'a new MCP tool' })], bridge });
+  await page.route(WORDS, (route) => { asked++; return onWords(route); });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const notice = page.locator('[data-slot="chat-notice"]', { hasText: 'The agent asks you to restart P9' });
+  await notice.waitFor({ timeout: 15000 });
+  const until = async (ok, why, ms = 10000) => { for (const end = Date.now() + ms; !await ok();) { assert.ok(Date.now() < end, why); await page.waitForTimeout(50); } };
+  return { page, errors, until, asked: () => asked, restarts: () => page.evaluate(() => window.restarts),
+    press: () => notice.getByRole('button', { name: 'Restart P9' }).click(), toast: (text) => page.locator('[data-slot="toast"]').filter({ hasText: text }) };
+}
+
+test('/next: a page left open across an update still says why a restart failed, its words loaded after the first paint', { timeout: 60000 }, async (t) => {
+  const { page, errors, until, press, toast } = await restartPage(t, (route) => route.continue());
+  const words = () => page.evaluate(() => performance.getEntriesByType('resource').find(e => /\/wiz-err[-.]/.test(e.name) && e.responseEnd)?.startTime ?? null);
+  await until(async () => await words() != null, 'it loads with no click');
+  const at = await words(), paint = await page.evaluate(() => performance.getEntriesByName('first-contentful-paint')[0].startTime);
+  assert.ok(at > paint, `asked for at ${at} ms, after the first paint at ${paint} ms`);
+  await page.unrouteAll();
+  await page.route('**/_astro/**', (route) => route.fulfill({ status: 404, body: 'not found' })); // the update took the old build's files
+  await press();
+  await toast(WHY).waitFor({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT restart-why ' + (await page.screenshot()).toString('base64')); }
+  assert.deepEqual(errors, []);
+});
+
+test('/next: Restart P9 pressed before its words load restarts at once and says why it failed when they come', { timeout: 60000 }, async (t) => {
+  let go; const held = new Promise((r) => { go = r; });
+  const { page, errors, until, press, toast, restarts, asked } = await restartPage(t, async (route) => { await held; return route.continue(); });
+  await press();
+  await until(async () => await restarts() === 1, 'the restart does not wait for the words', 1500);
+  assert.ok(asked() > 0, 'the press asks for them');
+  assert.equal(await toast('service').count(), 0, 'nothing is said yet');
+  go();
+  await toast(WHY).waitFor({ timeout: 5000 });
+  assert.equal(await toast('service-missing').count(), 0);
+  assert.equal(await restarts(), 1);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a failed restart says its error\'s code when its words hang or do not load, and the words at the next try', { timeout: 60000 }, async (t) => {
+  let hang = true; const stuck = [];
+  const { page, errors, until, press, toast, restarts, asked } = await restartPage(t, (route) => hang ? void stuck.push(route) : route.abort());
+  await press();
+  await toast('Could not restart P9 (service-missing)').waitFor({ timeout: 8000 });
+  assert.equal(await restarts(), 1);
+  await until(() => asked() > 0, 'it was asked for');
+  hang = false;
+  await Promise.all(stuck.map((route) => route.abort()));
+  await toast('Could not restart P9 (service-missing)').waitFor({ state: 'detached', timeout: 20000 });
+  await press();
+  await toast('Could not restart P9 (service-missing)').waitFor({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT restart-code ' + (await page.screenshot()).toString('base64')); }
+  await page.unrouteAll();
+  await press();
+  await toast(WHY).waitFor({ timeout: 5000 });
+  assert.equal(await restarts(), 3);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a page that cannot restart P9, such as a phone\'s, never asks for the restart\'s words', { timeout: 60000 }, async (t) => {
+  const { page, errors, asked } = await restartPage(t, (route) => route.continue(), false);
+  await page.waitForTimeout(3500);
+  assert.equal(asked(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('/next: a macro\'s Stop that fails says so when its code did not load, and one that works clears the words', { timeout: 60000 }, async (t) => {
   const { page, errors, sent } = await clickPage(t, (route) => route.abort(), [{ id: 'r1', macro: 'm-lint', state: 'running', started: Date.now() }]);
   await page.locator('[data-macro-id="m-lint"][data-running="true"]').waitFor({ timeout: 5000 });
@@ -749,6 +830,7 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events' && !window.push) { const e = await new Promise(r => { window.push = r; }); return { status: 200, body: { events: [e], cursor: e.cursor } }; }
       if (action === 'macros') return { status: 200, body: { macros: list } };
       if (action === 'macroRuns') return { status: 200, body: { runs: [], goal: 'Ship 0.2' } };
       if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
@@ -805,10 +887,16 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   await page.waitForTimeout(150);
   assert.equal((await page.evaluate(() => window.sent)).length, 0, 'AltGr ran the macro');
   // A held key's repeats run nothing; the same key without AltGraph is the macro's key.
-  const ev = altGraph => ({ code: 'KeyL', altKey: true, shiftKey: true, getModifierState: m => altGraph && m === 'AltGraph' });
-  assert.deepEqual([canonKey(ev(false)), canonKey(ev(true)), canonKey({ ...ev(false), repeat: true })], ['Alt+Shift+L', null, null]);
+  const keyed = altGraph => ({ code: 'KeyL', altKey: true, shiftKey: true, getModifierState: m => altGraph && m === 'AltGraph' });
+  assert.deepEqual([canonKey(keyed(false)), canonKey(keyed(true)), canonKey({ ...keyed(false), repeat: true })], ['Alt+Shift+L', null, null]);
   // The control: the same event without AltGraph runs it, once (so the AltGr check above was not a key that never runs).
+  // A toast is up meanwhile (another macro's end): it is a dialog by its role, but not a modal one.
+  await page.evaluate(e => window.push(e), ev(9, A, 'macro', { run: { id: 'r0', macro: 'm1', name: 'Build', state: 'failed', code: 2 } }));
+  const ended = page.locator('[data-slot="toast"]', { hasText: 'Build failed with exit code 2' });
+  await ended.waitFor();
   await press(false);
+  await page.waitForTimeout(150);
+  assert.equal(await ended.count(), 1, 'the toast is still up');
   await page.waitForFunction(() => window.sent.length === 1);
   await page.waitForTimeout(150);
   assert.equal((await page.evaluate(() => window.sent)).length, 1, 'the key without AltGraph ran the macro once');
@@ -1016,12 +1104,25 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   const last = () => page.evaluate(() => window.asks.at(-1));
   await page.locator('[data-macro-id="m-lint"]').waitFor({ timeout: 15000 });
   assert.equal(await page.locator('[data-macro-id="m-lint"] [data-slot="macro-preview"]').count(), 0, 'a macro with no preview address has no Open preview');
-  // Open preview on run: the run starts, then the panel opens and the view is asked to load over the area.
+  // Open preview on run: the run starts, then the panel opens and the view is asked to load over the area. It opens above
+  // the cards, so a stack scrolled down to its last macro comes up to show it.
+  await page.setViewportSize({ width: 1440, height: 420 });
+  const scrolled = () => page.evaluate(() => Math.round(document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop));
+  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
+  await page.evaluate(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; box.scrollTop += document.querySelector('[data-macro-id="m-serve"]').getBoundingClientRect().top - box.getBoundingClientRect().top - 40; });
+  await page.waitForTimeout(200);
+  assert.ok(await scrolled() > 40, 'the cards are scrolled: ' + await scrolled());
   await page.locator('[data-macro-id="m-serve"] button').first().click();
   await panel.getByText('Preview · Serve').waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await scrolled(), 0, 'the panel is in view, at the top of the stack');
   await page.waitForFunction(() => window.asks.some(a => a.visible && a.reload));
-  const box = await area.boundingBox(), first = await page.evaluate(() => window.asks.find(a => a.visible));
-  assert.deepEqual(first, { visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), reload: true }, 'the view lies exactly over the area and loads the page');
+  const over = (b) => ({ visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+  assert.deepEqual(await page.evaluate(() => window.asks.find(a => a.visible)), { ...over(await area.boundingBox()), reload: true }, 'the view lies exactly over the area and loads the page');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(400);
+  const box = await area.boundingBox(), first = await page.evaluate(() => window.asks.findLast(a => a.visible));
+  assert.deepEqual(first, over(box), 'the view follows the area in a taller window, without loading again');
   assert.ok(box.height >= 300, 'tall enough to read a page: ' + box.height);
   assert.ok(first.y + first.height <= 900 && first.x + first.width <= 1440, 'the view stays inside the window: ' + JSON.stringify(first));
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT preview-panel ' + (await page.screenshot()).toString('base64')); }
@@ -1694,6 +1795,11 @@ test('live store: a turn that ends off screen leaves its unseen mark until the c
   b.push(ev(13, A, 'turn-end', { stopReason: 'end_turn' }), ev(14, B, 'turn-end', { stopReason: 'end_turn' }));
   s = await until(store, s => mark(s, B) === 'done');
   assert.equal(mark(s, A), 'failed', 'a turn-end does not wipe the failed mark');
+  // Cleared in the bell, then its next turn ends: marked again.
+  store.dismissUnseen(B);
+  s = await until(store, s => mark(s, B) === null);
+  b.push(ev(15, B, 'turn-end', { stopReason: 'end_turn' }));
+  await until(store, s => mark(s, B) === 'done');
 });
 
 test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Center, a notice waits there until dismissed, a row opens its chat', { timeout: 60000 }, async (t) => {
@@ -1754,6 +1860,97 @@ test('/next: the bell counts what waits, Ctrl+Shift+N opens the Notification Cen
   await chats.filter({ hasText: 'Codex finished' }).click();
   await center.waitFor({ state: 'detached' });
   await page.locator('[data-slot="bell"][aria-label="Notification Center (2)"]').waitFor({ timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test('/next: the bell\'s x clears one finished or failed chat, Dismiss all the rest and the notices, not a chat that needs you; a front chat\'s finished worker has no row, a failed one has; cleared rows stay gone after a reload', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const id = n => `8888888${n}-8888-4888-8888-888888888888`, [OLD, LEFT, SHELVED, HELPER] = [1, 2, 3, 4].map(n => `7777777${n}-7777-4777-8777-777777777777`);
+  const chat = (n, title, more) => ({ id: id(n), provider: 'claude', title, folder: '/w', project: 'p1', created: T0, used: T0 - n, state: 'idle', ...more });
+  const list = [...LIST.filter(c => c.id === A || c.id === B),
+    chat(1, 'Which port?', { waiting: true }), chat(2, 'Front', { front: true }),
+    chat(3, 'Front worker', { parent: id(2) }), chat(4, 'Its reviewer', { parent: id(3) }), chat(5, 'Broken worker', { parent: id(2) }),
+    chat(6, 'Lead'), chat(7, 'Lead worker', { parent: id(6) }), chat(8, 'Nightly notes'),
+    { ...chat(1, 'Old front', { front: true, archived: true }), id: OLD }, { ...chat(9, 'Old front worker', { parent: OLD }), id: LEFT },
+    { ...chat(9, 'Shelved worker', { parent: id(2), archived: true }), id: SHELVED }, { ...chat(9, 'Its helper', { parent: SHELVED }), id: HELPER },
+    ...Array.from({ length: 70 }, (_, i) => ({ ...chat(9, `Done ${i + 1}`), id: `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, used: T0 - 100 - i }))];
+  await page.addInitScript(({ list, HISTORY, unseen }) => {
+    if (!localStorage.getItem('p9-unseen')) localStorage.setItem('p9-unseen', JSON.stringify(unseen));
+    let queue = [], wake = null;
+    window.push = (...e) => { queue.push(...e); wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') {
+        if (!queue.length) await new Promise(r => { wake = r; });
+        const events = queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { list, HISTORY, unseen: { [id(3)]: 'done', [id(4)]: 'done', [id(5)]: 'failed', [id(7)]: 'done', [id(8)]: 'done', [LEFT]: 'done', [HELPER]: 'done' } });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const bell = page.locator('[data-slot="bell"]'), center = page.locator('[data-slot="notification-center"]');
+  const counted = n => page.locator(`[data-slot="bell"][aria-label="Notification Center${n ? ` (${n})` : ''}"]`).waitFor({ timeout: 15000 });
+  const rows = center.locator('[data-slot="center-chat"]'), kept = center.locator('[data-slot="center-notice"]');
+  const all = center.getByRole('button', { name: 'Dismiss all' });
+  const x = title => center.locator('li', { hasText: title }).getByRole('button', { name: 'Dismiss', exact: true });
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('p9-unseen')));
+  const shot = async name => {
+    if (process.env.GITHUB_ACTIONS) return;
+    for (const [size, viewport] of [['desk', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) for (const look of ['light', 'dark']) {
+      await page.setViewportSize(viewport);
+      await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark');
+      await page.waitForTimeout(500);
+      console.log(`P9_SHOT ${name}-${size}-${look} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  await counted(6);
+  await page.evaluate(e => window.push(e), ev(9, B, 'stopped', { by: 'idle', minutes: 30 }));
+  await counted(7);
+  await bell.click();
+  await kept.waitFor();
+  assert.deepEqual(await rows.allInnerTexts(), ['Claude needs you\nWhich port?', 'Claude failed\nBroken worker', 'Claude finished\nLead worker', 'Claude finished\nNightly notes', 'Claude finished\nOld front worker', 'Claude finished\nIts helper'],
+    'a worker that finished under a front chat, and one below that, has no row; a failed one has, and so has another lead\'s, and one whose front chat or lead is archived and told nothing');
+  await x('Old front worker').click(); await x('Its helper').click();
+  await counted(5);
+  assert.equal(await x('Which port?').count(), 0, 'a chat that needs you has no x');
+  await shot('bell-clear');
+  // Another window cleared Lead worker: this one's x saves its own chat only and does not write that mark back.
+  await page.evaluate(k => { const all = JSON.parse(localStorage.getItem('p9-unseen')); delete all[k]; localStorage.setItem('p9-unseen', JSON.stringify(all)); }, id(7));
+  await x('Nightly notes').click();
+  await counted(4);
+  assert.equal(await center.isVisible(), true, 'an x leaves the center open and opens no chat');
+  assert.deepEqual(Object.keys(await stored()).sort(), [id(3), id(4), id(5)]);
+  await all.click();
+  await counted(1);
+  assert.deepEqual(await rows.allInnerTexts(), ['Claude needs you\nWhich port?'], 'Dismiss all leaves the chat that needs you');
+  assert.deepEqual([await kept.count(), await all.count()], [0, 0], 'the notices go too, and the button with them');
+  await shot('bell-cleared');
+  await page.reload();
+  await counted(1);
+  await bell.click();
+  await rows.first().waitFor();
+  assert.deepEqual(await rows.allInnerTexts(), ['Claude needs you\nWhich port?'], 'what was cleared stays gone after a reload');
+  // Seventy finished chats: the list scrolls and Dismiss all stays on screen under it, on the phone too.
+  await page.evaluate(ids => localStorage.setItem('p9-unseen', JSON.stringify(Object.fromEntries(ids.map(i => [i, 'done'])))), list.slice(-70).map(c => c.id));
+  await page.reload();
+  await counted(71);
+  await bell.click();
+  await all.waitFor();
+  await shot('bell-long');
+  for (const [width, height] of [[390, 844], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const [button, list70] = [await all.boundingBox(), await center.locator('ul').boundingBox()];
+    assert.ok(button.y >= list70.y + list70.height && button.y + button.height <= height, `under the list and on screen at ${width}: ` + JSON.stringify([button, list70]));
+  }
+  await all.click();
+  await counted(1);
   assert.deepEqual(errors, []);
 });
 
@@ -2171,6 +2368,65 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(500); console.log('P9_SHOT commands-split ' + (await page.screenshot()).toString('base64')); }
   await splitRow();
   await right.waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+test('/next: the project switcher, model menu and command list by keyboard: the arrows, Home and End move the row a screen reader hears, Enter picks, Escape hands focus back', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const lists = { claude: { state: 'ok', at: 1, def: { model: 'm1', pickers: {} }, model: { current: 'm1', options: [1, 2, 3, 4].map((n) => ({ value: 'm' + n, name: 'Model ' + n })) }, pickers: [] } };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', short: 'Claude', first: 'Manual', modes: [] }] } };
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'projects') return { status: 200, body: { projects: [1, 2, 3].map((n) => ({ id: 'p' + n, name: 'Project ' + n, folder: '/w' + n })) } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
+  // The row the search box names to a screen reader, which is also the one drawn as selected; focus stays in the box.
+  const on = async (key, box, row) => {
+    await page.keyboard.press(key);
+    await page.waitForFunction(({ box, row }) => { const a = document.activeElement, r = document.getElementById(a?.getAttribute('aria-activedescendant'));
+      return a.getAttribute('aria-label') === box && a.getAttribute('role') === 'combobox' && r?.getAttribute('role') === 'option' && r.getAttribute('aria-selected') === 'true' && r.innerText.trim().startsWith(row); }, { box, row }, { timeout: 5000 })
+      .catch(async () => assert.fail(`${box}: ${key} should land on ${row}, not ` + await page.evaluate(() => document.activeElement.outerHTML.slice(0, 300))));
+  };
+  const focused = (l) => l.evaluate((el) => new Promise((ok) => { const end = Date.now() + 5000, look = () => (document.activeElement === el || Date.now() > end ? ok(document.activeElement === el) : setTimeout(look, 30)); look(); }));
+  const box = (name) => page.getByRole('combobox', { name });
+
+  const projects = page.getByRole('button', { name: 'Switch project' });
+  await projects.click();
+  await box('Search projects').waitFor();
+  assert.equal(await focused(box('Search projects')), true, 'the project switcher opens with its search box ready');
+  for (const [key, row] of [['ArrowDown', 'All projects'], ['ArrowDown', 'Project 1'], ['ArrowUp', 'All projects'], ['End', 'Project 3'], ['Home', 'Add project']]) await on(key, 'Search projects', row);
+  await page.keyboard.press('Escape');
+  await box('Search projects').waitFor({ state: 'detached' });
+  assert.equal(await focused(projects), true, 'Escape closes the switcher and hands focus back to its button');
+
+  const models = page.locator('[data-slot="model-menu-trigger"]').first();
+  await models.click();
+  await page.locator('[data-slot="model-agent-rail"]').getByRole('button', { name: 'Claude', exact: true }).click();
+  await box('Search models').focus();
+  for (const [key, row] of [['ArrowDown', 'Model 2'], ['End', 'Model 4'], ['Home', 'Model 1'], ['ArrowDown', 'Model 2']]) await on(key, 'Search models', row);
+  await page.keyboard.press('Enter');
+  await models.filter({ hasText: 'Model 2' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await box('Search models').waitFor({ state: 'detached' });
+  assert.equal(await focused(models), true, 'Escape closes the model menu and hands focus back to its button');
+
+  await page.keyboard.press('Control+KeyK');
+  await box('Search commands and chats').waitFor();
+  assert.equal(await focused(box('Search commands and chats')), true, 'the command list opens with its search box ready');
+  await on('ArrowDown', 'Search commands and chats', 'Chats sidebar');
+  await on('Home', 'Search commands and chats', 'Notification Center');
+  await page.keyboard.press('Escape');
+  await box('Search commands and chats').waitFor({ state: 'detached' });
+  assert.equal(await focused(models), true, 'Escape closes the command list and hands focus back to where it was');
   assert.deepEqual(errors, []);
 });
 
@@ -5611,8 +5867,9 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   const { server, browser } = await openDist(t);
   const W = [1, 2, 3].map(n => `7777777${n}-7777-4777-8777-777777777777`), MINE = '66666666-6666-4666-8666-666666666666';
   const SCHEDS = [{ id: MINE, text: 'Summarise the day', by: 'you', paused: false, chat: A, nextRun: new Date(Date.now() + 7200000).toISOString() }];
-  const open = async (list, { sprints = [{ lead: list[0].id, title: 'Sprint 1', workers: [], files: [] }], refuse = [], hidden = [] } = {}) => {
+  const open = async (list, { sprints = [{ lead: list[0].id, title: 'Sprint 1', workers: [], files: [] }], refuse = [], hidden = [], onCode } = {}) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    if (onCode) await page.route(CLICK_CODE, onCode);
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(({ LIST, HISTORY, SCHEDS, sprints, refuse, hidden }) => {
       localStorage.setItem('p9-next-workspace-card', JSON.stringify(hidden));
@@ -5712,16 +5969,39 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT macro-library ' + (await d.page.screenshot()).toString('base64'));
   assert.deepEqual(d.errors, []);
   // Every worker stopped: the label says the lead goes too, and it does, after the workers.
+  // Pressed twice while the code that archives is still loading: the first press does it all once the code comes, the second sends nothing.
+  let letGo, askedCode = 0; const loaded = new Promise(r => { letGo = r; });
   const all = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
-    ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))]);
+    ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))],
+  { onCode: async route => { askedCode++; await loaded; await route.continue(); } });
   const clear4 = all.page.locator('[data-slot="workspace-workers-clear"]');
   await clear4.waitFor({ timeout: 15000 });
   assert.equal(await clear4.innerText(), 'Clear 2 stopped and this chat');
   assert.match(await clear4.getAttribute('title'), /then this lead chat/);
-  await clear4.click();
-  await waitFor(async () => (await all.calls('archiveChat')).length === 3, 'the workers and the lead were archived');
+  await clear4.click(); await clear4.click();
+  await waitFor(() => askedCode === 1, 'the press asks for the code');
+  await all.page.waitForTimeout(300);
+  assert.deepEqual(await all.calls('archiveChat'), [], 'held: nothing sent yet');
+  letGo();
+  await all.page.getByText('Archived 3 chats').waitFor({ timeout: 10000 });
+  await all.page.waitForTimeout(300);
   assert.deepEqual((await all.calls('archiveChat')).map(b => b.id), [V[0], V[1], A]);
   assert.deepEqual(all.errors, []);
+  // That code does not load: the note says so and nothing is sent; pressed again once it can load, it clears them.
+  const lost = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
+    ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))],
+  { onCode: route => route.abort() });
+  const clear6 = lost.page.locator('[data-slot="workspace-workers-clear"]');
+  await clear6.click({ timeout: 15000 });
+  await lost.page.getByText(`That did not work: 2 chats were not archived (${NOT_LOADED}). This lead chat stays while a worker is left.`, { exact: true }).waitFor({ timeout: 10000 });
+  assert.deepEqual(await lost.calls('archiveChat'), [], 'nothing sent');
+  assert.equal(await clear6.innerText(), 'Clear 2 stopped and this chat', 'the button is still there');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT clear-not-loaded ' + (await lost.page.screenshot()).toString('base64'));
+  await lost.page.unrouteAll();
+  await clear6.click();
+  await lost.page.getByText('Archived 3 chats').waitFor({ timeout: 10000 });
+  assert.deepEqual((await lost.calls('archiveChat')).map(b => b.id), [V[0], V[1], A]);
+  assert.deepEqual(lost.errors, []);
   // Every worker stopped but one refuses its archive: the lead is not tried, and the note says it stays.
   const kept = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
     ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))], { refuse: [V[0]] });

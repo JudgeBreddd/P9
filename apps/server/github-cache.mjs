@@ -9,7 +9,8 @@ export const PACE_MS = 15_000, SLOW_MS = 60_000, STALE_MS = 5000, WIDE_MS = 50_0
 export const LEFT = { low: 1000, stop: 300 };
 const PER_CALL = 10, OPEN = 100, READ_TIMEOUT = 30_000, CARD_MS = 120_000, KEEP_DAYS = 30 * 86_400_000, KEEP_MAX = 500_000;
 
-const OID = /^[0-9a-f]{40,64}$/, FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+export const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+const OID = /^[0-9a-f]{40,64}$/;
 const word = (v) => typeof v === 'string' && /^[A-Z_]+$/.test(v) ? v : null;
 const count = (n) => Number.isInteger(n) && n >= 0 ? n : null;
 const when = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v) ? v : null;
@@ -215,6 +216,15 @@ export function createGithubCache({ db, gh, why, changed = () => {}, now = () =>
       if (!f) return { error: wait ?? whyOf(factsOf(repo), wide) ?? 'error' };
       const rows = sql.all.all(lc(repo)).map((r) => parse(r.data)).filter(Boolean).sort((a, b) => (a.updated ?? '') < (b.updated ?? '') ? 1 : (a.updated ?? '') > (b.updated ?? '') ? -1 : b.number - a.number);
       return { ...f, error: wait ?? whyOf(f, wide), age: Math.max(0, now() - (wide ? f.wideAt : f.at)), rows };
+    },
+    // A pull request's state ('open', 'closed' or 'merged') for P9's watch on a worker's (delegate.mjs), from a read no
+    // older than STALE_MS; null when this reader does not know it.
+    async state(repo, number) {
+      if (!linked().has(lc(repo))) return null;
+      await read();
+      const f = factsOf(repo);
+      if (!f?.at || f.error || now() - f.at > CARD_MS) return null;
+      return parse(sql.one.get(lc(repo), Number(number))?.data)?.state?.toLowerCase() ?? null;
     },
     // The open PR from a branch of the repository itself (not a fork's of the same name): { name, methods, pull }. pull
     // null: it has none. null: not known here, as the repository is not linked, not read yet or not lately, or has more than are read.

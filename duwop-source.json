@@ -151,9 +151,9 @@
       "source": "_engine/registry/ui/tool-steps.tsx",
       "target": "src/components/ui/tool-steps.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "542a1ea4604287f5e94b357b23553c4c1a60a54da1fb6f1de39b27ca4e3f5909",
+      "sha256": "75e7ff662eacfb326bc9050608a6f5aa5291199898f584850557ef3305b336a6",
       "origin": "deeplethe/solid-glass/tool-steps",
-      "customizations": "No longer matches source at commit: the two folds are the Collapsible part. Not in DUWOP yet; carry over."
+      "customizations": "No longer matches source at commit: the two folds are the Collapsible part, and a row can carry a body drawn when it is opened. Not in DUWOP yet; carry over."
     },
     {
       "registry": "turn-status",
@@ -250,7 +250,7 @@
       "source": "_engine/registry/ui/sidebar-nav.tsx",
       "target": "src/components/ui/sidebar-nav.tsx",
       "commit": "aadae429d884d898f27d9549e704ba14a0ea55d9",
-      "sha256": "ef271af6395ffc6505e353734bf0a9172f879bf33633a490c2d228713645deb8",
+      "sha256": "4ff29ccc7b3f3d0996ce0b52775e662d4915ff04e864c08462bc979171548989",
       "origin": "p9/composed/sidebar-nav"
     },
     {
@@ -338,7 +338,7 @@
       "source": "_engine/registry/ui/model-menu.tsx",
       "target": "src/components/ui/model-menu.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "2401dbaa34c0d11987de18d1729e6dbca22f592f905b78143f07762b621f2d84",
+      "sha256": "624c2bf3b05aa381aca556d99d33a22192b5136524d30aafa0f8f0609b623148",
       "origin": "p9/composed/model-menu"
     },
     {

@@ -240,3 +240,40 @@ test('every pinned file keeps LF on every checkout (.gitattributes text eol=lf)'
   const missing = pinned.map((f) => f.path).filter((p) => !attributes.has(`/${p}`));
   assert.deepEqual(missing, [], 'add `/<path> text eol=lf` to .gitattributes for each pinned file');
 });
+
+// astro.config.mjs points @radix-ui/react-dialog at lib/no-radix-dialog.mjs, whose parts throw when drawn. That is safe only
+// while cmdk is the one package that asks for it and nothing here draws cmdk's own dialog.
+test('cmdk\'s own dialog, left out of the build, is used by nothing', async () => {
+  const web = path.join(root, 'apps/web/src'), users = [], bad = [];
+  for (const f of await readdir(web, { recursive: true })) {
+    if (!/\.(tsx?|jsx?|mjs|astro)$/.test(f)) continue;
+    const text = await readFile(path.join(web, f), 'utf8'), file = f.split(path.sep).join('/');
+    if (/["']cmdk["']/.test(text)) users.push(file);
+    if (/["']@radix-ui\//.test(text)) bad.push(file);
+  }
+  assert.deepEqual(users, ['components/ui/command.tsx'], 'cmdk is imported only by the shared command menu');
+  assert.deepEqual(bad, [], 'nothing imports Radix');
+  // In that one file: one import from cmdk, and only the parts named here, so no other way to its dialog.
+  const menu = await readFile(path.join(web, 'components/ui/command.tsx'), 'utf8');
+  assert.equal(menu.match(/["']cmdk["']/g).length, 1, 'command.tsx imports cmdk once');
+  const left = menu.replace(/(import \{ Command as |<\/?|typeof )CommandPrimitive(\.(Input|List|Empty|Group|Separator|Item))?(?=[\s>])/g, '');
+  assert.ok(!left.includes('CommandPrimitive'), 'command.tsx uses a part of cmdk not in this list; for a dialog use CommandDialog');
+  // Each package's block in the lockfile's snapshots, and whether it lists Radix's dialog.
+  const lock = (await readFile(path.join(root, 'pnpm-lock.yaml'), 'utf8')).replaceAll('\r\n', '\n');
+  const asks = lock.slice(lock.indexOf('\nsnapshots:')).split(/\n(?=  \S)/).filter((b) => /^ {6}'@radix-ui\/react-dialog':/m.test(b)).map((b) => /^\s*'?(@?[^@']+)@/.exec(b)?.[1]);
+  assert.deepEqual([...new Set(asks)], ['cmdk'], 'only cmdk asks for Radix\'s dialog; another package that does would get parts that throw');
+  const stub = await import('../apps/web/src/lib/no-radix-dialog.mjs');
+  for (const part of Object.keys(stub)) assert.throws(stub[part], /cmdk's own dialog is left out/, part);
+  // What cmdk's own code takes from Radix's dialog: a part the stub lacks would be undefined, with only a warning from the build.
+  const dist = path.dirname(fileURLToPath(import.meta.resolve('cmdk'))), taken = new Set();
+  for (const f of await readdir(dist)) {
+    if (!f.endsWith('.mjs')) continue;
+    const code = await readFile(path.join(dist, f), 'utf8');
+    for (const [, what, from] of code.matchAll(/\b(?:import|export)\s*([^;"']*?)\s*(?:from\s*)?\(?["'](@radix-ui\/react-dialog[^"']*)["']/g)) {
+      const name = from === '@radix-ui/react-dialog' && /^\*\s*as\s+([\w$]+)$/.exec(what)?.[1];
+      assert.ok(name, `cmdk takes Radix's dialog in a new way (${what} from ${from}): check lib/no-radix-dialog.mjs still covers it`);
+      for (const [, part] of code.matchAll(new RegExp(`(?<![\\w$.])${name.replaceAll('$', '\\$')}\\.([\\w$]+)`, 'g'))) taken.add(part);
+    }
+  }
+  assert.deepEqual([...taken].sort(), Object.keys(stub).sort(), 'lib/no-radix-dialog.mjs has just the parts cmdk takes from Radix\'s dialog');
+});

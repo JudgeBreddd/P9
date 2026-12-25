@@ -57,6 +57,7 @@ test('chat link previews fetch on hover and show escaped metadata', { timeout: 1
   const session = await enrollDevice(server, device);
   await device.context.addCookies([{ name: 'p9s', value: session.token, url: server.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await device.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  await device.context.addInitScript(() => Object.defineProperty(Notification, 'permission', { get: () => 'default', configurable: true }));
   const { page } = device;
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(server.origin + '/next/');
@@ -94,6 +95,20 @@ test('chat link previews fetch on hover and show escaped metadata', { timeout: 1
     await page.mouse.move(1, 1);
     await card.waitFor({ state: 'hidden' });
   }
+  // A toast up elsewhere (the offer of alerts, which stays until it is answered) does not stop the card.
+  const waits = (await server.desk('/chat', 'POST', { provider: 'claude', title: 'Waits' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + waits + '/prompt', 'POST', { text: 'permission' })).status, 202);
+  const toast = page.locator('[data-slot="toast"]').filter({ hasText: 'Get an alert when a chat needs you?' });
+  await toast.waitFor({ timeout: 30000 });
+  await link.hover();
+  await card.waitFor({ timeout: 8000 });
+  assert.equal(await toast.count(), 1, 'the toast is still up');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT link-preview-toast ' + (await page.screenshot()).toString('base64'));
+  await page.mouse.move(1, 1);
+  await card.waitFor({ state: 'hidden' });
+  await toast.hover(); // its close button is there for a pointer on it
+  await toast.getByRole('button', { name: 'Close toast' }).click();
+  await toast.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 390, height: 844 });
   await link.hover({ timeout: 8000 });
   await card.waitFor({ timeout: 8000 });
