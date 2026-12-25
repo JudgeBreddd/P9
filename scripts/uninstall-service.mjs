@@ -35,7 +35,7 @@ if (own && (values.unit === 'p9-foundation.service' || existsSync(path.join(own,
 let stopped = process.exitCode !== 1;
 if (mac) { if (stopped || values.force) stopped = await unload({ force: values.force }); }
 else try { execFileSync('systemctl', ['--user', 'disable', '--now', values.unit], { stdio: 'ignore' }); } catch { stopped = false; }
-// Without the unit file (a Mac: the plist) nothing can stop what is still running, so a failed stop keeps it (release r1 R1-6).
+// Without the unit file (a Mac: the plist) nothing can stop what is still running, so a failed stop keeps it.
 if (!stopped && !values.force) {
   console.log('P9_SERVICE_KEPT ' + named + ': stop failed; check ' + check + ', then run again (--force removes it anyway)');
   process.exit(1);
