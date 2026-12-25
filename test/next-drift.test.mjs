@@ -263,5 +263,17 @@ test('cmdk\'s own dialog, left out of the build, is used by nothing', async () =
   const asks = lock.slice(lock.indexOf('\nsnapshots:')).split(/\n(?=  \S)/).filter((b) => /^ {6}'@radix-ui\/react-dialog':/m.test(b)).map((b) => /^\s*'?(@?[^@']+)@/.exec(b)?.[1]);
   assert.deepEqual([...new Set(asks)], ['cmdk'], 'only cmdk asks for Radix\'s dialog; another package that does would get parts that throw');
   const stub = await import('../apps/web/src/lib/no-radix-dialog.mjs');
-  for (const part of ['Root', 'Portal', 'Overlay', 'Content']) assert.throws(stub[part], /cmdk's own dialog is left out/, part);
+  for (const part of Object.keys(stub)) assert.throws(stub[part], /cmdk's own dialog is left out/, part);
+  // What cmdk's own code takes from Radix's dialog: a part the stub lacks would be undefined, with only a warning from the build.
+  const dist = path.dirname(fileURLToPath(import.meta.resolve('cmdk'))), taken = new Set();
+  for (const f of await readdir(dist)) {
+    if (!f.endsWith('.mjs')) continue;
+    const code = await readFile(path.join(dist, f), 'utf8');
+    for (const [, what, from] of code.matchAll(/\b(?:import|export)\s*([^;"']*?)\s*(?:from\s*)?\(?["'](@radix-ui\/react-dialog[^"']*)["']/g)) {
+      const name = from === '@radix-ui/react-dialog' && /^\*\s*as\s+([\w$]+)$/.exec(what)?.[1];
+      assert.ok(name, `cmdk takes Radix's dialog in a new way (${what} from ${from}): check lib/no-radix-dialog.mjs still covers it`);
+      for (const [, part] of code.matchAll(new RegExp(`(?<![\\w$.])${name.replaceAll('$', '\\$')}\\.([\\w$]+)`, 'g'))) taken.add(part);
+    }
+  }
+  assert.deepEqual([...taken].sort(), Object.keys(stub).sort(), 'lib/no-radix-dialog.mjs has just the parts cmdk takes from Radix\'s dialog');
 });
