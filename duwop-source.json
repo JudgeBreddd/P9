@@ -292,7 +292,7 @@
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
       "sha256": "86b29e0722b10f7e39227fc7be77fc033216f67cc0b9ca799ef884407d1b2322",
       "origin": "shadcn/base-nova/dialog",
-      "customizations": "Windows fade with no zoom."
+      "customizations": "No longer matches source at commit: windows fade with no zoom. Not in DUWOP yet; carry over."
     },
     {
       "registry": "input-group",
