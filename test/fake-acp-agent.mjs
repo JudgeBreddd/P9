@@ -269,7 +269,7 @@ const connection = acp.connectAgent(stream, {
     // saying late, it closes its output first and exits 600 ms after, as a slow exit does.
     if (existsSync('slow-config')) {
       const ms = Number(readFileSync('slow-config', 'utf8')) || 3000; writeFileSync('config-started', '');
-      for (const end = Date.now() + ms; Date.now() < end;) {
+      for (const end = performance.now() + ms; performance.now() < end;) {
         if (existsSync('exit-config')) { if (readFileSync('exit-config', 'utf8') === 'late') { process.stdout.end(); await new Promise((resolve) => setTimeout(resolve, 600)); } process.exit(3); }
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
