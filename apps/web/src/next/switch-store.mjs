@@ -148,7 +148,7 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     // still owed one.
     due: (s) => (d => d ? { writing: label(d.from, d.fromProfile), to: label(d.to, d.profile) } : owed(s) ? label(s.agent, s.profile) : null)(writing(s)),
     // The question the screen shows for the open chat, or null.
-    ask: (active) => ask?.id === active ? { title: `Switch this chat to ${ask.name}?`, text: `${ask.name} gets a handover of this chat; its tool output, pictures and reasoning are not copied.` } : null,
+    ask: (active) => ask?.id === active ? { title: `Switch this chat to ${ask.name}?`, text: `${ask.name} gets a handover of this chat; pictures, reasoning and most tool output are not copied.` } : null,
     // A pick of another agent's row (agent + newline + model) on a started chat: it asks first. A row the menu shows
     // off does nothing. true when the pick was such a row, so the store does nothing more with it.
     pick(s, id) {
