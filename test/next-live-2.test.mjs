@@ -374,7 +374,7 @@ test('/next on a phone: every agent and provider profile in the model menu can b
   }
 });
 
-// O645: an agent whose models P9 has not read has no model to pick, so the click on its name is the pick: the empty chat moves to it.
+// An agent whose models P9 has not read has no model to pick, so the click on its name is the pick: the empty chat moves to it.
 test('/next: an agent with no model list yet can be clicked in an empty chat: it stays selected, the menu says why, and nothing is sent to the old agent', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
   for (const [label, width] of [['desktop', 1440], ['phone', 390]]) {
