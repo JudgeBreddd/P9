@@ -142,7 +142,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
     if (!(e.t === 'tool' && e.sub) && e.t !== 'lane') last = null;
-    if (e.t === 'tool' || e.t === 'user' && !(e.info && e.cur == null)) newest = null; // a note (told, with no place in the chat's order) starts no turn
+    if (e.t === 'tool' || e.woken || e.t === 'user' && !(e.info && e.cur == null)) newest = null; // a note (told, with no place in the chat's order) starts no turn
     if (e.t === 'tool') {
       // A failed or killed command's exit (helpers.mjs exitTag) leads its line, as the old screen's red tag, so a long command cut short still shows it.
       const step = { id: String(e.id ?? id), label: e.exit ? `${e.exit} · ${e.title}` : e.title, status: stepStatus(e.status), ...(e.output && { output: e.output }), ...(shownInput(e) && { detail: shownInput(e) }), ...(e.plan && { plan: e.plan }), ...(e.diff?.length && { patch: patchOf(e.diff) }), ...(e.diff?.length >= 200 && { partial: true }) };
@@ -189,7 +189,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
       const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && REPEAT].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = newest = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(e.fork && s.forks && e.cur > (s.switchedAt ?? 0) && { fork: true }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = newest = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(e.fork && s.forks && e.cur > (s.switchedAt ?? 0) && !s.owed && { fork: true }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
@@ -211,7 +211,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   const old = lane.filter(x => !x.other).slice(0, -10);
   if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.filter(x => !old.includes(x)), dropped: !!old.length });
   // Fork is offered on the newest reply of a chat at rest whose agent can fork, and on each older reply its agent gave a point for.
-  if (newest?.cur != null && newest.cur > (s.switchedAt ?? 0) && s.forks && !s.working && !s.pending) newest.fork = true;
+  if (newest?.cur != null && newest.cur > (s.switchedAt ?? 0) && !s.owed && s.forks && !s.working && !s.pending) newest.fork = true;
   // The reply still being written has no controls (NextApp's row under a message).
   if (s.working && last) last.writing = true;
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).

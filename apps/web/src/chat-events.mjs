@@ -50,6 +50,7 @@ export function prependPage(s, old) {
   if (s.wrote) { const sw = old.events.findLast(e => e.t === 'switched'); if (sw) sw.wrote = s.wrote; }
   s.wrote = old.wrote;
   s.switchedAt = Math.max(s.switchedAt ?? 0, old.switchedAt ?? 0); // the newest switch
+  s.owed ??= old.owed;
   // One plan, the newest: a page's older plan goes when the drawn part has one (a cleared one too).
   if (s.events.some(e => e.t === 'plan')) old.events = old.events.filter(e => e.t !== 'plan');
   s.events = [...old.events, ...s.events];
@@ -156,7 +157,7 @@ export function applyEvent(s, ev, into, on = {}) {
   // The guess at the user's next message (session_info_update below) is spent once anything newer is said here.
   if (s.guess && (['user', 'note', 'uncapped'].includes(ev.type) || (ev.type === 'update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)))) s.guess = null;
   switch (ev.type) {
-    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); if (typeof d.woken === 'string') notice('Woken: ' + d.woken); else s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (d._meta?.['p9/fork']) break; if (!s.profile?.gone) s.state = 'running'; s.turnAt = s.prompted && s.turnAt || ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
+    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); if (!/^\s*\/[\w-]+(\s|$)/.test(d.text ?? '')) s.owed = false; if (typeof d.woken === 'string') s.events.push({ t: 'notice', text: 'Woken: ' + d.woken, woken: true }); else s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (d._meta?.['p9/fork']) break; if (!s.profile?.gone) s.state = 'running'; s.turnAt = s.prompted && s.turnAt || ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
     // A message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
@@ -189,6 +190,7 @@ export function applyEvent(s, ev, into, on = {}) {
     // the divider away. The event is kept whole (its handover text is what the new agent is given). An older page (into)
     // only draws its dividers.
     case 'switched': {
+      s.owed = !!d.handover; // nor while the new agent has not read its handover: a typed command does not take it (the daemon's handoverDue)
       s.switchedAt = ev.cursor; // Fork is offered only after the newest switch, one switched straight back included: the daemon cuts nothing above it (forkPoint)
       const undo = last?.t === 'switched' && agentKey(last.from, last.fromProfile) === agentKey(d.to, d.profile);
       if (undo) s.events.pop();
@@ -267,7 +269,7 @@ export function applyEvent(s, ev, into, on = {}) {
         if (g === null) s.goal = null; else if (typeof g?.objective === 'string' && g.objective.trim()) s.goal = { objective: g.objective.trim().slice(0, 2000), status: typeof g.status === 'string' && g.status ? g.status.slice(0, 20) : 'active', ...(Number.isInteger(g.iterations) && g.iterations > 0 && { iterations: g.iterations }), ...(typeof g.lastReason === 'string' && g.lastReason.trim() && { lastReason: g.lastReason.trim().slice(0, 500) }) }; }
       else if (d.sessionUpdate === 'usage_update' && d.size > 0) { s.context = { used: Number(d.used) || 0, size: Number(d.size) }; if (d._meta?.['_claude/rateLimit']) on.usage?.(); }
       // The agent's fork point: the reply before it, with no tool call or message between, is one a fork can be cut at.
-      else if (d.sessionUpdate === 'cursor_update' && d.capabilities?.fork) { const e = s.events.findLast(x => x.t === 'agent' || x.t === 'tool' || x.t === 'user'); if (e?.t === 'agent') e.fork = true; }
+      else if (d.sessionUpdate === 'cursor_update' && d.capabilities?.fork) { const e = s.events.findLast(x => x.t === 'agent' || x.t === 'tool' || x.t === 'user' || x.woken); if (e?.t === 'agent') e.fork = true; }
       else if (d.sessionUpdate === 'plan') { const entries = (Array.isArray(d.entries) ? d.entries : []).map(x => { const m = x?._meta, needs = typeof m?.['p9/needs'] === 'string' ? m['p9/needs'].slice(0, 200) : null, link = typeof m?.['p9/link'] === 'string' && /^https:\/\//.test(m['p9/link']) ? m['p9/link'] : null; /* the front chat's Status bar: what a worker needs from the user, and its PR */ return needs || link ? [String(x?.status), String(x?.content ?? ''), { ...(needs && { needs }), ...(link && { link }) }] : [String(x?.status), String(x?.content ?? '')]; }), plan = s.events.find(e => e.t === 'plan'); if (plan) plan.entries = entries; else s.events.push({ t: 'plan', entries }); }
       break;
     case 'approval': s.events.push({ ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;

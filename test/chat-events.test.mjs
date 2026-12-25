@@ -577,6 +577,18 @@ test('chat-events: Fork is on no reply above the newest switch to another agent,
   const back = chat();
   for (const e of [ev('connected', { session: 's', fork: true }, 1), ...before, sw('codex', 'claude', 6), sw('claude', 'codex', 7), ev('resumed', { session: 's', fork: true }, 8)]) applyEvent(back, e);
   assert.deepEqual(marks(back), [['first', false]], 'switched straight back: the daemon still cuts nothing above it');
+  // A typed command does not take the handover the new agent is owed, and the daemon forks nothing until a message does.
+  const owed = chat();
+  for (const e of [ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 6), ev('connected', { session: 't', fork: true }, 7), ev('user', { text: '/context' }, 8), say('usage', 9), point(10), end(11)]) applyEvent(owed, e);
+  assert.deepEqual(marks(owed), [['usage', false]]);
+  for (const e of [ev('user', { text: 'go' }, 12), say('done', 13), end(14)]) applyEvent(owed, e);
+  assert.deepEqual(marks(owed), [['usage', true], ['done', true]]);
+  // A turn P9 woke the chat for that ended with nothing said: the reply above it is no longer the newest.
+  const woken = chat();
+  for (const e of [ev('connected', { session: 's', fork: true }, 1), ev('user', { text: 'one' }, 2), say('first', 3), end(4)]) applyEvent(woken, e);
+  assert.deepEqual(marks(woken), [['first', true]]);
+  for (const e of [ev('user', { text: 'news', woken: 'a PR' }, 5), point(6), end(7)]) applyEvent(woken, e);
+  assert.deepEqual(marks(woken), [['first', false]]);
 });
 
 test('chat-events: a cancelled switch split across Show earlier leaves no divider, and an older page\'s divider names the model switched to', () => {
