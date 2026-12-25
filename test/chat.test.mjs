@@ -1978,9 +1978,10 @@ for (const { name, asked, run } of [{ name: 'Auto', asked: 'auto', run: 'bypassP
 
 // Auto turned off in Claude's own settings: the agent refuses it at every start, so a chat saved in Auto goes on in Manual,
 // says so, and stays there, also when the message that resumes it asks for Auto (the window's pick, still on Auto).
-for (const { again, says = '' } of [{ again: {} }, { again: {}, says: 'Invalid Mode' }, { again: { mode: 'Auto' } }, { again: { mode: 'Auto', model: 'opus' } }]) {
+for (const { again, says = '' } of [{ again: {} }, { again: {}, says: 'Invalid Mode' }, { again: { mode: 'Auto' } }, { again: { mode: 'Auto', model: 'plain' } }]) {
   test(`resume: a chat saved in Auto goes on in Manual once Auto is turned off${says && ` (${says})`}, sent with ${JSON.stringify(again)}`, async (t) => {
     const first = await start(t);
+    await writeFile(path.join(first.workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'plain', name: 'Plain' }]));
     const id = await create(first);
     const done = await NO_AUTO.send(first, id, { mode: 'Auto' }, 0);
     assert.equal(NO_AUTO.ran(id, done.seen), 'mode:auto');
@@ -1989,7 +1990,8 @@ for (const { again, says = '' } of [{ again: {} }, { again: {}, says: 'Invalid M
     const back = await NO_AUTO.send(second, id, again, done.end);
     assert.equal(NO_AUTO.ran(id, back.seen), 'mode:default');
     const told = NO_AUTO.told(id, back.seen);
-    assert.deepEqual([told.mode, told.name, told.asked], ['default', 'Manual', again.mode]);
+    assert.deepEqual([told.mode, told.name], ['default', 'Manual']);
+    assert.equal(back.seen.some((e) => e.type === 'mode' && e.data.name === 'Manual' && e.data.asked === 'Auto'), again.mode === 'Auto', 'the window keeps its pick of Auto');
     assert.ok(back.seen.find((e) => e.type === 'resumed').data.restoreNotice.includes('Mode: Manual'), 'the chat does not say Auto was not restored');
     const pick = await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
     assert.equal(pick.status, 500, 'a new pick of Auto is refused, not run in another mode');
