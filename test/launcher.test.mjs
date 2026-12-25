@@ -104,9 +104,9 @@ test('an update\'s launcher waits as .next; a rollback puts the kept AppImage ba
   assert.equal(await readFile(image, 'utf8'), '#!/bin/sh\necho 3.1.0\n', 'nothing refused touched the AppImage');
   // Not execFileSync: a blocked event loop never reaps the app below, and kill -0 sees it until the launcher gives up.
   const app = spawn('sleep', ['1']);
-  const begun = Date.now();
+  const begun = performance.now();
   await promisify(execFile)('/bin/sh', [launcher, '--rollback', '3.0.0', '3.1.0', image, String(app.pid)], { env });
-  assert.ok(Date.now() - begun >= 500, 'it waited for the app to quit');
+  assert.ok(performance.now() - begun >= 500, 'it waited for the app to quit');
   assert.match(await readFile(image, 'utf8'), /3\.0\.0/);
   assert.equal((await stat(image)).mode & 0o777, 0o755);
   assert.equal(await readFile(path.join(share, 'daemon', 'current'), 'utf8'), '3.0.0');
