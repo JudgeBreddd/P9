@@ -1589,6 +1589,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const prChat = React.useRef<string | null>(null)
   React.useEffect(() => { prChat.current = activeChat?.id ?? null; setPrSay(null) }, [activeChat?.id])
   const prBusy = React.useRef(false) // a double click asks once
+  const clearing = React.useRef(new Set<string>()) // chats whose Clear N stopped still runs: a second press sends nothing
   const createPr = async (list: Change[]) => {
     const id = activeChat?.id
     if (!id || prBusy.current) return
@@ -2291,7 +2292,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Clear N stopped, as the old card's: each archived in turn, a refused one skipped (the card keeps it, so Clear can be
   // pressed again); a closed sprint's lead goes last, only once every worker went. One note says what went, with Undo,
   // and why one did not.
-  const clearWorkers = async (ts: ChatThread[], lead: ChatThread | null) => {
+  const clearWorkers = async (from: string, ts: ChatThread[], lead: ChatThread | null) => {
+    if (clearing.current.has(from)) return
+    clearing.current.add(from)
+    try { await clearEach(ts, lead) } finally { clearing.current.delete(from) }
+  }
+  const clearEach = async (ts: ChatThread[], lead: ChatThread | null) => {
     const act = (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction
     const done: ChatThread[] = []; let why = "", left = 0
     for (const t of ts) { const e = await act(t.id, "archive", true); if (e) { left++; why = e === "not-found" ? "a chat is gone" : e } else done.push(t) }
@@ -3013,7 +3019,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined}
                   // With Workers hidden the list is empty, not done: no Clear this chat then.
                   closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
-                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
+                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(activeChat.id, ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
                   onSprintView={live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
                 {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
