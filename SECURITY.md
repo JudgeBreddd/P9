@@ -2661,6 +2661,12 @@ answers whichever screen the window loaded (https or http only).
   Dismiss stops one mark counting in that pull request, on every device that opens this P9. P9 keeps only a SHA-256 of the mark and
   its whole line (prefs `pr-dismissed:<repo>#<number>`, `GET`/`POST /pr-dismissed`, the newest 2,000), so a changed line
   is flagged again. No agent tool reads or sets it, and a list that cannot be read hides nothing.
+- **Pull request files.** `GET /chat/:id/github/:number/files` reads which files you ticked Viewed on GitHub, `?notes=1` the
+  pull request's open CodeQL notes, and `POST` carries one tick (desktop and phone), as the signed-in `gh` account. No agent
+  tool reaches the route and a chat's own token does not open it. A tick is GitHub's own Viewed box: it approves nothing,
+  tells no chat and is not asked about first. It is pinned to the commit you were shown and stops if newer ones came; one
+  that meets a push on its way is taken back, and the view says so if it could not be. The notes are drawn as plain text, and
+  "No CodeQL notes" shows only once CodeQL has read the newest commit, in every language it reads on the default branch.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
