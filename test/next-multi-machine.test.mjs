@@ -318,7 +318,7 @@ test('two real daemons: machine list persistence, version gate, hold switch, mer
   }
 });
 
-test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks from both, and Settings Hold/version check', { timeout: 120000 }, async (t) => {
+test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks from both, the box\'s machine chip, and Settings Hold/version check', { timeout: 120000 }, async (t) => {
   const dA = await startAgentDaemon(t);
   const dB = await startAgentDaemon(t);
   const tA = socketTransport(dA);
@@ -337,6 +337,9 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const { body: { conversation: shown } } = await daemonCall(dA, '/chat', 'POST', { provider: 'claude' });
   await daemonCall(dA, `/chat/${shown}/prompt`, 'POST', { text: 'Check last night\'s backup and report disk use.' });
   assert.equal((await tA('renameChat', { id: shown, title: 'Nightly backup check' })).status, 200);
+  // A project on each machine, for the empty chat's Project menu.
+  assert.equal((await tA('createProject', { name: 'Server Project', work: { kind: 'p9' } })).status, 201);
+  assert.equal((await tB('createProject', { name: 'Laptop Project', work: { kind: 'p9' } })).status, 201);
   const askA = await a1.tool('ask_user', { question: 'Deploy nightly to server?', options: ['Deploy', 'Hold'], ifNoAnswer: 'wait' });
   const askB = await b1.tool('ask_user', { question: 'Commit laptop branch?', options: ['Commit', 'Wait'], ifNoAnswer: 'wait' });
 
@@ -377,12 +380,17 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await page.goto(url);
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Server monitoring' }).waitFor({ timeout: 20000 });
   assert.equal(await page.locator('[data-slot="thread-machine"]').count(), 0, 'single machine draws no machine icons');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Nightly backup check' }).click();
+  await page.locator('[data-slot="chat-dock"] textarea').first().waitFor();
+  assert.equal(await page.locator('[data-slot="machine-chip"]').count(), 0, 'single machine draws no machine chip');
 
-  // 2. Multi-machine load: save Work Laptop and Old Box (plus a constructor icon slug to test prototype fallback) in client storage and reload.
+  // 2. Multi-machine load: save Work Laptop, Old Box (plus a constructor icon slug to test prototype fallback) and Attic Box, which
+  // does not answer, in client storage and reload.
   await page.evaluate((key) => {
     localStorage.setItem(key, JSON.stringify([
       { id: 'laptop', address: 'https://laptop.tailnet.ts.net', name: 'Work Laptop', kind: 'laptop', icon: 'laptop' },
       { id: 'old', address: 'https://old.tailnet.ts.net', name: 'Old Box', kind: 'desktop', icon: 'constructor' },
+      { id: 'attic', address: 'https://attic.tailnet.ts.net', name: 'Attic Box', kind: 'desktop', icon: 'monitor' },
     ]));
   }, MACHINES_STORAGE_KEY);
   await page.reload();
@@ -475,80 +483,151 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   }
   await page.keyboard.press('Escape');
 
-  // Reopen Settings > Remote Connect to click Hold and capture screenshots, over the harmless chat (see the Asks shots).
+  // The machine chip in the box. A started chat only says where it runs.
+  const clean = async (pg) => {
+    // The empty chat's folder line holds the test's temp folder: a stand-in for the shots, which must carry no test path.
+    await pg.locator('[data-slot="chat-folder"] span.truncate').evaluateAll((els) => { for (const el of els) if (el.firstChild) el.firstChild.data = '~/workspace'; });
+    assert.equal(await pg.getByText(/P9_MCP_TOKEN|\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test path or MCP env on screen before the shots');
+  };
+  const shots = async (pg, name) => {
+    await clean(pg);
+    for (const dark of [false, true]) {
+      await pg.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+      await pg.waitForTimeout(500);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await pg.screenshot({ type: 'png' })).toString('base64'));
+    }
+  };
+  const listed = async (call) => (await call('list', {})).body.conversations.map((c) => c.id).sort();
+  const emptyOn = async (call, before) => { let made = []; for (let i = 0; i < 50 && made.length !== 1; i++) { made = (await listed(call)).filter((id) => !before.includes(id)); if (made.length !== 1) await page.waitForTimeout(200); } return made; };
+  const dock = page.locator('[data-slot="chat-dock"]'), chip = dock.locator('[data-slot="machine-chip"]'), box = dock.locator('textarea').first();
+  const choice = (pg, name) => pg.getByRole('menuitemradio', { name });
+  await showChat();
+  await chip.waitFor({ timeout: 15000 });
+  assert.deepEqual([await chip.evaluate((el) => el.tagName), (await chip.innerText()).trim()], ['SPAN', 'Home Server'], 'a started chat only says where it runs');
+  assert.doesNotMatch(await chip.locator('svg').first().getAttribute('class'), /text-(red|orange|green|teal|sky|violet|pink|blue)-/, 'the chip is mono');
+  await shots(page, 'machine-chip-started');
+
+  // New chat starts on this page's own machine, and its chip is a menu of every machine.
+  const [onA, onB] = [await listed(tA), await listed(tB)];
+  await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+  const welcome = page.locator('[data-slot="chat-welcome"]');
+  await welcome.waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]')?.tagName === 'BUTTON');
+  assert.equal((await chip.innerText()).trim(), 'Home Server');
+  const [emptyA] = await emptyOn(tA, onA);
+  assert.ok(emptyA, 'New chat made a chat on this page\'s own machine');
+  await welcome.locator('[data-slot="chat-folder"] button').waitFor(); // its folder can be picked here
+  await box.fill('Draft that follows the machine');
+  await shots(page, 'machine-chip-new-chat');
+  await chip.click();
+  // Every machine is listed; one that cannot take the chat says why and cannot be picked.
+  await choice(page, 'Work Laptop').waitFor();
+  assert.deepEqual(await page.getByRole('menuitemradio').evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.getAttribute('aria-checked'), el.hasAttribute('data-disabled')])), [
+    ['Home Server', 'true', false], ['Work Laptop', 'false', false],
+    ['Old Box too old: update first, then connect', 'false', true], ['Attic Box Cannot reach machine', 'false', true]]);
+  await shots(page, 'machine-chip-menu');
+  await choice(page, 'Attic Box').dispatchEvent('click');
+  assert.deepEqual(await listed(tB), onB, 'a machine that cannot be picked starts nothing');
+  // The pick starts the chat again on the laptop: the draft goes along and this machine's empty chat is gone.
+  await choice(page, 'Work Laptop').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]')?.textContent?.trim() === 'Work Laptop');
+  const [emptyB] = await emptyOn(tB, onB);
+  assert.ok(emptyB, 'the chat is on the laptop');
+  assert.equal(await box.inputValue(), 'Draft that follows the machine');
+  for (let i = 0; i < 50 && (await listed(tA)).includes(emptyA); i++) await page.waitForTimeout(200);
+  assert.deepEqual(await listed(tA), onA, 'the empty chat left this machine');
+  // The folder picker shows this page's own machine's folders, so the laptop's chat has no folder button; its Project
+  // menu lists the laptop's projects only.
+  await welcome.locator('[data-slot="chat-folder"]').waitFor();
+  assert.equal(await welcome.locator('[data-slot="chat-folder"] button').count(), 0, 'no folder button on a linked machine\'s chat');
+  await welcome.locator('[data-slot="chat-project"] button').click();
+  await page.getByRole('menuitem', { name: 'New project…' }).waitFor();
+  assert.deepEqual((await page.getByRole('menuitem').allInnerTexts()).map((x) => x.trim()), ['Laptop Project', 'New project…']);
+  await page.keyboard.press('Escape');
+  // A send there goes to the laptop, and the chip is no longer a menu.
+  await box.fill('Which machine is this?');
+  await box.press('Enter');
+  // The laptop has a skill, so its agent's first message opens with the skills note and the echo quotes that too.
+  await page.locator('[data-slot="thread-messages"]', { hasText: /echo:[\s\S]*Which machine is this\?/ }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]')?.tagName === 'SPAN');
+  assert.equal((await chip.innerText()).trim(), 'Work Laptop');
+  // The pick is kept on this device: the next New chat starts on the laptop too.
+  await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+  await page.waitForFunction(() => { const c = document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]'); return c?.tagName === 'BUTTON' && c.textContent.trim() === 'Work Laptop'; });
+  assert.equal((await emptyOn(tB, [...onB, emptyB])).length, 1, 'the next New chat is on the laptop');
+  assert.deepEqual(await listed(tA), onA, 'nothing was made on this machine');
+
+  // Settings > Remote Connect > Your machines: Hold keeps a machine out of new-chat choices. Over the harmless chat (see the Asks shots).
   await showChat();
   await page.locator('[data-slot="sidebar-footer-settings"]').click();
   await page.getByRole('button', { name: 'Remote Connect' }).click();
   await machinesSection.waitFor({ timeout: 10000 });
-
-  // Hold is not built yet: a click says so beside the box, which stays unticked, and nothing is sent. The keyboard does the same.
   const holdBox = (name) => machinesSection.getByRole('checkbox', { name: `Hold ${name}` });
-  const soon = (name) => machinesSection.locator('[data-slot="machine-row"]', { has: page.getByRole('checkbox', { name: `Hold ${name}` }) }).locator('[data-slot="machine-hold-soon"]');
-  assert.equal((await tB('machine', { hold: true })).body.hold, true); // saved before, by an older P9
-  assert.equal(await machinesSection.locator('[data-slot="machine-hold-soon"]').count(), 0, 'no message before a click');
-  // Where each control sits in its machine's row, and that row's size: a click must change none of it.
-  const places = (name, on = page) => on.locator('[data-slot="machine-row"]', { has: on.getByRole('checkbox', { name: `Hold ${name}` }) }).evaluate((row) => {
-    const whole = row.parentElement.getBoundingClientRect();
-    const at = (el) => { const r = el.getBoundingClientRect(); return [el.tagName, ...[r.x - whole.x, r.y - whole.y, r.width, r.height].map(Math.round)].join(' '); };
-    return [at(row.parentElement), at(row), ...[...row.querySelectorAll('button, label, [role="checkbox"], [data-slot="machine-status"]')].map(at)];
-  });
-  const before = { home: await places('Home Server'), laptop: await places('Work Laptop') };
-  await holdBox('Home Server').press('Space');
-  await soon('Home Server').waitFor();
-  assert.equal(await holdBox('Home Server').getAttribute('aria-checked'), 'false');
-  assert.deepEqual(await places('Home Server'), before.home, 'the row and its controls stay where they were');
+  assert.equal(await machinesSection.getByText('Coming soon').count(), 0);
+  assert.deepEqual(saves, [], 'nothing saved to a machine\'s record yet');
   await holdBox('Work Laptop').click();
-  await soon('Work Laptop').waitFor();
-  assert.equal(await soon('Work Laptop').evaluate((el) => el.firstChild.data), 'Coming soon');
-  assert.equal(await soon('Work Laptop').locator('.sr-only').textContent(), '. Keeps this machine out of new-chat choices.');
-  assert.equal(await soon('Work Laptop').getAttribute('title'), 'Keeps this machine out of new-chat choices.');
-  assert.deepEqual(await places('Work Laptop'), before.laptop, 'the row and its controls stay where they were');
-  assert.equal(await holdBox('Work Laptop').getAttribute('aria-checked'), 'false');
-  assert.deepEqual(saves, [], 'a click on Hold saves nothing');
-  // Under its own box, inside its row, and over no button.
-  const underHold = (said) => said.evaluate((el) => {
-    const box = (x) => x.getBoundingClientRect(), row = el.closest('[data-slot="machine-row"]'), r = box(el), whole = box(row.parentElement);
-    return r.top >= box(el.parentElement.querySelector('label')).bottom && r.left >= whole.left && r.right <= whole.right && r.bottom <= whole.bottom
-      && [...row.querySelectorAll('button')].every((b) => box(b).left >= r.right || box(b).right <= r.left || box(b).top >= r.bottom || box(b).bottom <= r.top);
-  });
-  assert.ok(await underHold(soon('Work Laptop')), 'the message is under Hold');
-  // A value saved before stays saved.
+  await page.waitForFunction(() => document.querySelector('[role="checkbox"][aria-label="Hold Work Laptop"]')?.getAttribute('aria-checked') === 'true');
+  assert.deepEqual(saves, [{ hold: true }]);
   assert.equal((await tB('machine', {})).body.hold, true);
+  assert.equal(await holdBox('Home Server').getAttribute('aria-checked'), 'false');
+  await shots(page, 'o524-settings-machines');
+  await page.keyboard.press('Escape');
+  // On hold, the picked laptop is passed over: New chat starts on this page's own machine, and the chip says why the laptop is out.
+  const heldA = await listed(tA), heldB = await listed(tB);
+  await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+  await page.waitForFunction(() => { const c = document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]'); return c?.tagName === 'BUTTON' && c.textContent.trim() === 'Home Server'; });
+  assert.equal((await emptyOn(tA, heldA)).length, 1);
+  assert.deepEqual(await listed(tB), heldB);
+  await chip.click();
+  await choice(page, 'Work Laptop').waitFor();
+  assert.deepEqual(await choice(page, 'Work Laptop').evaluate((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.hasAttribute('data-disabled')]), ['Work Laptop On hold', true]);
+  await page.keyboard.press('Escape');
+  // Hold off again: the laptop can be picked.
+  await page.locator('[data-slot="sidebar-footer-settings"]').click();
+  await page.getByRole('button', { name: 'Remote Connect' }).click();
+  await holdBox('Work Laptop').click();
+  await page.waitForFunction(() => document.querySelector('[role="checkbox"][aria-label="Hold Work Laptop"]')?.getAttribute('aria-checked') === 'false');
+  assert.deepEqual(saves, [{ hold: true }, { hold: false }]);
+  await page.keyboard.press('Escape');
+  await chip.click();
+  assert.equal(await choice(page, 'Work Laptop').evaluate((el) => el.hasAttribute('data-disabled')), false);
+  await page.keyboard.press('Escape');
 
-  assert.equal(await page.getByText('P9_MCP_TOKEN').count(), 0, 'no MCP env on screen before the shots');
-  assert.equal(await page.getByText(/\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test folder path on screen before the shots');
-  for (const dark of [false, true]) {
-    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
-    await page.waitForTimeout(500);
-    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-settings-machines-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
-  }
-
-  // The same tap on a phone.
+  // The same chip on a phone: on the new-chat screen, inside the box's row, with a menu that fits the screen.
   const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   touch.on('pageerror', (e) => errors.push(e.message));
   await wire(touch);
   await touch.addInitScript(([key, list]) => localStorage.setItem(key, list), [MACHINES_STORAGE_KEY, await page.evaluate((key) => localStorage.getItem(key), MACHINES_STORAGE_KEY)]);
   await touch.goto(url);
   await touch.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 20000 });
+  const phoneA = await listed(tA), phoneB = await listed(tB);
+  await touch.getByRole('button', { name: 'New chat', exact: true }).first().click();
+  const tchip = touch.locator('[data-slot="chat-dock"] [data-slot="machine-chip"]');
+  await touch.waitForFunction(() => { const c = document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]'); return c?.tagName === 'BUTTON' && c.textContent.trim() === 'Home Server'; }, null, { timeout: 20000 });
+  assert.equal((await emptyOn(tA, phoneA)).length, 1);
+  const inside = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; };
+  assert.ok(await tchip.evaluate(inside), 'the chip is on the phone\'s new-chat screen');
+  assert.ok(await touch.locator('[data-slot="chat-dock"]').evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'the box\'s row does not run off the phone');
+  await shots(touch, 'machine-chip-phone-new-chat');
+  await tchip.tap();
+  await choice(touch, 'Work Laptop').waitFor();
+  assert.ok(await touch.locator('[data-slot="dropdown-menu-content"]').evaluate(inside), 'the menu fits the phone');
+  assert.deepEqual(await touch.getByRole('menuitemradio').evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.hasAttribute('data-disabled')])), [
+    ['Home Server', false], ['Work Laptop', false], ['Old Box too old: update first, then connect', true], ['Attic Box Cannot reach machine', true]]);
+  await shots(touch, 'machine-chip-phone-menu');
+  await choice(touch, 'Work Laptop').tap();
+  await touch.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]')?.textContent?.trim() === 'Work Laptop');
+  assert.equal((await emptyOn(tB, phoneB)).length, 1, 'the phone\'s pick made the chat on the laptop');
+  for (let i = 0; i < 50 && (await listed(tA)).length !== phoneA.length; i++) await touch.waitForTimeout(200);
+  assert.deepEqual(await listed(tA), phoneA, 'the empty chat left this machine');
+  // Hold on the phone ticks and saves, as on the desktop.
+  await touch.getByRole('button', { name: 'Open threads sidebar' }).click();
   await touch.locator('[data-slot="sidebar-footer-settings"]').click();
   await touch.getByRole('button', { name: 'Remote Connect' }).click();
-  const said = touch.locator('[data-slot="machine-hold-soon"]');
-  await touch.getByRole('checkbox', { name: 'Hold Home Server' }).tap();
-  await said.waitFor();
-  assert.ok(await underHold(said), 'the message is under Hold in a row with no button');
-  const resting = await places('Work Laptop', touch);
   await touch.getByRole('checkbox', { name: 'Hold Work Laptop' }).tap();
-  await touch.locator('[data-slot="machine-row"]', { has: touch.getByRole('checkbox', { name: 'Hold Work Laptop' }) }).locator('[data-slot="machine-hold-soon"]').waitFor();
-  assert.deepEqual(await places('Work Laptop', touch), resting, 'a tap moves no control');
-  assert.equal(await touch.getByRole('checkbox', { name: 'Hold Work Laptop' }).getAttribute('aria-checked'), 'false');
-  assert.ok(await underHold(said), 'the message is under Hold');
-  assert.deepEqual(saves, [], 'a tap on Hold saves nothing');
-  assert.equal(await touch.getByText(/P9_MCP_TOKEN|\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test path or MCP env on screen before the shots');
-  for (const dark of [false, true]) {
-    await touch.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
-    await touch.waitForTimeout(500);
-    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT settings-hold-phone-${dark ? 'dark' : 'light'} ` + (await touch.screenshot({ type: 'png' })).toString('base64'));
-  }
+  await touch.waitForFunction(() => document.querySelector('[role="checkbox"][aria-label="Hold Work Laptop"]')?.getAttribute('aria-checked') === 'true');
+  assert.equal((await tB('machine', {})).body.hold, true);
+  assert.equal(await touch.locator('[data-slot="machine-hold-soon"]').count(), 0);
   await touch.close();
 
   assert.deepEqual(errors, []);
@@ -660,7 +739,8 @@ test('a new chat for a named project starts on the machine that project is on an
     getState: () => ({ chats, activeChatId: active, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: { error } }), selectChat: (id) => { active = id; return true; },
     addChat: async (o) => { if (o.agent === 'none') { error = 'No such agent.'; return null; } made.push([name, o]); const id = name + made.length; chats.push({ id }); if (!o.quiet) active = id; return id; } }; };
   const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
-  const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {} },
+  const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {},
+    connectable: () => machines, picked: () => null, pick() {} },
     { createStore: () => store('far', 'p-far') });
   const now = () => { const s = multi.getState(); return [s.activeChatId, s.live.error]; };
   assert.equal(await multi.addChat({ projectId: 'p-here' }), 'here1');
@@ -671,7 +751,62 @@ test('a new chat for a named project starts on the machine that project is on an
   assert.equal(await multi.addChat({ projectId: 'p-far', title: 'Work' }), 'far3');
   assert.equal(now()[0], 'far3');
   assert.deepEqual(made.map(([name]) => name), ['here', 'far', 'far']);
-  assert.equal(await multi.addChat({}), 'far4'); // no project: the machine showing
+  assert.equal(await multi.addChat({}), 'here4'); // no project and no pick: this page's own machine, whichever chat is showing
+  assert.equal(now()[0], 'here4');
+});
+
+test('O524: New chat with no project starts on the machine picked in the box, and a pick on an empty chat starts it again there', async () => {
+  const made = [], dropped = [], kept = new Map();
+  const store = (name) => { const chats = []; let active = null; const st = { refuse: false, chats, start() { return st; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
+    getState: () => ({ chats, activeChatId: active, projects: [], archivedProjects: [], openAsks: [], live: { error: st.refuse ? 'No such agent.' : null } }), selectChat: (id) => { active = id; return true; },
+    addChat: async (o = {}) => { if (st.refuse) return null; made.push(name); const id = name + made.length; chats.push({ id, fresh: true }); if (!o.quiet) active = id; return id; },
+    dropEmpty: async (id) => { dropped.push(id); const i = chats.findIndex((c) => c.id === id); if (i >= 0) chats.splice(i, 1); } }; return st; };
+  const machines = [{ id: 'here', local: true, name: 'Here', status: 'connected', hold: false }, { id: 'far', name: 'Far', status: 'connected', hold: false }, { id: 'off', name: 'Off', status: 'offline', hold: false }];
+  const here = store('here'), far = store('far');
+  const multi = createMultiStore(here, { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {},
+    connectable: () => machines.filter((m) => m.status === 'connected' && !m.hold), picked: () => kept.get('pick') ?? null, pick: (id) => kept.set('pick', id) }, { createStore: () => far });
+  const moved = [];
+  multi.onReplaced((from, to) => { moved.push([from, to]); });
+  const open = () => multi.getState().activeChatId;
+
+  assert.equal(await multi.addChat({}), 'here1');
+  // A machine that is offline, or not in the list, takes no chat: nothing is made and nothing is kept.
+  assert.equal(await multi.pickMachine('here1', 'off'), false);
+  assert.equal(await multi.pickMachine('here1', 'nowhere'), false);
+  assert.deepEqual([made, [...kept]], [['here'], []]);
+  // The pick: a chat on the other machine, the box moved to it, that chat shown, the empty one dropped, the pick kept.
+  assert.equal(await multi.pickMachine('here1', 'far'), true);
+  assert.deepEqual([made, moved, dropped, open(), kept.get('pick')], [['here', 'far'], [['here1', 'far2']], ['here1'], 'far2', 'far']);
+  // The next New chat starts there.
+  assert.equal(await multi.addChat({}), 'far3');
+  // On hold, the picked machine is passed over for this page's own, and the pick is not forgotten.
+  machines[1].hold = true;
+  assert.equal(await multi.addChat({}), 'here4');
+  assert.deepEqual([open(), kept.get('pick')], ['here4', 'far']);
+  assert.equal(await multi.pickMachine('here4', 'far'), false, 'a machine on hold cannot be picked');
+  machines[1].hold = false;
+  assert.equal(await multi.addChat({}), 'far5');
+  // Back to this page's own machine, which is kept as the pick.
+  assert.equal(await multi.pickMachine('far5', 'here'), true);
+  assert.deepEqual([open(), kept.get('pick'), dropped], ['here6', 'here', ['here1', 'far5']]);
+  // The machine the chat is already on: nothing is made.
+  assert.equal(await multi.pickMachine('here6', 'here'), true);
+  assert.equal(made.length, 6);
+  // A chat with a message is not started again.
+  here.chats.find((c) => c.id === 'here6').fresh = false;
+  assert.equal(await multi.pickMachine('here6', 'far'), false);
+  assert.equal(made.length, 6);
+  here.chats.find((c) => c.id === 'here6').fresh = true;
+  // The other machine refuses: its reason shows, the chat and the pick stay.
+  far.refuse = true;
+  assert.equal(await multi.pickMachine('here6', 'far'), false);
+  assert.deepEqual([multi.getState().live.error, open(), kept.get('pick'), moved.length], ['No such agent.', 'here6', 'here', 2]);
+  far.refuse = false;
+  // A message sent while the other machine answered: the chat stays, and the one just made there goes.
+  const add = far.addChat;
+  far.addChat = async (o) => { const id = await add(o); here.chats.find((c) => c.id === 'here6').fresh = false; return id; };
+  assert.equal(await multi.pickMachine('here6', 'far'), false);
+  assert.deepEqual([open(), kept.get('pick'), moved.length, dropped.at(-1)], ['here6', 'here', 2, 'far7']);
 });
 
 test('skills: a project\'s go to its machine, the ones for all projects to this P9 or the machine named, and Browse fits only this P9\'s', async () => {

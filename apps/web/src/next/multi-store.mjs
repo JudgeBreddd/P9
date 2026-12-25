@@ -34,6 +34,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   const askOwner = new Map(); // askId -> machineId
   let activeOwner = catalog.primary().id;
   let farSay = null; // why another machine did not make the last New chat, until a chat is opened or New chat is pressed again
+  let picking = false; // a machine pick is being made: one at a time
   let stopped = false;
 
   const emit = () => {
@@ -64,6 +65,14 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   };
 
   const ownerStore = () => storeFor(activeOwner) ?? primaryStore;
+  // Where New chat with no project starts: the machine picked in the box's chip on this device while it can take one
+  // (connected, not on hold), else this page's own machine, else the first that can.
+  // ponytail: no automatic fallback by weight or load; a pick that cannot take the chat is passed over for this page's own.
+  const newChatStore = () => {
+    const can = catalog.connectable(), want = catalog.picked();
+    const m = can.find((x) => x.id === want) ?? can.find((x) => x.local) ?? can[0];
+    return (m && storeFor(m.id)) ?? primaryStore;
+  };
   primaryStore.setDrawn?.(() => ownerStore() === primaryStore);
   const rank = (st, id) => ({ moving: 2, moved: 0 })[st?.moveOf?.(id)?.state] ?? 1;
 
@@ -170,6 +179,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         chatOwner.set(c.id, mId);
         mergedChats.push({
           ...c,
+          // The folder picker shows this page's own machine's folders, so only its chats offer it.
+          folderPick: !!c.folderPick && st === primaryStore,
           machineId: mId,
           machineName: m?.name ?? mId,
           machineIcon: m?.icon ?? 'server',
@@ -365,15 +376,43 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     async reload() {
       await Promise.all(allStores().map(([, st]) => st.reload?.().catch(() => null)));
     },
-    // A new chat starts on the machine its project is on, whichever chat is showing, and is opened as one here is (quiet: not).
+    // A new chat starts on the machine its project is on, whichever chat is showing; with no project, on the machine picked
+    // in the box's chip (newChatStore). It is opened as one here is (quiet: not).
     async addChat(opts = {}) {
-      const st = opts.projectId ? resolveProjectStore(opts.projectId) : ownerStore();
+      const st = opts.projectId ? resolveProjectStore(opts.projectId) : newChatStore();
       farSay = null;
       const id = await st.addChat(opts);
       if (opts.quiet || st === ownerStore()) return id;
       if (id) api.selectChat(id);
       else { farSay = st.getState(false).live?.error ?? null; emit(); }
       return id;
+    },
+    // The box's machine chip on an empty chat: the chat starts again on the picked machine, as a new folder or agent
+    // starts an empty chat again (live-store replace), and the pick is kept for this device's next New chat. The box's
+    // draft and files move first (onReplaced), then the new chat is shown, and the empty one goes if it is still empty.
+    // false: nothing changed (not an empty chat, or the machine cannot take one: offline, too old, on hold).
+    async pickMachine(chatId, machineId) {
+      const from = findChatOwner(chatId), old = from && storeFor(from), to = storeFor(machineId);
+      if (picking || !old || !to || !catalog.connectable().some((m) => m.id === machineId)) return false;
+      if (from === machineId) { catalog.pick(machineId); return true; }
+      const empty = () => !!old.getState(false).chats?.find((c) => c.id === chatId)?.fresh;
+      if (!empty()) return false;
+      picking = true; farSay = null;
+      try {
+        const id = await to.addChat({ quiet: true });
+        if (!id) {
+          farSay = to.getState(false).live?.error ?? `${catalog.get(machineId)?.name ?? 'That machine'} did not start the chat. Try again.`;
+          emit();
+          return false;
+        }
+        // A message sent while the other machine answered: the chat stays where it is, and the one just made goes.
+        if (!empty()) { void to.dropEmpty?.(id); return false; }
+        catalog.pick(machineId);
+        await Promise.all([...hookFns.onReplaced].map((fn) => Promise.resolve(fn(chatId, id)).catch(() => {})));
+        api.selectChat(id);
+        void old.dropEmpty?.(chatId);
+        return true;
+      } finally { picking = false; }
     },
     view(chatId, pick) {
       return resolveChatStore(chatId).view(chatId, pick);

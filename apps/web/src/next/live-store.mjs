@@ -498,6 +498,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // own, as the old screen's lastCommands: the list above the box, and a command goes without the box's quotes.
     commands: s.commands ?? lastCommands[s.agent],
     folderPick: !s.project && fresh(s), // an empty chat outside a project can start again in another folder (pickFolder)
+    fresh: fresh(s), // an empty chat, which can start again on another machine (the box's machine chip)
     // The lost picks, also on the line above the box: a send from the box with the menu shut still says what goes without.
     pickNote: s.id === active ? [said(live(s).lost), s.swapNote].filter(Boolean).join(' ') || null : null,
     // A switched chat whose new agent is still owed its handover: it goes in front of the next message. The line above
@@ -1660,6 +1661,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const why = picked === null && !clear ? 'folder-unavailable' : await this.chatAction(id, 'repo', picked);
       if (why) { s.swapNote = 'P9 cannot use that folder for git' + (why === 'folder-unavailable' ? ': choose one in the workspace, or turn off both restrictions.' : ' (' + why + ').'); return emit(); }
       card.gitMoved(s);
+    },
+    // The machine chip started this empty chat again on another machine (multi-store pickMachine) and the box has moved
+    // there: the empty one goes, if it is still empty (the daemon checks). One with a quick note stays, since the delete
+    // would take the note.
+    // ponytail: the note is not carried to the other machine; the chat that holds it stays in the list.
+    async dropEmpty(id) {
+      const s = chats.get(id); if (!s || !fresh(s)) return;
+      const settled = await import('./quick-note-state.mjs').then(m => m.settleNote(id, args => call('quickNote', { id, ...args }))).catch(() => false);
+      const n = settled && await call('quickNote', { id });
+      if (n?.status !== 404 && !(n?.status === 200 && !n.body?.text)) return;
+      const d = await call('deleteChat', { id, empty: true });
+      if ((d?.status === 200 || d?.status === 404) && chats.get(id) === s) { on.deleted(s); if (!stopped) emit(); }
     },
     // L167: the Project line on an empty chat. The chat is made again in the picked project (or none) with no folder, so it
     // starts where New chat in that project starts; false: not an empty chat, the page moves it instead.

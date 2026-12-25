@@ -161,6 +161,7 @@ const CarryStrip = lazy(() => import("./carry-ui"), "CarryStrip")
 const RemoteConnect = lazy(() => import("./remote-connect"))
 const MacWelcome = lazy(() => import("./mac-welcome"))
 const RemoteFolders = lazy(() => import("./remote-folders"))
+const MachineChip = lazy(() => import("./machine-chip"), "MachineChip")
 const ServerMenu = lazy(() => import("./server-menu"))
 const NewProject = lazy(() => import("./new-project"))
 const GithubReferences = lazy(() => import("./github-reference-dialog"))
@@ -599,6 +600,7 @@ type ChatThread = {
   handoverBack?: boolean // live: the x on that line can still take the switch back whole
   handoverTo?: string | { writing: string; to: string } | null // live: a switched chat's new agent, still owed its handover: it goes with the next message; both agents while the old one writes its own
   folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
+  fresh?: boolean // live: an empty chat, which can start again on another machine (the box's machine chip)
 }
 
 function readSavedSidebarWidth(): number {
@@ -3531,7 +3533,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <span className="truncate">{activeChat.projectId ? projectName(activeChat.projectId) : "Choose project"}</span>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="center" className="w-60">
-                        {snap.projects.map((p: { id: string; name: string; icon?: string; color?: string }) => (
+                        {/* With machines linked, only the projects on this chat's machine: a chat joins a project where it runs. */}
+                        {snap.projects.filter((p: { machineId?: string }) => !activeChat.machineId || !p.machineId || p.machineId === activeChat.machineId).map((p: { id: string; name: string; icon?: string; color?: string }) => (
                           <DropdownMenuItem key={p.id} disabled={activeChat.projectId === p.id} onClick={() => void joinProject(activeChat, p.id)}>
                             <ProjectIcon icon={p.icon} color={p.color} /><span className="min-w-0 flex-1 truncate">{p.name}</span>{activeChat.projectId === p.id && <CheckIcon />}
                           </DropdownMenuItem>
@@ -4055,6 +4058,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
                 leading={
                   <>
+                  {/* With two or more machines, the one this chat is on; on an empty chat, a menu to start it on another. */}
+                  {activeChat?.machineId && ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2 && (
+                    <React.Suspense fallback={null}>
+                      <MachineChip machines={(snap as unknown as { machines: import("./machines.mjs").MachineEntry[] }).machines} at={activeChat.machineId} pick={!!activeChat.fresh && !activeChat.loading}
+                        onPick={(id) => void (store as unknown as { pickMachine?: (chat: string, machine: string) => Promise<boolean> }).pickMachine?.(activeChat.id, id)} />
+                    </React.Suspense>
+                  )}
                   {/* Its own calendar icon keeps it apart from the cache light's clock. */}
                   {isLive && activeChat && (
                     <Button type="button" variant="ghost" size="icon-xs" aria-label="Schedule a prompt" title="A prompt P9 sends here later, once or on repeat" disabled={!!activeChat.loading}
