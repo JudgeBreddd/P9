@@ -502,6 +502,8 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const emptyOn = async (call, before) => { let made = []; for (let i = 0; i < 50 && made.length !== 1; i++) { made = (await listed(call)).filter((id) => !before.includes(id)); if (made.length !== 1) await page.waitForTimeout(200); } return made; };
   const dock = page.locator('[data-slot="chat-dock"]'), chip = dock.locator('[data-slot="machine-chip"]'), box = dock.locator('textarea').first();
   const choice = (pg, name) => pg.getByRole('menuitemradio', { name });
+  // A machine that does not answer reads "Connecting…" until its tries run out; the rows are read only after that.
+  const unreachable = (pg) => choice(pg, 'Attic Box').filter({ hasText: 'Cannot reach machine' }).waitFor({ timeout: 30000 });
   await showChat();
   await chip.waitFor({ timeout: 15000 });
   assert.deepEqual([await chip.evaluate((el) => el.tagName), (await chip.innerText()).trim()], ['SPAN', 'Home Server'], 'a started chat only says where it runs');
@@ -523,6 +525,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await chip.click();
   // Every machine is listed; one that cannot take the chat says why and cannot be picked.
   await choice(page, 'Work Laptop').waitFor();
+  await unreachable(page);
   assert.deepEqual(await page.getByRole('menuitemradio').evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.getAttribute('aria-checked'), el.hasAttribute('data-disabled')])), [
     ['Home Server', 'true', false], ['Work Laptop', 'false', false],
     ['Old Box too old: update first, then connect', 'false', true], ['Attic Box Cannot reach machine', 'false', true]]);
@@ -628,6 +631,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await tchip.tap();
   await choice(touch, 'Work Laptop').waitFor();
   assert.ok(await touch.locator('[data-slot="dropdown-menu-content"]').evaluate(inside), 'the menu fits the phone');
+  await unreachable(touch);
   assert.deepEqual(await touch.getByRole('menuitemradio').evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.hasAttribute('data-disabled')])), [
     ['Home Server', false], ['Work Laptop', false], ['Old Box too old: update first, then connect', true], ['Attic Box Cannot reach machine', true]]);
   await shots(touch, 'machine-chip-phone-menu');
