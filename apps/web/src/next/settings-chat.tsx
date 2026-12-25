@@ -141,7 +141,7 @@ function NextMessage() {
 
 // Whether chats a usage limit stopped go on by themselves (the daemon's GET and POST /limit-resume).
 const LIMIT = {
-  note: "Chats a usage limit stopped go on by themselves when the limit resets. You can still resume or cancel each chat.",
+  note: "When a usage limit stops a chat, it carries on by itself after the limit resets. You can still resume or cancel each chat.",
   none: "Resume chats when usage resets: the P9 this window is on does not have it yet.",
   failed: "Resume chats when usage resets: P9 did not answer. Open Settings again to retry.",
 }

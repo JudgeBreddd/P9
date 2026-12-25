@@ -17,7 +17,7 @@ export function LimitLine({ limit, name, phone, drawn, act }: { limit: Limit; na
   const press = (a: Act) => { setBusy(true); void act(a).finally(() => setBusy(false)) }
   return (
     <div data-slot="limit-line" data-waiting={limit.waiting || undefined} className="flex flex-col items-center gap-2 text-center text-xs text-muted-foreground">
-      <p className="font-mono">
+      <p className="tabular-nums">
         <ClockIcon className="mr-1.5 inline size-3.5 align-[-2px]" aria-hidden="true" />
         {before}{time && <span data-slot="limit-time" className="text-link">{time}</span>}{after}
       </p>
