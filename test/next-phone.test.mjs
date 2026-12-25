@@ -686,7 +686,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await dock.waitFor();
   assert.match(await dock.inputValue(), /^`readme\.md` lines? [\d-]+:\n```markdown\n[^]*\*\*bold\*\*[^]*\n```\n$/);
   await dock.fill('');
-  // The notices of the saves above lie over the bottom tabs until they go or are closed.
+  // The notices of the saves above lie over the page until they go or are closed.
   await closeNotices(page);
   await tab('Files').click();
   // An image is shown read-only.
