@@ -33,10 +33,10 @@ const answers = (list, profiles, push, refuse) => {
       return { status: 200, body: { provider: body.provider } };
     })() : null;
 };
-async function open(t, { profiles = [], history = HIST, refuse = null, usage, lists = LISTS, prompt = null } = {}) {
+async function open(t, { profiles = [], history = HIST, refuse = null, usage, lists = LISTS, prompt = null, agents = null } = {}) {
   const list = structuredClone(CHATS);
   let b; const act = answers(list, profiles, (...e) => b.push(...e), refuse);
-  b = bridge({ list, lists: () => lists, history, act: (a, body) => a === 'prompt' && prompt ? prompt() : act(a, body) });
+  b = bridge({ list, lists: () => lists, history, act: (a, body) => a === 'prompt' && prompt ? prompt() : a === 'agents' && agents ? { status: 200, body: { agents } } : act(a, body) });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, usage).start();
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.chats.find(c => c.id === A)?.messages.length && s.agents.length === 2 + profiles.length);
@@ -91,7 +91,7 @@ test('the x on the handover line switches back: the divider goes and the chat ha
   await until(store, s => s.chats.find(c => c.id === A).handoverTo === 'Claude');
   store.cancelSwitch(A);
   const s = await until(store, s => s.modelConfig.agentId === 'codex' && !s.chats.find(c => c.id === A).messages.some(m => m.switched));
-  assert.deepEqual(switches(), [{ id: A, provider: 'claude' }, { id: A, provider: 'codex' }]);
+  assert.deepEqual(switches(), [{ id: A, provider: 'claude' }, { id: A, provider: 'codex', mode: 'Ask' }], 'the switch back says the mode the chat shows now');
   assert.deepEqual([chat().handoverTo, chat().messages.map(m => m.role), chat().pickNote], [null, ['user', 'assistant'], null]);
   assert.deepEqual(rows(s).slice(0, 2), [['m', 'M', 'codex'], ['n', 'N', 'codex']]);
   assert.equal(s.modelMenu.note, '', 'no pick of the other agent is left pending');
@@ -230,7 +230,7 @@ test('a provider profile\'s model switches the chat to that profile, and back', 
   assert.deepEqual(rows(s).filter(r => r[2] === 'profile:p1'), [['lab-2', 'lab-2', 'profile:p1'], ['profile:p1\nlab-1', 'lab-1', 'profile:p1']]);
   store.cancelSwitch(A);
   await until(store, s => s.modelConfig.agentId === 'codex');
-  assert.deepEqual(switches()[1], { id: A, provider: 'codex' });
+  assert.deepEqual(switches()[1], { id: A, provider: 'codex', mode: 'Ask' });
   assert.equal(divider(chat()), undefined);
 });
 
@@ -323,12 +323,29 @@ test('an empty chat\'s folder pick and a pick that changes nothing: said or left
   assert.deepEqual(b.calls.filter(([a]) => a === 'create').map(([, x]) => [x.provider, x.folder]), [['codex', '/w/other']], 'the chat is made again in the picked folder, the one pick after the empty one');
 });
 
+// The agent hears of a mode pick only with the next message, so the switch itself says what the Mode menu shows.
+test('a switch carries the mode the Mode menu shows, also one picked and not sent yet', { timeout: 30000 }, async (t) => {
+  const collab = { id: 'collab', name: 'Collaboration', category: 'collaboration_mode', current: 'default', options: [opt('default', 'Default'), opt('plan', 'Plan')] };
+  const agents = [{ id: 'codex', name: 'Codex', first: 'Workspace', modes: [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }] }, AGENTS[1]];
+  for (const [pick, shown] of [[null, 'Workspace'], ['Plan', 'Plan'], ['Read only', 'Read only']]) {
+    const { store, switches } = await open(t, { agents, history: [...HIST, ev(4, A, 'mode', { mode: 'workspace-write', name: 'Workspace' }), ev(5, A, 'config', { pickers: [collab] })] });
+    await until(store, s => s.modelConfig.permission === 'Workspace');
+    if (pick) store.setModelConfig({ permission: pick });
+    assert.equal(store.getState().modelConfig.permission, shown);
+    store.setModelConfig({ modelId: 'claude\nquick', agentId: 'claude' });
+    store.answerSwitch('yes');
+    await until(store, s => s.modelConfig.agentId === 'claude');
+    assert.deepEqual(switches(), [{ id: A, provider: 'claude', mode: shown }], `the menu showed ${shown}`);
+  }
+});
+
 test('the desktop lets /next ask for a switch, and only in its shape', () => {
   assert.ok(NEXT_ACTIONS.includes('switch'));
   const { switch: route } = chatRoutes([]);
   assert.deepEqual(route({ id: A, provider: 'claude' }), ['POST', `/chat/${A}/switch`, { provider: 'claude' }]);
   assert.deepEqual(route({ id: A, provider: 'claude', profile: 'p1', model: 'lab-2' }), ['POST', `/chat/${A}/switch`, { provider: 'claude', profile: 'p1', model: 'lab-2' }]);
-  for (const bad of [{ id: 'x', provider: 'claude' }, { id: A }, { id: A, provider: 7 }, { id: A, provider: 'claude', model: 'deep' }, { id: A, provider: 'claude', profile: 'p1' }, { id: A, provider: 'claude', profile: 'p1', model: 7 }, { id: A, provider: 'claude', by: B }])
+  assert.deepEqual(route({ id: A, provider: 'claude', mode: 'Plan' }), ['POST', `/chat/${A}/switch`, { provider: 'claude', mode: 'Plan' }]);
+  for (const bad of [{ id: 'x', provider: 'claude' }, { id: A }, { id: A, provider: 7 }, { id: A, provider: 'claude', model: 'deep' }, { id: A, provider: 'claude', profile: 'p1' }, { id: A, provider: 'claude', profile: 'p1', model: 7 }, { id: A, provider: 'claude', by: B }, { id: A, provider: 'claude', mode: 7 }, { id: A, provider: 'claude', mode: 'x'.repeat(101) }])
     assert.ok(!route(bad), 'refuses ' + JSON.stringify(bad));
   // Skipping the wait for the old agent's handover names the chat and nothing else.
   const { skipHandover } = chatRoutes([]);
@@ -362,7 +379,8 @@ const PAGE = ({ CHATS, HIST, AGENTS, LISTS, HANDOVER, writes }) => {
       waiting.splice(0).forEach(r => r());
       return { status: 200, body: {} };
     }
-    if (writes && action === 'prompt') { push(['user', { text: body.text }], ['handing', {}]); return { status: 202, body: {} }; }
+    // The new agent's session reports its models before the old agent is asked, as the daemon's does.
+    if (writes && action === 'prompt') { const list = LISTS[CHATS.find(x => x.id === body.id).provider].model; push(['user', { text: body.text }], ['config', { model: { ...list, current: body.model ?? list.current }, pickers: [] }], ['handing', {}]); return { status: 202, body: {} }; }
     if (writes && action === 'skipHandover') { window.__wrote({ by: 'p9', why: 'skipped' }); return { status: 200, body: {} }; }
     return new Promise(() => {});
   } };
@@ -427,7 +445,7 @@ for (const [name, viewport] of VIEWS) test(`/next draws a switch to another agen
   await due.getByRole('button', { name: 'Cancel the switch' }).click();
   await div.waitFor({ state: 'detached' });
   assert.equal(await due.count(), 0);
-  assert.deepEqual((await calls())[1], { id: CHATS[0].id, provider: 'codex' });
+  assert.deepEqual((await calls())[1], { id: CHATS[0].id, provider: 'codex', mode: 'Ask' });
 
   // A starred row of the other agent is listed on the Favorites rail too.
   await page.locator('[data-slot="model-menu-trigger"]').click();
@@ -508,6 +526,7 @@ for (const [name, viewport] of VIEWS) test(`/next draws the old agent writing it
   await send('Carry on');
   await due.getByRole('button', { name: 'Skip', exact: true }).waitFor();
   assert.equal(await said(), 'Codex is writing the handover for Claude Skip');
+  assert.match(await dividers.nth(0).innerText(), /Handover: Codex \(M\) → Claude \(Quick\)/, 'the divider names the new model while the old agent writes');
   const box = await due.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the line fits the screen');
   await shot('writing');
