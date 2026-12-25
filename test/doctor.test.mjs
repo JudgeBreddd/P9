@@ -29,7 +29,7 @@ async function fake({ platform = 'linux', service = { installed: true, running: 
   const now = { health, memory, service };
   const c = {
     platform, share, home, state: unitState, from, unit, profiles: [path.join(home, 'none'), profile], version: VERSION, daemonLog: 'the daemon log',
-    root, nodeVersion: 'v26.14.0', write: (file, text) => writeFile(file, text),
+    root, nodeVersion: 'v26.15.1', write: (file, text) => writeFile(file, text),
     units: async () => units ?? (service.installed === false ? [] : [{ unit }]), workspace: async () => workspace,
     node: '/opt/p9/node', installer: '/opt/p9/scripts/install-service.mjs',
     list: async (dir) => Object.entries(logs).filter(() => dir === at('$home/.local/state/p9-foundation/update')).map(([name, mtime]) => ({ name, mtime })),
@@ -56,6 +56,17 @@ test('doctor lines: all well is the header and two checks, no fix', async () => 
   assert.equal(format(lines), 'Checking P9 at /run/user/1/p9-foundation (service p9-foundation.service, the default).\n'
     + "✓ P9's background service is running (the service).\n✓ The server answers: P9 " + VERSION + '.\n');
   assert.match(format(await diagnose((await fake({ unitState: '/tmp/p9-nope', from: 'from --state' })).c)), /^Checking P9 at \/tmp\/p9-nope \(service p9-nope\.service, from --state\)\.\n/);
+});
+
+test('doctor lines: a server on a Node with the CVE-2026-143945 flaw is named, with the command that moves it', async () => {
+  const at = async (node, options = {}) => diagnose((await fake({ root: '/opt/p9', health: { version: VERSION, from: '/opt/p9', node }, files: { '/opt/p9/scripts/service-node.mjs': '' }, ...options })).c);
+  const flawed = (lines) => lines.find((l) => l.key === 'node');
+  const line = flawed(await at('26.14.0'));
+  assert.equal(line.ok, false); assert.match(line.text, /runs on Node 26\.14\.0, .*CVE-2026-143945/);
+  assert.match(line.fix, /^In \/opt\/p9 run: node scripts\/service-node\.mjs --restart Confirm: /);
+  assert.match(flawed(await at('26.14.0', { files: {} })).fix, /^Update P9/, 'a packaged P9 has no such script');
+  for (const fine of ['26.15.1', '27.0.0', undefined]) assert.equal(flawed(await at(fine)), undefined, String(fine));
+  assert.ok((await at('26.15.1')).some((l) => l.ok && l.text.endsWith('It runs on Node 26.15.1.')));
 });
 
 test('doctor lines: a service not installed, stopped, or a server not answering, each with its fix in plain words', async () => {
