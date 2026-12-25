@@ -180,8 +180,11 @@ jobs:
     secrets:
       P9_PING_URL: ${{ secrets.P9_PING_URL }}
 
+  # Asked of the feeds, not of the installers job: a Mac build that failed, or got no machine, turns that job's result red
+  # and does not hold Windows and Linux back.
   publish:
     needs: [gate, installers]
+    if: ${{ !cancelled() && needs.installers.outputs.attached == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
@@ -201,13 +204,16 @@ jobs:
       - name: The draft holds every file, and its feeds name them
         run: |
           d="$RUNNER_TEMP/draft"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p latest.yml -p latest-linux.yml -p 'SHA256SUMS-*' -p '*.exe' -p '*.AppImage'
-          (cd "$d" && sha256sum -- *.exe *.AppImage) > "$RUNNER_TEMP/sha256"
-          (cd "$d" && sha512sum -- *.exe *.AppImage) > "$RUNNER_TEMP/sha512"
+          shopt -s nullglob # a nightly without its Mac files has no .dmg or .zip
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p latest.yml -p latest-linux.yml -p latest-mac.yml -p 'SHA256SUMS-*' -p '*.exe' -p '*.AppImage' -p '*.dmg' -p '*.zip'
+          touch -a "$d/latest-mac.yml" "$d/SHA256SUMS-mac-x64" "$d/SHA256SUMS-mac-arm64" # empty reads as missing; check-draft goes by the draft's own list
+          (cd "$d" && sha256sum -- *.exe *.AppImage *.dmg *.zip) > "$RUNNER_TEMP/sha256"
+          (cd "$d" && sha512sum -- *.exe *.AppImage *.dmg *.zip) > "$RUNNER_TEMP/sha512"
           # The list, not releases/tags/<tag>: that one answers for published releases only.
           assets=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | [.assets[] | {name, size}]")
           node scripts/nightly.mjs check-draft "$VERSION" "$assets" "$(cat "$RUNNER_TEMP/sha256")" "$(cat "$RUNNER_TEMP/sha512")" \
-            "$(cat "$d/latest.yml")" "$(cat "$d/latest-linux.yml")" "$(cat "$d/SHA256SUMS-x64")" "$(cat "$d/SHA256SUMS-arm64")" "$(cat "$d/SHA256SUMS-linux-x64")"
+            "$(cat "$d/latest.yml")" "$(cat "$d/latest-linux.yml")" "$(cat "$d/SHA256SUMS-x64")" "$(cat "$d/SHA256SUMS-arm64")" "$(cat "$d/SHA256SUMS-linux-x64")" \
+            "$(cat "$d/latest-mac.yml")" "$(cat "$d/SHA256SUMS-mac-x64")" "$(cat "$d/SHA256SUMS-mac-arm64")"
       # A rerun of failed jobs keeps the gate's old answers, so whether this build may still go out is asked again, live.
       # Already public (a retry after the feed check failed): nothing is written, and the feed check below runs.
       - name: Publish, unless a newer release went out or main moved past this build
@@ -229,7 +235,7 @@ jobs:
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false
       # What an installed app reads: the releases feed's newest entry, then that release's feed files. GitHub's cache can
       # lag a minute or two, so each URL gets up to 20 tries, each request cut off at 30 s and 15 s apart (about 15 min
-      # for one URL at worst). All three share the job's 25 min limit.
+      # for one URL at worst). They all share the job's 25 min limit.
       - name: The update feeds answer with the new version
         run: |
           base="https://github.com/$GITHUB_REPOSITORY/releases"
@@ -248,6 +254,9 @@ jobs:
           answers "$base.atom" newest "releases/tag/$latest"
           answers "$base/download/$TAG/latest.yml" feed_version "$VERSION"
           answers "$base/download/$TAG/latest-linux.yml" feed_version "$VERSION"
+          if [ -s "$RUNNER_TEMP/draft/latest-mac.yml" ]; then # downloaded above; empty when the Mac files are missing
+            answers "$base/download/$TAG/latest-mac.yml" feed_version "$VERSION"
+          fi
           started=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt -q .createdAt)
           echo "::notice::$TAG published $(( ($(date +%s) - $(date -d "$started" +%s)) / 60 )) minutes after the run started"
 
@@ -255,7 +264,7 @@ jobs:
   # left without one gets its tag here, and only the draft is ever offered for deleting.
   failed:
     needs: [gate, release, installers, publish]
-    if: failure()
+    if: ${{ !cancelled() && needs.publish.result != 'success' && (needs.gate.result != 'success' || needs.gate.outputs.go == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     env:

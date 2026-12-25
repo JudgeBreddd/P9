@@ -41,6 +41,11 @@ the Node it carries. No administrator rights, nothing outside the home folder. I
 and cookie are in the owner-only .p9 folder of the home folder. A Mac has no memory limit
 for chats, and P9 says so.
 
+On a Mac the Dev Focus editor server runs in a process group of its own, with no scope or job
+around it. Stopping it lists what it started and ends that too, terminals included, and one a
+crashed P9 left behind is ended at the next start. A process whose parent ended before the stop is
+not on that list and lives on.
+
 P9 serializes its own saves per file and checks the content hash before replacement.
 It writes and syncs a temporary file in the target directory, rechecks the path and
 content, renames it over the target, then syncs the directory. Existing permission

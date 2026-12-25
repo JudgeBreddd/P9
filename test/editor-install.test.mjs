@@ -35,14 +35,19 @@ async function serve(t, bytes) {
   return { url: 'http://127.0.0.1:' + server.address().port + '/reh.tar.gz', hits };
 }
 
-test('D5: the pinned downloads are the guide\'s, Linux only', { timeout: 60000 }, () => {
+test('D5: the pinned downloads are the guide\'s, for Linux and a Mac', { timeout: 60000 }, () => {
   const readme = readFileSync(path.join(root, 'docs', 'guide.md'), 'utf8');
   assert.ok(readme.includes(EDITOR_DOWNLOADS.x64[0]), 'x64 URL as in the guide');
   assert.ok(readme.includes(EDITOR_DOWNLOADS.x64[1]), 'x64 SHA-256 as in the guide');
   assert.deepEqual(editorDownload('linux', 'x64'), EDITOR_DOWNLOADS.x64);
   assert.equal(editorDownload('linux', 'ia32'), null);
   assert.equal(editorDownload('win32', 'x64'), null);
-  assert.equal(editorDownload('darwin', 'arm64'), null);
+  for (const arch of ['x64', 'arm64']) {
+    const [url, sha256] = editorDownload('darwin', arch);
+    assert.match(url, new RegExp('/vscodium-reh-darwin-' + arch + '-1\\.121\\.03429\\.tar\\.gz$'));
+    assert.match(sha256, /^[0-9a-f]{64}$/);
+  }
+  assert.notEqual(editorDownload('darwin', 'x64')[1], editorDownload('darwin', 'arm64')[1]);
 });
 
 test('D5: install checks the SHA-256 and the commit, keeps an old install, and leaves no temp folder', { skip: !linux, timeout: 60000 }, async t => {
@@ -101,6 +106,8 @@ test('Item 16: the AppImage\'s own copy installs through the same SHA-256 and co
   // The AppImage build ships it under that name, beside the daemon's node.
   const linuxBuild = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).build.linux.extraResources;
   assert.ok(linuxBuild.some(each => each.from === '.build/editor/reh.tar.gz' && each.to === 'editor/reh.tar.gz'));
+  const macBuild = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).build.mac.extraResources;
+  assert.ok(macBuild.some(each => each.from === '.build/editor/reh.tar.gz' && each.to === 'editor/reh.tar.gz'));
 });
 
 // The desktop on a fresh Linux install: no editor server. Dev Focus names it and offers Install; Install downloads the
