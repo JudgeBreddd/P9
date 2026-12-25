@@ -1238,8 +1238,8 @@ test('the model menu names each agent as text in its rail, on desktop and on a p
       return {
         inMenu: r.left >= menu.left - 1 && r.right <= menu.right + 1,
         agents: [...el.querySelectorAll('button')].slice(1).map((b) => {
-          const s = b.querySelector('span'), q = b.getBoundingClientRect();
-          return { text: b.innerText.trim(), whole: !!s && s.scrollWidth <= s.clientWidth, inside: q.left >= r.left && q.right <= r.right && q.top >= r.top && q.bottom <= r.bottom };
+          const s = b.querySelector('span'), q = b.getBoundingClientRect(), n = s?.getBoundingClientRect();
+          return { text: b.innerText.trim(), whole: !!s && s.scrollWidth <= s.clientWidth, inside: q.left >= r.left && q.right <= r.right && q.top >= r.top && q.bottom <= r.bottom && !!n && n.left >= q.left && n.right <= q.right };
         }),
       };
     });
@@ -1251,7 +1251,9 @@ test('the model menu names each agent as text in its rail, on desktop and on a p
     // A profile's name can be long: it is cut short inside the rail.
     await rail.locator('button span').first().evaluate((s) => { s.textContent = 'A very long provider profile name that no rail has the room to show whole'; });
     const long = await read();
-    assert.deepEqual([long.inMenu, long.agents.every((a) => a.inside)], [true, true], `${size}: a long name stays inside the rail`);
+    assert.deepEqual([long.inMenu, long.agents.every((a) => a.inside), long.agents[0].whole], [true, true, false], `${size}: a long name is cut short inside the rail`);
+    // The rail's names take room from the models: a model name cut short is whole in its tooltip.
+    assert.equal(await page.locator('[data-slot="model-menu-popover"]').getByTitle('Model Review', { exact: true }).count(), 1, `${size}: a model name has its tooltip`);
     await context.close();
   }
 });

@@ -173,7 +173,7 @@ export function ModelMenu({
             {note}
           </div>
         )}
-        <div className={cn("grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto", efforts.length ? "sm:grid-cols-[120px_minmax(0,1fr)_148px]" : "sm:grid-cols-[120px_minmax(0,1fr)]")}>
+        <div className={cn("grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto", efforts.length ? "sm:grid-cols-[7.5rem_minmax(0,1fr)_148px]" : "sm:grid-cols-[7.5rem_minmax(0,1fr)]")}>
           {/* Left rail: Favorites star + each agent by name; on a phone the names wrap */}
           <div
             data-slot="model-agent-rail"
@@ -265,7 +265,7 @@ export function ModelMenu({
                         >
                           <StarIcon className={cn("size-3", m.favorite && "fill-current")} />
                         </button>
-                        <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                        <span title={m.name} className="min-w-0 flex-1 truncate">{m.name}</span>
                         <CommandShortcut className="font-mono text-[10.5px] text-muted-foreground">
                           {m.shortcut}
                         </CommandShortcut>
