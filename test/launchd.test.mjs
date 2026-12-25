@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LABEL, carriedDaemon, macPlaces, plistText, readPlist, readStatus, searchPath, setUpMac } from '../apps/server/launchd.mjs';
+import { LABEL, carriedDaemon, macPlaces, plistText, readPlist, readStatus, searchPath, setUpMac, unload } from '../apps/server/launchd.mjs';
 
 async function mac({ refuse = 0 } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-mac-'));
@@ -96,6 +96,17 @@ test('mac service: a refusal and an app with no daemon in it say so, and the log
   assert.match(await readFile(m.places.installLog, 'utf8'), /launchd refused the service: Bootstrap failed: 5/);
   assert.equal((await m.setUp(null)).error, 'service-missing'); assert.deepEqual(m.log, []);
   assert.equal((await m.setUp(path.join(m.home, 'nothing'))).error, 'service-failed');
+});
+
+test('mac service: uninstall waits for launchd to let the service go, and keeps the plist when it never does', async () => {
+  const m = await mac(), daemon = await m.appAt('Applications', '1.0.0'), options = { run: m.run, wait: async () => {}, plist: m.places.plist };
+  await m.setUp(daemon);
+  assert.equal(await unload(options), true);
+  assert.equal(m.loaded, false, 'gone when it says so'); assert.ok(!existsSync(m.places.plist));
+  await m.setUp(daemon);
+  const stuck = { ...options, run: async (verb, ...args) => verb === 'bootout' ? { ok: true, out: '' } : m.run(verb, ...args) };
+  assert.equal(await unload(stuck), false); assert.ok(existsSync(m.places.plist), 'there to run it again');
+  assert.equal(await unload({ ...stuck, force: true }), false); assert.ok(!existsSync(m.places.plist), '--force removes it anyway');
 });
 
 test('mac service: a copy opened from its disk image or its download folder never becomes the service', async () => {
