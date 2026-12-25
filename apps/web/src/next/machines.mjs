@@ -3,6 +3,9 @@
 import { MACHINE_KIND_ICON, checkMachineVersion } from '../../../../packages/protocol/machine.mjs';
 
 export const MACHINES_STORAGE_KEY = 'p9-machines';
+const CONNECTED_PROBE_INTERVAL_MS = 30_000;
+// The machine picked in the box's chip, where this device's next New chat starts.
+export const MACHINE_PICK_KEY = 'p9-machine-pick';
 
 /** @typedef {{ id: string, local: boolean, address: string, name: string, hostname: string, kind: string, icon: string, hold: boolean, version: string | null, protocol: number | null, status: 'connecting' | 'connected' | 'outdated' | 'offline', error: string | null }} MachineEntry */
 /** @typedef {ReturnType<typeof createMachineCatalog>} MachineCatalog */
@@ -80,6 +83,7 @@ const safeWrite = (storage, list) => {
 export function createMachineCatalog({ primaryChat, transportFor = null, storage = globalThis.localStorage } = {}) {
   const listeners = new Set();
   const transports = new Map();
+  const probes = new Map();
   let started = false;
   let stopped = false;
 
@@ -111,7 +115,7 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
   const find = (id) => entries.find((m) => m.id === id) ?? null;
   const persist = () => safeWrite(storage, entries);
 
-  const probe = async (entry) => {
+  const check = async (entry, retry) => {
     const transport = transports.get(entry);
     if (!transport || stopped) return { ...entry };
     let r;
@@ -162,10 +166,36 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
       return { ...entry };
     }
 
-    entry.status = 'offline';
-    entry.error = 'Cannot reach machine';
-    emit();
+    const failures = ++retry.failures;
+    retry.timer = setTimeout(() => void probe(entry), Math.min(30_000, 500 * 2 ** Math.min(failures - 1, 6)));
+    retry.timer.unref?.();
+    if (failures >= 3 && entry.error !== 'Cannot reach machine') {
+      entry.status = 'offline';
+      entry.error = 'Cannot reach machine';
+      emit();
+    }
     return { ...entry };
+  };
+
+  const probe = (entry) => {
+    if (stopped || !transports.has(entry)) return Promise.resolve({ ...entry });
+    let retry = probes.get(entry);
+    if (retry?.pending) return retry.pending;
+    if (!retry) probes.set(entry, retry = { failures: 0 });
+    clearTimeout(retry.timer);
+    retry.timer = null;
+    retry.pending = check(entry, retry).finally(() => {
+      retry.pending = null;
+      if (retry.timer || probes.get(entry) !== retry) return;
+      if (started && entry.status === 'connected') {
+        retry.failures = 0;
+        retry.timer = setTimeout(() => void probe(entry), CONNECTED_PROBE_INTERVAL_MS);
+        retry.timer.unref?.();
+      } else {
+        probes.delete(entry);
+      }
+    });
+    return retry.pending;
   };
 
   const addEntry = ({ id, address, name, hostname, kind, icon, transport }, save = true) => {
@@ -208,6 +238,10 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
     primary: () => ({ ...primary }),
     transportOf: (id) => { const m = find(id); return m ? transports.get(m) ?? null : null; },
     connectable: () => entries.filter((m) => m.status === 'connected' && !m.hold).map((m) => ({ ...m })),
+    // The chip's pick, kept on this device as the list is. It is only where New chat starts while that machine is one of
+    // connectable()'s; one that is gone, offline or on hold is passed over, not forgotten.
+    picked: () => { try { return storage?.getItem(MACHINE_PICK_KEY) ?? null; } catch { return null; } },
+    pick(id) { try { storage?.setItem(MACHINE_PICK_KEY, id); } catch {} },
     subscribe(fn) {
       listeners.add(fn);
       return () => { listeners.delete(fn); };
@@ -219,13 +253,23 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
       for (const m of entries) if (!m.local && transports.get(m)) void probe(m);
       return this;
     },
-    stop() { stopped = true; listeners.clear(); },
+    retryUnavailable() {
+      for (const m of entries) if (m.status === 'connecting' || m.status === 'offline') void probe(m);
+    },
+    stop() {
+      stopped = true;
+      for (const retry of probes.values()) clearTimeout(retry.timer);
+      probes.clear();
+      listeners.clear();
+    },
     addMachine: (spec) => addEntry(spec, true),
     removeMachine(id) {
       const idx = entries.findIndex((m) => m.id === id);
       if (idx < 0 || entries[idx].local) return false;
       const [removed] = entries.splice(idx, 1);
       transports.delete(removed);
+      clearTimeout(probes.get(removed)?.timer);
+      probes.delete(removed);
       persist();
       emit();
       return true;

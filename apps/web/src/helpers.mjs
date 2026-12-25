@@ -264,23 +264,29 @@ export const MAX_IMAGES = 4, MAX_FILES = 4, MAX_SENT = 12 * 1024 * 1024 - 64 * 1
 export const overLimit = list => list.filter(a => !a.file).length > MAX_IMAGES || list.filter(a => a.file).length > MAX_FILES || list.reduce((n, a) => n + a.data.length, 0) > MAX_SENT;
 export const overCap = (quotes, text) => quoted(quotes, text).length > MAX_TEXT;
 // A quote picked out of a reply on /next carries about one sentence on each side as context: sent as one line under the
-// quote, the pick written as [quoted part]. A quote from the old screen has no context.
+// quote, the pick written as [quoted part]. Any break in it is sent as a space, so the line's end is the context's
+// end and nothing after it can be read as part of it. A quote from the old screen has no context.
+const oneLine = s => (s ?? '').replace(/\s+/g, ' ');
 export const quoted = (quotes, text) => [...(quotes || []).map(q => q.text.replace(/^/gm, '> ')
-  + (q.before || q.after ? `\n\nContext: "${q.before ?? ''}[quoted part]${q.after ?? ''}"` : '')
+  + (q.before || q.after ? `\n\nIn context: ${oneLine(q.before)}[quoted part]${oneLine(q.after)}` : '')
   + (q.comment ? '\n\n' + q.comment : '')), text].filter(Boolean).join('\n\n');
 // A sent message cut back into quoted's quotes and the words between them, so a quote is drawn as one and not as its
-// marks. Only the exact format is cut: a message that does not start with a quote, or a Context line that is not whole,
+// marks. Only the exact format is cut: a message that does not start with a quote, or a context line that is not whole,
 // stays text. A quote with no context is only its "> " lines, so lines typed that way are drawn as a quote too.
-// The context is what live-store.mjs quoteContext takes: at most 300 characters a side, and after the pick one sentence,
-// with a line break only behind the marks that close the pick's own.
+// The context is what live-store.mjs quoteContext takes, at most 300 characters a side.
+const ONE_LINE = /(> .*(?:\n> .*)*)\n\nIn context: (.{0,300}?)\[quoted part\](.{0,300})(?=\n\n|$)/y;
+// Messages sent earlier carry the context in quote marks as `Context: "..."`, with the reply's own line breaks: after the
+// pick one sentence, with a line break only behind the marks that close the pick's own.
 const CLOSERS = `[.!?"')\\] ]{0,20}`;
-const sentQuote = after => new RegExp(`(> .*(?:\\n> .*)*)(?:\\n\\nContext: "((?:(?!\\n\\n> )[^]){0,300}?)\\[quoted part\\](${after})"|(?!\\n\\nContext: "))(?=\\n\\n|$)`, 'y');
+const sentQuote = after => new RegExp(`(> .*(?:\\n> .*)*)(?:\\n\\nContext: "((?:(?!\\n\\n> )[^]){0,300}?)\\[quoted part\\](${after})"|(?!\\n\\n(?:Context: "|In context: .*\\[quoted part\\])))(?=\\n\\n|$)`, 'y');
 const SENT_QUOTE = sentQuote(`(?:${CLOSERS}\\n\\s{0,20})??.{0,300}?`), PAST_CLOSER = sentQuote(`${CLOSERS}"${CLOSERS}\\n\\s{0,20}(?!> ).{1,300}?`);
-// The quote at `at`. When the text can be read two ways (a quote mark that ends a paragraph may close the Context line, or
-// be the reply's own or the comment's), it is read on past the first only if that pairs up the quote marks; else it is
-// not cut, so no one's words are drawn as another's. ponytail: an unpaired mark on both sides (6") can still fool it.
+// The quote at `at`. The earlier form can read two ways (a quote mark that ends a paragraph may close the Context line,
+// or be the reply's own or the comment's): it is read on past the first only if that pairs up the quote marks; else it
+// is not cut, so no one's words are drawn as another's. ponytail: an unpaired mark on both sides (6") can still fool it.
 const quoteAt = (text, at) => {
-  const read = re => { re.lastIndex = at; return re.exec(text); }, open = m => (m[1] + m[2] + m[3]).split('"').length % 2 === 0;
+  const read = re => { re.lastIndex = at; return re.exec(text); }, one = read(ONE_LINE);
+  if (one) return one;
+  const open = m => (m[1] + m[2] + m[3]).split('"').length % 2 === 0;
   const m = read(SENT_QUOTE), past = m?.[2] !== undefined && read(PAST_CLOSER);
   return !past ? m : open(m) && !open(past) ? past : null;
 };
@@ -404,7 +410,7 @@ export function runnerPicks(o, w, { first, attr, aria, off = '' }) {
 // O301: what a remote still lacks after an update (apps/server/deps.mjs ensureDependencies), as its own notice.
 // Only these phases come after the dependency check; before it the job's list is still empty, which is not "all fixed".
 export const AFTER_CHECK = new Set(['waiting-turns', 'restarting', 'done']);
-export const SETUP_NAMES = { tmux: 'tmux', ssh: 'SSH client', sandbox: 'Window sandbox rule' };
+export const SETUP_NAMES = { tmux: 'tmux', ssh: 'SSH client', sandbox: 'Window sandbox rule', node: 'Node' };
 // Items P9 runs on without: ssh is only for Remote mode, and the sandbox rule only for a window opened on that computer.
 export const OPTIONAL = new Set(['ssh', 'sandbox']), WINDOW_ONLY = new Set(['sandbox']);
 export function setupNotice(missing) {
@@ -440,7 +446,7 @@ export function setupStep(record, ev) {
 export const setupShown = record => Object.entries(record).filter(([, v]) => v?.state === 'shown').map(([id, v]) => ({ id, why: v.why, command: v.command || null }));
 export const setupHtml = a => `<p>P9 never runs an admin command by itself. To add an item, paste its command in a terminal on ${esc(a.host)}; it asks for that computer's password.</p>`
   + a.setup.map(m => `<h4>${esc(SETUP_NAMES[m.id] ?? m.id)}</h4><p>${esc(m.why ?? '')}</p>${WINDOW_ONLY.has(m.id) ? '<p class="muted sm">Nothing is broken on this connection without it.</p>' : ''}`
-    + (m.command ? copyCode(`<pre><code>${esc(m.command)}</code></pre>`) : '<p class="muted sm">P9 knows no install command for this computer.</p>')).join('');
+    + (m.command ? copyCode(`<pre><code>${esc(m.command)}</code></pre>`) : m.id === 'node' ? '' : '<p class="muted sm">P9 knows no install command for this computer.</p>')).join('');
 // O12 piece 3 (#617 r2): whether a folder answer replaces what a window shows. A read answers with a 'folder' event, so a
 // cursor newer than the shown one wins; an answer with no cursor (the transport failed, a 503) replaces only an empty line.
 export const folderTakes = (cursor, shownAt) => (typeof cursor === 'number' ? cursor > (shownAt ?? -1) : shownAt === undefined);

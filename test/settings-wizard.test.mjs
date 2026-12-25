@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 // The fake adapter, and a stand-in claude on PATH that answers --version only: the wizard's Continue checks it is installed and new enough.
@@ -34,8 +34,7 @@ async function launchNext(t, instance, { first = false, env = {} } = {}) {
   await mkdir(profile); await versionSeen(profile);
   const all = { ...process.env, P9_NEXT: '1', ...env }; delete all.ELECTRON_RUN_AS_NODE; if (first) delete all.P9_FIRST_RUN;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env: all, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
+  instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));

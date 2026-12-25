@@ -13,6 +13,7 @@ import { startTelemetry } from '../apps/server/telemetry.mjs';
 import { readTurns, PRICES } from '../apps/server/usage-turns.mjs';
 import { createOpenRouterPrices, parseOpenRouterPrices } from '../apps/server/provider-usage.mjs';
 import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 
 const T = 1767000000000, DAY = 86400000, NOW = T + 2 * DAY, CUT = NOW - DAY; // CUT: where the 24-hour view starts
@@ -279,8 +280,15 @@ test('the daemon prices a turn by where it ran, answers while the price list is 
   });
   await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
   t.after(() => { held?.(); api.closeAllConnections(); api.close(); });
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')],
-    env: { P9_OPENROUTER_USAGE_API: `http://127.0.0.1:${api.address().port}` } }));
+  // The daemon's clock starts at midday and runs on: midnight in the middle of the test would date the price list the day
+  // before, and split the two turns into a row for each day.
+  const midday = new Date().setHours(12, 0, 0, 0);
+  const instance = await daemon(t, undefined, false, async ({ directory }) => {
+    const preload = path.join(directory, 'clock.mjs');
+    await writeFile(preload, `const wall = Date.now.bind(Date); Date.now = () => wall() + ${midday - Date.now()};`);
+    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')],
+      env: { P9_OPENROUTER_USAGE_API: `http://127.0.0.1:${api.address().port}`, NODE_OPTIONS: '--import=' + pathToFileURL(preload).href } };
+  });
   const call = (route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
     headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
     body: body && JSON.stringify(body) }).then((r) => JSON.parse(r.text));
@@ -300,7 +308,7 @@ test('the daemon prices a turn by where it ran, answers while the price list is 
   assert.deepEqual([rows(slow), slow.rows[0].total, listed], [[['moonshot/kimi-k3', 'openrouter', 1, 0]], 2220, 1], JSON.stringify(slow));
   held();
   let page = await turns((p) => p.rows?.[0]?.priced);
-  assert.deepEqual([rows(page), page.openRouterPricesAsOf], [[['moonshot/kimi-k3', 'openrouter', 1, 1]], new Date().toLocaleDateString('sv')], JSON.stringify(page));
+  assert.deepEqual([rows(page), page.openRouterPricesAsOf], [[['moonshot/kimi-k3', 'openrouter', 1, 1]], new Date(midday).toLocaleDateString('sv')], JSON.stringify(page));
   close(page.rows[0].usd, 0.009006, '2000 x $3 + 200 x $15 + 20 x $0.30, per 1M');
   // The profile now points at a local server. The running chat still talks to OpenRouter, so its next turn is priced too.
   await save({ id: routed.id, name: 'OpenRouter', baseUrl: 'http://127.0.0.1:9' });

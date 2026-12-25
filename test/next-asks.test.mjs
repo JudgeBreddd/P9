@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { openDist } from './next-live-shared.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { root } from './helpers.mjs';
+import { linkName, root } from './helpers.mjs';
 import { kitCss } from '../apps/web/src/k9/kit.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
@@ -21,7 +21,7 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   const long = 'Keep the old export endpoint for one more release and log every caller so the owners can move first';
   // Q1: asked in A's loaded transcript, open. Q2: A's, older, not in the loaded page (only the list has it). Q3: asked and
   // withdrawn in A's transcript (two events, one block).
-  const q1 = { id: Q1, chat: A, folder: '/w', question: 'Ship the migration tonight or wait for the backup?', recommended: 'Wait for the backup', options: ['Ship tonight', 'Wait for the backup', long], why: 'The backup finishes at 02:00.', at: iso(5 * 60000), state: 'open' };
+  const q1 = { id: Q1, chat: A, folder: '/w', question: 'Ship the migration tonight or wait for the backup?', recommended: 'Wait for the backup', options: ['Ship tonight', 'Wait for the backup', long], why: 'The backup finishes at 02:00.', at: iso(5.5 * 60000), state: 'open' };
   const q2 = { id: Q2, chat: A, folder: '/w', question: 'Which region first?', options: ['EU', 'US'], at: iso(3 * 3600000), state: 'open' };
   const q3 = { id: Q3, chat: A, folder: '/w', question: 'Rename the table too?', at: iso(20 * 60000), state: 'open' };
   const ev = (cursor, conversation, type, data = {}) => ({ cursor, conversation, type, at: now - (10 - cursor) * 60000, data });
@@ -275,7 +275,7 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
   await pr.click();
   const view = page.locator('[data-slot="github-reference"]');
   await view.waitFor({ timeout: 5000 });
-  assert.deepEqual((await calls('githubReference')).filter(b => !b.kept).map(b => [b.id, b.number]), [[B, 7]]);
+  assert.deepEqual((await calls('githubReference')).filter(b => !b.kept && !b.diff).map(b => [b.id, b.number]), [[B, 7]]);
   await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent.includes('Release notes'));
   await shot('row-pr-view');
   await page.keyboard.press('Escape');
@@ -332,9 +332,10 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
 
 // What the agent goes with when no answer comes: the open Ask says it beforehand; once chosen, live, the block shows
 // the choice and why with Keep it first. The same on a phone's width, and in the Asks inbox widget.
+// Times whose minutes a test reads sit mid-minute (7.5, 5.5): a clock set back a second or two still reads the same.
 const chosen = (now) => {
   const at = new Date(now - 12 * 60000).toISOString();
-  const first = { id: Q1, chat: A, folder: '/w', agent: 'Claude', question: 'Which name should the export button have?', recommended: 'Export', options: ['Export', 'Save a copy', 'Download'], at, state: 'open', ifNoAnswer: { choice: 'Export', at: new Date(now + 8 * 60000).toISOString() } };
+  const first = { id: Q1, chat: A, folder: '/w', agent: 'Claude', question: 'Which name should the export button have?', recommended: 'Export', options: ['Export', 'Save a copy', 'Download'], at, state: 'open', ifNoAnswer: { choice: 'Export', at: new Date(now + 7.5 * 60000).toISOString() } };
   const { ifNoAnswer, ...rest } = first;
   return { first, timed: { ...rest, chose: { choice: 'Export', by: 'timer', at: new Date(now).toISOString() } }, own: { ...rest, chose: { choice: 'Download', why: 'The other pages already say Download.', by: 'agent', at: new Date(now).toISOString() } } };
 };
@@ -534,7 +535,7 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
       } };
     }, { LIST, HISTORY, OPEN });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference' && !c[1].kept && !c[1].summary).map(c => ({ id: c[1].id, number: c[1].number })));
+    const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference' && !c[1].kept && !c[1].diff && !c[1].summary).map(c => ({ id: c[1].id, number: c[1].number })));
     const view = n => page.getByRole('dialog', { name: `#${n} Phone settings` });
     // Escape goes to whatever has focus, and the view takes it a moment after it shows (over a phone's drawer too).
     const shut = async n => {
@@ -545,14 +546,14 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
 
     // In the chat: the question's and the why's numbers are links; the answer buttons are as they were.
     const block = page.locator(`[data-ask-block="${Q1}"]`);
-    await block.getByRole('button', { name: '#13', exact: true }).waitFor({ timeout: 15000 });
-    await block.getByRole('button', { name: '#12', exact: true }).waitFor();
+    await block.getByRole('button', { name: linkName(13) }).waitFor({ timeout: 15000 });
+    await block.getByRole('button', { name: linkName(12) }).waitFor();
     for (const name of ['Merge it', "Don't merge yet", 'None of these']) assert.equal(await block.getByRole('button', { name, exact: true }).count(), 1, name);
     await shot('ask-chat-dark');
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await shot('ask-chat-light');
     await page.evaluate(() => document.documentElement.classList.add('dark'));
-    await block.getByRole('button', { name: '#13', exact: true }).click();
+    await block.getByRole('button', { name: linkName(13) }).click();
     await view(13).getByText('The settings pages.').waitFor();
     await shot('ask-pr-view-dark');
     await shut(13);
@@ -570,25 +571,25 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
       await page.getByRole('button', { name: /^Asks \(/ }).waitFor();
       if (!(await list.isVisible())) await page.getByRole('button', { name: /^Asks \(/ }).click();
     };
-    await list.getByRole('button', { name: '#15', exact: true }).waitFor({ timeout: 5000 });
+    await list.getByRole('button', { name: linkName(15) }).waitFor({ timeout: 5000 });
     assert.equal(await list.getByText('Merge PR #17 (head f3e588e00)?', { exact: true }).count(), 1);
-    assert.equal(await list.getByRole('button', { name: '#17', exact: true }).count(), 0, 'no repository, no link');
-    await list.getByRole('button', { name: '#15', exact: true }).scrollIntoViewIfNeeded();
+    assert.equal(await list.getByRole('button', { name: linkName(17) }).count(), 0, 'no repository, no link');
+    await list.getByRole('button', { name: linkName(15) }).scrollIntoViewIfNeeded();
     await shot('ask-list-dark');
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await shot('ask-list-light');
     await page.evaluate(() => document.documentElement.classList.add('dark'));
-    await list.getByRole('button', { name: '#15', exact: true }).click();
+    await list.getByRole('button', { name: linkName(15) }).click();
     await view(15).waitFor();
     await shut(15);
     assert.deepEqual((await reads()).slice(1), [{ id: A, number: 15 }]);
     assert.ok(await list.isVisible(), 'the list is still there to answer from');
 
-    for (const name of ['#23', '#24']) assert.equal(await list.getByRole('button', { name, exact: true }).count(), 1, name);
-    assert.equal(await list.getByRole('button', { name: '#22', exact: true }).count(), 2, 'the option and what the agent went with');
+    for (const n of [23, 24]) assert.equal(await list.getByRole('button', { name: linkName(n) }).count(), 1, `#${n}`);
+    assert.equal(await list.getByRole('button', { name: linkName(22) }).count(), 2, 'the option and what the agent went with');
     // A number in a tick box's label opens the view and ticks nothing.
     const box = name => list.locator('label').filter({ hasText: name }).getByRole('checkbox');
-    await list.getByRole('button', { name: '#21', exact: true }).click();
+    await list.getByRole('button', { name: linkName(21) }).click();
     await view(21).waitFor();
     await shut(21);
     assert.equal(await box('Close #21').isChecked(), false);
@@ -597,7 +598,7 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     await shot('ask-pick-dark');
 
     // Ask a question from the view: the number is in the box, and on a phone the list is out of its way.
-    await list.getByRole('button', { name: '#15', exact: true }).click();
+    await list.getByRole('button', { name: linkName(15) }).click();
     await view(15).waitFor();
     await view(15).getByRole('button', { name: 'Ask a question' }).click();
     await view(15).waitFor({ state: 'hidden' });
@@ -614,7 +615,7 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     // Something typed and not sent is still there after the link has switched chats.
     const other = list.locator('[data-ask-open]').filter({ hasText: 'PR #16' }).getByRole('textbox', { name: 'Your answer' });
     await other.fill('after the other one');
-    await list.getByRole('button', { name: '#16', exact: true }).click();
+    await list.getByRole('button', { name: linkName(16) }).click();
     await view(16).waitFor();
     await shut(16);
     assert.deepEqual((await reads()).at(-1), { id: X, number: 16 });
@@ -630,4 +631,249 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     assert.deepEqual(errors, []);
     await page.close();
   }
+});
+
+// A Capcom (front) chat with 30 workers, most of them done, one always busy, two waiting on an Ask, and a reviewer under a
+// worker waiting on one too: what a busy day's Capcom looks like. Its events keep coming while the test runs.
+const FRONT = '10000000-0000-4000-8000-000000000000', worker = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`, REVIEWER = '20000000-0000-4000-8000-000000000001';
+// phone: the page a phone gets, on a phone's screen: no desktop bridge, the same answers over fetch and a slower link.
+async function capcom(t, asked = true, phone = false, unanchored = false) {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, colorScheme: 'dark', ...(phone && { hasTouch: true, isMobile: true }) });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // unanchored: a browser with no scroll anchoring, as Safari: it says so, and keeps no place.
+  if (unanchored) await page.addInitScript(() => {
+    const has = CSS.supports.bind(CSS); CSS.supports = (...a) => !String(a[0]).includes('overflow-anchor') && has(...a);
+    addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: '* { overflow-anchor: none !important }' })));
+  });
+  const now = Date.now();
+  // 1-3 work, 4-15 idle after their turn, 16-24 stopped, 25-30 archived.
+  const state = n => (n <= 3 ? 'turn' : n <= 15 ? 'idle' : 'stopped');
+  const LIST = [
+    { id: FRONT, provider: 'claude', title: 'Capcom', folder: '/w', project: 'p1', created: now - 9e6, used: now - 1000, state: 'idle', front: true },
+    ...Array.from({ length: 30 }, (_, i) => i + 1).map(n => ({ id: worker(n), provider: n % 3 ? 'claude' : 'codex', title: `Worker ${n}`, folder: '/w', project: 'p1', created: now - 8e6, used: now - 60000 * n, state: state(n), ...(n <= 3 && { turnAt: now - 60000 }), parent: FRONT, ...(n > 24 && { archived: true }) })),
+    { id: REVIEWER, provider: 'claude', title: 'Reviewer', folder: '/w', project: 'p1', created: now - 7e6, used: now - 5e6, state: 'idle', parent: worker(5) },
+  ];
+  const ask = (id, chat, question, ago) => ({ id, chat, folder: '/w', question, options: ['Yes', 'No'], at: new Date(now - ago).toISOString(), state: 'open' });
+  const ASKS = [ask(Q1, worker(4), 'Merge the first one?', 9e5), ask(Q2, worker(16), 'Use the new port?', 6e5), ask(Q3, REVIEWER, 'Read the whole diff?', 3e5)];
+  const HISTORY = [{ cursor: 1, conversation: FRONT, type: 'user', at: now - 60000, data: { text: 'Start the list' } }];
+  const MACROS = [1, 2, 3].map(n => ({ id: `m${n}`, name: `Macro ${n}`, kind: 'command', command: 'true' }));
+  await page.addInitScript(({ LIST, HISTORY, ASKS, MACROS, FRONT, asked }) => {
+    window.__asks = ASKS;
+    window.__queue = []; window.__wake = null;
+    window.__push = (...e) => { window.__queue.push(...e); window.__wake?.(); };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w' }] } };
+      if (action === 'asks') return { status: 200, body: { on: true, asks: asked ? window.__asks : [] } };
+      if (action === 'macros') return { status: 200, body: { macros: MACROS } };
+      if (action === 'macroRuns') return { status: 200, body: { runs: [{ id: 'r1', macro: 'm2', name: 'Macro 2', state: 'running', started: Date.now() - 5000, chat: FRONT }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 1 } };
+      if (action === 'events') {
+        if (!window.__queue.length) await new Promise(r => { window.__wake = r; });
+        const events = window.__queue.splice(0);
+        return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map(e => e.cursor)) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY, ASKS, MACROS, FRONT, asked });
+  if (phone) {
+    await page.route(u => u.pathname === '/next/', async r => { const got = await r.fetch(); await r.fulfill({ response: got, body: (await got.text()).replace('<head>', '<head><meta name="p9-remote" content="1">') }); });
+    await page.addInitScript(() => {
+      const api = window.p9.chat; delete window.p9;
+      try { sessionStorage.setItem('p9-csrf', 'x'); localStorage.setItem('p9-csrf', 'x'); } catch {}
+      const real = window.fetch;
+      window.fetch = async (url, o = {}) => {
+        const u = new URL(String(url?.url ?? url), location.href), p = u.pathname, q = u.searchParams;
+        if (u.origin !== location.origin || /^\/(_astro|next|sw|manifest)/.test(p)) return real(url, o);
+        const say = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+        const name = p === '/chat' ? 'list' : p === '/chat/events' ? 'events' : p === '/projects' ? 'projects' : p === '/asks' ? 'asks' : /runs/.test(p) ? 'macroRuns' : /macros/.test(p) ? 'macros' : null;
+        if (!name) return say(404, { error: 'not-found' });
+        await new Promise(r => setTimeout(r, 60)); // a phone's link
+        const a = await api(name, { after: Number(q.get('after') || 0), ...(q.get('only') !== null && { only: q.get('only').split(',').filter(Boolean) }) });
+        return say(a.status, a.body);
+      };
+    });
+  }
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const row = name => page.locator('[data-slot="sidebar-thread"]', { has: page.locator('[data-slot="thread-title"]', { hasText: new RegExp(`^${name}$`) }) });
+  await (phone ? page.locator('[data-slot="composer"], [data-slot="chat-dock"]').first() : row('Capcom')).waitFor({ timeout: 15000 });
+  // The busy workers keep talking: an event every 50 ms.
+  await page.evaluate(([one]) => { let c = 100; setInterval(() => window.__push({ cursor: ++c, conversation: one, type: 'update', at: Date.now(), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x ' }, messageId: 'w1' } }), 50); }, [worker(1)]);
+  const shot = async name => { if (process.env.GITHUB_ACTIONS) return; for (const look of ['light', 'dark']) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); } };
+  return { page, errors, row, shot, ASKS };
+}
+
+test('/next card: Capcom with 30 workers: right-click works on any part of it, and Workers and Macros switched off leave only the ones in use', { timeout: 90000 }, async (t) => {
+  const { page, errors, shot } = await capcom(t);
+  const card = page.locator('[data-slot="workspace-panel"]'), menu = page.locator('[data-slot="card-sections-menu"]');
+  const rows = card.locator('[data-slot="workspace-worker-row"]'), macros = card.locator('[data-macro-id]');
+  await rows.nth(23).waitFor({ timeout: 10000 });
+  assert.equal(await rows.count(), 24, 'on: every worker not archived');
+  await macros.nth(2).waitFor({ timeout: 10000 });
+  await shot('capcom-card-on');
+  // The menu from the header, from a worker's row and from a macro's, while the workers keep talking.
+  for (const [what, at] of [['the header', card.locator('[data-slot="workspace-folder-btn"]')], ['a worker', rows.nth(12)], ['a macro', macros.nth(0)]]) {
+    await at.click({ button: 'right' });
+    await menu.waitFor({ timeout: 5000 });
+    await page.waitForTimeout(500);
+    assert.equal(await menu.isVisible(), true, `the menu opened from ${what} stays open`);
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden', timeout: 5000 });
+  }
+  await rows.nth(12).click({ button: 'right' });
+  const item = name => menu.getByRole('menuitemcheckbox', { name, exact: true });
+  await item('Workers').click();
+  await item('Macros').click();
+  assert.equal(await item('Workers').getAttribute('aria-checked'), 'false');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden', timeout: 5000 });
+  await shot('capcom-card-workers-off');
+  assert.deepEqual(await rows.locator('button[title^="Open "]').evaluateAll(b => b.map(x => x.title)), ['Open Worker 1', 'Open Worker 2', 'Open Worker 3', 'Open Worker 4', 'Open Worker 16'], 'off: only the workers still working, or with an Ask open');
+  assert.deepEqual(await macros.evaluateAll(m => m.map(x => x.dataset.macroId)), ['m2'], 'off: only the macro that runs');
+  assert.deepEqual(errors, []);
+});
+
+test('/next chats list: Capcom\'s row counts every open Ask of its workers, folded or not, and goes to them', { timeout: 90000 }, async (t) => {
+  const { page, errors, row, shot, ASKS } = await capcom(t);
+  const badge = row('Capcom').locator('[data-slot="thread-asks"]');
+  await page.getByRole('button', { name: /^Asks \(\d+\)$/ }).waitFor({ timeout: 10000 });
+  await shot('capcom-row-asks');
+  assert.equal(await row('Worker 4').count(), 0, 'its workers are folded');
+  assert.deepEqual(await badge.allInnerTexts(), ['3 Asks'], 'two workers\' and a worker\'s reviewer\'s');
+  await page.getByRole('button', { name: 'Asks (3)' }).waitFor({ timeout: 5000 });
+  // From another chat the count stays, and the row's button opens Capcom at its Asks list.
+  await row('Capcom').locator('[data-slot="thread-workers"]').click();
+  await row('Worker 2').click();
+  assert.equal(await badge.innerText(), '3 Asks', 'the same with another chat open');
+  await row('Capcom').hover();
+  await row('Capcom').locator('[data-slot="thread-go-ask"]').click();
+  const seen = () => page.waitForFunction(() => { const r = [...document.querySelectorAll('[data-slot="asks-panel"] [data-ask-open]')].map(e => e.getBoundingClientRect()); return r.length === 3 && r.every(b => b.top >= 0 && b.bottom <= innerHeight); }, undefined, { timeout: 5000 });
+  await seen(); // on screen, though 24 workers make the card above it taller than the window
+  await shot('capcom-asks-list');
+  // The card's own Asks button brings the list into view too, and closes it.
+  const button = page.getByRole('button', { name: 'Asks (3)' });
+  await button.click();
+  await page.locator('[data-slot="asks-panel"]').waitFor({ state: 'hidden', timeout: 5000 });
+  await button.click();
+  await seen();
+  // One answered elsewhere leaves the count.
+  await page.evaluate(e => window.__push(e), { cursor: 99999, conversation: ASKS[0].chat, type: 'ask', at: Date.now(), data: { ...ASKS[0], state: 'answered', answer: 'Yes' } });
+  await page.waitForFunction(() => document.querySelector('[data-slot="thread-asks"]')?.textContent === '2 Asks', undefined, { timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test('/next card: an Asks list opened with no Ask comes into view under many workers, and an Ask that arrives later does not move the card', { timeout: 90000 }, async (t) => {
+  const { page, errors, ASKS } = await capcom(t, false);
+  await page.locator('[data-slot="workspace-worker-row"]').nth(23).waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Asks (0)' }).click();
+  const panel = page.locator('[data-slot="asks-panel"]');
+  await page.waitForFunction(() => { const r = document.querySelector('[data-slot="asks-panel"]')?.getBoundingClientRect(); return r && r.top >= 0 && r.bottom <= innerHeight; }, undefined, { timeout: 5000 });
+  const folder = page.locator('[data-slot="workspace-folder-btn"]');
+  await folder.scrollIntoViewIfNeeded();
+  const top = (await folder.boundingBox()).y;
+  await page.evaluate(e => window.__push(e), { cursor: 99999, conversation: ASKS[0].chat, type: 'ask', at: Date.now(), data: ASKS[0] });
+  await panel.locator('[data-ask-open]').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(500);
+  assert.equal((await folder.boundingBox()).y, top, 'the card stays where it was read');
+  assert.deepEqual(errors, []);
+});
+
+for (const phone of [true, false]) test(`/next ${phone ? 'phone: the Workspace drawer' : 'desktop: the side cards'}: the line being read in an Ask stays where it is while workers and Asks above it change`, { timeout: 120000 }, async (t) => {
+  // An iPhone's browser keeps no place by itself; Chromium, the desktop app's, does (overflow-anchor).
+  const { page, errors, ASKS } = await capcom(t, true, phone, phone);
+  let c = 90000;
+  const push = (conversation, type, data) => page.evaluate(e => window.__push(e), { cursor: ++c, conversation, type, at: Date.now(), data });
+  const why = Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the reason, long enough to read for a while on a phone.`).join('\n');
+  await page.evaluate(w => { window.__asks[0].why = w; }, why);
+  await push(ASKS[0].chat, 'ask', { ...ASKS[0], why });
+  const asks = page.getByRole('button', { name: 'Asks (3)' });
+  if (phone) await page.getByRole('button', { name: /^(Workspace panels|Toggle side cards|Open workspace|Workspace)/ }).filter({ visible: true }).first().tap();
+  await asks.click();
+  await page.locator('[data-ask-open]').nth(2).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(700); // the drawer has slid in and the list is in view
+  await page.evaluate(() => {
+    const stack = document.querySelector('[data-slot="right-panel-stack"]'), box = stack.parentElement;
+    const line = [...stack.querySelectorAll('p')].find(p => p.textContent.startsWith('Line 1 '));
+    window.__w = { box, stack, card: document.querySelector('[data-slot="workspace-panel"]'), list: document.querySelector('[data-slot="asks-panel"]'), line };
+    box.scrollTop += line.getBoundingClientRect().top - 60;
+  });
+  await page.waitForTimeout(300);
+  const at = () => page.evaluate(() => ({ y: Math.round(window.__w.line.getBoundingClientRect().top), top: Math.round(window.__w.box.scrollTop) }));
+  let was = await at();
+  assert.ok(was.top > 500, `the workers are above the Ask (scrolled ${was.top})`);
+  const same = async what => {
+    await page.waitForTimeout(500);
+    const now = await at();
+    assert.ok(Math.abs(now.y - was.y) <= 1, `${what}: the line moved ${now.y - was.y} px`);
+    assert.deepEqual(await page.evaluate(() => Object.entries(window.__w).filter(([, e]) => !e.isConnected).map(([k]) => k)), [], `${what}: the same drawer, card, list and text, not new ones`);
+  };
+  await push(worker(4), 'user', { text: 'go on' }); await same('an idle worker starts');
+  await push(worker(2), 'turn-end', { stopReason: 'end_turn' }); await same('a worker finishes');
+  await push(worker(7), 'archived', { archived: true }); await same('a worker is archived');
+  await push(worker(8), 'approval', { request: 5, title: 'Run it?', options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] }); await same('a worker needs an approval');
+  await push(worker(9), 'ask', { id: '90000000-0000-4000-8000-000000000001', chat: worker(9), folder: '/w', question: 'A new one?', options: ['Yes', 'No'], at: new Date().toISOString(), state: 'open' }); await same('a new Ask');
+  await push(ASKS[2].chat, 'ask', { ...ASKS[2], state: 'answered', answer: 'Yes' }); await same('another Ask is answered');
+  // The reader scrolls on: that is the new place.
+  await page.evaluate(() => { window.__w.box.scrollTop += 120; });
+  await page.waitForTimeout(200);
+  const on = await at();
+  assert.equal(on.y, was.y - 120, 'the scroll itself is left alone');
+  was = on;
+  await push(worker(10), 'archived', { archived: true }); await same('a worker is archived after a scroll');
+  // The window fell far behind (a phone asleep): every chat is read again, and the card's parts go and come back.
+  if (phone) {
+    await page.evaluate(id => window.__push(...Array.from({ length: 501 }, (_, i) => ({ cursor: 200000 + i, conversation: id, type: 'update', at: Date.now(), data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'y ' }, messageId: 'w1' } }))), worker(1));
+    c = 300000;
+    await page.waitForTimeout(2500); await same('a full catch-up');
+  }
+  if (!phone) return assert.deepEqual(errors, []);
+  // At the end of the list the last Ask is answered, and the shorter list pulls the view up: that is the place now, after
+  // a moment or at the next press, so an Ask that comes later moves nothing.
+  let n = 1;
+  const last = state => push(worker(9), 'ask', { id: `90000000-0000-4000-8000-00000000000${n}`, chat: worker(9), folder: '/w', question: 'A new one?', options: ['Yes', 'No'], at: new Date().toISOString(), state, ...(state === 'answered' && { answer: 'Yes' }) });
+  await last('open'); // the catch-up read the list without it
+  await page.waitForTimeout(400);
+  for (const how of ['press', 'wait']) {
+    await page.evaluate(() => { window.__w.box.scrollTop = 99999; });
+    await page.waitForTimeout(200);
+    const end = (await at()).top;
+    await last('answered');
+    await page.waitForTimeout(400);
+    was = await at();
+    assert.ok(was.top < end - 40, `${how}: the shorter list pulled the view up (${end} to ${was.top})`);
+    if (how === 'wait') await page.waitForTimeout(3000);
+    else await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    n++;
+    await last('open'); await same(`${how}: an Ask after the last was answered`);
+  }
+  // The view gets taller at the end of the list (the keyboard closes): the place is where that leaves it.
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.__w.box.scrollTop = 99999; });
+  await page.waitForTimeout(200);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  was = await at();
+  await push(worker(3), 'approval', { request: 6, title: 'Run it?', options: [{ optionId: 'a', name: 'Allow', kind: 'allow_once' }] }); await same('an approval after the view got taller');
+  // A bounce past the end (iOS): a change that moves nothing writes nothing over it.
+  await page.evaluate(() => { window.__w.box.scrollTop = 99999; });
+  await page.waitForTimeout(200);
+  const wrote = await page.evaluate(async () => {
+    const { box, line } = window.__w, end = box.scrollHeight - box.clientHeight, wrote = [];
+    Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => end + 30, set: v => wrote.push(v) });
+    box.getBoundingClientRect = () => { const r = Element.prototype.getBoundingClientRect.call(box); return new DOMRect(r.x, r.y + 30, r.width, r.height); }; // the rows sit 30 px higher in it
+    line.firstChild.data = line.firstChild.data.replace('Line 1 ', 'Line 1. ');
+    await new Promise(r => setTimeout(r, 300));
+    delete box.scrollTop; delete box.getBoundingClientRect;
+    return wrote;
+  });
+  assert.deepEqual(wrote, [], 'a bounce is left alone');
+  // At the top, the newest rows show: nothing is held.
+  await page.evaluate(() => { window.__w.box.scrollTop = 0; });
+  await page.waitForTimeout(200);
+  await push(worker(12), 'archived', { archived: true });
+  await page.waitForTimeout(500);
+  assert.equal((await at()).top, 0, 'at the top it stays at the top');
+  assert.deepEqual(errors, []);
 });

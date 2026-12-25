@@ -646,7 +646,10 @@ test('at 390 px a save in Files brings up the changed files, and the view keeps 
   const page = await context.newPage(), errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   let asked = 0, askedAt = 0;
-  page.on('request', (r) => { if (r.url().endsWith(`/chat/${chat}/git/pr`)) { asked++; askedAt = Date.now(); } });
+  const isPr = (r) => r.url().endsWith(`/chat/${chat}/git/pr`);
+  let out = 0;
+  page.on('request', (r) => { if (isPr(r)) { asked++; out++; } });
+  for (const end of ['requestfinished', 'requestfailed']) page.on(end, (r) => { if (isPr(r)) { out--; askedAt = Date.now(); } });
   await page.goto(server.origin + '/next/#chat=' + chat);
   await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
   await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Files', exact: true }).click();
@@ -657,7 +660,7 @@ test('at 390 px a save in Files brings up the changed files, and the view keeps 
   await files.locator('[data-file="site/base.txt"]').click();
   assert.equal(await open.count(), 0);
   // The chat's own reads of its pull request, as it opened, are over: a status read during the first one asks once more.
-  await until(() => asked && Date.now() - askedAt > 2000, 'the pull request was read');
+  await until(() => asked && !out && Date.now() - askedAt > 2000, 'the pull request was read and answered');
   asked = 0;
   const editor = page.locator('[data-slot="file-editor"]');
   await editor.locator('[data-slot="file-text"]').fill('edited\n');
@@ -1121,7 +1124,7 @@ test('at 390 px a phone makes a sprint, adds a script, starts it, watches it, cl
   const copy = path.join(folder, 'copy');
   await writeFile(path.join(copy, 'shipped.txt'), 'shipped\n'); g(copy, 'add', '.'); g(copy, '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'ship');
   const sprint = slot('sprint-page');
-  if (!await sprint.count()) { await setup.getByTitle('Back to Site').click(); await slot('project-sprint').click(); }
+  // Setup gives way to it by itself once the sprint has started.
   await sprint.locator('[data-slot="sprint-chat"]').nth(1).waitFor({ timeout: 20000 });
   await both(page, 'phone-sprint-page');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, 'the sprint\'s page does not scroll sideways');

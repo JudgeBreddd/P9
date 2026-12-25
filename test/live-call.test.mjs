@@ -24,9 +24,9 @@ test('live-call: reads carry no operation ID and are not retried', async () => {
 test('live-call: a write the daemon never answers is settled by its deadline as outcome-unknown, with its one ID', async () => {
   let calls = 0;
   const chat = () => { calls += 1; return new Promise(() => {}); }; // the reply never comes
-  const start = Date.now();
+  const start = performance.now();
   const { r, body } = await liveCall(chat, 'prompt', { id: 'c1', text: 'hi' }, 1500);
-  assert.ok(Date.now() - start >= 1400, 'the deadline, not the bridge, settled it');
+  assert.ok(performance.now() - start >= 1400, 'the deadline, not the bridge, settled it');
   assert.equal(r.status, 409);
   assert.equal(r.body.error, 'outcome-unknown');
   assert.equal(r.body.operation, body.op, 'reported under the original operation ID');

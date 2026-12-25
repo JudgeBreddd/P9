@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { tailnetFetch } from '../server/tailnet.mjs';
+import { peerPassFailure } from '../../packages/protocol/machine.mjs';
 
 const PEER_DENY = new Set([
   'devices', 'deviceApprove', 'deviceRefuse', 'deviceRemove',
@@ -85,7 +86,7 @@ async function rawRequest(origin, method, route, headers, body, timeoutMs = 1500
 
 export function createPeerChat({ daemonRequest, fetch: customFetch = null }) {
   const sessions = new Map(); // peerId -> { origin, token, csrf }
-  const inflight = new Map(); // peerId -> Promise<session | null>
+  const inflight = new Map(); // peerId -> pending session or failure response
 
   async function ensureSession(state, peerId) {
     const cached = sessions.get(peerId);
@@ -96,13 +97,13 @@ export function createPeerChat({ daemonRequest, fetch: customFetch = null }) {
       try {
         asked = await daemonRequest(state, 'POST', `/machines/links/${peerId}/pass`, {});
       } catch {
-        return null;
+        return peerPassFailure();
       }
-      if (asked?.status !== 200 || !asked.body?.pass || !asked.body?.origin) return null;
+      if (asked?.status !== 200 || !asked.body?.pass || !asked.body?.origin) return peerPassFailure(asked);
       const redeemed = await rawRequest(asked.body.origin, 'POST', '/auth/pass', {}, { pass: asked.body.pass }, 15000, customFetch);
-      if (redeemed.status !== 200 || !redeemed.body?.csrf) return null;
+      if (redeemed.status !== 200 || !redeemed.body?.csrf) return peerPassFailure(redeemed);
       const token = parseSessionCookie(redeemed.setCookie);
-      if (!token) return null;
+      if (!token) return peerPassFailure(redeemed);
       const sess = { origin: asked.body.origin, token, csrf: redeemed.body.csrf };
       sessions.set(peerId, sess);
       return sess;
@@ -130,12 +131,12 @@ export function createPeerChat({ daemonRequest, fetch: customFetch = null }) {
     async request(state, peerId, method, route, body, op, timeoutMs) {
       const opId = op ?? randomUUID();
       let sess = await ensureSession(state, peerId);
-      if (!sess) return { status: 401, body: { error: 'login-required' } };
+      if (!sess.token) return sess;
       let res = await sendOnce(sess, method, route, body, opId, timeoutMs);
       if (res.status === 401) {
         sessions.delete(peerId);
         sess = await ensureSession(state, peerId);
-        if (!sess) return res;
+        if (!sess.token) return sess;
         res = await sendOnce(sess, method, route, body, opId, timeoutMs);
       }
       return res;

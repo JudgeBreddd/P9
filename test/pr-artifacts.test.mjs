@@ -9,7 +9,8 @@ import path from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
 import { createGit, LIMITS } from '../apps/server/git-actions.mjs';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
-import { openDist, LIST, HISTORY } from './next-live-shared.mjs';
+import { openDist, smallButtons, LIST, HISTORY } from './next-live-shared.mjs';
+import { linkName } from './helpers.mjs';
 
 const HEAD = 'a'.repeat(40), OLD = 'abc1234' + 'b'.repeat(33);
 const asset = (n) => `0000000${n}-0000-4000-8000-000000000000`;
@@ -174,7 +175,7 @@ async function openPr(t, { server, browser }, answers, { phone = false, pictures
   const dialog = page.locator('[data-slot="github-reference"]');
   // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
   for (let left = 6; ; left--) {
-    if (!await dialog.count()) await page.getByRole('button', { name: '#13', exact: true }).first().click({ timeout: 15000 });
+    if (!await dialog.count()) await page.getByRole('button', { name: linkName(13) }).first().click({ timeout: 15000 });
     try { await dialog.getByRole('button', { name: 'Open on GitHub' }).waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
   }
   const tab = dialog.getByRole('tab', { name: /^Artifacts/ });
@@ -203,6 +204,7 @@ test('the Artifacts tab counts them, draws screenshots first with their pictures
     assert.equal(await p.dialog.getByText('From an older commit').count(), 0);
     assert.equal(await p.dialog.evaluate((el) => el.querySelector('[role=tabpanel]').scrollWidth <= el.querySelector('[role=tabpanel]').clientWidth), true, 'nothing sticks out sideways');
     await p.shot('pr-artifacts-' + size);
+    if (phone) assert.deepEqual(await smallButtons(p.dialog.getByRole('group', { name: 'Artifacts' }).getByRole('button')), []);
     // A picture anywhere else stays a link, and the page asked nobody but P9 for anything.
     await p.dialog.getByRole('button', { name: 'A chart' }).click();
     assert.deepEqual([await p.page.evaluate(() => window.opened), p.out], [['https://example.com/chart.png'], []]);
@@ -240,12 +242,13 @@ test('the Artifacts tab counts them, draws screenshots first with their pictures
   }
 });
 
-test('no artifacts: no tab; an older commit\'s says so; one picture failing leaves the rest', { timeout: 120000 }, async (t) => {
+test('no artifacts: shows Artifacts 0; an older commit\'s says so; one picture failing leaves the rest', { timeout: 120000 }, async (t) => {
   const dist = await openDist(t);
   const none = await openPr(t, dist, [says()]);
-  await none.page.waitForFunction(() => window.asked.length === 1);
-  await none.page.waitForTimeout(300);
-  assert.equal(await none.tab.count(), 0);
+  await none.tab.waitFor();
+  assert.equal(await none.tab.textContent(), 'Artifacts0');
+  await none.tab.click();
+  await none.dialog.getByText('No artifacts.').waitFor();
 
   const p = await openPr(t, dist, [says({ ...shots, commit: OLD })], { pictures: [{ error: 'picture-unavailable' }, { ...GREEN }] });
   await p.tab.click();

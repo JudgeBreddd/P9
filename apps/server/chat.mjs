@@ -15,7 +15,7 @@ import path from 'node:path';
 import os from 'node:os';
 import * as acp from './acp.mjs';
 import { childEnv } from './child-env.mjs';
-import { agentDirs, claudeWindow } from './limits.mjs';
+import { agentDirs, claudeWindow, noRoom } from './limits.mjs';
 import { imageType, protection } from '../../packages/files/index.mjs';
 import { authority, captureAuthority, stillAuthorized } from './authority.mjs';
 import { launchTree, endTree, hasUserManager, memoryDelegated, atCap, descendants, sweepJobFiles } from './process-tree.mjs';
@@ -35,7 +35,7 @@ import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { reportFailure, short } from './failures.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { limitLine, onlyBusy, ownLimit, readLimit } from './usage-limit.mjs';
-import { dropWait, recordWait, waiting as limitWait } from './limit-resume.mjs';
+import { dropWait, endWait, recordWait, viewOf as limitView, waiting as limitWait } from './limit-resume.mjs';
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
@@ -46,13 +46,16 @@ import { git } from './folder-copy.mjs';
 import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
-import { FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
+import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, agentLabel, handover, unanswered } from './handover.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
 const ID = /^[0-9a-f-]{36}$/;
 const MAX_TEXT = 100_000, MAX_EVENT = 64 * 1024;
+export const STOP_AFTER = 61; // minutes a chat may sit idle, unless the user set others
+const HANDOVER_ROWS = 4000; // the newest events a switch reads for its handover (handover.mjs)
 const CHUNK_MS = 250; // how long streamed text may wait to be stored; live windows see it within this
 // O197: each P9 notice kind and how it reaches a parent by default (Settings > Notices changes it).
 export const NOTICES = Object.freeze({ ready: 'note', approval: 'message', question: 'message', compacting: 'note', ended: 'note', sprint: 'note' });
@@ -440,6 +443,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const projectHooks = new Set(); // called on each of those (server.mjs: the GitHub cache follows the links)
   let quickNotesSeen = 0; // The same for a saved quick note, so an open note updates on every device
   const stops = new Map(); // conversation -> the Stop in progress
+  const switching = new Set(); // conversations whose switch to another agent is between its stop and its write (api.switch)
   const claims = new Map(); // conversation -> the token of the start that set it to 'turn' (prompt, after the note read)
   const failed = new Map(); // conversation -> the adapter whose cleanup could not be confirmed; the next Stop retries it
   // A shared agent (SHARED) runs one adapter process for all its chats. provider -> { proc, agent, users: Set(session),
@@ -491,9 +495,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const listBaseAll = db.prepare(`SELECT ${listBaseCols} FROM conversations c`);
   const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
   const allPrefsStmt = db.prepare("SELECT key, value FROM prefs WHERE key NOT LIKE 'quick-note:%'"); // a note is long and the list never reads it
+  const USE = `type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type IN ('update', 'usage') AND data LIKE '%"p9/ledger"%')`;
+  const workedStmt = db.prepare(`SELECT at FROM events WHERE conversation = ? AND ${USE} AND type <> 'note' ORDER BY cursor DESC LIMIT 1`);
   // used is never before the chat was made: a fork's copied events keep the times of the original's.
   const listMetaStmt = db.prepare(`SELECT
-    MAX(COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type IN ('update', 'usage') AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), ?2), ?2) AS used,
+    MAX(COALESCE((SELECT at FROM events WHERE conversation = ?1 AND ${USE} ORDER BY cursor DESC LIMIT 1), ?2), ?2) AS used,
     EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'user') AS sent,
     NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
       COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
@@ -966,10 +972,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // senders: no client can set it.
   const titles = new WeakMap();
   const titleOf = (from) => (ID.test(from ?? '') ? row(from)?.title ?? null : null);
+  // A PR's news (pr-wake.mjs): the one line the chat shows for P9's message. Server-side only, like senders.
+  const wokenBy = new WeakMap();
   const sender = (body) => {
     if (!senders.has(body)) return {};
-    const title = titles.get(body);
-    return { from: senders.get(body), ...(typeof title === 'string' && title && { fromTitle: title }) };
+    const title = titles.get(body), woken = wokenBy.get(body);
+    return { from: senders.get(body), ...(typeof title === 'string' && title && { fromTitle: title }), ...(woken && { woken }) };
   };
   // A reply sent a second time (seen on the server 2026-11-09 to 11, 9 times in 3 days, Claude chats only): after a
   // compaction, or after a message that joined work the agent had begun by itself, the adapter sends a whole reply
@@ -1030,7 +1038,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
   const contexted = new WeakSet();
   const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || Boolean(movedNote(db, id) || failedMoveNote(db, id))
-    || typeof keptPref('cut-by:' + id) === 'string' || await projects.note(conversation).then((p) => Boolean(p?.text && p.hash !== lastNoteOf(id)), () => false);
+    || typeof keptPref('cut-by:' + id) === 'string' || handoverDue(id) || await projects.note(conversation).then((p) => Boolean(p?.text && p.hash !== lastNoteOf(id)), () => false);
   // A sprint script's note or prompt (script, below): P9 as its sender and the script's first line. Both ride in every copy
   // of a message (a turn's queue, a pause, a restart's records, a parked note), so it needs no mark of its own.
   const SCRIPT = /^\[P9: from sprint script [^\n]*, not from the user\.\]\n\n/;
@@ -1089,6 +1097,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // an archived chat's agent as soon as it is idle, never mid-turn.
   const archivedHooks = new Set();
   settledHooks.add((id) => { if (archivedHooks.size && row(id)?.archived) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
+  const unarchivedHooks = new Set(); // called when a chat is brought back from Archived (delegate.mjs: its Asks)
   const askedHooks = new Set(); // O84: called when a chat starts waiting on an approval or question (delegate.mjs: the parent's note)
   // A7 list_chats: a chat's model and context use, from its newest config and usage_update events. Read from the ledger
   // once per chat (gauge, below), then kept current here.
@@ -1244,10 +1253,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Read on resume (lastOf, below) and by list_chats' model (gauge), so neither shows a helper's model.
   const gauge = (id) => {
     if (!gauges.has(id)) {
-      const newest = (type, has) => { try { return JSON.parse(db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type, has)?.data ?? 'null'); } catch { return null; } };
-      const config = newest('config', '"model"');
+      const newest = (type, has, after = 0) => { try { return JSON.parse(db.prepare(`SELECT data FROM events WHERE conversation = ? AND cursor > ? AND type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, after, type, has)?.data ?? 'null'); } catch { return null; } };
+      // Of the agent it is on now: a switch starts the model, the effort and the context meter again.
+      const since = switchedAt(id), config = newest('config', '"model"', since);
       gauges.set(id, { model: config?.model?.current ?? null, effort: config?.pickers?.find?.((o) => o.category === 'thought_level')?.current ?? null,
-        context: contextOf(newest('update', '"usage_update"')), fold: undefined });
+        context: contextOf(newest('update', '"usage_update"', since)), fold: undefined });
     }
     // Row 716: spent is what the chat has used so far (its turns' tokens, its reported cost), topped up from the ledger on each read.
     const kept = gauges.get(id), { into, usage } = ledger.spent(id, kept.fold);
@@ -1281,7 +1291,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const limit = { provider: session.provider, window: own?.window ?? told.window, resetsAt, source: own ? 'agent' : resetsAt === null ? null : 'message', busy: !own && Boolean(error) && onlyBusy(error) };
     // A question another chat asked on the side is that chat's to ask again, so it leaves no wait.
     emit(id, 'limited', limit, session.solo ? undefined : () => recordWait(db, id, limit, session.profile ? profileAccount(id) : session.provider));
+    if (!session.solo) tellLimit(id);
   };
+  // What the chat's row under its limit line shows now, for every open window.
+  const tellLimit = (id) => emit(id, 'limit-wait', { limit: limitView(db, id) });
   // The same for a turn, or a run nobody prompted, that ended normally with the limit as its reply. One reply is told once.
   // Read from the newest piece of the reply: the agents send the limit whole, and a run nobody prompted has no break
   // between the reply before it and its own.
@@ -1444,8 +1457,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     const repo = (await workers.repoOf?.(lead)) ?? null;
     if (!pending.length || !repo) return repo; // without a repository no fetch runs, so no fetch window starts
-    if (Date.now() - (fetchedAt.get(lead) ?? 0) < FETCH_MS) return repo;
-    fetchedAt.set(lead, Date.now());
+    // The window holds only while it is young on both clocks: a wall clock set back does not stretch it, and time
+    // asleep, which performance.now() skips on Linux, still ends it.
+    const last = fetchedAt.get(lead);
+    if (last && performance.now() - last.mono < FETCH_MS && Date.now() - last.wall < FETCH_MS) return repo;
+    fetchedAt.set(lead, { mono: performance.now(), wall: Date.now() });
     const proof = await workers.merged(lead, [...new Set(pending.map((p) => p.commit))]);
     for (const p of pending) if (proof.get(p.commit) === true) {
       const reviews = sprintOf(p.chat).reviews ?? {}, r = reviews[p.item];
@@ -1652,6 +1668,54 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const keptPref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   // O231: what cut a chat's last turn, if not the user (CUT above); taken by its next prompt.
   const cutBy = (id, by) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('cut-by:' + id, JSON.stringify(by));
+  // A switched chat's handover (api.switch), owed to its new agent: the first message that can carry it takes it, and
+  // puts it back if it fails, as the cut line is. The text is the switch's own event's, so what the agent got is on record.
+  const handoverDue = (id) => keptPref('handover:' + id) !== null;
+  const TYPED_COMMAND = /^\/[\w-]+(\s|$)/, LOST_ROOM = 600;
+  const oweHandover = (id) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('handover:' + id, 'true');
+  const lastSwitch = (id) => { const e = db.prepare("SELECT cursor, data FROM events WHERE conversation = ? AND type = 'switched' ORDER BY cursor DESC LIMIT 1").get(id); try { return e ? { ...JSON.parse(e.data), cursor: e.cursor } : null; } catch { return null; } };
+  // What the new agent reads: the handover the agent it took over from wrote, if it did (agentHandover), P9's own record
+  // from the switch's event, then any message sent since that no turn answered. before: the cursor of the message taking it.
+  const takeHandover = (id, before = Infinity) => {
+    if (!handoverDue(id)) return null;
+    db.prepare('DELETE FROM prefs WHERE key = ?').run('handover:' + id);
+    const d = lastSwitch(id);
+    if (typeof d?.handover !== 'string' || !d.handover) return null;
+    let own; try { own = JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'handover' AND cursor > ? ORDER BY cursor DESC LIMIT 1").get(id, d.cursor)?.data ?? 'null'); } catch { own = null; }
+    const from = agentLabel(d.from, d.fromProfile);
+    const lost = db.prepare("SELECT data ->> '$.text' AS text, data ->> '$.from' AS \"from\" FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? AND cursor < ? AND json_valid(data) AND data ->> '$.command' IS NULL AND NOT EXISTS (SELECT 1 FROM events u WHERE u.conversation = events.conversation AND u.type = 'unheld' AND u.cursor > events.cursor AND json_valid(u.data) AND u.data ->> '$.text' = events.data ->> '$.text') ORDER BY cursor").all(id, d.cursor, before === Infinity ? Number.MAX_SAFE_INTEGER : before).filter((m) => typeof m.text === 'string' && m.text.trim() && !TYPED_COMMAND.test(m.text.trimStart())); // a typed command took no handover, and it ran
+    // The agent's text gives up a little of its room when a message is owed its line, so a long handover never drops one.
+    const wrote = (typeof own?.text === 'string' ? own.text : '').slice(0, AGENT_MAX - (lost.length ? LOST_ROOM : 0));
+    const more = lost.length ? '\n\n' + quoted(unanswered(lost, AGENT_MAX - wrote.length - 100)) : '';
+    return HANDOVER(from, agentLabel(d.to, d.profile)) + (wrote ? HANDOVER_BY(from) + wrote + HANDOVER_OWN : '') + d.handover + more + HANDOVER_END;
+  };
+  // The agent a switched chat left writes a handover of its own, when it can: its kept session is resumed in a hidden
+  // writer (writeOnce: its narrow mode, no MCP server, every permission refused) and asked once. It is asked at the
+  // first message the new agent gets, not at the switch, so a switch taken back spends none of its plan. One try per
+  // switch: a `handover` event after the switch's holds what it wrote, or why P9's own record goes alone (no session,
+  // signed out, no plan left, the agent lock, no answer in time, skipped, stopped, a restart while it wrote).
+  const HAND_MS = process.env.P9_TEST_HOME && Number(process.env.P9_HANDOVER_MS) > 0 ? Number(process.env.P9_HANDOVER_MS) : 120_000, writing = new Map();
+  async function agentHandover(id, cwd, stopped, began) {
+    const d = handoverDue(id) && lastSwitch(id);
+    if (!d) return;
+    const after = (type) => db.prepare('SELECT 1 FROM events WHERE conversation = ? AND type = ? AND cursor > ? LIMIT 1').get(id, type, d.cursor);
+    if (after('handover')) return;
+    const kept = keptPref('sessions:' + id)?.[agentKey(d.from, d.fromProfile)]?.session;
+    const why = after('handing') ? 'interrupted' : d.unwritten ?? (locked ? 'agent-lock-on' : typeof kept !== 'string' ? 'no-session' : null);
+    if (why) return void emit(id, 'handover', { by: 'p9', why });
+    emit(id, 'handing', {});
+    let end; const until = new Promise((resolve) => { end = resolve; });
+    // ponytail: a stop is seen by asking every 200 ms, one place for every way a turn ends; it can be that late.
+    const poll = setInterval(() => { if (stopped()) end('stopped'); }, 200);
+    writing.set(id, () => end('skipped'));
+    began?.();
+    try {
+      const got = await writeOnce({ provider: d.fromProfile ? 'profile:' + d.fromProfile.id : d.from, model: d.fromProfile?.model }, HANDOVER_ASK(agentLabel(d.to, d.profile)), cwd, { session: kept, ms: HAND_MS, until });
+      emit(id, 'handover', got.text ? { by: 'agent', text: quoted(got.text).slice(0, AGENT_MAX) } : { by: 'p9', why: closing ? 'interrupted' : sweeping || got.error === 'stopping' || stopped() ? 'stopped' : got.error.replace(/^writer-/, '') }); // Stop All ends the writer before the chat
+    } finally { clearInterval(poll); writing.delete(id); }
+    return true; // the prompt waited on the writer: a stop meanwhile hands its message back (dispatch)
+  }
+  let sweeping = 0; // Stop All is running: a hidden writer that ends now was stopped
   const takeCut = (id) => { const by = keptPref('cut-by:' + id); db.prepare('DELETE FROM prefs WHERE key = ?').run('cut-by:' + id); return typeof by === 'string' ? by : null; };
   const approved = (sprint, name, raw) => typeof raw === 'string' && typeof keptPref('sprint-start:' + sprint)?.files?.[name] === 'string' && keptPref('sprint-start:' + sprint).files[name] === hashOf(raw);
   const writerOf = (sprint, name, raw) => { const w = keptPref(writerKey(sprint, name)); return w && w.hash === hashOf(raw) && typeof w.by === 'string' ? w.by : 'unknown (changed outside P9\'s Setup tools)'; };
@@ -1851,7 +1915,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // its turn on the chain came is never sent (#540 review 13), so it cannot change the chat after the caller said it failed.
   // MC-3: the mode event the window's and the phone's pills show. told: this run of the session has said its mode, so a
   // prompt that set none (its mode was already the session's) still tells it once (prompt, below).
-  const tellMode = (session, provider) => { session.told = true; emit(session.id, 'mode', { mode: session.mode, name: Object.keys(MODES[provider]).find((k) => MODES[provider][k] === session.mode) ?? session.mode, lock: locked }); };
+  const modeName = (provider, mode) => Object.keys(MODES[provider]).find((name) => MODES[provider][name] === mode) ?? mode;
+  // asked: the mode the agent runs this one instead of (FALLBACK), so the window ends a pick of it.
+  const fellBack = (session, provider, asked) => asked !== undefined && FALLBACK[provider]?.[asked] === session.mode;
+  const tellMode = (session, provider, asked, other = fellBack(session, provider, asked)) => { session.told = true; emit(session.id, 'mode', { mode: session.mode, name: modeName(provider, session.mode), lock: locked, ...(other && { asked: modeName(provider, asked) }) }); };
   const setOption = (session, configId, value, then, ms) => {
     let gaveUp = false;
     // O273: nor is a set whose turn came after its session started stopping (the cap frees the chain as it stops it), and a
@@ -1907,9 +1974,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const named = result?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
     if (value === NARROW[provider] && named !== value) { session.mode = named; throw new Error('The agent did not confirm its no-write mode.'); }
     session.mode = named ?? value;
-    if (tell) tellMode(session, provider); // P6: the phone's pill shows the mode set
+    if (tell) tellMode(session, provider, value); // P6: the phone's pill shows the mode set
     return result;
   }, ms);
+  // A model change can end the mode too. The agent's own notice of it comes while the set waits, when no mode notice is
+  // read, so its answer is: else the chat keeps a mode it is not in, and a resume asks for that one.
+  const modeAfterModel = (session, provider, result) => {
+    const asked = session.mode, named = result?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
+    if (named === undefined || FALLBACK[provider]?.[asked] !== named) return;
+    session.mode = named;
+    tellMode(session, provider, asked);
+  };
   // The chat's Mode picker, sent with each desktop prompt (Auto still asked before every command). Codex's
   // four are its own (contracts.md rule 2); Full access and Claude's bypass are threat model row 25. The lock wins over all.
   // MODES: from the catalog (agents.mjs).
@@ -1962,13 +2037,30 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O32: a session the adapter started for an existing chat is set back to the chat's last model, effort and mode, read from
   // the chat's own latest config and mode events. The Claude adapter starts a resumed session on the computer's own default
   // model (the model in its settings.json outranks the transcript's), so a chat on another model came back on that one.
-  // The one place for this: resume calls it, and so must any new session started for an existing chat. A value the agent
-  // no longer offers, or one it refuses, is left; the config event after it says what the session is really on.
+  // The one place for this: resume calls it, and so must any new session started for an existing chat. A model or
+  // effort the agent no longer offers, or refuses, is left; the config event after it says what the session is really on.
+  // A refused mode stops the start before any turn runs.
+  // A chat's newest switch to another agent (api.switch): its event's cursor, 0 for none. The model, effort and mode a
+  // session is given back are those picked since: the ones before it were another agent's.
+  const switchedAt = (id) => db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'switched' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
+  // With none since the switch, the switch's own event answers. The mode is the one it found for the new agent (its
+  // mode event is a second write, which P9 may not have reached). The model and effort of an agent that got its session
+  // back are those it had when the chat last left it: it has said nothing since, and a message from another chat or a
+  // schedule names none.
   const lastOf = (id, type) => {
-    const found = db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ?${type === 'mode' ? " AND COALESCE(json_extract(data, '$.lock'), 0) = 0" : type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type);
-    try { return found ? JSON.parse(found.data) : null; } catch { return null; }
+    const at = switchedAt(id);
+    const read = (after, before) => db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ? AND cursor > ?${before ? ' AND cursor < ?' : ''}${type === 'mode' ? " AND COALESCE(json_extract(data, '$.lock'), 0) = 0" : type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type, after, ...(before ? [before] : []));
+    let found = read(at);
+    try {
+      if (!found && at && (type === 'mode' || type === 'config')) {
+        const all = db.prepare("SELECT cursor, json_remove(data, '$.handover') AS data FROM events WHERE conversation = ? AND type = 'switched' AND json_valid(data) ORDER BY cursor DESC").all(id).map((e) => ({ cursor: e.cursor, ...JSON.parse(e.data) }));
+        const now = all[0], key = now && agentKey(now.to, now.profile);
+        if (type === 'mode') return typeof MODES[now?.to]?.[now.mode] === 'string' ? { mode: MODES[now.to][now.mode], name: now.mode, lock: false } : null;
+        for (let i = 1; now?.resumes && !found && i < all.length; i += 1) if (agentKey(all[i].from, all[i].fromProfile) === key) found = read(all[i + 1]?.cursor ?? 0, all[i].cursor);
+      }
+      return found ? JSON.parse(found.data) : null;
+    } catch { return null; }
   };
-  // was: read before anything is set on the new session (resume sets Codex's and the lock's mode first, which is an event too).
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
   // A chat made by Fork that has not started yet: { from, session, through, cursorId? }, the original's session, the last
   // event the fork holds and the agent's point to cut at.
@@ -1978,8 +2070,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
   // agent's fork point that follows it with no tool call and no message between, and the last event that still belongs
   // to that reply (through). A reply with no point forks only when it is the newest and no turn runs: the agent then
-  // cuts at the end. null: not here.
+  // cuts at the end. null: not here, as for a reply from before the chat's newest switch to another agent (api.switch):
+  // that reply is another agent's, and the session to cut is not.
   const forkPoint = (conversation, at) => {
+    if (at <= switchedAt(conversation.id) || handoverDue(conversation.id)) return null;
     const first = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'update'").get(at, conversation.id);
     let data; try { data = JSON.parse(first?.data ?? 'null'); } catch { data = null; }
     if (data?.sessionUpdate !== 'agent_message_chunk') return null;
@@ -2022,7 +2116,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!copy.open) removeCopy(copy);
   };
   const COPY_NOTE = '[P9: you are a copy of this chat, made from its last finished turn. The chat itself is working on a newer message you have not seen, so your answer may be one turn behind: say so where it matters.]\n\n';
-  const carry = async (session, conversation, options, { config: was, mode } = lastPicks(conversation.id)) => {
+  const restoreFailed = (name) => new Error('The agent could not restore ' + name + ' mode. Nothing was sent. Send your message again to retry, or choose another mode.');
+  const carry = async (session, conversation, options, { config: was, mode: savedMode }, selection) => {
+    const mode = selection?.mode ?? savedMode;
     const set = (configId, value) => setOption(session, configId, value, (result) => result?.configOptions); // O273: on the one chain
     const listed = models(session, conversation.id, options, false), model = was?.model?.current;
     if (listed && typeof model === 'string' && model !== session.models.current && session.models.options.some((o) => o.value === model)) {
@@ -2031,12 +2127,35 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // After the model, as a prompt does: a model can change the effort list.
     for (const p of listed && Array.isArray(was?.pickers) ? was.pickers : []) {
       const o = session.pickers.find((x) => x.id === p?.id);
-      if (!o || p.current === o.current || !o.options.some((x) => x.value === p.current)) continue;
-      try { if (!models(session, conversation.id, await set(o.id, p.current), false)) o.current = p.current; } catch {}
+      const isMode = p.category === 'collaboration_mode';
+      const value = isMode ? (selection?.config.get(p.id) ?? p.current) : p.current;
+      const pick = o?.options.find((x) => x.value === value);
+      if (!pick || value === o.current) continue;
+      try {
+        const restored = await set(o.id, value);
+        if (isMode && restored?.find((option) => option.id === o.id)?.currentValue !== value) throw new Error('Mode unconfirmed');
+        if (!models(session, conversation.id, restored, false)) o.current = value;
+      } catch {
+        if (isMode) throw restoreFailed(pick.name);
+      }
     }
-    // The lock's own mode wins (set before this); otherwise the mode the chat was last in, if it is one of P9's for this agent.
+    // The lock's mode wins. Otherwise restore the chat's last mode if it is one of P9's for this agent.
     // A hidden copy takes none: its first question puts it in the no-write mode, and it stays there.
-    if (!locked && !session.copy && mode !== session.mode && Object.values(MODES[conversation.provider]).includes(mode)) await setMode(session, conversation.provider, mode).catch(() => {});
+    if (!locked && !session.copy && mode !== session.mode && Object.values(MODES[conversation.provider]).includes(mode)) {
+      try {
+        await setMode(session, conversation.provider, mode, false);
+        if (session.mode === mode || fellBack(session, conversation.provider, mode)) return;
+      } catch (error) {
+        // Only the agent's own answer has a code: a set it never answered (it exited, or took too long) says nothing about the
+        // mode. Nor does one whose Claude session ended: it refuses every mode, so the one to go on in is confirmed first.
+        const other = REFUSED[conversation.provider]?.[mode];
+        if (mode === savedMode && Number.isInteger(error?.code) && other && other === session.mode) {
+          const answered = await setMode(session, conversation.provider, other, false).then(() => session.mode === other, () => false);
+          if (answered) { session.refused = mode; return; }
+        }
+      }
+      throw restoreFailed(modeName(conversation.provider, mode));
+    }
   };
   const reject = (request) => {
     const option = request.options?.find((o) => o.kind === 'reject_once') ?? request.options?.find((o) => o.kind === 'reject_always');
@@ -2085,8 +2204,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // agent does not confirm ends it), with no MCP server, every permission refused and every question cancelled; ended after
   // its one answer or WRITE_MS. who: { provider, model, effort } from Settings > Git, or the chat's own (ownWriter). A
   // profile (profile:<id>) runs Claude with that profile's model and key, as its chats do. Not while the agent lock is on.
+  // session: the answer comes from that session of the agent's, resumed, not a new one (agentHandover). ms: its own time
+  // cap. until: a promise that ends it early with the reason it resolves to.
   const WRITE_MS = 180_000, WRITE_MAX = 20_000, writers = new Set();
-  async function writeOnce(who, text, cwd) {
+  async function writeOnce(who, text, cwd, { session = null, ms = WRITE_MS, until } = {}) {
     const pid = typeof who?.provider === 'string' && who.provider.startsWith('profile:') ? who.provider.slice(8) : null;
     const provider = pid ? PROFILE_AGENT : who?.provider;
     if (!Object.hasOwn(MODES, provider ?? '') || (pid && !profiles.get(pid))) return { error: 'writer-unavailable' };
@@ -2108,7 +2229,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       proc.child.stderr.resume();
       const gone = new Promise((_, no) => {
         proc.child.once('exit', () => no(new Error('adapter-exited'))); proc.child.once('error', no);
-        timer = setTimeout(() => no(new Error('timeout')), WRITE_MS);
+        timer = setTimeout(() => no(new Error('timeout')), ms);
+        until?.then((why) => no(new Error(why)));
       });
       gone.catch(() => {});
       const agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(proc.child.stdin), Readable.toWeb(proc.child.stdout)), {
@@ -2119,7 +2241,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       await Promise.race([ask > 1 ? hello(ask).catch(() => hello(1)) : hello(1), gone]);
       let _meta;
       if (pid) { const creds = await Promise.race([profiles.credentials(pid), gone]); _meta = { claudeCode: { options: { env: { ANTHROPIC_BASE_URL: creds.baseUrl, ANTHROPIC_AUTH_TOKEN: creds.key } } } }; }
-      const created = await Promise.race([agent.newSession({ cwd, mcpServers: [], ...(_meta && { _meta }) }), gone]);
+      const at = { cwd, mcpServers: [], ...(_meta && { _meta }) };
+      const created = session ? (await Promise.race([agent.resumeSession({ sessionId: session, ...at }), gone]), { sessionId: session }) : await Promise.race([agent.newSession(at), gone]);
       const set = (configId, value) => Promise.race([agent.setSessionConfigOption({ sessionId: created.sessionId, configId, value }), gone]);
       const narrow = await set('mode', NARROW[provider]);
       if (narrow?.configOptions?.find((o) => o.id === 'mode')?.currentValue !== NARROW[provider]) return { error: 'writer-unavailable' };
@@ -2128,10 +2251,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const m = opts.find((o) => o.id === 'model'), e = opts.find((o) => o.category === 'thought_level');
       if (!pid && m && offers(m, model)) await set(m.id, model);
       if (e && offers(e, who.effort)) await set(e.id, who.effort);
+      out = ''; // only the answer: nothing a resumed session said while it came back
       await Promise.race([agent.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text }] }), gone]);
       return out.trim() ? { text: out.trim() } : { error: 'writer-empty' };
     } catch (error) {
-      return { error: error?.message === 'timeout' ? 'writer-timeout' : 'writer-failed' };
+      return { error: error?.message === 'timeout' ? 'writer-timeout' : ['skipped', 'stopped'].includes(error?.message) ? error.message : 'writer-failed' };
     } finally { clearTimeout(timer); writers.delete(proc); await endTree(proc).catch(() => {}); }
   }
   // The chat's own agent, model and effort as its pickers last showed them (the "chat's own agent" choice in Settings > Git).
@@ -2420,11 +2544,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
 
   // held: a manifest entry with its reattached holder (reattach above): the agent's session is already open, so it is
   // taken back as the last daemon left it instead of resumed or started.
-  async function connect(conversation, held = null) {
+  async function connect(conversation, held = null, selection) {
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
     // PD-1 (d): the user event put the page on Running; 'stopped' takes it off, as after a failed start below.
-    if (profile?.gone) { emit(conversation.id, 'error', { message: PROFILE_ERRORS['profile-gone'] }); emit(conversation.id, 'stopped', { result: 'stopped' }); throw Object.assign(new Error('profile-gone'), { status: 409, reason: 'profile-gone' }); }
+    if (profile?.gone) { emit(conversation.id, 'error', { message: PROFILE_ERRORS['profile-gone'] }); emit(conversation.id, 'stopped', { result: 'stopped', failed: true }); throw Object.assign(new Error('profile-gone'), { status: 409, reason: 'profile-gone' }); }
     // O48: the adapter reads the model name from its own environment only (one outside model per agent process). Not a secret.
     // O39: on a resume the Claude adapter sets the session to the computer's default model (the user's own Claude settings)
     // unless its environment names one. Naming the chat's own model there keeps the resume on it: no switch away and back.
@@ -2433,7 +2557,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The user's own Claude Code or Codex; a missing or too-old one ends the start here, saying how to fix it.
     let cli = {};
     if (!held) try { cli = await cliEnv(conversation.provider); } catch (error) {
-      emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped' });
+      emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped', failed: true });
       throw Object.assign(new Error(error.message), { status: 409, reason: error.message });
     }
     // The check above is the one wait before this start registers itself: a start or Stop that came meanwhile wins.
@@ -2532,6 +2656,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Every meter (desktop, phone, /usage) reads the stored event, so it is sized here, once. session.window is set
     // before the first ACP request, so no update can arrive ahead of it.
     const sizing = conversation.provider === 'claude' ? claudeWindow(agentDirs(os.homedir(), childEnv()).claudeDir, childEnv()).catch(() => null) : null;
+    const resuming = !held && Boolean(conversation.session);
+    let resumeOptions;
     session.handlers = {
       sessionUpdate: async ({ update: raw }) => {
         noteLimit(session, raw?._meta?.['_claude/rateLimit']);
@@ -2553,10 +2679,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // here too, the first tagged with its tool call, the rest not, each listing only the helper's one model. Neither is the
         // chat's: nothing is set, saved or sent, so a resume puts back what the chat was on. ponytail: an agent that really
         // drops models mid-session is read again at its next start.
-        if (update?.sessionUpdate === 'config_option_update' && !update._meta?.claudeCode?.parentToolUseId && !(listed(update.configOptions) < session.listed)) models(session, conversation.id, update.configOptions);
+        // A resume can report startup defaults before the saved settings have been restored.
+        const restoring = resuming && !session.ready;
+        if (update?.sessionUpdate === 'config_option_update' && !update._meta?.claudeCode?.parentToolUseId && !(listed(update.configOptions) < session.listed)) {
+          if (restoring) resumeOptions = update.configOptions;
+          else models(session, conversation.id, update.configOptions);
+        }
         // The agent changed its own mode (Claude's ExitPlanMode, approved): the header, the phone and the next prompt's mode
         // check follow it, as they do a mode P9 set. A helper agent's, tagged with its tool call, is not the chat's.
-        if (update?.sessionUpdate === 'current_mode_update' && !update._meta?.claudeCode?.parentToolUseId && typeof update.currentModeId === 'string'
+        if (!restoring && update?.sessionUpdate === 'current_mode_update' && !update._meta?.claudeCode?.parentToolUseId && typeof update.currentModeId === 'string'
           && Object.values(MODES[conversation.provider] ?? {}).includes(update.currentModeId) && update.currentModeId !== session.mode && !session.setWaits) {
           session.mode = update.currentModeId;
           tellMode(session, conversation.provider);
@@ -2677,6 +2808,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
         else if (told) session.tmpNote = told;
         if (conversation.session) {
+          const was = lastPicks(conversation.id);
           // Joined before the resume, so what the agent sends while resuming reaches this chat; nothing held from an earlier start does.
           if (pool) { session.sessionId = conversation.session; pool.early.delete(session.sessionId); if (!session.stopping) joinPool(pool, session); }
           const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
@@ -2684,9 +2816,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           session.mode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
           session.sessionId = conversation.session;
           // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
-          const was = lastPicks(conversation.id);
-          await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
-          await bounded(carry(session, conversation, resumed?.configOptions, was));
+          // Publish the mode after restore, so a failed start leaves the saved mode available for retry.
+          await bounded(setMode(session, conversation.provider, undefined, false));
+          await bounded(carry(session, conversation, resumed?.configOptions ?? resumeOptions, was, selection));
+          resumeOptions = undefined;
           const label = (item) => item?.options?.find((o) => o.value === item.current)?.name ?? item?.current ?? 'unknown';
           const changes = [];
           if (was.config?.model?.current && was.config.model.current !== session.models?.current) changes.push('Model: ' + label(session.models));
@@ -2696,9 +2829,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             if (previous.current !== current?.current) changes.push('Effort: ' + label(current));
           }
           // With the agent lock on, the mode is the lock's on purpose; that is not a setting that failed to come back.
-          if (!locked && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (Object.keys(MODES[conversation.provider]).find((k) => MODES[conversation.provider][k] === session.mode) ?? session.mode ?? 'unknown'));
+          if (!locked && (!selection?.mode || session.refused) && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (session.refused ? modeName(conversation.provider, session.refused) + ' (now ' + modeName(conversation.provider, session.mode) + ')' : modeName(conversation.provider, session.mode) ?? 'unknown'));
           // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
-          if (session.mode && was.mode !== session.mode) tellMode(session, conversation.provider); else session.told = true;
+          if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
           emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
           if (session.models) emit(conversation.id, 'config', configOf(session));
         } else {
@@ -2722,10 +2855,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           session.forking = false;
           // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
           // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
-          await bounded(setMode(session, conversation.provider, undefined, TELL_START[conversation.provider] || locked));
+          // A switched chat's new agent starts in the mode the switch found for it (api.switch), never its own wider start
+          // mode. Read before anything is set, and a set that fails ends the start: no turn runs in another mode.
+          const mapped = !locked && switchedAt(conversation.id) ? Object.values(MODES[conversation.provider]).find((value) => value === lastPicks(conversation.id).mode) : undefined;
+          await bounded(setMode(session, conversation.provider, mapped, !fork && (TELL_START[conversation.provider] || locked || mapped !== undefined)));
           emit(conversation.id, 'connected', { session: session.sessionId });
-          // A fork keeps the original's model and effort, as a resumed chat keeps its own.
-          if (fork) { await bounded(carry(session, conversation, created.configOptions, was)); if (session.models) emit(conversation.id, 'config', configOf(session)); }
+          // A fork keeps the original's model, effort and mode, as a resumed chat keeps its own. Its mode is told after
+          // that, so a start that fails here leaves the original's to try again.
+          if (fork) {
+            await bounded(carry(session, conversation, created.configOptions, was, selection));
+            if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
+            if (session.models) emit(conversation.id, 'config', configOf(session));
+          }
           else {
             session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
             models(session, conversation.id, created.configOptions);
@@ -2754,7 +2895,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(conversation.id, 'error', { message: missing ? SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.'
         : (session.forking ? 'The fork was not made, so the agent does not have the conversation above. ' : '') + (PROFILE_ERRORS[error?.message] ?? profileError(error, session)), stderr: stderr().slice(-1000) });
       settle(conversation.id, proc, result);
-      emit(conversation.id, 'stopped', { result });
+      emit(conversation.id, 'stopped', { result, failed: true }); // failed: the start did, nobody stopped it, so a limit's resume and a PR's news still go on
       throw Object.assign(new Error('adapter-start-failed'), { status: 502 });
     } finally {
       clearTimeout(timer);
@@ -2848,6 +2989,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   }
 
   async function stopAll() {
+    sweeping += 1;
+    try { return await stopEvery(); } finally { sweeping -= 1; }
+  }
+  async function stopEvery() {
     await recovered;
     // A row still cleanup-failed from startup (its scope query failed) is in no map, so it is swept here (release r2 R2-3).
     const stale = db.prepare("SELECT id FROM conversations WHERE state = 'cleanup-failed'").all().map(({ id }) => id);
@@ -2887,6 +3032,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     await session.starting;
     // a Stop meanwhile sent no prompt; nor did a start handed back (dispatch sets cut too, O275)
     if (session.turn !== turn || session.stopping || session.cut === turn) return refused(409, 'turn-running');
+    // From the agent the chat left being asked for its handover (up to two minutes) until this turn's prompt may go:
+    // 409, so the caller holds the message for the turn's end. A steer that waited here would hold its caller's start,
+    // and Stop All with it.
+    if (session.handing === turn) return refused(409, 'turn-running');
     if (archivedFor(id, body)) return refused(409, 'chat-archived');
     // O275: nor while a setting is unanswered or the lock unconfirmed (admit), read with no await from here to the
     // request: a steer never waits, so a Stop never misses one. 409: the message waits for the turn's end (the caller holds
@@ -3138,12 +3287,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
     changed: () => { projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
-    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
+    stop: (id) => stopConversation(id), restored: (id) => { for (const hook of unarchivedHooks) { try { hook(id); } catch {} } }, settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // The archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       links.drop(id)();
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('sessions:' + id, 'handover:' + id, 'prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pr-wake-off:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
       // And its hidden copies, at once, with what they hold: those askers are told they got no answer.
@@ -3173,8 +3322,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The watcher (telemetry.mjs) reads a live chat's CPU and peak memory from its systemd scope: the unit, or null.
     // A shared scope is read only while one chat uses it, so a turn's numbers are never another chat's.
     scopeOf: (id) => scopeUnit(live.get(id)),
-    // The live chats with a scope of their own, for the memory guard.
-    scopes: () => [...live].flatMap(([id, s]) => { const unit = scopeUnit(s); return unit ? [{ id, title: row(id)?.title, unit }] : []; }),
+    // The live chats with programs of their own, for the memory guard. unit: the scope, or where there are none the pid of
+    // the first program of the chat's tree (own-programs.mjs).
+    scopes: () => [...live].flatMap(([id, s]) => { const unit = process.platform === 'linux' ? scopeUnit(s) : s.shared && s.shared.users.size !== 1 ? null : s.proc.child.pid && String(s.proc.child.pid); return unit ? [{ id, title: row(id)?.title, unit }] : []; }),
     // The chats with a turn running, for the black box's heartbeat: ids, the open tool call's kind and the scope (Linux) or
     // job status file (Windows) to read. A shared process has no status file.
     running: () => [...live].filter(([, s]) => s.turn).map(([chat, s]) => ({ chat, turn: s.turn, tool: toolNow(s), unit: scopeUnit(s),
@@ -3267,6 +3417,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // lists (O47): { agent: { model, pickers, def, at, state } | null }; state 'loading' while this run's one fresh read is on.
     writeOnce, ownWriter,
     installed: async (provider) => Boolean(adapterOverride || await found(BINARY[provider]).catch(() => false)), // Claude and Codex too: P9 ships none
+    quoted, // another chat's text as prompt() will send it, for a length checked before anything changes
     lists: (fresh) => { if (fresh) freshLists(); return Object.fromEntries(Object.keys(MODES).map((agent) => [agent, lists[agent] || readState[agent] ? { ...lists[agent], mark: markOf(agent, lists[agent]), state: readState[agent] ?? 'kept' } : null])); },
     offeredModes: () => offered, // review 670 #6
     search, // O200
@@ -3312,11 +3463,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(session?.tasks?.size && { tasks: session.tasks.size, taskList: taskList(session) }),
           preview: meta.preview,
           askable: prefMap.get('askable:' + c.id) === 'on',
+          ...(prefMap.has('pr-wake-off:' + c.id) && { prWake: false }),
           ...(linkMap.has(c.id) && { links: linkMap.get(c.id) }),
           ...(prefMap.get('prime:' + c.id) === 'on' && { front: true }),
           ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
           ...(repo !== null && { repo }),
           ...(paused && { paused: true }),
+          ...(prefMap.has('limit-wait:' + c.id) && { limit: limitView(db, c.id) }),
           ...(prefMap.has('sprint-close:' + c.id) && { sprintClosed: true }),
           ...(profile && { profile }),
           goal: goalNow(c.id),
@@ -3448,6 +3601,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let conversation = ID.test(id) && row(id);
       if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
       if (archivedFor(id, body)) { release(); return refused(409, 'chat-archived'); }
+      const agentAt = switchedAt(id); // the chat's agent as read here; a switch (api.switch) before this prompt claims the chat refuses it
       let images = body?.images ?? [];
       const files = body?.files ?? [];
       if (typeof body?.text !== 'string' || !imagesOk(images) || !filesOk(files) || images.length - photos(images).length + files.length > MAX_FILES || (files.length && !attachDir) || (!body.text.trim() && !images.length && !files.length) || body.text.length > MAX_TEXT) { release(); return refused(400, 'request-refused'); }
@@ -3643,6 +3797,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (stopped.status !== 200) { release(); return stopped; }
         if (!['idle', 'running', 'stopped'].includes(row(id).state)) { release(); return refused(409, row(id).state); }
       }
+      if (switchedAt(id) !== agentAt) { release(); return refused(409, 'stopping'); } // switched while this waited: conversation is the old agent's
       setState(id, 'turn');
       bump(id, 'turn'); // U11 hooks: a settle asked before this prompt claimed the chat never starts (#648 r1b 2)
       const claim = randomUUID(); claims.set(id, claim);
@@ -3676,8 +3831,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // saved: the message is in the chat already, so whoever sent it does not send it again.
       const unsent = (status, error) => ({ ...refused(status, error), saved: true });
       let session;
-      try { session = await connect(conversation); } catch (error) { release(); return unsent(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
+      const selection = solo ? undefined : { mode: MODES[conversation.provider][body.mode], config: new Map(picks) };
+      try { session = await connect(conversation, null, selection); } catch (error) { release(); return unsent(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
       release();
+      // Set when the resume was refused the saved mode and went on in a narrower one: for this message only.
+      const refusedMode = session.refused;
+      session.refused = undefined;
       // #540 review 11 and 12: every way this start can end before its turn (a Stop, a refused or timed-out setting, a device
       // revoked meanwhile, a throw) leaves through this one exit (finally, below): the chat is back to running, and an Interrupt
       // held meanwhile (sendNow) goes then, not after the chat's next turn. drain checks each held message's own authority, so
@@ -3709,7 +3868,20 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // A question to the user that the agent raised on its own stays open: another chat's question does not decline it.
         if (solo && session.pending.size) return unsent(409, 'waiting-on-user');
         if (solo) session.back ??= session.mode;
+        // The model first: whether Auto can run depends on the model this message goes to, not the one it leaves.
+        if (body.model && (body.model !== session.models?.current || session.setWaits)) {
+          if (!session.models?.options.some((o) => o.value === body.model)) {
+            emit(id, 'error', { message: 'This agent does not offer that model; nothing was sent.', ends: true }); return unsent(400, 'model-unknown');
+          }
+          try {
+            const model = body.model;
+            await setOption(session, 'model', model, (result) => { if (!models(session, id, result?.configOptions)) { session.models.current = model; emit(id, 'config', configOf(session)); } modeAfterModel(session, conversation.provider, result); }, 5000);
+          } catch { emit(id, 'error', { message: 'The model could not be set; nothing was sent.', ends: true }); return unsent(500, 'model-failed'); }
+        }
         want = locked || solo ? NARROW[conversation.provider] : (body.mode && MODES[conversation.provider][body.mode]) || session.back;
+        // A message that asks for the mode the resume was refused goes in the session's. Said after the model is set, so the
+        // window ends its pick; a later pick is asked for again.
+        if (want && want === refusedMode) { want = session.mode; tellMode(session, conversation.provider, refusedMode, true); }
         if (want && (want !== session.mode || session.setWaits)) {
           // A solo's set is quiet: the window's pill and a later resume keep the chat's own mode.
           try { await setMode(session, conversation.provider, want, !solo, 5000); }
@@ -3718,15 +3890,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (!solo) session.back = undefined;
         // MC-3: a prompt with no mode, or with the one the session is already in, set none; the pill learns it here once.
         if (!solo && !session.told && session.mode) tellMode(session, conversation.provider);
-        if (body.model && (body.model !== session.models?.current || session.setWaits)) {
-          if (!session.models?.options.some((o) => o.value === body.model)) {
-            emit(id, 'error', { message: 'This agent does not offer that model; nothing was sent.', ends: true }); return unsent(400, 'model-unknown');
-          }
-          try {
-            const model = body.model;
-            await setOption(session, 'model', model, (result) => { if (!models(session, id, result?.configOptions)) { session.models.current = model; emit(id, 'config', configOf(session)); } }, 5000);
-          } catch { emit(id, 'error', { message: 'The model could not be set; nothing was sent.', ends: true }); return unsent(500, 'model-failed'); }
-        }
         const setPicker = (picker, value) => setOption(session, picker.id, value, (result) => {
           if (!models(session, id, result?.configOptions)) { picker.current = value; emit(id, 'config', configOf(session)); }
         }, 5000);
@@ -3770,7 +3933,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const turn = session.turn = randomUUID();
       // MC-15: the folder's state as the turn starts; Shell edits at its end are what changed since (shell-edits.mjs).
       const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set(), runs: new Map() };
-      session.starting = shellFrom; // O252: the prompt goes when this settles; a steer meanwhile waits for it (steer)
+      // Taken in dispatch, after the agent the chat left has written its own part (agentHandover); sentAt: this message's event.
+      const handing = !bare && !TYPED_COMMAND.test(body.text.trimStart()), sentAt = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor;
+      // The agent a switched chat left writes its handover before the prompt goes; a stop or a skip ends the wait.
+      let began; const asked = new Promise((resolve) => { began = () => { session.handing = turn; resolve(); }; });
+      const ready = handing ? shellFrom.then(() => agentHandover(id, session.cwd, () => session.cut === turn || live.get(id) !== session || session.stopping, began)) : shellFrom;
+      // A steer waits for the prompt as before, but for a handover only until its writer is asked: from there it is refused (steer).
+      session.starting = handing ? Promise.race([ready, asked]).catch(() => {}) : shellFrom;
       act(id);
       // O176: a prompted turn ends the unprompted run; the agent's next one has a new ID (ownRun), never the old one back.
       session.unprompted = null;
@@ -3789,9 +3958,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let told = solo || bare || (!fromFor(body, id) && /^\/[\w-]+(\s|$)/.test(body.text.trimStart())) ? [] : waitingFor(id).splice(0);
       if (told.length) keepWaiting(id);
       const cutLine = bare ? null : takeCut(id);
+      // Not in front of a command (an adapter reads one only from the first text): the chat's next message carries it.
+      const handedTo = agentKey(conversation.provider, profileOf(id));
+      let handedOver = null;
       // Built in dispatch, after its last await, so a script's note to a chat archived meanwhile is left out (archivedFor).
       // With notes in front, the message itself says who sent it too: the user's is not left to read as the last note's.
-      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body, id) ? [{ type: 'text', text: lineFor(body, id) }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) + (solo ? ASK_NOTE + (copyOf(id) ? COPY_NOTE : '') : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
+      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body, id) ? [{ type: 'text', text: lineFor(body, id) }] : []), ...(handedOver ? [{ type: 'text', text: handedOver }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) + (solo ? ASK_NOTE + (copyOf(id) ? COPY_NOTE : '') : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
@@ -3817,7 +3989,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // need asking for again.
       // A handed-back start's turn is cut, so a steer that waited on its snapshot is refused (steer), not sent to an agent
       // with no turn while the start's Shell edits finish.
-      const handBack = (message, why = 'stopped') => {
+      const handBack = (message, why = 'stopped', ends = false) => {
         session.cut = turn;
         // Round 3: a batch of several senders goes back as its messages, each with its own sender, as the drain hands back.
         if (parts) unheld(id, parts, why);
@@ -3825,14 +3997,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // takes it back; it is said in the chat as Not sent. idle: the chat shows its first line only.
         else emit(id, 'unheld', { id: turn, text: body.text, why: body.when === 'idle' ? 'refused' : why, ...(senders.has(body) && { from: senders.get(body) }), ...(body.when === 'idle' && { idle: true }) });
         if (message || images?.length) emit(id, 'error', { message: (message ?? 'Nothing was sent.') + (images?.length ? ' Attach its files again.' : ''), ends: true });
-        throw Object.assign(new Error(message ?? 'stopping'), { told: true });
+        throw Object.assign(new Error(message ?? 'stopping'), { told: true, ...(ends && { stopped: true }), ...(ends && !message && !images?.length && { ends: true }) });
       };
       let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
       const dispatch = async () => {
-        await shellFrom;
+        // The mark stays until here, past a writer that ended at once: a steer let through in between would pass this prompt.
+        let waited; try { waited = await ready; } finally { if (session.handing === turn) session.handing = null; }
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
         // await from it to the prompt, so a toggle is either seen here or reaches the agent after the prompt.
         if (session.setWaits) await settled(session);
+        // A Stop while the agent the chat left wrote its handover: the message reached no agent, so it goes back to its
+        // box with its notes, and the turn ends here (the chat lives on, so no exit ends Working for it).
+        if (session.cut === turn && handing && waited === true && !gone()) handBack(null, 'stopped', true);
         if (session.cut === turn) return { stopReason: 'cancelled' };
         // A stop meanwhile: the message is handed back, not lost. At shutdown it is not (the restart's cut line says it).
         if (gone()) { if (closing) throw new Error('stopping'); handBack(null); }
@@ -3845,6 +4021,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         for (const n of dropped) emit(id, 'unheld', { id: randomUUID(), text: n.text, why: 'chat-archived', from: 'p9' });
         // Refused here, the prompt's user event is already written (only the note read refuses before it): Not sent follows it.
         if (archivedFor(id, body)) handBack(null, 'chat-archived');
+        if (handing) handedOver = takeHandover(id, sentAt);
         const prompt = build(told.length > 0 && !mixed.has(body));
         session.heard?.forEach((m) => { m.copied = true; });
         // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
@@ -3868,8 +4045,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             return done({ stopReason: 'cancelled' });
           }
           untake(id, turn); // O214: a failed turn is not a message that arrived
+          // A Stop that handed its message back on a chat that lives on: the turn ends as a stopped one does, here, after
+          // its Shell edits, so the chat is free for the next message as its end is seen.
+          // Its hooks are a stopped turn's too, not a failed one's: a worker's starter is not told it failed. With files to
+          // attach again the error line has already ended the turn on screen, so only the hooks run.
+          if ((error?.ends || error?.stopped) && session.turn === turn) { ended = { stopReason: 'cancelled' }; if (error.ends) emit(id, 'turn-end', { stopReason: 'cancelled', ...(session.cutWhy && { reason: session.cutWhy }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), undefined, 'cancelled'); } catch {} } }
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
-          if (session.turn === turn) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
+          if (handedOver && !handoverDue(id) && agentKey(row(id)?.provider, profileOf(id)) === handedTo) oweHandover(id); // nor the handover, unless the chat was switched again
+          if (session.turn === turn && !ended) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
           if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
           if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {
@@ -3890,7 +4073,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // prompt sets its mode itself. With more waiting, that prompt is next and this would be a wasted set.
           const to = locked ? modeFor(conversation.provider) : session.back;
           // A hidden copy has no mode of its own to go back to: whatever its agent does unprompted stays read-only.
-          if (!more && to && !session.copy && live.get(id) === session && !session.stopping) setMode(session, conversation.provider, to).catch(() => {});
+          if (!more && to && !session.copy && live.get(id) === session && !session.stopping) {
+            setMode(session, conversation.provider, to).catch(() => {
+              if (live.get(id) !== session || session.stopping || row(id)?.state === 'turn') return;
+              emit(id, 'error', { message: 'The agent could not restore ' + modeName(conversation.provider, to)
+                + ' mode after answering another chat. Send your next message to try again.' });
+            });
+          }
         }
         // Nor after a turn that answered another chat: its asker has the reply, and it was not the parent's task.
         else if (!more && !session.stopping && ended?.stopReason !== 'cancelled') for (const hook of settledHooks) { try { hook(id, Boolean(ended)); } catch {} }
@@ -3921,7 +4110,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async cancel(id, by, now, reason) {
       const session = ID.test(id) && live.get(id);
       // A Stop also ends the chat's wait for its usage to reset, the only thing to stop when nothing runs.
-      const dropped = !now && ID.test(id) && dropWait(db, id);
+      const dropped = !now && ID.test(id) && dropWait(db, id, { stopped: true, tell: reason !== 'stop-chat' });
+      if (dropped || (!now && limitView(db, id))) tellLimit(id); // a wait that was not going by itself is cancelled too
       if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return dropped ? { status: 200, ok: true } : refused(409, 'no-turn');
       // A question or approval still open is declined, prompted turn or not, so the agent's wait on it ends.
       cancelAsks(session, id);
@@ -4027,6 +4217,117 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (body?.close) emit(id, 'closed');
       return { status: result === 'stopped' ? 200 : 500, result };
     },
+    // Switch: the chat goes on with another agent, or with a provider profile's model, and keeps its thread, folder and
+    // rules. No agent starts here: the new one starts with the chat's next message, which carries the handover
+    // (handover.mjs) in front of it. An agent the chat ran on before gets its own session back, and only what happened
+    // since it left. Refused with nothing written: with the agent lock on, during a turn, while the agent waits on the
+    // user or has background tasks, for an agent signed out or with none of its plan left, and when no mode of the new
+    // agent is as narrow as the chat's, so a switch never widens what the chat may do. A model is named only with a
+    // profile; any other agent's model and effort come with the next message, as on every message.
+    // limits: GET /usage's. by: 'user', or the chat whose agent asked. body.mode: the mode the user's window shows.
+    // Skip, while the agent the chat left writes its handover: the message goes on with P9's own record.
+    skipHandover(id) { const skip = writing.get(id); skip?.(); return skip ? { status: 200 } : refused(409, 'not-writing'); },
+    async switch(id, body, { limits = null, by = 'user' } = {}) {
+      await recovered;
+      await live.get(id)?.warm?.done;
+      if (!ID.test(id) || !row(id)) return refused(404, 'unknown-conversation');
+      const to = body?.provider, chosen = body?.profile === undefined ? null : profiles.get(body.profile);
+      if (!PROVIDERS.has(to) || (body.mode !== undefined && typeof body.mode !== 'string') || (body.profile !== undefined ? to !== PROFILE_AGENT || !chosen || !chosen.models.includes(body.model) : body.model !== undefined)) return refused(400, 'request-refused');
+      const profile = chosen && { id: chosen.id, name: chosen.name, model: body.model }, toKey = agentKey(to, profile);
+      if (closing) return refused(503, 'shutting-down');
+      if (switching.has(id)) return refused(409, 'turn-running');
+      // Every check, with no await between it and the write: run again after the stop, so a message sent meanwhile wins.
+      const check = () => {
+        const c = row(id), session = live.get(id), was = profileOf(id);
+        if (!c) return refused(404, 'unknown-conversation'); // deleted while this waited on its stop
+        if (agentKey(c.provider, was) === toKey) return refused(400, 'request-refused');
+        if (c.archived === 1) return refused(409, 'chat-archived');
+        if (locked) return refused(409, 'agent-lock-on');
+        if (handedOff(id)) return refused(409, 'handed-off');
+        if (session?.pending.size) return refused(409, 'waiting-on-user');
+        if (c.state === 'turn' || (session && (session.turn || session.quiet || session.marked || session.ghost || session.compacting || session.held.length || session.queued.length))) return refused(409, 'turn-running');
+        if (!['idle', 'running', 'stopped'].includes(c.state)) return refused(409, c.state);
+        if (session?.tasks?.size) return refused(409, 'tasks-running');
+        const no = profile ? null : noRoom(limits, to);
+        if (no) return { ...refused(409, 'provider-refused'), ...no };
+        // The user's own switch says what the window's Mode menu shows, so a mode picked there and not sent yet counts: the
+        // agent hears of a pick only with the next message. With none sent (an agent's switch), or one that is not this
+        // agent's, the chat's own report decides, which is also what a message with no pick of its own would run in.
+        const shown = by === 'user' && (body.mode === 'Plan' || Object.hasOwn(TIER[c.provider], body.mode ?? '')) ? body.mode : null;
+        const said = shown && Object.hasOwn(TIER[c.provider], shown) ? shown : api.info(id).mode ?? lastOf(id, 'mode')?.name;
+        // An agent whose plan mode is a switch of its own, beside its modes (Codex): with it on the chat only plans, so it
+        // counts as the narrowest tier whatever mode is under it. The window names it Plan by its own reading of the
+        // agent's pickers; the report is read by the picker's value.
+        const plans = shown ? shown === 'Plan' : (lastPicks(id).config?.pickers ?? []).some((p) => p?.category === 'collaboration_mode' && /plan/i.test(String(p.current)));
+        const fromMode = TIER[c.provider][said] === undefined ? Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === START[c.provider]) : said, tier = plans ? 0 : TIER[c.provider][fromMode];
+        // A switch straight back to the agent the chat just left, with nothing sent to the one between (a cancelled
+        // switch): the chat gets the mode it had there, not the narrower one the agent between could offer.
+        let back; try { back = JSON.parse(db.prepare("SELECT json_set(json_remove(data, '$.handover'), '$.cursor', cursor) AS data FROM events WHERE conversation = ? AND type = 'switched' AND json_valid(data) ORDER BY cursor DESC LIMIT 1").get(id)?.data ?? 'null'); } catch { back = null; }
+        const undo = back && agentKey(back.from, back.fromProfile) === toKey && modesIn(to, offered).includes(back.fromMode)
+          && !db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? LIMIT 1").get(id, back.cursor);
+        // Unless the Mode menu shows a narrower one, picked on the agent between and not sent: that pick holds.
+        const picked = undo && shown && shown !== back.mode && tier < TIER[to][back.fromMode];
+        const mode = undo && !picked ? back.fromMode : modeUnder(to, tier, offered);
+        return mode === undefined ? refused(409, 'mode-refused') : { c, was, mode, fromMode, narrowed: TIER[to][mode] < tier };
+      };
+      let plan = check();
+      if (plan.status) return plan;
+      switching.add(id);
+      try {
+        if (live.get(id) || plan.c.state === 'running') {
+          const result = await stopConversation(id, { quiet: true, by: { by: 'switch' } }); // its work goes on with the new agent: no settle
+          if (result !== 'stopped') return { status: 500, error: 'stop-failed', result };
+          plan = check();
+          if (plan.status) return plan;
+        }
+        const { c, was, mode, fromMode, narrowed } = plan;
+        flushChunks(id);
+        // Each agent the chat ran on keeps its session for a switch back, with how far into the chat it has seen. The
+        // agent it leaves has seen up to here once it took its handover in. One that did not has seen no more than
+        // before: its entry stays as it was, and an agent that never started has none and starts anew with all of it.
+        const sessions = { ...keptPref('sessions:' + id) }, fromKey = agentKey(c.provider, was);
+        if (c.session && !handoverDue(id)) sessions[fromKey] = { session: c.session, seen: db.prepare('SELECT cursor FROM events WHERE conversation = ? ORDER BY cursor DESC LIMIT 1').get(id)?.cursor ?? 0 };
+        else if (sessions[fromKey]?.session !== c.session) delete sessions[fromKey];
+        const kept = sessions[toKey], session = typeof kept?.session === 'string' && Number.isSafeInteger(kept.seen) ? kept.session : null;
+        if (!session) delete sessions[toKey];
+        const parsed = (e) => { try { return { cursor: e.cursor, type: e.type, data: JSON.parse(e.data) }; } catch { return null; } };
+        const since = session ? kept.seen : 0;
+        const read = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? AND (type IN ('user', 'switched') OR (type = 'update'
+          AND CASE WHEN json_valid(data) THEN data ->> '$.sessionUpdate' END IN ('agent_message_chunk', 'tool_call', 'tool_call_update', 'plan'))) ORDER BY cursor DESC LIMIT ?`).all(id, since, HANDOVER_ROWS + 1);
+        const earlier = read.length > HANDOVER_ROWS, rows = read.slice(0, HANDOVER_ROWS).reverse().map(parsed).filter(Boolean);
+        const first = since ? null : parsed(db.prepare("SELECT cursor, type, data FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor LIMIT 1").get(id) ?? { data: '' });
+        const at = notesOf(id), notes = at && sprintFiles.fileOf(at.lead, at.name);
+        // Quoted, so nothing in the history passes as a line of P9's; shortened until the event that keeps it is one event.
+        let text = '';
+        for (let max = HANDOVER_MAX - AGENT_MAX; max >= 2000; max = Math.floor(max / 2)) {
+          text = quoted(handover({ rows, first, since, earlier, leaving: agentLabel(c.provider, was), goal: goalNow(id), notes, chat: id, max }));
+          if (Buffer.byteLength(JSON.stringify(text)) <= MAX_EVENT - 2048) break;
+        }
+        const model = lastOf(id, 'config')?.model, fromModel = model?.options?.find?.((o) => o.value === model.current)?.name ?? model?.current;
+        // The agent the chat leaves writes its own handover at the next message (agentHandover), unless it cannot: it has no
+        // session that saw this chat to its end, or it is signed out or out of plan, which only this reading knows.
+        const unwritten = !(c.session && !handoverDue(id)) ? 'no-session' : was ? null : noRoom(limits, c.provider)?.why ?? null;
+        const data = { from: c.provider, to, ...(was && { fromProfile: { id: was.id, name: was.name, model: was.model } }), ...(typeof fromModel === 'string' && fromModel && { fromModel }), ...(profile && { profile }),
+          mode, ...(fromMode && { fromMode }), ...(narrowed && { narrowed: true }), by, ...(session && { resumes: true }), ...(unwritten && { unwritten }), ...(text && { handover: text }) };
+        const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'), drop = db.prepare('DELETE FROM prefs WHERE key = ?');
+        // One write: the chat's agent, its session, its profile, the sessions kept and the handover owed change together or not at all.
+        let waited = false;
+        const written = emit(id, 'switched', data, () => {
+          db.prepare('UPDATE conversations SET provider = ?, session = ? WHERE id = ?').run(to, session, id);
+          put.run('sessions:' + id, JSON.stringify(sessions));
+          if (profile) put.run('profile:' + id, JSON.stringify(profile)); else drop.run('profile:' + id);
+          if (text) put.run('handover:' + id, 'true'); else drop.run('handover:' + id);
+          drop.run('fork:' + id); // a fork not started yet: the new agent has no session to cut, and gets the history as the handover
+          waited = endWait(db, id);
+        }, true);
+        if (!written) return refused(500, 'switch-failed');
+        if (waited) tellLimit(id);
+        gauges.delete(id);
+        // The mode the new agent starts in (connect), and what every screen's mode pill shows until it does.
+        emit(id, 'mode', { mode: MODES[to][mode], name: mode, lock: false });
+        return { status: 200, provider: to, ...(profile && { profile }), mode, ...(narrowed && { narrowed: true }), resumes: Boolean(session) };
+      } finally { switching.delete(id); }
+    },
     // Hand off (PH5): the chat stops and gives server.mjs the command that resumes its Claude Code session with Remote
     // Control, and the folder to run it in (Claude Code keeps sessions per folder). The adapter's session ID is the CLI's
     // own. Claude only: Codex has no Remote Control. The session must be a UUID, as it is typed into a shell.
@@ -4034,7 +4335,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       await recovered;
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
-      if (conversation.provider !== 'claude' || !ID.test(conversation.session ?? '') || ['moving', 'moved'].includes(conversation.state)) return refused(409, 'handoff-unavailable');
+      if (conversation.provider !== 'claude' || !ID.test(conversation.session ?? '') || ['moving', 'moved'].includes(conversation.state) || switching.has(id)) return refused(409, 'handoff-unavailable');
       // PD-1 (a): the terminal's claude runs on this computer's own sign-in, not the profile's service and key, so a
       // profile chat stays in P9. The page shows the message as a notice. No ledger error: the turn may still be running,
       // and an error event ends it, on the page and in telemetry, which would then count its reply as a second turn.
@@ -4046,6 +4347,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!cwd) return refused(409, 'folder-unavailable');
       const result = await stopConversation(id, { quiet: true }); // its work goes on in the terminal: no settle
       if (result !== 'stopped') return { status: 500, error: 'stop-failed', result };
+      // Switched to another agent while this waited: the session read above is no longer the chat's.
+      const now = row(id);
+      if (!now) return refused(404, 'unknown-conversation'); // or deleted
+      if (now.provider !== conversation.provider || now.session !== conversation.session || profileOf(id)) return refused(409, 'handoff-unavailable');
       emit(id, 'handed-off', { session: conversation.session });
       return { status: 200, session: conversation.session, cwd,
         command: 'claude --resume ' + conversation.session + ' --remote-control' };
@@ -4087,6 +4392,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // A7 Delegate (delegate.mjs). info: one chat as the tools need it; mode is the name in MODES, null until its agent runs.
     // A2 step 5: the chat's goal as its agent last said it, or null (none, or cleared).
     goal: (id) => (ID.test(id ?? '') ? goalNow(id) : null),
+    tellLimit: (id) => { if (row(id)) tellLimit(id); },
     lastGoal: (id) => (GOALS[row(id)?.provider] ? goalOfLastRun(id) : null), // the goal its last agent run held
     info(id) {
       const c = ID.test(id ?? '') && row(id);
@@ -4141,10 +4447,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     macroHooks: (h) => { macroHook = h; }, // server.mjs: createMacros().hooks (settle)
     githubCache: (c) => { githubRefs = c; }, // server.mjs: createGithubCache (user message #N facts)
     lastMode,
+    workedAt: (id) => workedStmt.get(id)?.at ?? null, // used, less the notes it was only handed
     // The chat's last run was ended on purpose (a Stop, its tab closed) and nothing ran since: P9's own timers leave it
     // stopped. Not when P9 stopped it itself (idle, memory: by) or was closing (quit).
-    halted: (id) => { if (live.get(id)?.turn) return false;
-      const end = db.prepare("SELECT type, data ->> '$.stopReason' AS reason FROM events WHERE conversation = ? AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL ORDER BY cursor DESC LIMIT 1").get(id);
+    // forWake (a PR's news): a start that failed is not the user's Stop.
+    halted: (id, forWake) => { if (live.get(id)?.turn) return false;
+      const end = db.prepare("SELECT type, data ->> '$.stopReason' AS reason FROM events WHERE conversation = ?1 AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL AND (?2 = 0 OR data ->> '$.failed' IS NULL) ORDER BY cursor DESC LIMIT 1").get(id, forWake ? 1 : 0);
       return end?.type === 'stopped' || end?.reason === 'cancelled'; },
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to
     pause(lead) { if (pausedOf(lead)) return false; setPaused(lead, []); wakeAll('paused'); return true; },
@@ -4328,6 +4636,41 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     relay(id, body) { relayed.add(body); return api.prompt(id, body); },
     // P9's line into the running turn; refused, never held for the turn's end, by an agent that takes none (asks.mjs's timer).
     steerIn(id, text) { const body = { text, when: 'steer' }; steerOnly.add(body); return api.prompt(id, body, undefined, 'p9'); },
+    // A PR's news (pr-wake.mjs): P9's message, shown as one line. Only into an idle or stopped chat, so it never
+    // joins a turn, except (along) into the turn the user's answer to an Ask just started.
+    async woken(id, text, line, along) {
+      const body = { text, when: along ? 'steer' : 'idle' }; if (along) steerOnly.add(body); wokenBy.set(body, line);
+      const from = db.prepare('SELECT COALESCE(MAX(cursor), 0) AS c FROM events').get().c, sent = await api.prompt(id, body, undefined, 'p9');
+      if (sent.status < 300) return sent;
+      // saved: refused after the message was written into the chat (its agent, mode or model), so it is not sent again.
+      return { ...sent, saved: sent.saved || Boolean(db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'user' AND json_valid(data) AND data ->> '$.text' = ?").get(id, from, text)) };
+    },
+    wakeLine: (id, text) => emit(id, 'woken', { text }),
+    // Whether that news may wake the chat: 'never' (archived, moved, handed off, turned off for it, stopped on purpose or
+    // for memory), 'busy' (a turn or something waiting on it), 'own' (it hears by itself) or 'ready'.
+    wakeable(id) {
+      const c = ID.test(id ?? '') && row(id);
+      if (!c || c.archived || ['moving', 'moved'].includes(c.state) || api.laneOf(id) || handedOff(id) || !api.prWake(id)) return 'never';
+      const session = live.get(id);
+      if (['turn', 'stopping'].includes(c.state) || session?.turn || unpromptedOn(id) || session?.compacting || session?.held.length || session?.queued.length || session?.pending.size) return 'busy';
+      const end = db.prepare("SELECT data ->> '$.by' AS by FROM events WHERE conversation = ? AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.quit' IS NULL AND data ->> '$.failed' IS NULL ORDER BY cursor DESC LIMIT 1").get(id);
+      if (api.halted(id, true) || end?.by === 'memory') return 'never';
+      return session?.tasks?.size || db.prepare('SELECT 1 FROM schedules WHERE paused = 0 AND (chat = ?1 OR owner = ?1)').get(id) ? 'own' : 'ready';
+    },
+    // The chat menu's switch for that chat, kept in prefs under pr-wake-off:<chat>; on unless turned off.
+    prWake: (id) => db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('pr-wake-off:' + id) === undefined,
+    setPrWake(id, body) {
+      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
+      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');
+      if (body.on) db.prepare('DELETE FROM prefs WHERE key = ?').run('pr-wake-off:' + id);
+      else db.prepare("INSERT OR REPLACE INTO prefs (key, value) VALUES (?, 'off')").run('pr-wake-off:' + id);
+      emit(id, 'pr-wake', { on: body.on });
+      return { status: 200, on: body.on };
+    },
+    // When anything was last sent to the chat: the start of its turn, or of the one before.
+    lastPrompt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.at ?? 0,
+    // When the user last wrote in the chat (never P9 or another chat).
+    lastWord: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.at ?? 0,
     // Open to questions: the user's mark on a chat, kept in prefs under askable:<chat>.
     askable: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('askable:' + id)?.value === 'on',
     // The front chat (CAPCOM-PLAN phase 3): the user's master chat, marked once at create (prefs prime:<chat>, v0.1.9's key).
@@ -4486,6 +4829,30 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       db.prepare("INSERT INTO prefs (key, value) VALUES ('git-writer', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v));
       return { status: 200, body: api.gitWriter() };
     },
+    // Settings > Git: the person's own words the pull request view marks as personal, one a line. Only that view and that
+    // page read them: no agent tool, no log and nothing sent to GitHub has them (SECURITY.md § Pull request marks).
+    prWords: () => ({ words: db.prepare("SELECT value FROM prefs WHERE key = 'pr-words'").get()?.value ?? '' }),
+    setPrWords(body) {
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'words' || typeof body.words !== 'string' || body.words.length > 5000) return refused(400, 'request-refused');
+      db.prepare("INSERT INTO prefs (key, value) VALUES ('pr-words', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(body.words);
+      return { status: 200, body: { ok: true } }; // not the words: the ledger keeps an answer for a week
+    },
+    // What the person dismissed in one pull request's view (github-marks.tsx): the page's hashes of a find and its line,
+    // never the text. As with the words, no agent tool reads or sets them.
+    // ponytail: the newest 2,000 for a pull request; one dropped past that is flagged again, never hidden.
+    prDismissed({ repo, number }) {
+      if (typeof repo !== 'string' || !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo) || !Number.isSafeInteger(number) || number < 1) return refused(400, 'request-refused');
+      return { status: 200, body: { keys: JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(`pr-dismissed:${repo.toLowerCase()}#${number}`)?.value ?? '[]') } };
+    },
+    setPrDismissed(body) {
+      const { repo, number, key, on, ...rest } = Object(body), was = api.prDismissed({ repo, number });
+      if (was.status !== 200 || typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key) || typeof on !== 'boolean' || Object.keys(rest).length) return refused(400, 'request-refused');
+      const keys = was.body.keys.filter((k) => k !== key), at = `pr-dismissed:${repo.toLowerCase()}#${number}`;
+      if (on) keys.push(key);
+      if (keys.length) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(at, JSON.stringify(keys.slice(-2000)));
+      else db.prepare('DELETE FROM prefs WHERE key = ?').run(at);
+      return { status: 200, body: { ok: true } };
+    },
     // git-actions.mjs write: the writer for chat id now (Settings > Git, else the chat's own), with the style.
     gitWriterFor: (id) => { const g = api.gitWriter(); return g.provider ? g : ownWriter(id) && { ...ownWriter(id), style: g.style }; },
     // O197: how each kind of P9 notice reaches a parent chat: 'note' (starts no turn) or 'message' (starts or joins its turn,
@@ -4513,14 +4880,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // #646: Settings > Chats, "Stop idle chats after": the minutes a running chat sits unused before idle-stop.mjs stops
     // it quietly (its next prompt resumes it); 0 never. Unset is the default, 61 (past the 1 h prompt cache). Kept in
     // prefs under 'stop-after'.
-    stopAfter: () => { const v = db.prepare("SELECT value FROM prefs WHERE key = 'stop-after'").get()?.value, n = Number(v ?? 61); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : 61; },
+    stopAfter: () => { const v = db.prepare("SELECT value FROM prefs WHERE key = 'stop-after'").get()?.value, n = Number(v ?? STOP_AFTER); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : STOP_AFTER; },
     setStopAfter(minutes) { db.prepare("INSERT INTO prefs (key, value) VALUES ('stop-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(minutes)); return this.stopAfter(); },
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
     isLive: (id) => live.has(id),
-    // The live chats, any chat mid-turn, stopping or moving, and every chat above them: all idle-stop and the memory guard read.
-    liveFamily: () => { const rows = db.prepare('SELECT id, parent, state FROM conversations').all(), up = new Map(rows.map((c) => [c.id, c.parent])), ids = new Set();
-      for (const c of rows) if (live.has(c.id) || ['turn', 'stopping', 'moving'].includes(c.state)) for (let at = c.id, n = 0; at && !ids.has(at) && n < 9; at = up.get(at), n += 1) ids.add(at);
+    // The live chats, any chat mid-turn, stopping, moving or waiting for its usage limit to reset, and every chat above them:
+    // all idle-stop and the memory guard read.
+    liveFamily: () => { const waits = (id) => prefs.has('limit-wait:' + id) && limitWait(db, id), prefs = new Set(db.prepare("SELECT key FROM prefs WHERE key LIKE 'limit-wait:%'").all().map((r) => r.key));
+      const rows = db.prepare('SELECT id, parent, state FROM conversations').all(), up = new Map(rows.map((c) => [c.id, c.parent])), ids = new Set();
+      for (const c of rows) if (live.has(c.id) || ['turn', 'stopping', 'moving'].includes(c.state) || waits(c.id)) for (let at = c.id, n = 0; at && !ids.has(at) && n < 9; at = up.get(at), n += 1) ids.add(at);
       return ids; },
     // #646: a delegate call starting a worker the idle stop is stopping waits for that stop, so it takes a place like any stopped worker.
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
@@ -4552,7 +4921,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // A P9 tool called during that message is refused (mcp.mjs), and ends it for the chat's Asks.
     warmTool: (id) => { const warm = live.get(id)?.warm; if (warm) warm.tool = true; return Boolean(warm); },
-    overLimit: (id) => (limited().get(live.get(id)?.account ?? '') ?? 0) > Date.now(),
+    // A stopped chat's account is the one it would start on; a local profile spends no plan.
+    overLimit: (id) => { const session = live.get(id), account = session ? session.account ?? '' : profileOf(id) ? '' : row(id)?.provider ?? ''; return (limited().get(account) ?? 0) > Date.now(); },
     contextUsed: (id) => gauge(id).context?.used ?? 0,
     // When the chat last asked its model: a turn's or a run's end, or a count of its tokens.
     lastRequest: (id) => db.prepare(`SELECT at FROM events WHERE conversation = ? AND (type IN ('turn-end', 'usage') OR (type = 'update' AND instr(data, '"usage_update"') > 0)) ORDER BY cursor DESC LIMIT 1`).get(id)?.at ?? 0,
@@ -4581,6 +4951,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     agentOf,
     startNote: (id, text) => { if (text) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('start:' + id, text); },
     gauge,
+    // A chat's last 20 switches, oldest first, for list_chats: the agent it left, the one it went to, when, and who asked
+    // ('user', or the chat whose agent did). Read through the index of switches, so a chat never switched costs nothing.
+    switches: (id) => db.prepare("SELECT json_remove(data, '$.handover') AS data, at FROM events WHERE conversation = ? AND type = 'switched' AND json_valid(data) ORDER BY cursor DESC LIMIT 20").all(id).reverse()
+      .map((e) => { const d = JSON.parse(e.data); return { from: agentKey(d.from, d.fromProfile), to: agentKey(d.to, d.profile), at: new Date(e.at).toISOString(), by: d.by }; }),
     profileOf,
     startFolder: (id) => startOf(row(id)).catch(() => null),
     startTarget: (id) => startTarget(row(id)).catch(() => null),
@@ -4619,14 +4993,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }),
     settled: (hook) => { settledHooks.add(hook); },
     archived: (hook) => { archivedHooks.add(hook); },
+    unarchived: (hook) => { unarchivedHooks.add(hook); },
     projectsChanged: (hook) => { projectHooks.add(hook); },
     wakeAll: () => { for (const wake of listeners) wake('github'); }, // not an event: the live poll answers now, with server.mjs's counts
     asked: (hook) => { askedHooks.add(hook); },
+    // Every approval and question that stops a chat now, for the alerts and the app icon's number (push.mjs).
+    waiting: () => [...live].flatMap(([id, session]) => (session.solo ? [] : [...session.pending.keys()].map((request) => ({ id: request, chat: id })))),
     compacting: (id) => Boolean(live.get(id)?.compacting),
     stopAll,
     projects,
     ...(() => {
-      const move = createMove({ db, ledger, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose,
+      const move = createMove({ db, ledger, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose, owed: handoverDue,
         idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined) });
       // O48: the key does not travel, so a profile chat stays on this computer.
       const PROFILE = 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.', keyed = (id) => ID.test(id) && profileOf(id);

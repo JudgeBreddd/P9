@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['packages/files/**', 'apps/server/main.mjs', 'apps/server/process-tree.mjs', 'apps/server/terminals.mjs', 'apps/desktop/mac*.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/start.cjs', 'apps/server/launchd.mjs', 'apps/web/src/next/mac-welcome.tsx',
+    paths: ['packages/files/**', 'apps/server/main.mjs', 'apps/server/process-tree.mjs', 'apps/server/own-programs.mjs', 'apps/server/terminals.mjs', 'apps/desktop/mac*.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/start.cjs', 'apps/desktop/editor-host.mjs', 'apps/server/launchd.mjs', 'apps/web/src/next/mac-welcome.tsx',
       'scripts/package-mac.mjs', 'scripts/mac-check.mjs', '.github/workflows/mac-app.yaml']
 
 permissions:
@@ -29,7 +29,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
           cache: pnpm
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
       - run: pnpm package:mac
@@ -64,7 +64,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
           cache: pnpm
       - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
       - run: pnpm build
@@ -78,6 +78,6 @@ jobs:
       - name: Every file safety test
         if: ${{ !cancelled() }}
         run: node --test test/files.test.mjs test/save-faults.test.mjs test/file-protection.test.mjs test/file-edit.test.mjs test/folder-copy.test.mjs test/xfer.test.mjs test/path-links.test.mjs
-      - name: The daemon - its lock, terminals, macros, and the processes a Stop ends
+      - name: The daemon - its lock, terminals, macros, Dev Focus's editor, and the processes a Stop ends
         if: ${{ !cancelled() }}
-        run: node --test --test-timeout=180000 test/startup.test.mjs test/events-escape.test.mjs test/o653-uncapped.test.mjs test/terminals-recovery.test.mjs test/terminal-unavailable.test.mjs test/macros.test.mjs
+        run: node --test --test-timeout=180000 test/startup.test.mjs test/events-escape.test.mjs test/o653-uncapped.test.mjs test/terminals-recovery.test.mjs test/terminal-unavailable.test.mjs test/macros.test.mjs test/editor-mac.test.mjs test/own-programs.test.mjs

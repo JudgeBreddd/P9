@@ -10,9 +10,9 @@ import { boot, call, events, until } from './delegate-helpers.mjs';
 
 const text = (event) => event.data?.content?.text;
 // Sends one message and waits for its turn to end; answers the reply's last event.
-async function turn(instance, id, message) {
+async function turn(instance, id, message, mode) {
   const after = (await events(instance, id)).at(-1)?.cursor ?? 0;
-  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: message })).status, 202);
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: message, ...(mode && { mode }) })).status, 202);
   await until(instance, (event) => event.conversation === id && event.type === 'turn-end', after);
   return (await events(instance, id)).findLast((event) => event.data?.sessionUpdate === 'agent_message_chunk');
 }
@@ -102,6 +102,40 @@ test('fork where it cannot be: refused with no new chat; an agent that refuses s
     assert.match(refused.hit.data.message, /^The fork was not made.*The original chat has gone on since/, 'try ' + again);
   }
   assert.ok(!(await events(instance, late)).some((e) => text(e)?.startsWith('recall:')), 'nothing was answered from a session that holds more than the fork shows');
+});
+
+test('fork and switch: a reply from before a switch does not fork, one after it does, and a fork switched before its first message starts on the new agent with the history', { timeout: 180000 }, async (t) => {
+  const { instance, id, first, second } = await chat(t);
+  const early = (await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor })).body.conversation;
+  assert.equal((await call(instance, `/chat/${early}/switch`, 'POST', { provider: 'codex' })).status, 200);
+  fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
+  assert.equal(text(await turn(instance, early, 'recall')), 'recall:', 'a session of its own, not one cut from the other agent\'s');
+  const prompt = fs.readFileSync(path.join(instance.workspace, 'prompts.log'), 'utf8').trim().split('\n').at(-1);
+  assert.match(prompt, /this chat was switched/);
+  assert.match(prompt, /plum/, 'the copied history is in the handover');
+  assert.ok(!prompt.includes('kite'), 'and nothing from after the cut');
+
+  assert.equal((await call(instance, `/chat/${id}/switch`, 'POST', { provider: 'codex' })).status, 200);
+  const third = await turn(instance, id, 'pear');
+  assert.equal((await call(instance, `/chat/${id}/fork`, 'POST', { at: second.cursor })).body.error, 'fork-unavailable', 'the reply is the first agent\'s');
+  const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: third.cursor });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.match(text(await turn(instance, made.body.conversation, 'recall')), /pear$/, 'the new agent\'s session is the one forked');
+});
+
+test('a fork starts in the original\'s mode, also when the agent refused that mode at the first try', { timeout: 180000 }, async (t) => {
+  const instance = await boot(t), refuse = path.join(instance.workspace, 'fail-mode');
+  fs.mkdirSync(path.join(instance.workspace, 'forks'));
+  const id = (await call(instance, '/chat', 'POST', { provider: 'codex', title: 'Plans' })).body.conversation;
+  const reply = await turn(instance, id, 'mode', 'Read-only');
+  assert.equal(text(reply), 'mode:read-only');
+  const fork = (await call(instance, `/chat/${id}/fork`, 'POST', { at: reply.cursor })).body.conversation, after = (await events(instance, fork)).at(-1).cursor;
+  fs.writeFileSync(refuse, 'read-only');
+  await call(instance, `/chat/${fork}/prompt`, 'POST', { text: 'mode' });
+  const { hit } = await until(instance, (event) => event.conversation === fork && event.type === 'error', after);
+  assert.match(hit.data.message, /could not restore Read-only mode/);
+  fs.rmSync(refuse);
+  assert.equal(text(await turn(instance, fork, 'mode')), 'mode:read-only', 'the next message does not run in a wider mode');
 });
 
 test('a fork\'s copied events: marked, with nothing spent, and passed by where turns are counted and learned from', (t) => {

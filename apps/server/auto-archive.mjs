@@ -6,6 +6,7 @@
 // or not settled (archive_chat's rule, delegate.mjs unsettled); one with a worker still listed (it goes at a later check,
 // once its workers have); one a scheduled prompt (not paused) is from or to; one brought back from Archived within the hours;
 // a chat the owner pinned, with its workers (O305);
+// one with an open Ask (its archive could take the question from the user);
 // and a chat and its workers whole while their sprint is paused (its held messages are not events, so "used" does not see
 // them). A report with no verdict yet counts as use at the time it was made, for the same reason.
 // Each check that archived anything is kept in prefs ('archive-checks': [{ hours, at, ids }], oldest first) for a window
@@ -33,10 +34,12 @@ export function autoArchive({ chat, db, now = Date.now() }) {
   let scheduled = new Set();
   // A prompt still to go, from this chat or to it (a paused one waits on the user, and holds nothing here).
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
+  let asking = new Set();
+  try { asking = new Set(db.prepare("SELECT chat FROM asks WHERE state IN ('open', 'held', 'delivering')").all().map((row) => row.chat)); } catch { /* no asks table: none asked */ }
   const back = db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1");
   const done = [];
   for (const c of open) {
-    if (!c.sent || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || parents.has(c.id) || scheduled.has(c.id)) continue;
+    if (!c.sent || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id)) continue;
     if ((back.get(c.id)?.at ?? 0) > before) continue; // brought back from Archived: the hours start again
     const info = chat.info(c.id);
     if (!info || unsettled(info)) continue;
