@@ -100,6 +100,7 @@ export function ModelMenu({
   permission = true,
   permissions = PERMISSIONS,
   note,
+  byName = false,
   className,
 }: {
   agents: ModelAgent[]
@@ -116,6 +117,8 @@ export function ModelMenu({
   permissions?: PermissionChoice[]
   // One line over the lists: a list still loading or failed, or a pick that takes effect with the next message.
   note?: string
+  // An empty chat: the click on an agent's name moves the chat there when it, or the chat's own agent, lists no model to pick.
+  byName?: boolean
   className?: string
 }) {
   const [open, setOpen] = React.useState(false)
@@ -130,12 +133,16 @@ export function ModelMenu({
   const PermIcon = TIER_ICON[currentPerm.tier] ?? ShieldAlertIcon
 
   // A rail with nothing in it (no stars yet, or an agent this chat's menu does not list) opens on the chat's own agent.
-  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : models.some((m) => m.agentId === railFilter)
+  // An agent whose name is the pick (byName) looks selected only once the chat is on it.
+  const lists = (id: string) => models.some((m) => m.agentId === id)
+  const picksByName = (id: string) => byName && id !== config.agentId && !(lists(id) && lists(config.agentId))
+  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : lists(railFilter) && !picksByName(railFilter)
   const rail = !railHas && config.agentId ? config.agentId : railFilter
   const filteredByRail = models.filter((m) => {
     if (rail === "favorites") return m.favorite
     return m.agentId === rail
   })
+  const railAgent = agents.find((a) => a.id === rail)
   const baseModels = filteredByRail.filter((m) => !m.extra)
   const extraModels = filteredByRail.filter((m) => m.extra)
   const visibleModels = showMore ? filteredByRail : baseModels.length > 0 ? baseModels : filteredByRail
@@ -213,7 +220,12 @@ export function ModelMenu({
                   size="xs"
                   title={ag.name}
                   aria-pressed={selected}
-                  onClick={() => setRailFilter(ag.id)}
+                  onClick={() => {
+                    if (!picksByName(ag.id)) return setRailFilter(ag.id)
+                    // The rail then follows the chat: a click the store does not take must not move it later.
+                    setRailFilter("")
+                    onChange({ modelId: "", agentId: ag.id })
+                  }}
                   className={cn(
                     "h-8 max-w-full rounded-lg sm:w-full sm:justify-start",
                     selected
@@ -238,8 +250,10 @@ export function ModelMenu({
             <Command className="rounded-none! bg-transparent p-1">
               <CommandInput placeholder="Search models..." aria-label="Search models" />
               <CommandList className="next-scroll max-h-[220px]">
-                <CommandEmpty className="py-4 text-xs text-muted-foreground">
-                  No matching models.
+                <CommandEmpty className="px-3 py-4 text-xs text-muted-foreground">
+                  {railAgent && !filteredByRail.length
+                    ? `${railAgent.name}'s models are not listed yet.`
+                    : "No matching models."}
                 </CommandEmpty>
                 <CommandGroup>
                   {visibleModels.map((m) => {

@@ -454,6 +454,32 @@ for (const [name, viewport] of VIEWS) test(`/next draws a switch to another agen
   assert.deepEqual(errors, []);
 });
 
+// The agent the chat is on has reported no models: the others' names still open their rows (in an empty chat the click on a name can be the pick).
+test('/next: a started chat whose own agent lists no models can still be switched from its menu', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.addInitScript(({ CHATS, HIST, AGENTS, claude }) => {
+    window.p9 = { chat: async (action, body) => {
+      (window.__calls ||= []).push(action);
+      if (action === 'list') return { status: 200, body: { conversations: CHATS, lists: { claude } } };
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'agents') return { status: 200, body: { agents: AGENTS } };
+      if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HIST.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
+      return new Promise(() => {});
+    } };
+  }, { CHATS, HIST, AGENTS, claude: LISTS.claude });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByText('It deployed at nine.').waitFor({ timeout: 15000 });
+  await page.locator('[data-slot="model-menu-trigger"]').click();
+  const menu = page.locator('[data-slot="model-menu-popover"]');
+  await menu.getByText("Codex's models are not listed yet.").waitFor({ timeout: 5000 });
+  await menu.locator('[data-slot="model-agent-rail"]').getByRole('button', { name: 'Claude' }).click();
+  await menu.locator('[data-slot="command-item"]', { hasText: 'Quick' }).click({ timeout: 5000 });
+  await page.locator('[data-slot="switch-ask"]').getByText('Switch this chat to Claude?').waitFor({ timeout: 5000 });
+  assert.deepEqual(await page.evaluate(() => window.__calls.filter(a => a === 'switch' || a === 'create')), [], 'nothing changes before the answer');
+});
+
 // The first message after a switch waits while the agent the chat left writes its handover: the line above the box says
 // so and can skip it, and the divider's fold then shows each part under who wrote it, or why there is only P9's.
 for (const [name, viewport] of VIEWS) test(`/next draws the old agent writing its handover, and who wrote what (${name})`, { timeout: 90000 }, async (t) => {

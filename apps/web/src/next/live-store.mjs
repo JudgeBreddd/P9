@@ -437,6 +437,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let creating = 0;
   let profiles = [];
   const fresh = s => !!s?.loaded && s.more === undefined && !busy(s) && !swaps.has(s.id) && !s.events.some(e => e.t === 'user');
+  // The menu of an empty chat, also while it is being replaced (swapTo: the agent it goes to, shown as picked until the change ends).
+  const offers = s => !!s && !s.profile && !!agentList && (fresh(s) || swaps.has(s.id));
   const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
   // A chat with a message in it keeps its thread when another agent's model is picked in its menu (the daemon's
   // switch), where an empty chat is replaced. Both (switch-store.mjs) load when a chat's menu is first drawn, or with
@@ -599,24 +601,25 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.
-      // ponytail: an agent that has reported no model list yet has no row to click; it shows once any chat reads its list.
+      // An agent that has reported no model list yet has no row to pick: the click on its name is the pick (byName, and
+      // setModelConfig with no model). A started chat's names only browse: its pick is always a row.
       // The provider profiles that list a model follow (Claude behind another provider's models), as 'profile:<id>' (the old
       // New chat menu's rows).
       // A started chat offers them too: a pick there switches the chat, after a confirm (setModelConfig). off: why an
       // agent's rows cannot be picked now. A profile chat's own profile can list other models: they are rows of its rail.
       agents: !s ? [] : sm ? sm.agents
-        : s.profile || !fresh(s) || !agentList ? [{ id: a, name }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name }))],
+        : !offers(s) ? [{ id: a, name }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name }))],
       // Another agent's row has the ID agent + newline + model (no model ID holds a newline): the menu hands back only the
       // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
-      models: [...options.map(o => [me, o, true]), ...(sm?.rows ?? []), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
-        ...(s && !s.profile && fresh(s) && agentList ? profiles : []).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
+      models: [...options.map(o => [me, o, true]), ...(sm?.rows ?? []), ...(offers(s) ? agentList : []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
+        ...(offers(s) ? profiles : []).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
         .map(([g, o, mine, off]) => ({ id: mine ? o.value : g + '\n' + o.value, name: dflt(g, null, o), agentId: g, favorite: favs.has((mine ? a : g) + ':' + o.value), shortcut: '', ...(off && { off }) }))
         // The menu tells rows apart by name for the keyboard (model-menu's cmdk value, which it trims), so no two rows share
         // one once trimmed: a name an earlier row has gets its agent's name, then a number, until none has it.
         .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || profiles.find(p => 'profile:' + p.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
           while (this.has(n)) n = `${b} (${g}${k > 1 ? ' ' + k : ''})`, k++; this.add(n); return n === r.name ? r : { ...r, name: n }; }, new Set()),
-      modelConfig: { agentId: me ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
-      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note },
+      modelConfig: { agentId: (offers(s) && swaps.has(s.id) ? s.swapTo : me) ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
+      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note, byName: offers(s) },
     };
   };
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
@@ -945,7 +948,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const swapEnd = (old, id, words) => { swaps.delete(old); made.delete(id); hidden.delete(id); const c = chats.get(old); if (c) { c.swapNote = words; if (c.gone) on.deleted(c); } emit(); };
   const NOSWAP = 'The chat could not be replaced.';
   const replace = async (s, ...to) => {
-    swaps.add(s.id); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
+    swaps.add(s.id); s.swapTo = to[0].agentId ?? to[0]; s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
     if (!sw) await needSw();
     return sw ? sw.replace(s, ...to) : (created(), swapEnd(s.id, 0, NOSWAP));
