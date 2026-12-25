@@ -10,10 +10,21 @@ import { ORIGIN } from '../../packages/protocol/index.mjs';
 // the cookie (401) or nothing is at the socket: a restarted daemon writes new credentials and may have a new socket.
 const known = new Map();
 const again = (error) => error?.status === 401 || error?.code === 'ECONNREFUSED' || error?.code === 'ENOENT';
+// A large change refused for its old login can end in EPIPE: the daemon answered 401 and closed while the body was still
+// going out, and Node drops that answer. It goes again only if desktop.json now holds another login (a new daemon). It cannot
+// have run: EPIPE means part of it was never taken, the daemon reads a whole body before it acts, and the op id is the same.
 async function withCredentials(state, send) {
-  const cached = known.get(state);
-  if (cached) { try { return await send(cached); } catch (error) { if (!again(error)) throw error; } }
-  const credentials = JSON.parse(await readFile(path.join(state, 'desktop.json'), 'utf8'));
+  const cached = known.get(state), read = async () => JSON.parse(await readFile(path.join(state, 'desktop.json'), 'utf8'));
+  let credentials;
+  if (cached) {
+    try { return await send(cached); } catch (error) {
+      if (error?.code === 'EPIPE') {
+        credentials = await read().catch(() => null);
+        if (!credentials || credentials.cookie === cached.cookie) throw error;
+      } else if (!again(error)) throw error;
+    }
+  }
+  credentials ??= await read();
   known.set(state, credentials);
   return send(credentials);
 }

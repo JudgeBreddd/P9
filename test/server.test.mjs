@@ -130,6 +130,50 @@ test('O248: a read whose answer keeps arriving is not cut at its time limit', as
   assert.equal(reply.body.length, 12, '1.2 s of answer under a 400 ms limit: the limit counts time with no data');
 });
 
+// A restarted daemon refuses a large change sent with the old login: it answers 401 and closes while the body is still
+// going out, so the client gets EPIPE and never sees the 401. This stand-in closes at once, which gives EPIPE every time.
+test('O694: a change cut off by EPIPE goes again only when desktop.json holds a new login, and runs once', async (t) => {
+  const state = await mkdtemp(path.join(os.tmpdir(), 'p9-epipe-')), socketPath = path.join(state, 'daemon.sock'), file = path.join(state, 'desktop.json');
+  const ran = [];
+  let refuse = false, refused = 0;
+  const app = createHttpServer(async (req, res) => {
+    let size = 0;
+    for await (const chunk of req) size += chunk.length;
+    if (req.method !== 'GET') ran.push({ size, login: req.headers.cookie, op: req.headers['x-p9-op'] });
+    res.end('{}');
+  });
+  const server = net.createServer((socket) => {
+    if (!refuse) return app.emit('connection', socket);
+    refused++;
+    socket.on('error', () => {});
+    socket.write('HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: 2\r\n\r\n{}');
+    socket.destroy();
+    refuse = false;
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  t.after(async () => { app.closeAllConnections(); server.close(); await rm(state, { recursive: true, force: true }); });
+  const login = (cookie) => writeFile(file, JSON.stringify({ socketPath, cookie, csrf: 'x' }));
+  const op = '11111111-2222-4333-8444-555555555555', change = () => daemonRequest(state, 'POST', '/change', 'a'.repeat(4e6), op);
+  await login('old');
+  await change(); // the old login is read and kept
+  ran.length = 0;
+
+  refuse = true;
+  await assert.rejects(change(), { code: 'EPIPE' }, 'the same login in desktop.json: the cut is told, as before');
+  assert.deepEqual([refused, ran.length], [1, 0], 'and the change is not sent again');
+
+  await rm(file);
+  refuse = true;
+  await assert.rejects(change(), { code: 'EPIPE' }, 'no desktop.json: the cut is told, not the missing file');
+  assert.deepEqual([refused, ran.length], [2, 0]);
+
+  await login('new');
+  refuse = true;
+  assert.equal((await change()).status, 200, 'a new login: the change goes again with it');
+  assert.equal(refused, 3);
+  assert.deepEqual(ran, [{ size: 4e6 + 2, login: 'p9=new', op }], 'whole, once, under the same op id');
+});
+
 test('isolated dormant remote transport rejects cookie and forged proxy identity', async (t) => {
   const credentials = { cookie: 'fixture-cookie', csrf: 'fixture-csrf' };
   const server = createListener({ workspace: '.', credentials, transport: 'remote' });
