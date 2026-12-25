@@ -103,6 +103,9 @@ export const GIT_WHY = {
   dirty: 'This folder has uncommitted changes. Stash them, or make a branch for them in a terminal, first. Nothing was changed.',
   'detached-commits': 'This folder has commits on no branch. Make a branch for them in a terminal first. Nothing was changed.',
   'branch-elsewhere': 'The default branch is checked out in another folder (a git worktree), and git allows it in one place at a time. Nothing was changed.',
+  'chat-working': 'This chat is working, or open in a terminal. Wait for it to finish, or stop it. Nothing was changed.',
+  'same-branch': 'The folder is on that branch already.',
+  'github-not-linked': 'Link this project to its GitHub checkout first, on the project page.',
   'not-detached': 'The folder is on a branch already. Nothing was changed.',
   unpushed: 'GitHub does not show this branch at this commit. Push it first, or check that gh can read this repository.',
   'pr-same-branch': 'This branch is the repository\'s default branch, which a pull request goes into.',
@@ -147,9 +150,19 @@ export function newBranchText(b, to) {
 }
 
 // A failed step says which and what git said (a push's hook or the remote's refusal is in git's own words).
+const named = b => b?.error === 'folder-in-use' ? `Another chat, ${b.chat?.title || 'Untitled chat'}, is working in this folder, or open there in a terminal. Nothing was changed.`
+  : b?.error === 'branch-elsewhere' && b.folder ? `That branch is open in ${b.folder}, and git allows it in one folder at a time. Nothing was changed.`
+  : b?.error === 'in-progress' && b.op ? `A ${b.op} is not finished: finish or abort it in a terminal first. Nothing was changed.` : GIT_WHY[b?.error];
+// What stops a switch now, over the branch list ('' when nothing does).
+export const switchOff = b => b ? (named(b) ?? 'P9 cannot switch this folder now.').replace(/ Nothing was changed\.$/, '') : '';
 export function failText(r) {
   const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
-  return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
+  if (b.error === 'files-in-way' && b.files?.length) {
+    const n = b.files.length, one = n === 1, dirs = b.files.some((f) => f.endsWith('/'));
+    return `Git would replace ${b.files.slice(0, 3).join(', ')}${n > 3 ? ' and more' : ''} here with the incoming ${one ? 'version' : 'versions'}. `
+      + (dirs ? 'Move your ignored or untracked files out of the way first; leave the rest of a folder.' : `Move or rename ${one ? 'it' : 'them'} first.`) + ' Nothing was changed.';
+  }
+  return named(b) ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
     : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
     : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : b.step === 'merge-pr' ? 'GitHub did not merge it: ' + said : b.step === 'ready' ? 'GitHub did not mark it ready: ' + said : `The ${b.step} step failed: ${said}`);
 }
@@ -158,6 +171,8 @@ export function failText(r) {
 export function gitSaid(act, r) {
   const b = r.body ?? {};
   if (r.status !== 200) return { txt: (act.action === 'commit' && b.done?.includes('commit') ? 'Committed. ' : '') + failText(r) + (b.error === 'hook-added' && b.files?.length ? ' (' + b.files.slice(0, 3).join(', ') + ')' : ''), level: 'warn' };
+  if (act.action === 'switch-branch') return b.hook !== undefined ? { txt: `Switched to ${b.branch}, but the repository's post-checkout hook failed: ` + (String(b.hook).trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output'), level: 'warn' }
+    : b.tracked === false ? { txt: `Switched to ${b.branch}. Git did not record its upstream.`, level: 'warn' } : { txt: `Switched to ${b.branch}` + (b.made ? ', made here from GitHub\'s.' : '.'), level: 'ok' };
   if (act.action === 'switch-main') return { txt: `Switched to ${b.branch}.`, level: 'ok' };
   if (act.action === 'pull') return { txt: b.upToDate ? `Already up to date with ${act.branch}'s upstream.` : `Pulled: ${act.branch} is now at ${String(b.to).slice(0, 7)}.`, level: 'ok' };
   if (act.action === 'push') return { txt: `Pushed to ${b.ref} on ${b.remote}` + (b.tracked ? '' : '. Git did not record it as the branch\'s upstream.'), level: b.tracked ? 'ok' : 'warn' };

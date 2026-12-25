@@ -43,12 +43,13 @@ import { counted, eachImage, openAsk, placed, NOTE_MAX } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
+import { inFlight } from './git-switch.mjs';
 import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, agentLabel, handover, unanswered } from './handover.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1970,9 +1971,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // O273: the no-write mode (the lock's, a solo turn's) is taken as set only when the answer names it; one the answer does
   // not name is a set that failed, so every path that waits on it (start, toggle, prompt) treats it so. Any other mode the
   // answer leaves out is taken as the one asked for. So session.mode is NARROW only once the agent has confirmed it.
-  const setMode = (session, provider, value = modeFor(provider), tell = true, ms) => setOption(session, 'mode', value, (result) => {
+  // strict (a start): so is every other mode, but for the one an agent is known to run instead (FALLBACK), and an answer that
+  // names none from an agent not proven to name it (UNPROVEN).
+  const setMode = (session, provider, value = modeFor(provider), tell = true, ms, strict = false) => setOption(session, 'mode', value, (result) => {
     const named = result?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
-    if (value === NARROW[provider] && named !== value) { session.mode = named; throw new Error('The agent did not confirm its no-write mode.'); }
+    if (named !== value && (value === NARROW[provider] || (strict && (named === undefined ? !UNPROVEN[provider] : FALLBACK[provider]?.[value] !== named)))) {
+      session.mode = named;
+      throw strict && !locked ? restoreFailed(modeName(provider, value)) : new Error('The agent did not confirm its no-write mode.');
+    }
     session.mode = named ?? value;
     if (tell) tellMode(session, provider, value); // P6: the phone's pill shows the mode set
     return result;
@@ -2124,18 +2130,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The lock's mode wins. Otherwise restore the chat's last mode if it is one of P9's for this agent.
     if (!locked && mode !== session.mode && Object.values(MODES[conversation.provider]).includes(mode)) {
       try {
-        await setMode(session, conversation.provider, mode, false);
-        if (session.mode === mode || fellBack(session, conversation.provider, mode)) return;
+        await setMode(session, conversation.provider, mode, false, undefined, true);
       } catch (error) {
         // Only the agent's own answer has a code: a set it never answered (it exited, or took too long) says nothing about the
         // mode. Nor does one whose Claude session ended: it refuses every mode, so the one to go on in is confirmed first.
         const other = REFUSED[conversation.provider]?.[mode];
         if (mode === savedMode && Number.isInteger(error?.code) && other && other === session.mode) {
-          const answered = await setMode(session, conversation.provider, other, false).then(() => session.mode === other, () => false);
+          const answered = await setMode(session, conversation.provider, other, false, undefined, true).then(() => true, () => false);
           if (answered) { session.refused = mode; return; }
         }
+        throw restoreFailed(modeName(conversation.provider, mode));
       }
-      throw restoreFailed(modeName(conversation.provider, mode));
     }
   };
   const reject = (request) => {
@@ -2730,12 +2735,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const bounded = (step) => Promise.race([step, exited, limit]);
     // Stopped while session/new or session/resume ran: that Stop could not close a session it did not know yet, or the
     // agent may reopen it after the Stop's close, and the shared process runs on. So it is closed here and leaves the pool.
-    const closeLate = async () => {
+    const closeSession = async () => {
       if (proc.child.exitCode === null) await Promise.race([(session.capabilities?.sessionCapabilities?.close ? session.agent.closeSession({ sessionId: session.sessionId }) : session.agent.cancel({ sessionId: session.sessionId })).catch(() => {}), wait(800)]);
       if (pool.sessions.get(session.sessionId) === session) pool.sessions.delete(session.sessionId);
       pool.early.delete(session.sessionId);
-      throw Object.assign(new Error('stopping'), { status: 409 });
     };
+    const closeLate = async () => { await closeSession(); throw Object.assign(new Error('stopping'), { status: 409 }); };
     try {
       session.window = await bounded(Promise.resolve(sizing));
       // O52: P9 asks for the ACP version in ACP_ASK; the agent answers the one it speaks, and acp-v2.mjs translates a 2.
@@ -2783,6 +2788,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
         if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
         else if (told) session.tmpNote = told;
+        // A chat with a mode of its own (a resume, a fork) starts in P9's, quietly, and carry then asks for the chat's.
+        // Refused, only a chat that goes on in another mode does: carry asks for that one, and the agent must name it. An
+        // agent that is signed out says so instead (agentError).
+        const startMode = (was) => setMode(session, conversation.provider, undefined, false, undefined, true).catch((error) => {
+          const next = selection?.mode ?? was.mode;
+          if (locked || error?.code === -32000 || next === START[conversation.provider] || !Object.values(MODES[conversation.provider]).includes(next)) throw error;
+          session.mode = undefined;
+        });
         if (conversation.session) {
           const was = lastPicks(conversation.id);
           // Joined before the resume, so what the agent sends while resuming reaches this chat; nothing held from an earlier start does.
@@ -2793,7 +2806,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           session.sessionId = conversation.session;
           // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
           // Publish the mode after restore, so a failed start leaves the saved mode available for retry.
-          await bounded(setMode(session, conversation.provider, undefined, false));
+          await bounded(startMode(was));
           await bounded(carry(session, conversation, resumed?.configOptions ?? resumeOptions, was, selection));
           resumeOptions = undefined;
           const label = (item) => item?.options?.find((o) => o.value === item.current)?.name ?? item?.current ?? 'unknown';
@@ -2824,30 +2837,41 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           session.sessionId = created.sessionId;
           if (pool && session.stopping) await closeLate();
           if (pool) joinPool(pool, session);
-          // The session, and with it the end of the fork: every later start resumes it.
-          db.exec('BEGIN');
-          try { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); db.exec('COMMIT'); }
-          catch (error) { db.exec('ROLLBACK'); throw error; }
           session.forking = false;
           // contracts.md rule 2: P9 picks the starting mode, not the adapter (claude-agent-acp 0.104.1 starts in auto, 0.88.0 in default).
           // Claude's is quiet, as the adapter's own start was: the window's picked mode comes with the first prompt.
           // A switched chat's new agent starts in the mode the switch found for it (api.switch), never its own wider start
           // mode. Read before anything is set, and a set that fails ends the start: no turn runs in another mode.
           const mapped = !locked && switchedAt(conversation.id) ? Object.values(MODES[conversation.provider]).find((value) => value === lastPicks(conversation.id).mode) : undefined;
-          await bounded(setMode(session, conversation.provider, mapped, !fork && (TELL_START[conversation.provider] || locked || mapped !== undefined)));
-          emit(conversation.id, 'connected', { session: session.sessionId, ...(keepForkable(conversation, init) && { fork: true }) });
           // A fork keeps the original's model, effort and mode, as a resumed chat keeps its own. Its mode is told after
           // that, so a start that fails here leaves the original's to try again.
           if (fork) {
+            await bounded(startMode(was));
             await bounded(carry(session, conversation, created.configOptions, was, selection));
             if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
-            if (session.models) emit(conversation.id, 'config', configOf(session));
-          }
-          else {
+          } else {
+            // A mode picked with the message goes before both, told by the prompt. The agent must name the one asked for, and one
+            // it refuses with an error reads the same to the user, unless it is signed out (agentError).
+            const picked = locked ? undefined : selection?.mode, value = picked ?? mapped, model = selection?.model;
             session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
-            models(session, conversation.id, created.configOptions);
+            models(session, conversation.id, created.configOptions, false);
             session.fresh = false;
+            // A mode that only some models run (FALLBACK) is asked for on the model picked with it, or the agent warns of the
+            // one it would run instead. A model it refuses is left: the prompt asks again and says so.
+            if (FALLBACK[conversation.provider]?.[picked] && model !== session.models?.current && session.models?.options.some((o) => o.value === model)) {
+              await bounded(setOption(session, 'model', model, (result) => { if (!models(session, conversation.id, result?.configOptions, false)) session.models.current = model; }).catch(() => {}));
+            }
+            await bounded(setMode(session, conversation.provider, value, !picked && (TELL_START[conversation.provider] || locked || mapped !== undefined), undefined, true).catch((error) => {
+              throw !locked && Number.isInteger(error?.code) && error.code !== -32000 ? restoreFailed(modeName(conversation.provider, value ?? START[conversation.provider])) : error;
+            }));
           }
+          // Kept only now: a session that never had a turn cannot be resumed (Claude), so a start that stopped here starts a new one,
+          // or makes the fork again.
+          db.exec('BEGIN');
+          try { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); db.exec('COMMIT'); }
+          catch (error) { db.exec('ROLLBACK'); throw error; }
+          emit(conversation.id, 'connected', { session: session.sessionId, ...(keepForkable(conversation, init) && { fork: true }) });
+          if (session.models) emit(conversation.id, 'config', configOf(session));
         }
       }
       if (!session.stopping) setState(conversation.id, 'running');
@@ -2861,8 +2885,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A shared process that never answered its start is ended with every chat waiting on it; else only this chat leaves.
       if (pool && !pool.ready) pool.users.clear();
       let result;
-      if (pool) result = await leavePool(pool, session);
-      else { proc.child.stdin.end(); await Promise.race([session.exited, wait(1000)]); result = await endTree(proc); }
+      if (pool) {
+        // A new session whose start failed is never resumed, so it does not stay open in the process others share.
+        if (session.sessionId && !conversation.session) await closeSession();
+        result = await leavePool(pool, session);
+      } else { proc.child.stdin.end(); await Promise.race([session.exited, wait(1000)]); result = await endTree(proc); }
       // Review 670 #2, r3 2: an agent P9 does not ship (no adapter: AGY) runs the owner's own binary. A start that failed
       // because it is missing says so plainly, on the failed start's own path (no lookup before the start, so nothing waits there).
       // ponytail: found() also looks in ~/.local/bin and P9's bin folder, but the binary is started by name (PATH only).
@@ -3802,7 +3829,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // saved: the message is in the chat already, so whoever sent it does not send it again.
       const unsent = (status, error) => ({ ...refused(status, error), saved: true });
       let session;
-      const selection = solo ? undefined : { mode: MODES[conversation.provider][body.mode], config: new Map(picks) };
+      const selection = solo ? undefined : { mode: MODES[conversation.provider][body.mode], model: body.model, config: new Map(picks) };
       try { session = await connect(conversation, null, selection); } catch (error) { release(); return unsent(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
       release();
       // Set when the resume was refused the saved mode and went on in a narrower one: for this message only.
@@ -4403,6 +4430,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // (its newest 'folder' event). of: only the chats it says yes to. archived: the archived ones instead.
       chatsAt: (of = () => true, archived = false) => db.prepare('SELECT id FROM conversations WHERE archived = ?').all(archived ? 1 : 0).filter((r) => of(r.id))
         .map((r) => { const at = lastFolder(r.id); return { id: r.id, folder: at?.folder, branch: at?.branch }; }).filter((r) => typeof r.folder === 'string'),
+      // Switch branch: whether a chat has work in flight, and each open chat that has, with the folders it works in (where it
+      // starts, and the git repository folder set for it) and its project's linked checkout.
+      chatWorking: (id) => api.working(id),
+      workingChats: () => Promise.all(db.prepare('SELECT * FROM conversations WHERE archived = 0').all().filter((r) => api.working(r.id)).map(async (r) => {
+        const repo = repoOf(r.id), start = await startOf(r).catch(() => null), linked = projects.githubOf(r.project)?.folder;
+        return { id: r.id, title: r.title, folders: [start, repo === null ? null : folderPath(repo)].filter((f) => typeof f === 'string'), linked: linked ? folderPath(linked) : null };
+      })),
       record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
       gen: (id) => ({ stop: 0, turn: 0, ...gens.get(id) }), // and its lifecycle generation (above)
@@ -4807,6 +4841,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
     isLive: (id) => live.has(id),
+    working: (id) => { const c = row(id); return !!c && inFlight(c, api); }, // git-switch.mjs
     // The live chats, any chat mid-turn, stopping, moving or waiting for its usage limit to reset, and every chat above them:
     // all idle-stop and the memory guard read.
     liveFamily: () => { const waits = (id) => prefs.has('limit-wait:' + id) && limitWait(db, id), prefs = new Set(db.prepare("SELECT key FROM prefs WHERE key LIKE 'limit-wait:%'").all().map((r) => r.key));

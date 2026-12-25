@@ -53,6 +53,29 @@ test('chatsAt names each open chat with its newest folder; an archived chat and 
   assert.deepEqual(chat.macroLink.chatsAt((id) => id === b).map((x) => x.id), [b]);
 });
 
+// Switch branch asks which chats are working and where (macroLink.workingChats): the folder each starts in and the git
+// repository folder set for it. An idle chat and an archived one are left out; one handed off to a terminal is not.
+test('workingChats names each chat with work in flight, with its start folder and its repository folder', async (t) => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-working-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ledger = openLedger(path.join(dir, 'ledger.db'));
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), instance: 'working-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  for (const f of ['one', 'two', 'repo']) await mkdir(path.join(dir, f));
+  const [a, b, c, d] = [1, 2, 3, 4].map((n) => '00000000-0000-4000-8000-00000000000' + n);
+  const made = ledger.db.prepare("INSERT INTO conversations (id, provider, title, state, created, archived, folder) VALUES (?, 'claude', ?, ?, ?, ?, ?)");
+  made.run(a, 'a', 'turn', Date.now(), 0, 'one'); made.run(b, 'b', 'idle', Date.now(), 0, 'two'); made.run(c, 'c', 'turn', Date.now(), 1, 'one'); made.run(d, 'd', 'idle', Date.now(), 0, 'two');
+  ledger.db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'repo')").run('repo:' + a);
+  ledger.db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, 'handed-off', '{}', ?)").run(d, Date.now());
+  // d's project is linked to a checkout its chats do not start in.
+  const project = '00000000-0000-4000-8000-0000000000aa';
+  ledger.db.prepare('UPDATE conversations SET project = ? WHERE id = ?').run(project, d);
+  ledger.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('project-github:' + project, JSON.stringify({ repo: 'example/repo', folder: 'repo' }));
+  assert.deepEqual((await chat.macroLink.workingChats()).sort((x, y) => x.id.localeCompare(y.id)),
+    [{ id: a, title: 'a', folders: [path.join(dir, 'one'), path.join(dir, 'repo')], linked: null }, { id: d, title: 'd', folders: [path.join(dir, 'two')], linked: path.join(dir, 'repo') }]);
+  assert.deepEqual([a, b, c, d].map((id) => chat.macroLink.chatWorking(id)), [true, false, false, true]);
+});
+
 // Work on PR's folder as a new chat would take it (macroLink.chatFolder): workspace-relative inside the workspace, and a
 // folder outside it refused (not Unrestricted).
 test('chatFolder maps a path inside the workspace to a relative folder and refuses one outside', async (t) => {
