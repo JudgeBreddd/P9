@@ -3201,6 +3201,65 @@ test("on a phone, a notice leaves an Ask's answers free", { timeout: 120000 }, a
   await noticeClear(page, [], 'a file attached');
 });
 
+// Usage, Files, Terminal and Bento have no message box: a notice there sits above the bottom tabs, and no frame of it,
+// coming, staying or going (closed by its button), lies over one or takes its tap.
+test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom tabs free", { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const { device, session } = await signedIn(t, server, 'next-tabs-notice');
+  const { page } = device;
+  await device.context.addInitScript(pushStandIn);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const tabs = page.locator('[data-slot="phone-nav"]'), tab = (name) => tabs.getByRole('button', { name, exact: true });
+  await page.locator('[data-thread-chat]').first().waitFor({ timeout: 30000 });
+  await tab('Usage').click();
+  await page.locator('[data-slot="chat-dock"]').waitFor({ state: 'detached' });
+  await page.evaluate(() => {
+    const seen = window.__notice = { over: -Infinity, came: 0, left: 0, taps: 0 }, known = new WeakSet();
+    const look = () => {
+      const nav = document.querySelector('[data-slot="phone-nav"]').getBoundingClientRect();
+      for (const n of document.querySelectorAll('[data-slot="toast"]')) {
+        if (nav.height) seen.over = Math.max(seen.over, n.getBoundingClientRect().bottom - nav.top); // hidden while a resize reads as a keyboard
+        if (!known.has(n)) { known.add(n); seen.came++; }
+        if (n.hasAttribute('data-ending-style')) { seen.left++; if (getComputedStyle(n).pointerEvents !== 'none') seen.taps++; }
+      }
+    };
+    const frame = () => { look(); requestAnimationFrame(frame); };
+    frame();
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true }); // from the moment one is there, before its first frame
+  });
+  await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'permission' });
+  const notice = page.locator('[data-slot="toast"]:not([data-starting-style])').filter({ hasText: 'Get an alert when a chat needs you?' });
+  await notice.waitFor({ timeout: 30000 });
+  const bad = [];
+  for (const name of ['Usage', 'Files', 'Terminal', 'Bento']) {
+    await tab(name).evaluate((b) => b.click()); // a tap under the notice would wait for it to go; what is covered is read below
+    await tabs.locator('[aria-current="page"]', { hasText: name }).waitFor();
+    if (name === 'Usage' || name === 'Files') await bothThemes(page, 'phone-next-notice-' + name.toLowerCase()); else await shot(page, `phone-next-notice-${name.toLowerCase()}-dark`);
+    for (const [width, height] of [[320, 568], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction((h) => innerHeight === h, height);
+      await page.evaluate(() => dispatchEvent(new Event('orientationchange'))); // another size, not a keyboard, which hides the tabs
+      await page.waitForFunction(() => !document.body.classList.contains('kbd'));
+      await page.waitForTimeout(300);
+      const at = await page.evaluate(() => {
+        const nav = document.querySelector('[data-slot="phone-nav"]'), n = document.querySelector('[data-slot="toast"]').getBoundingClientRect();
+        return { gap: Math.round(nav.getBoundingClientRect().top - n.bottom), top: n.top, covered: [...nav.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return [r.top + 2, r.top + r.height / 2].some((y) => !b.contains(document.elementFromPoint(r.x + r.width / 2, y))); }).map((b) => b.textContent) };
+      });
+      if (at.covered.length || at.gap < 4 || at.gap > 16 || at.top <= 0) bad.push(`${name}, ${width}x${height}: ${JSON.stringify(at)}`);
+    }
+  }
+  assert.deepEqual(bad, [], 'the notice sits just above the tabs, over none of them');
+  await closeNotices(page);
+  const seen = await page.evaluate(() => window.__notice);
+  assert.ok(seen.came === 1 && seen.left > 0, `it was seen coming and leaving: ${JSON.stringify(seen)}`);
+  assert.ok(seen.over <= 0, `the notice lay ${seen.over}px over the tabs`);
+  assert.equal(seen.taps, 0, 'a leaving notice takes no tap');
+});
+
 test('a phone turns alerts on in Settings, picks what it gets, and turns them off; the first chat that waits offers it once', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
