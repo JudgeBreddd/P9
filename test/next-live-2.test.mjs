@@ -322,6 +322,58 @@ test('/next: a new Antigravity chat shows the inherited effort and lets the user
   await page.waitForFunction(() => window.sentEffort === 'high');
 });
 
+// The names come from the daemon's own catalog, so an agent added there is checked here too; provider profiles follow them.
+test('/next on a phone: every agent and provider profile in the model menu can be reached and picked, the last one too', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const agents = publicAgents().agents;
+  const more = ['OpenRouter', 'Z.ai GLM', 'Kimi', 'DeepSeek', 'Ollama Cloud', 'A provider profile with quite a long name', 'Last Provider'].map((name, i) => ({ id: 'p' + i, name, models: ['model-' + i] }));
+  for (const [label, profiles] of [['agents', []], ['agents-and-profiles', more]]) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await page.addInitScript(({ agents, profiles }) => {
+      const lists = Object.fromEntries(agents.map((a) => [a.id, { state: 'ok', at: 1, def: { model: 'm-' + a.id, pickers: {} }, model: { current: 'm-' + a.id, options: [{ value: 'm-' + a.id, name: a.name + ' model' }] }, pickers: [] }]));
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'agents') return { status: 200, body: { agents } };
+        if (action === 'profiles') return { status: 200, body: { profiles } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return { status: 201, body: { conversation: 'new-chat' } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        return new Promise(() => {});
+      } };
+    }, { agents, profiles });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
+    await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }).tap();
+    await page.locator('[data-slot="model-menu-trigger"]').tap();
+    const rail = page.locator('[data-slot="model-agent-rail"]');
+    const names = [...agents, ...profiles].map((a) => a.short || a.name); // the menu's own naming
+    await rail.getByRole('button', { name: names.at(-1), exact: true }).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(400); // the menu's opening move
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT phone-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    assert.deepEqual((await rail.locator('button').allInnerTexts()).slice(1).map((x) => x.trim()).sort(), [...names].sort(), `${label}: every name is in the row`);
+    // Nothing runs off the side: the row wraps, and what is below the fold comes up with a scroll.
+    assert.equal(await rail.evaluate((el) => el.scrollWidth <= el.clientWidth), true, `${label}: the row wraps inside the menu`);
+    for (const name of names) {
+      const b = rail.getByRole('button', { name, exact: true });
+      await b.scrollIntoViewIfNeeded();
+      const hit = await b.evaluate((el) => { const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return el.contains(at) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; });
+      assert.equal(hit, true, `${label}: ${name} is on screen with nothing over it`);
+      await b.tap();
+      assert.equal(await b.getAttribute('aria-pressed'), 'true', `${label}: a tap picks ${name}`);
+    }
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT phone-${label}-last ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    // The models under the row are still there to pick.
+    const row = page.locator('[data-slot="model-menu-popover"] [data-slot="command-item"]').first();
+    await row.scrollIntoViewIfNeeded();
+    assert.equal(await row.isVisible(), true, `${label}: the last one's models are listed`);
+    await context.close();
+  }
+});
+
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
