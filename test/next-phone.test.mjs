@@ -2965,6 +2965,9 @@ test('the phone\'s /next reads its app files once; a next open, a reload or a ne
   };
   // phonePage loaded /next twice already (sign-in, then the CSRF reload); the worker takes the page over and keeps the files.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 20000 });
+  // The click-only code loads a little after the page (live-store.mjs run): the worker keeps it too, so it is read once like the rest.
+  const clickCode = () => page.evaluate(async () => { for (const key of await caches.keys()) if ((await (await caches.open(key)).keys()).some((r) => /\/store-clicks[-.]/.test(r.url))) return true; return false; });
+  for (let i = 0; !(await clickCode()); i++) { assert.ok(i < 100, 'the worker keeps the click-only code'); await page.waitForTimeout(200); }
   assert.equal(await load('next-open', () => page.goto(server.origin + '/next/')), 0, 'a next open reads no app file again');
   assert.equal(await load('reload', () => page.reload()), 0, 'a reload reads no app file again');
   assert.equal(await load('new-login', async () => { await page.goto(server.origin + '/login'); await page.goto(server.origin + '/next/'); }), 0, 'a new sign-in reads no app file again');
