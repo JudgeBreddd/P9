@@ -2060,8 +2060,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
   // agent's fork point that follows it with no tool call and no message between, and the last event that still belongs
   // to that reply (through). A reply with no point forks only when it is the newest and no turn runs: the agent then
-  // cuts at the end. null: not here.
+  // cuts at the end. null: not here, as for a reply from before the chat's newest switch to another agent (api.switch):
+  // that reply is another agent's, and the session to cut is not.
   const forkPoint = (conversation, at) => {
+    if (at <= switchedAt(conversation.id) || handoverDue(conversation.id)) return null;
     const first = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'update'").get(at, conversation.id);
     let data; try { data = JSON.parse(first?.data ?? 'null'); } catch { data = null; }
     if (data?.sessionUpdate !== 'agent_message_chunk') return null;
@@ -2804,10 +2806,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // A switched chat's new agent starts in the mode the switch found for it (api.switch), never its own wider start
           // mode. Read before anything is set, and a set that fails ends the start: no turn runs in another mode.
           const mapped = !locked && switchedAt(conversation.id) ? Object.values(MODES[conversation.provider]).find((value) => value === lastPicks(conversation.id).mode) : undefined;
-          await bounded(setMode(session, conversation.provider, mapped, TELL_START[conversation.provider] || locked || mapped !== undefined));
+          await bounded(setMode(session, conversation.provider, mapped, !fork && (TELL_START[conversation.provider] || locked || mapped !== undefined)));
           emit(conversation.id, 'connected', { session: session.sessionId });
-          // A fork keeps the original's model and effort, as a resumed chat keeps its own.
-          if (fork) { await bounded(carry(session, conversation, created.configOptions, was)); if (session.models) emit(conversation.id, 'config', configOf(session)); }
+          // A fork keeps the original's model, effort and mode, as a resumed chat keeps its own. Its mode is told after
+          // that, so a start that fails here leaves the original's to try again.
+          if (fork) {
+            await bounded(carry(session, conversation, created.configOptions, was, selection));
+            if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
+            if (session.models) emit(conversation.id, 'config', configOf(session));
+          }
           else {
             session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
             models(session, conversation.id, created.configOptions);
@@ -4236,6 +4243,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           put.run('sessions:' + id, JSON.stringify(sessions));
           if (profile) put.run('profile:' + id, JSON.stringify(profile)); else drop.run('profile:' + id);
           if (text) put.run('handover:' + id, 'true'); else drop.run('handover:' + id);
+          drop.run('fork:' + id); // a fork not started yet: the new agent has no session to cut, and gets the history as the handover
           waited = endWait(db, id);
         }, true);
         if (!written) return refused(500, 'switch-failed');
