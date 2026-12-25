@@ -4,6 +4,8 @@ import { MACHINE_KIND_ICON, checkMachineVersion } from '../../../../packages/pro
 
 export const MACHINES_STORAGE_KEY = 'p9-machines';
 const CONNECTED_PROBE_INTERVAL_MS = 30_000;
+// The machine picked in the box's chip, where this device's next New chat starts.
+export const MACHINE_PICK_KEY = 'p9-machine-pick';
 
 /** @typedef {{ id: string, local: boolean, address: string, name: string, hostname: string, kind: string, icon: string, hold: boolean, version: string | null, protocol: number | null, status: 'connecting' | 'connected' | 'outdated' | 'offline', error: string | null }} MachineEntry */
 /** @typedef {ReturnType<typeof createMachineCatalog>} MachineCatalog */
@@ -236,6 +238,10 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
     primary: () => ({ ...primary }),
     transportOf: (id) => { const m = find(id); return m ? transports.get(m) ?? null : null; },
     connectable: () => entries.filter((m) => m.status === 'connected' && !m.hold).map((m) => ({ ...m })),
+    // The chip's pick, kept on this device as the list is. It is only where New chat starts while that machine is one of
+    // connectable()'s; one that is gone, offline or on hold is passed over, not forgotten.
+    picked: () => { try { return storage?.getItem(MACHINE_PICK_KEY) ?? null; } catch { return null; } },
+    pick(id) { try { storage?.setItem(MACHINE_PICK_KEY, id); } catch {} },
     subscribe(fn) {
       listeners.add(fn);
       return () => { listeners.delete(fn); };
