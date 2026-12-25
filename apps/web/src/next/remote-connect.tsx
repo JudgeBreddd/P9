@@ -32,7 +32,8 @@ const WRONG = "That password did not work. Check it and try again."
 const PERSON = /^ssh-(refused|cancelled|failed)$/
 const RETRY = /^ssh-(refused|cancelled|failed|host-key-changed|key-needed)$/
 
-export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus; ask: () => void }) {
+// loaded: this remote's chats are in this window, so it was reached whatever an older status still says.
+export default function RemoteConnect({ status: r, loaded, ask }: { status: RemoteStatus; loaded: boolean; ask: () => void }) {
   const p9 = (window as unknown as { p9?: Bridge }).p9
   const host = r.host ?? "", ok = r.status === "ok", i = r.install, phase = i?.phase
   // The remote this window has shown connected; once shown, a slow or failed poll opens nothing (main reconnects on its own),
@@ -40,6 +41,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
   const shown = React.useRef("")
   const seen = React.useRef({ admin: "", ssh: 0, key: 0, keep: false })
   const [layer, setLayer] = React.useState(false)
+  const layerBox = React.useRef<HTMLDivElement>(null)
   const [retrying, setRetrying] = React.useState(false)
   const [ssh, setSsh] = React.useState<SshAsk | null>(null)
   const [admin, setAdmin] = React.useState<AdminAsk | null>(null)
@@ -61,12 +63,13 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
   React.useEffect(() => {
     // Main stopped waiting for the password (the login timed out or ended): its window goes, and the layer comes back.
     if (ssh && r.sshAsk?.id !== ssh.id) setSsh(null)
-    if (ok) {
+    const person = !!r.sshAsk || PERSON.test(r.error ?? "")
+    if (ok || (loaded && !person && shown.current !== host)) {
       // The first answer in this window: the chat store's retry goes at once instead of waiting out its pause.
       if (shown.current !== host) dispatchEvent(new Event("p9:remote-up"))
       shown.current = host
       setLayer(false)
-    } else if (shown.current !== host || !!r.sshAsk || PERSON.test(r.error ?? "")) {
+    } else if (shown.current !== host || person) {
       setLayer(true)
       // The set-up stopped at an admin step: the window opens once for each stop; Continue opens it again.
       const at = String(i?.started) + (i?.error ?? "")
@@ -84,7 +87,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
       setBoxes({ remember: false, key: false })
       setKeep({ host, keep: keepDue, offer })
     }
-  }, [r]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [r, loaded]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The ssh answer goes to main once: Connect sends what was typed, Cancel or Esc sends null (the login stops).
   const answerSsh = (send: boolean) => {
@@ -147,9 +150,10 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
         </span>
       )}
       {/* The connecting layer: the black hole, one plain line and the progress; only Try again and the admin step need the person.
-          It steps aside while ssh asks for the password: a modal opened later hid the password window and its Connect. */}
+          It steps aside while ssh asks for the password: a modal opened later hid the password window and its Connect.
+          It takes the focus itself, not its button: a key being typed as it opens must not leave the remote. */}
       <Dialog open={layer && !ok && !ssh} onOpenChange={() => {}}>
-        <DialogContent data-slot="connecting" showCloseButton={false}
+        <DialogContent data-slot="connecting" ref={layerBox} initialFocus={layerBox} showCloseButton={false}
           className="inset-0 top-0 left-0 flex h-screen w-screen max-w-none translate-x-0 translate-y-0 flex-col items-center justify-center gap-3.5 rounded-none border-0 bg-[radial-gradient(90%_70%_at_50%_42%,oklch(0.18_0.06_275),#000_70%)] text-center text-[oklch(0.96_0.01_255)] ring-0 sm:max-w-none">
           <div className="mb-2.5" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hole }} />
           <DialogTitle className="text-xl font-medium tracking-wide">{(/^ssh-(host-key-changed|key-needed)$/.test(err) ? "Not connecting to " : shown.current === host ? "Reconnecting to " : "Connecting to ") + host}</DialogTitle>

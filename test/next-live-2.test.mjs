@@ -3053,16 +3053,17 @@ test('/next Continue on phone in the desktop app shows the daemon\'s remote addr
 test('/next status bar: chats live, the running count, the daemon or remote line in the old words, and Disconnect', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const errors = [];
-  const open = async (status) => {
+  const open = async (status, down = false) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ LIST, HISTORY, status }) => {
+    await page.addInitScript(({ LIST, HISTORY, status, down }) => {
       // getStatus answers whatever window.__status holds when asked; every ask is counted.
-      window.__status = status; window.__asks = 0; window.__off = 0;
+      window.__status = status; window.__asks = 0; window.__off = 0; window.__down = down;
       window.p9 = {
         getStatus: async () => { window.__asks++; return window.__status; },
         serverOff: async () => { window.__off++; },
         chat: async (action, body) => {
+          if (action === 'list' && window.__down) return { status: 503, body: { error: 'daemon-unavailable' } };
           if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
           if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
           if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -3070,9 +3071,9 @@ test('/next status bar: chats live, the running count, the daemon or remote line
           return new Promise(() => {});
         },
       };
-    }, { LIST, HISTORY, status });
+    }, { LIST, HISTORY, status, down });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+    if (!down) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
     return page;
   };
   const line = page => page.locator('[data-slot="daemon-status"]');
@@ -3095,11 +3096,11 @@ test('/next status bar: chats live, the running count, the daemon or remote line
   assert.equal(await page.evaluate(() => window.__asks), asked, 'connected on this computer: not asked again');
   await page.close();
 
-  // A remote: the connecting reason, then Connected with Disconnect; a failed poll after that keeps the line.
-  page = await open({ status: 'unavailable', mode: 'server', host: 'box', error: 'server-connecting' });
+  // A remote with no chats here yet: the connecting reason, then Connected with Disconnect; a failed poll after that keeps the line.
+  page = await open({ status: 'unavailable', mode: 'server', host: 'box', error: 'server-connecting' }, true);
   await line(page).getByText('Opening the ssh tunnel and waiting for P9 there to answer.', { exact: true }).waitFor();
   assert.match(await line(page).getAttribute('title'), /^Remote mode: chats, Mission Control and the terminal run on box\./);
-  await page.evaluate(() => { window.__status = { status: 'ok', mode: 'server', host: 'box', background: true }; });
+  await page.evaluate(() => { window.__down = false; window.__status = { status: 'ok', mode: 'server', host: 'box', background: true }; });
   await line(page).getByText('Connected to box', { exact: true }).waitFor({ timeout: 3000 });
   const off = page.getByRole('button', { name: 'Disconnect' });
   assert.equal(await off.getAttribute('title'), 'Back to this computer, and turns P9 off on box.');
@@ -3178,12 +3179,12 @@ test('/next desktop: a chat idle after its turn with a background task counts as
 test('/next remote connect: the connecting layer, the ssh and admin password windows, the window after connecting and the Keep note', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const errors = [];
-  const open = async (status, down = false) => {
+  const open = async (status, down = false, hold = false) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ LIST, HISTORY, status, down }) => {
+    await page.addInitScript(({ LIST, HISTORY, status, down, hold }) => {
       // Every bridge call is kept in order; sshKey answers what window.__key holds.
       window.__status = status; window.__calls = []; window.__key = { ok: true }; window.__up = 0; window.__down = false; window.__hold = false; window.__held = [];
       addEventListener('p9:remote-up', () => window.__up++);
@@ -3202,8 +3203,8 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
           return new Promise(() => {});
         },
       };
-      window.__down = down;
-    }, { LIST, HISTORY, status, down });
+      window.__down = down; window.__hold = hold;
+    }, { LIST, HISTORY, status, down, hold });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     if (!down) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
     return { page, scripts };
@@ -3218,14 +3219,34 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 0, 'no remote chunk on this computer');
   await page.close();
 
-  // Connecting: the layer, its title and the old words; Use this computer instead goes back.
-  ({ page, scripts } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }));
+  // The remote's chats are in while a status asked before the tunnel was up still says connecting: no layer over them, and
+  // typing goes on. The layer used to open there with its one button focused, so a typed space went back to this computer.
+  ({ page, scripts } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }, false, true));
+  const draft = page.locator('[data-slot="chat-dock"] textarea');
+  await draft.click(); await page.keyboard.type('A long');
+  await page.evaluate(() => { window.__hold = false; for (const go of window.__held.splice(0)) go(); });
+  for (const word of ['draft', 'that', 'must', 'survive']) { await page.waitForTimeout(500); await page.keyboard.type(' ' + word); }
+  assert.deepEqual(await calls(page), [], 'typing does not leave the remote');
+  assert.equal(await page.locator('[data-slot="connecting"]').count(), 0, 'no layer over loaded chats');
+  assert.equal(await draft.inputValue(), 'A long draft that must survive');
+  await page.locator('[data-slot="daemon-status"]').getByText('Connected to box', { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 1, 'the status got through');
+  await page.close();
+
+  // Connecting, with no chats yet: the layer, its title and the old words; Use this computer instead goes back.
+  ({ page, scripts } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }, true));
   const layer = page.locator('[data-slot="connecting"]');
   await layer.getByText('Connecting to box', { exact: true }).waitFor();
   await layer.getByText('Opening the ssh tunnel and waiting for P9 there to answer.', { exact: true }).waitFor();
   assert.equal(await layer.locator('svg.bh').count(), 1, 'the black hole');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-connecting ' + (await page.screenshot()).toString('base64')); }
   assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 1, 'the remote chunk loads in remote mode');
+  // The layer takes the keyboard, not its button: a key typed as it opens presses nothing. Tab still reaches the button.
+  await page.waitForFunction(() => document.activeElement?.dataset.slot === 'connecting', null, { timeout: 5000 });
+  await page.keyboard.press('Space'); await page.keyboard.press('Enter');
+  assert.deepEqual(await calls(page), [], 'a typed key does not go back to this computer');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Use this computer instead');
   await layer.getByRole('button', { name: 'Use this computer instead' }).click();
   assert.deepEqual(await calls(page), [['server', null]]);
 
