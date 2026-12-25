@@ -158,8 +158,8 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   const frame = (now: number) => {
     const L = live.current
     L.raf = requestAnimationFrame(frame)
-    // Out of sight behind another chat (data-on is off), nothing is drawn.
-    if (now - L.drawn < 33 || !L.fx || !sky.current || !root.current?.hasAttribute("data-on")) return
+    // Out of sight behind another chat, nothing is drawn.
+    if (now - L.drawn < 33 || !L.fx || !sky.current || root.current?.hidden !== false) return
     const dt = L.drawn ? Math.min(0.1, (now - L.drawn) / 1000) : 0, k = Math.min(1, (now - L.t0) / 2400), e = 1 - (1 - k) ** 5
     L.drawn = now
     // The hole draws closer as the chat goes in.
@@ -245,9 +245,10 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     const el = pane()
     el?.toggleAttribute("data-pulled", pulled)
     // Another chat shown: the move runs on, out of sight; back on its chat, the hole is drawn again.
-    if (pulled) requestAnimationFrame(() => { place(); root.current?.toggleAttribute("data-on", true) })
+    let raf = 0
+    if (pulled) raf = requestAnimationFrame(() => { place(); root.current?.toggleAttribute("data-on", true) })
     else root.current?.removeAttribute("data-on")
-    return () => el?.removeAttribute("data-pulled")
+    return () => { cancelAnimationFrame(raf); el?.removeAttribute("data-pulled") }
   }, [pulled]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const x = xfer && "p" in xfer ? xfer.p : null, said = xfer && "said" in xfer ? xfer.said : null

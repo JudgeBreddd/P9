@@ -3384,6 +3384,12 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   assert.equal(await drawn(), hidden, 'nothing is drawn behind another chat');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
   await more();
+  // The move ends while the sky is drawn: the hole goes, and the drawing with it.
+  await move(page, { id: A, phase: 'failed', host: 'box' });
+  await page.locator('[data-slot="move-fx"]').waitFor({ state: 'hidden' });
+  const ended = await drawn();
+  await page.waitForTimeout(1000);
+  assert.equal(await drawn(), ended, 'nothing is drawn once the move has ended');
   await page.close();
   assert.deepEqual(errors, []);
 });
