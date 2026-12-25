@@ -2864,7 +2864,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // that, so a start that fails here leaves the original's to try again.
           if (fork) {
             await bounded(carry(session, conversation, created.configOptions, was, selection));
-            if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
+            // A hidden copy's start mode is not told: its first question sets the no-write mode before anything is sent.
+            if (!session.copy && session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
             if (session.models) emit(conversation.id, 'config', configOf(session));
           }
           else {
