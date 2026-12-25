@@ -1161,10 +1161,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
-  const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
+  // Words typed with no chat open keep their box when another window's chat comes in: it is shown once it is picked. The chat
+  // New chat made has the words already (onReplaced), so it is shown at once.
+  const movedRef = React.useRef(new Map<string, string>()), typedRef = React.useRef(false)
+  typedRef.current = !snap.activeChatId && (typedRef.current || !!drafts[""]?.text)
+  const activeChat = chats.find((c) => c.id === (snap.activeChatId ?? movedRef.current.get(""))) ?? (typedRef.current ? undefined : chats[0])
   // A send would wait on this phone (the store's sendMessage test): offline, or behind a message already waiting.
   const queuedHere = liveAway || !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
   shownChat.id = activeChat?.id ?? null
+  if (!pane) shownChat.typed = typedRef.current
   if (!pane) shownChat.call = (store as unknown as { chatCall?: typeof shownChat.call }).chatCall ?? null
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
   const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
@@ -1343,6 +1348,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!keptIds || !liveReady || liveError || chatsIn === false) return
     setKeptIds(null)
     const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => !have.has(id))
+    if (gone.includes("")) typedRef.current = false
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
   }, [keptIds, liveReady, liveError, chatsIn, chats])
   const keptWas = React.useRef<Record<string, Draft>>({})
@@ -1820,7 +1826,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // One chat's picks attach one after another (the old screen's adding): a send waits for none of them, it is refused
   // while one reads, so no message leaves without the file just picked. true: every file attached.
   // A picker opened before its chat was replaced attaches to the chat that took its box.
-  const addingRef = React.useRef(new Map<string, Promise<boolean>>()), movedRef = React.useRef(new Map<string, string>())
+  const addingRef = React.useRef(new Map<string, Promise<boolean>>())
   // Opening a chat again (an old one a lost delete left in the list) ends its hand-over: what is added there now stays there.
   React.useLayoutEffect(() => { movedRef.current.delete(activeId) }, [activeId])
   const addFiles = (picked: File[]): Promise<boolean> => !picked.length ? Promise.resolve(false) : queueAdd((id) => attachNow(id, picked))
