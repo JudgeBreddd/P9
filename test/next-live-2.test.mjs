@@ -425,25 +425,39 @@ test('/next: an agent with no model list yet can be clicked in an empty chat: it
     await agent('Codex').click();
     await page.waitForFunction(() => window.answer);
     await menu.getByText("Codex's models are not listed yet.", { exact: false }).waitFor({ timeout: 5000 });
+    // A click back to the old agent now is too late to be taken, so it must not look taken.
+    await agent('Claude').click();
+    assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [true, false], `${label}: a click while the change is out does not move the selection`);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await page.waitForTimeout(300);
     assert.equal(await page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').length), 0, `${label}: nothing is sent while the change is out`);
     assert.equal(await box.inputValue(), 'Hello from the box', `${label}: the message waits in the box`);
     await page.locator('[data-slot="model-menu-trigger"]').click();
-    await page.evaluate(() => window.answer(true));
-    await page.waitForFunction(() => window.calls.some(([a]) => a === 'deleteChat'));
-    await page.waitForTimeout(500);
+    const take = async (n) => {
+      await page.waitForFunction(() => window.answer);
+      await page.evaluate(() => { const go = window.answer; window.answer = null; go(true); });
+      await page.waitForFunction((n) => window.calls.filter(([a]) => a === 'deleteChat').length === n, n);
+      await page.waitForTimeout(500);
+    };
+    await take(1);
     assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [true, false], `${label}: the clicked agent stays selected`);
     assert.equal(await menu.getByText("Codex's models are not listed yet.", { exact: false }).isVisible(), true, `${label}: the menu says why there is nothing to pick`);
     assert.equal(await menu.getByText('Deep', { exact: false }).count(), 0, `${label}: the old agent's models are not under the new one`);
     await shot('selected');
+    // Back by name: the chat moves back too, so the name that looks selected is the one a message goes to.
+    await agent('Claude').click();
+    await take(2);
+    assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [false, true], `${label}: the old agent can be clicked again`);
+    assert.equal(await menu.getByText('Deep', { exact: false }).count() > 0, true, `${label}: with its models`);
+    await agent('Codex').click();
+    await take(3);
     await page.keyboard.press('Escape');
     assert.equal(await box.inputValue(), 'Hello from the box', `${label}: the message came along`);
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'));
-    assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => b.id)), ['chat-2'], `${label}: the message goes to the new chat only`);
-    assert.deepEqual((await creates()).slice(1), ['codex', 'codex'], `${label}: which is the clicked agent's`);
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => b.id)), ['chat-4'], `${label}: the message goes to the new chat only`);
+    assert.deepEqual((await creates()).slice(1), ['codex', 'codex', 'claude', 'codex'], `${label}: which is the last clicked agent's`);
     await context.close();
   }
 });

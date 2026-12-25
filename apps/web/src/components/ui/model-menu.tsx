@@ -126,7 +126,9 @@ export function ModelMenu({
   const PermIcon = TIER_ICON[currentPerm.tier] ?? ShieldAlertIcon
 
   // A rail with nothing in it (no stars yet, or an agent this chat's menu does not list) opens on the chat's own agent.
-  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : models.some((m) => m.agentId === railFilter)
+  // While the chat's own agent lists no model, no other agent looks selected: nothing ticked would say where the chat is.
+  const lists = (id: string) => models.some((m) => m.agentId === id)
+  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : lists(railFilter) && lists(config.agentId)
   const rail = !railHas && config.agentId ? config.agentId : railFilter
   const filteredByRail = models.filter((m) => {
     if (rail === "favorites") return m.favorite
@@ -208,8 +210,8 @@ export function ModelMenu({
                   aria-pressed={selected}
                   onClick={() => {
                     setRailFilter(ag.id)
-                    // No model of its own to pick yet: the click is the pick.
-                    if (ag.id !== config.agentId && !models.some((m) => m.agentId === ag.id)) onChange({ modelId: "", agentId: ag.id })
+                    // No model to pick yet, on that agent or on the chat's own: the click is the pick.
+                    if (ag.id !== config.agentId && !(lists(ag.id) && lists(config.agentId))) onChange({ modelId: "", agentId: ag.id })
                   }}
                   className={cn(
                     "h-8 max-w-full rounded-lg sm:w-full sm:justify-start",
