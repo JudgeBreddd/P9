@@ -7,12 +7,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadio
 import { MachineIcon } from "./machine-icon"
 import type { MachineEntry } from "./machines.mjs"
 
-// Why a machine cannot take a new chat, in the words Settings > Your machines uses for it; "" when it can.
-// down: the list still says connected, and the machine has stopped answering since.
+// Why a machine cannot take a new chat; "" when it can. One that does not answer is Offline, whether the list has noticed
+// yet (its "Cannot reach machine") or still says connected (down); the other reasons are Settings > Your machines' words.
 export const machineWhyNot = (m: MachineEntry & { down?: boolean }) =>
   m.status === "outdated" ? m.error || "too old: update first, then connect"
     : m.status === "connecting" ? "Connecting…"
-    : m.status !== "connected" ? m.error || "Offline"
+    : m.status !== "connected" ? (m.error && m.error !== "Cannot reach machine" ? m.error : "Offline")
     : m.down ? "Offline"
     : m.hold ? "On hold" : ""
 

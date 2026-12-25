@@ -2151,7 +2151,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const rowMachines = (snap as { machines?: { id: string; local?: boolean; name: string }[] }).machines ?? []
   const showMachineIcons = rowMachines.length >= 2
   const rowMachineIcon = (c: { machineId?: string; machineName?: string }) => {
-    // No other machine connected yet: the chats are this P9's own and carry no machineId.
+    // A row with no machineId is this P9's own.
     const m = showMachineIcons ? rowMachines.find((x) => (c.machineId ? x.id === c.machineId : x.local)) : undefined
     const host = machine?.host ?? ""
     const name = m?.local ? chosenName(machine, host) || (m.name === "This computer" ? machineName(machine, host) : m.name) : m?.name

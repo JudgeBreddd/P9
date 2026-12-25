@@ -133,6 +133,48 @@ test('a connected machine going offline updates without Recheck', async (t) => {
   }
 });
 
+// O693: past its failed checks the machine's own store is dropped. The chats must still say their machine, or the chip goes.
+test('a linked machine that stops answering stays listed as offline, takes no new chat, keeps the kept boxes, and comes back by itself', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const advance = async (ms) => { t.mock.timers.tick(ms); await new Promise((resolve) => setImmediate(resolve)); };
+  let online = true;
+  const made = [];
+  const store = (name) => { const chats = [{ id: name + '-chat', fresh: true, usedAt: 1 }]; let active = chats[0].id; const st = { start: () => st, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
+    getState: () => ({ chats, activeChatId: active, projects: [{ id: name + '-project' }], archivedProjects: [], openAsks: [], live: { error: null, offline: false, ready: true } }),
+    selectChat: (id) => { active = id; return true; }, addChat: async () => { made.push(name); return chats[0].id; } }; return st; };
+  const catalog = createMachineCatalog({
+    primaryChat: async () => ({ status: 200, body: { id: 'desk', name: 'Desk', protocol: 1 } }),
+    transportFor: () => async () => online ? { status: 200, body: { id: 'peer', name: 'Peer', protocol: 1 } } : { status: 503 },
+    storage: memStorage(),
+  });
+  const { machine } = catalog.addMachine({ address: 'https://peer.tailnet.ts.net' });
+  const multi = createMultiStore(store('desk'), catalog, { createStore: () => store('peer') });
+  const on = () => { const s = multi.getState(); return { chats: s.chats.map((c) => [c.id, c.machineId]).sort(), machines: s.machines.map((m) => [m.id, m.status]), chatsIn: s.chatsIn }; };
+  try {
+    // Before the linked machine has answered once, this page's own chats say their machine already.
+    assert.deepEqual(on(), { chats: [['desk-chat', 'local']], machines: [['local', 'connecting'], [machine.id, 'connecting']], chatsIn: false });
+    catalog.start();
+    await advance(0);
+    const both = { chats: [['desk-chat', 'desk'], ['peer-chat', 'peer']], machines: [['desk', 'connected'], ['peer', 'connected']], chatsIn: true };
+    assert.deepEqual(on(), both);
+    catalog.pick('peer');
+    online = false;
+    for (const ms of [30_000, 500, 1_000]) await advance(ms);
+    assert.deepEqual(on(), { chats: [['desk-chat', 'desk']], machines: [['desk', 'connected'], ['peer', 'offline']], chatsIn: false });
+    assert.equal(await multi.pickMachine('desk-chat', 'peer'), false, 'it cannot be picked');
+    await multi.addChat({});
+    assert.deepEqual(made, ['desk'], 'New chat passes over it, though it is the pick');
+    online = true;
+    await advance(2_000);
+    assert.deepEqual(on(), both);
+    // Unlinked, the page is a single machine's again: no machine on its chats, so no chip.
+    catalog.removeMachine('peer');
+    assert.deepEqual(on(), { chats: [['desk-chat', undefined]], machines: [['desk', 'connected']], chatsIn: true });
+  } finally {
+    multi.stop();
+  }
+});
+
 test('two real daemons: machine list persistence, version gate, hold switch, merged chats and Asks from every machine', { timeout: 120000 }, async (t) => {
   assert.equal(normalizeAddress('https://alpha.tailnet.ts.net/'), 'https://alpha.tailnet.ts.net');
   assert.equal(normalizeAddress('http://127.0.0.1:4321'), 'http://127.0.0.1:4321');
@@ -504,7 +546,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const dock = page.locator('[data-slot="chat-dock"]'), chip = dock.locator('[data-slot="machine-chip"]'), box = dock.locator('textarea').first();
   const choice = (pg, name) => pg.getByRole('menuitemradio', { name });
   // A machine that does not answer reads "Connecting…" until its tries run out; the rows are read only after that.
-  const unreachable = (pg) => choice(pg, 'Attic Box').filter({ hasText: 'Cannot reach machine' }).waitFor({ timeout: 30000 });
+  const unreachable = (pg) => choice(pg, 'Attic Box').filter({ hasText: 'Offline' }).waitFor({ timeout: 30000 });
   await showChat();
   await chip.waitFor({ timeout: 15000 });
   assert.deepEqual([await chip.evaluate((el) => el.tagName), (await chip.innerText()).trim()], ['SPAN', 'Home Server'], 'a started chat only says where it runs');
@@ -529,7 +571,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await unreachable(page);
   assert.deepEqual(await page.getByRole('menuitemradio').evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.getAttribute('aria-checked'), el.hasAttribute('data-disabled')])), [
     ['Home Server', 'true', false], ['Work Laptop', 'false', false],
-    ['Old Box too old: update first, then connect', 'false', true], ['Attic Box Cannot reach machine', 'false', true]]);
+    ['Old Box too old: update first, then connect', 'false', true], ['Attic Box Offline', 'false', true]]);
   await shots(page, 'machine-chip-menu');
   await choice(page, 'Attic Box').dispatchEvent('click');
   assert.deepEqual(await listed(tB), onB, 'a machine that cannot be picked starts nothing');
@@ -603,6 +645,11 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const laptopSays = (words, off) => page.waitForFunction(([words, off]) => { const el = [...document.querySelectorAll('[role="menuitemradio"]')].find((x) => x.textContent.includes('Work Laptop'));
     return el && el.innerText.replace(/\s+/g, ' ').trim() === words && el.hasAttribute('data-disabled') === off; }, [words, off], { timeout: 30000 });
   await laptopSays('Work Laptop Offline', true);
+  // Past its failed checks P9 gives the laptop up and its chats leave the list: the chip and its menu stay, and say the same.
+  await rowLaptop.waitFor({ state: 'detached', timeout: 45000 });
+  await laptopSays('Work Laptop Offline', true);
+  assert.equal((await chip.innerText()).trim(), 'Home Server');
+  await shots(page, 'machine-chip-menu-offline');
   await page.keyboard.press('Escape');
   const goneA = await listed(tA), goneB = await listed(tB);
   await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
@@ -634,7 +681,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   assert.ok(await touch.locator('[data-slot="dropdown-menu-content"]').evaluate(inside), 'the menu fits the phone');
   await unreachable(touch);
   assert.deepEqual(await touch.getByRole('menuitemradio').evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.hasAttribute('data-disabled')])), [
-    ['Home Server', false], ['Work Laptop', false], ['Old Box too old: update first, then connect', true], ['Attic Box Cannot reach machine', true]]);
+    ['Home Server', false], ['Work Laptop', false], ['Old Box too old: update first, then connect', true], ['Attic Box Offline', true]]);
   await shots(touch, 'machine-chip-phone-menu');
   await choice(touch, 'Work Laptop').tap();
   await touch.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]')?.textContent?.trim() === 'Work Laptop');

@@ -143,7 +143,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   function getState(cardToo = true) {
     const machines = catalog.list();
     const pId = primaryId();
-    if (!secondaries.size) {
+    // One machine listed. A linked one that does not answer has no store, and is still listed: the chats then say their
+    // machine below, as with its store, or the box's chip goes with the machine.
+    if (!secondaries.size && machines.length < 2) {
       const base = primaryStore.getState(cardToo);
       chatOwner.clear();
       projectOwner.clear();
@@ -152,7 +154,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       for (const p of base.archivedProjects ?? []) projectOwner.set(p.id, pId);
       askOwner.clear();
       for (const a of primaryStore.allOpenAsks?.() ?? base.openAsks ?? []) askOwner.set(a.id, pId);
-      return { ...base, machines, chatsIn: machines.every((m) => m.local) };
+      return { ...base, machines, chatsIn: true };
     }
 
     const activeSt = ownerStore();
