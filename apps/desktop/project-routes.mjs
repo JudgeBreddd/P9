@@ -110,6 +110,10 @@ export const projectRoutes = (uuid) => {
     githubChecks: ({ id, number, act, job, whole, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
       && (act === undefined || (body(act) && job === undefined)) && (job === undefined ? whole === undefined : Number.isSafeInteger(job) && job > 0) && (whole === undefined || whole === true)
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/checks${job ? `?job=${job}${whole ? '&whole=1' : ''}` : ''}`, act],
+    // Its files (pr-files.mjs): which are ticked Viewed, or that tick (act); notes: the open CodeQL notes instead.
+    githubFiles: ({ id, number, act, notes, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
+      && (act === undefined || (body(act) && notes === undefined)) && (notes === undefined || notes === true)
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/files${notes ? '?notes=1' : ''}`, act],
     // artifact and picture (its place in the artifact's text): that one picture instead of the list.
     githubArtifacts: ({ id, number, artifact, picture, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && only(rest)
       && (artifact === undefined ? picture === undefined : Number.isSafeInteger(artifact) && artifact > 0 && Number.isSafeInteger(picture) && picture >= 0)
