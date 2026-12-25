@@ -21,10 +21,12 @@ export function reposOf(projects) {
 }
 
 // The rows of every repository read: kind 'pulls' or 'issues', each with its repository, needs on the project's
-// own label and needs on the row (Needs me: that label, someone else's PR, or a failing check; a bot's only when it fails).
-export const rowsOf = (repos, reads, kind) => repos.flatMap((r) => (reads[r.repo]?.data?.[kind] ?? []).map((x) => {
-  const labels = x.labels.map((l) => ({ ...l, needs: r.labels.some((n) => same(n, l.name)) }));
-  return { ...x, labels, repo: r.repo, needs: labels.some((l) => l.needs) || failing(x.checks) || (!x.bot && x.author !== reads[r.repo].data.me) };
+// own label, its chat as it is now, needs on the row (Needs me: that label, someone else's PR, a failing check, or a chat
+// waiting on the user; a bot's only when it fails) and stalled: why nobody is on it, or null.
+export const rowsOf = (repos, reads, kind, chats = [], now = 0) => repos.flatMap((r) => (reads[r.repo]?.data?.[kind] ?? []).map((x) => {
+  const labels = x.labels.map((l) => ({ ...l, needs: r.labels.some((n) => same(n, l.name)) })), { me, stopAfter } = reads[r.repo].data, chat = chatOf(x.chat, chats);
+  const needs = labels.some((l) => l.needs) || failing(x.checks) || chat?.state === WAITS || (!x.bot && x.author !== me);
+  return { ...x, labels, repo: r.repo, chat, needs, stalled: kind === 'pulls' && !needs ? stalledOf(x, chat, stopAfter, now) : null };
 }));
 
 // Checks passed and nothing in the way of the merge: a draft counts, as its author may be waiting for a go-ahead.
@@ -69,9 +71,20 @@ export function mainWords(main, now) {
   return { text: `${main.branch} ${[last, main.running && 'running'].filter(Boolean).join(', ')}`, tone: main.state ?? '' };
 }
 
-// The PR's chat: of those last shown on its branch, the one used last, with its state as a word. A front chat waits on the
-// user here for its own Asks only (ownAsks): its workers' may have nothing to do with this pull request.
-export function chatOf(ids, chats) {
-  const c = chats.filter((x) => ids.includes(x.id)).sort((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0))[0];
-  return c ? { id: c.id, title: c.title, state: c.state === 'needs-review' || (c.ownAsks ?? c.asks) ? 'waiting on you' : c.state === 'running' ? 'working' : c.state === 'stopped' ? 'stopped' : 'idle' } : null;
+const WAITS = 'waiting on you';
+// The PR's chat, as the daemon names it, with its state as a word: '' when this page does not have the chat. One whose
+// turn is over but whose background task runs is working. A front chat waits on the user here for its own Asks only
+// (ownAsks): its workers' may have nothing to do with this pull request.
+export function chatOf(mine, chats) {
+  if (!mine) return null;
+  const c = chats.find((x) => x.id === mine.id);
+  return { id: mine.id, title: c?.title ?? mine.title, state: (c ?? mine).archived ? 'archived' : !c ? '' : c.state === 'needs-review' || (c.ownAsks ?? c.asks) ? WAITS : c.state === 'running' || c.running ? 'working' : c.state === 'stopped' ? 'stopped' : 'idle' };
+}
+// Nobody is on a PR: no commit, comment or review for as long as an idle chat may sit (stopAfter, minutes; a P9 too old to
+// say it has none), no check running, and its chat at rest or not found.
+function stalledOf(x, chat, stopAfter, now) {
+  const quiet = now - time(x.quietAt);
+  if (!stopAfter || !x.quietAt || quiet < stopAfter * 60_000 || x.checks === 'PENDING' || (chat && !['stopped', 'archived', 'idle'].includes(chat.state))) return null;
+  const checks = checksWord(x.checks);
+  return `Nothing for ${span(quiet)}: ${chat ? 'its chat is ' + chat.state : 'no chat found'}, ${checks === 'none' ? 'no checks' : 'checks ' + checks}`;
 }

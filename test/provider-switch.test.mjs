@@ -306,6 +306,26 @@ test('Switch: refused with nothing written during a turn, while the agent waits 
   console.log('PASS Switch refusals: turn-running, waiting-on-user, tasks-running, agent-lock-on wrote nothing; a stopped chat and an empty one switched');
 });
 
+test('Switch: a chat waiting for its usage limit to reset stops waiting: its row goes at once, a switch back does not bring it back, and nothing is sent at the reset', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { env: { P9_LIMIT_CHECK_MS: '3000' } }), id = await create(instance, { provider: 'codex' });
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'limit-error Your usage limit is reached, try again in 2 hours.' });
+  await until(instance, (e) => e.conversation === id && e.type === 'limited');
+  assert.equal((await call(instance, `/chat/${id}/limit`, 'POST', { action: 'at-reset' })).body.limit.waiting, true);
+  const told = async () => (await events(instance, id)).filter((e) => e.type === 'limit-wait').at(-1).data.limit;
+  assert.equal((await told()).waiting, true);
+  const away = await switchTo(instance, id, { provider: 'claude', mode: 'default' });
+  assert.equal(away.status, 200, JSON.stringify(away.body));
+  const row = await told();
+  const back = await switchTo(instance, id, { provider: 'codex', mode: 'default' });
+  assert.equal(back.status, 200, JSON.stringify(back.body));
+  const again = (await call(instance, `/chat/${id}/limit`)).body.limit;
+  const db = new DatabaseSync(ledgerPath(instance)); t.after(() => db.close());
+  db.prepare("UPDATE prefs SET value = json_set(value, '$.due', ?) WHERE key = ?").run(Date.now() - 1000, 'limit-wait:' + id);
+  await pause(7000); // two checks
+  const users = (await events(instance, id)).filter((e) => e.type === 'user').length;
+  assert.deepEqual({ row, again, users }, { row: null, again: null, users: 1 });
+});
+
 test('Switch: an agent signed out, or with none of its plan left, is refused with the reason', { timeout: 120000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-switch-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

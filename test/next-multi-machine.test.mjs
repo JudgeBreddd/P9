@@ -400,15 +400,16 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await rowServer.waitFor({ timeout: 20000 });
   await rowLaptop.waitFor({ timeout: 20000 });
 
-  // Both rows show their mono machine icons.
-  const serverIcon = rowServer.locator('[data-slot="thread-machine"] [data-slot="machine-icon"]');
-  const laptopIcon = rowLaptop.locator('[data-slot="thread-machine"] [data-slot="machine-icon"]');
-  await serverIcon.waitFor({ timeout: 10000 });
-  await laptopIcon.waitFor({ timeout: 10000 });
-  assert.equal(await serverIcon.getAttribute('data-icon'), 'server');
-  assert.equal(await laptopIcon.getAttribute('data-icon'), 'laptop');
-  assert.match(await serverIcon.locator('svg').getAttribute('class'), /text-muted-foreground/);
-  assert.doesNotMatch(await serverIcon.locator('svg').getAttribute('class'), /text-(red|orange|green|teal|sky|violet|pink)-/);
+  // Both rows show their muted machine names instead of symbols.
+  const serverName = rowServer.locator('[data-slot="thread-machine"]');
+  const laptopName = rowLaptop.locator('[data-slot="thread-machine"]');
+  await serverName.waitFor({ timeout: 10000 });
+  await laptopName.waitFor({ timeout: 10000 });
+  assert.equal((await serverName.textContent())?.trim(), 'Home Server');
+  assert.equal((await laptopName.textContent())?.trim(), 'Work Laptop');
+  assert.equal(await serverName.locator('svg').count(), 0);
+  assert.match(await serverName.getAttribute('class') ?? '', /text-muted-foreground/);
+  assert.doesNotMatch(await serverName.getAttribute('class') ?? '', /text-(red|orange|green|teal|sky|violet|pink)-/);
 
   // Asks from both machines show in the Asks panel; answering the laptop Ask delivers to Daemon B.
   // A harmless chat behind the panel: the other chats' transcripts hold the MCP env, which must stay out of the shots.
@@ -502,6 +503,8 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const emptyOn = async (call, before) => { let made = []; for (let i = 0; i < 50 && made.length !== 1; i++) { made = (await listed(call)).filter((id) => !before.includes(id)); if (made.length !== 1) await page.waitForTimeout(200); } return made; };
   const dock = page.locator('[data-slot="chat-dock"]'), chip = dock.locator('[data-slot="machine-chip"]'), box = dock.locator('textarea').first();
   const choice = (pg, name) => pg.getByRole('menuitemradio', { name });
+  // A machine that does not answer reads "Connecting…" until its tries run out; the rows are read only after that.
+  const unreachable = (pg) => choice(pg, 'Attic Box').filter({ hasText: 'Cannot reach machine' }).waitFor({ timeout: 30000 });
   await showChat();
   await chip.waitFor({ timeout: 15000 });
   assert.deepEqual([await chip.evaluate((el) => el.tagName), (await chip.innerText()).trim()], ['SPAN', 'Home Server'], 'a started chat only says where it runs');
@@ -523,6 +526,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await chip.click();
   // Every machine is listed; one that cannot take the chat says why and cannot be picked.
   await choice(page, 'Work Laptop').waitFor();
+  await unreachable(page);
   assert.deepEqual(await page.getByRole('menuitemradio').evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.getAttribute('aria-checked'), el.hasAttribute('data-disabled')])), [
     ['Home Server', 'true', false], ['Work Laptop', 'false', false],
     ['Old Box too old: update first, then connect', 'false', true], ['Attic Box Cannot reach machine', 'false', true]]);
@@ -628,6 +632,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await tchip.tap();
   await choice(touch, 'Work Laptop').waitFor();
   assert.ok(await touch.locator('[data-slot="dropdown-menu-content"]').evaluate(inside), 'the menu fits the phone');
+  await unreachable(touch);
   assert.deepEqual(await touch.getByRole('menuitemradio').evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.hasAttribute('data-disabled')])), [
     ['Home Server', false], ['Work Laptop', false], ['Old Box too old: update first, then connect', true], ['Attic Box Cannot reach machine', true]]);
   await shots(touch, 'machine-chip-phone-menu');
@@ -897,9 +902,9 @@ test('O524: New chat with no project starts on the machine picked in the box, an
   assert.equal(multi.getState().chatsIn, false);
 });
 
-test('skills: a project\'s go to its machine, the ones for all projects to this P9 or the machine named, and Browse fits only this P9\'s', async () => {
-  const sent = [], store = (name, project) => ({ start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true,
-    getState: () => ({ chats: [{ id: 'c-' + name }], activeChatId: null, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: {} }), addSkill: (...a) => { sent.push([name, ...a]); } });
+test('skills and the bell\'s x: a project\'s go to its machine, the ones for all projects to this P9 or the machine named, and Browse fits only this P9\'s', async () => {
+  const sent = [], cleared = [], store = (name, project) => ({ start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true,
+    getState: () => ({ chats: [{ id: 'c-' + name }], activeChatId: null, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: {} }), addSkill: (...a) => { sent.push([name, ...a]); }, dismissUnseen: (id) => { cleared.push([name, id]); } });
   const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
   const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {} },
     { createStore: () => store('far', 'p-far') });
@@ -909,6 +914,8 @@ test('skills: a project\'s go to its machine, the ones for all projects to this 
   for (const id of ids) multi.addSkill(id, '/s');
   assert.deepEqual(sent, [['here', null, '/s'], ['far', null, '/s'], ['here', 'p-here', '/s'], ['far', 'p-far', '/s']]);
   assert.deepEqual(ids.map((id) => multi.skillsHere(id)), [true, false, true, false]);
+  for (const id of ['c-here', 'c-far']) multi.dismissUnseen(id); // the bell's x: each on its own machine
+  assert.deepEqual(cleared, [['here', 'c-here'], ['far', 'c-far']]);
 });
 
 test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes an https address; nothing else gets looser', () => {

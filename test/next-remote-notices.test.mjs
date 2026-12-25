@@ -70,8 +70,17 @@ test('/next: remote update steps, a dropped connection and a missing setup item 
   for (const want of ['Window sandbox rule', 'Electron windows need it.', 'Nothing is broken on this connection without it.', 'sudo tee /etc/apparmor.d/p9', 'on buildbox']) assert.ok(text.includes(want), want + ' in: ' + text);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT next-remote-setup ' + (await page.screenshot()).toString('base64'));
 
-  // Kept across a reload (the record), then dismissed: gone, and the same command after a reload tells nothing.
+  // Dismiss all takes the other notices and leaves this one: the item is still missing.
   await page.keyboard.press('Escape');
+  assert.ok((await rows()).length > 1, 'other notices are kept too');
+  await bell.click();
+  await page.getByRole('button', { name: 'Dismiss all' }).click();
+  await page.getByRole('button', { name: 'Dismiss all' }).waitFor({ state: 'detached' });
+  r = await page.locator('[data-slot="center-notice"]').allInnerTexts();
+  assert.ok(r.length === 1 && r[0].includes('Optional setup'), JSON.stringify(r));
+  await page.keyboard.press('Escape');
+
+  // Kept across a reload (the record), then dismissed: gone, and the same command after a reload tells nothing.
   await page.reload();
   await page.waitForFunction(() => typeof window.__update === 'function', null, { timeout: 15000 });
   assert.equal((await rows()).filter(x => x.includes('Optional setup')).length, 1, 'drawn again from the record after a reload');

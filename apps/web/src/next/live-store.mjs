@@ -2,13 +2,12 @@
 // window's bridge (window.p9.chat, via liveCall) and rebuilt by the same applyEvent the old Chat screen uses. Everything
 // not wired yet (the Files and Tasks panels, a project's scripts) still comes from base, the fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
-import { applyEvent, agentKey, SWITCHED, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, mergeRun, answerContent } from '../chat-events.mjs';
+import { applyEvent, agentKey, SWITCHED, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, answerContent } from '../chat-events.mjs';
 import { liveCall } from '../live-call.mjs';
 import { defaultEffort } from '../../../../packages/protocol/effort.mjs';
 import { raises } from '../../../../packages/protocol/index.mjs';
 import { chatFailed, modes, LOOSE, imgSrc, md, filesRoot, shownInput, fenceClosed, touchScreen } from '../helpers.mjs';
 import { artifactInfo } from '../artifact.mjs';
-import { MACRO_WHY } from '../macro-words.mjs';
 import { liveCard } from './live-card.mjs';
 // A provider profile chat runs on Claude: the daemon starts one only there.
 const PROFILE_AGENT = 'claude';
@@ -53,7 +52,11 @@ const stepStatus = s => s === 'completed' || s === 'ended' ? 'done' : s === 'fai
 // one that does go on (a background task) says so with its next update. Here and not in chat-events.mjs, as the Ask below.
 const SETTLES = ['turn-end', 'moving', 'exited', 'stopped', 'interrupted'];
 const endTools = (s) => { for (const e of s.events) if (e.t === 'tool' && e.status !== 'completed' && e.status !== 'failed') e.status = 'ended'; };
+// What ends a chat's wait after a usage limit (server limit-resume.mjs waitOf): its row goes at once, not at P9's next word.
+const endsLimit = (type, d) => (type === 'user' && !d?.ask) || type === 'archived' || type === 'handed-off' || (type === 'stopped' && !d?.by && !d?.quit);
 export const apply = (s, ev, into, on) => { const d = ev.data;
+  if (ev.type === 'limit-wait') { s.limit = d?.limit ?? null; return null; }
+  if (s.limit && endsLimit(ev.type, d)) s.limit = null;
   if (ev.type === 'user' && s.events?.length) { const i = s.events.findIndex(x => x.opt != null && x.text === (d?.text ?? '')); if (i >= 0) s.events.splice(i, 1); }
   if (ev.type !== 'ask') { const r = applyEvent(s, ev, into, on); if (SETTLES.includes(ev.type) || (ev.type === 'error' && d?.ends)) { endTools(s); s.endSeen = true; } return r; }
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
@@ -159,12 +162,16 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     if (e.t !== 'approval' && e.t !== 'question') steps = null;
     if (e.t === 'user') {
       if (e.cur != null) turn = e.cur;
+      // Another chat's note, message or question is not the user's: it is an entry in the lane's line, named by its kind,
+      // sender, time and first words, so the thread holds only what the user and the agent said. A row that is not drawn (other) keeps its place, so
+      // what reads a turn from its start still finds it.
+      const who = e.ask || e.info || e.from;
+      if (typeof who === 'string' && who !== 'p9') { lane.push({ id, label: `${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)} · ${stamp(e.at).time ?? ''} · ${(e.text ?? '').split('\n')[0].slice(0, 80)}`, status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) }); out.push({ id, role: 'user', text: e.text ?? '', other: true }); return; }
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
-      // Not the user's own words: a note or a message from another chat or from P9, named as the old screen names it.
-      // A message P9 sent again after a restart (repeat) says so, as the agent was told.
-      const who = e.ask || e.info || e.from, by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
+      // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
+      const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
     } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
@@ -183,8 +190,10 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     // later work would push it out of sight (the old screen pins it under the transcript).
     else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
   });
-  // The back lane's line sits directly above the newest front reply (none yet: at the end) and holds the newest 10 turns.
-  if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.slice(-10), dropped: lane.length > 10 });
+  // The lane's line sits directly above the newest front reply (none yet: at the end) and holds the back lane's newest 10
+  // turns, and every entry from another chat.
+  const old = lane.filter(x => !x.other).slice(0, -10);
+  if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.filter(x => !old.includes(x)), dropped: !!old.length });
   // The reply still being written has no controls (NextApp's row under a message).
   if (s.working && last) last.writing = true;
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
@@ -208,10 +217,13 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
 // quiet: stopped or moved before anything was sent (the daemon's sent: false; a row without it is shown), so the list leaves it out until it is opened (the old panel's rule).
 const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && ['stopped', 'moved'].includes(c.state), agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, links: c.links ?? [], front: !!c.front, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, links: c.links ?? [], front: !!c.front, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
+const NOT_RESUMED = 'Not changed', LIMIT_WHY = { 'waiting-for-user': 'this chat waits for your answer first', 'turn-running': 'this chat is working already', 'sprint-paused': 'its sprint is paused', 'agent-lock-on': 'the agent lock is on',
+  'no-limit': 'this chat no longer waits on a limit', 'not-waiting': 'this chat no longer waits on a limit', 'no-reset-time': 'P9 does not know when the limit resets', closed: 'its sprint is closed', 'sprint-closed': 'its sprint is closed',
+  'too-many-chats': 'too many workers run at once now', cancelled: 'the resume was stopped' };
 // The old screen's words for a read P9 refused or never answered.
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
   : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
@@ -400,18 +412,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   globalThis.addEventListener?.('hashchange', onHash);
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
-  const unseen = (() => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } })();
-  const keepUnseen = () => { try { localStorage.setItem('p9-unseen', JSON.stringify(unseen)); } catch {} };
+  // mark saves one chat's over what is stored now: another window's or machine's older copy brings no cleared one back.
+  const storedUnseen = () => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } };
+  const unseen = storedUnseen();
+  const mark = (id, kind) => { const all = storedUnseen(); for (const m of [unseen, all]) { if (kind) m[id] = kind; else delete m[id]; } try { localStorage.setItem('p9-unseen', JSON.stringify(all)); } catch {} };
   // isDrawn: whether this store's open chat is the one drawn (multi-store.mjs draws one machine's at a time).
   let isDrawn = () => true;
+  let clearing = false; // dismissUnseen's one draw is on its way
   const onScreen = id => (id === active && isDrawn() || panes.has(id)) && base.getState().focus === 'chat' && !globalThis.document?.hidden && (globalThis.document?.hasFocus?.() ?? true);
-  const seen = id => { if (id && unseen[id] && onScreen(id)) { delete unseen[id]; keepUnseen(); } };
+  const seen = id => { if (id && unseen[id] && onScreen(id)) mark(id); };
   // A turn that ends with no held message that starts the next one, off screen, leaves its mark; with the window in the
   // background, also a desktop notice that opens the chat. A note and a message waiting for a paused sprint start no turn
   // (server chat.mjs drain), so they do not hold the notice back. Only P9's words, never reply text (the old screen's finished()).
   const finished = s => {
     if (s.held?.some(h => !h.info && h.when !== 'pause') || onScreen(s.id)) return;
-    if (unseen[s.id] !== 'failed') { unseen[s.id] = 'done'; keepUnseen(); } // failed outranks done, as the old keepUnseen
+    if (unseen[s.id] !== 'failed') mark(s.id, 'done'); // failed outranks done
     if (globalThis.document?.hasFocus?.() !== false || typeof Notification !== 'function') return;
     const n = new Notification((NAMES[s.agent] ?? s.agent) + ' finished', { body: s.title || 'New chat' });
     n.onclick = () => { window.focus(); base.setFocus('chat'); if (chats.has(s.id)) openChat(s.id); };
@@ -422,7 +437,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -479,7 +494,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
+    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -631,7 +646,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const emit = () => {
     if (want && ready && chats.has(want)) { const id = want; dropLink(); return show(id); }
     const main = lent ?? active;
-    seen(main); for (const id of panes.keys()) seen(id); for (const c of chats.values()) settle(c); const snap = under(main, getState); for (const fn of listeners) fn(snap);
+    seen(main); for (const id of panes.keys()) seen(id); for (const c of chats.values()) settle(c);
+    // A listener may read the state again itself (multi-store.mjs), so in a pane's call it runs with the open chat back too.
+    const say = () => { const snap = getState(); for (const fn of listeners) fn(snap); };
+    if (lent) under(lent, say); else say();
   };
 
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
@@ -766,7 +784,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'project') card.gitMoved(s);
     if (ev.type === 'mode' && s.modePick && s.mode !== mode0 && s.mode === s.modePick) s.events.push({ t: 'notice', text: `Mode is now ${s.mode}.`, at: ev.at });
     if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); finished(s); }
-    if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { unseen[s.id] = 'failed'; keepUnseen(); }
+    if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) mark(s.id, 'failed');
     // A chat P9 stopped by itself (server idle-stop.mjs, for idle time or memory) says which one and why; an archived one is done with.
     const by = ev.type === 'stopped' && !s.archived && ev.data?.by, name = `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}”`;
     if (by === 'idle') tell({ kind: 'chat stopped', txt: `${name} stopped after ${ev.data.minutes} minutes unused, to free its agent. A message resumes it.` });
@@ -841,6 +859,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     tailed(f, r?.body ?? { events: [] });
     replay(f, [...r?.body.events ?? [], ...s.buf]);
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
+    if (s.limit !== undefined) f.limit = s.limit;
     f.tasks = s.tasks; // likewise the list's count of background tasks: the tail's last one may be from a process now gone
     f.taskList = s.taskList;
     for (const o of opts) if (!f.events.some(e => e.t === 'user' && e.text === o.text)) f.events.push(o);
@@ -959,6 +978,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const swappers = new Set();
   let remotePick = null, inputsAsk = null, previewOpen = null;
+  // What only a click runs (store-clicks.mjs) loads once the page is up (run), or at a click before that: a page left open across
+  // an update has it already. NO_CODE: why a click did nothing when it did not load. A failed load is dropped, so the next click tries again.
+  const NO_CODE = 'this part of P9 did not load; if P9 was updated, reload the page';
+  let clickCode = null;
+  const clicks = () => { clickCode ??= import('./store-clicks.mjs').then(m => m.storeClicks({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote,
+    emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: m => previewOpen?.(m) })); clickCode.catch(() => { clickCode = null; }); return clickCode; };
+  // Why a macro did not start or stop, in the chat's note line; no text: its own words go, not a newer or another message.
+  const macroSaid = (id, macro, text) => {
+    const [m, was] = failedMacro.get(id) ?? [];
+    if (text) { refused.set(id, text); failedMacro.set(id, [macro, text]); } else if (m === macro && refused.get(id) === was) { refused.delete(id); failedMacro.delete(id); }
+    emit();
+  };
+  const pickLost = id => { const s = chats.get(id); if (s) { s.swapNote = `The folder was not changed: ${NO_CODE}.`; emit(); } };
   // A worker's events may move its review record or queue (ready, a verdict, an item merged), which only the list carries:
   // read it again, at most once a second and a half while workers are busy (the old screen reads it again the same way).
   let sprintTimer = null;
@@ -1059,6 +1091,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
     show(userPicked && chats.has(active) ? active : pick()); flushNew();
+    setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
@@ -1265,6 +1298,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The chat's quick note: args {} reads it, { text, rev } saves it (quick-note-state.mjs holds the box's state).
     quickNote: (id, args) => call('quickNote', { id, ...args }),
     selectChat(chatId) { if (!chats.has(chatId)) return false; openChat(chatId); return true; },
+    // The bell's x and Dismiss all: one chat a call (multi-store.mjs routes it by the id), drawn once for them all.
+    dismissUnseen(id) { mark(id); if (!clearing) { clearing = true; queueMicrotask(() => { clearing = false; emit(); }); } },
     setDrawn(fn) { isDrawn = fn; },
     // A chat in split view's right pane: the store as that pane sees it, its history read. A chat it opens (pick) replaces
     // the pane's, not the open chat. Its state leaves the Workspace card out: the card is the open chat's.
@@ -1273,7 +1308,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return new Proxy(t, { get(_, k) {
         if (k === 'getState') return () => as(id, () => getState(false));
         if (k === 'subscribe') return fn => {
-          const w = () => fn(as(id, () => getState(false)));
+          const w = () => { if (chats.has(id)) fn(as(id, () => getState(false))); }; // gone: the pane moves on or closes, and draws no other chat till then
           listeners.add(w); panes.set(id, (panes.get(id) ?? 0) + 1); const off = base.subscribe(() => emit());
           return () => { listeners.delete(w); off(); const n = panes.get(id) - 1; if (n) panes.set(id, n); else { panes.delete(id); if (id !== active) drop(id); } };
         };
@@ -1414,23 +1449,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // No answer or an error says so under the box: the turn may still be running.
     // The chat row's menu, on the old screen's routes. The answer is applied as it comes; the daemon's event says the same
     // to every window. Resolves to null when it worked, else the daemon's error word (or the status when it gave none).
-    async chatAction(chatId, what, v) {
-      const s = chats.get(chatId); if (!s) return 'not-found';
-      const id = chatId, r = await ({
-        move: () => call('moveChat', { id, project: v ?? null }), rename: () => call('renameChat', { id, title: v }),
-        pin: () => call('pinChat', { id, on: v }), archive: () => call('archiveChat', { id, archived: v }),
-        askable: () => call('askableChat', { id, on: v }), unlink: () => call('unlinkChat', { id, chat: v }), delete: () => call('deleteChat', { id }),
-        repo: () => call('repoChat', { id, folder: v ?? null }),
-      })[what]();
-      if (r?.status !== 200 && r?.body?.error !== 'not-linked') return r?.body?.error ?? String(r?.status ?? 'no-answer'); // not-linked: gone already
-      const b = r.body ?? {};
-      if (what === 'unlink') { for (const [a, z] of [[s, v], [chats.get(v), id]]) if (a) a.links = (a.links ?? []).filter(x => x !== z); }
-      else if (what === 'move') s.project = v ?? null; else if (what === 'rename') { s.title = b.title ?? v; s.named = true; }
-      else if (what === 'pin') s.pinned = !!b.on; else if (what === 'archive') s.archived = v; else if (what === 'askable') s.askable = !!b.on;
-      else if (what === 'repo') s.repo = b.folder ?? null;
-      else if (chats.has(id)) on.deleted(s);
-      if (!stopped) emit(); return null;
-    },
+    chatAction(chatId, what, v) { return clicks().then(c => c.chatAction(chatId, what, v), () => NO_CODE); },
     // Hand off: the daemon stops the chat and opens a terminal in its folder with claude --resume … --remote-control typed in.
     // Resolves to the daemon's answer: terminal when one opened, else command (run it by hand) or message, or error.
     async handoff(chatId) {
@@ -1525,12 +1544,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // made by the daemon; else why not ({ say }). name: the row's title.
     async macroOutput(macroId) {
       const s = chats.get(active), run = s?.loaded ? card.lastRun(s, macroId) : null;
-      if (!run) return null;
-      const name = card.macro(s, macroId)?.name ?? run.name ?? 'Removed macro';
-      if (!['starting', 'running', 'ending'].includes(run.state)) return { name, run };
-      const r = await call('macroOutput', { id: s.id, macro: run.macro, run: run.id }).catch(() => null);
-      return r?.body?.terminal ? { name, terminal: r.body.terminal }
-        : { name, say: MACRO_WHY[r?.body?.error] ?? `Output did not show: ${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}.` };
+      return run && clicks().then(c => c.macroOutput(s, macroId, run), () => ({ name: run.name ?? 'Macro', say: `Output did not show: ${NO_CODE}.` }));
     },
     // The open chat's goal line: one save at a time per chat, and the newest text always goes; a
     // refused save says why in the chat's note line and keeps the text in the box (goal-line.tsx holds the draft until the saved text comes back).
@@ -1539,14 +1553,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const g = goals.get(s.id) ?? { busy: false }; g.want = text.trim(); goals.set(s.id, g);
       if (g.busy) return;
       g.busy = true;
-      (async () => {
-        let r, sent;
-        try { do { sent = g.want; r = await call('goalLine', { id: s.id, text: sent }); } while (sent !== g.want); } catch { r = null; } finally { g.busy = false; }
-        const c = chats.get(s.id); if (!c) return;
-        if (r?.status === 200) { c.goalLine = typeof r.body?.goal === 'string' ? r.body.goal : sent; if (refused.get(s.id)?.startsWith(GOAL_FAIL)) refused.delete(s.id); }
-        else refused.set(s.id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer from P9')}).`));
-        emit();
-      })();
+      clicks().then(c => c.saveGoal(s.id, g), () => { g.busy = false; refused.set(s.id, `${GOAL_FAIL} (${NO_CODE}).`); emit(); });
     },
     // The agent's goal line's buttons (the old screen's data-goal, server chat.mjs setGoal): set sends the stored goal to the
     // agent again, clear clears it here and in the agent. The line follows the agent's report; a refusal goes in the chat's
@@ -1557,6 +1564,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const r = await call('goal', { id, action });
       if (r?.status !== 200) { refused.set(id, 'Goal not ' + (action === 'set' ? 'sent' : 'cleared') + ' (' + (r?.body?.error || r?.status || 'no answer from P9') + ')'); emit(); }
       else if (refused.get(id)?.startsWith('Goal not ')) { refused.delete(id); emit(); }
+    },
+    // The buttons of the row under a usage limit's line (limit-line.tsx): at-reset, now or cancel.
+    async limitAct(id, action) {
+      const r = await call('limitAct', { id, action }), s = chats.get(id);
+      if (r?.status === 200) { if (s) s.limit = r.body.limit; if (refused.get(id)?.startsWith(NOT_RESUMED)) refused.delete(id); }
+      else refused.set(id, `${NOT_RESUMED}: ${LIMIT_WHY[r?.body?.error] ?? (r?.status ? 'P9 could not do that now. Try again in a moment' : 'no answer from P9')}.`);
+      emit();
     },
     // trigger: 'key' when the macro's own key ran it (the daemon records how a run started), else 'click'.
     toggleMacro(macroId, want, trigger = 'click') {
@@ -1570,16 +1584,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!run && Date.now() - (clicked.get(key) ?? 0) < TWICE) return true;
       if (!run) clicked.set(key, Date.now());
       macroBusy.add(key); const done = () => macroBusy.delete(key);
-      // A retry that went through clears that macro's failed try's words (not a newer or another message).
-      const fail = (r, what) => { const why = MACRO_WHY[r?.body?.error], text = what + (why ? ': ' + why : ` (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}).`); refused.set(s.id, text); failedMacro.set(s.id, [macroId, text]); emit(); };
-      const cleared = () => { const [id, text] = failedMacro.get(s.id) ?? []; if (id === macroId && refused.get(s.id) === text) { refused.delete(s.id); failedMacro.delete(s.id); } };
-      const changed = r => ['macro-changed', 'unknown-macro'].includes(r?.body?.error) && card.macroList(s);
-      const took = r => { const c = chats.get(s.id); if (c && r.body?.run) mergeRun(c, r.body.run); };
-      if (run) call('stopMacro', { id: s.id, macro: run.macro, run: run.id }).then(r => { done(); if (r?.status === 200) { took(r); cleared(); emit(); } else fail(r, 'Not stopped'); });
-      else if (m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
-      // A macro with inputs asks for them first, through the page's ask (onAskInputs); Cancel (null) runs nothing, and the next click is a new one.
-      else (m.args?.length && inputsAsk ? inputsAsk(m).catch(() => null) : Promise.resolve(undefined)).then(inputs => inputs === null ? (clicked.delete(key), done())
-        : call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) }).then(r => { done(); if (r?.status === 201) { took(r); cleared(); card.macroList(s); emit(); if (m.openPreview && m.url) previewOpen?.(m); } else { changed(r); fail(r, m.name + ' did not start'); } }));
+      if (!run && m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
+      else {
+        const stop = run && call('stopMacro', { id: s.id, macro: run.macro, run: run.id }); // a Stop goes at once, whatever loads
+        clicks().then(c => c.toggleMacro(s, macroId, m, stop, trigger, done), async () => {
+          const r = await stop; done();
+          if (stop) return macroSaid(s.id, macroId, r?.status !== 200 && `Not stopped (${r?.body?.error || (r?.status ? 'HTTP ' + r.status : 'no answer')}).`);
+          clicked.delete(key); macroSaid(s.id, macroId, `${m.name} did not start: ${NO_CODE}.`);
+        });
+      }
       return true;
     },
     // An approval, by the option clicked (labels: two that share a label are told apart); a question, by its form's
@@ -1610,21 +1623,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (e.text === e.was) { closeEdit(e); return emit(); }
       // A phone with no signal is told at once: the call would hold the editor shut while it tries again.
       if (isRemotePhone() && offline()) { editNote(e.chat, EDIT + ' was not saved: this phone is offline. It is still open.'); return emit(); }
-      e.saving = e.text; e.op = crypto.randomUUID(); e.lost = null; keepEdit(e); emit(); const base = e.base;
-      const r = await call('heldText', { op: e.op, id: e.chat, held, text: e.saving, was: e.was }).catch(() => null);
-      if (edits.get(held) !== e) return; // its own event or its message leaving settled it
-      const sent = e.saving, err = r?.body?.error, unsure = !r?.status || r.status === 503 || err === 'outcome-unknown', s = chats.get(e.chat);
-      e.saving = null;
-      if (unsure) e.lost = sent;
-      if (r?.status === 200) { closeEdit(e); editNote(e.chat, null); const h = s?.held?.find(h => h.id === held); if (h) h.text = sent; } // its event follows with the same words
-      // Its message already gone (a catch-up skipped its event): settled here.
-      else if (s && !s.held?.some(h => h.id === held)) editGone(e, false);
-      // A newer held-text event that came first already moved base on; the answer's older words do not set it back.
-      else if (err === 'changed' && typeof r.body.text === 'string') { if (e.base === base) e.base = r.body.text; e.was = e.base; editNote(e.chat, EDIT + ' was not saved: another window changed it to "' + e.base + '". ' + (touchScreen() ? 'Save puts yours over it; Cancel keeps that one.' : 'Enter saves yours over it; Esc keeps that one.')); }
-      else if (err === 'sender-signed-out') editNote(e.chat, EDIT + ' was not saved: a phone that wrote or edited this message is signed out, so it will not be sent. Take it back into the box to send it yourself.');
-      else if (err !== 'not-held') editNote(e.chat, EDIT + (unsure ? ' got no sure answer, so it may or may not be saved.' : ' was not saved (' + (err || 'HTTP ' + r.status) + ').') + ' It is still open.');
-      if (edits.get(held) === e) keepEdit(e);
-      emit();
+      const lost = e.lost;
+      e.saving = e.text; e.op = crypto.randomUUID(); e.lost = null; keepEdit(e); emit();
+      await clicks().then(c => c.saveHeld(e, held), () => {
+        if (edits.get(held) !== e) return;
+        const s = chats.get(e.chat); e.saving = null; e.lost = lost;
+        if (s?.loaded && !s.held?.some(h => h.id === held)) editGone(e, false); // its message left meanwhile
+        else { editNote(e.chat, EDIT + ` was not saved (${NO_CODE}). It is still open.`); keepEdit(e); }
+        emit();
+      });
     },
     unhold(chatId, held, drop, now) {
       // One waiting on this phone: Take back puts it in the box once storage no longer has it (a reopened app would send
@@ -1663,15 +1670,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The chat's git repository folder, from the Workspace card's menu: the window's folder picker (clear: the chat's own
     // folder again), checked by the daemon as a chat folder is. A refusal is said on the line above the box (swapNote).
-    async pickRepo(id, clear) {
-      const s = chats.get(id); if (!s) return;
-      if (s.swapNote) { s.swapNote = null; emit(); }
-      const picked = clear ? null : await this.pickDir('Git repository folder', 'Use for git', 'repo');
-      if (picked === undefined || !clear && picked === s.repo) return;
-      const why = picked === null && !clear ? 'folder-unavailable' : await this.chatAction(id, 'repo', picked);
-      if (why) { s.swapNote = 'P9 cannot use that folder for git' + (why === 'folder-unavailable' ? ': choose one in the workspace, or turn off both restrictions.' : ' (' + why + ').'); return emit(); }
-      card.gitMoved(s);
-    },
+    pickRepo(id, clear) { return clicks().then(c => c.pickRepo(this, id, clear), () => pickLost(id)); },
     // The machine chip started this empty chat again on another machine (multi-store pickMachine) and the box has moved
     // there: the empty one goes, if it is still empty (the daemon checks). One with a quick note stays, since the delete
     // would take the note.

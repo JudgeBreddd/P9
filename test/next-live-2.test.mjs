@@ -410,9 +410,13 @@ test('/next: a click on an agent\'s or a provider profile\'s name moves an empty
     if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
     await (phone ? page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }) : page.getByRole('button', { name: 'New chat', exact: true }).first()).click();
     const box = page.getByRole('textbox', { name: 'Message composer' }), rail = page.locator('[data-slot="model-agent-rail"]');
+    // The names are in the menu once the chat is there; only then type, as the box before it is not the chat's.
+    const names = async () => { await page.locator('[data-slot="model-menu-trigger"]').click(); await rail.getByRole('button', { name: 'Router', exact: true }).waitFor({ timeout: 10000 }); };
+    await names();
+    await page.keyboard.press('Escape');
+    await rail.waitFor({ state: 'detached' });
     await box.fill('Hello from the box');
-    await page.locator('[data-slot="model-menu-trigger"]').click();
-    await rail.getByRole('button', { name: 'Router', exact: true }).waitFor({ timeout: 10000 });
+    await names();
     await page.waitForTimeout(400); // the menu's opening move
     for (const [i, name] of path.entries()) {
       const b = rail.getByRole('button', { name, exact: true });

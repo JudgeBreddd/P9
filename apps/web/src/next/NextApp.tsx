@@ -114,7 +114,7 @@ const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
-import { machineLine, machineName, type Machine } from "./machine"
+import { chosenName, machineLine, machineName, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
@@ -129,7 +129,6 @@ import { readDrafts } from "../draft-list.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
-import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
 // A switch to another agent: its divider, the handover line above the box and the question before it (switch-ui.tsx).
@@ -138,6 +137,9 @@ const SwitchPart = (p: React.ComponentProps<typeof SwitchLazy>) => <React.Suspen
 let switchAsked = false
 const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
 const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
+import type { Limit } from "./limit-line"
+const LimitLine = lazy(() => import("./limit-line"), "LimitLine")
+const LimitClock = lazy(() => import("./limit-line"), "LimitClock")
 const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
 const NoteDot = lazy(() => import("./quick-note"), "NoteDot")
 import { canonKey } from "../../../../packages/protocol/index.mjs"
@@ -151,7 +153,6 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 // The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
 const ProjectPage = lazy(() => import("./project-page"), "ProjectPage")
-const MachineIcon = lazy(() => import("./machine-icon"), "MachineIcon")
 import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
@@ -249,8 +250,9 @@ type Change = { id: string; path: string; name: string; kind: string; add: numbe
 type ChatMessage = {
   id: string
   role: "user" | "assistant" | "steps" | "lane" // lane: the back lane's line (lane-line.tsx)
-  events?: Step[] // the line's newest back-lane turns, oldest first
+  events?: (Step & { other?: boolean; cur?: number })[] // the line's newest back-lane turns and what other chats sent (other), oldest first
   dropped?: boolean // older ones are not in it
+  other?: boolean // another chat's message: its turn starts here, and it is drawn in the lane's line, not as a row
   author?: string
   time?: string
   timeFull?: string // the full date and time, on hover
@@ -544,6 +546,8 @@ const greeting = (id: string) => GREETINGS[[...id].reduce((h, c) => (h * 31 + c.
 
 const NO_NAMES: AtName[] = []
 type ChatThread = {
+  /** Its wait after a usage limit stopped it (limit-line.tsx). */
+  limit?: Limit
   id: string
   title: string
   asks?: number // its open Asks (the live store's row)
@@ -710,7 +714,8 @@ type Store = ReturnType<typeof createFakeStore>
 // pane, so a chat's unsent words stay with it in either pane and a handed-back message goes in its box once.
 type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
 export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: boolean; drafts: Drafts }; demo?: Store } = {}) {
-  const [store, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
+  const [own, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
+  const store = pane?.store ?? own // a pane whose chat is replaced is handed the new chat's
   const storeRef = React.useRef(store)
   storeRef.current = store
   const [isPhone] = React.useState(onPhone)
@@ -827,7 +832,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [phoneBack, navOpen])
   // On a phone in Chat Focus, a swipe right from the left half of the screen opens the Chats list (edge-swipe.mjs). Not while a window is over the page (a
   // picture, a menu, an ask: its backdrop reaches the edge too), nor on something scrolled sideways (a code block, a table:
-  // the drag scrolls it back).
+  // the drag scrolls it back), nor on a toast (the drag dismisses it; one elsewhere on the page does not count).
   const chatFocus = snap.focus === "chat"
   React.useEffect(() => {
     if (isDesktop || !chatFocus || navOpen) return
@@ -836,7 +841,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const t = e.touches[0]
       let sideways = false
       for (let el = e.target as Element | null; el && !sideways; el = el.parentElement) sideways = el.scrollLeft > 0
-      start = e.touches.length === 1 && fromEdge(t.clientX, window.innerWidth) && !sideways && !document.querySelector("[role=dialog],[role=alertdialog],[role=menu]") ? { x: t.clientX, y: t.clientY } : null
+      start = e.touches.length === 1 && fromEdge(t.clientX, window.innerWidth) && !sideways && !(e.target as Element).closest("[data-slot=toast]") && !document.querySelector(MODAL + ",[role=menu]") ? { x: t.clientX, y: t.clientY } : null
     }
     const move = (e: TouchEvent) => {
       const t = e.touches[0]
@@ -1191,11 +1196,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
     if (!bridge?.getStatus || pane) return
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
-    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then((r) => {
+    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then(async (r) => {
+      const words = await import("../daemon-label.mjs").catch(() => null) // its own file, so the first draw does not wait for it
       if (gone) return
       const ok = r.status === "ok", remote = r.mode === "server"
-      if (!remote || ok || shown !== r.host) {
-        const [text, title] = daemonLabel(r)
+      if (words && (!remote || ok || shown !== r.host)) {
+        const [text, title] = words.daemonLabel(r)
         setDaemon({ text, title, remote: remote && ok ? r.host : undefined, background: r.background })
       }
       if (remote && ok) shown = r.host ?? ""
@@ -1272,7 +1278,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
   // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
   // them (pane.clear), so neither column runs under them.
-  const [split, setSplit] = React.useState<{ on: boolean; id: string | null }>({ on: false, id: null })
+  // next: the chat that replaces it (another agent picked while it was empty), shown once the list has it; key: the pane
+  // stays the same one through that, its open menu too.
+  const [splitAt, setSplit] = React.useState<{ on: boolean; id: string | null; next?: string; key?: string | null }>({ on: false, id: null })
+  const split = chats.some((c) => c.id === splitAt.next) ? { ...splitAt, id: splitAt.next! } : splitAt
   const splitShown = !pane && isDesktop && !isPhone && snap.focus === "chat" && split.on && chats.some((c) => c.id === split.id)
   const clearCards = !pane && floatStack && hasRightPanel && !splitShown
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
@@ -1501,7 +1510,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
-    if (!pane) setSplit((s) => (s.id === old ? { ...s, id } : s)) // a replaced right-pane chat stays in the right pane
+    if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
     chatsSeen.current = chatsSeen.current.map((x) => (x === old ? id : x))
     for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
@@ -1589,6 +1598,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const prChat = React.useRef<string | null>(null)
   React.useEffect(() => { prChat.current = activeChat?.id ?? null; setPrSay(null) }, [activeChat?.id])
   const prBusy = React.useRef(false) // a double click asks once
+  const clearing = React.useRef(new Set<string>()) // chats whose Clear N stopped still runs: a second press sends nothing
   const createPr = async (list: Change[]) => {
     const id = activeChat?.id
     if (!id || prBusy.current) return
@@ -1731,7 +1741,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const view = threadScrollRef.current
       if (view?.dataset.threadChat !== h.chat) continue
       let el: HTMLElement | null = null, best = -1
-      for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
+      // What another chat sent is an entry of the lane's line: the line, its older entries, then the entry are opened, one a frame.
+      const line = view.querySelector<HTMLElement>('[data-slot="lane-line"]'), at = line?.dataset.curs?.split(" ").indexOf(String(cursor)) ?? -1
+      if (line && at >= 0) {
+        el = line.querySelector<HTMLElement>(`[data-cur="${cursor}"]`)
+        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), count = line.dataset.curs!.split(" ").length
+        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : rows.length < count ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : rows[at].ariaExpanded === "true" ? null : rows[at])?.click()
+      } else for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
       if (!el) continue
       el.scrollIntoView({ block: "center" })
       // The words where the hit's lines are, else their first place in the message (Markdown may have changed the lines).
@@ -2102,14 +2118,24 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const projectIcons = React.useMemo(() => new Map((snap.projects as { id: string; icon?: string; color?: string }[]).filter((p) => p.icon || p.color)
     .map((p) => [p.id, <ProjectIcon key={p.id} icon={p.icon} color={p.color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" />])), [snap.projects])
   const rowProjectIcon = (id?: string | null) => (id ? projectIcons.get(id) : undefined)
-  // Mono machine icons appear on sidebar rows only once 2+ machines are paired.
-  const showMachineIcons = ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2
-  const rowMachineIcon = (c: { machineIcon?: string; machineKind?: string; machineName?: string }) => (showMachineIcons && c.machineIcon
-    ? <React.Suspense fallback={null}><MachineIcon icon={c.machineIcon} kind={c.machineKind} label={c.machineName} className="size-3" /></React.Suspense> : undefined)
+  // A sidebar row says its machine's name only once 2+ machines are paired: the chosen name or the hostname, never "This
+  // computer" (what the list calls this P9 until it answers) and never a whole tailnet address.
+  const rowMachines = (snap as { machines?: { id: string; local?: boolean; name: string }[] }).machines ?? []
+  const showMachineIcons = rowMachines.length >= 2
+  const rowMachineIcon = (c: { machineId?: string; machineName?: string }) => {
+    // No other machine connected yet: the chats are this P9's own and carry no machineId.
+    const m = showMachineIcons ? rowMachines.find((x) => (c.machineId ? x.id === c.machineId : x.local)) : undefined
+    const host = machine?.host ?? ""
+    const name = m?.local ? chosenName(machine, host) || (m.name === "This computer" ? machineName(machine, host) : m.name) : m?.name
+    return name?.replace(/\..*\.ts\.net$/i, "") || undefined
+  }
+  // A chat waiting for its usage limit to reset wears a clock (limit-line.tsx).
+  const resting = (t: ChatThread) => !!t.limit?.waiting && t.state !== "running" && t.state !== "needs-review"
+  const nameOf = (id: string) => usageNames[id as keyof typeof usageNames] ?? id
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+    .map((c) => ({ ...c, ...((c.front || resting(c)) && { titleIcon: <>{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
   const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
@@ -2278,7 +2304,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Clear N stopped, as the old card's: each archived in turn, a refused one skipped (the card keeps it, so Clear can be
   // pressed again); a closed sprint's lead goes last, only once every worker went. One note says what went, with Undo,
   // and why one did not.
-  const clearWorkers = async (ts: ChatThread[], lead: ChatThread | null) => {
+  const clearWorkers = async (from: string, ts: ChatThread[], lead: ChatThread | null) => {
+    if (clearing.current.has(from)) return
+    clearing.current.add(from)
+    try { await clearEach(ts, lead) } finally { clearing.current.delete(from) }
+  }
+  const clearEach = async (ts: ChatThread[], lead: ChatThread | null) => {
     const act = (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction
     const done: ChatThread[] = []; let why = "", left = 0
     for (const t of ts) { const e = await act(t.id, "archive", true); if (e) { left++; why = e === "not-found" ? "a chat is gone" : e } else done.push(t) }
@@ -2299,9 +2330,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   const archivedProjects: { id: string; name: string; icon?: string; color?: string }[] = (snap as { archivedProjects?: { id: string; name: string; icon?: string; color?: string }[] }).archivedProjects ?? []
   // The bots strip, with the sidebar closed (the old panel's collapsed strip): every chat not stopped, and a stopped one with a
-  // result not seen yet, across all projects, in the list's order. Its mark says waiting on you, failed or finished unread.
-  const stripThreads = (snap.chats as ChatThread[]).filter((c) => !c.archived && (c.state !== "stopped" || c.unseen))
-  const stripLabel = (c: ChatThread) => c.state === "needs-review" ? "Waiting on you" : c.state === "running" ? "Running" : c.unseen === "failed" ? "Failed" : c.unseen === "done" ? "Finished, not read yet" : "Idle"
+  // result not seen yet or waiting for its usage limit, across all projects, in the list's order. Its mark says waiting on you, failed or finished unread.
+  const stripThreads = (snap.chats as ChatThread[]).filter((c) => !c.archived && (c.state !== "stopped" || c.unseen || resting(c)))
+  const stripLabel = (c: ChatThread) => c.state === "needs-review" ? "Waiting on you" : c.state === "running" ? "Running" : resting(c) ? "Waiting for its usage limit to reset" : c.unseen === "failed" ? "Failed" : c.unseen === "done" ? "Finished, not read yet" : "Idle"
   // Right-click on a row opens its ⋯ menu, as the old row's right-click did (the row itself is a pinned part).
   const rowRightClick = (e: React.MouseEvent) => {
     const more = (e.target as Element).closest('[data-slot="sidebar-thread"]')?.querySelector<HTMLElement>('[data-slot="thread-more"]')
@@ -2312,7 +2343,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const f = folds[t.id]
     return (
       <>
-        {t.state !== "running" && t.state !== "needs-review" && t.unseen && (
+        {/* A chat waiting for its usage limit to reset has its clock, not the failed mark that limit left. */}
+        {!resting(t) && t.state !== "running" && t.state !== "needs-review" && t.unseen && (
           <span data-slot="thread-unseen" data-unseen={t.unseen} role="img" aria-label={t.unseen === "failed" ? "Failed" : "Finished, not read yet"} title={t.unseen === "failed" ? "Failed" : "Finished, not read yet"}
             className="pointer-events-none absolute top-1.5 left-1 grid size-2 place-items-center">
             {t.unseen === "failed" ? <XIcon className="size-2 stroke-4 text-destructive" /> : <span className="size-1.5 rounded-full bg-foreground" />}
@@ -3000,7 +3032,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined}
                   // With Workers hidden the list is empty, not done: no Clear this chat then.
                   closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
-                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
+                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(activeChat.id, ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
                   onSprintView={live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
                 {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
@@ -3561,8 +3593,16 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </div>
                   )
                 }
-                // Hide steps takes the back lane's line with the steps.
-                if (msg.role === "lane") return hideSteps ? null : <LaneLine key={msg.id} events={msg.events!} dropped={msg.dropped} phone={isPhone} onToggle={laneToggled} />
+                // Hide steps takes the back lane's turns with the steps and keeps what other chats sent.
+                // The line's entries; one from another chat opens to its words as chat text, as a sent message is drawn.
+                if (msg.role === "lane") {
+                  const shown = (hideSteps ? msg.events!.filter((e) => e.other) : msg.events!).map((e) => e.other && e.detail ? { ...e, detail: undefined, body: (
+                    <div data-slot="lane-said" data-cur={e.cur} className="whitespace-pre-wrap font-sans text-[13.5px] leading-relaxed text-foreground">
+                      {sentBody(e.detail ?? "", (t) => named(t, activeChat?.names ?? NO_NAMES, false, !!githubRepo))}
+                      <div data-slot="msg-controls">{copyOf(e.detail ?? "")}</div>
+                    </div>) } : e)
+                  return shown.length ? <LaneLine key={msg.id} events={shown} dropped={!hideSteps && msg.dropped} phone={isPhone} onToggle={laneToggled} /> : null
+                }
                 if (msg.role === "steps") {
                   // Hide steps: the tool calls and thinking go; a notice and a tool's pictures stay.
                   if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null
@@ -3589,6 +3629,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
 
                 if (msg.role === "user") {
+                  if (msg.other) return null
                   return (
                     <div key={msg.id} className="flex flex-col items-end gap-1">
                       <div className="max-w-[85%] rounded-2xl border border-glass-rim/60 bg-popover px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
@@ -3727,6 +3768,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </div>
                 )
               }))}
+              {activeChat?.limit && activeChat.state !== "running" && !activeChat.loading && (
+                <React.Suspense fallback={null}>
+                  <LimitLine key={activeChat.id} drawn={() => { const el = threadScrollRef.current; if (el && followRef.current && !movedUp(el)) readTopRef.current = follow(el) }} limit={activeChat.limit} name={nameOf(activeChat.limit.provider)} phone={isPhone} act={(a) => (store as unknown as { limitAct: (id: string, a: string) => Promise<unknown> }).limitAct(activeChat.id, a)} />
+                </React.Suspense>
+              )}
               {(() => {
                 const ms = activeChat?.messages ?? [], at = ms.findIndex((m) => m.role === "lane")
                 return <KeepPlace key={activeChat?.id} line={ms[at]} next={at < 0 ? undefined : ms[at + 1]?.id} scroller={() => threadScrollRef.current} follows={() => { const el = threadScrollRef.current; if (el && followRef.current && movedUp(el)) followRef.current = false; return followRef.current }} kept={(el) => { readTopRef.current = restTop(el) }} />
@@ -4106,7 +4152,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           </div>
         )}
       </main>
-      {splitShown && splitStore && <NextApp key={split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
+      {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
 
       {/* Desktop right-side floating glass overlay: sits above everything in main area */}
       {floatStack && hasRightPanel && (
@@ -4211,7 +4257,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </span>
           )
         })()}
-        <Bell chats={snap.chats} cmds={cmds} open={openNoticed} />
+        <Bell chats={snap.chats} cmds={cmds} open={openNoticed} clear={(id) => (store as { dismissUnseen?: (id: string) => void }).dismissUnseen?.(id)} />
         {isPhone && <React.Suspense fallback={null}><Alerts chats={snap.chats}
           open={(id) => { setSettingsOpen(false); setSettingsAt(null); setMobileDrawer(null); setRowGo({ id, at: Date.now() }); return openNoticed(id) }} /></React.Suspense>}
         {githubView}
@@ -4286,7 +4332,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                       className={cn("relative text-muted-foreground aria-[current]:bg-accent aria-[current]:text-foreground", c.state === "running" && "text-ring")}>
                       <BotIcon className={cn(c.state === "running" && "animate-pulse")} />
                       {c.state === "needs-review" ? <HandIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-(--status-amber)" aria-hidden="true" />
-                        : c.state === "running" ? null : c.unseen === "failed" ? <XIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-destructive" aria-hidden="true" />
+                        : c.state === "running" ? null : resting(c) ? <ClockIcon className="absolute -right-0.5 -bottom-0.5 size-3" aria-hidden="true" /> : c.unseen === "failed" ? <XIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-destructive" aria-hidden="true" />
                         : c.unseen === "done" ? <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-ring" aria-hidden="true" /> : null}
                     </Button>
                   ))}

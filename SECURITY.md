@@ -1131,7 +1131,9 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     waiting list; it stays in the chat's history.
 - **Asks.** `ask_user` keeps an agent's question (at most 10 open per chat, with short limits on each field) in P9's
   database and returns at once; nothing is stored while Settings > Chat Focus > "Agents can ask without stopping" is off
-  (the default), and no tool turns it on. `withdraw_ask` and `chose_ask` touch only the caller's own. With `ifNoAnswer` a
+  (the default), and no tool turns it on. `chose_ask` touches only the caller's own; `withdraw_ask` also those of the chats it
+  started, at any depth, and tells that chat; those it may not touch under the agent lock. `list_chats` gives a chat the id and
+  question of each open Ask of the chats it started, and of no other. P9's own questions are the user's alone. With `ifNoAnswer` a
   choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
   agent names the choice and P9 cannot judge it, so "wait for what cannot be undone" is an instruction, not a control; a
@@ -1140,7 +1142,10 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   sprint paused or an approval open, it waits and the Ask shows no choice. The answer comes from the user
   over the same authenticated routes as the chat (`/asks`, the phone included, which can also change the switch)
   and goes to the asking chat as the user's own message, the way Send does, so it carries the agent's question text
-  inside a user message to the same chat that wrote it. An archived, gone or moved asker gets a new chat in its folder
+  inside a user message to the same chat that wrote it. Archiving a chat that another chat started withdraws
+  its open Asks (`archive_chat` and `stop_chat` with `close: true` name them to the agent), and bringing it back within 7 days
+  opens them again. A stopped one keeps them, and the unused-chats check archives no chat with one open. Any other archived,
+  gone or moved asker gets a new chat in its folder
   (else its project, else none), in the agent's default mode, carrying the question, the answer and the old chat's id.
 - **Scheduled prompts (O140).** `schedule_prompt` keeps a prompt in P9's database and sends it at its time,
   once or every 1 to 10,080 minutes, at most 20 per chat; `list_schedules` also lists the person's own on the caller's chat
@@ -1166,7 +1171,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   free. A Stop, a `stop_chat`, an archive, any new message, another agent or a closed sprint ends the wait. The time comes from
   the agent's own words or the plan's reading, so a wrong one can only send that message early or late: at most 3 repeats
   after another limit, nothing more than 7 days ahead, and nothing over a day late (P9 was off).
-- **The agent lock.** `open_chat`, `send_chat`, `save_reply`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `pause_schedule` and `remove_schedule` are refused while it
+- **The agent lock.** `open_chat`, `send_chat`, `save_reply`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `pause_schedule`, `remove_schedule` and `withdraw_ask` on another chat's Ask are refused while it
   is on, as are `ready`, `verdict` and `close_sprint`. Reading (`list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `read_chat`, `wait_chat`) and `stop_chat` still work: a locked
   agent may always stop work it started. A close under the lock stops and archives nothing.
 - **Plan use.** `plan_usage` (and `GET /usage/plan`, with the desktop's own sign-in) gives any chat's agent what the Usage page shows for each agent P9 runs: the percent used of
@@ -2544,6 +2549,21 @@ answers whichever screen the window loaded (https or http only).
     approvals closes that gap. Turn off is always there, and Request changes turns it off first.
   - *Its limit:* an agent with a terminal can run this computer's `gh` itself, so a review on GitHub alone does not
     prove you pressed it. The message in the chat does.
+- **Managing a pull request.** `GET /chat/:id/github/:number/manage` reads a pull request's labels, people, branch and chat,
+  and `POST` changes one thing at a time: a label, an assignee, a reviewer, draft or ready, close, reopen, Update branch,
+  or Continue (desktop and phone). Only repositories linked to a project; no agent tool reaches the route and a chat's own
+  token does not open it. Each act reads the pull request again first and is made as the signed-in `gh` account, and only
+  what GitHub says that account may do is offered.
+  - *Close and Update branch* ask first. The confirm is bound to the account, repository, number and head commit (Update
+    branch: the method, the base and how far behind too), and any change asks again. The rest can be undone and do not ask.
+  - *Update branch* names the commit the view showed, to GitHub too: moved since, nothing happens. Not offered with
+    conflicts. A rebase is refused while a chat on that branch is working, or was handed off to a terminal, where P9 cannot
+    see; one outside the project counts too when its folder is a checkout of the repository. The chats on the branch are then told it moved, in P9's own words.
+  - *Continue* sends your message to the chat the pull request belongs to and to no other; you see the words first and can
+    change them. P9's draft holds the number, link, check result, how far behind, and who commented; never the title, the
+    text or a comment, which anyone can write.
+  - *A label* must be one the repository has, and a person one it offers. An answer from GitHub that never came is read
+    back or reported as unknown, never as done.
 - **Pull request comments.** `GET /chat/:id/github/:number/comments` reads a pull request's review threads, reviews and
   comments, or an issue's comments, and `POST` carries your Reply, Resolve or Unresolve, Comment and 👍 (desktop and
   phone), as the signed-in `gh` account. No agent tool reaches the route and a chat's own token does not open it.
