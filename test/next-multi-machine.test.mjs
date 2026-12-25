@@ -484,6 +484,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
     await touch.waitForTimeout(500);
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT settings-hold-phone-${dark ? 'dark' : 'light'} ` + (await touch.screenshot({ type: 'png' })).toString('base64'));
   }
+  await touch.close();
 
   assert.deepEqual(errors, []);
   } finally {
