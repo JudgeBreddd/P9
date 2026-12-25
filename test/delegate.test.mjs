@@ -327,14 +327,15 @@ test('O188: a worker\'s end is a note to its running parent; still stopped after
   const had = await turns();
   const made = await a.tool('open_chat', { text: 'late', title: 'Kid' });
   const noted = await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9');
-  const notedAt = Date.now();
+  const notedAt = performance.now(); // not Date.now(): a clock set back a second or two would read as an early wake
   await pause(1000);
   assert.deepEqual(await told(instance, a.conversation), ['[p9] Kid ended its turn: late reply'], 'the end was not one note');
   assert.equal(await turns(), had, 'the end note started a turn in the parent');
   // Still stopped after the wake time: one prompt, and the parent's turn runs.
   const woke = await until(instance, (e) => e.conversation === a.conversation && e.type === 'user' && e.data.from === 'p9', noted.cursor);
   assert.equal(woke.hit.data.text, '[p9] Kid has been stopped 10 min: late reply');
-  assert.ok(Date.now() - notedAt >= WAKE - 1500, 'the wake came too soon: ' + (Date.now() - notedAt) + ' ms after the note');
+  const waited = performance.now() - notedAt;
+  assert.ok(waited >= WAKE - 1500, 'the wake came too soon: ' + Math.round(waited) + ' ms after the note');
   for (let i = 0; i < 100 && await turns() === had; i += 1) await pause(100);
   assert.equal(await turns(), had + 1, 'the wake did not start the parent\'s turn');
   await pause(WAKE + 4000);
