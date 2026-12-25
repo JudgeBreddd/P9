@@ -707,7 +707,7 @@ test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the k
     assert.equal(await kept.innerText(), 'As read 2 h ago. Reading GitHub…');
     assert.equal(await merge.isDisabled(), true, 'no merge from what was kept');
     assert.equal(await dialog.locator('[data-slot="pr-chat"]').count(), 0, 'and no review of it');
-    await page.waitForTimeout(300); // the window's zoom
+    await page.waitForTimeout(300); // the window's fade
     await shot('pr-view-kept');
     // GitHub does not answer: the kept view stays, says why, and still offers no merge.
     await asked();

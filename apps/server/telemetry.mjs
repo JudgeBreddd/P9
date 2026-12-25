@@ -19,8 +19,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { AGENT_IDS } from './agents.mjs';
 import { reportFailure, short } from './failures.mjs';
-import { checkpoint } from './checkpoint.mjs';
-import { NOT_COPIED } from './ledger.mjs';
+import { checkpoint, NOT_COPIED } from './checkpoint.mjs';
 
 export const SCHEMA = 4; // PRAGMA user_version of telemetry.db; another value is set aside and rebuilt
 // A new turns file keeps user_version 0 until its first replay has finished, so a reader can tell a rebuild part-way from
