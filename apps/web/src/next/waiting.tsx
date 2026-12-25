@@ -84,51 +84,49 @@ export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Re
   }
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) setAt(null) }}>
-      {open && (
-        <DialogContent data-slot="review-window" className="sm:max-w-xl">
-          {!it ? (
-            <>
-              <DialogTitle>{queue.length === 1 ? "1 item needs you" : queue.length + " items need you"}</DialogTitle>
-              <ul className="-mx-2 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
-                {queue.map((q) => (
-                  <li key={q.name}>
-                    <Button variant="ghost" data-slot="review-row" className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left" onClick={() => setAt({ ...at!, name: q.name })}>
-                      <span className="text-[13px] font-medium">{q.title}</span>
-                      <span className="w-full truncate text-[12px] font-normal text-muted-foreground">
-                        {[q.project, q.age, drafts.get(q.name)?.trim() && "draft"].filter(Boolean).join(" · ")}
-                      </span>
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              {at!.back && <div className="flex"><Button variant="outline" size="sm" onClick={back}>Back</Button></div>}
-            </>
-          ) : (
-            <>
-              <DialogTitle>{`${i! + 1} of ${queue.length}` + (it.project ? ` · ${it.project}` : "")}</DialogTitle>
-              <DialogDescription className="flex flex-col gap-1 text-foreground">
-                <span className="text-[12px] text-muted-foreground">{name ? "needs " + name : "needs you"} · {it.age}</span>
-                <span className="text-[13px]">{it.title}</span>
-              </DialogDescription>
-              <div className="flex min-h-0 flex-col gap-1 rounded-lg border p-2" aria-label={folder + "/" + it.name}>
-                <span className="font-mono text-[11px] text-muted-foreground">{folder + "/" + it.name}</span>
-                <pre data-slot="review-file" className="max-h-56 overflow-y-auto text-[12px] whitespace-pre-wrap">{it.content}</pre>
-              </div>
-              <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
-                Your answer
-                <Textarea key={it.name} data-slot="review-answer" defaultValue={drafts.get(it.name) ?? ""} placeholder="Write your answer. It is kept if you close this."
-                  onChange={(e) => { drafts.set(it.name, e.target.value); redraw() }} />
-              </label>
-              <div className="flex items-center gap-2">
-                {at!.back && <Button variant="outline" size="sm" onClick={back}>Back</Button>}
-                <span className="flex-1 text-[12px] text-muted-foreground">Saved answers go to {folder}/</span>
-                <Button variant="outline" size="sm" data-slot="review-skip" onClick={() => { waiting.skip(it.name); next() }}>Skip</Button>
-                <Button size="sm" data-slot="review-save" onClick={save}>Save &amp; Continue</Button>
-              </div>
-            </>
-          )}
-        </DialogContent>
-      )}
+      <DialogContent data-slot="review-window" className="sm:max-w-xl">
+        {!it ? (
+          <>
+            <DialogTitle>{queue.length === 1 ? "1 item needs you" : queue.length + " items need you"}</DialogTitle>
+            <ul className="-mx-2 flex max-h-[60vh] flex-col gap-0.5 overflow-y-auto">
+              {queue.map((q) => (
+                <li key={q.name}>
+                  <Button variant="ghost" data-slot="review-row" className="h-auto w-full flex-col items-start gap-0 px-2 py-1.5 text-left" onClick={() => setAt({ ...at!, name: q.name })}>
+                    <span className="text-[13px] font-medium">{q.title}</span>
+                    <span className="w-full truncate text-[12px] font-normal text-muted-foreground">
+                      {[q.project, q.age, drafts.get(q.name)?.trim() && "draft"].filter(Boolean).join(" · ")}
+                    </span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {at?.back && <div className="flex"><Button variant="outline" size="sm" onClick={back}>Back</Button></div>}
+          </>
+        ) : (
+          <>
+            <DialogTitle>{`${i! + 1} of ${queue.length}` + (it.project ? ` · ${it.project}` : "")}</DialogTitle>
+            <DialogDescription className="flex flex-col gap-1 text-foreground">
+              <span className="text-[12px] text-muted-foreground">{name ? "needs " + name : "needs you"} · {it.age}</span>
+              <span className="text-[13px]">{it.title}</span>
+            </DialogDescription>
+            <div className="flex min-h-0 flex-col gap-1 rounded-lg border p-2" aria-label={folder + "/" + it.name}>
+              <span className="font-mono text-[11px] text-muted-foreground">{folder + "/" + it.name}</span>
+              <pre data-slot="review-file" className="max-h-56 overflow-y-auto text-[12px] whitespace-pre-wrap">{it.content}</pre>
+            </div>
+            <label className="flex flex-col gap-1 text-[12px] text-muted-foreground">
+              Your answer
+              <Textarea key={it.name} data-slot="review-answer" defaultValue={drafts.get(it.name) ?? ""} placeholder="Write your answer. It is kept if you close this."
+                onChange={(e) => { drafts.set(it.name, e.target.value); redraw() }} />
+            </label>
+            <div className="flex items-center gap-2">
+              {at!.back && <Button variant="outline" size="sm" onClick={back}>Back</Button>}
+              <span className="flex-1 text-[12px] text-muted-foreground">Saved answers go to {folder}/</span>
+              <Button variant="outline" size="sm" data-slot="review-skip" onClick={() => { waiting.skip(it.name); next() }}>Skip</Button>
+              <Button size="sm" data-slot="review-save" onClick={save}>Save &amp; Continue</Button>
+            </div>
+          </>
+        )}
+      </DialogContent>
     </Dialog>
   )
 }

@@ -2706,8 +2706,7 @@ test('/next: the waiting folder in the bell: new items need you, old ones wait, 
   await toast.filter({ hasText: 'Answer saved to _inbox/new.md' }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.answers.at(-1)), { name: 'new.md', hash: 'h1', answer: 'yes tonight' }, 'lines joined, as the old answer');
   await win.locator('h2').filter({ hasText: /^2 of 2$/ }).waitFor(); // it moves on to what is left
-  await win.locator('[data-slot="review-skip"]').click();
-  await win.waitFor({ state: 'detached' });
+  await fadesWhole(page, 'review-window', () => win.locator('[data-slot="review-skip"]').click());
   await bell.click();
   await rows.filter({ hasText: '1 item in _inbox/' }).click();
   await win.locator('[data-slot="review-row"]').first().waitFor();
@@ -2934,6 +2933,18 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   await held.evaluate((e) => { document.querySelector('[data-slot="settings-window"]').getAnimations().forEach((a) => a.finish()); e.remove(); });
   assert.deepEqual(await shut.boundingBox(), at, 'the close button stays where it was while the window opens');
   await page.mouse.up();
+  await win.waitFor({ state: 'detached' });
+  // Escape saves what was typed in a box, as the X and a press outside do.
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const named = win.locator('[data-slot="settings-name"]'), had = await named.inputValue();
+  await named.fill('Alex');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'save' && c[1].name === 'Alex'));
+  await win.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  assert.equal(await named.inputValue(), 'Alex');
+  await named.fill(had); await named.press('Enter');
+  await page.keyboard.press('Escape');
   await win.waitFor({ state: 'detached' });
   // Your name reaches the waiting folder's item, as the old "needs" label.
   await page.locator('[data-slot="bell"]').click();

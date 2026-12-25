@@ -1086,7 +1086,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }))
   const [drafts, setDrafts] = pane?.drafts ?? ownDrafts
 
-  const sidebarElRef = React.useRef<HTMLDivElement>(null)
+  const sidebarElRef = React.useRef<HTMLDivElement | null>(null)
   const chatMainRef = React.useRef<HTMLElement>(null)
   const composerBox = () => composerIn(chatMainRef.current)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
@@ -2727,7 +2727,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   )
   const renderSidebarContent = () => (
     <div
-      ref={sidebarElRef}
+      ref={(el) => { if (el) sidebarElRef.current = el }} // the drawer's copy, still fading out, must not clear the wide one's
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >

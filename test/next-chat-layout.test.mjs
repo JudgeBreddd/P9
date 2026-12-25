@@ -412,6 +412,17 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   const minSidebar = await page.locator('[data-slot="next-sidebar-surface"]').boundingBox();
   assert.ok(minSidebar.width >= 170, `sidebar width (${minSidebar.width}) must respect min bound`);
 
+  // 8d. The Chats drawer open in a narrow window, then the window made wide: the drawer fades out over the sidebar, and a drag after that is still saved
+  await page.setViewportSize({ width: 740, height: 900 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('dialog', { name: 'Chats' }).waitFor({ state: 'detached' });
+  const beforeDrag = await page.evaluate(() => Number(localStorage.getItem('p9-next-sidebar-width')));
+  await scriptedDrag(120, 10);
+  const afterDrag = await page.evaluate(() => Number(localStorage.getItem('p9-next-sidebar-width')));
+  assert.ok(afterDrag > beforeDrag + 60, `a drag after the drawer closed is saved (${beforeDrag} -> ${afterDrag})`);
+
   // 9. (c) Phone width 390px: no overflow AND model menu fits on screen at 390px
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(250);
