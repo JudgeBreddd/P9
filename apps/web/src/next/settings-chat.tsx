@@ -95,6 +95,30 @@ function Asks() {
   </>
 }
 
+// A PR's news wakes its chat (server pr-wake.mjs). Its words stay in this chunk: delegation.mjs loads at startup.
+const WAKE = {
+  title: 'Wake a chat when its PR has news',
+  note: 'News is checks finishing, a merge conflict, or a review or comment from someone with write access. P9 then sends the chat a message and it carries on, idle or stopped for sitting idle. Each wake is a turn on your usage, and costs more when the chat has been quiet for over an hour. At most 6 a day for one pull request without a message from you. A chat\'s menu turns it off for that chat.',
+  none: 'Wake on PR news: the P9 this window is on does not have it yet.',
+  failed: 'Wake on PR news: P9 did not answer. Open Settings again to retry.',
+}
+const wakeCall = (on?: boolean): Promise<any> => ownCall("prWake", on === undefined ? {} : { on })
+function PrWake() {
+  const [on, setOn] = React.useState<boolean | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => {
+    wakeCall().then((r: any) => { if (r?.status === 200) setOn(r.body.on === true); else setNote(r?.status === 404 ? WAKE.none : WAKE.failed) }, () => setNote(WAKE.failed))
+  }, [])
+  const change = async (want: boolean) => {
+    const r = await wakeCall(want).catch(() => null)
+    if (r?.status === 200) { setOn(r.body.on); setNote("") } else setNote(CHATS.notSaved)
+  }
+  return <>
+    <Box title={WAKE.title} note={WAKE.note} on={on === true} busy={on === null} change={change} />
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </>
+}
+
 // The agent's guess at the next message in the empty box. codex: Codex's own switch, hidden on a P9 without it.
 type Guesses = { on: boolean; codex?: boolean }
 const guessCall = (body: Partial<Guesses> = {}): Promise<any> => ownCall("nextMessage", body)
@@ -117,7 +141,7 @@ function NextMessage() {
 
 // Whether chats a usage limit stopped go on by themselves (the daemon's GET and POST /limit-resume).
 const LIMIT = {
-  note: "Chats a usage limit stopped go on by themselves when the limit resets. You can still resume or cancel each chat.",
+  note: "When a usage limit stops a chat, it carries on by itself after the limit resets. You can still resume or cancel each chat.",
   none: "Resume chats when usage resets: the P9 this window is on does not have it yet.",
   failed: "Resume chats when usage resets: P9 did not answer. Open Settings again to retry.",
 }
@@ -278,6 +302,7 @@ function Chats() {
         <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
+      <PrWake />
       <Row title="Memory P9 may use" note={limit?.kind === "none" ? fixed : fixed ? `${CHATS.memory} ${fixed}` : CHATS.memory}>
         <Pick label="Memory P9 may use" value={String(limit && !fixed ? limit.percent : 0)} off={!limit || !!fixed}
           choices={limitChoices(limit)} change={(v) => memory(Number(v))} />

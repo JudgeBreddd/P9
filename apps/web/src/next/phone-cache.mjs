@@ -21,7 +21,7 @@ export function readPhoneCache() {
 
 const slimConv = (c) => c.archived
   ? { id: c.id, archived: true, provider: c.provider, title: c.title, created: c.created, used: c.used, said: c.said, project: c.project }
-  : { id: c.id, provider: c.provider, title: c.title, named: c.named, state: c.state, created: c.created, used: c.used, said: c.said, raised: c.raised, pinned: c.pinned, project: c.project, folder: c.folder, archived: false, parent: c.parent, preview: c.preview, waiting: c.waiting, askable: c.askable, front: c.front, goal: c.goal, profile: c.profile };
+  : { id: c.id, provider: c.provider, title: c.title, named: c.named, state: c.state, created: c.created, used: c.used, said: c.said, raised: c.raised, pinned: c.pinned, project: c.project, folder: c.folder, archived: false, parent: c.parent, preview: c.preview, waiting: c.waiting, askable: c.askable, prWake: c.prWake, front: c.front, goal: c.goal, profile: c.profile };
 
 export function writePhoneCache({ active, conversations, tails }) {
   try {

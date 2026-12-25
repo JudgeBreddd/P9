@@ -970,10 +970,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // senders: no client can set it.
   const titles = new WeakMap();
   const titleOf = (from) => (ID.test(from ?? '') ? row(from)?.title ?? null : null);
+  // A PR's news (pr-wake.mjs): the one line the chat shows for P9's message. Server-side only, like senders.
+  const wokenBy = new WeakMap();
   const sender = (body) => {
     if (!senders.has(body)) return {};
-    const title = titles.get(body);
-    return { from: senders.get(body), ...(typeof title === 'string' && title && { fromTitle: title }) };
+    const title = titles.get(body), woken = wokenBy.get(body);
+    return { from: senders.get(body), ...(typeof title === 'string' && title && { fromTitle: title }), ...(woken && { woken }) };
   };
   // A reply sent a second time (seen on the server 2026-11-09 to 11, 9 times in 3 days, Claude chats only): after a
   // compaction, or after a message that joined work the agent had begun by itself, the adapter sends a whole reply
@@ -2469,7 +2471,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
     // PD-1 (d): the user event put the page on Running; 'stopped' takes it off, as after a failed start below.
-    if (profile?.gone) { emit(conversation.id, 'error', { message: PROFILE_ERRORS['profile-gone'] }); emit(conversation.id, 'stopped', { result: 'stopped' }); throw Object.assign(new Error('profile-gone'), { status: 409, reason: 'profile-gone' }); }
+    if (profile?.gone) { emit(conversation.id, 'error', { message: PROFILE_ERRORS['profile-gone'] }); emit(conversation.id, 'stopped', { result: 'stopped', failed: true }); throw Object.assign(new Error('profile-gone'), { status: 409, reason: 'profile-gone' }); }
     // O48: the adapter reads the model name from its own environment only (one outside model per agent process). Not a secret.
     // O39: on a resume the Claude adapter sets the session to the computer's default model (the user's own Claude settings)
     // unless its environment names one. Naming the chat's own model there keeps the resume on it: no switch away and back.
@@ -2478,7 +2480,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The user's own Claude Code or Codex; a missing or too-old one ends the start here, saying how to fix it.
     let cli = {};
     if (!held) try { cli = await cliEnv(conversation.provider); } catch (error) {
-      emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped' });
+      emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped', failed: true });
       throw Object.assign(new Error(error.message), { status: 409, reason: error.message });
     }
     // The check above is the one wait before this start registers itself: a start or Stop that came meanwhile wins.
@@ -2790,7 +2792,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(conversation.id, 'error', { message: missing ? SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.'
         : PROFILE_ERRORS[error?.message] ?? profileError(error, session), stderr: stderr().slice(-1000) });
       settle(conversation.id, proc, result);
-      emit(conversation.id, 'stopped', { result });
+      emit(conversation.id, 'stopped', { result, failed: true }); // failed: the start did, nobody stopped it, so a limit's resume and a PR's news still go on
       throw Object.assign(new Error('adapter-start-failed'), { status: 502 });
     } finally {
       clearTimeout(timer);
@@ -3186,7 +3188,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       links.drop(id)();
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('sessions:' + id, 'handover:' + id, 'prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('sessions:' + id, 'handover:' + id, 'prime:' + id, 'repo:' + id, 'profile:' + id, 'rules:' + id, 'slot:' + id, 'askable:' + id, 'pr-wake-off:' + id, 'pinned:' + id, 'sprint:' + id, 'start:' + id, 'parked:' + id, 'taken:' + id, 'cut-by:' + id, 'purging:' + id, 'skills:' + id, 'handsoff:' + id, 'came-back:' + id); // every pref keyed by the chat, so none outlives it
       const lane = api.backLane(id); // a deleted front chat's back lane goes with it, after this delete
       if (lane) Promise.resolve().then(() => projects.chats.delete(lane)).catch(() => {});
       db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'limit-wait:' + id); // the back lane's own rows, a move's (move.mjs), and a wait for its usage
@@ -3354,6 +3356,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(session?.tasks?.size && { tasks: session.tasks.size, taskList: taskList(session) }),
           preview: meta.preview,
           askable: prefMap.get('askable:' + c.id) === 'on',
+          ...(prefMap.has('pr-wake-off:' + c.id) && { prWake: false }),
           ...(linkMap.has(c.id) && { links: linkMap.get(c.id) }),
           ...(prefMap.get('prime:' + c.id) === 'on' && { front: true }),
           ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
@@ -3987,7 +3990,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async cancel(id, by, now, reason) {
       const session = ID.test(id) && live.get(id);
       // A Stop also ends the chat's wait for its usage to reset, the only thing to stop when nothing runs.
-      const dropped = !now && ID.test(id) && dropWait(db, id);
+      const dropped = !now && ID.test(id) && dropWait(db, id, { stopped: true, tell: reason !== 'stop-chat' });
       if (dropped || (!now && limitView(db, id))) tellLimit(id); // a wait that was not going by itself is cancelled too
       if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return dropped ? { status: 200, ok: true } : refused(409, 'no-turn');
       // A question or approval still open is declined, prompted turn or not, so the agent's wait on it ends.
@@ -4287,8 +4290,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     workedAt: (id) => workedStmt.get(id)?.at ?? null, // used, less the notes it was only handed
     // The chat's last run was ended on purpose (a Stop, its tab closed) and nothing ran since: P9's own timers leave it
     // stopped. Not when P9 stopped it itself (idle, memory: by) or was closing (quit).
-    halted: (id) => { if (live.get(id)?.turn) return false;
-      const end = db.prepare("SELECT type, data ->> '$.stopReason' AS reason FROM events WHERE conversation = ? AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL ORDER BY cursor DESC LIMIT 1").get(id);
+    // forWake (a PR's news): a start that failed is not the user's Stop.
+    halted: (id, forWake) => { if (live.get(id)?.turn) return false;
+      const end = db.prepare("SELECT type, data ->> '$.stopReason' AS reason FROM events WHERE conversation = ?1 AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL AND (?2 = 0 OR data ->> '$.failed' IS NULL) ORDER BY cursor DESC LIMIT 1").get(id, forWake ? 1 : 0);
       return end?.type === 'stopped' || end?.reason === 'cancelled'; },
     lastPicks, // O207 FIX1 (delegate.mjs startSprint): what carry sets a stopped chat back to
     pause(lead) { if (pausedOf(lead)) return false; setPaused(lead, []); wakeAll('paused'); return true; },
@@ -4432,6 +4436,41 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     relay(id, body) { relayed.add(body); return api.prompt(id, body); },
     // P9's line into the running turn; refused, never held for the turn's end, by an agent that takes none (asks.mjs's timer).
     steerIn(id, text) { const body = { text, when: 'steer' }; steerOnly.add(body); return api.prompt(id, body, undefined, 'p9'); },
+    // A PR's news (pr-wake.mjs): P9's message, shown as one line. Only into an idle or stopped chat, so it never
+    // joins a turn, except (along) into the turn the user's answer to an Ask just started.
+    async woken(id, text, line, along) {
+      const body = { text, when: along ? 'steer' : 'idle' }; if (along) steerOnly.add(body); wokenBy.set(body, line);
+      const from = db.prepare('SELECT COALESCE(MAX(cursor), 0) AS c FROM events').get().c, sent = await api.prompt(id, body, undefined, 'p9');
+      if (sent.status < 300) return sent;
+      // saved: refused after the message was written into the chat (its agent, mode or model), so it is not sent again.
+      return { ...sent, saved: sent.saved || Boolean(db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'user' AND json_valid(data) AND data ->> '$.text' = ?").get(id, from, text)) };
+    },
+    wakeLine: (id, text) => emit(id, 'woken', { text }),
+    // Whether that news may wake the chat: 'never' (archived, moved, handed off, turned off for it, stopped on purpose or
+    // for memory), 'busy' (a turn or something waiting on it), 'own' (it hears by itself) or 'ready'.
+    wakeable(id) {
+      const c = ID.test(id ?? '') && row(id);
+      if (!c || c.archived || ['moving', 'moved'].includes(c.state) || api.laneOf(id) || handedOff(id) || !api.prWake(id)) return 'never';
+      const session = live.get(id);
+      if (['turn', 'stopping'].includes(c.state) || session?.turn || unpromptedOn(id) || session?.compacting || session?.held.length || session?.queued.length || session?.pending.size) return 'busy';
+      const end = db.prepare("SELECT data ->> '$.by' AS by FROM events WHERE conversation = ? AND type IN ('turn-end', 'interrupted', 'exited', 'stopped') AND json_valid(data) AND data ->> '$.quit' IS NULL AND data ->> '$.failed' IS NULL ORDER BY cursor DESC LIMIT 1").get(id);
+      if (api.halted(id, true) || end?.by === 'memory') return 'never';
+      return session?.tasks?.size || db.prepare('SELECT 1 FROM schedules WHERE paused = 0 AND (chat = ?1 OR owner = ?1)').get(id) ? 'own' : 'ready';
+    },
+    // The chat menu's switch for that chat, kept in prefs under pr-wake-off:<chat>; on unless turned off.
+    prWake: (id) => db.prepare('SELECT 1 FROM prefs WHERE key = ?').get('pr-wake-off:' + id) === undefined,
+    setPrWake(id, body) {
+      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
+      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') return refused(400, 'request-refused');
+      if (body.on) db.prepare('DELETE FROM prefs WHERE key = ?').run('pr-wake-off:' + id);
+      else db.prepare("INSERT OR REPLACE INTO prefs (key, value) VALUES (?, 'off')").run('pr-wake-off:' + id);
+      emit(id, 'pr-wake', { on: body.on });
+      return { status: 200, on: body.on };
+    },
+    // When anything was last sent to the chat: the start of its turn, or of the one before.
+    lastPrompt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.at ?? 0,
+    // When the user last wrote in the chat (never P9 or another chat).
+    lastWord: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.at ?? 0,
     // Open to questions: the user's mark on a chat, kept in prefs under askable:<chat>.
     askable: (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('askable:' + id)?.value === 'on',
     // The front chat (CAPCOM-PLAN phase 3): the user's master chat, marked once at create (prefs prime:<chat>, v0.1.9's key).
@@ -4644,9 +4683,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
     isLive: (id) => live.has(id),
-    // The live chats, any chat mid-turn, stopping or moving, and every chat above them: all idle-stop and the memory guard read.
-    liveFamily: () => { const rows = db.prepare('SELECT id, parent, state FROM conversations').all(), up = new Map(rows.map((c) => [c.id, c.parent])), ids = new Set();
-      for (const c of rows) if (live.has(c.id) || ['turn', 'stopping', 'moving'].includes(c.state)) for (let at = c.id, n = 0; at && !ids.has(at) && n < 9; at = up.get(at), n += 1) ids.add(at);
+    // The live chats, any chat mid-turn, stopping, moving or waiting for its usage limit to reset, and every chat above them:
+    // all idle-stop and the memory guard read.
+    liveFamily: () => { const waits = (id) => prefs.has('limit-wait:' + id) && limitWait(db, id), prefs = new Set(db.prepare("SELECT key FROM prefs WHERE key LIKE 'limit-wait:%'").all().map((r) => r.key));
+      const rows = db.prepare('SELECT id, parent, state FROM conversations').all(), up = new Map(rows.map((c) => [c.id, c.parent])), ids = new Set();
+      for (const c of rows) if (live.has(c.id) || ['turn', 'stopping', 'moving'].includes(c.state) || waits(c.id)) for (let at = c.id, n = 0; at && !ids.has(at) && n < 9; at = up.get(at), n += 1) ids.add(at);
       return ids; },
     // #646: a delegate call starting a worker the idle stop is stopping waits for that stop, so it takes a place like any stopped worker.
     idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined),
@@ -4678,7 +4719,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // A P9 tool called during that message is refused (mcp.mjs), and ends it for the chat's Asks.
     warmTool: (id) => { const warm = live.get(id)?.warm; if (warm) warm.tool = true; return Boolean(warm); },
-    overLimit: (id) => (limited().get(live.get(id)?.account ?? '') ?? 0) > Date.now(),
+    // A stopped chat's account is the one it would start on; a local profile spends no plan.
+    overLimit: (id) => { const session = live.get(id), account = session ? session.account ?? '' : profileOf(id) ? '' : row(id)?.provider ?? ''; return (limited().get(account) ?? 0) > Date.now(); },
     contextUsed: (id) => gauge(id).context?.used ?? 0,
     // When the chat last asked its model: a turn's or a run's end, or a count of its tokens.
     lastRequest: (id) => db.prepare(`SELECT at FROM events WHERE conversation = ? AND (type IN ('turn-end', 'usage') OR (type = 'update' AND instr(data, '"usage_update"') > 0)) ORDER BY cursor DESC LIMIT 1`).get(id)?.at ?? 0,
