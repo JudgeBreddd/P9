@@ -120,7 +120,11 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     await Promise.all([...swappers].map(fn => Promise.resolve(fn(old, id)).catch(() => {})));
     swaps.delete(old); made.delete(id); hidden.delete(id); s.swapNote = null;
     if (s.gone || d?.status === 200 || d?.status === 404) chats.delete(old);
+    // A model picked meanwhile: the new chat's pick, and on a profile, whose chat runs on one model, one more change.
+    const next = s.swapPick?.replace(/^[^\n]*\n/, ''), again = profile && next && next !== model;
+    if (next && !profile) c.modelPick = next;
     if (active() === old) show(id); else emit();
+    if (again) await begin(c, { agentId: 'profile:' + profile.id, modelId: next });
   };
   return {
     replace,

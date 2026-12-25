@@ -96,9 +96,9 @@ test('live store: an empty profile chat whose model left the profile still offer
   const b = swapBridge({ list: [{ id: P, provider: 'claude', title: 'Profile', folder: '/w', created: T0, used: T0, state: 'idle', profile: pr }], profiles: [{ id: 'pr2', name: 'Router', models: ['new'] }] });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.models.length === 2);
-  assert.deepEqual([store.getState().models.map(m => m.id), store.getState().modelConfig.modelId], [['old', 'new'], 'old']);
-  store.setModelConfig({ modelId: 'new', agentId: 'claude' });
+  await until(store, s => s.activeChatId === P && mine(s).length === 2);
+  assert.deepEqual([mine(store.getState()).map(m => m.id), store.getState().modelConfig.modelId], [['old', 'new'], 'old']);
+  store.setModelConfig({ modelId: 'new', agentId: 'profile:pr2' });
   await until(store, s => s.activeChatId === N0);
   assert.equal(b.calls.find(([a]) => a === 'create')[1].model, 'new');
 });
@@ -194,8 +194,8 @@ test('live store: a profile list that failed at start is read again, so an empty
     profiles: () => asked++ ? { status: 200, body: { profiles: [{ id: 'pr3', name: 'Router', models: ['a', 'b'] }] } } : { status: 500, body: { error: 'daemon-unavailable' } } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.models.length === 2);
-  assert.deepEqual(store.getState().models.map(m => m.id), ['a', 'b']);
+  await until(store, s => s.activeChatId === P && mine(s).length === 2);
+  assert.deepEqual(mine(store.getState()).map(m => m.id), ['a', 'b']);
   assert.ok(asked >= 2, 'the list was read again after the failed read');
 });
 
@@ -208,8 +208,8 @@ test('live store: a profile read that ends outcome-unknown at the call\'s deadli
       : (Date.now = () => real() + 120000, { status: 409, body: { error: 'outcome-unknown' } }) });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { Date.now = real; store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.models.length === 2);
-  assert.deepEqual(store.getState().models.map(m => m.id), ['a', 'b']);
+  await until(store, s => s.activeChatId === P && mine(s).length === 2);
+  assert.deepEqual(mine(store.getState()).map(m => m.id), ['a', 'b']);
   assert.ok(asked >= 2, 'the list was read again after the read that got no answer');
 });
 
@@ -834,12 +834,10 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.getByText('Old chat', { exact: true }).first().click();
   await page.waitForFunction(() => document.querySelector('[data-slot="model-menu-trigger"]')?.innerText.trim() === 'gone');
   await trigger.click();
-  // Old chat has no message, so it may change agent: the Claude rail still picked lists Claude's models, and its own rail its own.
-  await pop.getByText('Quick', { exact: true }).waitFor();
-  await pop.getByRole('button', { name: 'Codex', exact: true }).click();
+  // Old chat has no message, so a click on a name would move it: its menu opens on its own agent, whatever rail was picked before.
   await pop.getByText('Fresh', { exact: true }).waitFor();
   assert.equal(await pop.locator('[data-slot="model-menu-note"]').innerText(), 'This chat was on gone, which Codex no longer lists. Pick one of these.');
-  // Picking another agent's model replaces the chat; a file chosen in a picker opened while it changes over lands in the
+  // The click on another agent's name replaces the chat, and a model picked while it changes over is the new chat's; a file chosen in a picker opened while it changes over lands in the
   // new chat's box.
   await pop.getByRole('button', { name: 'Claude', exact: true }).click();
   await pop.getByText('Deep', { exact: true }).click();

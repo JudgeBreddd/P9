@@ -951,7 +951,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const swapEnd = (old, id, words) => { swaps.delete(old); made.delete(id); hidden.delete(id); const c = chats.get(old); if (c) { c.swapNote = words; if (c.gone) on.deleted(c); } emit(); };
   const NOSWAP = 'The chat could not be replaced.';
   const replace = async (s, ...to) => {
-    swaps.add(s.id); s.swapTo = to[0].agentId ?? (to[2] ? 'profile:' + to[2].id : to[0]); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
+    swaps.add(s.id); s.swapTo = to[0].agentId ?? (to[2] ? 'profile:' + to[2].id : to[0]); s.swapPick = null; s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
     if (!sw) await needSw();
     return sw ? sw.replace(s, ...to) : (created(), swapEnd(s.id, 0, NOSWAP));
@@ -1680,9 +1680,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // Another agent's row, a profile's, or another of a profile's models, on an empty chat: the chat is replaced.
       // Which chat it becomes loads with the switch (switch-store.mjs target); the start is here, in the click's tick,
       // and so is the check that the profile offers the model, which the chat's list stops showing once it is marked.
-      const me = railOf(s);
-      if (patch.agentId && patch.agentId !== me) return void (fresh(s) && replace(s, patch));
-      if (s.profile && patch.modelId) return void (fresh(s) && patch.modelId !== s.profile.model && live(s).options.some(o => o.value === patch.modelId) && replace(s, { ...patch, agentId: me }));
+      // swapPick: a model of the agent the chat is already on its way to, taken once it is there (switch-store.mjs replace).
+      const me = railOf(s), { agentId = me, modelId } = patch, other = agentId !== me;
+      if (other || s.profile && modelId) {
+        if (!fresh(s)) { if (modelId && agentId === s.swapTo) s.swapPick = modelId; }
+        else if (other || modelId !== s.profile.model && live(s).options.some(o => o.value === modelId)) replace(s, { agentId, modelId });
+        return;
+      }
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
       if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
