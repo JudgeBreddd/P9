@@ -1279,7 +1279,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped) { newBusy = false; return null; }
       // A failed read keeps the last good one (the old screen keeps its read); with none, the chat starts on its agent's own.
       if (d?.status === 200 && d.body && typeof d.body === 'object') starts = d.body;
-      const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null, mode };
+      const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null, mode, quiet };
       return call('create', { op, provider: agent, ...(project && { project }), ...(title && { title }), ...(asFront && { front: true }), ...(typeof folder === 'string' && { folder }) }).then(r => {
         newBusy = false;
         const id = r?.status === 201 && r.body?.conversation;
@@ -1300,6 +1300,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // a pick made in the chat after is never overwritten.
   const claim = (m, id) => {
     const s = chats.get(id); m.id = id; if (making === m) making = null;
+    // Words typed while no chat was open are this chat's (box ''): the page moves them before its row is drawn, as for a replaced chat.
+    if (!m.quiet) swappers.forEach(fn => fn('', id));
     if (s) { s.modePick = m.mode; saved(s, m.def); } // live() drops a mode the agent does not list
   };
   // An empty chat moved to an agent by name takes them too (switch-store.mjs replace).

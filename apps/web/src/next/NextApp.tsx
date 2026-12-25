@@ -1455,8 +1455,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const mod = await import("../phone-link.mjs").catch(() => null)
     setPhone({ id, html: mod ? mod.phoneDialogBody(r?.status === 200 ? r.body.remoteOrigin : "", id) : null })
   }
-  const patchDraft = (fn: (d: Draft) => Draft, id = activeId) =>
+  const patchDraft = (fn: (d: Draft) => Draft, id = activeId) => {
+    while (movedRef.current.has(id)) id = movedRef.current.get(id)! // a key pressed after its box moved and before the page drew that
     setDrafts((all) => ({ ...all, [id]: fn(all[id] ?? { text: "", chips: [] }) }))
+  }
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   const addText = (t: string, id?: string) => patchDraft((d) => ({ ...d, text: d.text ? d.text + "\n" + t : t }), id)
   // A closing dialog holds the cursor until it has faded, then gives it back to what opened it: the box takes it after that,
@@ -1820,7 +1822,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A picker opened before its chat was replaced attaches to the chat that took its box.
   const addingRef = React.useRef(new Map<string, Promise<boolean>>()), movedRef = React.useRef(new Map<string, string>())
   // Opening a chat again (an old one a lost delete left in the list) ends its hand-over: what is added there now stays there.
-  React.useEffect(() => { movedRef.current.delete(activeId) }, [activeId])
+  React.useLayoutEffect(() => { movedRef.current.delete(activeId) }, [activeId])
   const addFiles = (picked: File[]): Promise<boolean> => !picked.length ? Promise.resolve(false) : queueAdd((id) => attachNow(id, picked))
   // A dropped folder waits in the same line, so a send or a chat swap made while its path is looked up waits for it too.
   const queueAdd = (job: (id: string) => Promise<boolean>): Promise<boolean> => {

@@ -3773,3 +3773,86 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
   assert.deepEqual((await sent())[4], { action: 'pull', root: '/w', branch: 'main', head: 'def5678' });
   assert.deepEqual(errors, []);
 });
+
+// The box with no chat open is the new chat's once it opens: words typed before or after New chat is pressed stay in it.
+test('/next: words typed with no chat open go along to the new chat, however late it opens, and stay when it cannot start', { timeout: 120000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const way of ['typed', 'refused', 'another chat', 'its own row']) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage(), at = `${label}, ${way}`;
+    await page.addInitScript(() => {
+      window.calls = []; window.seen = []; let cursor = 0, poll = null; const out = [];
+      const flush = () => { if (poll && out.length) { poll({ status: 200, body: { events: out.splice(0), cursor } }); poll = null; } };
+      window.say = (conversation, type, data) => { out.push({ cursor: ++cursor, conversation, type, data, at: Date.now() }); flush(); };
+      const look = () => { const v = document.querySelector('textarea[aria-label="Message composer"]')?.value; if (v !== undefined && v !== window.seen.at(-1)) window.seen.push(v); requestAnimationFrame(look); };
+      requestAnimationFrame(look);
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return new Promise((r) => { window.answer = r; });
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'prompt') return { status: 202, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor } };
+        if (action === 'events') return new Promise((r) => { poll = r; flush(); });
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const box = page.getByRole('textbox', { name: 'Message composer' }), chats = phone ? page.getByRole('dialog', { name: 'Chats' }) : page;
+    const list = async () => { if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap(); };
+    const press = async (n) => {
+      await list();
+      await chats.getByRole('button', { name: /^New chat/ }).first().click();
+      await page.waitForFunction((n) => window.calls.filter(([a]) => a === 'create').length === n, n);
+    };
+    const open = async (title, words = '') => { await list(); await chats.getByText(title, { exact: true }).first().click(); await page.waitForFunction((w) => document.querySelector('textarea[aria-label="Message composer"]')?.value === w, words); };
+    const made = () => page.evaluate(() => window.answer({ status: 201, body: { conversation: 'new-1' } }));
+    await box.fill('Before.');
+    await press(1);
+    await box.click();
+    await box.press('End');
+    await box.pressSequentially(' After.');
+    let want = 'Before. After.';
+    if (way === 'refused') {
+      await page.evaluate(() => window.answer({ status: 409, body: { error: 'refused' } }));
+      await page.waitForTimeout(500);
+      assert.equal(await box.inputValue(), want, `${at}: the words stay when the chat cannot start`);
+      await press(2);
+    }
+    if (way === 'another chat') {
+      await page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Other chat' }));
+      await open('Other chat');
+    }
+    if (way === 'typed' || way === 'its own row') { // the daemon's usual order: the row is there before the create is answered
+      await page.evaluate(async (key) => {
+        window.say('new-1', 'created', { ...window.calls.find(([a]) => a === 'create')[1], title: 'Early row' });
+        if (key) { for (let i = 0; i < 50; i++) await null; document.execCommand('insertText', false, key); } // pressed after the row came in, before the page drew it
+      }, way === 'typed' ? '!' : '');
+      if (way === 'typed') want += '!';
+      if (way === 'its own row') { await open('Early row', want); await box.click(); await box.press('End'); }
+      await box.pressSequentially(' More.');
+      want += ' More.';
+    }
+    await page.waitForFunction((w) => window.seen.at(-1) === w, way === 'another chat' ? '' : want, { timeout: 10000 }) // the last letter is drawn
+      .catch(async () => assert.equal(await box.inputValue(), want, `${at}: a letter was lost`));
+    const from = await page.evaluate(() => window.seen.length);
+    await made();
+    await page.waitForTimeout(700);
+    assert.equal(await box.inputValue(), want, `${at}: the new chat's box has the words`);
+    if (way !== 'another chat') {
+      assert.deepEqual(await page.evaluate(() => window.seen.slice(window.seen.indexOf('Before.')).filter((v) => !v.startsWith('Before.'))), [], `${at}: the box was never without the words`);
+      assert.deepEqual(await page.evaluate((n) => window.seen.slice(n), from), [], `${at}: the box did not change as the chat opened`);
+      await box.pressSequentially(' On.'); // the cursor stayed where it was
+      want += ' On.';
+    }
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'));
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => [b.id, b.text])), [['new-1', want]], `${at}: they are sent to the new chat, once`);
+    if (way === 'another chat') { await open('Other chat'); assert.equal(await box.inputValue(), '', `${at}: the other chat's box stayed empty`); }
+    await context.close();
+  }
+});
