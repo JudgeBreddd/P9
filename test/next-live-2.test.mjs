@@ -378,7 +378,8 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-  // The bridge in the page: the same answers, the long-poll never answering.
+  // The bridge in the page: the same answers, and a long-poll that answers with nothing new once its wait is up, as the
+  // daemon does. One that never answered put "Cannot reach P9" over the notices waited for below, 20 s in.
   await page.addInitScript(({ LIST, HISTORY }) => {
     // Row 100: a dropped File typed inode/directory stands for a folder (a page cannot make a real folder entry).
     DataTransferItem.prototype.webkitGetAsEntry = function () { return { isDirectory: this.getAsFile()?.type === 'inode/directory' }; };
@@ -389,6 +390,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, { id: 'codex', name: 'Codex', modes: [] }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') { await new Promise(r => setTimeout(r, body.wait)); return { status: 200, body: { events: [], cursor: body.after } }; }
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       if (action === 'create') return { status: 201, body: { conversation: 'chat-new' } };
