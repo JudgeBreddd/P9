@@ -24,6 +24,9 @@ const fakeFetch = (answer = () => ({ status: 200, json: async () => ({ ok: true 
   return { calls, fetch: async (url, init) => { calls.push({ url, ...init }); return answer(url, init); } };
 };
 
+// Closes every notice. One behind another has no Close of its own until it is in front.
+const closeNotices = async (page) => { while (await page.locator('[data-slot="toast-content"]').count()) { await page.getByRole('button', { name: 'Close toast' }).first().click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(600); } };
+
 test('the phone chat names the shared routes, with the CSRF token and operation ID on writes', async () => {
   const f = fakeFetch();
   let logins = 0;
@@ -684,8 +687,7 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   assert.match(await dock.inputValue(), /^`readme\.md` lines? [\d-]+:\n```markdown\n[^]*\*\*bold\*\*[^]*\n```\n$/);
   await dock.fill('');
   // The notices of the saves above lie over the bottom tabs until they go or are closed.
-  // One behind another has no Close of its own until it is in front.
-  while (await page.locator('[data-slot="toast-content"]').count()) { await page.getByRole('button', { name: 'Close toast' }).first().click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(600); }
+  await closeNotices(page);
   await tab('Files').click();
   // An image is shown read-only.
   await view.locator('[data-file="dot.png"]').click();
@@ -1168,8 +1170,7 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await page.locator('[data-slot="toast-title"]', { hasText: away + ' is outside the workspace; it opens in the P9 desktop app.' }).first().waitFor();
   assert.equal(await editor.count(), 0, 'nothing opened');
   await shot(page, 'phone-next-reply-path-outside');
-  await page.getByRole('button', { name: 'Close toast' }).first().click(); // it lies over the reply's last lines, where the next link is
-  await page.locator('[data-slot="toast"]').waitFor({ state: 'detached' });
+  await closeNotices(page); // they lie over the reply's last lines, where the next link is
   // A pdf comes over from the daemon in pieces and opens on the phone itself (this browser shares no files: a new tab).
   await page.evaluate(() => {
     // The page's CSP lets no fetch read a blob: URL, so the file is kept as it is made.
