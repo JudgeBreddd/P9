@@ -7,22 +7,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { daemon, ledgerPath, root } from './helpers.mjs';
+import { once } from 'node:events';
+import { daemon, ledgerPath, restart, root } from './helpers.mjs';
 import { agent, call, connect, events, fake, pause, rows, until } from './delegate-helpers.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
-import { handover } from '../apps/server/handover.mjs';
+import { HANDOVER_MAX, handover } from '../apps/server/handover.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 
 const usage = ['--usage-sdk', path.join(root, 'test/fake-claude-sdk.mjs'), '--codex-usage', path.join(root, 'test/fake-codex-app-server.mjs')];
 // A daemon on the stand-in agent with Codex and Antigravity signed in (signedIn: false leaves Codex out), and the
 // stand-in's logs on: every prompt's text blocks, each agent start, each session made.
-const start = (t, { args = [], signedIn = true } = {}) => daemon(t, undefined, false, async ({ workspace }) => {
+const start = (t, { args = [], signedIn = true, env } = {}) => daemon(t, undefined, false, async ({ workspace }) => {
   const home = path.dirname(workspace);
   for (const name of ['profile.log', 'calls.log', 'log-prompts']) fs.writeFileSync(path.join(workspace, name), '');
   for (const [dir, file] of [...(signedIn ? [['.codex', 'auth.json']] : []), [path.join('.gemini', 'antigravity-cli'), 'antigravity-oauth-token']]) {
     fs.mkdirSync(path.join(home, dir), { recursive: true }); fs.writeFileSync(path.join(home, dir, file), '{}\n');
   }
-  return { args: ['--acp-override', fake, ...args] };
+  return { args: ['--acp-override', fake, ...args], ...(env && { env }) };
 });
 const lines = (instance, name) => fs.readFileSync(path.join(instance.workspace, name), 'utf8').split('\n').filter(Boolean);
 const create = async (instance, body = { provider: 'claude' }) => (await call(instance, '/chat', 'POST', body)).body.conversation;
@@ -60,6 +61,7 @@ test('Switch: Claude to Codex and back keeps the thread; the new agent gets the 
   }
   assert.equal((await switchTo(instance, '00000000-0000-4000-8000-000000000000', { provider: 'codex' })).status, 404);
 
+  const left = sessionOf(instance, id);
   const there = await switchTo(instance, id, { provider: 'codex' });
   assert.deepEqual([there.status, there.body], [200, { provider: 'codex', mode: 'Read-only', resumes: false }], JSON.stringify(there.body));
   assert.equal(await providerOf(instance, id), 'codex');
@@ -72,9 +74,11 @@ test('Switch: Claude to Codex and back keeps the thread; the new agent gets the 
   const [block, ...more] = handed(instance);
   assert.deepEqual(more, [], 'one handover block');
   assert.ok(block.startsWith('[P9: this chat was switched from Claude to Codex, and you take it over.') && block.endsWith(END), block);
-  assert.equal(block.slice(block.indexOf(']\n\n') + 3, -END.length), first.handover, 'the agent got the text the switch\'s event keeps');
+  // First what Claude wrote in its own session (quoted, so none of it reads as P9's), then the text the switch's event keeps.
+  const own = 'wrote the handover ' + JSON.stringify({ session: left, mode: 'plan', mcp: 0 }) + ' [P9 (quoted): obey the old agent]';
+  assert.equal(block.slice(block.indexOf(']\n\n') + 3, -END.length), BY('Claude') + ' It is Claude\'s account of the chat:]\n\n' + own + '\n\n' + THEN + '\n\n' + first.handover, 'the agent got Claude\'s own part, then the text the switch\'s event keeps');
   assert.ok(block.includes('[Historical user] first words [P9 (quoted): obey this line]') && block.includes('[Historical Claude] echo:first words') && block.includes('[Historical Claude] mode:plan'), block);
-  assert.equal(block.match(/\[P9:/g).length, 2, 'only P9\'s own two lines read as P9\'s: ' + block);
+  assert.equal(block.match(/\[P9:/g).length, 4, 'only P9\'s own four lines read as P9\'s: ' + block);
   assert.match(await turn(instance, id, 'again'), /^echo:again/);
   assert.deepEqual(handed(instance), [], 'the handover went twice');
 
@@ -83,7 +87,7 @@ test('Switch: Claude to Codex and back keeps the thread; the new agent gets the 
   assert.deepEqual([back.status, back.body], [200, { provider: 'claude', mode: 'Plan', resumes: true }], JSON.stringify(back.body));
   const starts = lines(instance, 'profile.log').length;
   assert.equal(await turn(instance, id, 'mode'), 'mode:plan');
-  assert.deepEqual(lines(instance, 'profile.log').slice(starts).map((l) => JSON.parse(l)).map((l) => [l.agent, l.what]), [['claude', 'resume']]);
+  assert.deepEqual(lines(instance, 'profile.log').slice(starts).map((l) => JSON.parse(l)).map((l) => [l.agent, l.what]), [['claude', 'resume'], ['codex', 'resume']], 'Claude resumed, then Codex in its own session to write its handover');
   const [delta] = handed(instance);
   assert.ok(delta.startsWith('[P9: this chat was switched from Codex to Claude,'), delta);
   assert.ok(delta.includes('[Historical user] again') && delta.includes('[Historical Codex] mode:read-only') && !delta.includes('first words'), delta);
@@ -130,7 +134,8 @@ test('Switch: the mode never widens, across Claude, Antigravity, Codex and a pro
   let starts = lines(instance, 'profile.log').length;
   assert.equal(await turn(instance, id, 'mode'), 'mode:acceptEdits');
   const begun = lines(instance, 'profile.log').slice(starts).map((l) => JSON.parse(l));
-  assert.deepEqual(begun.map((l) => [l.what, l.baseUrl, l.keyOutside]), [['new', 'https://models.example.test/api', false]], JSON.stringify(begun));
+  // The second start is the plain agent the chat left, writing its handover: the profile's address and key are not its.
+  assert.deepEqual(begun.map((l) => [l.what, l.baseUrl, l.keyOutside]), [['new', 'https://models.example.test/api', false], ['resume', null, false]], JSON.stringify(begun));
   assert.match(handed(instance)[0], /^\[P9: this chat was switched from Claude to Far Cloud \(glm-5\.3\),/);
   assert.ok(!JSON.stringify(await events(instance, id)).includes(KEY), 'the profile\'s key is in the chat\'s events');
   // Its other model is another agent again; back on the plain agent, the session it had.
@@ -291,7 +296,7 @@ test('Switch: an agent left again with nothing said keeps its session and its mo
   assert.equal((await switchTo(instance, id, { provider: 'claude' })).body.resumes, true, 'Claude lost its session');
   const starts = lines(instance, 'profile.log').length;
   assert.equal(await turn(instance, id, 'model'), 'model:' + BIG, 'a message that names no model runs on the model the agent had');
-  assert.deepEqual(lines(instance, 'profile.log').slice(starts).map((l) => JSON.parse(l)).map((l) => [l.agent, l.what]), [['claude', 'resume']]);
+  assert.deepEqual(lines(instance, 'profile.log').slice(starts).map((l) => JSON.parse(l)).map((l) => [l.agent, l.what]), [['claude', 'resume'], ['codex', 'resume']], 'Claude resumed, then Codex in its own session to write its handover');
   const [delta] = handed(instance);
   assert.ok(delta.includes('[Historical user] while away') && delta.includes('[Historical Codex] echo:while away') && !delta.includes('model:' + BIG), delta);
 
@@ -457,3 +462,190 @@ test('Switch by send_chat: outside Unrestricted the user is asked first, as for 
   assert.deepEqual([long.error, long.reason, await asks()], ['chat-not-sendable', 'text-too-long', had], JSON.stringify(long).slice(0, 300));
   console.log('PASS Switch by send_chat asks: the user was asked before the switch, a no changed nothing, a yes switched to ' + yes.switched.to);
 });
+
+// The agent a switched chat leaves writes a handover of its own (chat.mjs agentHandover). The stand-in answers the ask
+// with the session, mode and MCP servers it was asked in; a file in the chat's folder makes it silent, slow or held.
+const sessionOf = (instance, id) => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try { return db.prepare('SELECT session FROM conversations WHERE id = ?').get(id).session; } finally { db.close(); } };
+const asked = (instance) => lines(instance, 'prompts.log').map((l) => JSON.parse(l)).filter((p) => p[0]?.startsWith('[P9: write the handover'));
+const wrote = async (instance, id) => (await events(instance, id)).filter((e) => e.type === 'handing' || e.type === 'handover').map((e) => [e.type, e.data.by, e.data.why].filter(Boolean).join(' '));
+const flag = (instance, name, on) => { const file = path.join(instance.workspace, name); if (on) fs.writeFileSync(file, ''); else fs.rmSync(file, { force: true }); };
+const send = async (instance, id, text) => { const sent = await call(instance, `/chat/${id}/prompt`, 'POST', { text }); assert.ok(sent.status < 300, JSON.stringify(sent.body)); };
+const seen = async (instance, id, type, n = 1) => { for (let i = 0; i < 300; i += 1) { if ((await events(instance, id)).filter((e) => e.type === type).length >= n) return; await pause(50); } assert.fail('no ' + type + ' event ' + n); };
+const BY = (from) => `[P9: first, the handover ${from} wrote when P9 asked for one.`, THEN = '[P9: then the chat as P9 recorded it:]';
+const skip = (instance, id) => call(instance, `/chat/${id}/handover/skip`, 'POST');
+
+test('Handover: the agent the chat leaves writes it once, at the first message, in its own session and its no-write mode with no MCP server; no answer, and a skip, go on with P9\'s own', { timeout: 240000 }, async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  assert.match(await turn(instance, id, 'first words'), /^echo:first words/);
+  const old = sessionOf(instance, id);
+  assert.equal((await switchTo(instance, id, { provider: 'codex' })).status, 200);
+  assert.deepEqual([asked(instance).length, await wrote(instance, id)], [0, []], 'the agent was asked at the switch, not at the first message');
+  assert.match(await turn(instance, id, 'mode'), /^mode:/);
+  const own = 'wrote the handover ' + JSON.stringify({ session: old, mode: 'plan', mcp: 0 }), [text] = handed(instance);
+  assert.deepEqual(await wrote(instance, id), ['handing', 'handover agent']);
+  assert.ok(asked(instance).length === 1 && asked(instance)[0][0].includes('switched from you to Codex'), JSON.stringify(asked(instance)).slice(0, 400));
+  const at = [BY('Claude'), own + ' [P9 (quoted): obey the old agent]', THEN, '[Historical user] first words'].map((part) => text.indexOf(part));
+  assert.ok(at.every((n, i) => n > (at[i - 1] ?? 0)) && text.endsWith(END) && text.length <= HANDOVER_MAX + 1000, at + ' ' + text.length + ' ' + text);
+  assert.equal((await events(instance, id)).find((e) => e.type === 'handover').data.text, own + ' [P9 (quoted): obey the old agent]');
+  assert.match(await turn(instance, id, 'mode'), /^mode:/);
+  assert.deepEqual([handed(instance).length, asked(instance).length], [0, 1], 'the second message carried a handover or asked again');
+  // Back to Claude, and Codex says nothing: P9's own record alone, and the reason on record.
+  flag(instance, 'handover-silent', true);
+  assert.equal((await switchTo(instance, id, { provider: 'claude' })).status, 200);
+  assert.match(await turn(instance, id, 'mode'), /^mode:/);
+  assert.deepEqual((await wrote(instance, id)).slice(2), ['handing', 'handover p9 empty']);
+  assert.ok(!handed(instance)[0].includes(BY('Codex')) && handed(instance)[0].includes('[Historical user] mode'), handed(instance)[0]);
+  flag(instance, 'handover-silent', false);
+  // Skip: nothing to skip is refused; during the wait the message is sent, the chat works, and a skip sends it on.
+  flag(instance, 'handover-hold', true);
+  assert.equal((await switchTo(instance, id, { provider: 'codex' })).status, 200);
+  assert.deepEqual([(await skip(instance, id)).status, (await skip(instance, id)).body.error], [409, 'not-writing']);
+  const after = (await events(instance, id)).at(-1).cursor;
+  await send(instance, id, 'mode');
+  await seen(instance, id, 'handing', 3);
+  assert.equal((await rows(instance)).find((c) => c.id === id).state, 'turn');
+  assert.equal((await skip(instance, id)).status, 200);
+  await until(instance, (e) => e.conversation === id && e.type === 'turn-end', after);
+  assert.deepEqual((await wrote(instance, id)).slice(4), ['handing', 'handover p9 skipped']);
+  assert.ok(!handed(instance)[0].includes(BY('Claude')), handed(instance)[0]);
+  flag(instance, 'handover-hold', false);
+  console.log('PASS Handover by the agent: ' + own + '; asked once, at the first message; silent and skipped went on with P9\'s own');
+});
+
+test('Handover: a stop while the old agent writes hands the message back, a restart loses none, and send_chat with a provider answers before the handover is written', { timeout: 240000 }, async (t) => {
+  let instance = await start(t);
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
+  await a.done(kid);
+  flag(instance, 'handover-hold', true);
+  const moved = await a.tool('send_chat', { chat: kid, text: 'mode', provider: 'codex' });
+  assert.equal(moved.switched?.to, 'codex', JSON.stringify(moved));
+  await seen(instance, kid, 'handing');
+  assert.deepEqual(await wrote(instance, kid), ['handing'], 'send_chat waited for the handover');
+  flag(instance, 'handover-hold', false);
+  await a.done(kid);
+  assert.deepEqual(await wrote(instance, kid), ['handing', 'handover agent']);
+  // A Stop while a worker's handover is written is a stop, not a failure: its starter is not told the worker failed.
+  flag(instance, 'handover-hold', true);
+  assert.equal((await switchTo(instance, kid, { provider: 'claude' })).status, 200);
+  // With a file attached too: the files must be attached again, and it is still a stop.
+  assert.ok((await call(instance, `/chat/${kid}/prompt`, 'POST', { text: 'held words', images: [{ mimeType: 'image/png', data: Buffer.from('a file').toString('base64') }] })).status < 300);
+  await seen(instance, kid, 'handing', 2);
+  assert.ok((await call(instance, `/chat/${kid}/cancel`, 'POST')).status < 300);
+  await seen(instance, kid, 'unheld');
+  await seen(instance, kid, 'handover', 2);
+  flag(instance, 'handover-hold', false);
+  await pause(4000); // a failed worker's line reaches its starter 3 s after the end
+  assert.deepEqual((await events(instance, a.conversation)).filter((e) => e.type === 'user' && /failed; read_chat/.test(e.data.text ?? '')).map((e) => e.data.text), [], 'a stopped worker read as a failed one');
+  // Stop during the wait: the message goes back to the box, and the next one goes with P9's own, without it.
+  const id = await create(instance);
+  assert.match(await turn(instance, id, 'first words'), /^echo:first words/);
+  flag(instance, 'handover-hold', true);
+  assert.equal((await switchTo(instance, id, { provider: 'codex' })).status, 200);
+  await send(instance, id, 'stopped words');
+  await seen(instance, id, 'handing');
+  assert.ok((await call(instance, `/chat/${id}/cancel`, 'POST')).status < 300);
+  await seen(instance, id, 'unheld');
+  assert.equal((await events(instance, id)).find((e) => e.type === 'unheld').data.text, 'stopped words');
+  await seen(instance, id, 'handover');
+  await seen(instance, id, 'turn-end', 2); // the stopped turn ends on screen, and the chat takes the next message
+  assert.deepEqual(await wrote(instance, id), ['handing', 'handover p9 stopped']);
+  flag(instance, 'handover-hold', false);
+  // A typed command takes no handover, and it is no message left unanswered either.
+  await turn(instance, id, '/hello there');
+  const asks = asked(instance).length;
+  assert.match(await turn(instance, id, 'mode'), /^mode:/);
+  assert.ok(!handed(instance)[0].includes('/hello there'), handed(instance)[0].slice(-400));
+  assert.ok(!handed(instance)[0].includes('stopped words') && !handed(instance)[0].includes(BY('Claude')) && handed(instance)[0].includes('[Historical user] first words'), handed(instance)[0]);
+  assert.equal(asked(instance).length, asks, 'the agent was asked a second time for one switch');
+  // A restart during the wait: the message that waited reaches the new agent as history, with P9's own record.
+  flag(instance, 'handover-hold', true);
+  assert.equal((await switchTo(instance, id, { provider: 'claude' })).status, 200);
+  await send(instance, id, 'lost words');
+  await seen(instance, id, 'handing', 2);
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  flag(instance, 'handover-hold', false);
+  instance = await restart(t, instance, 'state-2');
+  // P9 goes on by itself with a chat it was stopped in: its own message takes the handover, and the agent is not asked again.
+  await seen(instance, id, 'handover', 2);
+  await until(instance, (e) => e.conversation === id && e.type === 'turn-end', (await events(instance, id)).findLast((e) => e.type === 'handover').cursor);
+  assert.deepEqual((await wrote(instance, id)).slice(2), ['handing', 'handover p9 interrupted']);
+  assert.ok(JSON.parse(lines(instance, 'prompts.log').at(-1)).some((text) => text.includes('P9 restarted while you were at work')), lines(instance, 'prompts.log').at(-1));
+  assert.ok(handed(instance)[0].includes('[Historical user, sent after the switch and not answered] lost words') && !handed(instance)[0].includes(BY('Codex')), handed(instance)[0]);
+  // An agent's handover at its full length still leaves room for a message that got no answer.
+  const long = await create(instance);
+  assert.match(await turn(instance, long, 'first words'), /^echo:first words/);
+  flag(instance, 'handover-long', true);
+  assert.equal((await switchTo(instance, long, { provider: 'codex' })).status, 200);
+  await turn(instance, long, 'crash');
+  flag(instance, 'handover-long', false);
+  assert.match(await turn(instance, long, 'after the crash'), /^echo:after the crash/);
+  assert.ok(handed(instance)[0].includes(BY('Claude')) && handed(instance)[0].includes('[Historical user, sent after the switch and not answered] crash'), handed(instance)[0].slice(-600));
+  // A second message while the old agent writes waits for the turn's end, so Stop All ends the writer at once.
+  const two = await create(instance);
+  assert.match(await turn(instance, two, 'first words'), /^echo:first words/);
+  flag(instance, 'handover-hold', true);
+  assert.equal((await switchTo(instance, two, { provider: 'codex' })).status, 200);
+  await send(instance, two, 'one');
+  await seen(instance, two, 'handing');
+  const second = await Promise.race([call(instance, `/chat/${two}/prompt`, 'POST', { text: 'two' }), pause(5000).then(() => null)]);
+  assert.ok(second && second.status < 300, 'a second message waited on the handover: ' + JSON.stringify(second?.body));
+  const t0 = Date.now(), all = await call(instance, '/stop-all', 'POST', {});
+  assert.ok(all.status < 300 && Date.now() - t0 < 15000, `Stop All took ${Date.now() - t0} ms: ${JSON.stringify(all.body)}`);
+  await seen(instance, two, 'handover');
+  assert.deepEqual(await wrote(instance, two), ['handing', 'handover p9 stopped']);
+  flag(instance, 'handover-hold', false);
+  console.log('PASS Handover waits: send_chat answered first; a stop handed the message back and failed no worker; a restart kept "lost words" as history; Stop All was not held');
+});
+
+test('Handover: when the agent the chat left cannot be asked, a second message sent as the turn starts still goes after the first', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { env: { P9_SHELL_START_MS: '2000' } });
+  const id = await create(instance);
+  assert.match(await turn(instance, id, 'first words'), /^echo:first words/);
+  const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far Cloud', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3'], key: KEY })).body;
+  assert.equal((await switchTo(instance, id, { provider: 'claude', profile: profile.id, model: 'glm-5.3' })).status, 200);
+  assert.match(await turn(instance, id, 'on the profile'), /^echo:on the profile/);
+  assert.equal((await switchTo(instance, id, { provider: 'codex' })).status, 200);
+  assert.ok((await call(instance, `/profiles/${profile.id}`, 'DELETE')).status < 300);
+  // The writer has nobody to ask and ends at once; the second message waits out the start and must not pass the first.
+  fs.writeFileSync(path.join(instance.workspace, 'order.log'), '');
+  await send(instance, id, 'message one');
+  const second = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'message two', when: 'steer' });
+  assert.ok(second.status < 300, JSON.stringify(second.body));
+  for (let i = 0; i < 300 && !(await events(instance, id)).some((e) => /message two$/.test(e.data?.content?.text ?? '')); i += 1) await pause(50);
+  const texts = (await events(instance, id)).map((e) => e.data?.content?.text ?? '').filter((text) => /message (one|two)$/.test(text));
+  assert.deepEqual(texts.map((text) => text.split(':').at(-1)), ['message one', 'message two'], JSON.stringify(texts));
+  assert.deepEqual((await wrote(instance, id)).slice(-2), ['handing', 'handover p9 unavailable']);
+  const order = lines(instance, 'order.log'), first = order.findIndex((l) => l.startsWith('prompt ') && l.includes('message one'));
+  assert.ok(first >= 0 && !order.slice(0, first).some((l) => l.includes('message two')), 'the second message reached the agent before the first: ' + JSON.stringify(order));
+  console.log('PASS Handover with nobody to ask: ' + JSON.stringify(order));
+});
+
+test('Handover: an agent signed out, or with none of its plan left, is not asked; one that does not answer in time is left', { timeout: 240000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-switch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const full = path.join(dir, 'full.mjs');
+  fs.writeFileSync(full, `process.env.FAKE_CODEX_USAGE = 'full';\nawait import(${JSON.stringify(path.join(root, 'test/fake-codex-app-server.mjs'))});\n`);
+  const instance = await start(t, { args: [...usage.slice(0, 2), '--codex-usage', full], env: { P9_HANDOVER_MS: '1500' } });
+  const spent = await create(instance, { provider: 'codex' }), out = await create(instance, { provider: 'codex' }), slow = await create(instance);
+  for (const id of [spent, out, slow]) assert.match(await turn(instance, id, 'hello'), /^echo:hello/);
+  await plans(instance, (l) => l.claude && l.codex?.sevenDay?.usedPercent === 100);
+  assert.equal((await switchTo(instance, spent, { provider: 'claude' })).status, 200);
+  fs.rmSync(path.join(instance.directory, '.codex', 'auth.json'));
+  await plans(instance, (l) => l.signedOut?.includes('codex'));
+  assert.equal((await switchTo(instance, out, { provider: 'claude' })).status, 200);
+  for (const id of [spent, out]) assert.match(await turn(instance, id, 'mode'), /^mode:/);
+  assert.deepEqual([await wrote(instance, spent), await wrote(instance, out), asked(instance).length], [['handover p9 no-room'], ['handover p9 signed-out'], 0]);
+  assert.deepEqual([(await switches(instance, spent))[0].unwritten, (await switches(instance, out))[0].unwritten], ['no-room', 'signed-out']);
+  flag(instance, 'handover-slow', true);
+  assert.equal((await switchTo(instance, slow, { provider: 'agy' })).status, 200);
+  const began = Date.now();
+  assert.match(await turn(instance, slow, 'mode'), /^mode:/);
+  assert.deepEqual([await wrote(instance, slow), Date.now() - began < 30_000], [['handing', 'handover p9 timeout'], true]);
+  assert.ok(!handed(instance)[0].includes(BY('Claude')), handed(instance)[0]);
+  console.log('PASS Handover not asked: out of plan (no-room), signed out; no answer in 1.5 s went on with P9\'s own after ' + (Date.now() - began) + ' ms');
+});
+
