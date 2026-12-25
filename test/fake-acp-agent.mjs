@@ -286,8 +286,16 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('sets.log')) appendFileSync('sets.log', cwd.split(':')[0] + ' ' + params.configId + '=' + params.value + '\n'); // O39: every setting P9 sets, and whether the session was new or resumed
     if (params.configId === 'model') { if (!(listedModels()?.map((m) => m.value) ?? ['default', 'opus', 'haiku']).includes(params.value)) throw new Error('unknown model'); model = params.value; }
     // O623: ignore-mode, when present, takes a set of the mode or plan switch to the value it names but keeps the old one, and says so.
+    // other-mode ("asked=run") runs another mode for the one asked, and says so.
+    else if (params.configId === 'mode' && existsSync('other-mode') && readFileSync('other-mode', 'utf8').split('=')[0] === String(params.value)) mode = readFileSync('other-mode', 'utf8').split('=')[1];
     else if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('ignore-mode') && readFileSync('ignore-mode', 'utf8').trim() === String(params.value)) { /* kept */ }
     else if (Object.hasOwn(picked, params.configId)) { picked[params.configId] = String(params.value); } else mode = String(params.value);
+    // no-auto-on names a model that cannot run Auto. Like claude-agent-acp, Auto on it becomes Accept edits, whether the
+    // mode or the model is set; a model switch that ends Auto says so in an update before its answer.
+    if (mode === 'auto' && existsSync('no-auto-on') && readFileSync('no-auto-on', 'utf8').trim() === model) {
+      mode = 'acceptEdits';
+      if (params.configId === 'model') await connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: mode } });
+    }
     return { configOptions: configOptions() };
   },
   async prompt(params) {
