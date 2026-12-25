@@ -1581,8 +1581,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // A command changed outside P9 runs only through the window's own confirmation, which shows what it runs (a click
       // cannot pass it; no confirm, no run).
       if (!run && m.kind === 'command' && m.trusted === false && !globalThis.confirm?.(`${m.name} was changed outside P9. It runs:\n\n${m.command}\n\nRun it?`)) return true;
-      if (!run && Date.now() - (clicked.get(key) ?? 0) < TWICE) return true;
-      if (!run) clicked.set(key, Date.now());
+      if (!run && performance.now() - clicked.get(key) < TWICE) return true; // a clock that is never set back; no earlier click: NaN, so it runs
+      if (!run) clicked.set(key, performance.now());
       macroBusy.add(key); const done = () => macroBusy.delete(key);
       if (!run && m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
       else {
