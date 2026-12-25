@@ -158,6 +158,93 @@ test('Switch: the mode never widens, across Claude, Antigravity, Codex and a pro
   console.log('PASS Switch modes: bypass -> agy accept-edits (narrowed) -> codex workspace -> full -> agy accept-edits (narrowed) -> claude accept edits -> profile and back; a crashed first turn kept the handover owed');
 });
 
+test('Switch: a Codex chat with its plan switch on counts as the narrowest tier, so the agent it goes to only plans too, also after a restart', { timeout: 180000 }, async (t) => {
+  let instance = await start(t);
+  const planChat = async () => {
+    const id = await create(instance, { provider: 'codex' });
+    assert.equal(await turn(instance, id, 'mode', { mode: 'Workspace access' }), 'mode:workspace-write');
+    assert.equal(await turn(instance, id, 'mode', { config: { collaboration_mode: 'plan' } }), 'mode:workspace-write');
+    return id;
+  };
+  const live = await planChat(), kept = await planChat();
+  // Plan to Plan: the same tier, so nothing is said to have narrowed.
+  const claude = await switchTo(instance, live, { provider: 'claude' });
+  assert.deepEqual([claude.status, claude.body], [200, { provider: 'claude', mode: 'Plan', resumes: false }], JSON.stringify(claude.body));
+  assert.equal(await turn(instance, live, 'mode'), 'mode:plan');
+  // With no agent running for the chat, its plan switch is read from what it last reported.
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  instance = await restart(t, instance, 'state-2');
+  const after = await switchTo(instance, kept, { provider: 'claude' });
+  assert.deepEqual([after.status, after.body], [200, { provider: 'claude', mode: 'Plan', resumes: false }], JSON.stringify(after.body));
+});
+
+test('Switch: the mode the window says its Mode menu shows decides, so one picked and not sent yet counts, and a plan switch the chat is no longer on does not', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const codex = async (more) => {
+    const id = await create(instance, { provider: 'codex' });
+    assert.equal(await turn(instance, id, 'mode', { mode: 'Workspace access', ...more }), 'mode:workspace-write');
+    return id;
+  };
+  // Plan picked in the window and not sent: the agent still reports its plan switch off.
+  const plan = await switchTo(instance, await codex(), { provider: 'claude', mode: 'Plan' });
+  assert.deepEqual([plan.status, plan.body], [200, { provider: 'claude', mode: 'Plan', resumes: false }], JSON.stringify(plan.body));
+  // A narrower mode picked and not sent.
+  const narrow = await switchTo(instance, await codex(), { provider: 'claude', mode: 'Read-only' });
+  assert.deepEqual([narrow.status, narrow.body], [200, { provider: 'claude', mode: 'Plan', resumes: false }], JSON.stringify(narrow.body));
+  // Plan on at the agent, another mode picked and not sent: the menu shows that mode, so it decides.
+  const off = await switchTo(instance, await codex({ config: { collaboration_mode: 'plan' } }), { provider: 'claude', mode: 'Workspace access' });
+  assert.deepEqual([off.status, off.body], [200, { provider: 'claude', mode: 'Accept edits', resumes: false }], JSON.stringify(off.body));
+  // A mode that is not one of the chat's agent's is not taken: the chat's own report decides, as with none sent.
+  const unknown = await switchTo(instance, await codex({ config: { collaboration_mode: 'plan' } }), { provider: 'claude', mode: 'constructor' });
+  assert.deepEqual([unknown.status, unknown.body], [200, { provider: 'claude', mode: 'Plan', resumes: false }], JSON.stringify(unknown.body));
+  assert.equal((await switchTo(instance, await codex(), { provider: 'claude', mode: 7 })).status, 400);
+
+  // The chat planned on Codex, went on in another mode on Claude, and is back on Codex with nothing sent yet: its Mode
+  // menu shows the mode under Plan, so the next agent gets that mode and not Plan.
+  const id = await codex({ config: { collaboration_mode: 'plan' } });
+  assert.equal((await switchTo(instance, id, { provider: 'claude', mode: 'Plan' })).body.mode, 'Plan');
+  assert.equal(await turn(instance, id, 'mode', { mode: 'Accept edits' }), 'mode:acceptEdits');
+  assert.equal((await switchTo(instance, id, { provider: 'codex', mode: 'Accept edits' })).body.mode, 'Workspace access');
+  const next = await switchTo(instance, id, { provider: 'agy', mode: 'Workspace access' });
+  assert.deepEqual([next.status, next.body.mode], [200, 'Accept edits'], JSON.stringify(next.body));
+
+  // A switch straight back with nothing sent gives the chat the mode it had, unless the Mode menu shows a narrower one
+  // picked on the agent between and not sent: that pick holds.
+  const between = async (from, landed) => {
+    const chat = await create(instance, { provider: 'codex' });
+    await turn(instance, chat, 'mode', { mode: from });
+    assert.equal((await switchTo(instance, chat, { provider: 'claude', mode: from })).body.mode, landed);
+    return chat;
+  };
+  const backTo = async (from, landed, shown) => (await switchTo(instance, await between(from, landed), { provider: 'codex', mode: shown })).body.mode;
+  assert.equal(await backTo('Full access', 'Bypass permissions', 'Bypass permissions'), 'Full access', 'nothing picked on the agent between');
+  assert.equal(await backTo('Full access', 'Bypass permissions', 'Plan'), 'Read-only', 'Plan picked on the agent between');
+  assert.equal(await backTo('Full access', 'Bypass permissions', 'Accept edits'), 'Workspace access', 'a narrower mode picked on the agent between');
+  assert.equal(await backTo('Workspace access', 'Accept edits', 'Bypass permissions'), 'Workspace access', 'a wider mode picked on the agent between');
+});
+
+test('Switch: back on the agent that held the chat\'s goal, the goal is still the chat\'s and one press gives it to the agent again', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  const set = () => call(instance, `/chat/${id}/goal`, 'POST', { action: 'set' });
+  assert.equal(await turn(instance, id, '/goal ship it'), 'goal sent');
+  assert.deepEqual([(await set()).status, (await set()).body.error], [409, 'goal-held'], 'the agent holds its goal');
+  assert.equal((await switchTo(instance, id, { provider: 'codex' })).status, 200);
+  await turn(instance, id, 'on codex');
+  assert.match(handed(instance).at(-1), /Goal \(active\): ship it/, 'the agent with no goals of its own reads it in the handover');
+  assert.equal((await switchTo(instance, id, { provider: 'claude' })).status, 200);
+  await turn(instance, id, 'back on claude');
+  // The goal is still the chat's (a press with none is refused), and the session it resumed does not hold it: the press
+  // is taken and the agent is told.
+  const pressed = await set();
+  assert.equal(pressed.status, 200, JSON.stringify(pressed.body));
+  // Once the goal's own turn ends the agent holds it again.
+  let held;
+  for (let i = 0; i < 100 && (held = (await set()).body.error) === 'turn-running'; i += 1) await pause(100);
+  assert.equal(held, 'goal-held');
+});
+
 test('Switch: each switch records the mode the chat left; a switch straight back with nothing sent gives that mode back and owes no handover, and one after a message does not widen', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const id = await create(instance);
@@ -484,6 +571,9 @@ test('Handover: the agent the chat leaves writes it once, at the first message, 
   assert.match(await turn(instance, id, 'mode'), /^mode:/);
   const own = 'wrote the handover ' + JSON.stringify({ session: old, mode: 'plan', mcp: 0 }), [text] = handed(instance);
   assert.deepEqual(await wrote(instance, id), ['handing', 'handover agent']);
+  // The new agent's model list is in the chat before the old agent is asked, so the window can name the new model while it waits.
+  const order = (await events(instance, id)).map((e) => (e.type === 'config' && e.data.model?.options?.length ? 'models' : e.type)), from = order.lastIndexOf('switched');
+  assert.ok(order.indexOf('models', from) > from && order.indexOf('models', from) < order.indexOf('handing', from), order.slice(from).join(' '));
   assert.ok(asked(instance).length === 1 && asked(instance)[0][0].includes('switched from you to Codex'), JSON.stringify(asked(instance)).slice(0, 400));
   const at = [BY('Claude'), own + ' [P9 (quoted): obey the old agent]', THEN, '[Historical user] first words'].map((part) => text.indexOf(part));
   assert.ok(at.every((n, i) => n > (at[i - 1] ?? 0)) && text.endsWith(END) && text.length <= HANDOVER_MAX + 1000, at + ' ' + text.length + ' ' + text);

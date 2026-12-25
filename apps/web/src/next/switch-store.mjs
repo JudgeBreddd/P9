@@ -44,7 +44,8 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
   const go = async (s, to, name, pick = null) => {
     if (going.has(s.id)) return;
     going.add(s.id); s.swapNote = null; s.toPick = pick; emit();
-    const r = await call('switch', { id: s.id, ...to });
+    const mode = live(s).modeNow; // what the Mode menu shows: a mode picked and not sent yet is known only here
+    const r = await call('switch', { id: s.id, ...to, ...(mode && { mode }) });
     going.delete(s.id); const c = chats.get(s.id); if (!c || stopped()) return;
     if (r?.status === 200) { if (agentKey(c.agent, c.profile) === agentKey(to.provider, to.profile && { id: to.profile, model: to.model })) takePick(c); }
     else { c.toPick = null; const e = r?.body?.error, no = e === 'provider-refused' && (r.body.why === 'signed-out' ? 'it is signed out' : r.body.why === 'no-room' ? 'it has none of its plan left' : null);

@@ -213,8 +213,9 @@ function Composer({
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         {leading}
         {tags}
-        {/* Wraps by its smallest useful width (min-w-28: the send mark and a cut model name), not its whole width. */}
-        <div className="flex min-w-28 grow basis-0 items-center justify-end gap-1">
+        {/* Wraps by its smallest useful width (min-w-28: the send mark and a cut model name), not its whole width. It takes
+            the room it needs before anything on the left that can grow, so a long name there is cut before the model's. */}
+        <div className="ml-auto flex max-w-max min-w-28 grow-[999] basis-0 items-center justify-end gap-1">
           {trailing}
           <Button
             size="icon"
