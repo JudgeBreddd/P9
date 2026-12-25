@@ -1637,6 +1637,16 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page HTML', exact: true });
   await row.click();
   await opens('its panel row');
+  // Its buttons stay in place while it opens: a press that starts as it opens and ends once it is open still counts.
+  const slow = await page.addStyleTag({ content: '[data-slot="artifact-view"] { animation-duration: 60s !important; }' });
+  await row.click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="artifact-view"]')?.getAnimations().length);
+  const at = await view.getByRole('button', { name: 'Back to list' }).boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await slow.evaluate((el) => { document.querySelector('[data-slot="artifact-view"]').getAnimations().forEach((a) => a.finish()); el.remove(); });
+  await page.mouse.up();
+  await view.waitFor({ state: 'detached', timeout: 10000 });
   // Opened from the row, Back to list closes it onto the Artifacts panel; opened from its chip, there is no Back to list.
   await row.click();
   await view.getByRole('button', { name: 'Back to list' }).click();
