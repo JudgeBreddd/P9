@@ -3265,9 +3265,10 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10,
     syncthing: { laptop: [], server: [] }, summary: { laptopNewer: 1, serverNewer: 1 }, list: [{ path: 'a.txt', text: 'newer here' }], deleteList: ['gone.txt'] };
   // after: the chat a reload must open (the mark "Open it" leaves); late: the chat list's first read fails, as on a remote
-  // whose list comes after this window loads.
-  const open = async (list, { after = null, late = false } = {}) => {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  // whose list comes after this window loads. sky: the hole's sky is drawn. This browser has no graphics card, so the
+  // processors draw it and every press waits behind it (45 s over this test): only the part that looks at the sky has it.
+  const open = async (list, { after = null, late = false, sky = false } = {}) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: sky ? 'no-preference' : 'reduce' });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
@@ -3342,7 +3343,6 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   assert.ok(await fx.getByText('· 1.0 MB of 2.5 MB', { exact: true }).isVisible());
   assert.equal(await fx.getByRole('progressbar').getAttribute('aria-valuenow'), '40');
   await page.locator('[data-slot="chat-main"][data-pulled]').waitFor({ state: 'attached' });
-  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(1600); console.log('P9_SHOT move-fx ' + (await page.screenshot()).toString('base64')); }
   await fx.getByRole('button', { name: 'Cancel' }).click();
   assert.deepEqual(await calls(page, 'cancelMove'), [[A]]);
   await move(page, { id: A, phase: 'landing', host: 'box', percent: 90 });
@@ -3461,6 +3461,32 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   ({ page } = await open(LIST, { after: B, late: true }));
   await page.locator('[data-slot="sidebar-thread-card"][data-active="true"]', { hasText: 'Old chat' }).waitFor({ timeout: 10000 });
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-after-move')), null, 'the mark is used once');
+  await page.close();
+
+  // The sky: drawn while the moving chat is shown, not while another chat is, and again back on it.
+  ({ page } = await open(LIST, { sky: true }));
+  await page.evaluate(() => { window.__drawn = 0; const p = WebGLRenderingContext.prototype, draw = p.drawArrays; p.drawArrays = function (...a) { window.__drawn++; return draw.apply(this, a); }; });
+  const drawn = () => page.evaluate(() => window.__drawn), more = async () => { const n = await drawn(); await page.waitForFunction(n => window.__drawn > n, n, { timeout: 15000 }); };
+  // The move's file loads with the first press; its plan never answers, so only main's events draw.
+  await page.evaluate(() => { window.p9.xferPlan = () => new Promise(() => {}); });
+  await page.locator('[data-slot="send-remote"]').click();
+  await page.waitForFunction(() => document.querySelector('#moveSky'));
+  await move(page, { id: A, phase: 'uploading', host: 'box', percent: 40, bytes: { sent: 1048576, total: 2621440 } });
+  await more();
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(1600); console.log('P9_SHOT move-fx ' + (await page.screenshot()).toString('base64')); }
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Old chat' }).click();
+  await page.locator('[data-slot="move-fx"]').waitFor({ state: 'hidden' });
+  const hidden = await drawn();
+  await page.waitForTimeout(1000);
+  assert.equal(await drawn(), hidden, 'nothing is drawn behind another chat');
+  await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Deploy check' }).click();
+  await more();
+  // The move ends while the sky is drawn: the hole goes, and the drawing with it.
+  await move(page, { id: A, phase: 'failed', host: 'box' });
+  await page.locator('[data-slot="move-fx"]').waitFor({ state: 'hidden' });
+  const ended = await drawn();
+  await page.waitForTimeout(1000);
+  assert.equal(await drawn(), ended, 'nothing is drawn once the move has ended');
   await page.close();
   assert.deepEqual(errors, []);
 });
