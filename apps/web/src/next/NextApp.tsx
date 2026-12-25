@@ -111,6 +111,7 @@ import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
 import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
+const PhoneUpdates = lazy(() => import("./server-update"), "UpdatesButton")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { holdPlace, showTop } from "./hold-place.mjs"
@@ -2844,7 +2845,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           </Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-github" onClick={() => { setPage("github"); showChat(); setMobileDrawer(null) }} className="text-muted-foreground">GitHub</Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
-          <Button variant="ghost" size="sm" data-slot="sidebar-footer-updates" aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} className="text-muted-foreground">Updates</Button>
+          <React.Suspense fallback={null}><PhoneUpdates fallback={update} aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} /></React.Suspense>
         </div>
       ) : <SidebarFooter
         update={update}
