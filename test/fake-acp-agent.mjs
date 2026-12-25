@@ -232,6 +232,11 @@ const connection = acp.connectAgent(stream, {
     systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
     cwd = 'resume:' + params.cwd; folder = params.cwd;
     if (existsSync(path.join(folder, 'refuse-resume-settings'))) mode = 'default';
+    if (existsSync(path.join(folder, 'report-resume-settings'))) {
+      mode = process.argv[2] === 'codex' ? 'agent' : 'default';
+      await connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: mode } });
+      await connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: configOptions() } });
+    }
     mcpServers = params.mcpServers;
     commands(params.sessionId);
     return { configOptions: configOptions() };
@@ -247,7 +252,7 @@ const connection = acp.connectAgent(stream, {
     try {
       if (params.configId === 'model' && existsSync('hang-model')) { writeFileSync('config-started', ''); while (existsSync('hang-model')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (params.configId === 'mode' && existsSync('hang-mode') && [String(params.value), ''].includes(readFileSync('hang-mode', 'utf8').trim())) { writeFileSync('config-started', ''); while (existsSync('hang-mode')) await new Promise((resolve) => setTimeout(resolve, 25)); }
-      if (params.configId === 'mode' && existsSync('fail-mode') && readFileSync('fail-mode', 'utf8').trim() === String(params.value)) throw new Error('mode refused');
+      if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('fail-mode') && readFileSync('fail-mode', 'utf8').trim() === String(params.value)) throw new Error('mode refused');
       if (params.configId === 'mode' && process.argv[2] === 'agy' && !MODE_OPTIONS.some((o) => o.value === params.value)) throw new Error('Auto mode is not available');
       const answer = await this.setOne(params);
       if (existsSync('order.log')) appendFileSync('order.log', 'set ' + params.configId + '=' + params.value + '\n');
@@ -280,6 +285,8 @@ const connection = acp.connectAgent(stream, {
     if (cwd.startsWith('resume:') && existsSync(path.join(folder, 'refuse-resume-settings')) && !(params.configId === 'mode' && params.value === 'default')) throw new Error('restore refused');
     if (existsSync('sets.log')) appendFileSync('sets.log', cwd.split(':')[0] + ' ' + params.configId + '=' + params.value + '\n'); // O39: every setting P9 sets, and whether the session was new or resumed
     if (params.configId === 'model') { if (!(listedModels()?.map((m) => m.value) ?? ['default', 'opus', 'haiku']).includes(params.value)) throw new Error('unknown model'); model = params.value; }
+    // O623: ignore-mode, when present, takes a set of the mode or plan switch to the value it names but keeps the old one, and says so.
+    else if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('ignore-mode') && readFileSync('ignore-mode', 'utf8').trim() === String(params.value)) { /* kept */ }
     else if (Object.hasOwn(picked, params.configId)) { picked[params.configId] = String(params.value); } else mode = String(params.value);
     return { configOptions: configOptions() };
   },
