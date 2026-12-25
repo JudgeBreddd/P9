@@ -3579,7 +3579,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 // The line's entries; one from another chat opens to its words as chat text, as a sent message is drawn.
                 if (msg.role === "lane") {
                   const shown = (hideSteps ? msg.events!.filter((e) => e.other) : msg.events!).map((e) => e.other && e.detail ? { ...e, detail: undefined, body: (
-                    <div data-slot="lane-said" data-cur={e.cur} className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-foreground">
+                    <div data-slot="lane-said" data-cur={e.cur} className="whitespace-pre-wrap font-sans text-[13.5px] leading-relaxed text-foreground">
                       {sentBody(e.detail ?? "", (t) => named(t, activeChat?.names ?? NO_NAMES, false, !!githubRepo))}
                       <div data-slot="msg-controls">{copyOf(e.detail ?? "")}</div>
                     </div>) } : e)
