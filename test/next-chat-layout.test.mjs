@@ -539,7 +539,8 @@ test('the sidebar footer fits at the narrowest sidebar, and the P9 mark is a rou
 // The drawer is a Dialog with an exit animation: after it is told to close it stays in the DOM until the animation ends.
 // A fixed sleep then count() reads 1 on a slow runner (O339), so wait for the dialog itself to leave, then assert.
 async function drawerGone(page) {
-  await page.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+  // Every one of them: a list picked from inside the drawer fades out beside it, and a locator refuses to wait on two.
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), null, { timeout: 5000 }).catch(() => {});
   return page.locator('[role="dialog"]').count();
 }
 
