@@ -1338,12 +1338,46 @@ test('/next live: Hide steps hides the tool calls and is kept; the newest artifa
   await pinned.getByRole('button', { name: 'Pin' }).click();
   await pinned.waitFor({ state: 'detached' });
   await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
+  // Pinned from cards that are scrolled down: they come up to show it.
+  await page.setViewportSize({ width: 1440, height: 320 });
+  const stackAt = () => page.evaluate(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return { top: Math.round(box.scrollTop), end: box.scrollHeight - box.clientHeight }; });
+  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
+  await page.evaluate(() => { document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop = 9999; });
+  await page.waitForTimeout(200);
+  assert.ok((await stackAt()).top > 40, 'the cards are scrolled: ' + JSON.stringify(await stackAt()));
+  await view.getByRole('button', { name: 'Pin' }).click();
+  await pinned.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(400);
+  assert.equal((await stackAt()).top, 0, 'the pinned artifact is in view');
+  await pinned.getByRole('button', { name: 'Pin' }).click();
+  await pinned.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await frame.getByText('two', { exact: true }).waitFor({ timeout: 15000 });
   // A turn ending with the view open on the same title, nothing typed: the new version takes the view.
   await ends(40, 'Here:\n\n```html artifact panel Demo page\n<p>three</p>\n```\n');
   await view.getByRole('heading', { name: 'Demo page · version 3 of 3' }).waitFor({ timeout: 10000 });
   await frame.getByText('three', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await view.waitFor({ state: 'detached' });
+  // One the agent pins opens by itself as its turn ends: cards being read lower down stay where they are.
+  await page.setViewportSize({ width: 1440, height: 320 });
+  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
+  await page.evaluate(() => { document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop = 9999; });
+  await page.waitForTimeout(200);
+  const lastCard = () => page.evaluate(() => Math.round(document.querySelector('[data-slot="right-panel-stack"]').lastElementChild.getBoundingClientRect().bottom));
+  const read = await lastCard();
+  assert.ok((await stackAt()).top > 40, 'the cards are scrolled: ' + JSON.stringify(await stackAt()));
+  await ends(44, 'Here:\n\n```html artifact pinned Board\n<p>board</p>\n```\n');
+  await pinned.waitFor({ timeout: 10000 });
+  await page.waitForTimeout(400);
+  assert.ok(Math.abs(await lastCard() - read) <= 1, `an artifact that opens by itself moves nothing: ${read} to ${await lastCard()}`);
+  // Its chip, pressed, brings it into view.
+  await page.getByRole('button', { name: 'Open the artifact Board' }).click();
+  await page.waitForTimeout(400);
+  assert.equal((await stackAt()).top, 0, 'the pressed artifact is in view');
+  await pinned.getByRole('button', { name: 'Close' }).click();
+  await pinned.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1440, height: 900 });
   // A turn with no user message and no new artifact (one the agent started) opens nothing again.
   await ends(50, 'All done.');
   await page.getByText('All done.', { exact: true }).waitFor();
