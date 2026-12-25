@@ -762,8 +762,17 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
 
     await button('Link studio').click();
     await progress.waitFor();
-    job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' };
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ETIMEDOUT' };
     await failed.getByText('connecting to studio over SSH. Check that SSH can reach it').waitFor();
+    assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ETIMEDOUT (step: connecting)');
+    await failed.getByRole('button', { name: 'Dismiss' }).click();
+
+    // ENOENT is this computer's own missing file or program: the card must not send the user to the other machine's SSH.
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' };
+    await failed.getByText('connecting to studio over SSH. P9 could not find a file or program it needs on this computer. Try again, or use a code instead.').waitFor();
+    assert.doesNotMatch(await failed.innerText(), /SSH can reach/);
     assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ENOENT (step: connecting)');
     assert.equal(codes.length, sent, 'a catch-all failure waits for the user to choose the code');
     await shots('machine-link-ssh-fallback');

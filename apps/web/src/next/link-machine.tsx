@@ -68,8 +68,10 @@ export const linkWhy = (job: Job, reasonOnly = false) => {
   if (job.failedAt === "linking") return requestFailed(name, reasonOnly)
   if (job.failedAt === "address") return said["address-failed"]
   if (job.failedAt === "updating") return said["update-failed"]
-  if (job.failedAt === "installing") return advice(`P9 stopped while installing on ${name}.`, "Check that the machine is online and has room to install P9, then try again.")
-  return advice(`P9 stopped while connecting to ${name} over SSH.`, "Check that SSH can reach it, then try again.")
+  // ENOENT: this computer lacks a file or program, so advice about the other machine would point the wrong way.
+  const here = job.code === "ENOENT" ? "P9 could not find a file or program it needs on this computer. Try again, or use a code instead." : ""
+  if (job.failedAt === "installing") return advice(`P9 stopped while installing on ${name}.`, here || "Check that the machine is online and has room to install P9, then try again.")
+  return advice(`P9 stopped while connecting to ${name} over SSH.`, here || "Check that SSH can reach it, then try again.")
 }
 
 // The one job P9 runs. ended: it stopped or finished while this page was open; mine: it was started from here.
