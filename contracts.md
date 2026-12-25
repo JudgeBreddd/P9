@@ -9,8 +9,8 @@ re-checked in P9 on 2026-10-16 by the recorded turns in `test/fixtures/acp/`.
 | Package | Version | License | Role |
 |---|---|---|---|
 | `@agentclientprotocol/sdk` | 2.15.0 | Apache-2.0 | The connection (`apps/server/acp.mjs` wraps it), `ndJsonStream`, schema types for ACP 1 and 2 |
-| `@agentclientprotocol/claude-agent-acp` | 0.118.0 | Apache-2.0 | Claude adapter; brings `@anthropic-ai/claude-agent-sdk` 0.3.347 and its bundled Claude Code binary. Patched (`patches/`, pnpm-workspace.yaml): it passes why Claude Code asked on `_meta.claudeCode`; on a bump, port the patch or Bypass asks every time |
-| `@agentclientprotocol/codex-acp` | 2.16.0 | Apache-2.0 | Codex adapter; brings `@openai/codex` 0.177.4 |
+| `@agentclientprotocol/claude-agent-acp` | 0.119.0 | Apache-2.0 | Claude adapter; brings `@anthropic-ai/claude-agent-sdk` 0.3.353 and its bundled Claude Code binary. Patched (`patches/`, pnpm-workspace.yaml): it passes why Claude Code asked on `_meta.claudeCode`; on a bump, port the patch or Bypass asks every time |
+| `@agentclientprotocol/codex-acp` | 2.16.1 | Apache-2.0 | Codex adapter; brings `@openai/codex` 0.178.0 |
 
 All three are exact pins in `package.json`. Upgrading one is a deliberate change: record new fixtures
 (below), then update this table. `test/acp-contract.test.mjs` fails while a fixture, this table and the
@@ -33,7 +33,7 @@ server `type`, and what is dropped). On version 1 it passes every line through u
 Seen live on v2 (2026-11-10):
 
 - Codex reports `_meta.steering.supported` in its `initialize` reply and takes `_session/steering` mid-turn
-  (`injected`). Claude (0.106.0 to 0.118.0) has no `_session/steering` on 2, so P9 holds a message sent mid-turn until the turn's end.
+  (`injected`). Claude (0.106.0 to 0.119.0) has no `_session/steering` on 2, so P9 holds a message sent mid-turn until the turn's end.
   (Seen once on a real recording: on 2 Claude takes a second `session/prompt` into the running turn, then sends the
   whole answer again under a new message id. P9 does not use that path.)
 - Both agents resume a session through `session/resume`, and send one `idle` state after it.
