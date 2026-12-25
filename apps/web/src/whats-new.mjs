@@ -42,5 +42,6 @@ export const WHATS_NEW = {
     "The Git card's menu has Switch branch: this machine's branches and GitHub's, when no chat is working in the folder.",
     "Pull and Switch to main no longer replace an ignored file such as .env: they stop and name it.",
     "Pull no longer loses a staged file when the new commits have a file where its folder is: it stops and names it.",
+    "A pull request's view: pick squash, merge commit or rebase by its Merge button, and mark a draft Ready for review.",
   ],
 };

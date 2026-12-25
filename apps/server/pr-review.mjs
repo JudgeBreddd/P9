@@ -55,10 +55,11 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     if (x.code !== 0) return /Could not resolve to a (PullRequest|Repository)/i.test(x.out) ? refuse(404, 'github-reference-unavailable') : refuse(502, 'gh-' + ghWhy(x));
     try {
       const { viewer, repository: r } = JSON.parse(x.stdout).data, p = r.pullRequest;
+      const methods = [r.squashMergeAllowed && 'SQUASH', r.mergeCommitAllowed && 'MERGE', r.rebaseMergeAllowed && 'REBASE'].filter(Boolean);
       if (!viewer.login || !p.id || !OID.test(p.headRefOid)) return refuse(502, 'gh-error');
       return { account: viewer.login, author: p.author?.login ?? null, mine: p.author?.login === viewer.login, id: p.id, title: String(p.title ?? '').slice(0, 500),
         state: p.state, draft: !!p.isDraft, head: p.headRefOid, branch: p.isCrossRepository ? null : p.headRefName, on: !!p.autoMergeRequest,
-        method: p.autoMergeRequest?.mergeMethod ?? (r.squashMergeAllowed ? 'SQUASH' : r.mergeCommitAllowed ? 'MERGE' : r.rebaseMergeAllowed ? 'REBASE' : null),
+        method: p.autoMergeRequest?.mergeMethod ?? methods[0] ?? null, methods,
         // Why auto-merge cannot be turned on. GitHub refuses it on a PR that could merge at once.
         why: !r.autoMergeAllowed ? 'repo' : p.isDraft ? 'draft' : ['CLEAN', 'HAS_HOOKS', 'UNSTABLE'].includes(p.mergeStateStatus) ? 'ready'
           : p.mergeStateStatus === 'DIRTY' ? 'conflicts' : !p.viewerCanEnableAutoMerge ? 'refused' : null,
@@ -137,12 +138,12 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     const github = p.latest && { APPROVED: 'approve', CHANGES_REQUESTED: 'changes' }[p.latest.state] ? { verdict: p.latest.state === 'APPROVED' ? 'approve' : 'changes', head: p.latest.commit?.oid, at: Date.parse(p.latest.submittedAt) || 0 } : null;
     const last = [github, told].filter(Boolean).sort((a, b) => b.at - a.at)[0];
     return { repo, n, p, owner, choices, pin, view: { status: 200, repo, number: n, account: p.account, author: p.author, mine: p.mine, state: p.state, draft: p.draft, head: p.head,
-      chat: owner ? brief(owner) : null, how, choices: choices.map(brief), reviewed: last ? { verdict: last.verdict, current: last.head === p.head } : null,
+      chat: owner ? brief(owner) : null, how, choices: choices.map(brief), methods: p.methods, reviewed: last ? { verdict: last.verdict, current: last.head === p.head } : null,
       merge: chat.projects.mergeOf(setting), auto: { on: p.on, stale: p.on && !!pin && !pin.off && pin.head !== p.head, offered: !p.on && !p.why && !!p.method, why: p.why ?? (p.method ? null : 'no-method'), ended: !p.on && !!pin?.off } } };
   }
 
   // One body: { act: 'pick', chat } | { act: 'auto-off', repo } | { act: 'send', repo, prHead (the commit the view showed),
-  // verdict, note, merge (approve only), steps (what is still to do, of STEPS), chat, confirm }.
+  // verdict, note, merge (approve only), method (auto-merge's, one the repository allows; else its first), steps (what is still to do, of STEPS), chat, confirm }.
   async function act(id, number, body) {
     const b = Object(body);
     if (b.act === 'pick') return pick(id, number, b);
@@ -165,10 +166,10 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
   }
 
   async function send(id, number, b) {
-    const { verdict, prHead, merge = null, steps, note = '' } = b;
+    const { verdict, prHead, merge = null, method: chosen, steps, note = '' } = b;
     if (!Object.hasOwn(EVENT, verdict) || !(typeof prHead === 'string' && OID.test(prHead)) || typeof note !== 'string' || note.length > MAX_NOTE
         || !Array.isArray(steps) || !steps.length || steps.some((x, i) => !STEPS.includes(x) || steps.indexOf(x) !== i)
-        || (verdict === 'approve' ? !MERGES.includes(merge) : merge !== null) || (b.confirm !== undefined && typeof b.confirm !== 'string')) return refuse(400, 'request-refused');
+        || (verdict === 'approve' ? !MERGES.includes(merge) : merge !== null) || (b.confirm !== undefined && typeof b.confirm !== 'string') || (chosen !== undefined && merge !== 'auto')) return refuse(400, 'request-refused');
     if (verdict !== 'approve' && !note.trim()) return refuse(400, 'note-needed');
     let posted = false; // this verdict, with these words, is already on that commit
     const wants = (x) => steps.includes(x) && !(x === 'github' && posted);
@@ -185,6 +186,8 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
       if (s.view.auto.stale) return refuse(409, 'auto-stale');
       if (wants('auto') ? !p.on && !s.view.auto.offered : !(p.on && pin?.head === prHead)) return refuse(409, 'auto-not-offered', { why: s.view.auto.why });
     } else if (merge && p.on) return refuse(409, 'auto-on');
+    const method = p.on ? p.method : chosen ?? p.method; // already on: GitHub keeps the one it was turned on with
+    if (merge === 'auto' && !p.on && !p.methods.includes(method)) return refuse(409, 'method-not-allowed');
     let to = null;
     if (wants('chat')) {
       to = s.owner?.id === b.chat ? s.owner : s.choices.find((c) => c.id === b.chat);
@@ -193,7 +196,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
       if (chat.handedOff(to.id)) return refuse(409, 'handed-off');
     }
     if (wants('github') || wants('auto')) {
-      const shown = { account: p.account, repo, number: n, prHead, verdict, note, merge, method: merge === 'auto' ? p.method : null, steps: STEPS.filter(wants), chat: to?.id ?? null };
+      const shown = { account: p.account, repo, number: n, prHead, verdict, note, merge, method: merge === 'auto' ? method : null, steps: STEPS.filter(wants), chat: to?.id ?? null };
       const token = createHash('sha256').update(JSON.stringify(shown)).digest('hex').slice(0, 32);
       if (b.confirm !== token) return refuse(409, 'confirm-review', { ...shown, title: p.title, chatTitle: to?.title ?? null, token });
     }
@@ -212,7 +215,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
       put('pr-auto:' + slot, { head: prHead, at: Date.now() }); // before GitHub is asked: the watch below must know the commit whatever comes back
       if (!p.on) {
         turned = true;
-        const x = await api(['graphql', '-f', 'query=' + ENABLE, '-f', `i=${p.id}`, '-f', `m=${p.method}`, '-f', `h=${prHead}`]);
+        const x = await api(['graphql', '-f', 'query=' + ENABLE, '-f', `i=${p.id}`, '-f', `m=${method}`, '-f', `h=${prHead}`]);
         if (x.code !== 0) {
           const again = await pull(repo, n);
           if (!again.on && again.state !== 'MERGED') {

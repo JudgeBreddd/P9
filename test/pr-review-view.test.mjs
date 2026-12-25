@@ -171,6 +171,49 @@ test('auto-merge: off with its reason, on with Turn off, and said when new commi
   assert.deepEqual([...p.errors, ...on.errors], []);
 });
 
+test('your own pull request with no chat has no Approve; auto-merge offers the methods the repository allows', { timeout: 120000 }, async (t) => {
+  const dist = await openDist(t);
+  const both = async (p, name) => { for (const theme of ['dark', 'light']) { await p.page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark'); await p.page.waitForTimeout(700); await p.shot(`${name}-${theme}`); } await p.page.evaluate(() => document.documentElement.classList.add('dark')); };
+  for (const phone of [false, true]) {
+    const size = phone ? 'phone' : 'desktop', p = await openPr(t, dist, { phone, review: { chat: null, how: null } });
+    assert.deepEqual(await p.slot('pr-verdicts').getByRole('button').allTextContents(), ['Request changes', 'Ask']);
+    await both(p, `pr-own-no-chat-${size}`);
+    // A chat chosen: Approve is back.
+    await p.replies({ status: 200, body: { ...REVIEW, chat: HERE, how: 'you' } });
+    await p.slot('pr-chat').getByRole('button', { name: 'Choose a chat' }).click();
+    await p.page.getByRole('menuitemradio', { name: 'Deploy check' }).click();
+    await p.slot('pr-verdicts').getByRole('button', { name: 'Approve' }).waitFor();
+
+    const q = await openPr(t, dist, { phone, review: { methods: ['SQUASH', 'MERGE', 'REBASE'] } });
+    await q.start('Approve');
+    const how = q.dialog.getByRole('radiogroup', { name: 'How it merges' });
+    assert.equal(await how.count(), 0, 'only auto-merge asks how');
+    await q.radio('Auto-merge').click();
+    assert.deepEqual(await how.getByRole('radio').evaluateAll(rs => rs.map(r => [r.textContent, r.getAttribute('aria-checked')])), [['Squash and merge', 'true'], ['Merge commit', 'false'], ['Rebase and merge', 'false']]);
+    await q.radio('Rebase and merge').click();
+    assert.deepEqual([phone ? await smallButtons(how.getByRole('radio')) : [], await sticksOut(q.page, '[data-slot="github-reference"]')], [[], []]);
+    await both(q, `pr-auto-method-${size}`);
+    await q.replies(confirm({ merge: 'auto', method: 'REBASE', steps: ['auto', 'chat'], chatTitle: 'Old chat' }));
+    await q.button('Send…').click();
+    await q.slot('pr-review-box').getByText('GitHub will merge that commit (Rebase and merge) once checks pass.').waitFor();
+    await q.button('Confirm and send').click();
+    await q.slot('pr-sent').waitFor();
+    assert.deepEqual((await q.acts()).map(a => [a.merge, a.method, a.confirm ?? null]), [['auto', 'REBASE', null], ['auto', 'REBASE', 'tok']]);
+    assert.deepEqual([...p.errors, ...q.errors], []);
+  }
+  const one = await openPr(t, dist, { review: { methods: ['SQUASH'] } });
+  await one.start('Approve'); await one.radio('Auto-merge').click();
+  assert.equal(await one.dialog.getByRole('radiogroup', { name: 'How it merges' }).count(), 0, 'one method: nothing to choose');
+  // A project set to Auto-merge: only an approval says how; the daemon refuses a method with any other verdict.
+  const ask = await openPr(t, dist, { review: { merge: 'auto', methods: ['SQUASH', 'MERGE'] } });
+  for (const name of ['Ask', 'Request changes']) {
+    await ask.start(name); await ask.note('Why this way?');
+    await ask.button('Send').click();
+    await ask.slot('pr-sent').waitFor();
+  }
+  assert.deepEqual((await ask.acts()).map(a => [a.verdict, 'merge' in a, 'method' in a]), [['ask', false, false], ['changes', false, false]]);
+});
+
 test('on a phone the review fits, its buttons are the small size, with room around them for a finger', { timeout: 90000 }, async (t) => {
   const p = await openPr(t, await openDist(t), { phone: true, review: { ...THEIRS, reviewed: { verdict: 'approve', current: true } }, pull: { author: 'ann' } });
   await p.shot('pr-review-phone');

@@ -30,7 +30,7 @@ const args = process.argv.slice(2);
 if (args.slice(0, 3).join(' ') !== 'api --hostname github.com') process.exit(1);
 if (args[3] === 'graphql') {
   const pr = { id: 'PR_test', state: 'OPEN', headRefOid: fs.readFileSync(${JSON.stringify(head)}, 'utf8'), baseRefName: 'main' };
-  console.log(JSON.stringify({ data: { repository: { squashMergeAllowed: true, pullRequest: pr } } }));
+  console.log(JSON.stringify({ data: { repository: { squashMergeAllowed: true, rebaseMergeAllowed: true, pullRequest: pr } } }));
 } else if (args[3] === 'repos/example/shop/pulls/13') {
   console.log(JSON.stringify({ title: 'Update prices' }));
 } else if (args.slice(3).join(' ') === '--method PUT repos/example/shop/pulls/13/merge --input -') {
@@ -60,6 +60,92 @@ if (args[3] === 'graphql') {
   await cache.settled();
   assert.equal(hub.calls.length, 2, 'after the merge the lists are read again; a refused one reads nothing');
   assert.deepEqual(JSON.parse(await readFile(log, 'utf8')), { sha: input.prHead, merge_method: 'squash' });
+
+  // A method of the user's own: only one the repository allows, and a yes to one is not a yes to another.
+  await writeFile(log, '');
+  for (const method of ['merge', 'SQUASH', '', ['rebase'], {}]) assert.equal((await git.mergeReference(id, '13', { ...input, method })).error, 'method-not-allowed', JSON.stringify(method));
+  const rebase = await git.mergeReference(id, '13', { ...input, method: 'rebase' });
+  assert.deepEqual([rebase.error, rebase.method], ['confirm-merge', 'rebase']);
+  assert.equal((await git.mergeReference(id, '13', { ...input, confirm: rebase.token })).error, 'confirm-merge', 'its yes does not cover a squash');
+  assert.equal(await readFile(log, 'utf8'), '');
+  assert.equal((await git.mergeReference(id, '13', { ...input, method: 'rebase', confirm: rebase.token })).method, 'rebase');
+  assert.deepEqual(JSON.parse(await readFile(log, 'utf8')), { sha: input.prHead, merge_method: 'rebase' });
+});
+
+// The view's shots, desktop and phone, dark and light.
+const shots = async (page, name) => {
+  if (process.env.GITHUB_ACTIONS) return;
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+    await page.waitForTimeout(700); // the colours fade
+    console.log(`P9_SHOT ${name}-${theme} ` + (await page.screenshot()).toString('base64'));
+  }
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+};
+
+test('the merge button has a menu of the methods the repository allows, squash first, and none when there is one', { timeout: 120000 }, async (t) => {
+  const { openDist, LIST, HISTORY, smallButtons, sticksOut } = await import('./next-live-shared.mjs');
+  const { server, browser } = await openDist(t);
+  const repo = 'example/shop', sha = 'a'.repeat(40);
+  const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13.' } } } : e);
+  for (const [size, methods] of [['desktop', ['squash', 'merge', 'rebase']], ['phone', ['squash', 'merge', 'rebase']], ['desktop', ['merge']]]) {
+    const phone = size === 'phone', context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage(), errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(({ LIST, history, repo, sha, methods }) => {
+      window.mergeCalls = []; window.refuse = null; window.methods = methods;
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo, folder: 'checkout' } }] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+        if (action === 'githubReference' && !body.merge) return { status: 200, body: {
+          repo, number: 13, title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, methods: window.methods, head: sha, url: `https://github.com/${repo}/pull/13`, comments: [], checks: [],
+        } };
+        if (action === 'githubReference') {
+          const { method, confirm } = body.merge; window.mergeCalls.push([method ?? null, confirm ?? null]);
+          if (window.refuse) { window.methods = ['squash', 'merge']; return { status: 409, body: { error: window.refuse } }; }
+          return { status: 409, body: { error: 'confirm-merge', token: 'tok', title: 'Update prices', repo, base: 'main', method: method ?? window.methods[0], prHead: sha } };
+        }
+        return new Promise(() => {});
+      } };
+    }, { LIST, history, repo, sha, methods });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.getByRole('button', { name: linkName(13) }).first().click({ timeout: 15000 });
+    const dialog = page.getByRole('dialog', { name: '#13 Update prices' }), choose = dialog.getByRole('button', { name: 'Choose how to merge' }), confirm = dialog.getByRole('region', { name: 'Confirm merge' });
+    const main = dialog.getByRole('button', { name: 'Merge pull request…' });
+    await main.waitFor();
+    if (methods.length === 1) { assert.equal(await choose.count(), 0, 'one method: a plain button'); await context.close(); continue; }
+    // The two halves touch, so a finger near the seam gets the half it is over; every other side has its room.
+    if (phone) assert.deepEqual(await smallButtons(dialog.locator('[data-slot="pr-merge"]').getByRole('button')), ['Merge pull request…: a tap 3px right of it misses', ': a tap 3px left of it misses']);
+    await choose.click();
+    const items = page.getByRole('menuitem');
+    await items.first().waitFor();
+    assert.deepEqual(await items.allInnerTexts(), ['Squash and merge…', 'Merge commit…', 'Rebase and merge…']);
+    assert.deepEqual(await page.evaluate(() => window.mergeCalls), [], 'opening the menu asks nothing');
+    await shots(page, `pr-merge-menu-${size}`);
+    await items.filter({ hasText: 'Rebase' }).click();
+    await confirm.getByText('Rebase and merge #13 into main on example/shop.').waitFor();
+    assert.deepEqual(await sticksOut(page, '[data-slot="github-reference"]'), []);
+    await shots(page, `pr-merge-method-confirm-${size}`);
+    await confirm.getByRole('button', { name: 'Confirm merge' }).click();
+    await page.waitForFunction(() => window.mergeCalls.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.mergeCalls), [['rebase', null], ['rebase', 'tok']]);
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await choose.click(); await items.filter({ hasText: 'Merge commit' }).click();
+    await confirm.getByText('Merge #13 into main on example/shop with a merge commit.').waitFor();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await main.click();
+    await confirm.getByText('Squash and merge #13 into main on example/shop.').waitFor();
+    // The repository stopped allowing it meanwhile: said, and the menu is read again.
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await page.evaluate(() => { window.refuse = 'method-not-allowed'; });
+    await choose.click(); await items.filter({ hasText: 'Rebase' }).click();
+    await dialog.locator('[data-slot="pr-merge-error"]').filter({ hasText: 'does not allow that merge method now' }).waitFor();
+    await choose.click(); await items.first().waitFor();
+    await items.filter({ hasText: 'Rebase' }).waitFor({ state: 'detached' });
+    assert.equal(await items.count(), 2);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
 });
 
 test('the PR viewer confirms a merge before sending the reviewed head', { timeout: 60000 }, async (t) => {

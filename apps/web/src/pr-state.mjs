@@ -34,6 +34,8 @@ export function prMark(p) {
 // failing checks -> Fix (both put a task in the chat's box), checks still running -> none, else Merge. null: no row
 // (no open PR, or GitHub's state not read yet). p: the card's PR read for this status (prFor).
 export const METHOD = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' };
+// In a list beside the others, a plain Merge says which one it is.
+export const methodName = (m) => m === 'merge' ? 'Merge commit' : METHOD[m] ?? m;
 export function prRow(st, p) {
   const pr = prFor(st, p), x = pr?.gh === 'ok' ? pr.pr : null, d = x?.detail;
   if (!d || d.state !== 'OPEN') return null;

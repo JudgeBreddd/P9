@@ -2,6 +2,7 @@
 // labels, people, draft or ready, close and reopen. The daemon decides everything again (pr-manage.mjs); this draws it
 // and asks first where it cannot be taken back.
 import * as React from "react"
+import { createPortal } from "react-dom"
 import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -66,7 +67,7 @@ export function Many({ label, now, all, off, set }: { label: string; now: string
   </DropdownMenu>
 }
 
-export function GithubManage({ repo, head, state, carryOn, call, unarchive, openChat, refresh, startChat, onBranch }: {
+export function GithubManage({ repo, head, state, carryOn, call, unarchive, openChat, refresh, startChat, onBranch, spot }: {
   repo: string
   /** The commit the view shows: what Update branch covers. */
   head: string
@@ -83,6 +84,8 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
   startChat?: () => void
   /** Reports ahead/behind base back to the PR header so it reuses this read without duplicating GraphQL calls. */
   onBranch?: (info: { ahead: number | null; behind: number | null; base: string }) => void
+  /** Where Merge stands in the row above: a draft's Ready for review goes there. */
+  spot?: HTMLElement | null
 }) {
   const [answer, setAnswer] = React.useState<ManageAnswer | null>(null)
   const [attempt, setAttempt] = React.useState(0)
@@ -140,6 +143,7 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
   const people = v.choices.people.map((name) => ({ name, color: null }))
 
   return <section aria-label="Manage" data-slot="pr-manage" className="flex flex-col gap-2">
+    {spot && open && v.draft && v.can.edit && createPortal(<Button type="button" variant="outline" size="sm" data-slot="pr-ready" className={TAP} disabled={busy} onClick={() => void run({ act: "ready" })}>Ready for review</Button>, spot)}
     <div className={`flex flex-wrap items-center gap-2 text-xs ${TAPS}`}>
       {/* Up to date is the header's to say (onBranch); here only what Update branch or a conflict needs. */}
       {open && v.behind !== null && (!!v.behind || v.conflicts) && <span data-slot="pr-behind" className="text-muted-foreground">{!v.behind ? `Up to date with ${v.base}` : `${commits(v.behind)} behind ${v.base}`}{v.conflicts && (v.behind ? ". It has conflicts, so it can’t be updated here" : ". It has conflicts")}</span>}
@@ -181,7 +185,7 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
         <Many label="Reviewers" now={v.reviewers} all={people.filter((p) => p.name !== v.author)} off={busy} set={setIn("reviewer")} />
       </>}
       {!!v.teams.length && <span className="text-xs text-muted-foreground">Also asked: {v.teams.join(", ")}</span>}
-      {open && v.can.edit && <Button type="button" variant="outline" size="sm" className={TAP} disabled={busy} onClick={() => void run({ act: v.draft ? "ready" : "draft" })}>{v.draft ? "Ready for review" : "Make it a draft"}</Button>}
+      {open && v.can.edit && !v.draft && <Button type="button" variant="outline" size="sm" className={TAP} disabled={busy} onClick={() => void run({ act: "draft" })}>Make it a draft</Button>}
       {open && v.can.close && <Button type="button" variant="outline" size="sm" className={TAP} disabled={busy} onClick={() => void run({ act: "close" })}>Close…</Button>}
       {v.state === "CLOSED" && v.can.reopen && <Button type="button" variant="outline" size="sm" className={TAP} disabled={busy} onClick={() => void run({ act: "reopen" })}>Reopen</Button>}
       {!Object.values(v.can).some(Boolean) && <p className="text-xs text-muted-foreground">{v.account} may not change this pull request.</p>}

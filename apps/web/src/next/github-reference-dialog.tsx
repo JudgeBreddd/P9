@@ -1,6 +1,6 @@
 import * as React from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
-import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
+import { GIT_WHY, METHOD, failText, methodName } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
 import { GithubChecks, type Check, type ChecksAnswer } from "./github-checks"
 import { GithubComments, type CommentsAnswer } from "./github-comments"
@@ -16,11 +16,13 @@ import { RefSymbol } from "./github-refs-store"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { toast } from "@/components/ui/toast"
 import { useHighlightedCode } from "@/hooks/use-highlighted-code"
 import { codeLanguage } from "@/lib/code-languages"
 import { cn } from "@/lib/utils"
 
+type Method = keyof typeof METHOD
 export type ReferenceResult = {
   /** As P9 kept it when it was last opened, age ms ago; the fresh read is still out, or failed with this word. */
   kept?: boolean; age?: number; failed?: string
@@ -33,6 +35,8 @@ export type ReferenceResult = {
   body: string
   draft: boolean
   canMerge?: boolean
+  /** The merge methods the repository allows, squash first. */
+  methods?: Method[]
   head?: string
   checks: Check[] | null
   checksState?: string | null
@@ -56,8 +60,8 @@ export type ReferenceResult = {
   commits?: { sha: string; title: string; author: string; at: string | null }[] | null
 }
 
-export type GithubMerge = { repo: string; prHead: string; confirm?: string }
-type MergeConfirmation = { token: string; title: string; repo: string; prHead: string; base: string; method: keyof typeof METHOD }
+export type GithubMerge = { repo: string; prHead: string; method?: Method; confirm?: string }
+type MergeConfirmation = { token: string; title: string; repo: string; prHead: string; base: string; method: Method }
 export type GithubAnswer = { status?: number; body?: Partial<ReferenceResult> & Partial<MergeConfirmation> & {
   error?: string; diff?: string; truncated?: boolean; merged?: boolean
 } }
@@ -383,6 +387,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   }, [attempt]) // eslint-disable-line react-hooks/exhaustive-deps
   const item = answer?.status === 200 ? answer.body as ReferenceResult : null
   const pull = item?.kind === "pull"
+  const manyWays = (item?.methods?.length ?? 0) > 1
+  const [spot, setSpot] = React.useState<HTMLElement | null>(null)
   const error = answer?.body?.error
   const toFix = React.useMemo(() => item?.kind === "pull" && item.state === "OPEN" ? openFindings(item.comments) : [], [item]) // null: there are some, unreadable
   // Taken: the view closes. A refusal is said in it, or in a toast when it was closed while the send was on its way.
@@ -441,13 +447,13 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
     aim(m ? { file: m[1], line: Number(m[2]) } : { file: at, line: 0 })
     setTab("diff")
   }
-  const sendMerge = async (confirmation?: MergeConfirmation) => {
+  const sendMerge = async (confirmation?: MergeConfirmation, method = confirmation?.method) => {
     if (!item?.head) return
     setMerging(true)
     setMergeError("")
     let reply: GithubAnswer = {}
     try {
-      reply = await merge({ repo: item.repo, prHead: item.head, ...(confirmation && { confirm: confirmation.token }) })
+      reply = await merge({ repo: item.repo, prHead: item.head, ...(method && { method }), ...(confirmation && { confirm: confirmation.token }) })
     } catch {
       setMergeAsk(null)
       setMergeError("P9 did not answer.")
@@ -465,8 +471,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
       } else {
         const why = reply.body?.error ?? ""
         setMergeError(why === "step-failed" ? failText(reply) : messages[why] ?? (GIT_WHY as Record<string, string>)[why] ?? "GitHub did not confirm the merge.")
-        // new commits since this was read: read the PR again so the next Merge pins the new head
-        if (why === "pr-moved") setAttempt((n) => n + 1)
+        // new commits, or other methods allowed, since this was read: read the PR again so the next Merge has them
+        if (why === "pr-moved" || why === "method-not-allowed") setAttempt((n) => n + 1)
       }
     }
   }
@@ -589,8 +595,17 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
             {(pull || item.kept) && github}
             {pull && item.state === "OPEN" && <Button type="button" variant="outline" size="sm" data-slot="pr-work" disabled={working} onClick={startWork}>
               {working ? "Making the folder…" : workNote ? "Start the chat there" : "Work on PR"}</Button>}
-            {(item.canMerge || (item.kept && pull && item.state === "OPEN" && !item.draft)) && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging || item.kept}
-              onClick={() => void sendMerge()}>{merging ? "Checking merge…" : "Merge pull request…"}</Button>}
+            {(item.canMerge || (item.kept && pull && item.state === "OPEN" && !item.draft)) && !mergeAsk && !merged && <div data-slot="pr-merge" className="flex">
+              <Button type="button" variant="outline" size="sm" className={cn(TAP, manyWays && "rounded-r-none border-r-0 pointer-coarse:after:right-0")} disabled={merging || item.kept}
+                onClick={() => void sendMerge()}>{merging ? "Checking merge…" : "Merge pull request…"}</Button>
+              {manyWays && <DropdownMenu>
+                <DropdownMenuTrigger render={<Button type="button" variant="outline" size="icon-sm" aria-label="Choose how to merge" className={cn(TAP, "rounded-l-none pointer-coarse:after:left-0")} disabled={merging || item.kept} />}><ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-auto min-w-44">
+                  {item.methods!.map((m) => <DropdownMenuItem key={m} className="pointer-coarse:min-h-11" onClick={() => void sendMerge(undefined, m)}>{methodName(m)}…</DropdownMenuItem>)}
+                </DropdownMenuContent>
+              </DropdownMenu>}
+            </div>}
+            {pull && <span ref={setSpot} className="contents" />}
             {pull && say && <>
               <Button type="button" variant="outline" size="sm" data-slot="pr-explain" disabled={!!saying} onClick={() => send("explain", explainText(item))}>
                 {saying === "explain" ? "Sending…" : "Explain this PR"}</Button>
@@ -600,7 +615,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
             </>}
           </div>}
           {mergeAsk && <section aria-label="Confirm merge" className="flex shrink-0 flex-col gap-2 rounded-lg border border-border p-3">
-            <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
+            <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>{mergeAsk.method === "merge" && " with a merge commit"}.</p>
             <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
             <div className="flex gap-2">
               <Button type="button" size="sm" className={TAP} disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
@@ -629,7 +644,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           {pull && item.head && !item.kept && <GithubReview number={number} repo={item.repo} head={item.head} open={item.state === "OPEN"} author={item.author} chatId={chat} call={review} unarchive={unarchive}
             openChat={openChat} refresh={() => setAttempt((n) => n + 1)} found={setSameChat} picked={() => setPicks((n) => n + 1)} />}
           {pull && item.head && !item.kept && <GithubManage key={picks} repo={item.repo} head={item.head} state={item.state} carryOn={carryOn} call={manage} unarchive={unarchive}
-            openChat={openChat} refresh={() => setAttempt((n) => n + 1)} startChat={working ? undefined : startWork} onBranch={setBranchInfo} />}
+            openChat={openChat} refresh={() => setAttempt((n) => n + 1)} startChat={working ? undefined : startWork} onBranch={setBranchInfo} spot={spot} />}
           {!pull && !item.kept && <GithubIssue repo={item.repo} number={number} call={issue} stamp={attempt} refresh={() => setAttempt((n) => n + 1)} startChat={startIssue} link={github} />}
           {say && !toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
