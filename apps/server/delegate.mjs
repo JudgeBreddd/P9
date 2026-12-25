@@ -18,8 +18,8 @@ import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_
 import { createLimitResume } from './limit-resume.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
-import { usageReport } from './limits.mjs';
-import { TIER, AUTO, MODES, offersMode, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
+import { usageReport, noRoom } from './limits.mjs';
+import { TIER, AUTO, modeTier, modesIn, modeUnder, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
@@ -248,10 +248,6 @@ export const unsettled = (info) => {
   return null;
 };
 
-// Room left on a plan_usage reading: 100 less its fuller plan-wide window (not a per-model week), rounded; null for none,
-// a stale one, or one with neither window read.
-const roomOf = (r) => { const used = r && !r.stale ? [r.fiveHour, r.sevenDay].filter((w) => Number.isFinite(w?.usedPercent)).map((w) => w.usedPercent) : [];
-  return used.length ? Math.round(Math.max(0, 100 - Math.max(...used))) : null; };
 // prState(repo, number): a PR's state on GitHub ('open', 'closed' or 'merged'), null when it cannot be read; tests pass their own.
 const ghPr = (repo, number) => git('gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', 'if .merged then "merged" else .state end'], { timeout: 20_000, windowsHide: true, env: { ...childEnv(), GH_PROMPT_DISABLED: '1' } })
   .then((r) => r.stdout.trim(), () => null);
@@ -262,14 +258,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
   const tierOf = (provider, mode) => TIER[provider]?.[mode];
   // A mode a worker may be put in: one its agent offers on this computer (agy lists no Auto where its sandbox is not rolled
-  // out, and refuses it). While that list is unknown, only modes up to the agent's own worker mode (auto), which it offers.
-  const runsIn = (provider, mode) => {
-    const tier = tierOf(provider, mode), offered = offersMode(provider, MODES[provider]?.[mode], chat.offeredModes?.());
-    return offered === false || offered === null && !(tier <= tierOf(provider, AUTO[provider])) ? undefined : tier;
-  };
-  const modesOf = (provider) => Object.keys(TIER[provider]).filter((m) => runsIn(provider, m) !== undefined);
-  // The widest mode of provider at or under tier.
-  const under = (provider, tier) => modesOf(provider).filter((m) => TIER[provider][m] <= tier).sort((a, b) => TIER[provider][b] - TIER[provider][a])[0];
+  // out, and refuses it).
+  const runsIn = (provider, mode) => modeTier(provider, mode, chat.offeredModes?.());
+  const modesOf = (provider) => modesIn(provider, chat.offeredModes?.());
+  const under = (provider, tier) => modeUnder(provider, tier, chat.offeredModes?.());
   // The chats a caller started, directly or through one of them.
   const below = (family, id) => {
     const found = [];
@@ -515,9 +507,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     // Any provider P9 runs may be named (a profile too); one signed out, or with a fresh reading at 0% left, is refused
     // with the reason, never swapped. Which provider fits the task is the caller's call (plan_usage).
     if (!sprintCall && opts.profile === undefined && args.provider !== undefined && limits) {
-      const id = args.provider.startsWith('profile:') ? null : args.provider;
-      if (id && (limits.signedOut ?? []).includes(id)) return { error: 'provider-refused', field: 'provider', detail: `${id} is signed out. Name another provider (plan_usage), or ask the user to sign in.` };
-      if (id && roomOf(limits[id]) === 0) return { error: 'provider-refused', field: 'provider', detail: `${id} has 0% of its plan left. Name another provider (plan_usage).` };
+      const no = args.provider.startsWith('profile:') ? null : noRoom(limits, args.provider);
+      if (no) return { error: 'provider-refused', field: 'provider', detail: no.detail };
     }
     // A sprint's workers come only from its role rows, never from what a call names (OPEN-ITEMS 0.1.9: "the parent
     // cannot create an unapproved worker"). A sprint lead's (sprintLead above) worker names the key of a valid roles.json row and starts as that row, named for it (the role is the chat
@@ -1531,7 +1522,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   }
 
   async function readChat(caller, args) {
-    if (!near(caller, args.chat)) return { error: 'chat-not-found' };
+    // Its own chat too: a switched chat's new agent reads what its handover left out.
+    if (args.chat !== caller && !near(caller, args.chat)) return { error: 'chat-not-found' };
     if ((args.after !== undefined && (!Number.isSafeInteger(args.after) || args.after < 0)) || (args.view !== undefined && !['messages', 'activity'].includes(args.view))) return { error: 'request-refused' };
     const from = args.after ?? Math.max(0, chat.info(args.chat).asked - 1);
     const page = await chat.events(from, 0, [args.chat]);

@@ -165,3 +165,11 @@ export function usageReport(limits, now = Date.now(), sizes = {}) {
   return { providers: Object.fromEntries(Object.entries(agents).map(([id, r]) => [id, r && { ...Object.fromEntries(Object.entries(r)
     .map(([k, v]) => [k, Array.isArray(v) ? v.map(paced) : paced(v)])), ageMs: Math.max(0, now - r.asOf), ...sized(id, r) }])), signedOut };
 }
+
+// Room left on a plan_usage reading: 100 less its fuller plan-wide window (not a per-model week), rounded; null for none,
+// a stale one, or one with neither window read.
+export const roomOf = (r) => { const used = r && !r.stale ? [r.fiveHour, r.sevenDay].filter((w) => Number.isFinite(w?.usedPercent)).map((w) => w.usedPercent) : [];
+  return used.length ? Math.round(Math.max(0, 100 - Math.max(...used))) : null; };
+// Why a named agent takes no work now (signed out, or a fresh reading at 0% left), or null. limits: GET /usage's.
+export const noRoom = (limits, id) => ((limits?.signedOut ?? []).includes(id) ? { why: 'signed-out', detail: `${id} is signed out. Name another provider (plan_usage), or ask the user to sign in.` }
+  : roomOf(limits?.[id]) === 0 ? { why: 'no-room', detail: `${id} has 0% of its plan left. Name another provider (plan_usage).` } : null);
