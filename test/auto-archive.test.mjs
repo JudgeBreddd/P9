@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { start, call, pause, events, rows, agent, until } from './delegate-helpers.mjs';
+import { start, call, pause, events, rows, agent, connect, until } from './delegate-helpers.mjs';
 
 // A worker's end line reaches its lead END_HOLD_MS after the worker's turn ends (delegate.mjs), and it counts as use of the
 // lead. A lead made old before it lands would be in use again: wait for it first.
@@ -131,6 +131,35 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   assert.ok([200, 202].includes((await call(instance, `/chat/${pausedWorker}/note`, 'POST', { text: 'a note' })).status));
   assert.equal(await archived(pausedWorker), false, 'the owner\'s note left the worker archived');
   console.log('PASS O302 review: paused and awaiting-verdict chats kept; the owner\'s message brought an auto-archived chat back; the last check is kept');
+});
+
+// An archive withdraws a worker's Asks, so the check would take a question from the user unseen.
+test('O625: a chat with an open Ask, a worker or not, is not archived as unused; once dismissed it is', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false }); // open_chat does not ask first
+  await call(instance, '/asks/setting', 'POST', { on: true });
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const age = () => { db.prepare('UPDATE events SET at = at - ?').run(100 * 3600_000); db.prepare('UPDATE conversations SET created = created - ?').run(100 * 3600_000); };
+  const archived = async (...ids) => { const all = await rows(instance); return ids.map((id) => all.find((c) => c.id === id).archived); };
+  const own = await agent(t, instance), lead = await agent(t, instance), plain = await agent(t, instance);
+  const { chat } = await lead.tool('open_chat', { text: 'mcp', key: 'w' });
+  const worker = await connect(t, instance, chat, lead.cursor);
+  await endLine(instance, lead.conversation);
+  const mine = await own.tool('ask_user', { question: 'Mine?', ifNoAnswer: 'wait' }), its = await worker.tool('ask_user', { question: 'Its?', ifNoAnswer: 'wait' });
+  assert.ok(mine.askId && its.askId, JSON.stringify([mine, its]));
+  const ids = [plain.conversation, own.conversation, chat, lead.conversation];
+  age();
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 72 })).status, 200);
+  assert.deepEqual(await archived(...ids), [true, false, false, false], 'plain, own, worker, lead');
+  assert.equal((await call(instance, '/asks')).body.asks.length, 2, 'an open Ask went with the check');
+  for (const { askId } of [mine, its]) assert.equal((await call(instance, `/asks/${askId}/withdraw`, 'POST', {})).status, 200);
+  // Each dismissal is a note to its chat, an event of now: wait for it, then make it old too.
+  for (const id of [own.conversation, chat]) { let told = false;
+    for (let i = 0; i < 100 && !told; i += 1) { if (i) await pause(100); told = (await events(instance, id)).some((e) => /dismissed your Ask/.test(e.data?.text ?? '')); }
+    assert.ok(told, 'not told of the dismissal'); }
+  age();
+  await call(instance, '/auto-archive', 'POST', { hours: 72 });
+  assert.deepEqual(await archived(own.conversation, chat), [true, true], 'own, worker');
 });
 
 // O306: the daemon waits out a write lock another connection holds for a moment. CI's slow runner hit it here: the test's
