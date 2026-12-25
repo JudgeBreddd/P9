@@ -46,8 +46,8 @@ import { git } from './folder-copy.mjs';
 import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
-import { FRONT_NAME, PROVIDER_RULE, modeUnder } from './agents.mjs';
-import { HANDOVER, HANDOVER_END, HANDOVER_MAX, agentKey, agentLabel, handover } from './handover.mjs';
+import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder } from './agents.mjs';
+import { HANDOVER, HANDOVER_END, HANDOVER_MAX, agentLabel, handover } from './handover.mjs';
 import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -1245,10 +1245,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Read on resume (lastOf, below) and by list_chats' model (gauge), so neither shows a helper's model.
   const gauge = (id) => {
     if (!gauges.has(id)) {
-      const newest = (type, has) => { try { return JSON.parse(db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type, has)?.data ?? 'null'); } catch { return null; } };
-      const config = newest('config', '"model"');
+      const newest = (type, has, after = 0) => { try { return JSON.parse(db.prepare(`SELECT data FROM events WHERE conversation = ? AND cursor > ? AND type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, after, type, has)?.data ?? 'null'); } catch { return null; } };
+      // Of the agent it is on now: a switch starts the model, the effort and the context meter again.
+      const since = switchedAt(id), config = newest('config', '"model"', since);
       gauges.set(id, { model: config?.model?.current ?? null, effort: config?.pickers?.find?.((o) => o.category === 'thought_level')?.current ?? null,
-        context: contextOf(newest('update', '"usage_update"')), fold: undefined });
+        context: contextOf(newest('update', '"usage_update"', since)), fold: undefined });
     }
     // Row 716: spent is what the chat has used so far (its turns' tokens, its reported cost), topped up from the ledger on each read.
     const kept = gauges.get(id), { into, usage } = ledger.spent(id, kept.fold);
