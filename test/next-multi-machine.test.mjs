@@ -490,10 +490,10 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
     assert.equal(await pg.getByText(/P9_MCP_TOKEN|\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test path or MCP env on screen before the shots');
   };
   const shots = async (pg, name) => {
-    await clean(pg);
     for (const dark of [false, true]) {
       await pg.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
       await pg.waitForTimeout(500);
+      await clean(pg); // right before each shot: a redraw puts the real folder back
       if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await pg.screenshot({ type: 'png' })).toString('base64'));
     }
   };
