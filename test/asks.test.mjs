@@ -93,6 +93,8 @@ test('a worker archived withdraws its open Ask, and one only stopped keeps it; a
     assert.ok(made.chat, JSON.stringify(made)); const w = await connect(t, instance, made.chat, cursor); await by.done(made.chat); return w; };
   const asks = async (w, question) => { const got = await w.tool('ask_user', { question, ifNoAnswer: 'wait' }); assert.ok(got.askId, JSON.stringify(got)); return got.askId; };
   const ask = async (id) => (await call(instance, '/asks?state=all')).body.asks.find((a) => a.id === id);
+  // An archive answers before its Asks are closed: it waits for the chat's settle macro first.
+  const gone = async (id) => { for (let i = 0; i < 100 && (await ask(id)).state === 'open'; i += 1) await pause(50); return ask(id); };
   const told = async (id, question) => (await events(instance, id)).some((e) => ['user', 'note'].includes(e.type) && e.data?.text?.includes('withdrew your Ask') && e.data.text.includes(question));
   const w1 = await worker(lead, 'w1'), deep = await worker(w1, 'deep'), w2 = await worker(lead, 'w2');
 
@@ -116,11 +118,11 @@ test('a worker archived withdraws its open Ask, and one only stopped keeps it; a
   // Archived, by the user or by a chat above it: the Ask goes.
   const last = await asks(deep, 'Which one, deep?'), mine = await asks(w1, 'Which one, near?');
   assert.equal((await call(instance, `/chat/${deep.conversation}/archive`, 'POST', { archived: true })).status, 200);
-  assert.deepEqual([(await ask(last)).state, (await ask(last)).withdrawnBy, (await ask(mine)).state], ['withdrawn', 'p9', 'open']);
-  let gone; // its own worker's agent is still ending for a moment
-  for (let i = 0; i < 100 && (!gone || gone.error === 'chat-not-settled'); i += 1) { if (gone) await pause(100); gone = await lead.tool('archive_chat', { chat: w1.conversation }); }
-  assert.ok(!gone.error, JSON.stringify(gone));
-  assert.deepEqual([(await ask(mine)).state, (await ask(leads)).state], ['withdrawn', 'open']);
+  assert.deepEqual([(await gone(last)).state, (await ask(last)).withdrawnBy, (await ask(mine)).state], ['withdrawn', 'p9', 'open']);
+  let shut; // its own worker's agent is still ending for a moment
+  for (let i = 0; i < 100 && (!shut || shut.error === 'chat-not-settled'); i += 1) { if (shut) await pause(100); shut = await lead.tool('archive_chat', { chat: w1.conversation }); }
+  assert.ok(!shut.error, JSON.stringify(shut));
+  assert.deepEqual([(await gone(mine)).state, (await ask(leads)).state], ['withdrawn', 'open']);
   console.log('PASS O625: archived withdraws, stopped keeps, a chat above withdraws');
 });
 
@@ -136,6 +138,7 @@ test('a lead finds a worker\'s open Ask in list_chats and withdraws it, not unde
   await lead.done(chat);
   const listed = async (by) => (await by.tool('list_chats')).chats.find((c) => c.id === chat).asks;
   const open = async () => (await call(instance, '/asks')).body.asks.map((a) => a.question);
+  const none = async () => { for (let i = 0; i < 100 && (await open()).length; i += 1) await pause(50); return open(); }; // closed just after the archive answers
   const settled = async (args) => { let got; for (let i = 0; i < 100 && (!got || got.error === 'chat-not-settled'); i += 1) { if (got) await pause(100); got = await lead.tool(...args); } assert.ok(!got.error, JSON.stringify(got)); return got; };
   assert.equal(await listed(lead), undefined);
   for (const question of ['No longer needed?', 'Which one?']) assert.ok((await w.tool('ask_user', { question, ifNoAnswer: 'wait' })).askId);
@@ -152,17 +155,17 @@ test('a lead finds a worker\'s open Ask in list_chats and withdraws it, not unde
 
   // The user archives it and presses Undo: only what the archive closed is open again.
   assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: true })).status, 200);
-  assert.deepEqual(await open(), []);
+  assert.deepEqual(await none(), []);
   assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: false })).status, 200);
   assert.deepEqual(await open(), ['Which one?']);
   // Its lead, with both tools.
   const withdrawn = [{ id: second.id, chat, question: 'Which one?' }];
   assert.deepEqual((await settled(['archive_chat', { chat }])).withdrawn, withdrawn);
-  assert.deepEqual(await open(), []);
+  assert.deepEqual(await none(), []);
   assert.equal((await settled(['archive_chat', { chat, archived: false }])).withdrawn, undefined);
   assert.deepEqual(await open(), ['Which one?']);
   assert.deepEqual((await settled(['stop_chat', { chat, close: true }])).withdrawn, withdrawn);
-  assert.deepEqual(await open(), []);
+  assert.deepEqual(await none(), []);
   console.log('PASS O625: a lead finds, withdraws and hears of a worker\'s Asks; unarchive opens them again');
 });
 
