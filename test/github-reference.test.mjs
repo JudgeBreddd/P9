@@ -1199,7 +1199,7 @@ console.log(JSON.stringify(r[key]));`, { mode: 0o755 });
 test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallback, and Fix findings bullets + inline list (desktop and phone)', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY, chunk } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
-  const history = [...HISTORY, chunk(9, LIST[0].id, 'Inspect #41 #42 #43 #44 #45 #46 #47 #48 #49 #50 #51 #52 #53 #54 #55 #56.')];
+  const history = [...HISTORY, chunk(9, LIST[0].id, 'Inspect #41 #42 #43 #44 #45 #46 #47 #48 #49 #50 #51 #52 #53 #54 #55 #56 #57.')];
   const HEAD = 'a'.repeat(40);
   const reviewFindings = (items) => 'Review round 1\n\n```json\n' + JSON.stringify({ findings: items }) + '\n```';
   const PRS = {
@@ -1264,9 +1264,10 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     // #53: conflicts, and no list because the base commit is not in the folder yet: one line says so. #54: no list for another reason: no line.
     53: { title: 'PR whose base is not fetched', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'CONFLICTING', mergeState: 'DIRTY', conflictBaseMissing: true, checks: [], comments: [], manage: { ahead: 1, behind: 3, conflicts: true }, review: { chat: null, how: null } },
     54: { title: 'PR with conflicts and no list', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'CONFLICTING', mergeState: 'DIRTY', checks: [], comments: [], manage: { ahead: 1, behind: 3, conflicts: true }, review: { chat: null, how: null } },
-    // #55: a failed check. #56: closed without merging.
+    // #55: a failed check. #56: closed without merging. #57: no checks at all.
     55: { title: 'PR with a failed check', state: 'OPEN', draft: false, checksState: 'FAILURE', mergeable: 'MERGEABLE', mergeState: 'BLOCKED', checks: [{ name: 'linux', state: 'FAILURE', url: null, seconds: 6 }], comments: [], manage: { ahead: 1, behind: 0, conflicts: false }, review: { chat: null, how: null } },
     56: { title: 'Closed PR', state: 'CLOSED', draft: false, checksState: 'SUCCESS', mergeable: null, mergeState: null, checks: [], comments: [], manage: { ahead: 1, behind: 0, conflicts: false }, review: { chat: null, how: null } },
+    57: { title: 'PR with no checks', state: 'OPEN', draft: false, checksState: null, mergeable: 'MERGEABLE', mergeState: 'CLEAN', checks: [], comments: [], manage: { ahead: 1, behind: 0, conflicts: false }, review: { chat: null, how: null } },
     46: { title: 'Clean PR behind base', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'MERGEABLE', mergeState: 'CLEAN', checks: [{ name: 'linux', state: 'SUCCESS', url: null, seconds: 6 }], comments: [], manage: { ahead: 2, behind: 1, conflicts: false }, review: { chat: null, how: null } },
   };
   const offTone = []; // read for every pull request before it is judged
@@ -1468,9 +1469,9 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     }
 
     {
-      // The view's own state pill: open is green whatever its checks still do, red when one failed. ready '': no readiness text at all.
+      // The view's own state pill: open is green whatever its checks still do, red when one failed or it conflicts. ready '': no readiness text at all.
       const shown = { 43: 'draft', 47: 'running', 55: 'failed' };
-      for (const [n, tone, ready, branchText] of [[43, 'grey', 'Draft', null], [44, 'purple', null, null], [45, 'green', 'Blocked', null], [46, 'green', 'Ready to merge', '2 ahead, 1 behind main'], [47, 'green', 'Waiting on checks', null], [55, 'red', null, null], [56, 'blue', null, null], [49, 'green', '', '2 ahead, 2 behind main'], [50, 'green', '', '1 ahead · up to date with main']]) {
+      for (const [n, tone, ready, branchText] of [[43, 'grey', 'Draft', null], [44, 'purple', null, null], [45, 'green', 'Blocked', null], [46, 'green', 'Ready to merge', '2 ahead, 1 behind main'], [47, 'green', 'Waiting on checks', null], [54, 'red', null, null], [55, 'red', null, null], [56, 'blue', null, null], [57, 'green', null, null], [49, 'green', '', '2 ahead, 2 behind main'], [50, 'green', '', '1 ahead · up to date with main']]) {
         if (label === 'phone' && !shown[n]) continue;
         await page.getByRole('button', { name: linkName(n) }).first().click();
         dialog = page.getByRole('dialog', { name: `#${n} ${PRS[n].title}` });
