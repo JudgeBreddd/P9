@@ -56,6 +56,10 @@ test('/next bundle: the JS /next parses before it is usable stays under its budg
   console.log('P9_NEXT_STARTUP ' + JSON.stringify({ raw, files: startup.length, after: [...new Set(order.slice(cut + 1))], scripts: startup }));
   assert.ok(raw <= BUDGET, `/next parsed ${raw} bytes of JS before it was usable, over the budget of ${BUDGET} by ${raw - BUDGET}. The budget only goes down: cut what grew, never raise BUDGET to pass.`);
 
+  // The mark is in Radix's focus guards, which only its dialog brings (astro.config.mjs points that dialog at a stub).
+  const radix = startup.filter((f) => readFileSync(path.join(distDir, '_astro', f.file), 'utf8').includes('data-radix-focus-guard')).map((f) => f.file);
+  assert.deepEqual(radix, [], 'Radix\'s dialog is back in the startup JS: is its alias still in astro.config.mjs?');
+
   for (let i = 0; i < 4; i++) { await page.reload(); times.push(await usableAt()); } // warm: the browser's cache has the files
   const warm = [...times.slice(1)].sort((a, b) => a - b), median = warm[Math.floor(warm.length / 2)];
   console.log('P9_NEXT_AT ' + JSON.stringify({ first: times[0], warm: median, times }));
