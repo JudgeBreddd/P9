@@ -1292,7 +1292,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return new Proxy(t, { get(_, k) {
         if (k === 'getState') return () => as(id, () => getState(false));
         if (k === 'subscribe') return fn => {
-          const w = () => fn(as(id, () => getState(false)));
+          const w = () => { if (chats.has(id)) fn(as(id, () => getState(false))); }; // gone: the pane moves on or closes, and draws no other chat till then
           listeners.add(w); panes.set(id, (panes.get(id) ?? 0) + 1); const off = base.subscribe(() => emit());
           return () => { listeners.delete(w); off(); const n = panes.get(id) - 1; if (n) panes.set(id, n); else { panes.delete(id); if (id !== active) drop(id); } };
         };

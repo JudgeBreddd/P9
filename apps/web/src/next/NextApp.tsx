@@ -710,7 +710,8 @@ type Store = ReturnType<typeof createFakeStore>
 // pane, so a chat's unsent words stay with it in either pane and a handed-back message goes in its box once.
 type Drafts = [Record<string, Draft>, React.Dispatch<React.SetStateAction<Record<string, Draft>>>]
 export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: boolean; drafts: Drafts }; demo?: Store } = {}) {
-  const [store, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
+  const [own, setStore] = React.useState<Store>(() => pane?.store ?? makeStore(demo))
+  const store = pane?.store ?? own // a pane whose chat is replaced is handed the new chat's
   const storeRef = React.useRef(store)
   storeRef.current = store
   const [isPhone] = React.useState(onPhone)
@@ -1272,7 +1273,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
   // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
   // them (pane.clear), so neither column runs under them.
-  const [split, setSplit] = React.useState<{ on: boolean; id: string | null }>({ on: false, id: null })
+  // next: the chat that replaces it (another agent picked while it was empty), shown once the list has it; key: the pane
+  // stays the same one through that, its open menu too.
+  const [splitAt, setSplit] = React.useState<{ on: boolean; id: string | null; next?: string; key?: string | null }>({ on: false, id: null })
+  const split = chats.some((c) => c.id === splitAt.next) ? { ...splitAt, id: splitAt.next! } : splitAt
   const splitShown = !pane && isDesktop && !isPhone && snap.focus === "chat" && split.on && chats.some((c) => c.id === split.id)
   const clearCards = !pane && floatStack && hasRightPanel && !splitShown
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
@@ -1501,7 +1505,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
-    if (!pane) setSplit((s) => (s.id === old ? { ...s, id } : s)) // a replaced right-pane chat stays in the right pane
+    if (!pane) setSplit((s) => (s.id === old || s.next === old ? { ...s, id: old, next: id, key: s.key ?? s.id } : s)) // a replaced right-pane chat stays in the right pane
     chatsSeen.current = chatsSeen.current.map((x) => (x === old ? id : x))
     for (let p; (p = addingRef.current.get(old)); ) await p.catch(() => {})
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
@@ -4128,7 +4132,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           </div>
         )}
       </main>
-      {splitShown && splitStore && <NextApp key={split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
+      {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
 
       {/* Desktop right-side floating glass overlay: sits above everything in main area */}
       {floatStack && hasRightPanel && (

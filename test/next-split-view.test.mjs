@@ -278,14 +278,23 @@ test('/next split view: the right pane\'s empty chat changing agent stays in the
   await box.waitFor();
   await box.fill('Words for the new agent');
   await pane.getByRole('button', { name: 'Model and reasoning menu' }).click();
+  // What the pane shows at every change of the page: it never closes, and never draws one of the other chats.
+  await page.evaluate(() => {
+    const seen = window.__seen = new Set(), look = () => seen.add(((t) => !t ? 'closed' : ['Deploy check', 'Release notes', 'Docs pass'].find((x) => t.includes(x)) ?? 'its own')(document.querySelector('[data-slot="split-pane"]')?.textContent));
+    look(); new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
   await page.getByRole('button', { name: 'Codex', exact: true }).click();
-  await page.getByRole('option', { name: /Model Y/ }).click();
+  await page.getByRole('option', { name: /Model Y/ }).click(); // the menu stays open through the change
   await page.waitForFunction(() => window.__calls.some(([a]) => a === 'deleteChat'));
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Empty one' }).waitFor({ state: 'detached' });
   await page.waitForTimeout(500);
   await shot(page, 'split-swapped');
   assert.equal(await pane.count(), 1, 'the split stays on');
   assert.equal(await box.inputValue(), 'Words for the new agent', 'the words moved with the chat');
+  assert.deepEqual(await page.evaluate(() => [...window.__seen]), ['its own']);
   await shows(left, 'Alpha reply.');
+  await pane.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.waitForFunction(() => window.__calls.some(([a]) => a === 'prompt'));
+  assert.equal(await page.evaluate(() => window.__calls.find(([a]) => a === 'prompt')[1].id), N, 'sent to the new chat');
   assert.deepEqual(errors, []);
 });
