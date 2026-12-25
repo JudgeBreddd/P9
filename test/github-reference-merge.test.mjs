@@ -175,6 +175,9 @@ test('merge confirmation appears above review controls with focus, and step-fail
   });
   assert.equal(order, true, 'Confirm merge sits directly below pr-actions, above Your review');
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cancel', 'focus lands on Cancel: a second Enter never merges');
+  await page.waitForTimeout(300); // the ring fades in
+  const ring = await confirm.getByRole('button', { name: 'Cancel' }).evaluate((b) => getComputedStyle(b).boxShadow);
+  assert.match(ring, /0px 0px 0px 3px/, 'and its ring shows it, after a mouse click too');
   if (!process.env.GITHUB_ACTIONS) {
     await page.waitForTimeout(300);
     console.log('P9_SHOT pr-view-merge-confirm-desktop-dark ' + (await page.screenshot()).toString('base64'));

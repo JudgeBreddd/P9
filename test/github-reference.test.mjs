@@ -1379,6 +1379,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     assert.ok(await list.getByRole('button', { name: 'Show fewer' }).isVisible(), 'Show fewer stays in view below the open list');
     await roomy('open');
     assert.deepEqual(await dialog.locator('[data-slot="dialog-header"]').evaluate((h) => [h.scrollHeight - h.clientHeight, h.scrollWidth - h.clientWidth]), [0, 0], 'with room for it, the open list does not make the header scroll');
+    assert.equal(await dialog.evaluate((d) => { const box = d.querySelector('[data-slot="pr-scroll"]') ?? d; return box.scrollHeight - box.clientHeight; }), 0, `${label}: nor the view`);
     if (label === 'phone') rims(await taps(), '#48 open');
     if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-many-conflicts-open-${label}-dark ` + (await page.screenshot()).toString('base64')); }
     // By keyboard the count line keeps the focus as it closes and opens the list, so the next Tab goes on from it.
@@ -1504,7 +1505,20 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
         await dialog.getByRole('button', { name: `and ${more} more` }).click();
         await dialog.getByRole('button', { name: 'Show fewer' }).waitFor();
         await dialog.evaluate((d) => Promise.all(d.getAnimations({ subtree: true }).map((x) => x.finished.catch(() => {}))));
-        const scrolled = await dialog.evaluate((d) => { d.scrollTop = d.scrollHeight; return d.scrollTop; });
+        // The open list is in view without scrolling the header, and the close button stays in view and on top at the end.
+        const listed = await dialog.evaluate((d) => {
+          const h = d.querySelector('[data-slot="dialog-header"]'), c = d.querySelector('[data-slot="pr-conflicts"]'), last = [...c.querySelectorAll('button')].at(-1).getBoundingClientRect();
+          return { hidden: h.scrollHeight - h.clientHeight, past: Math.max(0, Math.round(last.bottom - h.getBoundingClientRect().bottom)) };
+        });
+        if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-short-window-top-${n}-desktop-dark ` + (await page.screenshot()).toString('base64')); }
+        const scrolled = await dialog.evaluate((d) => { const box = d.querySelector('[data-slot="pr-scroll"]') ?? d; box.scrollTop = box.scrollHeight; return box.scrollTop; });
+        const x = await dialog.evaluate((d) => {
+          const r = d.querySelector('[data-slot="dialog-close"]').getBoundingClientRect(), b = d.getBoundingClientRect();
+          return { top: Math.round(r.top - b.top), right: Math.round(b.right - r.right), hit: !!document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)?.closest('[data-slot="dialog-close"]') };
+        });
+        console.log(`P9_O675 #${n} header ${JSON.stringify(listed)} close ${JSON.stringify(x)}`);
+        if (listed.hidden || listed.past) short.push(`#${n}: ${listed.hidden}px of the header show only by scrolling it`);
+        if (x.top !== 8 || x.right !== 8 || !x.hit) short.push(`#${n}: at the end of the view the close button is ${x.top}px from the dialog's top, ${x.hit ? 'on top' : 'covered or out of view'}`);
         const panel = await dialog.getByRole('tabpanel').first().boundingBox(), box = await dialog.boundingBox();
         console.log(`P9_O659 #${n} panel ${Math.round(panel.y)}..${Math.round(panel.y + panel.height)} dialog ${Math.round(box.y)}..${Math.round(box.y + box.height)} scrolled ${Math.round(scrolled)}`);
         assert.ok(panel.height >= 119, `#${n}: the tab's content keeps its 120 px in a short window, has ${panel.height}`);
