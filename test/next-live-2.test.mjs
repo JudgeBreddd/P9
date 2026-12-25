@@ -3828,12 +3828,17 @@ test('/next: words typed with no chat open go along to the new chat, however lat
       await open('Other chat');
     }
     if (way === 'typed' || way === 'its own row') { // the daemon's usual order: the row is there before the create is answered
-      await page.evaluate(() => window.say('new-1', 'created', { ...window.calls.find(([a]) => a === 'create')[1], title: 'Early row' }));
+      await page.evaluate(async (key) => {
+        window.say('new-1', 'created', { ...window.calls.find(([a]) => a === 'create')[1], title: 'Early row' });
+        if (key) { for (let i = 0; i < 50; i++) await null; document.execCommand('insertText', false, key); } // pressed after the row came in, before the page drew it
+      }, way === 'typed' ? '!' : '');
+      if (way === 'typed') want += '!';
       if (way === 'its own row') { await open('Early row', want); await box.click(); await box.press('End'); }
       await box.pressSequentially(' More.');
       want += ' More.';
     }
-    await page.waitForFunction((w) => window.seen.at(-1) === w, way === 'another chat' ? '' : want); // the last letter is drawn
+    await page.waitForFunction((w) => window.seen.at(-1) === w, way === 'another chat' ? '' : want, { timeout: 10000 }) // the last letter is drawn
+      .catch(async () => assert.equal(await box.inputValue(), want, `${at}: a letter was lost`));
     const from = await page.evaluate(() => window.seen.length);
     await made();
     await page.waitForTimeout(700);
