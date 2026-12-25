@@ -254,6 +254,14 @@ const connection = acp.connectAgent(stream, {
       if (params.configId === 'mode' && existsSync('hang-mode') && [String(params.value), ''].includes(readFileSync('hang-mode', 'utf8').trim())) { writeFileSync('config-started', ''); while (existsSync('hang-mode')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('fail-mode') && readFileSync('fail-mode', 'utf8').trim() === String(params.value)) throw new Error('mode refused');
       if (params.configId === 'mode' && process.argv[2] === 'agy' && !MODE_OPTIONS.some((o) => o.value === params.value)) throw new Error('Auto mode is not available');
+      // auto-off: Auto is turned off in Claude's own settings, so claude-agent-acp refuses it, with its own
+      // error or the text in the file; saying exit, it ends there instead.
+      if (params.configId === 'mode' && params.value === 'auto' && existsSync('auto-off')) {
+        const says = readFileSync('auto-off', 'utf8');
+        if (says === 'exit') process.exit(3);
+        if (says) throw new Error(says);
+        throw acp.RequestError.invalidParams(undefined, 'Mode auto is not available in this session');
+      }
       const answer = await this.setOne(params);
       if (existsSync('order.log')) appendFileSync('order.log', 'set ' + params.configId + '=' + params.value + '\n');
       return existsSync('quiet-config') ? {} : answer;

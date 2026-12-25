@@ -48,7 +48,7 @@ import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, agentLabel, handover, unanswered } from './handover.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1916,7 +1916,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const modeName = (provider, mode) => Object.keys(MODES[provider]).find((name) => MODES[provider][name] === mode) ?? mode;
   // asked: the mode the agent runs this one instead of (FALLBACK), so the window ends a pick of it.
   const fellBack = (session, provider, asked) => asked !== undefined && FALLBACK[provider]?.[asked] === session.mode;
-  const tellMode = (session, provider, asked) => { session.told = true; emit(session.id, 'mode', { mode: session.mode, name: modeName(provider, session.mode), lock: locked, ...(fellBack(session, provider, asked) && { asked: modeName(provider, asked) }) }); };
+  const tellMode = (session, provider, asked, other = fellBack(session, provider, asked)) => { session.told = true; emit(session.id, 'mode', { mode: session.mode, name: modeName(provider, session.mode), lock: locked, ...(other && { asked: modeName(provider, asked) }) }); };
   const setOption = (session, configId, value, then, ms) => {
     let gaveUp = false;
     // O273: nor is a set whose turn came after its session started stopping (the cap frees the chain as it stops it), and a
@@ -2088,7 +2088,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       try {
         await setMode(session, conversation.provider, mode, false);
         if (session.mode === mode || fellBack(session, conversation.provider, mode)) return;
-      } catch {}
+      } catch (error) {
+        // Only the agent's own answer has a code: a set it never answered (it ended, or took too long) says nothing about the mode.
+        if (mode === savedMode && Number.isInteger(error?.code) && REFUSED[conversation.provider]?.[mode] === session.mode) { session.refused = mode; return; }
+      }
       throw restoreFailed(modeName(conversation.provider, mode));
     }
   };
@@ -2758,7 +2761,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             if (previous.current !== current?.current) changes.push('Effort: ' + label(current));
           }
           // With the agent lock on, the mode is the lock's on purpose; that is not a setting that failed to come back.
-          if (!locked && !selection?.mode && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (modeName(conversation.provider, session.mode) ?? 'unknown'));
+          if (!locked && (!selection?.mode || session.refused) && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (modeName(conversation.provider, session.mode) ?? 'unknown'));
           // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
           if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
           emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
@@ -3777,6 +3780,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           } catch { emit(id, 'error', { message: 'The model could not be set; nothing was sent.', ends: true }); return unsent(500, 'model-failed'); }
         }
         want = locked || solo ? NARROW[conversation.provider] : (body.mode && MODES[conversation.provider][body.mode]) || session.back;
+        // The resume for this message was refused the saved mode and went on in a narrower one: so does the message. Said after
+        // the model is set, so the window ends its pick; a later pick is asked for again.
+        const refusedMode = session.refused;
+        session.refused = undefined;
+        if (want && want === refusedMode) { want = session.mode; tellMode(session, conversation.provider, refusedMode, true); }
         if (want && (want !== session.mode || session.setWaits)) {
           // A solo's set is quiet: the window's pill and a later resume keep the chat's own mode.
           try { await setMode(session, conversation.provider, want, !solo, 5000); }
