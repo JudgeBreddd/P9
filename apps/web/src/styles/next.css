@@ -416,6 +416,21 @@ body.kbd .next-phone-nav { display: none; }
 }
 /* In the phone's Changes view they sit above its foot: Push is the next press after "Committed". */
 body:has([data-slot="changes"]) [data-slot="toast-viewport"] { bottom: calc(env(safe-area-inset-bottom) + 3.5rem); }
+/* In a phone's chat they are at the top of what is visible, as the phone's own are, and stack downward: the message box
+   grows (a suggested reply, a file) and an Ask's answers are right above it, so no place down there stays clear. One
+   fades in and out where it stays; one leaving, and the strip under one that keeps a stack open for a mouse, take no tap. */
+body:has([data-slot="phone-nav"]):has([data-slot="chat-dock"]) [data-slot="toast-viewport"] {
+  top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) + 0.5rem);
+  bottom: auto;
+  [data-slot="toast"] { top: 0; bottom: auto; --peek: -0.75rem; --shrink: 0; --offset-y: calc(var(--toast-offset-y) + var(--toast-index) * var(--gap) + var(--toast-swipe-movement-y)); }
+  [data-slot="toast"]::after { pointer-events: none; }
+  /* Little is visible above a keyboard: a long text waits until it is down. */
+  &:is(body.kbd *) [data-slot="toast"] { height: auto; }
+  &:is(body.kbd *) [data-slot="toast-description"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  [data-slot="toast"]:is([data-starting-style], [data-ending-style]) { opacity: 0; }
+  [data-slot="toast"]:is([data-starting-style], [data-ending-style]:not([data-swipe-direction])) { transform: none; }
+  [data-slot="toast"][data-ending-style] { pointer-events: none; }
+}
 
 /* The app window draws its own minimize, maximize and close buttons over the top bar's right end (the window-controls
    overlay, titlebar-area-*); the bar leaves their room and drags the window, as the old screen's .topbar does. In a
