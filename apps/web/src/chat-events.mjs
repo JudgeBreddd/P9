@@ -43,6 +43,9 @@ export function prependPage(s, old) {
     for (const d of n.ups ?? []) toolUpdate(row, d);
     return row;
   });
+  // A switch at the page's end and the switch straight back that starts the drawn part are a cancelled switch: no divider.
+  const out = old.events.at(-1), home = s.events[0];
+  if (out?.t === 'switched' && home?.t === 'switched' && agentKey(out.from, out.fromProfile) === agentKey(home.to, home.profile)) { old.events.pop(); s.events.shift(); }
   // One plan, the newest: a page's older plan goes when the drawn part has one (a cleared one too).
   if (s.events.some(e => e.t === 'plan')) old.events = old.events.filter(e => e.t !== 'plan');
   s.events = [...old.events, ...s.events];
@@ -120,6 +123,10 @@ export const toBox = (d) => BACK.includes(d?.why) && !d.from;
 // remove no chat (on.turn, on.lists, on.deleted), while the macro, mode, command, usage and queue hooks still run.
 // The user's own message: not one an agent or P9 sent (from), a note (info) or a command (the goal buttons). As chat.mjs list's said.
 const mine = d => !d.from && !d.info && !d.command;
+// A switched chat (the daemon's switch): what of a chat is its agent's own, and so changes with the agent. lastEnd: the cache clock runs from the agent's own last output.
+export const SWITCHED = ['models', 'modelsAt', 'pickers', 'pick', 'modelPick', 'modePick', 'unoffered', 'model', 'session', 'context', 'commands', 'lastEnd'];
+// An agent as the daemon tells them apart (agents.mjs agentKey): a profile's other model is another agent.
+export const agentKey = (agent, profile) => (profile ? `profile:${profile.id}/${profile.model}` : agent);
 // The chat list's order, the old panel's and /next's: pinned first, then the chat the user wrote in last (said), or one
 // never written in from when it was made, or the one whose turn ended or that asked something since (raised), whichever
 // came later. An agent's output never moves a row. Opening a chat for you picks by said alone.
@@ -172,6 +179,21 @@ export function applyEvent(s, ev, into, on = {}) {
     // Taken as the daemon gave it, not checked against the catalog (it may not have answered yet, or a remote's
     // differs): the daemon only sets a mode from its own allowlist. Only what the user can pick comes from the catalog (modeMenu).
     case 'mode': if (!into && !d.lock && typeof d.name === 'string' && d.name) s.mode = d.name; break;
+    // The chat goes on with another agent (the daemon's switch): a divider where it happened. From here the chat's agent,
+    // profile and mode are the new one's. Its lists, picks and context were the old agent's: they stay with the divider,
+    // and a switch straight back to that agent with nothing said between (a cancelled switch) puts them back and takes
+    // the divider away. The event is kept whole (its handover text is what the new agent is given). An older page (into)
+    // only draws its dividers.
+    case 'switched': {
+      const undo = last?.t === 'switched' && agentKey(last.from, last.fromProfile) === agentKey(d.to, d.profile);
+      if (undo) s.events.pop();
+      else s.events.push({ ...d, t: 'switched', at: ev.at, ...(!into && { kept: SWITCHED.map(k => s[k]) }) });
+      if (into) { s.lastEnd = 0; break; }
+      SWITCHED.forEach((k, i) => { s[k] = undo ? last.kept?.[i] : undefined; });
+      if (s.taken) s.taken = null; // what the last send carried was the other agent's
+      s.agent = d.to; s.profile = d.profile ? { ...d.profile } : null; if (typeof d.mode === 'string') s.mode = d.mode;
+      break;
+    }
     // machine: a page carries it to a linked machine (next/carry.mjs); none: the desktop, to its remote.
     case 'moving': settle(); s.state = 'moving'; s.carried = !!d?.machine; s.movedTo = d?.host ?? ''; notice('Moving to ' + (d?.host || 'the remote') + ': this chat is paused here.'); break;
     case 'moved': s.state = 'moved'; s.movedTo = d.host; notice('Moved to ' + d.host + '. It carries on there: ' + (d.machine ? 'open it from the chats list.' : 'switch to Remote mode (the title-bar badge) and open it.')); break;
@@ -182,9 +204,11 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? ''), at: ev.at }); break; // pin_card and unpin_card, pinned above the composer
     // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.
+    // A switch's divider names the model the new agent starts on: the agent reports its default first and a model picked
+    // for that message after it, so the name follows the list until the agent's first output.
     case 'config': if (Array.isArray(d.modes)) on.modes?.(s, d.modes);
       s.modelsAt = ev.at; if (!into && !s.profile) on.lists?.(s.agent, ev.at, Array.isArray(d.model?.options) && d.model, Array.isArray(d.pickers) && d.pickers);
-      if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; if (s.modelPick === d.model.current && (s.taken === undefined || s.taken?.[''] === s.modelPick)) s.modelPick = null; }
+      if (Array.isArray(d.model?.options)) { s.models = d.model; s.model = d.model.options.find(o => o.value === d.model.current)?.name || s.model; const sw = s.events.findLast(e => e.t === 'switched'); if (sw && s.model && !(sw.toModel && s.lastEnd)) sw.toModel = s.model; if (s.modelPick === d.model.current && (s.taken === undefined || s.taken?.[''] === s.modelPick)) s.modelPick = null; }
       if (Array.isArray(d.pickers)) { s.pickers = d.pickers; for (const p of d.pickers) if (s.pick?.[p.id] === p.current && (s.taken === undefined || s.taken?.[p.id] === p.current)) delete s.pick[p.id]; }
       break;
     case 'update':
@@ -255,7 +279,7 @@ export function applyEvent(s, ev, into, on = {}) {
     // An error that ends a prompt (ends: the daemon's prompt-error and refused-setting paths, which send no
     // turn-end) closes the turn the same way. Any other (a refused hand-off mid-turn) keeps the turn and its ask; it clears
     // Working as before, which the agent's next output sets again, and an older ledger's errors (no ends) still clear it.
-    case 'error': s.events.push({ t: 'error', text: d.message }); s.working = false; if (d.ends) { s.turnAt = null; if (s.prompted && !into) { settle(); return s; } } break;
+    case 'error': s.events.push({ t: 'error', text: d.message, ...(d.ends && { ends: true }) }); s.working = false; if (d.ends) { s.turnAt = null; if (s.prompted && !into) { settle(); return s; } } break;
     // The daemon's word on a chat's project, title, archive and removal, for every window (apps/server/projects.mjs).
     case 'project': s.project = d.project ?? null; s.folderAsked = false; break;
     case 'folder': if (folderTakes(ev.cursor, s.folderAt)) { s.folderAt = ev.cursor; s.cwd = d.folder ?? 'Folder unavailable'; s.branch = d.branch ?? null; } break;

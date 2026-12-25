@@ -147,6 +147,27 @@ test('Switch: the mode never widens, across Claude, Antigravity, Codex and a pro
   console.log('PASS Switch modes: bypass -> agy accept-edits (narrowed) -> codex workspace -> full -> agy accept-edits (narrowed) -> claude accept edits -> profile and back; a crashed first turn kept the handover owed');
 });
 
+test('Switch: each switch records the mode the chat left; a switch straight back with nothing sent gives that mode back and owes no handover, and one after a message does not widen', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const id = await create(instance);
+  assert.equal(await turn(instance, id, 'mode', { mode: 'Bypass permissions' }), 'mode:bypassPermissions');
+  assert.deepEqual((await switchTo(instance, id, { provider: 'agy' })).body, { provider: 'agy', mode: 'Accept edits', narrowed: true, resumes: false });
+  assert.deepEqual((await switches(instance, id)).map((s) => [s.fromMode, s.mode, s.narrowed ?? false]), [['Bypass permissions', 'Accept edits', true]]);
+  // Cancelled before a message: the chat is as it was, mode and session, and Claude is told nothing.
+  const back = await switchTo(instance, id, { provider: 'claude' });
+  assert.deepEqual([back.status, back.body], [200, { provider: 'claude', mode: 'Bypass permissions', resumes: true }], JSON.stringify(back.body));
+  assert.deepEqual((await switches(instance, id)).map((s) => [s.fromMode, s.mode, s.narrowed ?? false, typeof s.handover]).at(-1), ['Accept edits', 'Bypass permissions', false, 'undefined']);
+  const starts = lines(instance, 'profile.log').length;
+  assert.equal(await turn(instance, id, 'mode'), 'mode:bypassPermissions');
+  assert.deepEqual(lines(instance, 'profile.log').slice(starts).map((l) => JSON.parse(l)).map((l) => [l.agent, l.what]), [['claude', 'resume']]);
+  assert.deepEqual(handed(instance), []);
+  // The other agent ran a turn in the narrower mode: back on Claude the chat keeps it.
+  assert.equal((await switchTo(instance, id, { provider: 'agy' })).body.mode, 'Accept edits');
+  assert.equal(await turn(instance, id, 'mode'), 'mode:accept-edits');
+  assert.deepEqual((await switchTo(instance, id, { provider: 'claude' })).body, { provider: 'claude', mode: 'Accept edits', resumes: true });
+  console.log('PASS Switch cancel: bypass -> agy accept-edits (narrowed) -> claude bypass again (resume, no handover); after a turn on agy -> claude accept edits');
+});
+
 test('Switch: refused with nothing written during a turn, while the agent waits on the user, with a background task, and with the agent lock on; a chat never started switches with no handover', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const id = await create(instance);

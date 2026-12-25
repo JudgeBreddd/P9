@@ -46,7 +46,7 @@ import { git } from './folder-copy.mjs';
 import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
-import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder } from './agents.mjs';
+import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { HANDOVER, HANDOVER_END, HANDOVER_MAX, agentLabel, handover } from './handover.mjs';
 import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
@@ -4009,9 +4009,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (session?.tasks?.size) return refused(409, 'tasks-running');
         const no = profile ? null : noRoom(limits, to);
         if (no) return { ...refused(409, 'provider-refused'), ...no };
-        const tier = TIER[c.provider][api.info(id).mode ?? lastOf(id, 'mode')?.name] ?? TIER[c.provider][Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === START[c.provider])];
-        const mode = modeUnder(to, tier, offered);
-        return mode === undefined ? refused(409, 'mode-refused') : { c, was, mode, narrowed: TIER[to][mode] < tier };
+        const said = api.info(id).mode ?? lastOf(id, 'mode')?.name;
+        const fromMode = TIER[c.provider][said] === undefined ? Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === START[c.provider]) : said, tier = TIER[c.provider][fromMode];
+        // A switch straight back to the agent the chat just left, with nothing sent to the one between (a cancelled
+        // switch): the chat gets the mode it had there, not the narrower one the agent between could offer.
+        let back; try { back = JSON.parse(db.prepare("SELECT json_set(json_remove(data, '$.handover'), '$.cursor', cursor) AS data FROM events WHERE conversation = ? AND type = 'switched' AND json_valid(data) ORDER BY cursor DESC LIMIT 1").get(id)?.data ?? 'null'); } catch { back = null; }
+        const undo = back && agentKey(back.from, back.fromProfile) === toKey && modesIn(to, offered).includes(back.fromMode)
+          && !db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? LIMIT 1").get(id, back.cursor);
+        const mode = undo ? back.fromMode : modeUnder(to, tier, offered);
+        return mode === undefined ? refused(409, 'mode-refused') : { c, was, mode, fromMode, narrowed: TIER[to][mode] < tier };
       };
       let plan = check();
       if (plan.status) return plan;
@@ -4023,7 +4029,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           plan = check();
           if (plan.status) return plan;
         }
-        const { c, was, mode, narrowed } = plan;
+        const { c, was, mode, fromMode, narrowed } = plan;
         flushChunks(id);
         // Each agent the chat ran on keeps its session for a switch back, with how far into the chat it has seen. The
         // agent it leaves has seen up to here once it took its handover in. One that did not has seen no more than
@@ -4048,7 +4054,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
         const model = lastOf(id, 'config')?.model, fromModel = model?.options?.find?.((o) => o.value === model.current)?.name ?? model?.current;
         const data = { from: c.provider, to, ...(was && { fromProfile: { id: was.id, name: was.name, model: was.model } }), ...(typeof fromModel === 'string' && fromModel && { fromModel }), ...(profile && { profile }),
-          mode, ...(narrowed && { narrowed: true }), by, ...(session && { resumes: true }), ...(text && { handover: text }) };
+          mode, ...(fromMode && { fromMode }), ...(narrowed && { narrowed: true }), by, ...(session && { resumes: true }), ...(text && { handover: text }) };
         const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'), drop = db.prepare('DELETE FROM prefs WHERE key = ?');
         // One write: the chat's agent, its session, its profile, the sessions kept and the handover owed change together or not at all.
         const written = emit(id, 'switched', data, () => {
