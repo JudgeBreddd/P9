@@ -1429,6 +1429,8 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     }));
     // A long path gives way in its folder part: the file's name and line are whole, inside the button and in view. (Not a
     // cut from the front by text direction, which browsers do differently.)
+    const { smallButtons } = await import('./next-live-shared.mjs');
+    if (label === 'phone') assert.deepEqual(await smallButtons(dialog.locator('[data-slot="pr-open-findings"]').getByRole('button'), 18), []);
     assert.equal(above.text, 'apps/web/src/next/github-reference-dialog.tsx:505');
     assert.deepEqual([above.name, above.line], ['github-reference-dialog.tsx', ':505']);
     assert.ok(above.nameCut <= 0 && above.nameOk && above.lineOk && (label !== 'phone' || above.folder > 20), `${label}: of ${above.text} the name is cut ${above.nameCut}px (in its place: ${above.nameOk}), the line in its place: ${above.lineOk}; the folder part is cut ${above.folder}px`);

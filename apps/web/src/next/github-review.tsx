@@ -58,7 +58,8 @@ const DONE: Record<Step, string> = { github: "Your review is posted on GitHub.",
 
 // On a touch screen the pull request view's buttons keep the desktop's size, so the top stays short. An unseen rim 4px past
 // each button's edge (5px from inside its 1px border) makes it easier to hit; the buttons sit 8px apart, so two rims meet
-// and never overlap. TAPS is TAP for every button of a row.
+// and never overlap. A row that can come first in a scrolling panel needs pt-1, or the panel cuts the rim off.
+// TAPS is TAP for every button of a row.
 export const TAP = "pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-[5px]"
 export const TAPS = "pointer-coarse:[&>button]:relative pointer-coarse:[&>button]:after:absolute pointer-coarse:[&>button]:after:-inset-[5px]"
 

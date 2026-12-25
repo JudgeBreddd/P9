@@ -2,7 +2,7 @@
 // answering as the daemon does (pr-files.mjs; its own tests are in pr-files.test.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+import { openDist, smallButtons, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
 import { linkName } from './helpers.mjs';
 
 const HEAD = 'a'.repeat(40), HOME = '/ho' + 'me/sam'; // joined here, so the repository's own scans do not read it as someone's
@@ -165,12 +165,13 @@ test('no notes is said only when CodeQL read the newest commit; anything else sa
   assert.deepEqual([await button(p.notes, 'Read again').count(), p.errors], [0, []]);
 });
 
-test('on a phone the boxes and the notes fit and are big enough to press', { timeout: 90000 }, async (t) => {
+test('on a phone the boxes and the notes fit, small with room to press', { timeout: 90000 }, async (t) => {
   const p = await openPull(t, await openDist(t), { phone: true }), fits = async () => assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.tab('Diff'); await p.box('cart.mjs').waitFor(); await p.shot('viewed-phone'); await fits();
-  for (const b of [button(p.file('price.mjs'), 'Open price.mjs'), p.file('cart.mjs').locator('label')]) assert.ok((await b.boundingBox()).height >= 43);
+  assert.ok((await p.file('cart.mjs').locator('label').boundingBox()).height >= 43);
+  const wrong = [...await smallButtons(p.dialog.getByRole('button', { name: /^(Open|Fold) .*\.mjs$/ }), 24), ...await smallButtons(button(p.dialog, 'Look for extra code'))];
   await p.file('cart.mjs').locator('label').tap(); await p.line.getByText('2 / 4 viewed', { exact: true }).waitFor(); assert.equal((await p.get('acts')).length, 1, 'one press, one tick');
   await p.tab('Checks'); await p.notes.locator('[data-note]').first().waitFor(); await p.shot('codeql-phone'); await fits();
-  for (const b of [button(p.notes, 'price.mjs:50'), button(p.notes.locator('[data-note="4"]'), 'Open')]) assert.ok((await b.boundingBox()).height >= 43);
+  wrong.push(...await smallButtons(button(p.notes, 'Open'), 24), ...await smallButtons(p.notes.getByRole('button', { name: /:\d+$/ }), 18)); assert.deepEqual(wrong, []);
   assert.deepEqual(p.errors, []);
 });

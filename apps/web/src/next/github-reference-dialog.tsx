@@ -270,7 +270,7 @@ export function FileDiff({ file, target = null, bare, cut, viewed, folded = fals
   return <section aria-label={file.path} data-file={file.path} data-target={target != null && !hit ? "" : undefined}
     className={cn(!bare && "overflow-hidden rounded-lg border border-border", target != null && !hit && "border-link")}>
     {!bare && <h3 className={cn("flex items-center gap-2 bg-muted/40 px-3 py-1.5 font-mono text-xs", !folded && "border-b border-border")}>
-      {fold && <Button type="button" variant="ghost" size="icon-xs" className="-ml-1.5 pointer-coarse:size-11" aria-label={`${folded ? "Open" : "Fold"} ${file.path}`} aria-expanded={!folded} onClick={fold}>{folded ? <ChevronRight /> : <ChevronDown />}</Button>}
+      {fold && <Button type="button" variant="ghost" size="icon-xs" className={cn("-ml-1.5", TAP)} aria-label={`${folded ? "Open" : "Fold"} ${file.path}`} aria-expanded={!folded} onClick={fold}>{folded ? <ChevronRight /> : <ChevronDown />}</Button>}
       <span className="min-w-0 flex-1 truncate">{file.path}</span>
       <span className="text-success">+{file.added}</span><span className="text-destructive">−{file.removed}</span>
       {viewed && <label className="flex shrink-0 items-center gap-1.5 font-sans pointer-coarse:min-h-11">
@@ -579,7 +579,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !item && <div>
           <p role="alert">{messages[error ?? ""] ?? "GitHub did not answer."}</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
+          <Button type="button" variant="outline" size="sm" className={TAP} onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
         </div>}
         {item && <>
           {/* An issue read just now has its own row, with the link last in it. */}
@@ -602,17 +602,17 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
             <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
             <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
             <div className="flex gap-2">
-              <Button type="button" size="sm" disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
+              <Button type="button" size="sm" className={TAP} disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
               {/* Focus lands on Cancel: a second Enter on "Merge pull request…" must never merge. */}
-              <Button type="button" variant="ghost" size="sm" autoFocus disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
+              <Button type="button" variant="ghost" size="sm" className={TAP} autoFocus disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
             </div>
           </section>}
           {mergeError && <p role="alert" data-slot="pr-merge-error" className="shrink-0 text-sm text-destructive">{mergeError}</p>}
           {merged && <p role="status" className="shrink-0 text-sm">Merged pull request #{number}.</p>}
-          {!!toFix?.length && <ul aria-label="Findings to fix" data-slot="pr-open-findings" className="flex max-h-36 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-border px-3 py-2 text-xs">
+          {!!toFix?.length && <ul aria-label="Findings to fix" data-slot="pr-open-findings" className="flex max-h-36 shrink-0 flex-col gap-1 pointer-coarse:gap-2 overflow-y-auto rounded-lg border border-border px-3 py-2 text-xs">
             {toFix.map((f) => { const [, folder, name, line] = /^(.*\/)?(.*?)(:\d+)?$/.exec(f.file ?? "") ?? []; return <li key={f.n} className="flex items-baseline gap-2">
               <span className="w-4 shrink-0 text-right font-mono text-muted-foreground tabular-nums">{f.n}</span>
-              {f.file && <Button type="button" variant="ghost" size="xs" className="h-auto min-w-0 shrink gap-0 p-0 font-mono text-link sm:max-w-[60%]" onClick={() => jump(f.file!)}>
+              {f.file && <Button type="button" variant="ghost" size="xs" className={cn("h-auto min-w-0 shrink gap-0 p-0 font-mono text-link sm:max-w-[60%]", TAP)} onClick={() => jump(f.file!)}>
                 {/* The folder part gives way first, then the file's name; the line number, which says where, is never cut. Not
                     a cut from the front by text direction: browsers do not agree on which end of the path that keeps. */}
                 {folder && <span className="truncate">{folder}</span>}
@@ -646,9 +646,9 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
               {item.comments.length === 0 && !item.commentsIncomplete && <p className="text-muted-foreground">No comments.</p>}
               {item.comments.map((c, i) => <CommentCard key={`${c.path ? "inline" : "thread"}-${c.id}`} c={c} later={item.comments.slice(i + 1)} jump={pull ? jump : undefined} Markdown={Markdown} />)}
             </div>} /></div>}
-            {tab === "diff" && pull && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 empty:hidden">
+            {tab === "diff" && pull && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 empty:hidden pointer-coarse:pt-1">
               {files && ticks.line(files.map((f) => f.path), () => setAttempt((n) => n + 1))}
-              {say && <Button type="button" variant="outline" size="sm" data-slot="pr-extra" className="pointer-coarse:h-11" disabled={!!saying} onClick={() => send("extra", extraText(item))}>
+              {say && <Button type="button" variant="outline" size="sm" data-slot="pr-extra" className={TAP} disabled={!!saying} onClick={() => send("extra", extraText(item))}>
                 {saying === "extra" ? "Sending…" : "Look for extra code"}</Button>}
             </div>}
             {tab === "diff" && (patch?.status === 200 ? <div data-slot="pr-diff" className="flex flex-col gap-3">
@@ -660,7 +660,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
               {patch.body?.truncated && <p className="text-xs text-muted-foreground">Showing the first part of the diff.</p>}
             </div> : patch ? <div className="flex flex-col items-start gap-2">
               <p role="alert">The diff could not be loaded.</p>
-              <Button type="button" variant="outline" size="sm" disabled={loadingDiff} onClick={() => void loadDiff()}>Retry</Button>
+              <Button type="button" variant="outline" size="sm" className={TAP} disabled={loadingDiff} onClick={() => void loadDiff()}>Retry</Button>
             </div> : <p role="status">Loading diff…</p>)}
             {tab === "commits" && (!item.commits ? <p className="text-muted-foreground">Commits unavailable.</p>
               : <ul className="flex flex-col">{item.commits.length === 100 && <li className="py-1.5 text-xs text-muted-foreground">Showing the first 100 commits.</li>}{item.commits.map((c) => <li key={c.sha} className="flex items-baseline gap-2 border-b border-border/60 py-1.5">
@@ -671,7 +671,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
             {tab === "artifacts" && (artList ? <Artifacts list={artList} head={item.head} url={item.url} number={artNumber} choose={setArtNumber} pictures={pictures} openLink={openLink} Markdown={Markdown} />
               : <div className="flex flex-col items-start gap-2">
                 <p role="alert">{messages[art?.body?.error ?? ""] ?? "GitHub did not answer."}</p>
-                <Button type="button" variant="outline" size="sm" disabled={readingArt} onClick={() => setArtAttempt((n) => n + 1)}>{readingArt ? "Reading GitHub…" : "Retry"}</Button>
+                <Button type="button" variant="outline" size="sm" className={TAP} disabled={readingArt} onClick={() => setArtAttempt((n) => n + 1)}>{readingArt ? "Reading GitHub…" : "Retry"}</Button>
               </div>)}
           </div>
         </>}

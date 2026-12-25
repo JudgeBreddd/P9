@@ -9,7 +9,7 @@ import path from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
 import { createGit, LIMITS } from '../apps/server/git-actions.mjs';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
-import { openDist, LIST, HISTORY } from './next-live-shared.mjs';
+import { openDist, smallButtons, LIST, HISTORY } from './next-live-shared.mjs';
 import { linkName } from './helpers.mjs';
 
 const HEAD = 'a'.repeat(40), OLD = 'abc1234' + 'b'.repeat(33);
@@ -204,6 +204,7 @@ test('the Artifacts tab counts them, draws screenshots first with their pictures
     assert.equal(await p.dialog.getByText('From an older commit').count(), 0);
     assert.equal(await p.dialog.evaluate((el) => el.querySelector('[role=tabpanel]').scrollWidth <= el.querySelector('[role=tabpanel]').clientWidth), true, 'nothing sticks out sideways');
     await p.shot('pr-artifacts-' + size);
+    if (phone) assert.deepEqual(await smallButtons(p.dialog.getByRole('group', { name: 'Artifacts' }).getByRole('button')), []);
     // A picture anywhere else stays a link, and the page asked nobody but P9 for anything.
     await p.dialog.getByRole('button', { name: 'A chart' }).click();
     assert.deepEqual([await p.page.evaluate(() => window.opened), p.out], [['https://example.com/chart.png'], []]);
