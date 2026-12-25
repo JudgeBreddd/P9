@@ -180,7 +180,9 @@ test('asks store: a chat brought back opens the Asks its archive closed, their t
   w.asks.closeAll('c1', w.clock);
   assert.deepEqual(w.asks.list().asks, []);
   w.clock += 60 * 60_000;
+  const alerts = []; w.asks.opened((r) => alerts.push(r.id));
   w.asks.reopen('c1');
+  assert.deepEqual(alerts, [held], 'only the held one, which the user has not seen, sends its alert');
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(w.sent, [], 'the timer ran at once');
   const due = { choice: 'Yes', at: new Date(w.clock + 5 * 60_000).toISOString() };

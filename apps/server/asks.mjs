@@ -276,13 +276,16 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const held = (id) => { const r = get(id); return r?.state === 'held' ? r : null; };
   const release = (id) => { if (db.prepare("UPDATE asks SET state = 'open', due = CASE WHEN chosen IS NULL THEN ? + minutes * ? END WHERE id = ? AND state = 'held'").run(now(), MINUTE, id).changes) { push(id); arm(); isOpen(id); } };
   // Every Ask a chat had open or held at before, withdrawn by P9 (another chat started it, and it was archived: nobody is left to need the answer).
-  const closeAll = (one, before) => { for (const { id } of db.prepare("SELECT id FROM asks WHERE chat = ? AND at <= ? AND state IN ('open', 'held')").all(one, before)) if (close(id, "state = 'withdrawn', withdrawnBy = 'p9'", [])) push(id); };
+  const closeAll = (one, before) => { for (const { id, state } of db.prepare("SELECT id, state FROM asks WHERE chat = ? AND at <= ? AND state IN ('open', 'held')").all(one, before))
+    if (close(id, "state = 'withdrawn', withdrawnBy = 'p9'", [])) { if (state === 'held') unseen.add(id); push(id); } };
+  // ponytail: the held Asks closeAll took, whose alert is still to come if reopen shows them. In memory: brought back after a restart, one opens with no alert.
+  const unseen = new Set();
   const openOf = (one) => db.prepare("SELECT id, question FROM asks WHERE chat = ? AND state = 'open' ORDER BY at LIMIT 1").get(one) ?? null;
   // That chat brought back: what closeAll took is open again, its time started over. A held one too, now shown to the user, as
   // no lane is told of it again. Not P9's own questions (act): lower took those back for good.
   const reopen = (one) => { for (const { id } of db.prepare("SELECT id FROM asks WHERE chat = ? AND act IS NULL AND state = 'withdrawn' AND withdrawnBy = 'p9'").all(one)) {
     db.prepare("UPDATE asks SET state = 'open', withdrawnBy = NULL, closed = NULL, due = CASE WHEN chosen IS NULL THEN ? + minutes * ? END WHERE id = ?").run(now(), MINUTE, id);
-    push(id); told('changed', get(id)); arm(); } };
+    push(id); told('changed', get(id)); arm(); if (unseen.delete(id)) isOpen(id); } };
   // What an agent may withdraw (withdraw_ask) on these chats: list_chats shows a lead its workers' ones, and an archive says which it took.
   const openIn = (chats) => db.prepare("SELECT id, chat, question FROM asks WHERE act IS NULL AND state IN ('open', 'held') ORDER BY at").all().filter((r) => chats.includes(r.chat));
   // The Asks that wait on the user: one its agent already went on from waits for nothing.
