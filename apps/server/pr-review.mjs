@@ -288,7 +288,6 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
   if (every) setInterval(() => void watch().catch(() => {}), every).unref?.();
 
   return {
-    find,
     read: async (id, number) => { const s = await look(id, number); return s.view ?? s; },
     act, watch, find, allOn,
     // A pull request P9 opened from this chat (Open PR). The user's own pick stands.
