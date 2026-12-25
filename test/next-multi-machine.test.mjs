@@ -76,6 +76,63 @@ const untilCatalog = (cat, pred, ms = 10000) => new Promise((resolve, reject) =>
   hit();
 });
 
+test('local and linked machines recover from missed probes without Recheck', async () => {
+  const calls = { desk: 0, peer: 0 };
+  const transport = (id, failures) => async () => ++calls[id] <= failures
+    ? { status: 503 }
+    : { status: 200, body: { id, protocol: 1 } };
+  const catalog = createMachineCatalog({
+    primaryChat: transport('desk', 1),
+    transportFor: () => transport('peer', 3),
+    storage: memStorage(),
+  });
+  catalog.addMachine({ address: 'https://peer.tailnet.ts.net' });
+  catalog.start();
+  try {
+    await waitFor(() => calls.desk === 1 && calls.peer === 1, 'both first probes');
+    assert.deepEqual(catalog.list().map((m) => m.status), ['connecting', 'connecting']);
+    const [, offline] = await untilCatalog(catalog, ([desk, peer]) => desk.status === 'connected' && peer.status === 'offline');
+    assert.equal(offline.error, 'Cannot reach machine');
+    await untilCatalog(catalog, (list) => list.every((m) => m.status === 'connected' && m.error === null));
+    assert.deepEqual(calls, { desk: 2, peer: 4 });
+  } finally {
+    catalog.stop();
+  }
+});
+
+test('a connected machine going offline updates without Recheck', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const advance = async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  let online = true;
+  const catalog = createMachineCatalog({
+    primaryChat: async () => ({ status: 200, body: { id: 'desk', protocol: 1 } }),
+    transportFor: () => async () => online
+      ? { status: 200, body: { id: 'peer', protocol: 1 } }
+      : { status: 503 },
+    storage: memStorage(),
+  });
+  catalog.addMachine({ address: 'https://peer.tailnet.ts.net' });
+  catalog.start();
+  try {
+    await advance(0);
+    assert.deepEqual(catalog.list().map((m) => m.status), ['connected', 'connected']);
+    online = false;
+    await advance(30_000);
+    await advance(500);
+    await advance(1_000);
+    assert.deepEqual(catalog.list().map((m) => m.status), ['connected', 'offline']);
+    assert.equal(catalog.list()[1].error, 'Cannot reach machine');
+    online = true;
+    await advance(2_000);
+    assert.deepEqual(catalog.list().map((m) => m.status), ['connected', 'connected']);
+  } finally {
+    catalog.stop();
+  }
+});
+
 test('two real daemons: machine list persistence, version gate, hold switch, merged chats and Asks from every machine', { timeout: 120000 }, async (t) => {
   assert.equal(normalizeAddress('https://alpha.tailnet.ts.net/'), 'https://alpha.tailnet.ts.net');
   assert.equal(normalizeAddress('http://127.0.0.1:4321'), 'http://127.0.0.1:4321');
@@ -289,14 +346,17 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  await page.exposeFunction('__p9Primary', (action, payload) => tA(action, payload));
+  const saves = []; // every change a page sends to a machine's own record
+  const record = (action, payload) => { if (action === 'machine' && Object.keys(payload ?? {}).length) saves.push(payload); };
+  const wire = async (page) => {
+  await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, payload); });
   await page.exposeFunction('__p9Peer', (address, action, payload) => {
+    record(action, payload);
     if (address === 'https://laptop.tailnet.ts.net') return tB(action, payload);
     if (address === 'https://old.tailnet.ts.net' && action === 'machine') return { status: 404, body: { error: 'not-found' } };
     return { status: 503, body: { error: 'daemon-unavailable' } };
   });
 
-  // 1. Single-machine load: no machine icon on sidebar rows.
   await page.addInitScript(() => {
     window.p9 = {
       version: '0.2.0',
@@ -309,7 +369,10 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
       machineChat: (address, action, payload) => window.__p9Peer(address, action, payload),
     };
   });
+  };
+  await wire(page);
 
+  // 1. Single-machine load: no machine icon on sidebar rows.
   const url = `http://127.0.0.1:${server.address().port}/next/`;
   await page.goto(url);
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Server monitoring' }).waitFor({ timeout: 20000 });
@@ -412,14 +475,44 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   }
   await page.keyboard.press('Escape');
 
-  // Reopen Settings > Remote Connect to toggle Hold and capture screenshots, over the harmless chat (see the Asks shots).
+  // Reopen Settings > Remote Connect to click Hold and capture screenshots, over the harmless chat (see the Asks shots).
   await showChat();
   await page.locator('[data-slot="sidebar-footer-settings"]').click();
   await page.getByRole('button', { name: 'Remote Connect' }).click();
   await machinesSection.waitFor({ timeout: 10000 });
 
-  await machinesSection.getByRole('checkbox', { name: 'Hold Work Laptop' }).click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="Hold Work Laptop"]')?.getAttribute('aria-checked') === 'true');
+  // Hold is not built yet: a click says so beside the box, which stays unticked, and nothing is sent. The keyboard does the same.
+  const holdBox = (name) => machinesSection.getByRole('checkbox', { name: `Hold ${name}` });
+  const soon = (name) => machinesSection.locator('[data-slot="machine-row"]', { has: page.getByRole('checkbox', { name: `Hold ${name}` }) }).locator('[data-slot="machine-hold-soon"]');
+  assert.equal((await tB('machine', { hold: true })).body.hold, true); // saved before, by an older P9
+  assert.equal(await machinesSection.locator('[data-slot="machine-hold-soon"]').count(), 0, 'no message before a click');
+  // Where each control sits in its machine's row, and that row's size: a click must change none of it.
+  const places = (name, on = page) => on.locator('[data-slot="machine-row"]', { has: on.getByRole('checkbox', { name: `Hold ${name}` }) }).evaluate((row) => {
+    const whole = row.parentElement.getBoundingClientRect();
+    const at = (el) => { const r = el.getBoundingClientRect(); return [el.tagName, ...[r.x - whole.x, r.y - whole.y, r.width, r.height].map(Math.round)].join(' '); };
+    return [at(row.parentElement), at(row), ...[...row.querySelectorAll('button, label, [role="checkbox"], [data-slot="machine-status"]')].map(at)];
+  });
+  const before = { home: await places('Home Server'), laptop: await places('Work Laptop') };
+  await holdBox('Home Server').press('Space');
+  await soon('Home Server').waitFor();
+  assert.equal(await holdBox('Home Server').getAttribute('aria-checked'), 'false');
+  assert.deepEqual(await places('Home Server'), before.home, 'the row and its controls stay where they were');
+  await holdBox('Work Laptop').click();
+  await soon('Work Laptop').waitFor();
+  assert.equal(await soon('Work Laptop').evaluate((el) => el.firstChild.data), 'Coming soon');
+  assert.equal(await soon('Work Laptop').locator('.sr-only').textContent(), '. Keeps this machine out of new-chat choices.');
+  assert.equal(await soon('Work Laptop').getAttribute('title'), 'Keeps this machine out of new-chat choices.');
+  assert.deepEqual(await places('Work Laptop'), before.laptop, 'the row and its controls stay where they were');
+  assert.equal(await holdBox('Work Laptop').getAttribute('aria-checked'), 'false');
+  assert.deepEqual(saves, [], 'a click on Hold saves nothing');
+  // Under its own box, inside its row, and over no button.
+  const underHold = (said) => said.evaluate((el) => {
+    const box = (x) => x.getBoundingClientRect(), row = el.closest('[data-slot="machine-row"]'), r = box(el), whole = box(row.parentElement);
+    return r.top >= box(el.parentElement.querySelector('label')).bottom && r.left >= whole.left && r.right <= whole.right && r.bottom <= whole.bottom
+      && [...row.querySelectorAll('button')].every((b) => box(b).left >= r.right || box(b).right <= r.left || box(b).top >= r.bottom || box(b).bottom <= r.top);
+  });
+  assert.ok(await underHold(soon('Work Laptop')), 'the message is under Hold');
+  // A value saved before stays saved.
   assert.equal((await tB('machine', {})).body.hold, true);
 
   assert.equal(await page.getByText('P9_MCP_TOKEN').count(), 0, 'no MCP env on screen before the shots');
@@ -429,6 +522,34 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
     await page.waitForTimeout(500);
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-settings-machines-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
   }
+
+  // The same tap on a phone.
+  const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  touch.on('pageerror', (e) => errors.push(e.message));
+  await wire(touch);
+  await touch.addInitScript(([key, list]) => localStorage.setItem(key, list), [MACHINES_STORAGE_KEY, await page.evaluate((key) => localStorage.getItem(key), MACHINES_STORAGE_KEY)]);
+  await touch.goto(url);
+  await touch.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 20000 });
+  await touch.locator('[data-slot="sidebar-footer-settings"]').click();
+  await touch.getByRole('button', { name: 'Remote Connect' }).click();
+  const said = touch.locator('[data-slot="machine-hold-soon"]');
+  await touch.getByRole('checkbox', { name: 'Hold Home Server' }).tap();
+  await said.waitFor();
+  assert.ok(await underHold(said), 'the message is under Hold in a row with no button');
+  const resting = await places('Work Laptop', touch);
+  await touch.getByRole('checkbox', { name: 'Hold Work Laptop' }).tap();
+  await touch.locator('[data-slot="machine-row"]', { has: touch.getByRole('checkbox', { name: 'Hold Work Laptop' }) }).locator('[data-slot="machine-hold-soon"]').waitFor();
+  assert.deepEqual(await places('Work Laptop', touch), resting, 'a tap moves no control');
+  assert.equal(await touch.getByRole('checkbox', { name: 'Hold Work Laptop' }).getAttribute('aria-checked'), 'false');
+  assert.ok(await underHold(said), 'the message is under Hold');
+  assert.deepEqual(saves, [], 'a tap on Hold saves nothing');
+  assert.equal(await touch.getByText(/P9_MCP_TOKEN|\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test path or MCP env on screen before the shots');
+  for (const dark of [false, true]) {
+    await touch.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    await touch.waitForTimeout(500);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT settings-hold-phone-${dark ? 'dark' : 'light'} ` + (await touch.screenshot({ type: 'png' })).toString('base64'));
+  }
+  await touch.close();
 
   assert.deepEqual(errors, []);
   } finally {
@@ -633,7 +754,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     const errors = [], linked = [], docs = [], cancelled = [];
-    let answers = () => ({ status: 502, body: { error: 'unreachable' } }), listed = null;
+    let answers = () => ({ status: 502, body: { error: 'unreachable' } }), listed = null, pollError = false;
     page.on('pageerror', (e) => errors.push(e.message));
     await page.exposeFunction('__p9Docs', (section) => { docs.push(section); });
     // The link request itself stops here: no test reaches out to a tailnet.
@@ -641,7 +762,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
       if (action === 'machineLink' && 'ssh' in payload) return { status: 404, body: { error: 'not-found' } }; // as an older P9: straight to the code
       if (action === 'machineLink' && payload.origin) { linked.push(payload.origin); return answers(payload.origin); }
       if (action === 'machineLink' && payload.cancel) { cancelled.push(payload.cancel); return { status: 200, body: {} }; }
-      if (action === 'machineLink' && payload.complete) return { status: 403, body: { error: 'approval-required' } };
+      if (action === 'machineLink' && payload.complete) return pollError ? { status: 503, body: { error: 'peer-unreachable' } } : { status: 403, body: { error: 'approval-required' } };
       if (action === 'machineLink' && listed && !Object.keys(payload).length) return { status: 200, body: { links: [], requests: [], outbound: [listed] } };
       return desk(action, payload);
     });
@@ -691,7 +812,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     await preview.waitFor({ state: 'detached' });
     await input.fill('my-server');
     await input.press('Enter');
-    await section.getByRole('alert').filter({ hasText: 'Could not reach https://my-server.tail1234.ts.net' }).waitFor();
+    await section.getByRole('alert').filter({ hasText: 'could not request a link from https://my-server.tail1234.ts.net' }).waitFor();
     assert.deepEqual(linked, ['https://my-server.tail1234.ts.net']);
 
     // No tailscale to ask: the name is not guessed, and nothing is sent.
@@ -711,7 +832,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     await preview.getByText('https://my-server.tail1234.ts.net').waitFor();
     assert.equal(linked.length, 1, 'an address not yet shown is not sent');
     await input.press('Enter');
-    await section.getByRole('alert').filter({ hasText: 'Could not reach https://my-server.tail1234.ts.net' }).waitFor();
+    await section.getByRole('alert').filter({ hasText: 'could not request a link from https://my-server.tail1234.ts.net' }).waitFor();
     assert.equal(linked.length, 2);
 
     // A name that could not be looked up, and one that did not answer, are said apart.
@@ -723,6 +844,13 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     await input.press('Enter');
     await section.getByRole('alert').filter({ hasText: 'https://my-server.tail1234.ts.net did not answer' }).waitFor();
 
+    answers = () => ({ status: 502, body: { error: 'link-request-failed' } });
+    await input.press('Enter');
+    const failed = section.getByRole('alert').filter({ hasText: 'could not request a link from https://my-server.tail1234.ts.net' });
+    await failed.getByText(/address and port match Private HTTPS address/).waitFor();
+    assert.doesNotMatch(await failed.innerText(), /link-request-failed/);
+    await shots('machine-link-request-failed');
+
     // Linking another machine while a code waits cancels that request, not only its row here.
     const ids = [randomUUID(), randomUUID()];
     answers = (origin) => ({ status: 201, body: { requestId: ids[linked.length % 2], code: linked.length % 2 ? '222222' : '111111', peerName: 'Peer', peerOrigin: origin } });
@@ -730,6 +858,12 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
     const first = linked.length % 2 ? '222222' : '111111', firstId = ids[linked.length % 2];
     await section.locator('[data-slot="machine-link-code"]').getByText(first).waitFor();
     assert.deepEqual(cancelled, []);
+    pollError = true;
+    const retrying = section.getByRole('alert').filter({ hasText: 'could not check or finish the link with Peer' });
+    await retrying.waitFor();
+    pollError = false;
+    await retrying.waitFor({ state: 'detached' });
+    assert.equal(await section.locator('[data-slot="machine-link-code"]').getByText(first).count(), 1);
     await input.fill('other-server');
     await input.press('Enter');
     await section.locator('[data-slot="machine-link-code"]').getByText(first === '111111' ? '222222' : '111111').waitFor();

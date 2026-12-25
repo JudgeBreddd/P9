@@ -193,8 +193,9 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
         window.fetch = (url, init) => {
           const { pathname, searchParams } = new URL(url, location.href), at = /^\/chat\/([^/]+)\/github(\/\d+)?$/.exec(pathname);
           if (pathname.startsWith('/_astro/')) return real(url, init);
+          if (/^\/chat\/[^/]+\/github\/\d+\//.test(pathname)) return Promise.resolve(Response.json({}, { status: 404 })); // a P9 without the view's other reads
           if (at && searchParams.get('kept') === '1') return Promise.resolve(Response.json({ error: 'not-kept' }, { status: 404 }));
-          if (at) window.reads.push([at[1], at[2] ? 'view' : searchParams.get('wide') === '1' ? 'wide' : 'list']);
+          if (at) window.reads.push([at[1], at[2] ? searchParams.get('diff') ? 'diff' : 'view' : searchParams.get('wide') === '1' ? 'wide' : 'list']);
           if (at && window.hang === at[1]) return new Promise(() => {});
           if (at && searchParams.get('fresh') === '1') window.fresh++;
           if (at) { const a = at[2] ? { status: 200, body: view } : window.wide[at[1]]; return Promise.resolve(Response.json(a.body, { status: a.status })); }
@@ -215,7 +216,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 8 } };
         if (action === 'githubPulls') { window.reads.push([body.id, body.wide ? 'wide' : 'list']); if (body.fresh) window.fresh++; return window.hang === body.id ? new Promise(() => {}) : window.wide[body.id]; }
         if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
-        if (action === 'githubReference') { window.reads.push([body.id, 'view']); return { status: 200, body: window.owner ? { ...view, head: 'a'.repeat(40) } : view }; }
+        if (action === 'githubReference') { window.reads.push([body.id, body.diff ? 'diff' : 'view']); return { status: 200, body: window.owner ? { ...view, head: 'a'.repeat(40) } : view }; }
         if (action === 'githubReview' && window.owner) return { status: 200, body: { repo: view.repo, number: 21, account: 'ann', author: 'ann', mine: true, state: 'OPEN', draft: false, head: 'a'.repeat(40), chat: { id: body.id, title: 'Its chat', archived: false }, how: 'branch', choices: [], reviewed: null, merge: 'me', auto: { on: false, stale: false, offered: false, why: null, ended: false } } };
         if (action === 'githubManage' && window.owner) return { status: 200, body: { repo: view.repo, number: 21, account: 'ann', state: 'OPEN', draft: false, head: 'a'.repeat(40), author: 'ann', base: 'main', behind: 0, conflicts: false,
           labels: [], assignees: [], reviewers: [], teams: [], choices: { labels: [], people: [] }, can: { triage: true, edit: true, close: true, reopen: true, branch: true }, chat: { id: body.id, title: 'Its chat', archived: false }, text: 'Carry on.' } };

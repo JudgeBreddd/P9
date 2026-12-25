@@ -15,6 +15,65 @@ import { addLinkedPeers, createPhonePeerTransport, syncLinkedPeers } from '../ap
 import { daemon, http, authenticated, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
 
+test('linked machine probes recover through the desktop and phone peer transports', async () => {
+  const address = 'https://peer.tail1234.ts.net';
+  const id = randomUUID();
+  const machine = { id, protocol: 1, version: '0.2.0' };
+  const pass = { status: 200, body: { pass: 'fixture-pass', origin: address } };
+  let desktopPasses = 0, phonePasses = 0, phoneOnline = false, phoneSignedIn = false;
+  const desk = createPeerChat({
+    daemonRequest: async () => ++desktopPasses < 3 ? { status: 503 } : pass,
+    fetch: async (url) => url.endsWith('/auth/pass')
+      ? Response.json({ csrf: 'fixture' }, { headers: { 'set-cookie': 'p9s=fixture' } })
+      : Response.json(machine),
+  });
+  const desktop = () => desk.request({}, id, 'GET', '/machine');
+  const phone = createPhonePeerTransport({
+    baseUrl: address,
+    machineId: id,
+    primaryChat: async () => ++phonePasses === 1 ? { status: 429 } : pass,
+    fetch: async (url) => {
+      if (!phoneOnline) throw new Error('offline');
+      if (url.endsWith('/auth/pass')) {
+        phoneSignedIn = true;
+        return Response.json({ csrf: 'fixture' });
+      }
+      return phoneSignedIn ? Response.json(machine) : Response.json({}, { status: 401 });
+    },
+  });
+
+  assert.equal((await desktop()).status, 503, 'an unavailable desktop peer can be retried');
+  assert.equal((await phone('machine')).status, 503);
+  assert.equal(phonePasses, 0, 'an offline peer spends no phone sign-in allowance');
+  phoneOnline = true;
+  assert.equal((await phone('machine')).status, 503, 'a throttled pass can be retried');
+  phoneOnline = false;
+
+  const recovered = async (transport) => {
+    const catalog = createMachineCatalog({ storage: null, transportFor: () => transport });
+    catalog.addMachine({ id, address });
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('peer did not reconnect')), 5000);
+        catalog.subscribe(([, peer]) => {
+          if (peer.status === 'connected') { clearTimeout(timer); resolve(); }
+        });
+        catalog.start();
+      });
+    } finally {
+      catalog.stop();
+    }
+  };
+  const online = setTimeout(() => { phoneOnline = true; }, 150);
+  try {
+    await Promise.all([recovered(desktop), recovered(phone)]);
+    assert.equal(desktopPasses, 3);
+    assert.equal(phonePasses, 2);
+  } finally {
+    clearTimeout(online);
+  }
+});
+
 const freePort = () => new Promise((resolve, reject) => {
   const s = net.createServer();
   s.once('error', reject);

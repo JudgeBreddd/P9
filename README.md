@@ -84,12 +84,12 @@ version that started), and can file an issue with the report attached.
 **It fits if** you use more than one agent (Claude Code, Codex, Antigravity) most of the day, you want long runs to
 survive a closed window, and you'd like your agents, chats, editor, scripts and phone all in one place.
 
-**Skip it if** you're on macOS (not supported), you want a hosted or team tool (P9 is one person, one machine), you
-need your agents sandboxed (they run as you; see below), or you need a signed, audited installer.
+**Skip it if** you want a hosted or team tool (P9 is one person, one machine), you need your agents sandboxed (they
+run as you; see below), or you need a signed, audited installer.
 
-**You need:** Windows (per-user install) or Linux with a graphical session and systemd user services, plus a Claude,
-Codex or Antigravity account, or an API key for a provider profile. The phone needs Tailscale on both devices.
-Remote Connect needs a second Linux machine you can reach with ssh.
+**You need:** Windows (per-user install), macOS 13.5 or later (Apple chip or Intel), or Linux with a graphical session
+and systemd user services, plus a Claude, Codex or Antigravity account, or an API key for a provider
+profile. The phone needs Tailscale on both devices. Remote Connect needs a second Linux machine you can reach with ssh.
 
 **What it costs:** P9 is free ([PolyForm Shield](LICENSE)). You pay for your own agent plans.
 
@@ -146,7 +146,8 @@ runners, and the AppImage is built and checked on Ubuntu.
 - After Stop, Take back, or a refusal that comes after the send was taken, attach your files again. On the phone,
   Take back with a lost reply can lose the text.
 - Push notifications and voice aren't built yet.
-- macOS isn't supported.
+- The Mac app is new. It has no paid Apple signature, so you approve it once in System Settings
+  ([how](docs/guide.md#mac)), and a sleeping Mac stops its agents until it wakes.
 
 ## Licenses
 

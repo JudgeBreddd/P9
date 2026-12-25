@@ -1,4 +1,13 @@
 // Multi-machine protocol version, machine kinds, default mono icons and shared patch validation.
+
+// The relay maps some peer authorization errors to 502. Keep those distinct from a peer that may come back.
+export function peerPassFailure(response) {
+  const status = response?.status;
+  const refused = ['unauthorized', 'locked', 'session-expired'].includes(response?.body?.error);
+  return !refused && (status == null || status === 429 || status >= 500)
+    ? { status: 503, body: { error: 'daemon-unavailable' } }
+    : { status: 401, body: { error: 'login-required' } };
+}
 export const MULTI_MACHINE_PROTOCOL = 1;
 export const MACHINE_KINDS = Object.freeze(['server', 'desktop', 'laptop']);
 export const MACHINE_KIND_ICON = Object.freeze({ server: 'server', desktop: 'monitor', laptop: 'laptop' });

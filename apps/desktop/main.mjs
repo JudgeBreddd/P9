@@ -196,12 +196,14 @@ export async function createDesktop({ state, open } = {}) {
   // Item 16 (threat model row 52): the AppImage carries the pinned editor server (package-linux.mjs) and installs it from that
   // copy, checked against the same SHA-256 as the download, when ~/.local/share/p9's is missing or another release (a first
   // start, or an update that moved the pin). Dev Focus's Install uses the copy too, so no network is needed. Logs, never throws.
-  const editorCopy = appImage ? [path.join(process.resourcesPath, 'editor', 'reh.tar.gz'), EDITOR_DOWNLOADS.x64[1]] : undefined;
+  // The Mac app carries its chip's own (package-mac.mjs).
+  const editorKey = appImage ? 'x64' : process.platform === 'darwin' && app.isPackaged ? 'darwin-' + process.arch : null;
+  const editorCopy = editorKey ? [path.join(process.resourcesPath, 'editor', 'reh.tar.gz'), EDITOR_DOWNLOADS[editorKey][1]] : undefined;
   let editorInstall = null;
   const installEditor = () => editorInstall ??= installEditorHost({ download: editorCopy }).finally(() => { editorInstall = null; });
   if (editorCopy) readFile(path.join(EDITOR_DIR, 'codium-server', 'product.json'), 'utf8').then(text => JSON.parse(text).commit, () => null)
-    .then(commit => commit === EDITOR_COMMIT || installEditor().then(() => console.log('P9: editor server installed from the AppImage'),
-      error => console.error('P9: the editor server was not installed from the AppImage: ' + error.message)));
+    .then(commit => commit === EDITOR_COMMIT || installEditor().then(() => console.log('P9: editor server installed from the ' + (appImage ? 'AppImage' : 'app')),
+      error => console.error('P9: the editor server was not installed from the ' + (appImage ? 'AppImage' : 'app') + ': ' + error.message)));
   const webDist = fileURLToPath(new URL('../web/dist/', import.meta.url));
   const appSite = async () => {
     const page = new URL(PAGE_URL).pathname;

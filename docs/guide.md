@@ -10,7 +10,7 @@ The repository is public, so downloading and updating need no GitHub account. Ev
 
 - **Linux** with a graphical session, systemd user services and Chromium sandbox support (user namespaces). P9 is built and tested daily on Arch-based CachyOS, and runs headless on Ubuntu Server. `tmux` and util-linux `flock` are needed; without a system `tmux`, P9 uses a pinned copy of its own (no admin password).
 - **Windows 11**, x64 or Arm. A per-user install, no admin rights.
-- **macOS 13.5 or later**, Apple chip or Intel: see [Mac](#mac). P9 runs agents and terminals on the Mac itself, or works on another machine's P9. Dev Focus has no editor on the Mac itself yet.
+- **macOS 13.5 or later**, Apple chip or Intel: see [Mac](#mac). P9 runs agents, terminals and Dev Focus on the Mac itself, or works on another machine's P9.
 - **For chat:** a Claude and/or Codex account. P9 ships both CLIs and puts a launcher for each in its own `bin` folder. The setup wizard's *Claude, Codex or both?* step installs the ones you pick, and its next step signs you in. P9 never stores your provider login.
 - **For Remote Connect, Send to remote and Send files:** an `ssh` client here, and a Linux machine there that takes your key or your password. P9 need not be on the remote; the first connect installs it.
 - **Optional:** `konsole` for buttons marked `"terminal": true`, `xdg-open` for apps and pages that open a link, and VS Code at `/usr/bin/code` for **Open in VS Code**. Everything else works without them.
@@ -34,7 +34,7 @@ On its first start it copies its daemon to `~/.local/share/p9/daemon`, installs 
 
 ### Mac
 
-P9 on a Mac runs agents and terminals on the Mac itself, and can work on the P9 on another machine you reach with ssh. The editor doesn't run on the Mac itself yet. The Mac files aren't on the release page yet; every run of the *Mac app* workflow on GitHub has them.
+P9 on a Mac runs agents, terminals and the Dev Focus editor on the Mac itself, and can work on the P9 on another machine you reach with ssh. The `.zip` files on the release page are for P9's own updates; you want a `.dmg`. If the latest release has none, take the newest nightly from [all releases](https://github.com/JudgeBreddd/P9/releases).
 
 1. Pick the file for your Mac. Apple menu > **About This Mac**: if it says **Chip** (M1, M2 and so on), take the `.dmg` that ends in `mac-apple-chip`; if it says **Processor** (Intel), take the one that ends in `mac-intel`.
 2. Open the `.dmg` and drag P9 to **Applications**. Updates only work from there.
@@ -86,7 +86,7 @@ On a server with no screen, `bash ~/p9/scripts/install.sh --headless` installs t
 
 ### The editor server by hand
 
-Dev Focus needs VSCodium's server, release 1.121.03429 exactly; P9 refuses any other build. The install script, the AppImage and the Windows installer carry it, and when it is missing Dev offers an **Install the editor server** button. Without it the other focus modes still work. To install it by hand on Linux x64:
+Dev Focus needs VSCodium's server, release 1.121.03429 exactly; P9 refuses any other build. The install script, the AppImage, the Mac app and the Windows installer carry it, and when it is missing Dev offers an **Install the editor server** button. Without it the other focus modes still work. To install it by hand on Linux x64:
 
 ```sh
 curl -fLO https://github.com/VSCodium/vscodium/releases/download/1.121.03429/vscodium-reh-linux-x64-1.121.03429.tar.gz
@@ -99,10 +99,11 @@ tar -xzf vscodium-reh-linux-x64-1.121.03429.tar.gz -C ~/.local/share/p9/codium-s
 
 ## Check the download
 
-The installers are not code-signed yet. Every release lists checksum files beside them: `SHA256SUMS-x64` and `SHA256SUMS-arm64` for Windows, `SHA256SUMS-linux-x64` for the AppImage. Check before you run anything:
+The installers are not code-signed yet. Every release lists checksum files beside them: `SHA256SUMS-x64` and `SHA256SUMS-arm64` for Windows, `SHA256SUMS-linux-x64` for the AppImage, `SHA256SUMS-mac-x64` (Intel) and `SHA256SUMS-mac-arm64` (Apple chip) for the Mac. Check before you run anything:
 
 ```sh
 sha256sum -c SHA256SUMS-x64 --ignore-missing      # Linux or Git Bash; use the file for your download
+shasum -a 256 -c SHA256SUMS-mac-arm64 --ignore-missing      # a Mac
 ```
 
 ```powershell
@@ -156,6 +157,7 @@ You can turn off modes you don't use: each mode's page in Settings has its own o
 - **Mode**, **Model** and **Effort** are the three pills under the message box, beside the paperclip and the send arrow. Each opens a menu with the current choice ticked (arrow keys move, Enter picks, Escape closes).
 - **Mode** sets how much the agent may do without asking. Claude: Manual (asks every time), Auto, Accept edits, Plan (read and plan only), Bypass permissions (never asks). Codex: Read-only, Workspace access (asks before anything outside the chat folder), Auto review (Codex decides what is risky), Full access (anything on the computer, never asks), Plan (Codex's plan collaboration mode: it plans before it changes anything, with the sandbox of the mode you picked before; any other mode turns it off). A new chat starts in the mode you set under Settings → New chats start in, or in the last mode you picked for that agent. A loosened mode (Bypass permissions, Full access) does not carry into a new chat on its own: it shows its warning again unless you ticked "Don't show again" for it. The agent lock in Settings overrides every mode.
 - **Model** lists the agent's own models under its name, with the one in use ticked, all in one list (a group the agent sends, such as Claude's "More", is listed with the rest); Fast mode, where the agent offers it, follows under its own heading. **Effort** sets how hard the agent thinks, where the agent supports it. A pick changes that chat only; Settings → New chats start in sets the model and effort new chats begin with.
+- **Switch a chat's agent.** A chat with messages in it can go on with another agent and keep its conversation. Open **Model**, pick another agent or provider profile from the menu's list of agents, then one of its models; P9 asks first ("Switch this chat to Codex?"), then switches at once. A line in the chat that starts "Handover:" marks it, with both agents' names, and the pills become the new agent's. Nothing is sent until your next message: "Handover to Codex when you send" shows above the box, and until you send a message its **x** takes the switch back and leaves nothing of it. Your next message carries a handover. The agent the chat left is asked once to write one, in a no-write session, where it can change nothing and every permission is refused (the line reads "Claude is writing the handover for Codex", for up to 2 minutes; **Skip** sends your message at once), and P9's own record of the chat always goes with it. A message you send meanwhile waits for the turn's end, and Stop puts your message back in the box. When the old agent cannot be asked (it is signed out, has none of its plan left, or the agent lock is on) or does not answer, P9's record goes alone. Open **Handover** under the switch's line to read the handover the new agent was given and who wrote it. Pictures and the old agent's reasoning are not copied. Of what its tools printed, only the end of the latest command's output and of the latest file change's goes (up to 2,000 characters each); every other tool call goes as one line. The new agent never gets a wider mode than the one **Mode** shows when you switch, a mode you picked and have not sent yet included, and the line says when the mode had to change. A switch straight back with nothing sent gives the chat the mode it had before, or a narrower one you picked in between. A Codex chat with Plan on counts as planning only, so the agent it goes to plans too. An agent's rows are grey, with the reason, while the chat's turn runs or it has background tasks, and when that agent is signed out or has none of its plan left. The old agent keeps its session, so a switch back picks it up again with only what happened since. Writing a handover uses a little of the old agent's plan. A goal goes to the new agent as text in the handover. Back on the agent that held it, the goal line still shows it: press **Set again** once to make it that agent's goal again. P9 never switches a chat by itself.
 - **Approvals.** When the agent asks for permission, its own options show as buttons in the chat.
 - **Stop** ends the turn in progress. What the agent wrote so far stays in the chat.
 - **Quick note**, off until you tick it: right-click the Workspace card (or its sliders button, the way on a phone) and tick **Quick note** for a box in the card that holds one note per chat, up to 20,000 characters. It saves as you type, on the computer the chat runs on, and reads the same on every device that opens the chat. A dot on the menu row says this chat has a note. The agent never sees it unless you press **Add to chat**, which puts it in the message box as `quick-note.md` to send or remove. If another device changed the note while you had unsaved text, you pick yours, theirs or both.
@@ -232,9 +234,9 @@ A code editor (VSCodium's server) on your workspace folder, with its file tree, 
 - **Run a file.** A Python, TypeScript or JavaScript file in that editor has **Run**, on the computer and the phone. It saves the file, then runs it in a real terminal below the code, in the file's own folder on the computer that holds it, so you can type what the program asks for. **Run again** ends the last run and starts a new one, and **Stop** ends it. Closing the file leaves it running, and each file keeps its terminal until you press Stop. The Terminal panel leaves these out; the phone's Terminal tab lists them. It needs `python3` or Node installed there, and TypeScript runs as it is on Node 22.18 or newer.
 - **New scratch file.** **Scratch** above the file list makes an empty Python, TypeScript or Markdown file named for the day and opens it. The files go in the workspace's `scratch` folder; **Open scratch folder** in the same menu shows them in the file list, and **Change scratch folder…** picks another folder. To keep one somewhere else, use **Rename…** and **Move to…** in the file's ⋯ menu. On a phone it is there while the list shows the workspace.
 - **Guarded save.** If a file changed on disk after you opened it, P9 won't overwrite it. It shows the conflict and keeps your text as a recovery draft. [Where P9 keeps things](#where-p9-keeps-things) says how to get a draft back.
-- **Editor server.** Dev needs VSCodium's server. The install script, the AppImage and the Windows installer carry it. If it is missing, Dev offers an **Install the editor server** button (on a remote, **Install the editor server on the remote**).
+- **Editor server.** Dev needs VSCodium's server. The install script, the AppImage, the Mac app and the Windows installer carry it. If it is missing, Dev offers an **Install the editor server** button (on a remote, **Install the editor server on the remote**).
 - **New File** creates a file. It never replaces one that exists. **Save As** onto a name that already exists asks you whether to replace it.
-- **New Folder, Rename and Delete** work from the file tree inside the workspace. Delete asks first and moves the file to your system trash, where your file manager can put it back. **Delete permanently** (Shift+Delete in Dev Focus, a button in the Files panel's question) frees the space at once. Where there is no system trash (Windows, or a drive P9 cannot make one on), P9 keeps a copy in its recovery folder for 2 hours, then removes it. Names File protection locks are refused. A whole folder renames or deletes only in a folder opened outside the workspace.
+- **New Folder, Rename and Delete** work from the file tree inside the workspace. Delete asks first and moves the file to your system trash, where your file manager can put it back. **Delete permanently** (Shift+Delete in Dev Focus, a button in the Files panel's question) frees the space at once. Where P9 has no system trash to use (Windows, a Mac, or a drive P9 cannot make one on), P9 keeps a copy in its recovery folder for 2 hours, then removes it. Names File protection locks are refused. A whole folder renames or deletes only in a folder opened outside the workspace.
 - From any terminal, `p9 edit <file>[:line]` opens a file in Dev, and `p9 diff <a> <b>` compares two.
 
 ### File protection
@@ -361,9 +363,9 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **P9 there is too old?** Choose **Update and link**. It waits for running turns there to finish. **Stop waiting** ends the wait; the update goes on, and you link again after it. If P9 there is on Temporary, this installs the one that runs all the time (Always on). On Windows, update it there.
 - **Says it is linked already?** That machine gives the id of one in your list, at another address. If it is the same machine, choose **Unlink** there first, then **Try again**. If it is a copy of that machine's disk, it can't be linked beside it.
 - **Windows** needs its OpenSSH Server turned on (Settings → System → Optional features; then in Services set **OpenSSH SSH Server** to Automatic and start it), and you log in as the user P9 runs as. P9 runs there only while that user is signed in to Windows. Without the SSH server, use a code.
-- **Not in the list?** Enter its name or full https address below the list. For a name (`my-server`), P9 shows the address it will link to first, for example `https://my-server.tail1234.ts.net`. When P9 there is not on the usual port, P9 looks for it on 8443 to 8450, 9443 and 10443; for any other, add the port: `my-server:9000`. (443 is the usual port, so `my-server:443` looks on the others too.) If this computer's DNS doesn't know the name, P9 asks Tailscale where that machine is.
+- **Not in the list?** Enter its name or full https address below the list. For a name (`my-server`), P9 shows the address it will link to first, for example `https://my-server.tail1234.ts.net`. When P9 there is not on the usual port, P9 looks for it on 8443 to 8450, 9443 and 10443; for any other, add the port: `my-server:9000`. (443 is the usual port, so `my-server:443` looks on the others too.) For a machine on your tailnet, P9 uses the private address reported by Tailscale.
 
-**With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. The other machine needs its **Private https address** on first. On the other machine, in the same place under **Waiting to link**, check the code matches and choose **Approve**. You can close this page first: P9 here finishes the link by itself, and shows the code again if you come back. **Cancel** beside the code ends it. The request lasts 10 minutes, or until P9 here restarts. To link both ways, this machine needs its Private https address on too; without it the other machine cannot reach back.
+**With a code instead.** When P9 can't log in over SSH, it asks with a 6-digit code. If the SSH link stops unexpectedly, choose **Use a code instead**. The other machine needs its **Private https address** on first. On the other machine, switch its P9 window to **This computer** if it is showing a remote. Under **Waiting to link**, check the code matches and choose **Approve**. You can close this page first: P9 here finishes the link by itself, and shows the code again if you come back. **Cancel** beside the code ends it. The request lasts 10 minutes, or until P9 here restarts. To link both ways, this machine needs its Private https address on too; without it the other machine cannot reach back.
 
 **From a phone.** The same page on a phone links the machine it is signed in to, always with a code: the list and linking over SSH are in the desktop app. A phone can approve a waiting request too.
 
@@ -380,7 +382,21 @@ An optional phone view on your Tailscale network, signed in with a passkey after
 - **Sign-in.** If the phone has to sign in again, the text in your message box comes back after it. It is never sent for you.
 - **Settings** (at the foot of the chat list's drawer) has the same pages as the desktop's, except Dev Focus, which holds only that computer's own switches. Turning the **Private https address** on or off and picking folders with the computer's own file window stay on the desktop.
 
+- **Alerts** (Settings → Alerts, on the phone) tell you when a chat needs you, even with P9 closed. See [Get alerts](#get-alerts).
+
 A chat's **Phone** button shows a QR code and a link that open that chat on the phone, at this computer's remote login address. If sign-in comes first, the phone still opens that chat after it. With remote logins off, the button says where to turn them on.
+
+### Get alerts
+
+An alert says which chat needs you, or has a new Ask. A tap opens that chat, and the app icon's number is how many things wait on you.
+
+1. **iPhone or iPad:** open P9 in Safari, tap Share, then **Add to Home Screen**, and open P9 from its new icon. Alerts work only there (iOS 16.4 or newer). On other phones and computers, the browser page is enough.
+2. Open Settings → **Alerts**, choose **Turn on alerts**, and allow notifications when asked.
+3. **Send a test alert** shows one in a few seconds.
+
+Three switches there pick what this device gets: a chat that needs you, a new Ask, and a chat that finished or failed (off until you tick it; never for a worker chat). P9 waits 10 seconds first and sends nothing if you answered or opened the chat by then. Alerts come from the P9 whose address you opened, not from its linked machines, and they need that computer on and online. On a computer, the browser that gets them must be running. The text is encrypted; [SECURITY.md](../SECURITY.md) says what the push company can see.
+
+**Where to change what:** which alerts you get, and turning them off, are in P9, under Settings → **Alerts**. Sound, banners and the Lock Screen belong to the device: on an iPhone or iPad, open its own Settings app, then Notifications, then P9.
 
 ### Turn on phone access
 
@@ -439,7 +455,7 @@ A turn cut off keeps the reply so far in the history. Stop All doesn't stop apps
 
 ## Settings
 
-The gear opens Settings. It has seven pages, picked on the left: **General**, **Chat Focus**, **Skills**, **Dev Focus**, **Git**, **Bento** and **Remote Connect**. A phone has the same pages without Dev Focus, picked across the top. Each focus mode's page holds its on/off switch. Each row says under its name what it does.
+The gear opens Settings. It has seven pages, picked on the left: **General**, **Chat Focus**, **Skills**, **Dev Focus**, **Git**, **Bento** and **Remote Connect**. A phone has the same pages without Dev Focus and with **Alerts**, picked across the top. Each focus mode's page holds its on/off switch. Each row says under its name what it does.
 
 - **P9 docs on GitHub**, **Anymouse** and **Setup**, at the top: this guide, [Anymouse](#anymouse) and the [first-start](#first-start) window again.
 - **Zoom** makes everything in the window bigger or smaller, in every focus mode. Ctrl = and Ctrl - do the same; Ctrl 0 resets.

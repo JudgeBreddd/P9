@@ -141,9 +141,9 @@ test('a read while another connection holds the write lock waits for it instead 
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
     db.exec('COMMIT'); db.close();`, { eval: true, workerData: { file } });
   await once(holder, 'message');
-  const start = Date.now();
+  const start = performance.now();
   assert.deepEqual(rows(file, 'SELECT * FROM turns').map((r) => ({ ...r })), [{ conversation: 'A' }]);
-  assert.ok(Date.now() - start >= 500, 'the read waited for the lock');
+  assert.ok(performance.now() - start >= 500, 'the read waited for the lock');
   await once(holder, 'exit');
 });
 
