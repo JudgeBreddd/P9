@@ -11,11 +11,18 @@ const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const SUFFIX = new RegExp(`^(?:${LABEL}\\.)+${LABEL}$`);
 
 // Fixed arguments, no shell, the allow-list environment and a time cap. Never throws: the error comes with what it printed.
-export const tailscale = (args, timeout = 3000) => new Promise((resolve) => {
-  const child = execFile('tailscale', args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), PATH: toolPath() } },
+const ran = (file, args, timeout, macApp = false) => new Promise((resolve) => {
+  const child = execFile(file, args, { timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), PATH: toolPath(), ...(macApp ? { TAILSCALE_BE_CLI: '1' } : {}) } },
     (error, stdout, stderr) => resolve({ error, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') }));
   child.stdin?.on('error', () => {}).end(); // a question it asks is answered with nothing, not waited on
 });
+// Tailscale's Mac app puts no `tailscale` on PATH unless asked to: its own program is the command too, told so by the variable
+// (from a background service it would open its window instead, and never answer).
+const MAC_APP = process.platform === 'darwin' ? '/Applications/Tailscale.app/Contents/MacOS/Tailscale' : null;
+export const tailscale = async (args, timeout = 3000, app = MAC_APP) => {
+  const said = await ran('tailscale', args, timeout);
+  return app && said.error?.code === 'ENOENT' ? ran(app, args, timeout, true) : said;
+};
 
 const SYSTEMS = { linux: 'linux', windows: 'windows', macos: 'macos' };
 const DNS_NAME = new RegExp(`^(${LABEL})\\.(?:${LABEL}\\.)+${LABEL}$`);
@@ -44,7 +51,7 @@ export const tailnet = async ({ hosts = [], now = Date.now() } = {}) => {
 
 // Where tailscale says a machine on this tailnet is, or null. A machine shared in from another tailnet has another suffix.
 const tailnetAddress = async (host) => {
-  const { error, stdout } = await tailscale(['status', '--json']);
+  const { error, stdout } = await tailscale(['status', '--json'], 1500);
   let status;
   try { status = error ? {} : JSON.parse(stdout) ?? {}; } catch { status = {}; }
   const suffix = suffixOf(status);
@@ -53,14 +60,18 @@ const tailnetAddress = async (host) => {
   return peer?.TailscaleIPs?.find((ip) => isIP(ip)) ?? null;
 };
 
-// host -> { until, ip }: calls to one machine ask tailscale once in 30 s. Not found, or no connection there: asked again next time.
+// Cache misses briefly so hosts outside this tailnet do not start a status process for every call.
 const known = new Map();
 const addressOf = (host) => {
   let kept = known.get(host);
   if (!kept || kept.until < Date.now()) {
     kept = { until: Date.now() + 30_000, ip: tailnetAddress(host) };
     known.set(host, kept);
-    kept.ip.then((ip) => { if (!ip) known.delete(host); }, () => known.delete(host));
+    kept.ip.then((ip) => {
+      if (!ip) setTimeout(() => {
+        if (known.get(host) === kept) known.delete(host);
+      }, 5000).unref();
+    }, () => known.delete(host));
   }
   return kept.ip;
 };
@@ -84,14 +95,18 @@ const fetchAt = (address, url, { method, headers, body, signal }) => new Promise
   req.end(body);
 });
 
-// fetch for calls to another P9 (redirect: 'error', headers as an object, a text body or none). A system whose DNS does not
-// know the tailnet's names (one locked to its own DNS server) still gets there: tailscale is asked where the machine is.
+// A known peer can also have a public Funnel address in DNS. Use its tailnet address for P9's private HTTPS calls.
 export const tailnetFetch = async (address, init) => {
+  const url = new URL(address);
+  const host = lower(url.hostname);
+  if (url.protocol === 'https:' && DNS_NAME.test(host) && !isIP(host)) {
+    const ip = await addressOf(host);
+    if (ip) return fetchAt(ip, url, init).catch((error) => { known.delete(host); throw error; });
+  }
   try { return await fetch(address, init); } catch (error) {
-    const url = new URL(address);
-    if (url.protocol !== 'https:' || !['ENOTFOUND', 'EAI_AGAIN'].includes(error?.cause?.code)) throw error;
-    const ip = await addressOf(url.hostname);
-    if (!ip) throw new Error('name-not-found', { cause: error });
-    return fetchAt(ip, url, init).catch((error) => { known.delete(url.hostname); throw error; });
+    if (url.protocol === 'https:' && ['ENOTFOUND', 'EAI_AGAIN'].includes(error?.cause?.code)) {
+      throw new Error('name-not-found', { cause: error });
+    }
+    throw error;
   }
 };

@@ -54,19 +54,19 @@ async function setup(t, prs) {
   process.env.PATH = gh.bin + path.delimiter + before; t.after(() => { process.env.PATH = before; });
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT, project TEXT, archived INTEGER, used INTEGER, branch TEXT)');
-  const w = { repo: REPO, merge: {}, lanes: {}, handed: new Set(), sent: [], answer: { status: 202 } }, P = randomUUID(), Q = randomUUID(); // Q: a project with no link
+  const w = { repo: REPO, merge: {}, lanes: {}, folders: {}, lists: 0, handed: new Set(), sent: [], answer: { status: 202 } }, P = randomUUID(), Q = randomUUID(); // Q: a project with no link
   let used = 0;
   const add = (title, { branch = null, project = P, archived = 0 } = {}) => { const id = randomUUID(); db.prepare('INSERT INTO conversations VALUES (?,?,?,?,?,?)').run(id, title, project, archived, used += 1, branch); return id; };
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) ?? null;
   const chat = {
-    list: (_, ids) => ids.map(row).sort((a, b) => b.used - a.used).map((r) => ({ id: r.id, title: r.title, project: r.project, archived: !!r.archived })),
+    list: () => { w.lists++; return db.prepare('SELECT * FROM conversations').all().sort((a, b) => b.used - a.used).map((r) => ({ id: r.id, title: r.title, project: r.project, archived: !!r.archived })); },
     laneOf: (id) => w.lanes[id] ?? null, handedOff: (id) => w.handed.has(id),
     projects: { mergeOf: (id) => w.merge[id] ?? 'me', chats: { used() {} } },
     prompt: async (id, body) => { if (w.answer.status < 300) w.sent.push({ to: id, ...body }); return w.answer; },
     note: async (id, text, from, title) => { if (w.answer.status < 300) w.sent.push({ to: id, note: text, from, title }); return w.answer; },
   };
   const link = { row, projectGithub: (id) => id === P && w.repo ? { repo: w.repo } : undefined,
-    chatsAt: (of, archived = false) => db.prepare('SELECT id, branch FROM conversations WHERE archived = ?').all(archived ? 1 : 0).filter((c) => of(c.id)).map((c) => ({ id: c.id, folder: '/x', branch: c.branch })) };
+    chatsAt: (of = () => true, archived = false) => db.prepare('SELECT id, branch FROM conversations WHERE archived = ?').all(archived ? 1 : 0).filter((c) => of(c.id)).map((c) => ({ id: c.id, folder: w.folders[c.id] ?? '/x', branch: c.branch })) };
   const linkedRepo = (id) => row(id) ? link.projectGithub(row(id).project)?.repo ?? null : link.projectGithub(id)?.repo;
   const review = createPrReview({ db, chat, link, linkedRepo, every: 0 });
   const read = (n = '13', id = P) => review.read(id, n), act = (body, n = '13') => review.act(P, n, body);
@@ -91,9 +91,15 @@ test('a pull request names its chat: worker link, opened by P9, branch, remember
   assert.deepEqual(await of('13'), [null, null], 'no chat was on that branch');
   s.add('Unlinked project', { branch: 'fix-cards', project: s.Q });
   assert.deepEqual(await of('13'), [null, null], 'a chat of a project not linked to it does not count');
-  const old = s.add('Archived', { branch: 'fix-cards', archived: 1 });
+  const old = s.add('Archived', { branch: 'fix-cards', archived: 1 }), kept = () => s.db.prepare("SELECT key FROM prefs WHERE key LIKE 'pr-chat:%'").all().length;
   assert.deepEqual([(await s.read()).chat, (await s.read()).how], [{ id: old, title: 'Archived', archived: true }, 'branch'], 'an archived chat when it is all there is');
-  s.add('First', { branch: 'fix-cards' }); const last = s.add('Second', { branch: 'fix-cards' });
+  s.db.exec('DELETE FROM prefs'); const lists = s.w.lists;
+  const first = s.add('First', { branch: 'fix-cards' }); const last = s.add('Second', { branch: 'fix-cards' });
+  for (let n = 1; n <= 50; n++) assert.equal(s.review.find(REPO, n, 'fix-cards', true).chat.id, last);
+  assert.deepEqual([kept(), s.w.lists - lists], [0, 1], 'a whole list keeps nothing and reads the chats once');
+  s.edit(first, { used: 100 }); await 0;
+  assert.equal(s.review.find(REPO, 13, 'fix-cards', true).chat.id, first, 'so the chat used since is named');
+  s.edit(first, { used: 0 });
   assert.deepEqual(await of('13'), ['Second', 'branch'], 'of two, the one used last');
   s.edit(last, { branch: 'main' });
   assert.deepEqual(await of('13'), ['Second', 'branch'], 'remembered after its branch is gone');
@@ -114,6 +120,15 @@ test('a pull request names its chat: worker link, opened by P9, branch, remember
   assert.equal((await s.read('99')).error, 'github-reference-unavailable');
   assert.equal((await s.read('13', randomUUID())).status, 404);
   assert.deepEqual(await s.gh.wrote(), [], 'reading and picking write nothing to GitHub');
+});
+
+test('everyone on a branch: a chat outside the project too, when its folder is a checkout of the repository', async (t) => {
+  const s = await setup(t, {}), git = async (url) => { const dir = await mkdtemp(path.join(s.gh.bin, 'repo-')); execFileSync('git', ['init', '-q'], { cwd: dir }); execFileSync('git', ['remote', 'add', 'origin', url], { cwd: dir }); return dir; };
+  s.add('Linked', { branch: 'fix-cards' }); s.add('Elsewhere', { branch: 'main' });
+  const loose = s.add('Loose', { branch: 'fix-cards', project: null }), other = s.add('Other', { branch: 'fix-cards', project: null });
+  s.add('Gone', { branch: 'fix-cards', project: null }); s.add('Archived', { branch: 'fix-cards', archived: 1 });
+  s.w.folders = { [loose]: await git('https://github.com/Example/Shop.git'), [other]: await git('https://github.com/example/tools.git') };
+  assert.deepEqual((await s.review.allOn(REPO, 'fix-cards')).map((c) => c.title), ['Loose', 'Linked']);
 });
 
 test('Approve says what happens about merging, to the right chat, once; nothing goes when the PR moved', async (t) => {
@@ -337,9 +352,9 @@ test('the daemon delivers it as the user\'s message, keeps the project\'s choice
   }
   const entry = JSON.parse((await events(instance, chat)).find((e) => e.data?.content?.text?.startsWith('mcp:')).data.content.text.slice(4))[0];
   const token = entry.env.find((e) => e.name === 'P9_MCP_TOKEN').value;
-  for (const [route, method] of [at, `/chat/${chat}/github/13/comments`, `/chat/${chat}/github/13/checks`].flatMap((r) => [[r, 'GET'], [r, 'POST']])) {
+  for (const [route, method] of [at, `/chat/${chat}/github/13/comments`, `/chat/${chat}/github/13/checks`, '/pr-words', '/pr-dismissed'].flatMap((r) => [[r, 'GET'], [r, 'POST']])) {
     const r = await http({ socketPath: instance.credentials.socketPath, route, method, headers: { 'x-p9-mcp': token, 'content-type': 'application/json' }, ...(method === 'POST' && { body: '{}' }) });
     assert.equal(r.status, 401, `${method} ${route}`);
   }
-  for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /pr-review|prReview|\/review['"`]|pr-comments|prComments|\/comments['"`]|pr-checks|prChecks|\/checks['"`]/, file);
+  for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /pr-review|prReview|\/review['"`]|pr-comments|prComments|\/comments['"`]|pr-checks|prChecks|\/checks['"`]|pr-words|prWords|pr-dismissed|prDismissed/i, file);
 });

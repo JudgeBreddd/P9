@@ -7,8 +7,9 @@
 # A release (AU3): create the GitHub release first (a draft is fine, and keeps it from apps until every file is there),
 # then push its v* tag, or run this by hand (Actions -> Installers -> Run workflow) with the tag. It builds that tag,
 # attaches the installers, their .blockmap and SHA256SUMS-x64, -arm64 and -linux-x64, and only then the update feeds
-# (latest.yml, latest-linux.yml), so an app is never offered a version whose files are not all there. One installer
-# failing attaches no feed. Installed apps take only a published release that is not a pre-release (Stable channel),
+# (latest.yml, latest-linux.yml, latest-mac.yml), so an app is never offered a version whose files are not all there. One installer
+# failing attaches no feed, but a nightly goes out without the Mac when a Mac build fails (the feed job).
+# Installed apps take only a published release that is not a pre-release (Stable channel),
 # unless Nightly builds is on in Settings > Maintenance (0.1.8 O2), which takes pre-releases too.
 # Tags before v0.1.2 lack the packaging fix and fail on this machine (the NSIS 260-character path).
 # A candidate (Run workflow with a version, e.g. 0.1.5-rc.1, and no tag): the check build with that version, set here for
@@ -54,6 +55,10 @@ on:
     secrets:
       P9_PING_URL:
         required: false
+    outputs:
+      attached:
+        description: "'true' once every Windows and Linux file and the update feeds are on the release"
+        value: ${{ jobs.feed.outputs.attached }}
 
 permissions:
   contents: write
@@ -1115,12 +1120,86 @@ jobs:
             dist/linux/SHA256SUMS-linux-x64
           retention-days: 14
 
-  # AU3: the update feeds, attached last and only when every installer is on the release (a failed job skips this one).
-  feed:
-    needs: [installer, appimage]
+  # O600: the Mac's two files for each chip, each built and used on a Mac of its own (mac-app.yaml runs the same check on a
+  # change). A release only: a check run has mac-app.yaml's.
+  mac:
     if: inputs.tag != '' || github.ref_type == 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, arch: x64 }
+          - { os: macos-15, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-mac-${{ matrix.arch }}
+      cancel-in-progress: false
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      P9_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+      - name: The release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$TAG" --json tagName > /dev/null || { echo "::error::Create the GitHub release for $TAG first (a draft is fine), then run this again"; exit 1; }
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+          cache: pnpm
+      - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
+      - name: Candidate version
+        env:
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          version=$(node scripts/candidate-version.mjs "$VERSION" "$TAG" "$NOTES")
+          npm pkg set "version=$version"
+          if [ -n "$NOTES" ]; then
+            node scripts/nightly.mjs whats-new "$version" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
+            mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
+          fi
+      - run: pnpm package:mac
+        env:
+          P9_PING_URL: ${{ secrets.P9_PING_URL }}
+      - name: Install it, use it, update it
+        run: node scripts/mac-check.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-check-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/mac-check
+            !${{ runner.temp }}/mac-check/keys
+          retention-days: 14
+      - run: cat "dist/mac/SHA256SUMS-mac-$P9_ARCH" dist/mac/latest-mac.yml
+      # Last, so it exists only for a chip whose build passed: the feed job puts both chips' files on the release, or neither's.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: feed-mac-${{ matrix.arch }}
+          path: |
+            dist/mac/*.dmg
+            dist/mac/*.zip
+            dist/mac/*.zip.blockmap
+            dist/mac/SHA256SUMS-mac-${{ matrix.arch }}
+            dist/mac/latest-mac.yml
+          if-no-files-found: error
+          retention-days: 30
+
+  # AU3: the update feeds, attached last and only when every Windows and Linux installer is on the release (a failed job
+  # skips this one). A nightly goes on without the Mac when a Mac build failed or GitHub had no Mac to run it on; a stable
+  # release stops here until the Mac jobs are rerun.
+  feed:
+    needs: [installer, appimage, mac]
+    if: ${{ !cancelled() && (inputs.tag != '' || github.ref_type == 'tag') && needs.installer.result == 'success' && needs.appimage.result == 'success' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 20
+    outputs:
+      attached: ${{ steps.attach.outputs.attached }}
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
@@ -1135,7 +1214,8 @@ jobs:
         with:
           pattern: feed-*
           path: feed
-      - name: Attach the update feeds
+      - name: Attach the Mac files and the update feeds
+        id: attach
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}
@@ -1144,5 +1224,14 @@ jobs:
           mkdir -p out
           node scripts/merge-latest.mjs out/latest.yml feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
           cp feed/feed-linux-x64/latest-linux.yml out/
-          cat out/latest.yml out/latest-linux.yml
-          gh release upload "$TAG" out/latest.yml out/latest-linux.yml --clobber
+          if [ -f feed/feed-mac-x64/latest-mac.yml ] && [ -f feed/feed-mac-arm64/latest-mac.yml ]; then
+            node scripts/merge-latest.mjs out/latest-mac.yml feed/feed-mac-x64/latest-mac.yml feed/feed-mac-arm64/latest-mac.yml
+            gh release upload "$TAG" feed/feed-mac-*/*.dmg feed/feed-mac-*/*.zip feed/feed-mac-*/*.zip.blockmap feed/feed-mac-*/SHA256SUMS-mac-* --clobber
+          elif [ -z "$NOTES" ]; then
+            echo "::error::A Mac build is missing: rerun the failed Mac jobs, then this one"; exit 1
+          else
+            echo "::warning::$TAG goes out for Windows and Linux only: a Mac build is missing"
+          fi
+          cat out/*.yml
+          gh release upload "$TAG" out/*.yml --clobber
+          echo "attached=true" >> "$GITHUB_OUTPUT"

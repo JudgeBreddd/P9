@@ -1817,9 +1817,12 @@ test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops termi
   await picker.waitFor();
   assert.equal(await picker.getByRole('menuitemradio').count(), 2, 'both terminals are in the picker');
   assert.equal(await picker.getByRole('menuitemradio', { checked: true }).count(), 1);
-  // Two terminals made within the same minute read apart, and the picker's time is the button's, in one format.
+  // Two terminals made within the same minute read apart (two made in the same second share a name: by id they are still two), and
+  // the picker's time is the button's, in one format.
   const names = await picker.getByRole('menuitemradio').allInnerTexts(), open = (await choose.innerText()).replace('Terminal · ', '').trim();
-  assert.equal(new Set(names).size, 2, 'the two terminals read apart: ' + names.join(' | '));
+  const seconds = (await server.desk('/terminals')).body.terminals.filter((x) => x.id === first[0] || x.id === made[0]).map((x) => Math.floor(x.created / 1000));
+  assert.equal(seconds.length, 2);
+  assert.equal(new Set(names).size, new Set(seconds).size, 'the two terminals read apart: ' + names.join(' | '));
   assert.ok((await picker.getByRole('menuitemradio', { checked: true }).innerText()).includes(open), `the button's ${open} is in the open terminal's picker name`);
   for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: 844 });
@@ -2962,6 +2965,9 @@ test('the phone\'s /next reads its app files once; a next open, a reload or a ne
   };
   // phonePage loaded /next twice already (sign-in, then the CSRF reload); the worker takes the page over and keeps the files.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 20000 });
+  // The click-only code loads a little after the page (live-store.mjs run): the worker keeps it too, so it is read once like the rest.
+  const clickCode = () => page.evaluate(async () => { for (const key of await caches.keys()) if ((await (await caches.open(key)).keys()).some((r) => /\/store-clicks[-.]/.test(r.url))) return true; return false; });
+  for (let i = 0; !(await clickCode()); i++) { assert.ok(i < 100, 'the worker keeps the click-only code'); await page.waitForTimeout(200); }
   assert.equal(await load('next-open', () => page.goto(server.origin + '/next/')), 0, 'a next open reads no app file again');
   assert.equal(await load('reload', () => page.reload()), 0, 'a reload reads no app file again');
   assert.equal(await load('new-login', async () => { await page.goto(server.origin + '/login'); await page.goto(server.origin + '/next/'); }), 0, 'a new sign-in reads no app file again');
@@ -3067,6 +3073,8 @@ test('a phone turns alerts on in Settings, picks what it gets, and turns them of
   const { page } = device, errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await device.context.addInitScript(pushStandIn);
+  // As an iPhone, whose own Settings hold how alerts look and sound, until the last step.
+  await device.context.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => (localStorage.getItem('t-linux') ? 'Mozilla/5.0 (X11; Linux x86_64)' : 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)') }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(server.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
@@ -3092,16 +3100,31 @@ test('a phone turns alerts on in Settings, picks what it gets, and turns them of
   await page.waitForTimeout(1500);
   assert.equal(await offer.count(), 0, 'offered once');
 
-  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  // Turned on from the offer, it says which part is set in P9 and which in the device's own Settings.
+  await page.evaluate(() => localStorage.removeItem('p9-push-offered'));
+  await page.reload();
+  await offer.filter({ hasText: 'in P9, under Settings > Alerts' }).getByRole('button', { name: 'Turn on' }).click({ timeout: 30000 });
+  await page.locator('[data-slot="toast"]').filter({ hasText: 'Alerts are on' }).filter({ hasText: 'in P9, under Settings > Alerts' }).filter({ hasText: "this device's own Settings app, under Notifications, then P9" }).waitFor({ timeout: 15000 });
+  await bothThemes(page, 'phone-next-alerts-turned-on');
+  await page.evaluate(() => { for (const k of ['p9-push', 't-said']) localStorage.removeItem(k); });
+  await server.remote('/push/off', { method: 'POST', session, body: {} });
+  await page.reload();
+  await page.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 30000 });
+
   const win = page.locator('[data-slot="settings-window"]'), alerts = win.locator('[data-slot="settings-alerts"]');
-  await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Alerts', exact: true }).click();
+  const openAlerts = async () => {
+    await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Alerts', exact: true }).click();
+  };
+  await openAlerts();
   await alerts.getByRole('button', { name: 'Turn on alerts' }).waitFor({ timeout: 15000 });
   assert.equal(await alerts.getByRole('checkbox').count(), 0, 'no switches while off');
   await bothThemes(page, 'phone-next-alerts-off');
   await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
   const box = (name) => alerts.getByRole('checkbox', { name });
   await box('A chat needs you').waitFor({ timeout: 15000 });
+  await alerts.getByText("Sound and banners are set in this device's own Settings app, under Notifications, then P9.").waitFor();
   assert.deepEqual(await Promise.all(['A chat needs you', 'A new Ask', 'A chat finished or failed'].map((n) => box(n).isChecked())), [true, true, false]);
   assert.equal(await page.evaluate(() => window.asked), 1);
   await box('A chat finished or failed').click();
@@ -3117,11 +3140,21 @@ test('a phone turns alerts on in Settings, picks what it gets, and turns them of
   // A no is not asked again; the page says where to change it.
   await page.evaluate(() => { localStorage.setItem('t-answer', 'denied'); });
   await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
-  const blocked = alerts.getByText('This browser blocks alerts from P9.', { exact: false });
+  const blocked = alerts.getByText('Alerts are off for P9 on this device.', { exact: false });
   await blocked.first().waitFor({ timeout: 15000 });
   await alerts.getByRole('button', { name: 'Turn on alerts' }).waitFor({ state: 'detached', timeout: 15000 });
   assert.equal(await blocked.count(), 1, 'said once');
   await bothThemes(page, 'phone-next-alerts-blocked');
+  // Any other browser: the words name the browser's settings, not an iPhone's.
+  await page.evaluate(() => localStorage.setItem('t-linux', '1'));
+  await page.reload();
+  await openAlerts();
+  await alerts.getByText('This browser blocks alerts from P9.', { exact: false }).waitFor({ timeout: 15000 });
+  await page.evaluate(() => { localStorage.removeItem('t-answer'); localStorage.setItem('t-said', 'granted'); });
+  await page.reload();
+  await openAlerts();
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
+  await alerts.getByText("Sound and banners are set in this device's or browser's own notification settings.").waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });
 

@@ -62,7 +62,7 @@ function Options<T extends string>({ label, value, set, options }: { label: stri
   </div>
 }
 
-export function GithubReview({ number, repo, head, open, author, chatId, call, unarchive, openChat, refresh, found }: {
+export function GithubReview({ number, repo, head, open, author, chatId, call, unarchive, openChat, refresh, found, picked }: {
   number: number
   repo: string
   /** The commit the view shows: what an approval covers. */
@@ -79,6 +79,8 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   refresh: () => void
   /** This view's Ask goes to the chat it was opened from. */
   found: (same: boolean) => void
+  /** The user chose its chat. */
+  picked: () => void
 }) {
   const [answer, setAnswer] = React.useState<ReviewAnswer | null>(null)
   const [attempt, setAttempt] = React.useState(0)
@@ -134,7 +136,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   }
   const pick = async (id: string) => {
     const r = await run({ act: "pick", chat: id || null })
-    if (r.status === 200) { setAnswer(r); setAsk(null) } else setError(reason(r))
+    if (r.status === 200) { setAnswer(r); setAsk(null); picked() } else setError(reason(r))
   }
   const act = async (p: () => Promise<ReviewAnswer>) => { setBusy(true); setError(""); const r = await p().catch(() => ({}) as ReviewAnswer); setBusy(false); if (r.status !== 200) setError(reason(r)); setAttempt((n) => n + 1) }
   const goto = (c: Chat) => <Button type="button" variant="link" size="xs" data-slot="pr-chat-open" disabled={!openChat} onClick={() => openChat?.(c.id)} className="min-w-0 max-w-full shrink px-0 pointer-coarse:h-9"><span className="truncate">{titled(c)}</span></Button>

@@ -459,3 +459,50 @@ test('chat-events: the agent\'s guess at the next message is kept on the chat un
   }
   assert.ok(!s.events.some((e) => JSON.stringify(e).includes('again')), 'the guess is no line in the chat');
 });
+
+test('chat-events: a cancelled switch split across Show earlier leaves no divider, and an older page\'s divider names the model switched to', () => {
+  const ev = (type, data, cursor) => ({ conversation: 'c1', type, data, at: cursor, cursor });
+  const dividers = (s) => s.events.filter((e) => e.t === 'switched');
+  // The page break falls between a switch and the switch straight back: the pair meets when the older page joins.
+  const s = chat(), old = chat();
+  applyEvent(s, ev('switched', { from: 'claude', to: 'codex', mode: 'Ask', by: 'user', resumes: true }, 21));
+  applyEvent(s, ev('user', { text: 'carry on' }, 22));
+  for (const e of [ev('user', { text: 'go' }, 5), ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 20)]) applyEvent(old, e, old);
+  prependPage(s, old);
+  assert.deepEqual([dividers(s).length, s.events.map((e) => e.t)], [0, ['user', 'user']]);
+  // A switch that stood is still drawn, and the first model list after it is the new agent's.
+  const t = chat(), before = chat();
+  applyEvent(t, ev('user', { text: 'later' }, 40));
+  for (const e of [ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 30),
+    ev('config', { model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }] } }, 31)]) applyEvent(before, e, before);
+  prependPage(t, before);
+  assert.deepEqual(dividers(t).map((d) => [d.to, d.toModel]), [['claude', 'Deep']]);
+  // A model picked for the new agent's first message: the agent reports its default first and the pick after it. The
+  // divider names the pick, live and in an older page, and a model picked once the agent has answered leaves it alone.
+  const options = [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }], lists = (current, cursor) => ev('config', { model: { current, options } }, cursor);
+  const picked = [ev('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'before' } }, 49), ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 50),
+    ev('user', { text: 'go' }, 51), lists('deep', 52), lists('quick', 53), ev('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' } }, 54), ev('turn-end', { stopReason: 'end_turn' }, 55), lists('deep', 56)];
+  const live = chat(), page = chat(), under = chat();
+  for (const e of picked) { applyEvent(live, e); applyEvent(page, e, page); }
+  prependPage(under, page);
+  assert.deepEqual([dividers(live).map((d) => d.toModel), dividers(under).map((d) => d.toModel), live.model], [['Quick'], ['Quick'], 'Deep']);
+});
+
+test('chat-events: the handover the agent a switched chat left wrote goes on that switch\'s divider, on an older page too', () => {
+  const ev = (type, data, cursor) => ({ conversation: 'c1', type, data, at: cursor, cursor });
+  const sw = ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 10);
+  const wrote = (s) => s.events.filter((e) => e.t === 'switched').map((e) => e.wrote);
+  const s = chat();
+  for (const e of [sw, ev('user', { text: 'go' }, 11), ev('handing', {}, 12)]) applyEvent(s, e);
+  assert.deepEqual(wrote(s), [1], 'being written');
+  applyEvent(s, ev('handover', { by: 'agent', text: 'Objective: ship it' }, 13));
+  assert.deepEqual([wrote(s), s.events.map((e) => e.t)], [[{ by: 'agent', text: 'Objective: ship it' }], ['switched', 'user']], 'neither event is a line of its own');
+  // The page break falls between the switch and what was written for it: the older page's divider gets it, and only that page's.
+  const t = chat(), old = chat(), older = chat();
+  for (const e of [ev('handing', {}, 12), ev('handover', { by: 'p9', why: 'timeout' }, 13)]) applyEvent(t, e);
+  for (const e of [ev('user', { text: 'first' }, 5), sw]) applyEvent(old, e, old);
+  applyEvent(older, ev('switched', { from: 'claude', to: 'codex', mode: 'Ask', by: 'user', handover: 'Handover from Claude' }, 2), older);
+  prependPage(t, old); prependPage(t, older);
+  assert.deepEqual(wrote(t), [undefined, { by: 'p9', why: 'timeout' }]);
+});
+

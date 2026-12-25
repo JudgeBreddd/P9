@@ -4895,9 +4895,10 @@ test('live store: the model menu shows the agent\'s live models and effort, and 
   const b = bridge({ lists, act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'claude', name: 'Claude Code', short: 'Claude' }, { id: 'codex', name: 'Codex' }] } } : a === 'prompt' && { status: 202, body: {} } });
   const store = await opened(b);
   t.after(() => { store.stop(); b.push(); });
-  let s = store.getState();
-  assert.deepEqual(s.models.map(m => [m.id, m.name, m.agentId, m.shortcut]), [['deep', 'Deep', 'claude', ''], ['quick', 'Quick', 'claude', '']], 'the chat agent\'s models, nothing fake');
-  assert.deepEqual(s.agents.map(a => a.id), ['claude'], 'only the chat\'s own agent (changing agent is its own row)');
+  // A started chat's other agents come with the switch's part, which the store reads when the menu is first drawn.
+  let s = await until(store, x => x.models.some(m => m.agentId === 'codex'));
+  assert.deepEqual(s.models.map(m => [m.id, m.name, m.agentId, m.shortcut]), [['deep', 'Deep', 'claude', ''], ['quick', 'Quick', 'claude', ''], ['codex\n', 'Default model', 'codex', '']], 'the chat agent\'s models, nothing fake; the other agent has no list yet, so its default');
+  assert.deepEqual(s.agents.map(a => a.id), ['claude', 'codex'], 'the chat\'s own agent first, then the one it could switch to');
   // The chat has not reported what it is on: the agent's choices are offered, none is named as its own.
   assert.deepEqual([s.modelConfig.modelId, s.modelConfig.effort, s.modelMenu.efforts.map(e => e.label), s.modelMenu.speeds, s.modelMenu.permission], ['', '', ['Low', 'High'], [], false]);
   assert.equal(s.modelMenu.note, "Reading Claude's models…", 'a list still loading says so');
@@ -4929,7 +4930,7 @@ test('live store: the model menu shows the agent\'s live models and effort, and 
   assert.equal(s.modelMenu.note, 'This chat was on Quick, which Claude no longer lists. Pick one of these.');
   // A star is kept for that agent's model.
   store.toggleFavoriteModel('deep');
-  assert.deepEqual(store.getState().models.map(m => m.favorite), [true]);
+  assert.deepEqual(store.getState().models.map(m => [m.id, m.favorite]), [['deep', true], ['codex\n', false]]);
 });
 
 test('live store: the model menu reads every agent\'s list, keeps a profile chat on its model, a pick survives a slow history, and only the chat\'s own report ends a pick', async (t) => {
@@ -5492,7 +5493,7 @@ test('live store: a mode list the lists\' read finds is offered once that read e
 
 // An empty chat and a started one on codex; 'other' is a second agent with its own models.
 
-test('live store: an empty chat changes agent by being replaced (its box moved first, the model sent); a started chat keeps its agent', async (t) => {
+test('live store: an empty chat changes agent by being replaced (its box moved first, the model sent); a started chat is asked before it switches', async (t) => {
   const E = 'chat-s1', S = 'chat-s2';
   const list = [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0 + 5000, state: 'idle' },
     { id: S, provider: 'codex', title: 'Started', folder: '/w', created: T0, used: T0, state: 'idle' }];
@@ -5519,10 +5520,12 @@ test('live store: an empty chat changes agent by being replaced (its box moved f
   assert.equal(await store.sendMessage(N0, 'First'), null);
   assert.equal(sends(b).at(-1).model, 'y', 'the model picked with the agent goes with the first message');
   store.selectChat(S); await until(store, s => s.activeChatId === S && s.chats.find(c => c.id === S).loading === false);
-  assert.deepEqual(store.getState().agents.map(a => a.id), ['codex'], 'a started chat offers only its own agent');
-  assert.ok(!store.getState().models.some(m => m.agentId === 'other'));
-  const n = b.calls.length; store.setModelConfig({ modelId: 'x', agentId: 'other' }); await new Promise(r => setTimeout(r, 50));
-  assert.ok(!b.calls.slice(n).some(([a]) => a === 'create'), 'a started chat is not replaced');
+  assert.deepEqual(store.getState().agents.map(a => a.id), ['codex', 'other'], 'a started chat offers the other agent too, after its own');
+  const n = b.calls.length; store.setModelConfig({ modelId: 'other\nx', agentId: 'other' }); await new Promise(r => setTimeout(r, 50));
+  assert.equal(store.getState().switchAsk?.title, 'Switch this chat to Other?', 'a pick there asks first');
+  store.answerSwitch('no');
+  assert.ok(!b.calls.slice(n).some(([a]) => a === 'create' || a === 'switch'), 'a started chat is not replaced, and not switched without a yes');
+  assert.equal(store.getState().modelConfig.agentId, 'codex');
 });
 
 test('live store: an agent change the daemon refuses to finish (a message got there first) keeps the chat and says so', async (t) => {
@@ -5577,7 +5580,7 @@ test('live store: an empty chat offers each provider profile and its models; pic
   assert.deepEqual([made.provider, made.profile, made.model], ['claude', 'pr1', 'm2']);
 });
 
-test('live store: an empty profile chat may take another of the profile\'s models (a new chat); a started one keeps its one model', async (t) => {
+test('live store: an empty profile chat may take another of the profile\'s models (a new chat); a started one is asked before it switches to it', async (t) => {
   const P = 'chat-s4', Q = 'chat-s5', pr = { id: 'pr1', name: 'Router', model: 'm1' };
   const list = [{ id: P, provider: 'claude', title: 'Profile', folder: '/w', created: T0, used: T0 + 5000, state: 'idle', profile: pr },
     { id: Q, provider: 'claude', title: 'Profile started', folder: '/w', created: T0, used: T0, state: 'idle', profile: pr }];
@@ -5592,7 +5595,13 @@ test('live store: an empty profile chat may take another of the profile\'s model
   assert.deepEqual([made.provider, made.profile, made.model], ['claude', 'pr1', 'm2']);
   assert.equal(store.getState().modelConfig.modelId, 'm2');
   store.selectChat(Q); await until(store, s => s.activeChatId === Q && s.chats.find(c => c.id === Q).loading === false);
-  assert.deepEqual(store.getState().models.map(m => m.id), ['m1'], 'a started profile chat keeps its one model');
+  const ids = store.getState().models.map(m => m.id);
+  assert.deepEqual([ids[0], ids.filter(i => !i.includes('\n'))], ['m1', ['m1']], 'a started profile chat\'s own model is its one model');
+  assert.ok(ids.includes('profile:pr1\nm2'), 'the profile\'s other model is another agent\'s row: ' + ids);
+  const n = b.calls.length; store.setModelConfig({ modelId: 'profile:pr1\nm2', agentId: 'profile:pr1' });
+  assert.match(store.getState().switchAsk?.title ?? '', /^Switch this chat to /, 'a pick there asks first');
+  store.answerSwitch('no');
+  assert.ok(!b.calls.slice(n).some(([a]) => a === 'create' || a === 'switch'), 'and nothing is made or switched without a yes');
 });
 
 // A send the daemon never settles (it answers outcome-unknown under the one ID until the send's cap) says it is still not

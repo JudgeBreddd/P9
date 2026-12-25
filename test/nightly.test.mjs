@@ -1,7 +1,7 @@
 // The scheduled nightly's decisions: whether to cut, which version, and which update lines it carries.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -270,11 +270,15 @@ test('publishes only a draft whose feeds name this version and the files on it, 
   const assets = draftFiles(v).map(name => ({ name, size: 100 }));
   const hex = c => c.repeat(64), b64 = c => Buffer.from(c.repeat(128), 'hex').toString('base64');
   const hashes = { [exe('x64')]: { sha256: hex('a'), sha512: b64('1') }, [exe('arm64')]: { sha256: hex('b'), sha512: b64('2') }, [app]: { sha256: hex('c'), sha512: b64('3') } };
+  const mac = ['x64.zip', 'intel.dmg', 'arm64.zip', 'apple-chip.dmg'].map(end => `p9-event-horizon-${v}-mac-${end}`);
+  mac.forEach((name, i) => { hashes[name] = { sha256: hex('4567'[i]), sha512: b64('4567'[i]) }; });
   const entry = name => `  - url: ${name}\n    sha512: ${hashes[name].sha512}\n    size: 100\n`;
   const files = {
     'latest.yml': `version: ${v}\nfiles:\n${entry(exe('x64'))}${entry(exe('arm64'))}path: ${exe('x64')}\nsha512: ${b64('1')}\nreleaseDate: '2026-12-04T09:00:00.000Z'\n`,
     'latest-linux.yml': `version: ${v}\nfiles:\n${entry(app)}    blockMapSize: 9\npath: ${app}\nsha512: ${b64('3')}\n`,
     'SHA256SUMS-x64': `${hex('a')}  ${exe('x64')}\n`, 'SHA256SUMS-arm64': `${hex('b')}  ${exe('arm64')}\n`, 'SHA256SUMS-linux-x64': `${hex('c')}  ${app}\n`,
+    'latest-mac.yml': `version: ${v}\nfiles:\n${mac.map(entry).join('')}path: ${mac[0]}\nsha512: ${b64('4')}\n`,
+    'SHA256SUMS-mac-x64': `${hex('5')}  ${mac[1]}\n${hex('4')}  ${mac[0]}\n`, 'SHA256SUMS-mac-arm64': `${hex('7')}  ${mac[3]}\n${hex('6')}  ${mac[2]}\n`,
   };
   assert.deepEqual(checkDraft(v, assets, files, hashes), []);
   const bad = (change, why, h = hashes) => assert.match(checkDraft(v, assets, { ...files, ...change }, h).join('\n'), why);
@@ -284,15 +288,25 @@ test('publishes only a draft whose feeds name this version and the files on it, 
   bad({ 'latest.yml': files['latest.yml'].replace(entry(exe('arm64')), '') }, /latest\.yml lists .*x64\.exe, not/);
   bad({ 'SHA256SUMS-x64': `${hex('d')}  ${exe('x64')}\n` }, /SHA256SUMS-x64's .* is not the file on the draft/);
   bad({ 'SHA256SUMS-arm64': '' }, /SHA256SUMS-arm64 does not list/);
+  // One chip's feed never merged in: that chip's Macs would find no update. And a .dmg is not what the updater takes.
+  bad({ 'latest-mac.yml': files['latest-mac.yml'].replace(entry(mac[2]) + entry(mac[3]), '') }, /latest-mac\.yml lists .*, not .*mac-arm64\.zip/);
+  bad({ 'latest-mac.yml': files['latest-mac.yml'].replace(/^path: .*$/m, 'path: ' + mac[1]) }, /latest-mac\.yml's path is .*intel\.dmg/);
+  bad({ 'SHA256SUMS-mac-arm64': `${hex('6')}  ${mac[2]}\n` }, /SHA256SUMS-mac-arm64 does not list .*apple-chip\.dmg/);
   // A feed whose sha512 is not the installer's: the app would refuse the download.
   bad({ 'latest.yml': files['latest.yml'].replace(`sha512: ${b64('2')}`, `sha512: ${b64('9')}`) }, /latest\.yml's sha512 for .*arm64\.exe is /);
   bad({ 'latest-linux.yml': files['latest-linux.yml'].replace(/^sha512: .*$/m, `sha512: ${b64('9')}`) }, /latest-linux\.yml's sha512 for .*AppImage is /);
   bad({}, /sha512 for .*x64\.exe is .*not the file's \(not downloaded\)/, { ...hashes, [exe('x64')]: undefined });
   assert.match(checkDraft(v, assets.filter(a => a.name !== 'latest.yml'), files, hashes).join(), /latest\.yml is not on the draft/);
+  // A nightly whose Mac build failed goes out with none of the Mac's files, never with some of them.
+  const noMac = assets.filter(a => !a.name.includes('-mac')), { 'latest-mac.yml': _, 'SHA256SUMS-mac-x64': _x, 'SHA256SUMS-mac-arm64': _a, ...others } = files;
+  assert.equal(noMac.length, assets.length - 9);
+  assert.deepEqual(checkDraft(v, noMac, others, hashes), []);
+  assert.match(checkDraft(v, [...noMac, { name: mac[0], size: 100 }], others, hashes).join('\n'), /latest-mac\.yml is not on the draft/);
+  assert.match(checkDraft(v, noMac.filter(a => a.name !== app), others, hashes).join('\n'), /AppImage is not on the draft/);
   // The command line: sha256sum and sha512sum output (hex) for the downloaded installers.
   const sums = (key, text) => Object.entries(hashes).map(([name, h]) => `${text(h[key])}  ${name}`).join('\n');
   const args = ['scripts/nightly.mjs', 'check-draft', v, JSON.stringify(assets), sums('sha256', x => x), sums('sha512', x => Buffer.from(x, 'base64').toString('hex')),
-    ...['latest.yml', 'latest-linux.yml', 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64'].map(name => files[name])];
+    ...['latest.yml', 'latest-linux.yml', 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64', 'latest-mac.yml', 'SHA256SUMS-mac-x64', 'SHA256SUMS-mac-arm64'].map(name => files[name])];
   assert.equal((await run(process.execPath, args, { cwd: root })).stdout, '');
   args[6] = args[6].replace(b64('2'), b64('9'));
   await assert.rejects(run(process.execPath, args, { cwd: root }), error => error.code === 1 && /::error::latest\.yml's sha512 for .*arm64/.test(error.stdout));
@@ -331,7 +345,7 @@ const calls = async dir => (await readFile(path.join(dir, 'calls'), 'utf8').catc
 test('a retry never writes to a published nightly: each upload checks its release is still a draft', async () => {
   const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
   const uploads = runBlocks(yaml, 'gh release upload');
-  assert.equal(uploads.length, 3, 'the Windows, AppImage and feed uploads');
+  assert.equal(uploads.length, 3, 'the Windows and AppImage uploads, and the feed job\'s with the Mac files');
   for (const block of uploads) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-upload-'));
     try {
@@ -343,9 +357,44 @@ test('a retry never writes to a published nightly: each upload checks its releas
       assert.ok(!(await calls(dir)).some(call => call.startsWith('release upload')), block);
       await go({ NOTES: '[]', DRAFT: 'true' });
       await go({ NOTES: '', DRAFT: 'false' });
-      assert.deepEqual((await calls(dir)).filter(call => call.startsWith('release upload')).length, 2, 'a nightly draft and a tag build upload');
+      assert.deepEqual((await calls(dir)).filter(call => call.startsWith('release upload')).length, 2 * block.split('gh release upload').slice(1).length, 'a nightly draft and a tag build upload');
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
+});
+
+test('a nightly goes out without the Mac when a Mac build is missing, with both chips\' files or neither\'s; a stable release waits', async () => {
+  const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
+  const [block] = runBlocks(yaml, 'merge-latest.mjs out/latest-mac.yml');
+  const go = async (chips, NOTES) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-feed-'));
+    try {
+      await fakeGh(dir);
+      await mkdir(path.join(dir, 'scripts'));
+      await copyFile(path.join(root, 'scripts/merge-latest.mjs'), path.join(dir, 'scripts/merge-latest.mjs'));
+      const put = async (name, files) => { await mkdir(path.join(dir, 'feed', name), { recursive: true }); for (const file of files) await writeFile(path.join(dir, 'feed', name, file), `version: 1.0.0\nfiles:\n  - url: ${name}\npath: ${name}\n`); };
+      await put('feed-windows-x64', ['latest.yml']); await put('feed-windows-arm64', ['latest.yml']); await put('feed-linux-x64', ['latest-linux.yml']);
+      for (const chip of chips) await put('feed-mac-' + chip, ['latest-mac.yml', chip + '.dmg', chip + '.zip', chip + '.zip.blockmap', 'SHA256SUMS-mac-' + chip]);
+      const result = await run('bash', ['-ec', block], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', DRAFT: 'true', NOTES, GITHUB_OUTPUT: path.join(dir, 'output') } }).then(r => ({ ...r, code: 0 }), error => error);
+      return { code: result.code, stdout: result.stdout, uploads: (await calls(dir)).filter(call => call.startsWith('release upload')).join('\n'), attached: await readFile(path.join(dir, 'output'), 'utf8').catch(() => '') };
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  };
+  const both = await go(['x64', 'arm64'], '["a"]');
+  for (const file of ['x64.dmg', 'arm64.dmg', 'x64.zip ', 'arm64.zip ', 'x64.zip.blockmap', 'arm64.zip.blockmap', 'SHA256SUMS-mac-x64', 'SHA256SUMS-mac-arm64', 'out/latest.yml', 'out/latest-linux.yml', 'out/latest-mac.yml']) assert.ok(both.uploads.includes(file), file);
+  assert.deepEqual([both.code, both.attached], [0, 'attached=true\n']);
+  for (const chips of [[], ['x64'], ['arm64']]) {
+    const nightly = await go(chips, '["a"]');
+    assert.deepEqual([nightly.code, nightly.attached, nightly.uploads], [0, 'attached=true\n', 'release upload v1.0.0 out/latest-linux.yml out/latest.yml --clobber']);
+    assert.match(nightly.stdout, /::warning::v1\.0\.0 goes out for Windows and Linux only/);
+    const stable = await go(chips, '');
+    assert.deepEqual([stable.code, stable.attached, stable.uploads], [1, '', '']);
+  }
+  // What GitHub reads, proven on GitHub: neither a failed nor a machineless Mac job may skip the feeds, the publish or mark the run failed.
+  const feed = yaml.slice(yaml.indexOf('\n  feed:'));
+  assert.match(feed, /if: \$\{\{ !cancelled\(\) && .*needs\.installer\.result == 'success' && needs\.appimage\.result == 'success' \}\}/);
+  assert.match(yaml, /value: \$\{\{ jobs\.feed\.outputs\.attached \}\}/);
+  const nightly = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
+  assert.match(nightly, /\n  publish:\n    needs: .*\n    if: \$\{\{ !cancelled\(\) && needs\.installers\.outputs\.attached == 'true' \}\}/);
+  assert.match(nightly, /\n  failed:\n    needs: .*\n    if: \$\{\{ !cancelled\(\) && needs\.publish\.result != 'success' && /);
 });
 
 test('publish: an already public release is only checked; a draft goes out only when still the newest code', async () => {
@@ -379,7 +428,7 @@ test('every file the feed job downloads outlives a rerun: kept as long as GitHub
   assert.deepEqual(patterns, ['feed-*']);
   const wanted = new RegExp(`^(${patterns.map((p) => p.replace(/[.]/g, '\\.').replace(/\*/g, '.*')).join('|')})$`);
   const uploads = steps.filter((s) => s.startsWith('uses: actions/upload-artifact')).filter((s) => wanted.test(s.match(/name: (.+)/)[1].trim()));
-  assert.equal(uploads.length, 2, 'the Windows feed (per arch) and the Linux feed');
+  assert.equal(uploads.length, 3, 'the Windows feed (per arch), the Linux feed and the Mac feed (per chip)');
   for (const s of uploads) assert.ok(Number(s.match(/retention-days: (\d+)/)?.[1]) >= 30, s.match(/name: (.+)/)[1]);
 });
 

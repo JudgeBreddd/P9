@@ -23,6 +23,7 @@ export const WHATS_NEW = {
     "A chat's menu has Send to another machine: a phone can move a chat between two linked machines.",
     "A long Claude chat waiting on your answer keeps its cache warm. Turn it off in Settings > Chat Focus.",
     "A #number in an Ask now opens that pull request or issue in P9, on the phone too.",
+    "GitHub page: Stalled lists the pull requests nobody is on, with Continue. A PR's view updates its branch and labels.",
     "A pull request and the lists of them open at once, as P9 last read them; the lists then keep up by themselves.",
     "Claude's guess at your next message shows in grey in the empty box: Tab, or a tap on the phone, puts it in.",
     "Blue is running, amber waits on you, a chat's Stop reddens when pointed at, and the Updates arrow fills as P9 downloads.",
@@ -30,5 +31,7 @@ export const WHATS_NEW = {
     "Updates: an old Claude Code or Codex no longer asks for a terminal command unless its Update button did not work.",
     "Alerts on your phone when a chat needs you, even with P9 closed. Turn them on there in Settings > Alerts.",
     "A dim picture of space glows slowly behind your chats. Turn it off in Settings > General, under Theme.",
+    "Switch a chat to another agent from its Model menu: the conversation stays, and the new agent gets a handover.",
+    "With machines linked, a chip in the message box picks where a new chat runs. Hold in Settings keeps a machine out.",
   ],
 };
