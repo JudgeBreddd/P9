@@ -1426,7 +1426,13 @@ test('/next live: a sent picture opens full size, and Esc, a click on it or a cl
   await page.mouse.move(10, 450);
   await page.mouse.down();
   await view.evaluate(el => el.getAnimations().forEach(animation => animation.finish()));
+  // It fades out at full size too: hold the closing frame and read the size it ends at.
+  await page.addStyleTag({ content: '[data-slot="picture-view"][data-closed] { animation-play-state: paused !important; }' });
   await page.mouse.up();
+  const closing = page.locator('[data-slot="picture-view"][data-closed]');
+  await closing.waitFor();
+  assert.equal(await closing.evaluate(el => { el.getAnimations().forEach(a => { a.currentTime = a.effect.getComputedTiming().endTime - 1; }); return Math.round(el.getBoundingClientRect().width); }), await page.evaluate(() => innerWidth));
+  await closing.evaluate(el => el.getAnimations().forEach(animation => animation.finish()));
   await view.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
