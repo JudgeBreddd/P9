@@ -5273,6 +5273,33 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   assert.equal(sends(b).at(-1).mode, 'Look');
 });
 
+// The agent runs another mode for the one picked and says which was asked: the chat shows the one it runs in, and the next
+// message asks for that. A pick made for a message still to go stays when the chat reports a mode nobody asked for.
+test('live store: a picked mode the agent runs another for ends there, and is not asked for again', async (t) => {
+  const A = 'chat-m13';
+  const list = [{ id: A, provider: 'twelfth', title: 'Twelfth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const agents = [{ id: 'twelfth', name: 'Twelfth', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Edit', tier: 2 }] }];
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'look', name: 'Look' })], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  const mode = () => store.getState().modelConfig.permission;
+  store.setModelConfig({ permission: 'Edit' });
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.equal(sends(b).at(-1).mode, 'Edit');
+  b.push(ev(20, A, 'mode', { mode: 'ask', name: 'Ask', asked: 'Edit' }));
+  await until(store, s => !/pending/.test(s.modelMenu.note));
+  assert.equal(mode(), 'Ask');
+  assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.divider === 'Mode is now Ask.').length, 1);
+  assert.equal(await store.sendMessage(A, 'Again'), null);
+  assert.equal(sends(b).at(-1).mode, 'Ask');
+  store.setModelConfig({ permission: 'Edit' });
+  b.push(ev(21, A, 'mode', { mode: 'look', name: 'Look' }), ev(22, A, 'session-title', {}));
+  await until(store, s => s.modelMenu.note.includes('Edit pending'));
+  assert.equal(await store.sendMessage(A, 'Now'), null);
+  assert.equal(sends(b).at(-1).mode, 'Edit');
+});
+
 // The mode a new chat starts in (startMode), from the old screen's tests of it: the last mode picked, but a loosened one
 // only after "Turn on, don't show again" (a plain Turn on was for that chat); Settings' New chats start in wins over the
 // last pick, and a chat's own pick does not change it; back to Last mode picked, the last pick wins again.

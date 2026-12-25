@@ -103,6 +103,20 @@ test('Switch: Claude to Codex and back keeps the thread; the new agent gets the 
   console.log('PASS Switch: claude -> codex (' + there.body.mode + ', handover ' + first.handover.length + ' chars, once) -> claude (resumed, delta ' + delta.length + ' chars) -> codex (resumed); read_chat reads the chat itself');
 });
 
+test('Switch: to Claude in Auto on a model without it, the chat starts in Accept edits, says so, and goes on after a restart', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  fs.writeFileSync(path.join(instance.workspace, 'no-auto-on'), 'default');
+  const id = await create(instance, { provider: 'codex' });
+  assert.equal(await turn(instance, id, 'mode', { mode: 'Auto review' }), 'mode:agent');
+  assert.equal((await switchTo(instance, id, { provider: 'claude' })).body.mode, 'Auto');
+  assert.equal(await turn(instance, id, 'mode'), 'mode:acceptEdits');
+  const told = (await events(instance, id)).filter((e) => e.type === 'mode').at(-1).data;
+  assert.deepEqual([told.name, told.asked], ['Accept edits', 'Auto']);
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  assert.equal(await turn(await restart(t, instance, 'state-no-auto'), id, 'mode'), 'mode:acceptEdits');
+});
+
 test('Switch: the mode never widens, across Claude, Antigravity, Codex and a provider profile; a failed first turn keeps the handover owed', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const id = await create(instance);

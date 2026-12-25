@@ -1905,6 +1905,64 @@ for (const { provider, name, pick, value, text, result, choose, chosen } of [
   });
 }
 
+// Claude's adapter runs Accept edits where Auto is asked for on a model without Auto. A chat that worked that way comes back
+// in Accept edits after a restart, whichever way it lost Auto, and whether or not the next message asks for Auto.
+const NO_AUTO = { restartIn: async (t, first, state) => { first.child.kill('SIGTERM'); await once(first.child, 'exit'); return restart(t, first, state); },
+  send: async (instance, id, body, after) => {
+    const reply = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode', ...body });
+    assert.equal(reply.status, 202, reply.text);
+    return until(instance, (e) => e.type === 'turn-end' && e.conversation === id, after);
+  },
+  ran: (id, seen) => seen.filter(said(id, 'mode:')).at(-1)?.data.content.text,
+  told: (id, seen) => seen.filter((e) => e.type === 'mode' && e.conversation === id).at(-1)?.data };
+for (const { how, turns } of [
+  { how: 'asked for Auto on a model without it', turns: [{ model: 'plain' }, { mode: 'Auto' }] },
+  { how: 'asked for Auto and that model in its first message', turns: [{ mode: 'Auto', model: 'plain' }] },
+  { how: 'left Auto by moving to that model', turns: [{ mode: 'Auto' }, { model: 'plain' }] },
+]) for (const again of [{}, { mode: 'Auto' }]) {
+  test(`resume: a chat that ${how} is not stuck${again.mode ? ' when the next message asks for Auto' : ''}`, async (t) => {
+    const first = await start(t);
+    await writeFile(path.join(first.workspace, 'no-auto-on'), 'plain');
+    await writeFile(path.join(first.workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'plain', name: 'Plain' }]));
+    const id = await create(first);
+    let after = 0, seen = [];
+    for (const body of turns) { const done = await NO_AUTO.send(first, id, body, after); after = done.end; seen.push(...done.seen); }
+    assert.equal(NO_AUTO.ran(id, seen), 'mode:acceptEdits', 'the stand-in did not fall back');
+    const saved = NO_AUTO.told(id, seen);
+    assert.deepEqual([saved.mode, saved.name, saved.asked], ['acceptEdits', 'Accept edits', 'Auto'], 'the chat does not say the mode the agent runs in');
+    const second = await NO_AUTO.restartIn(t, first, 'state-no-auto');
+    assert.equal(NO_AUTO.ran(id, (await NO_AUTO.send(second, id, again, after)).seen), 'mode:acceptEdits');
+  });
+}
+
+test('resume: a chat with Auto saved though its model cannot run it goes on in Accept edits, and that is saved', async (t) => {
+  const first = await start(t);
+  const id = await create(first);
+  const done = await NO_AUTO.send(first, id, { mode: 'Auto' }, 0);
+  assert.equal(NO_AUTO.told(id, done.seen).mode, 'auto');
+  await writeFile(path.join(first.workspace, 'no-auto-on'), 'default');
+  const second = await NO_AUTO.restartIn(t, first, 'state-wrong-auto');
+  const back = await NO_AUTO.send(second, id, {}, done.end);
+  assert.equal(NO_AUTO.ran(id, back.seen), 'mode:acceptEdits');
+  assert.deepEqual([NO_AUTO.told(id, back.seen).name, back.seen.find((e) => e.type === 'resumed').data.restoreNotice], ['Accept edits', ['Mode: Accept edits']]);
+});
+
+for (const { name, asked, run } of [{ name: 'Auto', asked: 'auto', run: 'bypassPermissions' }, { name: 'Auto', asked: 'auto', run: 'plan' }, { name: 'Plan', asked: 'plan', run: 'acceptEdits' }]) {
+  test(`resume stops before sending when claude runs ${run} for the saved ${name} mode`, async (t) => {
+    const first = await start(t);
+    const id = await create(first);
+    const done = await NO_AUTO.send(first, id, { mode: name }, 0);
+    await writeFile(path.join(first.workspace, 'other-mode'), `${asked}=${run}`);
+    await writeFile(path.join(first.workspace, 'calls.log'), '');
+    const second = await NO_AUTO.restartIn(t, first, 'state-other-mode');
+    const reply = await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode' });
+    assert.equal(reply.status, 502, reply.text);
+    const { hit } = await until(second, (e) => e.type === 'error' && e.conversation === id, done.end);
+    assert.match(hit.data.message, new RegExp(`could not restore ${name} mode`));
+    assert.doesNotMatch(await readFile(path.join(first.workspace, 'calls.log'), 'utf8'), / prompt$/m);
+  });
+}
+
 // O32, Codex: resume first sets Codex's own safe mode (contracts.md rule 2), which is a mode event too; the chat still goes
 // back to the mode it was last in, not that one.
 test('resume: a Codex chat goes back to its own mode, not the one resume sets first', async (t) => {
