@@ -3201,9 +3201,10 @@ test("on a phone, a notice leaves an Ask's answers free", { timeout: 120000 }, a
   await noticeClear(page, [], 'a file attached');
 });
 
-// Usage, Files, Terminal and Bento have no message box: a notice there sits above the bottom tabs, and no frame of it,
-// coming, staying or going (closed by its button), lies over one or takes its tap.
-test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom tabs free", { timeout: 120000 }, async (t) => {
+// Usage, Files, Terminal and Bento have no message box: a notice there sits above the bottom tabs, on Terminal at the top
+// (its keys are right above the tabs), and no frame of it, coming, staying or going (closed by its button), lies over a tab
+// or takes its tap. While an iPhone's keyboard lies over the page, the notice is in the part still visible.
+test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom tabs and the terminal's keys free, and is not behind a keyboard", { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   const { device, session } = await signedIn(t, server, 'next-tabs-notice');
@@ -3235,10 +3236,21 @@ test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom 
   const notice = page.locator('[data-slot="toast"]:not([data-starting-style])').filter({ hasText: 'Get an alert when a chat needs you?' });
   await notice.waitFor({ timeout: 30000 });
   const bad = [];
+  // As iOS Safari does it: the page keeps its size, and only what is visible shrinks and moves.
+  const keyboard = async (up) => {
+    await page.evaluate((up) => {
+      delete visualViewport.height; delete visualViewport.offsetTop;
+      if (up) for (const [k, v] of [['height', innerHeight - 260], ['offsetTop', 130]]) Object.defineProperty(visualViewport, k, { get: () => v, configurable: true });
+      visualViewport.dispatchEvent(new Event('resize'));
+    }, up);
+    await page.waitForFunction((up) => document.body.classList.contains('kbd') === up, up);
+    await page.waitForTimeout(300);
+  };
   for (const name of ['Usage', 'Files', 'Terminal', 'Bento']) {
     await tab(name).evaluate((b) => b.click()); // a tap under the notice would wait for it to go; what is covered is read below
     await tabs.locator('[aria-current="page"]', { hasText: name }).waitFor();
-    if (name === 'Usage' || name === 'Files') await bothThemes(page, 'phone-next-notice-' + name.toLowerCase()); else await shot(page, `phone-next-notice-${name.toLowerCase()}-dark`);
+    if (name === 'Terminal') await page.locator('[data-slot="terminal-keys"]').waitFor({ timeout: 20000 });
+    if (name !== 'Bento') await bothThemes(page, 'phone-next-notice-' + name.toLowerCase()); else await shot(page, `phone-next-notice-${name.toLowerCase()}-dark`);
     for (const [width, height] of [[320, 568], [390, 844]]) {
       await page.setViewportSize({ width, height });
       await page.waitForFunction((h) => innerHeight === h, height);
@@ -3247,12 +3259,23 @@ test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom 
       await page.waitForTimeout(300);
       const at = await page.evaluate(() => {
         const nav = document.querySelector('[data-slot="phone-nav"]'), n = document.querySelector('[data-slot="toast"]').getBoundingClientRect();
-        return { gap: Math.round(nav.getBoundingClientRect().top - n.bottom), top: n.top, covered: [...nav.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return [r.top + 2, r.top + r.height / 2].some((y) => !b.contains(document.elementFromPoint(r.x + r.width / 2, y))); }).map((b) => b.textContent) };
+        return { gap: Math.round(nav.getBoundingClientRect().top - n.bottom), top: n.top, covered: [...document.querySelectorAll('[data-slot="phone-nav"] button, [data-slot="terminal-keys"] button')].filter((b) => { const r = b.getBoundingClientRect(); return [r.top + 2, r.top + r.height / 2].some((y) => !b.contains(document.elementFromPoint(r.x + r.width / 2, y))); }).map((b) => b.textContent) };
       });
-      if (at.covered.length || at.gap < 4 || at.gap > 16 || at.top <= 0) bad.push(`${name}, ${width}x${height}: ${JSON.stringify(at)}`);
+      if (at.covered.length || (name === 'Terminal' ? at.top > 16 : at.gap < 4 || at.gap > 16) || at.top <= 0) bad.push(`${name}, ${width}x${height}: ${JSON.stringify(at)}`);
+      await keyboard(true);
+      const typing = await page.evaluate(() => {
+        const n = document.querySelector('[data-slot="toast"]').getBoundingClientRect(), { offsetTop, height } = visualViewport;
+        return { above: n.top - offsetTop, below: offsetTop + height - n.bottom, covered: [...document.querySelectorAll('[data-slot="terminal-keys"] button')].filter((b) => { const r = b.getBoundingClientRect(); return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }).map((b) => b.textContent) };
+      });
+      if (typing.covered.length || typing.above < 0 || typing.below < 0) bad.push(`${name}, ${width}x${height}, a keyboard up: ${JSON.stringify(typing)}`);
+      if (width === 390) await shot(page, `phone-next-notice-${name.toLowerCase()}-keyboard-dark`);
+      await keyboard(false);
+      // Its text is whole again once the keyboard is gone.
+      const cut = await page.evaluate(() => { const n = document.querySelector('[data-slot="toast"]').getBoundingClientRect(); return [...document.querySelectorAll('[data-slot="toast-title"], [data-slot="toast-description"]')].map((e) => e.getBoundingClientRect()).some((r) => r.top < n.top || r.bottom > n.bottom); });
+      if (cut) bad.push(`${name}, ${width}x${height}, a keyboard gone: its text is cut`);
     }
   }
-  assert.deepEqual(bad, [], 'the notice sits just above the tabs, over none of them');
+  assert.deepEqual(bad, [], 'the notice sits just above the tabs (on Terminal at the top), over none of them and no key, and above a keyboard');
   await closeNotices(page);
   const seen = await page.evaluate(() => window.__notice);
   assert.ok(seen.came === 1 && seen.left > 0, `it was seen coming and leaving: ${JSON.stringify(seen)}`);
