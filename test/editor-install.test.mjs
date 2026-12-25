@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { root, daemon } from './helpers.mjs';
+import { closeApp, root, daemon } from './helpers.mjs';
 import { installEditorHost, editorDownload, EDITOR_DOWNLOADS, EDITOR_COMMIT } from '../apps/desktop/editor-host.mjs';
 
 const linux = process.platform === 'linux';
@@ -121,8 +121,7 @@ test('D5: Dev Focus without the editor server names it and installs it with one 
   const env = { ...process.env, P9_NEXT: '1', HOME: home, P9_EDITOR_SERVER_URL: served.url, P9_EDITOR_SERVER_SHA256: good.sha256 };
   delete env.ELECTRON_RUN_AS_NODE; delete env.P9_EDITOR_HOST;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
+  instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const shot = async (name, page) => {
     const png = await page.screenshot({ type: 'png' });
     if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64'));

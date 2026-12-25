@@ -2,7 +2,8 @@
 // bridge answering as the daemon does (what is found: personal-info.test.mjs), and the box for one's own words.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+import { openDist, smallButtons, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+import { linkName } from './helpers.mjs';
 
 // Joined here, so the repository's own scans do not read them as someone's.
 const HOME = '/ho' + 'me/sam', MAIL = 'sam@' + 'shop.dev', PHONE = '(312) 867' + '-5309', KEY = 'gh' + 'p_' + 'a1B2'.repeat(9);
@@ -49,7 +50,7 @@ async function openPull(t, { server, browser }, { phone = false, pull = {}, talk
       try { await dialog.locator('[data-slot="pr-marks-count"], [data-slot="pr-marks"]').first().waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
     }
   };
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: linkName(13) }).first();
   await show();
   const strip = dialog.locator('[data-slot="pr-marks"]'), count = dialog.locator('[data-slot="pr-marks-count"]');
   // Read once none is empty: the diff's colours arriving put new text in its place, and the marks are drawn on that a frame later.
@@ -191,10 +192,10 @@ test('what was dismissed and cannot be read hides nothing, and a P9 that keeps n
   assert.deepEqual(p.errors, []);
 });
 
-test('on a phone the count and the steps fit and are big enough to press', { timeout: 90000 }, async (t) => {
+test('on a phone the count and the steps fit, small with room to press', { timeout: 90000 }, async (t) => {
   const dist = await openDist(t), p = await openPull(t, dist, { phone: true });
   await p.count.waitFor(); await still(p.page); assert.equal(await p.count.innerText(), '8 to check'); await p.shot('marks-count-phone'); await p.count.click(); await p.at(`${HOME}/shop`); await p.shot('marks-phone');
-  for (const b of [p.next, p.back, p.count, p.strip.getByRole('button', { name: 'Dismiss' })]) { const x = await b.boundingBox(); assert.ok(x.width >= 43 && x.height >= 43); }
+  assert.deepEqual([...await smallButtons(p.count, 24), ...await smallButtons(p.strip.getByRole('button'), 24)], []); assert.equal(await p.strip.getByRole('button').count(), 3);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   const held = await openPull(t, dist, { phone: true, hold: true }); await held.page.waitForFunction(() => /^\d\+ to check$/.test(document.querySelector('[data-slot="pr-marks-count"]').innerText)); // more may come
   await held.page.evaluate(() => window.release()); await held.page.waitForFunction(() => document.querySelector('[data-slot="pr-marks-count"]').innerText === '8 to check');
