@@ -89,6 +89,7 @@ export const NEXT_ACTIONS = [
   'repoChat',
   'archiveChat',
   'askableChat',
+  'prWakeChat',
   'unlinkChat',
   'gitAct',
   'saveMacro',
@@ -109,6 +110,7 @@ export const NEXT_ACTIONS = [
   'notices',
   'autoArchive',
   'idleStop',
+  'prWake',
   'memoryLimit',
   'stopCommand',
   'limitResume',
@@ -303,6 +305,7 @@ export const chatRoutes = (AGENT_IDS) => {
     limitResume: ({ on }) => on === undefined ? ['GET', '/limit-resume'] : typeof on === 'boolean' && ['POST', '/limit-resume', { on }],
     limitAct: ({ id: item, action }) => uuid(item) && ['at-reset', 'now', 'cancel'].includes(action) && ['POST', `/chat/${item}/limit`, { action }],
     idleStop: body => !Object.keys(body).length ? ['GET', '/idle-stop'] : ['POST', '/idle-stop', body],
+    prWake: body => !Object.keys(body).length ? ['GET', '/pr-wake'] : ['POST', '/pr-wake', body],
     memoryLimit: body => !Object.keys(body).length ? ['GET', '/memory-limit'] : ['POST', '/memory-limit', body],
     stopCommand: ({ id: chat, pid, start, ...rest }) => uuid(chat) && Number.isSafeInteger(pid) && typeof start === 'string' && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop-command`, { pid, start }],
   };
