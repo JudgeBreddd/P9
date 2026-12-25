@@ -9,27 +9,29 @@ import { cn } from "@/lib/utils"
 import GithubReferences, { call, messages, onGithub } from "./github-reference-dialog"
 import { refStateWord, refTone } from "./github-ref-state.mjs"
 import { RefSymbol } from "./github-refs-store"
-import { chatOf, checksWord, mainWords, NOBODY, OLD_MS, pick, reposOf, rowsOf, sorted, span } from "./github-rows.mjs"
+import { checksWord, mainWords, NOBODY, OLD_MS, pick, reposOf, rowsOf, sorted, span } from "./github-rows.mjs"
 
 type Label = { name: string; color: string | null; needs: boolean }
 type Item = {
   number: number; title: string; author: string; bot: boolean; opened: string; updated: string; labels: Label[]; assignees: string[]
   repo: string; needs: boolean
-  draft?: boolean; branch?: string; checks?: string | null; mergeable?: string; additions?: number; deletions?: number; chats?: string[]; comments?: number
+  draft?: boolean; branch?: string; checks?: string | null; mergeable?: string; additions?: number; deletions?: number; comments?: number
+  chat: { id: string; title: string; state: string } | null; stalled: string | null
 }
 type Data = { age?: number; problem?: string; me: string; totals: { pulls: number; issues: number }; main: object | null; pulls: Item[]; issues: Item[] }
 type Reading = { data?: Data; at?: number; error?: string; id?: string } // id: the project that answered
 type Kind = "pulls" | "issues"
+type Show = "needs" | "stalled" | "all"
 type Project = { id: string; github?: { repo: string }; needsLabel?: string }
 type Chat = { id: string; title: string; projectId?: string | null; usedAt?: number; archived?: boolean }
 
 const SORTS: [string, string][] = [["ready", "Ready to merge"], ["age", "Oldest"], ["updated", "Last changed"], ["repo", "Repository"]]
 const READ_MS = 60_000
 const KEPT = "p9-next-github" // the list, the view and the order last used
-const kept = (): { kind: Kind; all: boolean; sort: string } => {
+const kept = (): { kind: Kind; show: Show; sort: string } => {
   let k: any = {}
   try { k = JSON.parse(localStorage.getItem(KEPT) ?? "{}") ?? {} } catch { /* as if none */ }
-  return { kind: k.kind === "issues" ? "issues" : "pulls", all: k.all === true, sort: SORTS.some(([id]) => id === k.sort) ? k.sort : "ready" }
+  return { kind: k.kind === "issues" ? "issues" : "pulls", show: ["stalled", "all"].includes(k.show) ? k.show : k.all === true && !k.show ? "all" : "needs", sort: SORTS.some(([id]) => id === k.sort) ? k.sort : "ready" }
 }
 const NONE = { author: "", label: "", assignee: "", checks: "", draft: "" }
 const MARK = { passed: [CircleCheck, "text-(--status-green)"], failing: [CircleX, "text-(--status-red)"], running: [LoaderCircle, "text-(--status-amber)"], waiting: [Clock, "text-muted-foreground"], none: [CircleMinus, "text-muted-foreground"] } as const satisfies Record<string, readonly [unknown, string]>
@@ -55,8 +57,8 @@ function Pick({ label, value, onChange, options }: { label: string; value: strin
   )
 }
 
-function Row({ x, now, many, chat, onOpen, onChat }: { x: Item; now: number; many: boolean; chat: ReturnType<typeof chatOf>; onOpen: () => void; onChat: (id: string) => void }) {
-  const age = now - Date.parse(x.opened), word = checksWord(x.checks), [Icon, tone] = MARK[word as keyof typeof MARK]
+function Row({ x, now, many, onOpen, onChat }: { x: Item; now: number; many: boolean; onOpen: (carryOn?: boolean) => void; onChat: (id: string) => void }) {
+  const { chat } = x, age = now - Date.parse(x.opened), word = checksWord(x.checks), [Icon, tone] = MARK[word as keyof typeof MARK]
   const refItem = { kind: x.checks !== undefined ? "pull" : "issue", state: "OPEN", draft: x.draft, checks: x.checks, mergeable: x.mergeable }
   const prTone = refTone(refItem, true), prState = refStateWord(refItem)
   return (
@@ -65,7 +67,7 @@ function Row({ x, now, many, chat, onOpen, onChat }: { x: Item; now: number; man
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           {/* The whole row opens the view; the chat's button sits above it. */}
-          <Button type="button" variant="ghost" onClick={onOpen} className="h-auto min-w-0 shrink justify-start border-0 p-0 text-left break-words whitespace-normal text-foreground after:absolute after:inset-0 after:rounded-lg hover:bg-transparent focus-visible:ring-0 focus-visible:after:ring-2 focus-visible:after:ring-ring active:translate-none! dark:hover:bg-transparent">{x.title}</Button>
+          <Button type="button" variant="ghost" onClick={() => onOpen()} className="h-auto min-w-0 shrink justify-start border-0 p-0 text-left break-words whitespace-normal text-foreground after:absolute after:inset-0 after:rounded-lg hover:bg-transparent focus-visible:ring-0 focus-visible:after:ring-2 focus-visible:after:ring-ring active:translate-none! dark:hover:bg-transparent">{x.title}</Button>
           {x.labels.map((l) => (
             <span key={l.name} className={cn("inline-flex max-w-44 items-center gap-1 rounded-full border px-1.5 text-xs", l.needs ? "border-(--status-amber-line) bg-(--status-amber-bg) text-(--status-amber)" : "border-border text-muted-foreground")}>
               <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" style={l.color ? { background: `#${l.color}` } : undefined} />
@@ -88,6 +90,12 @@ function Row({ x, now, many, chat, onOpen, onChat }: { x: Item; now: number; man
             </Button>
           )}
         </div>
+        {x.stalled && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-(--status-amber)">
+            <span>{x.stalled}</span>
+            <Button type="button" variant="outline" size="xs" onClick={() => onOpen(true)} className="relative z-10 text-foreground pointer-coarse:h-8">{chat ? "Continue…" : "Start a chat…"}</Button>
+          </div>
+        )}
       </div>
       <div className="shrink-0 text-right text-xs text-muted-foreground tabular-nums">
         <div title={`Opened ${new Date(x.opened).toLocaleString()}`} className={cn("text-sm", age > OLD_MS && x.checks !== undefined && "text-(--status-amber)")}><span className="sr-only">Open </span>{span(age)}</div>
@@ -97,8 +105,8 @@ function Row({ x, now, many, chat, onOpen, onChat }: { x: Item; now: number; man
   )
 }
 
-// GitHub: the open pull requests and issues of every repository a project links, read only. A row opens the view a
-// #N in a chat opens (github-reference-dialog.tsx), which stays where merging is done.
+// GitHub: the open pull requests and issues of every repository a project links. A row opens the view a #N in a chat
+// opens (github-reference-dialog.tsx), which is where everything is done to one.
 export default function GithubPage({ projects, chats, store, openLink, Markdown, onChat, onClose }: {
   projects: Project[]; chats: Chat[]; store: any
   openLink: (url: string) => void; Markdown: React.ComponentProps<typeof GithubReferences>["Markdown"]; onChat: (id: string) => void; onClose: () => void
@@ -112,7 +120,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
   const [picked, setOnly] = React.useState("")
   const only = repos.some((r) => r.repo === picked) ? picked : "" // one unlinked since is no filter
   const [filters, setFilters] = React.useState(NONE)
-  const [open, setOpen] = React.useState<{ n: number; chat: string; project: string | null; at: number } | null>(null)
+  const [open, setOpen] = React.useState<{ n: number; chat: string; project: string | null; at: number; carryOn: boolean } | null>(null)
   const change = (part: Partial<ReturnType<typeof kept>>) => setView((v) => {
     const next = { ...v, ...part }
     try { localStorage.setItem(KEPT, JSON.stringify(next)) } catch { /* used until the page closes */ }
@@ -163,13 +171,13 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
 
   // The view reads and works from a chat: the row's own, else the newest of the project that answered, else of
   // another that links the repository, else the project itself.
-  const openRow = (x: Item) => {
+  const openRow = (x: Item, carryOn = false) => {
     const r = repos.find((y) => y.repo === x.repo)
     if (!r) return
     const from = reads[r.repo]?.id ?? r.id
-    const c = chats.find((y) => y.id === chatOf(x.chats ?? [], chats)?.id)
+    const c = chats.find((y) => y.id === x.chat?.id && !y.archived)
       ?? chats.filter((y) => !y.archived && r.projects.includes(y.projectId ?? "")).sort((a, b) => Number(b.projectId === from) - Number(a.projectId === from) || (b.usedAt ?? 0) - (a.usedAt ?? 0))[0]
-    setOpen({ n: x.number, chat: c?.id ?? from, project: c?.projectId ?? from, at: Date.now() })
+    setOpen({ n: x.number, chat: c?.id ?? from, project: c?.projectId ?? from, at: Date.now(), carryOn })
   }
   // Work on PR made a chat: it shows, not this page. A merge: the list is read again.
   const viewStore = Object.assign(Object.create(store), {
@@ -178,17 +186,17 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
   })
 
   const { kind } = view, pulls = kind === "pulls", sort = pulls || view.sort !== "ready" ? view.sort : "age"
-  const inRepo = (rowsOf(repos, reads, kind) as Item[]).filter((x) => !only || x.repo === only)
-  const mine = pulls && !view.all ? inRepo.filter((x) => x.needs) : inRepo
+  const inRepo = (rowsOf(repos, reads, kind, chats, now) as Item[]).filter((x) => !only || x.repo === only)
+  const mine = !pulls || view.show === "all" ? inRepo : inRepo.filter((x) => view.show === "needs" ? x.needs : x.stalled)
   const { author, label, assignee, checks, draft } = filters
   const used = pulls ? filters : { author, label, assignee }
   const rows = sorted(pick(mine, { q, ...used }), sort) as Item[]
   // The rows are drawn again only when something in them changed, not on every store update (each piece of a reply).
-  const rowsFor = rows.map((x) => ({ x, chat: chatOf(x.chats ?? [], chats) })), many = repos.length > 1
+  const many = repos.length > 1
   const open1 = React.useRef(openRow), chat1 = React.useRef(onChat)
   open1.current = openRow; chat1.current = onChat
-  const drawn = React.useMemo(() => rowsFor.map(({ x, chat }) => <Row key={`${x.repo}#${x.number}`} x={x} now={now} many={many} chat={chat} onOpen={() => open1.current(x)} onChat={(id) => chat1.current(id)} />),
-    [JSON.stringify(rowsFor), now, many]) // eslint-disable-line react-hooks/exhaustive-deps
+  const drawn = React.useMemo(() => rows.map((x) => <Row key={`${x.repo}#${x.number}`} x={x} now={now} many={many} onOpen={(carryOn) => open1.current(x, carryOn)} onChat={(id) => chat1.current(id)} />),
+    [JSON.stringify(rows), now, many]) // eslint-disable-line react-hooks/exhaustive-deps
   const on = Object.values(used).filter(Boolean).length
   const set = (k: keyof typeof NONE) => (v: string) => setFilters((f) => ({ ...f, [k]: v }))
   // A filter's own value stays on its list when a new read no longer has it.
@@ -235,8 +243,9 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
               <ToggleGroupItem value="issues">Issues <span className="text-muted-foreground tabular-nums">{total("issues")}</span></ToggleGroupItem>
             </ToggleGroup>
             {pulls && (
-              <ToggleGroup aria-label="Show" size="sm" variant="outline" value={[view.all ? "all" : "needs"]} onValueChange={(v: string[]) => v[0] && change({ all: v[0] === "all" })}>
+              <ToggleGroup aria-label="Show" size="sm" variant="outline" value={[view.show]} onValueChange={(v: string[]) => v[0] && change({ show: v[0] as Show })}>
                 <ToggleGroupItem value="needs">Needs me <span className="text-muted-foreground tabular-nums">{inRepo.filter((x) => x.needs).length}</span></ToggleGroupItem>
+                <ToggleGroupItem value="stalled" title="Nobody is on it: quiet, no check running, and its chat at rest or not found">Stalled <span className="text-muted-foreground tabular-nums">{inRepo.filter((x) => x.stalled).length}</span></ToggleGroupItem>
                 <ToggleGroupItem value="all">All</ToggleGroupItem>
               </ToggleGroup>
             )}
@@ -272,7 +281,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
             <div className="flex flex-col items-start gap-2 px-2 py-6 text-sm text-muted-foreground">
               {q || on ? <><p>Nothing matches.</p><Button type="button" variant="outline" size="sm" onClick={() => { setQ(""); setFilters(NONE) }}>Clear search and filters</Button></>
                 : waiting ? <p>Reading GitHub…</p>
-                : inRepo.length ? <><p>Nothing needs you. {inRepo.length === 1 ? "1 pull request is" : `${inRepo.length} pull requests are`} open.</p><Button type="button" variant="outline" size="sm" onClick={() => change({ all: true })}>Show all</Button></>
+                : inRepo.length ? <><p>{view.show === "stalled" ? "Nothing is stalled." : "Nothing needs you."} {inRepo.length === 1 ? "1 pull request is" : `${inRepo.length} pull requests are`} open.</p><Button type="button" variant="outline" size="sm" onClick={() => change({ show: "all" })}>Show all</Button></>
                 : repos.some((r) => (!only || r.repo === only) && !reads[r.repo]?.data) ? <p>GitHub was not read. The repository’s line above says why.</p>
                 : <p>{pulls ? "No open pull requests." : "No open issues."}</p>}
             </div>
@@ -283,7 +292,7 @@ export default function GithubPage({ projects, chats, store, openLink, Markdown,
           })}
         </>
       )}
-      {open && <GithubReferences key={open.at} first={open.n} chat={open.chat} project={open.project} store={viewStore} openLink={openLink} Markdown={Markdown} onChat={onChat} pane="page" />}
+      {open && <GithubReferences key={open.at} first={open.n} carryOn={open.carryOn} chat={open.chat} project={open.project} store={viewStore} openLink={openLink} Markdown={Markdown} onChat={onChat} pane="page" />}
     </div>
   )
 }
