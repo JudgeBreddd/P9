@@ -2773,9 +2773,10 @@ answers whichever screen the window loaded (https or http only).
   exactly the fetched commit: never a merge commit or a rebase. A branch with commits the upstream lacks answers 409
   `diverged` and keeps them; uncommitted changes the new commits would overwrite make git refuse (409 `pull-dirty`, the
   changes stay), as does an untracked or ignored file they track (409 `files-in-way`, with the names; `--no-overwrite-ignore`,
-  and on a branch with no commit yet `git switch -c` to the fetched commit, with no hooks, since a merge there ignores that flag and runs none),
+  and on a branch with no commit yet `git switch -c` to the fetched commit, since a merge there ignores that flag),
   other uncommitted changes are carried, as git does. Hooks the repository has for a merge run as they
-  would in a terminal.
+  would in a terminal, but none run for that `git switch -c`: a failing `post-checkout`, which a merge does not run,
+  would make a finished Pull read as failed.
 - **View PR reads GitHub through the person's own `gh`.** `GET /chat/:id/git/pr` reads
   the folder's status again. The PR's source is the remote git pushes the branch to, and the branch's name there by
   git's own rule (a push refspec's remote ref; else push.default upstream to the upstream's own remote, the upstream's

@@ -848,7 +848,8 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
       if (again.error || again.branch !== b.branch || again.head !== b.head) return { status: 409, body: { error: 'branch-moved', done: ['fetch'], now: again.branch ?? null } };
       stillAuthorized();
       // On a branch with no commit yet, git merge replaces an ignored file whatever the flag says; making the branch at the
-      // fetched commit does not, and carries or refuses staged and untracked files as the merge does. No hook runs, as none does for that merge.
+      // fetched commit does not, and carries or refuses staged and untracked files as the merge does.
+      // The repository's hooks are off: a failing post-checkout, which a merge does not run, would make a finished Pull read as failed.
       const m = await run('git', st.head ? ['merge', '--ff-only', '--no-squash', '--no-autostash', '--no-edit', '--no-stat', '--no-overwrite-ignore', tip]
         : ['-c', 'core.hooksPath=' + devNull, 'switch', '--no-recurse-submodules', '--no-overwrite-ignore', '--no-track', '-c', b.branch, tip], { cwd, timeout: LIMITS.actionMs, env: { GIT_EDITOR: ':', english: true } });
       const files = m.code !== 0 && inWay(m);
