@@ -249,15 +249,19 @@ test('cmdk\'s own dialog, left out of the build, is used by nothing', async () =
     if (!/\.(tsx?|jsx?|mjs|astro)$/.test(f)) continue;
     const text = await readFile(path.join(web, f), 'utf8'), file = f.split(path.sep).join('/');
     if (/["']cmdk["']/.test(text)) users.push(file);
-    if (/["']@radix-ui\//.test(text) || /\bCommandPrimitive\s*\.\s*Dialog\b/.test(text)) bad.push(file);
+    if (/["']@radix-ui\//.test(text)) bad.push(file);
   }
   assert.deepEqual(users, ['components/ui/command.tsx'], 'cmdk is imported only by the shared command menu');
-  assert.deepEqual(bad, [], 'nothing draws cmdk\'s dialog or imports Radix: use CommandDialog from components/ui/command');
-  assert.match(await readFile(path.join(web, 'components/ui/command.tsx'), 'utf8'), /^import \{ Command as CommandPrimitive \} from "cmdk"$/m, 'cmdk comes in under the one name checked above');
+  assert.deepEqual(bad, [], 'nothing imports Radix');
+  // In that one file: one import from cmdk, and only the parts named here, so no other way to its dialog.
+  const menu = await readFile(path.join(web, 'components/ui/command.tsx'), 'utf8');
+  assert.equal(menu.match(/["']cmdk["']/g).length, 1, 'command.tsx imports cmdk once');
+  const left = menu.replace(/(import \{ Command as |<\/?|typeof )CommandPrimitive(\.(Input|List|Empty|Group|Separator|Item))?(?=[\s>])/g, '');
+  assert.ok(!left.includes('CommandPrimitive'), 'command.tsx uses a part of cmdk not in this list; for a dialog use CommandDialog');
   // Each package's block in the lockfile's snapshots, and whether it lists Radix's dialog.
   const lock = (await readFile(path.join(root, 'pnpm-lock.yaml'), 'utf8')).replaceAll('\r\n', '\n');
-  const asks = lock.slice(lock.indexOf('\nsnapshots:')).split(/\n(?=  \S)/).filter((b) => /^ {6}'@radix-ui\/react-dialog':/m.test(b)).map((b) => b.trim().split('@')[0]);
-  assert.deepEqual(asks, ['cmdk'], 'only cmdk asks for Radix\'s dialog; another package that does would get parts that throw');
+  const asks = lock.slice(lock.indexOf('\nsnapshots:')).split(/\n(?=  \S)/).filter((b) => /^ {6}'@radix-ui\/react-dialog':/m.test(b)).map((b) => /^\s*'?(@?[^@']+)@/.exec(b)?.[1]);
+  assert.deepEqual([...new Set(asks)], ['cmdk'], 'only cmdk asks for Radix\'s dialog; another package that does would get parts that throw');
   const stub = await import('../apps/web/src/lib/no-radix-dialog.mjs');
   for (const part of ['Root', 'Portal', 'Overlay', 'Content']) assert.throws(stub[part], /cmdk's own dialog is left out/, part);
 });
