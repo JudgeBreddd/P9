@@ -403,6 +403,52 @@ test('lane line: 12 turns give the newest 10, the newest last; a turn that took 
   assert.deepEqual([line.events[0].label, line.events.at(-1).label], ['W3 ended its turn', 'W12 ended its turn (+1)']);
 });
 
+const other = (more, at) => ({ conversation: 'c1', type: 'user', data: { from: 'c2', fromTitle: 'Beta', ...more }, at });
+const lineOf = (s) => toMessages(s).find((m) => m.role === 'lane');
+
+test('lane line: a message, a note and a question from another chat are entries in the line, each named by kind and sender, never bubbles', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'mine' }, at: 1 });
+  reply(s, 'one', 'm1');
+  applyEvent(s, other({ text: 'please look' }, 2));
+  applyEvent(s, other({ text: 'for your information', info: true }, 3));
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'a note event', from: 'c2' }, at: 4 });
+  applyEvent(s, other({ text: 'which branch?', ask: true }, 5));
+  assert.deepEqual(drawnLane(s), ['mine', 'lane', 'one'], 'none of the four is a bubble');
+  assert.deepEqual(lineOf(s).events.map((e) => [e.label, e.detail, e.other]), [['Message from Beta', 'please look', true], ['Note from Beta', 'for your information', true],
+    ['Note from a deleted chat', 'a note event', true], ['Question from Beta', 'which branch?', true]]);
+  assert.equal(new Set(lineOf(s).events.map((e) => e.id)).size, 4, 'each keeps its own id');
+});
+
+test('lane line: a turn another chat\'s message started shows only the reply in the thread', () => {
+  const s = chat();
+  applyEvent(s, other({ text: 'do this' }, 1));
+  reply(s, 'done', 'm1');
+  assert.deepEqual(drawnLane(s), ['lane', 'done']);
+});
+
+test('lane line: entries from other chats are outside the newest-10 limit, in their place among the turns', () => {
+  const s = chat();
+  applyEvent(s, other({ text: 'early', info: true }, 0));
+  for (let n = 1; n <= 12; n++) applyEvent(s, turn(n));
+  applyEvent(s, other({ text: 'late' }, 13));
+  const line = lineOf(s);
+  assert.equal(line.dropped, true);
+  assert.deepEqual(line.events.map((e) => e.label), ['Note from Beta', ...[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `W${n} ended its turn`), 'Message from Beta']);
+  // With no turn dropped, nothing says so.
+  const few = chat();
+  for (let n = 0; n < 12; n++) applyEvent(few, other({ text: 'n' + n, info: true }, n));
+  assert.deepEqual([lineOf(few).events.length, lineOf(few).dropped], [12, false]);
+});
+
+test('lane line: the user\'s own message and P9\'s own notes stay in the thread as they were', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'mine' }, at: 1 });
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'from P9', from: 'p9' }, at: 2 });
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'unsigned' }, at: 3 });
+  assert.deepEqual(toMessages(s).map((m) => [m.role, m.text, m.author ?? null]), [['user', 'mine', null], ['user', 'from P9', 'P9'], ['user', 'unsigned', 'another chat']]);
+});
+
 test('lane line: a back-lane turn that lands mid-turn cuts neither the reply nor a group of steps', () => {
   const s = chat();
   applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run', kind: 'execute', status: 'completed' }));
