@@ -9,6 +9,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LOGINS } from './real-logins.mjs';
 
+// Linking a file needs a right of its own on Windows, and the real-agent tests do not run there.
+const skip = process.platform === 'win32' && 'file links need a right of their own on Windows';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const FILES = {
   '.claude/.credentials.json': 'claude sign-in', '.claude/projects/one/session.jsonl': 'an old session', '.claude.json': 'claude settings',
@@ -41,7 +43,7 @@ const run = (real, mode, wrapped) => {
 const kept = (real, changed) => Object.fromEntries([...Object.entries(FILES), ['.gemini/antigravity-cli/cli.log', 'link to log/cli-1.log'], ...changed].sort());
 const after = (real) => Object.fromEntries(read(real).sort());
 
-for (const mode of ['pass', 'fail']) test(`the logins are whole after a run that ends in a ${mode}, and keep what was saved through a linked folder`, { timeout: 170000 }, () => {
+for (const mode of ['pass', 'fail']) test(`the logins are whole after a run that ends in a ${mode}, and keep what was saved through a linked folder`, { timeout: 170000, skip }, () => {
   const real = standIn(), { done, home } = run(real, mode, true);
   assert.equal(done.status === 0, mode === 'pass', done.stdout.slice(-1500) + done.stderr.slice(-500));
   assert.equal(fs.existsSync(home), false, "the test's home is gone");
@@ -49,7 +51,7 @@ for (const mode of ['pass', 'fail']) test(`the logins are whole after a run that
   assert.deepEqual(after(real), kept(real, [['.claude/new-session', 'written during the run'], ...REFRESHED.map((name) => [name, 'refreshed'])]));
 });
 
-test("the logins are whole after a killed run, when the test's home is removed with the links still in it", { timeout: 60000 }, () => {
+test("the logins are whole after a killed run, when the test's home is removed with the links still in it", { timeout: 60000, skip }, () => {
   const real = standIn(), { done, tmp, home } = run(real, 'kill', false);
   assert.notEqual(done.status, 0);
   const links = LOGINS.filter((name) => fs.lstatSync(path.join(home, name)).isSymbolicLink());
