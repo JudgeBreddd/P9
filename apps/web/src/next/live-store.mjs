@@ -1290,7 +1290,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // a pick made in the chat after is never overwritten.
   const claim = (m, id) => {
     const s = chats.get(id); m.id = id; if (making === m) making = null;
-    // Words typed with no chat open (box '') are this chat's: the page moves them before its row is drawn, as for a replaced chat.
+    // Words typed while no chat was open are this chat's (box ''): the page moves them before its row is drawn, as for a replaced chat.
     if (!m.quiet) swappers.forEach(fn => fn('', id));
     if (s) { s.modePick = m.mode; saved(s, m.def); } // live() drops a mode the agent does not list
   };
