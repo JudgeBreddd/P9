@@ -128,6 +128,7 @@ const provider = (what, params) => {
 };
 const called = (what) => { if (existsSync('calls.log')) appendFileSync('calls.log', process.argv[2] + ' ' + what + '\n'); };
 // As agy, the modes agy lists where its terminal sandbox is not rolled out (no auto), and it refuses any other.
+let sessionEnded = false; // auto-off, below
 const MODE_OPTIONS = process.argv[2] === 'agy' ? ['default', 'accept-edits', 'plan'].map((value) => ({ value, name: value }))
   : [{ value: 'agent', name: 'Agent' }, { value: 'workspace-write', name: 'Workspace write' }];
 const configOptions = () => [{ id: 'mode', name: 'Mode', type: 'select', currentValue: mode, options: MODE_OPTIONS },
@@ -241,7 +242,8 @@ const connection = acp.connectAgent(stream, {
     commands(params.sessionId);
     return { configOptions: configOptions() };
   },
-  async closeSession() { if (existsSync('slow-close')) await new Promise((resolve) => setTimeout(resolve, 2000)); return {}; },
+  // closes.log, when present, gets a line for each session closed; mode-signed-out answers a mode set as an agent that is signed out does.
+  async closeSession(params) { if (existsSync('closes.log')) appendFileSync('closes.log', params.sessionId + '\n'); if (existsSync('slow-close')) await new Promise((resolve) => setTimeout(resolve, 2000)); return {}; },
   // O273: overlaps.log, when present, gets a line for each set that arrives while another is unanswered; hang-model holds
   // a model set until the file goes; fail-mode refuses a mode set to the value it names; quiet-config answers a set
   // without naming any option (the mode included).
@@ -253,7 +255,18 @@ const connection = acp.connectAgent(stream, {
       if (params.configId === 'model' && existsSync('hang-model')) { writeFileSync('config-started', ''); while (existsSync('hang-model')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (params.configId === 'mode' && existsSync('hang-mode') && [String(params.value), ''].includes(readFileSync('hang-mode', 'utf8').trim())) { writeFileSync('config-started', ''); while (existsSync('hang-mode')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('fail-mode') && readFileSync('fail-mode', 'utf8').trim() === String(params.value)) throw new Error('mode refused');
+      if (params.configId === 'mode' && existsSync('mode-signed-out')) throw acp.RequestError.authRequired();
       if (params.configId === 'mode' && process.argv[2] === 'agy' && !MODE_OPTIONS.some((o) => o.value === params.value)) throw new Error('Auto mode is not available');
+      // auto-off: Auto is turned off in Claude's own settings, so claude-agent-acp refuses it, with its own
+      // error or the text in the file; saying exit, it ends there instead; saying ended,
+      // only the Claude session behind it ends, so every later mode set is refused too.
+      if (params.configId === 'mode' && (params.value === 'auto' || sessionEnded) && existsSync('auto-off')) {
+        const says = readFileSync('auto-off', 'utf8');
+        if (says === 'exit') process.exit(3);
+        if (says === 'ended') { sessionEnded = true; throw new Error('The Claude Agent session has ended'); }
+        if (says) throw new Error(says);
+        throw acp.RequestError.invalidParams(undefined, 'Mode auto is not available in this session');
+      }
       const answer = await this.setOne(params);
       if (existsSync('order.log')) appendFileSync('order.log', 'set ' + params.configId + '=' + params.value + '\n');
       return existsSync('quiet-config') ? {} : answer;

@@ -886,6 +886,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [settingsUp, setSettingsUp] = React.useState(false) // stays true until the closed window has faded out
+  if (settingsOpen && !settingsUp) setSettingsUp(true)
   const [updatesOpen, setUpdatesOpen] = React.useState(false)
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
@@ -1085,7 +1087,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }))
   const [drafts, setDrafts] = pane?.drafts ?? ownDrafts
 
-  const sidebarElRef = React.useRef<HTMLDivElement>(null)
+  const sidebarElRef = React.useRef<HTMLDivElement | null>(null)
   const chatMainRef = React.useRef<HTMLElement>(null)
   const composerBox = () => composerIn(chatMainRef.current)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
@@ -1199,20 +1201,30 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!project) return
     setMacroEdit({ project, macro: id ? project.macros.find((m: { id: string }) => m.id === id) ?? null : null })
   }
+  // The machine this window was loaded from (the first answer): its chats say nothing of a remote being switched to.
+  const loadedFrom = React.useRef<string | null>(null)
+  const readyNow = React.useRef(liveReady)
+  React.useEffect(() => { readyNow.current = liveReady }, [liveReady])
   const askNow = React.useRef(() => {})
   React.useEffect(() => {
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
     if (!bridge?.getStatus || pane) return
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
-    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then(async (r) => {
+    const ask = () => void bridge.getStatus!().catch(() => null).then(async (answer) => {
+      const r = answer ?? ({ status: "unavailable" } as Status)
       const words = await import("../daemon-label.mjs").catch(() => null) // its own file, so the first draw does not wait for it
       if (gone) return
       const ok = r.status === "ok", remote = r.mode === "server"
-      if (words && (!remote || ok || shown !== r.host)) {
-        const [text, title] = words.daemonLabel(r)
-        setDaemon({ text, title, remote: remote && ok ? r.host : undefined, background: r.background })
+      if (answer) loadedFrom.current ??= remote ? r.host ?? "" : "" // a failed ask names no machine
+      // Main stopped there until Try again: the line says why, also on a remote shown connected.
+      const stopped = remote && !!words?.STOPPED.test(r.error ?? "")
+      // Its chats are in: it was reached, whatever an older status still says.
+      const up = ok || (remote && !stopped && !!r.host && r.host === loadedFrom.current && readyNow.current)
+      if (words && (!remote || ok || stopped || shown !== r.host)) {
+        const [text, title] = words.daemonLabel(remote && up ? { ...r, status: "ok" } : r)
+        setDaemon({ text, title, remote: remote && up ? r.host : undefined, background: r.background })
       }
-      if (remote && ok) shown = r.host ?? ""
+      if (remote && up) shown = r.host ?? ""
       // One timer: an ask now that answers while a timed ask is out does not start a second loop.
       clearTimeout(timer)
       if (remote) setRemote(r)
@@ -2716,7 +2728,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   )
   const renderSidebarContent = () => (
     <div
-      ref={sidebarElRef}
+      ref={(el) => { if (el) sidebarElRef.current = el }} // the drawer's copy, still fading out, must not clear the wide one's
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
@@ -4300,7 +4312,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
-        {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
+        {settingsUp && <React.Suspense fallback={null}><SettingsWindow closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
@@ -4434,11 +4446,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {late && <div className={workerNotes || renaming || deleting ? "fixed right-4 bottom-4 z-50" : "hidden"}><React.Suspense fallback={null}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></React.Suspense></div>}
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
-        {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button).
-            It fades in with no zoom: a zoom moves its buttons from under a press made as it opens. */}
+        {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
         <Dialog open={!!artifact?.open && !artifact.pinned} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
           <DialogContent data-slot="artifact-view" data-full={artifact?.full || undefined} initialFocus={artifactTitle}
-            className={cn("flex flex-col gap-3 data-open:zoom-in-100! data-closed:zoom-out-100!", artifact?.full ? "h-svh w-screen max-w-none rounded-none sm:max-w-none" : "h-[85svh] w-[96vw] max-w-5xl sm:max-w-5xl")}>
+            className={cn("flex flex-col gap-3", artifact?.full ? "h-svh w-screen max-w-none rounded-none sm:max-w-none" : "h-[85svh] w-[96vw] max-w-5xl sm:max-w-5xl")}>
             <div className="flex min-w-0 items-center gap-2 pr-8">
               <DialogTitle ref={artifactTitle} tabIndex={-1} className="min-w-0 truncate leading-normal outline-none">{artifact?.a.title}{versionAt >= 0 ? ` · version ${versionAt + 1} of ${versions.length}` : ""}</DialogTitle>
               {versionAt > 0 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt - 1])}>Older version</Button>}
@@ -4487,7 +4498,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {!pane && <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
         {!isPhone && statusLine}
         {noMachine && <React.Suspense fallback={null}><MacWelcome /></React.Suspense>}
-        {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
+        {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} loaded={liveReady && !!remote.host && remote.host === loadedFrom.current} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
         {newProject && (
           <React.Suspense fallback={null}>

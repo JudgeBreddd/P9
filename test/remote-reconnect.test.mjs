@@ -72,8 +72,8 @@ test('D20: after connecting, slow and failed requests show no layer and no code;
   await page.keyboard.press('Enter');
   const dock = page.locator('[data-slot="chat-dock"]');
   await dock.getByText('Cannot reach test-host. Retrying…', { exact: true }).waitFor({ timeout: 20000 });
-  await page.waitForTimeout(1000);
-  assert.equal(await box.inputValue(), 'A long draft that must survive (slow)');
+  // The send is tried once more after a second before its text comes back.
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value === 'A long draft that must survive (slow)', null, { timeout: 20000 });
   await page.getByText('Connected to test-host', { exact: true }).waitFor({ timeout: 5000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT d23-send-held ' + (await page.screenshot()).toString('base64'));
   await rename(link + '.away', link);

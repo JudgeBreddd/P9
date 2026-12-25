@@ -372,7 +372,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // savedWorkspace: the folder the task or unit names, when it was not there at start and this run uses the default (main.mjs).
   // version: the daemon's own; the installed app counts a start healthy only when it matches its own (AU5, rollback.mjs).
   // from (O135): the folder this daemon runs from, so a window whose version differs can say where the old one is.
-  api.get('/health', async (c) => c.json({ status: 'ok', phase: 11, writes: 'guarded', ...(c.get('device') ? {} : { workspace, boot, version: VERSION, from: checkout.replace(/[\\/]$/, ''), ...(savedWorkspace ? { savedWorkspace } : {}) }),
+  api.get('/health', async (c) => c.json({ status: 'ok', phase: 11, writes: 'guarded', ...(c.get('device') ? {} : { workspace, boot, version: VERSION, node: process.versions.node, from: checkout.replace(/[\\/]$/, ''), ...(savedWorkspace ? { savedWorkspace } : {}) }),
     recoveryRecordCount: await recoveryCount() }));
   api.get('/machine', (c) => c.json(machine.read()));
   api.post('/machine', async (c) => {
@@ -1002,6 +1002,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
   api.get('/chat/:id/git/diff', async (c) => reply(c, await git.fileDiff(c.req.param('id'), c.req.query('file'))));
   api.get('/chat/:id/git/worktrees', async (c) => reply(c, await git.worktrees(c.req.param('id'))));
+  api.get('/chat/:id/git/branches', async (c) => reply(c, await git.branches(c.req.param('id'))));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   // Which chat pushed the PR, and the user's Approve, Request changes and Ask (SECURITY.md § Pull request review): the

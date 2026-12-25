@@ -2959,7 +2959,7 @@ test('a phone\'s /next shows a tool\'s picture once while its steps stay folded,
   await thumbs.last().tap();
   const big = view.locator('img').first();
   await big.waitFor();
-  await view.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished))); // it zooms in as it opens
+  await view.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished))); // it fades in as it opens
   const vp = page.viewportSize(), b = await view.boundingBox();
   assert.ok(b.width >= vp.width - 2 && b.height >= vp.height - 2, `full screen: ${JSON.stringify(b)} in ${JSON.stringify(vp)}`);
   await shot(page, 'phone-next-picture-full');

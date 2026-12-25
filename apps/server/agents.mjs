@@ -39,6 +39,8 @@ export const CATALOG = Object.freeze([
     acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
     // fallback: on a model that cannot run Auto, claude-agent-acp runs Accept edits instead, and says so.
     fallback: Object.freeze({ auto: 'acceptEdits' }),
+    // refused: Auto can be turned off in Claude's own settings, and is then refused; a chat saved in it resumes in Manual.
+    refused: Object.freeze({ auto: 'default' }),
     start: 'default', auto: 'Auto', narrow: 'plan', models: 'session', usage: { reader: 'claude-json', poll: 'claude-sdk', staleMs: STALE, pool: 'claude', hideSignedOut: false, apiPrice: true },
     signedOut: 'Claude Code is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal, run claude and log in. Then start a new chat.',
     why: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
@@ -62,7 +64,8 @@ export const CATALOG = Object.freeze([
       'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 } },
     // agy 1.5 refuses auto where its OS terminal sandbox is not rolled out ("Auto mode is not available"), so a sprint worker starts in Accept edits.
     // modesFrom (review 670 #6): the window offers only the modes agy's own session lists on this computer (chat.mjs offeredModes).
-    modesFrom: 'session', acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
+    // unproven: a new session lists agy's modes, but no real answer to a mode set has been read.
+    unproven: true, modesFrom: 'session', acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
     // first (r4 1): a new chat in the window starts in Default, not the sprint worker's Accept edits; the user picks any other.
     start: 'default', auto: 'Accept edits', first: 'Default', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: 'agy-cli', staleMs: STALE, pool: 'agy', hideSignedOut: true },
     signedOut: 'Antigravity (AGY) is not signed in on this computer. Open a terminal, run agy and sign in with your Google account. Then start a new chat.',
@@ -84,6 +87,12 @@ export const NARROW = each((a) => a.narrow);
 export const START = each((a) => a.start);
 // The narrower mode an agent is known to run for one it cannot (by mode value); any other different answer is a refusal.
 export const FALLBACK = each((a) => a.fallback ?? {});
+// The mode a resume goes on in when the agent refuses the saved one: the start mode it is in already, never a wider one.
+export const REFUSED = each((a) => a.refused ?? {});
+// The agents not proven to name the mode they were set to. A start stops when a proven one names none (Claude's and Codex's
+// adapters answer every set with all their settings); for one here, that would stop every chat on a guess, so the mode asked
+// for is taken as set, its no-write mode excepted. Another mode named stops the start for all. Proven: drop the flag.
+export const UNPROVEN = each((a) => a.unproven === true);
 export const AUTO = each((a) => a.auto);
 // The front chat's name (CAPCOM-PLAN phase 8), the one place it is written: every prompt, tool text, refusal and the
 // /front route that says it reads this, and the window shows what /front answers.

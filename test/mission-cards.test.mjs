@@ -192,10 +192,12 @@ test('M5 cards on /next Bento: the sandbox holds, the JSON arrives as data, a th
   await view.getByText('line one of a.log\nthe whole log, not its last lines', { exact: false }).waitFor({ timeout: 10000 });
   assert.equal(await view.getByRole('heading').innerText(), 'a.log');
   shot('bento-card-file', await page.screenshot());
+  const tall = () => view.evaluate((e) => e.offsetHeight), first = await tall();
   await closeView();
   await frame('Logs').locator('#b').click();
   await view.getByText(/^Could not read it \(/).waitFor({ timeout: 10000 });
   assert.equal(await view.getByRole('button', { name: 'Fix with Claude' }).count(), 0, 'no Fix for a file it could not read');
+  assert.equal(await tall(), first, 'one height whatever it says, so it does not grow when the text arrives');
   await closeView();
   // The script that printed no JSON prints JSON now: the card draws it and its old reason goes.
   await frame('Broken script').locator('#count', { hasText: '3' }).waitFor({ timeout: 75000 });

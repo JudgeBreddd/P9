@@ -10,7 +10,7 @@ import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 import { canonKey } from '../packages/protocol/index.mjs';
 import { modes } from '../apps/web/src/helpers.mjs';
-import { A, B, C, HISTORY, LIST, LONG, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, until, waitFor } from './next-live-shared.mjs';
 import { fileReadOnly, fileText, fileTextIs } from './file-text.mjs';
 // An idle chat whose PR checks are running: the 30 s re-read of the PR changes nothing on screen while GitHub answers
 // the same thing. The row stays, the cards under it do not move, and the thread is not touched and keeps its place.
@@ -2706,8 +2706,7 @@ test('/next: the waiting folder in the bell: new items need you, old ones wait, 
   await toast.filter({ hasText: 'Answer saved to _inbox/new.md' }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.answers.at(-1)), { name: 'new.md', hash: 'h1', answer: 'yes tonight' }, 'lines joined, as the old answer');
   await win.locator('h2').filter({ hasText: /^2 of 2$/ }).waitFor(); // it moves on to what is left
-  await win.locator('[data-slot="review-skip"]').click();
-  await win.waitFor({ state: 'detached' });
+  await fadesWhole(page, 'review-window', () => win.locator('[data-slot="review-skip"]').click());
   await bell.click();
   await rows.filter({ hasText: '1 item in _inbox/' }).click();
   await win.locator('[data-slot="review-row"]').first().waitFor();
@@ -2829,7 +2828,7 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   // One size on every page, and the body scrolls only up and down with the shared pill, its bar beside the words.
   const body = win.locator('section[aria-label="General"]');
   assert.deepEqual(await body.evaluate(e => [e.scrollWidth <= e.clientWidth, e.classList.contains('next-scroll'), getComputedStyle(e).overflowX, getComputedStyle(e).scrollbarGutter]), [true, true, 'hidden', 'stable']);
-  // Measured once the open animation is over (CI skips the screenshot wait, so it would catch the window mid-zoom).
+  // Measured once the open animation is over (CI skips the screenshot wait, so it would catch the window mid-fade).
   const size = async () => { await win.evaluate(e => Promise.allSettled(e.getAnimations({ subtree: true }).map(a => a.finished))); const b = await win.boundingBox(); return [Math.round(b.width), Math.round(b.height)]; };
   const general = await size();
   assert.ok(general[0] >= 880 && general[1] >= 660, 'bigger than before (672 wide, as tall as the page): ' + general);
@@ -2921,6 +2920,30 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   await waiting.fill(''); await waiting.press('Enter');
   await files.getByText('Not saved: not a folder').waitFor({ state: 'detached' });
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
+  await fadesWhole(page, 'settings-window', () => page.keyboard.press('Escape'));
+  assert.equal(await page.evaluate(() => !!document.elementFromPoint(5, 5)?.closest('[data-slot="dialog-overlay"], [data-base-ui-inert]')), false, 'nothing is left over the page once it has faded');
+  assert.equal(await page.evaluate(() => document.activeElement?.closest('button')?.textContent.trim() || document.activeElement?.getAttribute('aria-label')), 'Settings', 'the cursor goes back to the button that opened it');
+  // A window's buttons stay in place while it opens, so a press that starts as it opens and ends once it is open counts.
+  const held = await page.addStyleTag({ content: '[data-slot="settings-window"] { animation-duration: 60s !important; }' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-window"]')?.getAnimations().length);
+  const shut = win.getByRole('button', { name: 'Close', exact: true }), at = await shut.boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await held.evaluate((e) => { document.querySelector('[data-slot="settings-window"]').getAnimations().forEach((a) => a.finish()); e.remove(); });
+  assert.deepEqual(await shut.boundingBox(), at, 'the close button stays where it was while the window opens');
+  await page.mouse.up();
+  await win.waitFor({ state: 'detached' });
+  // Escape saves what was typed in a box, as the X and a press outside do.
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const named = win.locator('[data-slot="settings-name"]'), had = await named.inputValue();
+  await named.fill('Alex');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.calls.some(c => c[0] === 'save' && c[1].name === 'Alex'));
+  await win.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  assert.equal(await named.inputValue(), 'Alex');
+  await named.fill(had); await named.press('Enter');
   await page.keyboard.press('Escape');
   await win.waitFor({ state: 'detached' });
   // Your name reaches the waiting folder's item, as the old "needs" label.
@@ -4298,7 +4321,7 @@ test('/next: a worker chat has Notes, its notes file read again each time it ope
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const history = [ev(1, A, 'user', { text: 'Build it' }), chunk(2, A, 'Done.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
-  const list = LIST.map(c => c.id === A ? { ...c, title: 'Builder', parent: B } : c);
+  const list = LIST.map(c => c.id === A ? { ...c, title: 'Page building', parent: B } : c);
   await page.addInitScript(({ list, history }) => {
     window.__notes = { status: 200, body: { text: '## Now\n- doing: the header\n\n## Log\n- 04:10 tests green' } }; window.__asked = [];
     window.p9 = {
@@ -4307,7 +4330,7 @@ test('/next: a worker chat has Notes, its notes file read again each time it ope
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
         if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 3 } };
-        if (action === 'notes') { window.__asked.push(body.id); if (window.__notes === 'throw') throw new Error('gone'); return window.__notes; }
+        if (action === 'notes') { window.__asked.push(body.id); if (window.__asked.length === 1) await new Promise((r) => { window.__answer = r; }); if (window.__notes === 'throw') throw new Error('gone'); return window.__notes; }
         return new Promise(() => {});
       },
     };
@@ -4317,12 +4340,19 @@ test('/next: a worker chat has Notes, its notes file read again each time it ope
   const btn = page.locator('[data-slot="notes-button"]'), dlg = page.locator('[data-slot="worker-notes"]'), text = dlg.locator('[data-notes-text]');
   assert.equal(await btn.getAttribute('title'), "This worker's notes file, read-only");
   await btn.click();
-  await dlg.getByText('Notes · Builder', { exact: true }).waitFor();
+  const title = dlg.getByText('Notes · Page building', { exact: true });
+  await title.waitFor();
+  // The file's text is still being read: the window has its full size, so no button moves when the text arrives.
+  const tall = () => dlg.evaluate((e) => [e.offsetWidth, e.offsetHeight]), first = await tall();
+  assert.equal(await text.textContent(), 'Reading the notes…');
+  await page.evaluate(() => window.__answer());
+  const [letters, line] = await title.evaluate((e) => [e.scrollHeight, e.clientHeight]);
+  assert.ok(letters <= line, `the title's letters are ${letters} px high in a line of ${line} px`);
   await page.waitForFunction(() => document.querySelector('[data-notes-text]')?.textContent.includes('tests green'));
   assert.equal(await text.textContent(), '## Now\n- doing: the header\n\n## Log\n- 04:10 tests green', 'the file as it is, read-only text');
+  assert.deepEqual(await tall(), first, 'the window does not grow when the text arrives');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-notes ' + (await page.screenshot()).toString('base64'));
-  await page.keyboard.press('Escape');
-  await dlg.waitFor({ state: 'detached' });
+  await fadesWhole(page, 'worker-notes', () => page.keyboard.press('Escape'));
   // Read again on each open: the file changed, then is gone, then the read fails.
   for (const [answer, want] of [[{ status: 200, body: { text: '## Now\n- doing: the dialog' } }, '## Now\n- doing: the dialog'],
     [{ status: 200, body: { text: '' } }, '(empty)'], [{ status: 404, body: { error: 'no-notes' } }, 'This worker has no notes file yet.'],
@@ -4642,7 +4672,7 @@ test('/next Files panel: New file, New folder, rename and delete go through the 
   await ask.getByRole('button', { name: 'Rename' }).click();
   await note.getByText('Not renamed: that name is taken.').waitFor();
   await name.fill('NOTES.md');
-  await ask.getByRole('button', { name: 'Rename' }).click();
+  await fadesWhole(page, 'file-name-ask', () => ask.getByRole('button', { name: 'Rename' }).click());
   await panel.locator('[data-file="proj/NOTES.md"]').waitFor();
   assert.equal(await panel.locator('[data-file="proj/README.md"]').count(), 0);
   assert.deepEqual((await calls()).filter(([a]) => a === 'fileRename').at(-1), ['fileRename', { path: 'proj/README.md', to: 'proj/NOTES.md' }]);
@@ -4665,7 +4695,7 @@ test('/next Files panel: New file, New folder, rename and delete go through the 
   assert.deepEqual((await calls()).filter(([a]) => a === 'fileRemove').at(-1), ['fileRemove', { path: 'proj/NOTES.md', hash: 'a'.repeat(64) }]);
   // A picture is deleted with the hash of its bytes; Delete permanently sends permanent.
   await menu('proj/logo.png', 'Delete…');
-  await del.getByRole('button', { name: 'Delete permanently' }).click();
+  await fadesWhole(page, 'file-delete-ask', () => del.getByRole('button', { name: 'Delete permanently' }).click());
   await panel.locator('[data-file="proj/logo.png"]').waitFor({ state: 'detached' });
   const { createHash } = await import('node:crypto');
   assert.deepEqual((await calls()).at(-1), ['fileRemove', { path: 'proj/logo.png', hash: createHash('sha256').update(Buffer.from(PNG, 'base64')).digest('hex'), permanent: true }]);

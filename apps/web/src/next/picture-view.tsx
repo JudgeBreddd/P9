@@ -111,8 +111,7 @@ export function PictureView({ at, srcOf, onAt, onClose, label = "Sent picture", 
         onPointerUp={up}
         onPointerCancel={cancel}
         onClick={() => { if (isTap.current) onClose(); isTap.current = false }}
-        // Keep the gesture surface screen-sized throughout the fade.
-        className={"data-open:zoom-in-100! data-closed:zoom-out-100! inset-0 flex h-svh w-screen max-w-none translate-x-0 translate-y-0 touch-none items-center justify-center overflow-hidden rounded-none p-0 ring-0 select-none sm:max-w-none " + (over ? "bg-black/80" : "bg-transparent")}
+        className={"inset-0 flex h-svh w-screen max-w-none translate-x-0 translate-y-0 touch-none items-center justify-center overflow-hidden rounded-none p-0 ring-0 select-none sm:max-w-none " + (over ? "bg-black/80" : "bg-transparent")}
       >
         <DialogTitle className="sr-only">{label}{count > 1 ? `, ${n + 1} of ${count}` : ""}</DialogTitle>
         {src ? (
