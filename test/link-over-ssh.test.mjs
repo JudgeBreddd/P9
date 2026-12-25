@@ -157,7 +157,7 @@ test('Link over ssh approves only the request it sent, and says when a failed li
     void (async () => {
       let text = ''; for await (const chunk of req) text += chunk;
       if (says === 'many') return [201, { requestId: randomUUID(), code: '123456', name: 'B', machineId: id }];
-      if (says !== 'swap') return [429, { error: 'rate-limited' }];
+      if (says !== 'swap' && (says !== 'claim-limit' || req.url !== '/machines/link')) return [429, { error: 'rate-limited' }];
       if (req.url !== '/machines/link') { claimed = true; return [500, { error: 'failed' }]; }
       const own = await http({ port: b.port, route: '/machines/link', method: 'POST', headers: { host: new URL(b.origin).host, 'content-type': 'application/json' },
         body: JSON.stringify({ ...JSON.parse(text), name: 'Impostor', ...swap }) });
@@ -206,6 +206,11 @@ test('Link over ssh approves only the request it sent, and says when a failed li
   says = 'limit';
   const lost = await link(a.desk, { ssh: 'machine-b' });
   assert.deepEqual([lost.phase, lost.error, lost.unlinked], ['failed', 'rate-limited', true], JSON.stringify(lost));
+  assert.deepEqual([(await linked(a.desk)).links, (await linked(b.desk)).links], [[], []]);
+
+  says = 'claim-limit';
+  const claimBlocked = await link(a.desk, { ssh: 'machine-b' });
+  assert.deepEqual([claimBlocked.phase, claimBlocked.error, claimBlocked.failedAt], ['failed', 'rate-limited', 'completing']);
   assert.deepEqual([(await linked(a.desk)).links, (await linked(b.desk)).links], [[], []]);
 
   says = 'swap';
@@ -287,6 +292,32 @@ test('Link over ssh says what stopped it: a changed host key, no answer, a refus
   assert.equal(route({ ssh: null, password: 'x' }), false);
   assert.deepEqual(route({ ssh: null, cancel: true }), ['POST', '/machines/links/ssh/cancel', {}]);
   assert.equal(route({ ssh: 'b', cancel: true }), false);
+});
+
+test('Link over ssh that stops for a reason P9 has no words for gives a short code, never the error\'s own text', { timeout: 60000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(b.state), program = path.join(ssh.bin, 'ssh');
+  const end = async (over) => {
+    t.after(() => over.close());
+    assert.equal(over.start({ ssh: 'machine-b' }).status, 202);
+    for (const until = Date.now() + 40_000; !['failed', 'done'].includes(over.state().phase) && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 50));
+    const { phase, error, failedAt, code } = over.state();
+    assert.doesNotMatch(JSON.stringify(over.state()), /someone|secret|example\.net|100\.64/, 'no path, name or address');
+    return { phase, error, failedAt, code };
+  };
+  const stops = (error) => createLinkOverSsh({ root, ssh: program, machine: { read: () => { throw error; } } });
+  // A system error: its code. The path in its message stays out.
+  assert.deepEqual(await end(stops(Object.assign(new Error("ENOENT: no such file or directory, open '/srv/someone/secret'"), { code: 'ENOENT' }))),
+    { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' });
+  assert.deepEqual(await end(stops(new Error('timeout'))), { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'timeout' });
+  // Anything longer than one word is not shown at all.
+  assert.deepEqual(await end(stops(new Error('could not read /srv/someone/file from box.example.net at 100.64.0.9'))),
+    { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'unknown' });
+  // A link request refused with no reason: the status it came with.
+  const refused = createLinkOverSsh({ root, ssh: program, machine: { read: () => ({ id: randomUUID() }) }, address: { state: async () => ({ on: true, origin: 'https://a.example.net' }) },
+    links: { list: () => ({ links: [] }), startRequest: async () => ({ status: 500 }), forgetRequest: () => {} } });
+  assert.deepEqual(await end(refused), { phase: 'failed', error: 'link-failed', failedAt: 'linking', code: 'status-500' });
+  // A failure P9 has words for carries no code.
+  assert.equal((await end(createLinkOverSsh({ root, ssh: program + '-none' }))).code, undefined);
 });
 
 test('Link over ssh installs P9 where there is none, and says what an admin has to do first', { timeout: 120000, skip }, async (t) => {
@@ -548,6 +579,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
   tab.on('pageerror', (e) => errors.push(e.message));
   // No daemon: each answer is one the daemon's own tests above have seen it give.
   await tab.exposeFunction('__p9Primary', (action, payload = {}) => {
+    if (action === 'machine') return { status: 200, body: { version: '0.2.0', protocol: 1 } };
     if (action !== 'machineLink') return { status: 503, body: { error: 'daemon-unavailable' } };
     if (payload.tailnet) return { status: 200, body: tailnetSays };
     if (payload.cancel) { cancels++; job = { phase: 'cancelled', host: job.host, name: job.name, updating: job.phase === 'updating' }; return { status: 202, body: job }; }
@@ -562,7 +594,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
       version: '0.2.0',
       getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' }),
       setSettings: async (s) => s,
-      server: async () => ({ host: null, connected: false, hosts: [], remotes: [], self: 'my-server', names: {} }),
+      server: async () => ({ host: 'my-server', connected: true, hosts: [], remotes: [], self: 'desk', names: {} }),
       remotes: async () => ({ remotes: [], names: {} }),
       mission: async () => ({ status: 200, body: { queue: [] } }),
       chat: (action, payload) => window.__p9Primary(action, payload),
@@ -593,6 +625,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     assert.equal(await list.getByText('attic').count(), 0);
     await button('Show older (1)').click();
     await list.getByText('Linux · not seen for 30 days').waitFor();
+    await section.getByText('installs the full app there to run all the time').waitFor();
     await shots('o553-list');
 
     // The ssh name is the one the ssh config has; every step of the job is said.
@@ -645,8 +678,11 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'server-unreachable' };
     const code = section.locator('[data-slot="machine-link-code"]');
-    await code.getByText('studio does not answer over SSH, so link with a code instead.').waitFor();
-    await code.getByText('123456').waitFor();
+    await code.getByText('Approve code 123456 on studio to finish.').waitFor();
+    assert.deepEqual((await code.locator('p').allTextContents()).slice(0, 2), [
+      'Approve code 123456 on studio to finish.', 'studio does not answer over SSH.',
+    ]);
+    await code.getByText('switch it to This computer first').waitFor();
     assert.deepEqual(codes, ['https://studio' + TAIL]);
     await shots('o553-code');
     await code.getByRole('button', { name: 'Cancel' }).click();
@@ -654,7 +690,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-missing' };
-    await code.getByText('has no ssh program, so link with a code instead.').waitFor();
+    await code.getByText('needs an SSH client on this machine to connect to studio.').waitFor();
     await code.getByRole('button', { name: 'Cancel' }).click();
     let sent = codes.length;
     await button('Link studio').click();
@@ -705,11 +741,48 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     assert.equal(await button('Use a code instead').count(), 0);
     await shots('o553-linked-elsewhere');
     await failed.getByRole('button', { name: 'Dismiss' }).click();
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'link-request-failed', failedAt: 'linking' };
+    await failed.getByText('P9 could not request a link from studio.').waitFor();
+    assert.doesNotMatch(await failed.innerText(), /link-request-failed/);
+    await shots('machine-link-ssh-request-failed');
+    await failed.getByRole('button', { name: 'Try again' }).click();
+    await progress.waitFor();
+    job = { ...job, phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'rate-limited', failedAt: 'completing' };
+    await failed.getByText('P9 stopped while finishing the link with studio.').waitFor();
+    await failed.getByText('Try again in 5 minutes.').waitFor();
+    await failed.getByRole('button', { name: 'Try again' }).click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'invalid-peer-response', failedAt: 'completing' };
+    await failed.getByText('P9 could not verify the reply from studio.').waitFor();
+    assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').count(), 0, 'a failure P9 has words for shows no code');
+    assert.doesNotMatch(await failed.innerText(), /could not request/);
+    await failed.getByRole('button', { name: 'Dismiss' }).click();
+
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' };
+    await failed.getByText('connecting to studio over SSH. Check that SSH can reach it').waitFor();
+    assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ENOENT (step: connecting)');
+    assert.equal(codes.length, sent, 'a catch-all failure waits for the user to choose the code');
+    await shots('machine-link-ssh-fallback');
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await failed.scrollIntoViewIfNeeded(); // the whole card, whatever sits above it at this width
+    await shots('machine-link-ssh-fallback-phone');
+    await tab.setViewportSize({ width: 1440, height: 900 });
+    await button('Use a code instead').click();
+    await code.getByText('Approve code 123456 on studio to finish.').waitFor();
+    await code.getByText('P9 stopped while connecting to studio over SSH.', { exact: true }).waitFor();
+    assert.doesNotMatch(await code.innerText(), /try again/i);
+    assert.equal(codes.length, sent + 1);
+    await code.getByRole('button', { name: 'Cancel' }).click();
+
     // A jump host that wants a password: P9 can't use ssh there, so the code comes.
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'ssh-jump-password' };
-    await code.getByText('P9 gives yours only to studio, so link with a code instead.').waitFor();
+    await code.getByText('P9 gives yours only to studio.').waitFor();
     await shots('o553-jump-password');
     await code.getByRole('button', { name: 'Cancel' }).click();
     sent = codes.length;
@@ -743,7 +816,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     tailnetSays = { suffix: null, machines: [], error: 'no-tailscale', link: 'https://tailscale.com/download' };
     await tab.reload();
     await open();
-    await section.getByText('This machine needs Tailscale to find and link your other machines.').waitFor();
+    await section.getByText('my-server needs Tailscale to find and link your other machines.').waitFor();
     await button('Get Tailscale').waitFor();
     await shots('o553-no-tailscale');
     tailnetSays = { suffix: 'tail1234.ts.net' };

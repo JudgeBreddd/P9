@@ -322,11 +322,159 @@ test('/next: a new Antigravity chat shows the inherited effort and lets the user
   await page.waitForFunction(() => window.sentEffort === 'high');
 });
 
+// The names come from the daemon's own catalog, so an agent added there is checked here too; provider profiles follow them.
+test('/next on a phone: every agent and provider profile in the model menu can be reached and picked, the last one too', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const agents = publicAgents().agents;
+  const more = ['OpenRouter', 'Z.ai GLM', 'Kimi', 'DeepSeek', 'Ollama Cloud', 'A provider profile with quite a long name', 'Last Provider'].map((name, i) => ({ id: 'p' + i, name, models: ['model-' + i] }));
+  for (const [label, profiles] of [['agents', []], ['agents-and-profiles', more]]) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await page.addInitScript(({ agents, profiles }) => {
+      const lists = Object.fromEntries(agents.map((a) => [a.id, { state: 'ok', at: 1, def: { model: 'm-' + a.id, pickers: {} }, model: { current: 'm-' + a.id, options: [{ value: 'm-' + a.id, name: a.name + ' model' }] }, pickers: [] }]));
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'agents') return { status: 200, body: { agents } };
+        if (action === 'profiles') return { status: 200, body: { profiles } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return { status: 201, body: { conversation: 'new-chat' } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        return new Promise(() => {});
+      } };
+    }, { agents, profiles });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
+    await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }).tap();
+    await page.locator('[data-slot="model-menu-trigger"]').tap();
+    const rail = page.locator('[data-slot="model-agent-rail"]');
+    const names = [...agents, ...profiles].map((a) => a.short || a.name); // the menu's own naming
+    await rail.getByRole('button', { name: names.at(-1), exact: true }).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(400); // the menu's opening move
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT phone-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    assert.deepEqual((await rail.locator('button').allInnerTexts()).slice(1).map((x) => x.trim()).sort(), [...names].sort(), `${label}: every name is in the row`);
+    // Nothing runs off the side: the row wraps, and what is below the fold comes up with a scroll.
+    assert.equal(await rail.evaluate((el) => el.scrollWidth <= el.clientWidth), true, `${label}: the row wraps inside the menu`);
+    for (const name of names) {
+      const b = rail.getByRole('button', { name, exact: true });
+      await b.scrollIntoViewIfNeeded();
+      const hit = await b.evaluate((el) => { const r = el.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return el.contains(at) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; });
+      assert.equal(hit, true, `${label}: ${name} is on screen with nothing over it`);
+      await b.tap();
+      assert.equal(await b.getAttribute('aria-pressed'), 'true', `${label}: a tap picks ${name}`);
+    }
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT phone-${label}-last ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    // The models under the row are still there to pick.
+    const row = page.locator('[data-slot="model-menu-popover"] [data-slot="command-item"]').first();
+    await row.scrollIntoViewIfNeeded();
+    assert.equal(await row.isVisible(), true, `${label}: the last one's models are listed`);
+    await context.close();
+  }
+});
+
+// An agent whose models P9 has not read has no model to pick, so the click on its name is the pick: the empty chat moves to it.
+test('/next: an agent with no model list yet can be clicked in an empty chat: it stays selected, the menu says why, and nothing is sent to the old agent', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.calls = []; let made = 0;
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }, { id: 'codex', name: 'Codex', modes: [] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: { claude: { state: 'ok', at: 1, model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }] }, pickers: [] } } } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') {
+          if (made && !(await new Promise((r) => { window.answer = r; }))) return { status: 409, body: { error: 'refused' } };
+          return { status: 201, body: { conversation: 'chat-' + ++made } };
+        }
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'deleteChat') return { status: 200, body: {} };
+        if (action === 'prompt') return { status: 202, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        if (action === 'events') return new Promise((r) => { window.push = (events) => r({ status: 200, body: { events, cursor: 9 } }); });
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
+    await (phone ? page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }) : page.getByRole('button', { name: 'New chat', exact: true }).first()).click();
+    const box = page.getByRole('textbox', { name: 'Message composer' }), menu = page.locator('[data-slot="model-menu-popover"]'), rail = page.locator('[data-slot="model-agent-rail"]');
+    const agent = (name) => rail.getByRole('button', { name, exact: true }), pressed = async (name) => (await agent(name).getAttribute('aria-pressed')) === 'true';
+    const shot = async (n) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT unread-${label}-${n} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); };
+    const creates = () => page.evaluate(() => window.calls.filter(([a]) => a === 'create').map(([, b]) => b.provider));
+    await page.locator('[data-slot="model-menu-trigger"]').click();
+    await agent('Codex').waitFor({ timeout: 10000 });
+    assert.equal(await pressed('Claude'), true, `${label}: the menu opens on the chat's own agent`);
+    // Refused: the chat is still the old agent's, so the menu goes back to it.
+    await agent('Codex').click();
+    await page.waitForFunction(() => window.answer);
+    assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [true, false], `${label}: the clicked agent is selected while the change is out`);
+    await page.evaluate(() => { const go = window.answer; window.answer = null; go(false); });
+    await rail.locator('button[aria-pressed="true"]', { hasText: 'Claude' }).waitFor({ timeout: 5000 });
+    assert.equal(await pressed('Codex'), false, `${label}: a refused change does not leave the new agent looking selected`);
+    // Taken: a message sent while the change is out waits, then goes to the new agent only.
+    await page.keyboard.press('Escape');
+    await box.fill('Hello from the box');
+    await page.locator('[data-slot="model-menu-trigger"]').click();
+    await agent('Codex').click();
+    await page.waitForFunction(() => window.answer);
+    await menu.getByText("Codex's models are not listed yet.", { exact: false }).waitFor({ timeout: 5000 });
+    // A click back to the old agent now is too late to be taken, so it must not look taken.
+    await agent('Claude').click();
+    assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [true, false], `${label}: a click while the change is out does not move the selection`);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').length), 0, `${label}: nothing is sent while the change is out`);
+    assert.equal(await box.inputValue(), 'Hello from the box', `${label}: the message waits in the box`);
+    await page.locator('[data-slot="model-menu-trigger"]').click();
+    const take = async (n) => {
+      await page.waitForFunction(() => window.answer);
+      await page.evaluate(() => { const go = window.answer; window.answer = null; go(true); });
+      await page.waitForFunction((n) => window.calls.filter(([a]) => a === 'deleteChat').length === n, n);
+      await page.waitForTimeout(500);
+    };
+    await take(1);
+    assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [true, false], `${label}: the clicked agent stays selected`);
+    assert.equal(await menu.getByText("Codex's models are not listed yet.", { exact: false }).isVisible(), true, `${label}: the menu says why there is nothing to pick`);
+    assert.equal(await menu.getByText('Deep', { exact: false }).count(), 0, `${label}: the old agent's models are not under the new one`);
+    await shot('selected');
+    // Back by name: the chat moves back too, so the name that looks selected is the one a message goes to.
+    await agent('Claude').click();
+    await take(2);
+    assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [false, true], `${label}: the old agent can be clicked again`);
+    assert.equal(await menu.getByText('Deep', { exact: false }).count() > 0, true, `${label}: with its models`);
+    // Clicked back while the change is out, which is not taken: the chat is Codex's, also in the menu once its models are read.
+    await agent('Codex').click();
+    await page.waitForFunction(() => window.answer);
+    await agent('Claude').click();
+    await take(3);
+    await page.evaluate(() => window.push([{ cursor: 9, conversation: 'chat-4', type: 'config', at: Date.now(), data: { model: { current: 'fresh', options: [{ value: 'fresh', name: 'Fresh' }] }, pickers: [] } }]));
+    await menu.getByText('Fresh', { exact: false }).first().waitFor({ timeout: 5000 });
+    assert.deepEqual([await pressed('Codex'), await pressed('Claude')], [true, false], `${label}: its models arriving do not move the menu to the agent of an earlier click`);
+    await page.keyboard.press('Escape');
+    assert.equal(await box.inputValue(), 'Hello from the box', `${label}: the message came along`);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'));
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => b.id)), ['chat-4'], `${label}: the message goes to the new chat only`);
+    assert.deepEqual((await creates()).slice(1), ['codex', 'codex', 'claude', 'codex'], `${label}: which is the last clicked agent's`);
+    await context.close();
+  }
+});
+
 test('/next draws live chats when the window has the bridge', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-  // The bridge in the page: the same answers, the long-poll never answering.
+  // The bridge in the page: the same answers, and a long-poll that answers with nothing new once its wait is up, as the
+  // daemon does. One that never answered put "Cannot reach P9" over the notices waited for below, 20 s in.
   await page.addInitScript(({ LIST, HISTORY }) => {
     // Row 100: a dropped File typed inode/directory stands for a folder (a page cannot make a real folder entry).
     DataTransferItem.prototype.webkitGetAsEntry = function () { return { isDirectory: this.getAsFile()?.type === 'inode/directory' }; };
@@ -337,6 +485,7 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
       if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, { id: 'codex', name: 'Codex', modes: [] }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events') { await new Promise(r => setTimeout(r, body.wait)); return { status: 200, body: { events: [], cursor: body.after } }; }
       if (action === 'prompt' && !body.text.startsWith('refuse') && !body.files?.some(f => f.name.startsWith('refuse'))) return { status: 202, body: {} };
       if (action === 'prompt') { await new Promise(r => (window.__holds ||= []).push(r)); return { status: 409, body: { error: 'turn-running' } }; }
       if (action === 'create') return { status: 201, body: { conversation: 'chat-new' } };
@@ -1453,9 +1602,20 @@ test('/next live: a sent picture opens full size, and Esc, a click on it or a cl
   await thumb.click();
   await big.click();
   await view.waitFor({ state: 'detached' });
+  // Hold the opening frame while the press starts, then let the viewer finish opening before release.
+  await page.addStyleTag({ content: '[data-slot="picture-view"][data-open] { animation-play-state: paused !important; }' });
   await thumb.click();
   await big.waitFor();
-  await page.mouse.click(10, 450);
+  await page.mouse.move(10, 450);
+  await page.mouse.down();
+  await view.evaluate(el => el.getAnimations().forEach(animation => animation.finish()));
+  // It fades out at full size too: hold the closing frame and read the size it ends at.
+  await page.addStyleTag({ content: '[data-slot="picture-view"][data-closed] { animation-play-state: paused !important; }' });
+  await page.mouse.up();
+  const closing = page.locator('[data-slot="picture-view"][data-closed]');
+  await closing.waitFor();
+  assert.equal(await closing.evaluate(el => { el.getAnimations().forEach(a => { a.currentTime = a.effect.getComputedTiming().endTime - 1; }); return Math.round(el.getBoundingClientRect().width); }), await page.evaluate(() => innerWidth));
+  await closing.evaluate(el => el.getAnimations().forEach(animation => animation.finish()));
   await view.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
