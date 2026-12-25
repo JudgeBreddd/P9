@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDist, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+import { linkName } from './helpers.mjs';
 
 // Joined here, so the repository's own scans do not read them as someone's.
 const HOME = '/ho' + 'me/sam', MAIL = 'sam@' + 'shop.dev', PHONE = '(312) 867' + '-5309', KEY = 'gh' + 'p_' + 'a1B2'.repeat(9);
@@ -49,7 +50,7 @@ async function openPull(t, { server, browser }, { phone = false, pull = {}, talk
       try { await dialog.locator('[data-slot="pr-marks-count"], [data-slot="pr-marks"]').first().waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
     }
   };
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: linkName(13) }).first();
   await show();
   const strip = dialog.locator('[data-slot="pr-marks"]'), count = dialog.locator('[data-slot="pr-marks-count"]');
   // Read once none is empty: the diff's colours arriving put new text in its place, and the marks are drawn on that a frame later.

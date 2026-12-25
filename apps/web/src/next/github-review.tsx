@@ -56,7 +56,7 @@ const reason = (r: ReviewAnswer) => { const e = r.body?.error ?? ""; return e ==
 const titled = (c: { title: string | null }) => c.title || "Untitled chat"
 const DONE: Record<Step, string> = { github: "Your review is posted on GitHub.", auto: "Auto-merge is on.", chat: "The message was sent." }
 
-// On a touch screen the buttons above the tabs keep the desktop's size, so the top stays short. An unseen rim 4px past
+// On a touch screen the pull request view's buttons keep the desktop's size, so the top stays short. An unseen rim 4px past
 // each button's edge (5px from inside its 1px border) makes it easier to hit; the buttons sit 8px apart, so two rims meet
 // and never overlap. TAPS is TAP for every button of a row.
 export const TAP = "pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-[5px]"
@@ -64,7 +64,7 @@ export const TAPS = "pointer-coarse:[&>button]:relative pointer-coarse:[&>button
 
 function Options<T extends string>({ label, value, set, options }: { label: string; value: T; set: (v: T) => void; options: { k: T; name: string; off?: boolean }[] }) {
   return <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
-    {options.map(({ k, name, off }) => <Button key={k} type="button" size="sm" role="radio" aria-checked={value === k} disabled={off} variant={value === k ? "default" : "outline"} className="pointer-coarse:h-11" onClick={() => set(k)}>{name}</Button>)}
+    {options.map(({ k, name, off }) => <Button key={k} type="button" size="sm" role="radio" aria-checked={value === k} disabled={off} variant={value === k ? "default" : "outline"} className={TAP} onClick={() => set(k)}>{name}</Button>)}
   </div>
 }
 
@@ -114,7 +114,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   // A P9 too old for this read has no such route.
   if (answer && !v && (answer.body?.error === "daemon-outdated" || (answer.status === 404 && !answer.body?.error))) return null
   if (!v) return <div data-slot="pr-chat" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-    {answer ? <><span role="alert">The chat that pushed this could not be read.</span><Button type="button" variant="outline" size="xs" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></> : <span role="status">Finding its chat…</span>}
+    {answer ? <><span role="alert">The chat that pushed this could not be read.</span><Button type="button" variant="outline" size="xs" className={TAP} onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></> : <span role="status">Finding its chat…</span>}
   </div>
 
   const chat = v.chat
@@ -185,7 +185,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
           {ask.verdict === "changes" && v.auto.on && <li>Auto-merge is turned off first.</li>}
           {ask.steps.includes("chat") && <li>The same words go to the chat {ask.chatTitle || "Untitled chat"}.</li>}
         </ul>
-        <div className="flex gap-2 pointer-coarse:*:h-11">
+        <div className={`flex gap-2 ${TAPS}`}>
           <Button type="button" size="sm" disabled={busy} onClick={() => void send(ask)}>{busy ? "Sending…" : "Confirm and send"}</Button>
           <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setAsk(null)}>Back</Button>
         </div>
@@ -207,8 +207,8 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
             {!autoOk && v.auto.why && ` Auto-merge is not offered: ${NO_AUTO[v.auto.why] ?? v.auto.why}.`}</p>
         </div>}
         {moved && <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive"><span>New commits came since you opened this. {locked ? "Nothing more was sent." : "Nothing was sent."}</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => { setMoved(false); setDone([]); refresh() }}>Refresh</Button></div>}
-        <div className="flex flex-wrap items-center gap-2 pointer-coarse:*:h-11">
+          <Button type="button" variant="outline" size="sm" className={TAP} onClick={() => { setMoved(false); setDone([]); refresh() }}>Refresh</Button></div>}
+        <div className={`flex flex-wrap items-center gap-2 ${TAPS}`}>
           <Button type="button" size="sm" disabled={busy || moved || !!missing || !steps.length} onClick={() => void send()}>{busy ? "Sending…" : locked ? "Send the rest" : steps.some((k) => k !== "chat") ? "Send…" : "Send"}</Button>
           <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={reset}>Cancel</Button>
           {missing && <span className="text-xs text-muted-foreground">{missing}</span>}
