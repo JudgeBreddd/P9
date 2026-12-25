@@ -2829,7 +2829,7 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   // One size on every page, and the body scrolls only up and down with the shared pill, its bar beside the words.
   const body = win.locator('section[aria-label="General"]');
   assert.deepEqual(await body.evaluate(e => [e.scrollWidth <= e.clientWidth, e.classList.contains('next-scroll'), getComputedStyle(e).overflowX, getComputedStyle(e).scrollbarGutter]), [true, true, 'hidden', 'stable']);
-  // Measured once the open animation is over (CI skips the screenshot wait, so it would catch the window mid-zoom).
+  // Measured once the open animation is over (CI skips the screenshot wait, so it would catch the window mid-fade).
   const size = async () => { await win.evaluate(e => Promise.allSettled(e.getAnimations({ subtree: true }).map(a => a.finished))); const b = await win.boundingBox(); return [Math.round(b.width), Math.round(b.height)]; };
   const general = await size();
   assert.ok(general[0] >= 880 && general[1] >= 660, 'bigger than before (672 wide, as tall as the page): ' + general);
@@ -2922,6 +2922,17 @@ test('/next: the Settings window has the old six pages (Bento for Mission), Gene
   await files.getByText('Not saved: not a folder').waitFor({ state: 'detached' });
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
   await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'detached' });
+  // A window's buttons stay in place while it opens, so a press that starts as it opens and ends once it is open counts.
+  const held = await page.addStyleTag({ content: '[data-slot="settings-window"] { animation-duration: 60s !important; }' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="settings-window"]')?.getAnimations().length);
+  const shut = win.getByRole('button', { name: 'Close', exact: true }), at = await shut.boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await held.evaluate((e) => { document.querySelector('[data-slot="settings-window"]').getAnimations().forEach((a) => a.finish()); e.remove(); });
+  assert.deepEqual(await shut.boundingBox(), at, 'the close button stays where it was while the window opens');
+  await page.mouse.up();
   await win.waitFor({ state: 'detached' });
   // Your name reaches the waiting folder's item, as the old "needs" label.
   await page.locator('[data-slot="bell"]').click();
@@ -4298,7 +4309,7 @@ test('/next: a worker chat has Notes, its notes file read again each time it ope
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
   const history = [ev(1, A, 'user', { text: 'Build it' }), chunk(2, A, 'Done.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
-  const list = LIST.map(c => c.id === A ? { ...c, title: 'Builder', parent: B } : c);
+  const list = LIST.map(c => c.id === A ? { ...c, title: 'Page building', parent: B } : c);
   await page.addInitScript(({ list, history }) => {
     window.__notes = { status: 200, body: { text: '## Now\n- doing: the header\n\n## Log\n- 04:10 tests green' } }; window.__asked = [];
     window.p9 = {
@@ -4317,11 +4328,22 @@ test('/next: a worker chat has Notes, its notes file read again each time it ope
   const btn = page.locator('[data-slot="notes-button"]'), dlg = page.locator('[data-slot="worker-notes"]'), text = dlg.locator('[data-notes-text]');
   assert.equal(await btn.getAttribute('title'), "This worker's notes file, read-only");
   await btn.click();
-  await dlg.getByText('Notes · Builder', { exact: true }).waitFor();
+  const title = dlg.getByText('Notes · Page building', { exact: true });
+  await title.waitFor();
+  const [letters, line] = await title.evaluate((e) => [e.scrollHeight, e.clientHeight]);
+  assert.ok(letters <= line, `the title's letters are ${letters} px high in a line of ${line} px`);
   await page.waitForFunction(() => document.querySelector('[data-notes-text]')?.textContent.includes('tests green'));
   assert.equal(await text.textContent(), '## Now\n- doing: the header\n\n## Log\n- 04:10 tests green', 'the file as it is, read-only text');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT worker-notes ' + (await page.screenshot()).toString('base64'));
+  // It fades out with no zoom: its width is read near the end of a fade held still.
+  await dlg.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+  const wide = (await dlg.boundingBox()).width;
+  const held = await page.addStyleTag({ content: '[data-slot="worker-notes"][data-closed] { animation-duration: 60s !important; }' });
   await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('[data-slot="worker-notes"][data-closed]')?.getAnimations().length);
+  await dlg.evaluate((e) => e.getAnimations().forEach((a) => { a.pause(); a.currentTime = 59000; }));
+  assert.equal((await dlg.boundingBox()).width, wide, 'the window keeps its width while it fades out');
+  await held.evaluate((e) => { document.querySelector('[data-slot="worker-notes"]').getAnimations().forEach((a) => a.finish()); e.remove(); });
   await dlg.waitFor({ state: 'detached' });
   // Read again on each open: the file changed, then is gone, then the read fails.
   for (const [answer, want] of [[{ status: 200, body: { text: '## Now\n- doing: the dialog' } }, '## Now\n- doing: the dialog'],

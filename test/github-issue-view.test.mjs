@@ -69,7 +69,6 @@ for (const phone of [false, true]) test(`an issue on a ${phone ? 'phone' : 'desk
   const p = await openPage(t, await openDist(t), { phone });
   await p.open(); await p.shot('issue-view');
   // One row of buttons, the link last; every button in the view is one height, on a phone too.
-  // offsetHeight, since the dialog's opening zoom shrinks what getBoundingClientRect gives.
   const high = async (at) => [...new Set(await at.getByRole('button').evaluateAll((all) => all.map((b) => b.offsetHeight)))];
   assert.equal(await p.line.getByRole('button').last().innerText(), 'Open on GitHub');
   assert.equal(await p.view.locator('[data-slot="pr-actions"]').count(), 0);
