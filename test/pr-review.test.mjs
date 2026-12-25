@@ -106,9 +106,9 @@ test('a pull request names its chat: worker link, opened by P9, branch, remember
   // Picked of two, so it stays a guess (pr-wake.mjs wakes nobody for it) until that chat is the only one on the branch.
   const unsure = () => s.review.find(REPO, 13, 'fix-cards').unsure ?? false;
   assert.equal(unsure(), true, 'still a guess');
-  s.edit(last, { branch: 'fix-cards' }); s.db.prepare("UPDATE conversations SET branch = 'main' WHERE title = 'First'").run();
+  s.edit(last, { branch: 'fix-cards' }); s.db.prepare("UPDATE conversations SET branch = 'main' WHERE title = 'First'").run(); await 0; // the branch lookup is kept until this run of code ends
   assert.equal(unsure(), false, 'alone on the branch');
-  s.edit(last, { branch: 'main' });
+  s.edit(last, { branch: 'main' }); await 0;
   assert.equal(unsure(), false, 'and it stays known');
   const lane = s.add('Back lane', { branch: 'other' }); s.w.lanes[lane] = last;
   assert.deepEqual([await of('15'), (await s.read('15')).choices.some((c) => c.id === lane)], [[null, null], false], 'a back lane is hidden, so it is never the chat');
