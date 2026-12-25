@@ -202,6 +202,7 @@ test('a worker the user writes to after archiving it keeps the Ask it makes then
   const { askId } = await w.tool('ask_user', { question: 'Asked after?', ifNoAnswer: 'wait' });
   const state = () => db.prepare('SELECT state FROM asks WHERE id = ?').get(askId).state;
   assert.equal((await call(instance, `/chat/${chat}/archive`, 'POST', { archived: true })).status, 200);
+  for (let i = 0; i < 100 && state() === 'open'; i += 1) await pause(50); // closed just after the archive answers
   assert.equal(state(), 'withdrawn');
   // The archive ended its agent, and this test's tool connection with it: the row stands for the Ask of its next turn.
   db.prepare("UPDATE asks SET state = 'open', closed = NULL, withdrawnBy = NULL, at = ? WHERE id = ?").run(Date.now() + 1, askId);
