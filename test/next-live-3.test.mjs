@@ -749,6 +749,7 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
       if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'events' && !window.push) { const e = await new Promise(r => { window.push = r; }); return { status: 200, body: { events: [e], cursor: e.cursor } }; }
       if (action === 'macros') return { status: 200, body: { macros: list } };
       if (action === 'macroRuns') return { status: 200, body: { runs: [], goal: 'Ship 0.2' } };
       if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
@@ -805,10 +806,16 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   await page.waitForTimeout(150);
   assert.equal((await page.evaluate(() => window.sent)).length, 0, 'AltGr ran the macro');
   // A held key's repeats run nothing; the same key without AltGraph is the macro's key.
-  const ev = altGraph => ({ code: 'KeyL', altKey: true, shiftKey: true, getModifierState: m => altGraph && m === 'AltGraph' });
-  assert.deepEqual([canonKey(ev(false)), canonKey(ev(true)), canonKey({ ...ev(false), repeat: true })], ['Alt+Shift+L', null, null]);
+  const keyed = altGraph => ({ code: 'KeyL', altKey: true, shiftKey: true, getModifierState: m => altGraph && m === 'AltGraph' });
+  assert.deepEqual([canonKey(keyed(false)), canonKey(keyed(true)), canonKey({ ...keyed(false), repeat: true })], ['Alt+Shift+L', null, null]);
   // The control: the same event without AltGraph runs it, once (so the AltGr check above was not a key that never runs).
+  // A toast is up meanwhile (another macro's end): it is a dialog by its role, but not a modal one.
+  await page.evaluate(e => window.push(e), ev(9, A, 'macro', { run: { id: 'r0', macro: 'm1', name: 'Build', state: 'failed', code: 2 } }));
+  const ended = page.locator('[data-slot="toast"]', { hasText: 'Build failed with exit code 2' });
+  await ended.waitFor();
   await press(false);
+  await page.waitForTimeout(150);
+  assert.equal(await ended.count(), 1, 'the toast is still up');
   await page.waitForFunction(() => window.sent.length === 1);
   await page.waitForTimeout(150);
   assert.equal((await page.evaluate(() => window.sent)).length, 1, 'the key without AltGraph ran the macro once');

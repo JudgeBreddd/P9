@@ -25,7 +25,8 @@ const words = (value, max) => typeof value === 'string' && value.trim().length >
 // place held for it, with release().
 // acts: what an answer to P9's own question does (raise), by its act's kind: (act, text or null when dismissed, row) =>
 // { error, status } (open again), { chat } (done), or the text its chat gets as the user's message.
-export function createAsks({ chat, now = () => Date.now(), told = () => {}, asleep = () => null, wake = () => null, acts = {} }) {
+// leads(caller, chat): whether caller started that chat, itself or through chats it started.
+export function createAsks({ chat, now = () => Date.now(), told = () => {}, asleep = () => null, wake = () => null, acts = {}, leads = () => false }) {
   const { db } = chat;
   db.exec(`CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, chat TEXT NOT NULL, folder TEXT NOT NULL, project TEXT, provider TEXT NOT NULL,
     question TEXT NOT NULL, recommended TEXT, options TEXT, why TEXT, at INTEGER NOT NULL, state TEXT NOT NULL, answer TEXT, answeredAt INTEGER,
@@ -123,16 +124,19 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // Nothing left to decide (the link it was about is gone): taken back by P9.
   const lower = (match) => raised(match).filter(({ id }) => close(id, "state = 'withdrawn', withdrawnBy = 'p9'", []) && (push(id), true)).map((r) => r.act);
 
-  // by: 'agent' (withdraw_ask, the caller must be the asker) or 'user' (the UI's dismiss, which tells the agent).
+  // by: 'agent' (withdraw_ask: the asker, or a chat above it) or 'user' (the UI's dismiss). An asker that did not do it is told.
   function withdraw(id, by, caller) {
     const r = get(id);
     if (!r) return { status: 404, error: 'ask-not-found' };
-    if (by === 'agent' && (r.chat !== caller || r.act !== null)) return { status: 403, error: 'not-your-ask', detail: 'Only the chat that asked withdraws it.' };
+    if (by === 'agent' && (r.act !== null || (r.chat !== caller && !leads(caller, r.chat)))) return { status: 403, error: 'not-your-ask', detail: 'Only the chat that asked, or a chat above it, withdraws it.' };
+    if (by === 'agent' && r.chat !== caller && chat.lock?.(caller).on) return { status: 409, error: 'agent-lock-on' };
     if (!close(id, "state = 'withdrawn', withdrawnBy = ?", [by])) return taken(id);
     push(id);
     told('changed', get(id));
     if (r.act !== null) { const act = JSON.parse(r.act); acts[act.kind]?.(act, null, r); }
     else if (by === 'user' && chat.info(r.chat)) chat.note(r.chat, 'The user dismissed your Ask without answering it: ' + r.question, 'p9').catch(() => {});
+    // Starts no turn: the chat above it may archive or stop it next.
+    else if (by === 'agent' && r.chat !== caller) chat.remark?.(r.chat, 'A chat above yours withdrew your Ask, so no answer comes: ' + r.question).catch(() => {});
     return { ask: shown(get(id)) };
   }
 
@@ -275,14 +279,24 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // A held Ask, shown to the user (the front chat's lane could not answer it). held(id): its row while held, else null.
   const held = (id) => { const r = get(id); return r?.state === 'held' ? r : null; };
   const release = (id) => { if (db.prepare("UPDATE asks SET state = 'open', due = CASE WHEN chosen IS NULL THEN ? + minutes * ? END WHERE id = ? AND state = 'held'").run(now(), MINUTE, id).changes) { push(id); arm(); isOpen(id); } };
-  // Every Ask a chat has open or held, withdrawn by P9 (its front chat worker was archived: nobody is left to need the answer).
-  const closeAll = (one) => { for (const { id } of db.prepare("SELECT id FROM asks WHERE chat = ? AND state IN ('open', 'held')").all(one)) if (close(id, "state = 'withdrawn', withdrawnBy = 'p9'", [])) push(id); };
+  // Every Ask a chat had open or held at before, withdrawn by P9 (another chat started it, and it was archived: nobody is left to need the answer).
+  const closeAll = (one, before) => { for (const { id, state } of db.prepare("SELECT id, state FROM asks WHERE chat = ? AND at <= ? AND state IN ('open', 'held')").all(one, before))
+    if (close(id, "state = 'withdrawn', withdrawnBy = 'p9'", [])) { if (state === 'held') unseen.add(id); push(id); } };
+  // ponytail: the held Asks closeAll took, whose alert is still to come if reopen shows them. In memory: brought back after a restart, one opens with no alert.
+  const unseen = new Set();
   const openOf = (one) => db.prepare("SELECT id, question FROM asks WHERE chat = ? AND state = 'open' ORDER BY at LIMIT 1").get(one) ?? null;
+  // That chat brought back: what closeAll took is open again, its time started over. A held one too, now shown to the user, as
+  // no lane is told of it again. Not P9's own questions (act): lower took those back for good.
+  const reopen = (one) => { for (const { id } of db.prepare("SELECT id FROM asks WHERE chat = ? AND act IS NULL AND state = 'withdrawn' AND withdrawnBy = 'p9'").all(one)) {
+    db.prepare("UPDATE asks SET state = 'open', withdrawnBy = NULL, closed = NULL, due = CASE WHEN chosen IS NULL THEN ? + minutes * ? END WHERE id = ?").run(now(), MINUTE, id);
+    push(id); told('changed', get(id)); arm(); if (unseen.delete(id)) isOpen(id); } };
+  // What an agent may withdraw (withdraw_ask) on these chats: list_chats shows a lead its workers' ones, and an archive says which it took.
+  const openIn = (chats) => db.prepare("SELECT id, chat, question FROM asks WHERE act IS NULL AND state IN ('open', 'held') ORDER BY at").all().filter((r) => chats.includes(r.chat));
   // The Asks that wait on the user: one its agent already went on from waits for nothing.
   const waiting = () => db.prepare("SELECT id, chat FROM asks WHERE state = 'open' AND chosen IS NULL").all();
   // A question the chat still waits on: not one it went on from with its own choice, nor P9's own.
   const unanswered = (one) => Boolean(db.prepare("SELECT 1 FROM asks WHERE chat = ? AND state = 'open' AND chosen IS NULL AND act IS NULL LIMIT 1").get(one));
   const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
   arm();
-  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, openOf, unanswered, waiting, opened: (hook) => { openedHooks.add(hook); }, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
+  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, reopen, openIn, openOf, unanswered, waiting, opened: (hook) => { openedHooks.add(hook); }, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
 }
