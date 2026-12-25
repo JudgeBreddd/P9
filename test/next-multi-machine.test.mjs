@@ -493,6 +493,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
     for (const dark of [false, true]) {
       await pg.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
       await pg.waitForTimeout(500);
+      await pg.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished))); // a colour change still running draws faded text
       await clean(pg); // right before each shot: a redraw puts the real folder back
       if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await pg.screenshot({ type: 'png' })).toString('base64'));
     }
