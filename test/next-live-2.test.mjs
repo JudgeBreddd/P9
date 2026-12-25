@@ -3805,7 +3805,8 @@ async function noChatPicked(browser, server) {
     assert.equal(await box.inputValue(), want, why);
     assert.deepEqual(await page.evaluate(() => window.sent), [], `${why}: nothing is sent`);
   };
-  return { context, page, box, has,
+  const shot = async (n) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${n} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); };
+  return { page, box, has, shot,
     // The next load's chats, and whether its list waits for give().
     set: (chats, hold = false) => page.evaluate(([c, h]) => { sessionStorage.setItem('chats', JSON.stringify(c)); sessionStorage.setItem('hold', String(h)); }, [chats, hold]),
     load: () => page.goto(`http://127.0.0.1:${server.address().port}/next/`) };
@@ -3814,7 +3815,7 @@ const LAST = { id: 'last-1', provider: 'claude', title: 'Last chat', created: 1 
 
 test('/next: words typed with no chats in the list are back after a reload', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  const { page, box, has, set, load } = await noChatPicked(browser, server);
+  const { page, box, has, shot, set, load } = await noChatPicked(browser, server);
   await load();
   await page.getByText('Chat live').waitFor();
   await box.fill('Typed with no chat.');
@@ -3823,6 +3824,7 @@ test('/next: words typed with no chats in the list are back after a reload', { t
   await has('Typed with no chat.', 'no chats after the reload');
   await page.reload();
   await has('Typed with no chat.', 'and after a second one');
+  await shot('words-back-after-reload');
   await set([LAST]);
   await page.reload();
   await has('Typed with no chat.', 'a chat opens by itself: they are in its box');
@@ -3834,7 +3836,7 @@ test('/next: words typed with no chats in the list are back after a reload', { t
 
 test('/next: words typed while the first chat list loads are in the box of the chat that opens', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  const { page, box, has, set, load } = await noChatPicked(browser, server);
+  const { page, box, has, shot, set, load } = await noChatPicked(browser, server);
   await load();
   await set([LAST], true);
   const loadHeld = async () => { await page.reload(); await page.waitForFunction(() => window.asked > 0); await box.click(); };
@@ -3852,6 +3854,7 @@ test('/next: words typed while the first chat list loads are in the box of the c
   await page.getByText('Chat live').waitFor();
   await box.pressSequentially('.');
   await has('While it loads, and on.\nMore words.', 'the chat had a draft: both are kept, the draft first');
+  await shot('words-after-draft');
   await box.fill('');
   await page.waitForTimeout(600);
   // New chat pressed before the list came: the words are the new chat's, not the one's shown until it opens.
@@ -3867,7 +3870,7 @@ test('/next: words typed while the first chat list loads are in the box of the c
 
 test('/next: a chat that came in by itself stays open, with the words typed in its box, when another comes in', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  const { page, box, has, load } = await noChatPicked(browser, server);
+  const { page, box, has, shot, load } = await noChatPicked(browser, server);
   await load();
   await page.getByText('Chat live').waitFor();
   await page.evaluate(() => window.say('other-1', 'First one'));
@@ -3877,6 +3880,7 @@ test('/next: a chat that came in by itself stays open, with the words typed in i
   await page.evaluate(() => window.say('other-2', 'Second one'));
   await page.getByText('Second one', { exact: true }).first().waitFor();
   await has('Typed in the first one', 'the page stays on it');
+  await shot('words-second-chat-came');
   await page.getByText('Second one', { exact: true }).first().click();
   await has('', 'the second one has its own box');
   await page.getByText('First one', { exact: true }).first().click();
