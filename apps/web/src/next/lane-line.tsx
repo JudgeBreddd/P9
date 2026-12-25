@@ -18,7 +18,7 @@ export function LaneLine({ events, dropped, phone, onToggle }: { events: (Step &
   const [open, setOpen] = React.useState(false), [from, setFrom] = React.useState<string | null>()
   const start = laneStart(events, from)
   return (
-    <Collapsible data-slot="lane-line" data-curs={events.map((e) => e.cur ?? "").join(" ")} open={open} onOpenChange={(next) => { setOpen(next); if (next) setFrom(events.at(-10)?.id); onToggle() }} className="flex flex-col gap-1.5">
+    <Collapsible data-slot="lane-line" data-curs={events.map((e) => e.cur ?? "").join(" ")} open={open} onOpenChange={(next) => { setOpen(next); if (next) setFrom(events[laneStart(events)]?.id); onToggle() }} className="flex flex-col gap-1.5">
       {/* The look of shadcn's marker, separator variant: a rule on each side, drawn by the button itself. */}
       <CollapsibleTrigger className={cn("group/lane flex w-full items-center gap-2 rounded-sm font-mono text-xs text-muted-foreground outline-none transition-colors before:mr-1 before:h-px before:min-w-4 before:flex-1 before:bg-border after:ml-1 after:h-px after:min-w-4 after:flex-1 after:bg-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50", phone && "min-h-11")}>
         <span className="flex items-center gap-1 whitespace-nowrap">

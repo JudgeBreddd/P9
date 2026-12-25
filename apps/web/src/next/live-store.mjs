@@ -167,12 +167,12 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       // sender, time and first words (cut between characters), so the thread holds only what the user and the agent said.
       // A row that is not drawn (other) marks where its turn starts, for what reads a turn from its start. Nothing is drawn
       // between that turn's steps and a group right above it, so they go on in that group, the row before it.
-      // ponytail: a step a stopped turn left running in that group then reads as the new turn's.
+      // ponytail: until the new turn's first step, the group's last step reads as that turn's (the phone's current step).
       const who = e.ask || e.info || e.from;
       if (typeof who === 'string' && who !== 'p9') {
         const row = { id, role: 'user', text: e.text ?? '', other: true };
-        lane.push({ id, label: [`${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...(e.text ?? '').trim().split('\n')[0]].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
-        if (above && out.at(-1) === above) { out.splice(-1, 0, row); steps = above; } else out.push(row);
+        lane.push({ id, label: [`${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...(e.text ?? '').trim().split('\n')[0].trimEnd()].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
+        if (above) { out.splice(-1, 0, row); steps = above; } else out.push(row); // an open group is always the last row
         return;
       }
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.

@@ -599,7 +599,7 @@ test('lane line: an entry says when its message was sent again, is cut between c
   assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d · sent again after a restart, may be a repeat · again$/);
   applyEvent(s, other({ text: 'x'.repeat(79) + '😀😀' }, Date.now()));
   assert.match(lineOf(s).events.at(-1).label, /· x{79}😀$/u, 'the cut keeps the whole character');
-  applyEvent(s, other({ text: '\n  \nthe real first line\nmore' }, Date.now()));
+  applyEvent(s, other({ text: '\n  \nthe real first line \r\nmore' }, Date.now()));
   assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d · the real first line$/);
   applyEvent(s, other({ text: '' }, Date.now()));
   assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d$/);
@@ -614,4 +614,8 @@ test('lane line: the opened list starts at the entry it started with, whatever i
   assert.equal(laneStart(all.slice(0, 6), 'c'), 0, 'never fewer than the newest 10');
   assert.equal(laneStart(all.filter((e) => e.id !== 'c'), 'c'), 1, 'its own entry gone: the newest 10');
   assert.equal(laneStart(all, null), 0, 'Show older lists them all');
+  // Opened with fewer than 10, the list starts at its first entry and keeps it as more come in.
+  const few = all.slice(0, 9);
+  assert.equal(few[laneStart(few)].id, 'a');
+  assert.equal(laneStart(all, few[laneStart(few)].id), 0);
 });
