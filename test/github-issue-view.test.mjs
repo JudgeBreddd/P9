@@ -87,15 +87,16 @@ for (const phone of [false, true]) test(`an issue on a ${phone ? 'phone' : 'desk
   await p.hub.getByRole('button', { name: 'Broken total' }).click(); await text.waitFor();
   assert.equal(await text.inputValue(), 'It is a cent off.', 'closing the view keeps it');
   await p.shot('issue-edit'); assert.deepEqual(await high(edit), [height]);
-  await p.replies({ status: 409, body: { error: 'issue-changed' } }); await p.now({ version: 'v2', text: 'Somebody wrote this.' });
+  await p.replies({ status: 409, body: { error: 'issue-changed' } }); await p.now({ version: 'v2', title: 'Wrong total', text: 'Somebody wrote this.' });
   await p.button(edit, 'Save').click();
   await edit.getByRole('alert').getByText(/^It changed on GitHub since you began/).waitFor();
   await p.view.locator('[data-pr-text="overview"]').getByText('Somebody wrote this.').waitFor();
-  assert.equal(await text.inputValue(), 'It is a cent off.');
+  assert.deepEqual([await edit.getByLabel('Title').inputValue(), await text.inputValue()], ['Wrong total', 'It is a cent off.'], 'a field not touched shows the newest');
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
+  await text.fill('It is wrong.\nBadly.'); // as it was before: that is still a change to the newest
   await p.button(edit, 'Save').click(); await edit.waitFor({ state: 'detached' });
   const saved = { act: 'edit', ...SENT, text: 'It is a cent off.' };
-  assert.deepEqual((await p.acts()).slice(0, 4), [[7, { act: 'label', name: 'checkout', on: true, ...SENT }], [7, { act: 'assignee', name: 'ann', on: true, ...SENT }], [7, { ...saved, version: 'v1' }], [7, { ...saved, version: 'v2' }]]);
+  assert.deepEqual((await p.acts()).slice(0, 4), [[7, { act: 'label', name: 'checkout', on: true, ...SENT }], [7, { act: 'assignee', name: 'ann', on: true, ...SENT }], [7, { ...saved, version: 'v1' }], [7, { ...saved, text: 'It is wrong.\nBadly.', version: 'v2' }]]);
   // Close asks first; reopen does not.
   await p.replies({ status: 409, body: { error: 'confirm-issue', act: 'close', token: 'tok', repo: REPO, account: 'sam', number: 7, title: 'Broken total', reason: 'NOT_PLANNED' } });
   await p.button(p.line, 'Close').click(); await p.page.getByRole('menuitem', { name: 'As not planned…' }).click();
@@ -139,14 +140,19 @@ for (const phone of [false, true]) test(`New issue on a ${phone ? 'phone' : 'des
   assert.ok(await p.button(p.box, 'Creating…').isDisabled());
   await p.page.evaluate(() => window.go());
   await p.page.getByText('GitHub left out: checkout.').waitFor();
+  // The box is still open, empty, and takes the next one.
+  await create.waitFor(); assert.equal(await title.inputValue(), '');
+  await title.fill('The next one'); assert.equal(await title.inputValue(), 'The next one');
+  await p.page.waitForFunction(() => [...document.querySelectorAll('[data-slot="new-issue"] button')].some((b) => b.textContent === 'Create issue' && !b.disabled));
   const sent = { act: 'create', ...SENT, visibility: 'PUBLIC', title: 'Idea: show the tax', text: 'Mine first.\n\nWhat is missing?', labels: ['checkout'], assignees: [] };
   assert.deepEqual(await p.acts(), [['new', sent], ['new', sent]]);
   assert.deepEqual(p.errors, []);
 });
 
 test('Create opens the new issue; Start a chat puts its number in a new chat of that project and sends nothing', { timeout: 90000 }, async (t) => {
-  const p = await openPage(t, await openDist(t));
+  const p = await openPage(t, await openDist(t), { fresh: { blank: false } });
   await p.button(p.hub, 'New issue').click();
+  await p.box.getByText('This repository asks for a template or a form.').waitFor();
   await p.button(p.box, 'Bug report').click();
   await p.page.waitForFunction(() => window.opened.length === 1);
   assert.deepEqual(await p.page.evaluate(() => window.opened), ['https://github.com/example/shop/issues/new?template=bug.yml']);

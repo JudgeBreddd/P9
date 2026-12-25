@@ -38,7 +38,7 @@ if (args[3] === 'graphql') {
     console.log(JSON.stringify({ data: { viewer: { login: s.me ?? 'sam' }, repository: { visibility: 'PUBLIC', hasIssuesEnabled: true, isArchived: false, isBlankIssuesEnabled: true, viewerPermission: 'WRITE',
       labels: list(['bug', 'a/b']), assignableUsers: who(['sam', 'bo', 'gone']), issueTemplates: [{ name: 'Idea', title: null, body: 'What?\\r\\n', labels: list(['bug']), assignees: who([]) }],
       forms: { entries: [{ name: 'bug.yml', object: { text: 'name: "Bug report"\\ndescription: x' } }, { name: 'config.yml', object: { text: '' } }, { name: 'idea.md', object: { text: '' } }, { name: 'odd.yaml', object: {} }] },
-      ...(v.k && { on }), ...(v.a && { mine: { nodes: s.issues.filter((i) => i.by === v.a).reverse().map((i) => ({ number: i.number, title: i.title, body: i.body, createdAt: i.at })) } }), ...s.repo } } }));
+      ...(v.k && { on }), ...(v.a && { mine: { nodes: s.issues.filter((i) => i.by === v.a).reverse().map((i) => ({ number: i.number, title: i.title, body: i.body, state: i.state, createdAt: i.at })) } }), ...s.repo } } }));
   }
 } else {
   const method = args[4], [, , , , n, part, name] = args[5].split('/'), i = s.issues.find((i) => i.number === Number(n));
@@ -133,6 +133,36 @@ test('GitHub\'s no is passed on, a lost answer is read back, and one act goes at
   await fail(undefined);
   const both = await Promise.all([s.act({ ...label, on: false }), s.act({ ...label, on: false })]);
   assert.deepEqual(both.map((r) => r.error ?? r.status).sort(), [200, 'busy']);
+});
+
+test('a new issue is not sent while GitHub does not list the account\'s newest ones', { skip }, async (t) => {
+  const s = await setup(t); await s.make();
+  for (const mine of [null, { nodes: null }, { nodes: [null] }]) {
+    await s.gh.set((x) => { x.repo = { mine }; });
+    assert.equal((await s.make()).error, 'newest-unknown', JSON.stringify(mine));
+  }
+  assert.deepEqual(await s.what(), ['POST']);
+});
+
+test('the same words as an issue closed since are a new issue', { skip }, async (t) => {
+  const s = await setup(t); assert.equal((await s.make()).number, 41);
+  await s.gh.set((x) => { x.issues.at(-1).state = 'CLOSED'; });
+  assert.deepEqual(await s.make(), { status: 200, done: 'create', number: 42 });
+  assert.deepEqual(await s.make(), { status: 200, done: 'create', number: 42, already: true }, 'the open one is still found');
+});
+
+test('a repository named in other letter case is the same one', { skip }, async (t) => {
+  const s = await setup(t);
+  assert.equal((await s.make({ repo: 'Example/Shop' })).status, 200);
+  assert.equal((await s.act({ act: 'label', name: 'bug', on: true, repo: 'Example/Shop' })).status, 200);
+});
+
+test('a form file with a very long line is read at once', { skip }, async (t) => {
+  const s = await setup(t);
+  await s.gh.set((x) => { x.repo = { forms: { entries: [{ name: 'long.yml', object: { text: 'name: a' + ' '.repeat(200_000) + 'b' } }, { name: 'plain.yml', object: { text: "name:   'Two words'  \r\nx: y" } }] } }; });
+  const from = Date.now(), v = await s.read('new');
+  assert.deepEqual([v.status, v.forms[0].name.trim(), v.forms[1].name], [200, 'a', 'Two words']);
+  assert.ok(Date.now() - from < 5000, `${Date.now() - from} ms`);
 });
 
 test('a new issue: what it needs, then made once however often it is sent', { skip }, async (t) => {

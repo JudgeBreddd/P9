@@ -17,7 +17,7 @@ const FRESH = `query($o:String!,$n:String!){viewer{login} repository(owner:$o,na
   forms:object(expression:"HEAD:.github/ISSUE_TEMPLATE"){... on Tree{entries{name object{... on Blob{text}}}}}}}`;
 // What a send needs, with the account's newest issues: the same one sent twice, or one whose answer never came, is there.
 const BEFORE = `query($o:String!,$n:String!,$a:String!){viewer{login} repository(owner:$o,name:$n){visibility hasIssuesEnabled isArchived ${OFFERS}
-  mine:issues(first:20,orderBy:{field:CREATED_AT,direction:DESC},filterBy:{createdBy:$a}){nodes{number title body createdAt}}}}`;
+  mine:issues(first:20,orderBy:{field:CREATED_AT,direction:DESC},filterBy:{createdBy:$a}){nodes{number title body state createdAt}}}}`;
 const CLOSE = 'mutation($i:ID!,$r:IssueClosedStateReason!){closeIssue(input:{issueId:$i,stateReason:$r}){issue{id}}}';
 const REOPEN = 'mutation($i:ID!){reopenIssue(input:{issueId:$i}){issue{id}}}';
 
@@ -34,7 +34,7 @@ const isTitle = (v) => typeof v === 'string' && !!v.trim() && v.length <= MAX_TI
 const isText = (v) => typeof v === 'string' && v.length <= MAX_TEXT;
 const isNames = (v, ok) => Array.isArray(v) && v.length <= MAX_PICKS && v.every((x) => typeof x === 'string' && x && x.length <= 100 && ok(x));
 // A form's own name, from its file (.yml): the file's name when it says none. config.yml is no form.
-const formOf = (e) => { const said = /^name:[ \t]*(.+?)[ \t]*$/m.exec(String(e.object?.text ?? ''))?.[1].replace(/^(['"])(.*)\1$/, '$2'); return { file: e.name, name: (said || e.name).slice(0, 100) }; };
+const formOf = (e) => { const said = /^name:(.*)$/m.exec(String(e.object?.text ?? ''))?.[1].trim().replace(/^(['"])(.*)\1$/, '$2'); return { file: e.name, name: (said || e.name).slice(0, 100) }; };
 
 // linkedRepo: git-actions' (a chat's or a project's ID). wrote(repo): GitHub changed, read its list again (github-cache.mjs).
 export function createIssueManage({ linkedRepo, wrote = () => {} }) {
@@ -122,7 +122,7 @@ export function createIssueManage({ linkedRepo, wrote = () => {} }) {
       if (b.act === 'edit' && b.title !== undefined && !isTitle(b.title)) return refuse(400, 'title-needed');
     }
     const at = place(id); if (at.error) return at;
-    if (at.repo !== b.repo) return refuse(409, 'github-link-changed');
+    if (lc(at.repo) !== lc(b.repo)) return refuse(409, 'github-link-changed');
     if (number === 'new') {
       const slot = hash(lc(at.repo), b.account, b.title.trim(), words(b.text)), first = making.get(slot);
       if (first) return first;
@@ -165,7 +165,9 @@ export function createIssueManage({ linkedRepo, wrote = () => {} }) {
   }
 
   async function create(id, at, b) {
-    const title = b.title.trim(), look = () => ask(id, at, BEFORE, { a: b.account });
+    const title = b.title.trim();
+    // Without the whole list of newest issues nothing can say that this one is not there yet.
+    const look = async () => { const s = await ask(id, at, BEFORE, { a: b.account }), list = s.r?.mine?.nodes; return s.error || (Array.isArray(list) && list.every(Boolean)) ? s : refuse(502, 'newest-unknown'); };
     const before = await look(); if (before.error) return before;
     const { account, r } = before;
     if (account !== b.account) return refuse(409, 'account-changed', { account });
@@ -176,8 +178,9 @@ export function createIssueManage({ linkedRepo, wrote = () => {} }) {
     if (b.labels.some((l) => !has(offers.labels.map((x) => x.name), l)) || b.assignees.some((l) => !has(offers.people, l))) return refuse(409, 'not-offered');
     const same = (s) => nodes(s.r.mine).filter((i) => String(i.title).trim() === title && words(i.body) === words(b.text));
     const made = (number, more) => ({ status: 200, done: 'create', number, ...more });
-    // Sent already (another window, or a press after an answer that never came): that one, not a second.
-    const twin = same(before).find((i) => Math.abs(Date.now() - Date.parse(i.createdAt)) < SAME_MS);
+    // Sent already (another window, or a press after an answer that never came): that one, not a second. One closed since
+    // was seen by somebody, so the same words again are meant.
+    const twin = same(before).find((i) => i.state !== 'CLOSED' && Math.abs(Date.now() - Date.parse(i.createdAt)) < SAME_MS);
     if (twin) return made(twin.number, { already: true });
     stillAuthorized();
     if (linkedRepo(id) !== at.repo) return refuse(409, 'github-link-changed');

@@ -20,7 +20,7 @@ type Issue = {
   can: { edit: boolean; label: boolean; assign: boolean; close: boolean; reopen: boolean }
 }
 type Template = { name: string; title: string; text: string; labels: string[]; assignees: string[] }
-type Fresh = { account: string; visibility: string; enabled: boolean; triage: boolean; choices: Choices; templates: Template[]; forms: { file: string; name: string }[] }
+type Fresh = { account: string; visibility: string; enabled: boolean; blank: boolean; triage: boolean; choices: Choices; templates: Template[]; forms: { file: string; name: string }[] }
 type Confirm = { token: string; account: string; repo: string; number: number; title: string; reason: Reason }
 type Reason = "COMPLETED" | "NOT_PLANNED"
 export type IssueAnswer = { status?: number; body?: Partial<Omit<Issue, "reason">> & Partial<Omit<Fresh, "choices">> & Partial<Omit<Confirm, "reason">> & { reason?: string | null; error?: string; output?: string; already?: boolean; left?: string[] } }
@@ -42,6 +42,7 @@ const WHY: Record<string, string> = {
   "daemon-outdated": "The P9 on that machine is too old for this. Update it first.",
   "act-unknown": "GitHub did not say whether it was done. What it says now is shown here.",
   "post-unknown": "GitHub did not say whether it was made. Look at the list before you press Create again.",
+  "newest-unknown": "GitHub did not list your newest issues, so P9 could not check that this one is not there already. Nothing was sent. Try again.",
   "outcome-unknown": "P9 did not say whether it was done. Look on GitHub before you try again.",
   busy: "Something else is still being done to this issue.",
 }
@@ -118,7 +119,9 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat, lin
     else {
       // Changed on GitHub since: the next Save is made from what it says now, which the view shows.
       const now = r.body?.error === "issue-changed" ? await call().catch(() => ({}) as IssueAnswer) : null
-      patch(at, { busy: false, error: reason(r), ...(now?.status === 200 && { was: { ...was, version: now.body!.version! } }) })
+      // A field nobody touched takes the newest, so what the box shows is what the issue will say.
+      const n = now?.status === 200 ? { title: now.body!.title!, text: plain(now.body!.text!), version: now.body!.version! } : null
+      patch(at, { busy: false, error: reason(r), ...(n && { was: n, ...(!("title" in sent) && { title: n.title }), ...(!("text" in sent) && { text: n.text }) }) })
       if (!up.current) toast.add({ title: `#${number} was not saved`, description: reason(r), type: "error" })
     }
     if (up.current) refresh()
@@ -187,8 +190,10 @@ export function NewIssue({ repos, first, call, openLink, made, close }: {
   const [attempt, setAttempt] = React.useState(0)
   const callRef = React.useRef(call), up = React.useRef(true)
   callRef.current = call
-  React.useEffect(() => { if (!drafts.has(NEW)) put(NEW, { title: "", text: "", repo: first }); up.current = true
-    return () => { up.current = false; const k = drafts.get(NEW); if (k && !k.busy && !k.title && !k.text) put(NEW, null) } }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // Whenever there is none, not only at first: one on its way that lands while the box is open again takes its draft along.
+  React.useEffect(() => { if (!kept) put(NEW, { title: "", text: "", repo: first }) }, [kept, first])
+  React.useEffect(() => { up.current = true
+    return () => { up.current = false; const k = drafts.get(NEW); if (k && !k.busy && !k.title && !k.text) put(NEW, null) } }, [])
   React.useEffect(() => {
     let on = true
     void callRef.current(repo).catch(() => ({}) as IssueAnswer).then((r) => { if (on) setAnswer({ ...r, repo }) })
@@ -237,6 +242,7 @@ export function NewIssue({ repos, first, call, openLink, made, close }: {
           </DropdownMenu>}
         </DialogDescription>
       </DialogHeader>
+      {v?.blank === false && <p data-slot="issue-no-blank" className="text-xs text-muted-foreground">This repository asks for a template or a form.</p>}
       {!!v?.forms.length && <p data-slot="issue-forms" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">Its forms open on GitHub:
         {v.forms.map((f) => <Button key={f.file} type="button" variant="link" size="xs" className={`max-w-full min-w-0 shrink px-0 ${TAP}`} onClick={() => openLink(`https://github.com/${repo}/issues/new?template=${encodeURIComponent(f.file)}`)}><span className="truncate">{f.name}</span></Button>)}</p>}
       <Fields at={NEW} d={d} />
