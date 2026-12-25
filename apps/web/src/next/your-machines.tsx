@@ -298,27 +298,27 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         const statusClass = m.status === "connected" ? "text-success"
           : m.status === "outdated" || m.status === "offline" ? "text-destructive"
           : "text-muted-foreground"
-        const linked = linkedIds.has(m.id)
+        const linked = linkedIds.has(m.id), removable = !m.local && !(reads && linked)
         return (
           <Row key={m.id} title={m.name} note={m.local ? noLocal() ? "The machine this window works on" : "This computer" : m.address}>
-            <div data-slot="machine-row" data-machine={m.id} data-status={m.status} className="flex flex-wrap items-center gap-3">
+            <div data-slot="machine-row" data-machine={m.id} data-status={m.status} className={"flex flex-wrap items-center gap-3" + (soon === m.id && !removable ? " max-md:pb-2" : "")}>
               <MachineIcon icon={m.icon} kind={m.kind} className="size-4" />
               <span data-slot="machine-status" className={"text-xs font-medium " + statusClass}>{statusText}</span>
               {m.status === "connected" && (
-                // From md up the message hangs under the box, so the right-aligned controls stay where they are.
-                <div className="contents md:relative md:block">
+                // The message hangs under the box, so a click moves no control.
+                <div className="relative">
                   <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     {/* Nothing reads Hold yet, so a click says so: the box stays unticked and a saved value stays as it is. */}
                     <Checkbox aria-label={"Hold " + m.name} checked={false} onCheckedChange={() => setSoon(m.id)} />
                     <span>Hold</span>
                   </label>
-                  {soon === m.id && <span data-slot="machine-hold-soon" role="status" title={HOLD_SOON} className="relative text-xs whitespace-nowrap text-muted-foreground md:absolute md:top-full md:right-0">Coming soon<span className="sr-only">. {HOLD_SOON}</span></span>}
+                  {soon === m.id && <span data-slot="machine-hold-soon" role="status" title={HOLD_SOON} className="absolute top-full right-0 text-xs whitespace-nowrap text-muted-foreground">Coming soon<span className="sr-only">. {HOLD_SOON}</span></span>}
                 </div>
               )}
               {(m.status === "outdated" || m.status === "offline") && (
                 <Button variant="outline" size="sm" disabled={!!busy[m.id]} onClick={() => void recheck(m)}>Recheck</Button>
               )}
-              {!m.local && !(reads && linked) && (
+              {removable && (
                 <Button variant="ghost" size="sm" disabled={!!busy[m.id]} aria-label={(linked ? "Unlink machine " : "Remove machine ") + m.name} onClick={() => void removeOrUnlink(m)}>
                   {linked ? "Unlink" : "Remove"}
                 </Button>

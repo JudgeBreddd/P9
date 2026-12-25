@@ -430,7 +430,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   assert.equal((await tB('machine', { hold: true })).body.hold, true); // saved before, by an older P9
   assert.equal(await machinesSection.locator('[data-slot="machine-hold-soon"]').count(), 0, 'no message before a click');
   // Where each control sits in its machine's row, and that row's size: a click must change none of it.
-  const places = (name) => machinesSection.locator('[data-slot="machine-row"]', { has: page.getByRole('checkbox', { name: `Hold ${name}` }) }).evaluate((row) => {
+  const places = (name, on = page) => on.locator('[data-slot="machine-row"]', { has: on.getByRole('checkbox', { name: `Hold ${name}` }) }).evaluate((row) => {
     const whole = row.parentElement.getBoundingClientRect();
     const at = (el) => { const r = el.getBoundingClientRect(); return [el.tagName, ...[r.x - whole.x, r.y - whole.y, r.width, r.height].map(Math.round)].join(' '); };
     return [at(row.parentElement), at(row), ...[...row.querySelectorAll('button, label, [role="checkbox"], [data-slot="machine-status"]')].map(at)];
@@ -448,10 +448,13 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   assert.deepEqual(await places('Work Laptop'), before.laptop, 'the row and its controls stay where they were');
   assert.equal(await holdBox('Work Laptop').getAttribute('aria-checked'), 'false');
   assert.deepEqual(saves, [], 'a click on Hold saves nothing');
-  assert.ok(await soon('Work Laptop').evaluate((el) => {
-    const said = el.getBoundingClientRect(), box = el.closest('[data-slot="machine-row"]').parentElement.getBoundingClientRect();
-    return said.bottom <= box.bottom && said.right <= box.right;
-  }), 'the message stays inside its own row');
+  // Under its own box, inside its row, and over no button.
+  const underHold = (said) => said.evaluate((el) => {
+    const box = (x) => x.getBoundingClientRect(), row = el.closest('[data-slot="machine-row"]'), r = box(el), whole = box(row.parentElement);
+    return r.top >= box(el.parentElement.querySelector('label')).bottom && r.left >= whole.left && r.right <= whole.right && r.bottom <= whole.bottom
+      && [...row.querySelectorAll('button')].every((b) => box(b).left >= r.right || box(b).right <= r.left || box(b).top >= r.bottom || box(b).bottom <= r.top);
+  });
+  assert.ok(await underHold(soon('Work Laptop')), 'the message is under Hold');
   // A value saved before stays saved.
   assert.equal((await tB('machine', {})).body.hold, true);
 
@@ -463,7 +466,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT o524-settings-machines-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
   }
 
-  // The same tap on a phone, where the message sits beside the box without running off the page.
+  // The same tap on a phone.
   const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   touch.on('pageerror', (e) => errors.push(e.message));
   await wire(touch);
@@ -472,11 +475,16 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await touch.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 20000 });
   await touch.locator('[data-slot="sidebar-footer-settings"]').click();
   await touch.getByRole('button', { name: 'Remote Connect' }).click();
-  await touch.getByRole('checkbox', { name: 'Hold Work Laptop' }).tap();
   const said = touch.locator('[data-slot="machine-hold-soon"]');
+  await touch.getByRole('checkbox', { name: 'Hold Home Server' }).tap();
   await said.waitFor();
+  assert.ok(await underHold(said), 'the message is under Hold in a row with no button');
+  const resting = await places('Work Laptop', touch);
+  await touch.getByRole('checkbox', { name: 'Hold Work Laptop' }).tap();
+  await touch.locator('[data-slot="machine-row"]', { has: touch.getByRole('checkbox', { name: 'Hold Work Laptop' }) }).locator('[data-slot="machine-hold-soon"]').waitFor();
+  assert.deepEqual(await places('Work Laptop', touch), resting, 'a tap moves no control');
   assert.equal(await touch.getByRole('checkbox', { name: 'Hold Work Laptop' }).getAttribute('aria-checked'), 'false');
-  assert.ok(await said.evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }), 'the message fits the phone');
+  assert.ok(await underHold(said), 'the message is under Hold');
   assert.deepEqual(saves, [], 'a tap on Hold saves nothing');
   assert.equal(await touch.getByText(/P9_MCP_TOKEN|\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test path or MCP env on screen before the shots');
   for (const dark of [false, true]) {
