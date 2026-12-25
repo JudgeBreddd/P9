@@ -406,38 +406,36 @@ function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; project
   )
 }
 
-export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills, projects, machines }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
+export function SettingsWindow({ open, close, closed, follow, runners, at, reloadProfiles, stop, skills, projects, machines }: { open: boolean; close: () => void; closed: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; the window has its own notices, so
   // no Alerts; a page with no daemon has General alone.
   const pages = p9()?.chat ? PAGES.filter((n) => n !== "Alerts") : onPhone() ? PAGES.filter((n) => n !== "Dev Focus") : []
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
-      {open && (
-        <DialogContent data-slot="settings-window" className="h-[min(75vh,45rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-4xl">
-          <DialogTitle>Settings</DialogTitle>
-          <div className="flex min-h-0 flex-col gap-4 sm:flex-row">
-            {pages.length > 0 && <nav aria-label="Settings pages" className="flex shrink-0 flex-wrap gap-0.5 sm:w-36 sm:flex-col">
-              {pages.map((n) => (
-                <Button key={n} variant={n === page ? "secondary" : "ghost"} size="sm" className="justify-start" aria-pressed={n === page} onClick={() => setPage(n)}>
-                  {n}
-                </Button>
-              ))}
-            </nav>}
-            <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
-              {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} /></React.Suspense>
-                : page === "Skills" ? <SkillsPage api={skills} projects={projects} machines={machines} />
-                : page === "Dev Focus" ? <FocusBox f="dev" />
-                : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
-                : page === "Alerts" ? <React.Suspense fallback={null}><AlertsPage /></React.Suspense>
-                : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
-                : <React.Suspense fallback={null}><FocusBox f="bento" /><BentoPage /></React.Suspense>}
-            </section>
-          </div>
-        </DialogContent>
-      )}
+    <Dialog open={open} onOpenChange={(o) => { if (!o) close() }} onOpenChangeComplete={(o) => { if (!o) closed() }}>
+      <DialogContent data-slot="settings-window" className="h-[min(75vh,45rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-4xl">
+        <DialogTitle>Settings</DialogTitle>
+        <div className="flex min-h-0 flex-col gap-4 sm:flex-row">
+          {pages.length > 0 && <nav aria-label="Settings pages" className="flex shrink-0 flex-wrap gap-0.5 sm:w-36 sm:flex-col">
+            {pages.map((n) => (
+              <Button key={n} variant={n === page ? "secondary" : "ghost"} size="sm" className="justify-start" aria-pressed={n === page} onClick={() => setPage(n)}>
+                {n}
+              </Button>
+            ))}
+          </nav>}
+          <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
+            {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
+              : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} /></React.Suspense>
+              : page === "Skills" ? <SkillsPage api={skills} projects={projects} machines={machines} />
+              : page === "Dev Focus" ? <FocusBox f="dev" />
+              : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
+              : page === "Alerts" ? <React.Suspense fallback={null}><AlertsPage /></React.Suspense>
+              : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
+              : <React.Suspense fallback={null}><FocusBox f="bento" /><BentoPage /></React.Suspense>}
+          </section>
+        </div>
+      </DialogContent>
     </Dialog>
   )
 }

@@ -157,3 +157,20 @@ export const smallButtons = (buttons, high = 28) => buttons.evaluateAll((all, hi
   else for (const [say, px, y] of [['above', x, r.top - 3], ['below', x, r.bottom + 3], ['left of', r.left - 3, mid], ['right of', r.right + 3, mid]]) if (document.elementFromPoint(px, y)?.closest('button') !== b) wrong.push(`${b.textContent}: a tap 3px ${say} it misses`);
   return wrong;
 }), high);
+// Closes a window with its fade held still near the end, and checks it is still what it was while open: the same place,
+// size and words. `during` runs while it is held; then the fade ends and the window goes.
+export async function fadesWhole(page, slot, close, during = async () => {}) {
+  const sel = `[data-slot="${slot}"]`, win = page.locator(sel);
+  const look = () => win.evaluate((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return { box: [x, y, width, height].map(Math.round), words: e.textContent, typed: [...e.querySelectorAll('input:not([type=hidden])')].map((i) => i.value) }; });
+  await win.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+  const open = await look();
+  const held = await page.addStyleTag({ content: `${sel}[data-closed] { animation-duration: 60s !important; }` });
+  await close();
+  await page.waitForFunction((s) => { const e = document.querySelector(s); return !e || e.matches('[data-closed]') && e.getAnimations().length; }, sel);
+  assert.equal(await win.count(), 1, slot + ' fades out, it is not gone at once');
+  await win.evaluate((e) => e.getAnimations().forEach((a) => { a.pause(); a.currentTime = 59000; }));
+  assert.deepEqual(await look(), open, slot + ' keeps its place, size and words while it fades out');
+  await during();
+  await held.evaluate((e, s) => { document.querySelector(s).getAnimations().forEach((a) => a.finish()); e.remove(); }, sel);
+  await win.waitFor({ state: 'detached' });
+}
