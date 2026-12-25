@@ -1223,3 +1223,40 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
     assert.equal(await dlg.locator('[data-slot="settings-maintenance"]').getByText('Updates', { exact: true }).count(), 0, 'no Updates row in Settings');
   }
 });
+
+test('the model menu names each agent as text in its rail, on desktop and on a phone, and a long name stays inside', { timeout: 60000 }, async (t) => {
+  for (const [size, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
+    const { page, context } = await openNext(t, viewport);
+    await page.click('[data-slot="model-menu-trigger"]');
+    const rail = page.locator('[data-slot="model-agent-rail"]');
+    await rail.waitFor();
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+      await page.waitForTimeout(400); // the theme's colour fade
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT rail-${size}-${theme} ` + (await page.screenshot()).toString('base64'));
+    }
+    // Each name is drawn whole, inside the rail, and is the button's exact accessible name.
+    const read = () => rail.evaluate((el) => {
+      const r = el.getBoundingClientRect(), menu = el.closest('[data-slot="model-menu-popover"]').getBoundingClientRect();
+      return {
+        inMenu: r.left >= menu.left - 1 && r.right <= menu.right + 1,
+        agents: [...el.querySelectorAll('button')].slice(1).map((b) => {
+          const s = b.querySelector('span'), q = b.getBoundingClientRect(), n = s?.getBoundingClientRect();
+          return { text: b.innerText.trim(), whole: !!s && s.scrollWidth <= s.clientWidth, inside: q.left >= r.left && q.right <= r.right && q.top >= r.top && q.bottom <= r.bottom && !!n && n.left >= q.left && n.right <= q.right };
+        }),
+      };
+    });
+    const names = ['Primary Agent', 'Review Agent', 'Fast Agent'];
+    assert.deepEqual(await read(), { inMenu: true, agents: names.map((text) => ({ text, whole: true, inside: true })) }, `${size}: the rail names each agent`);
+    for (const name of names) assert.equal(await rail.getByRole('button', { name, exact: true }).count(), 1, `${size}: ${name} by its name`);
+    await rail.getByRole('button', { name: 'Review Agent', exact: true }).click();
+    assert.equal(await rail.getByRole('button', { name: 'Review Agent', exact: true }).getAttribute('aria-pressed'), 'true', `${size}: a name still picks its agent`);
+    // A profile's name can be long: it is cut short inside the rail.
+    await rail.locator('button span').first().evaluate((s) => { s.textContent = 'A very long provider profile name that no rail has the room to show whole'; });
+    const long = await read();
+    assert.deepEqual([long.inMenu, long.agents.every((a) => a.inside), long.agents[0].whole], [true, true, false], `${size}: a long name is cut short inside the rail`);
+    // The rail's names take room from the models: a model name cut short is whole in its tooltip.
+    assert.equal(await page.locator('[data-slot="model-menu-popover"]').getByTitle('Model Review', { exact: true }).count(), 1, `${size}: a model name has its tooltip`);
+    await context.close();
+  }
+});

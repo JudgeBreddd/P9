@@ -605,7 +605,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // A started chat offers them too: a pick there switches the chat, after a confirm (setModelConfig). off: why an
       // agent's rows cannot be picked now. A profile chat's own profile can list other models: they are rows of its rail.
       agents: !s ? [] : sm ? sm.agents
-        : s.profile || !fresh(s) || !agentList ? [{ id: a, name, icon: 'bot' }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name, icon: 'bot' })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name, icon: 'bot' }))],
+        : s.profile || !fresh(s) || !agentList ? [{ id: a, name }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name }))],
       // Another agent's row has the ID agent + newline + model (no model ID holds a newline): the menu hands back only the
       // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
       models: [...options.map(o => [me, o, true]), ...(sm?.rows ?? []), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),

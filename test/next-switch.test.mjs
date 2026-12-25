@@ -48,7 +48,7 @@ const divider = c => c.messages.find(m => m.switched)?.switched;
 test('a started chat\'s menu lists the other agents, and a pick there asks before it switches the chat', { timeout: 30000 }, async (t) => {
   const { b, store, chat, switches } = await open(t);
   let s = store.getState();
-  assert.deepEqual(s.agents, [{ id: 'codex', name: 'Codex', icon: 'bot' }, { id: 'claude', name: 'Claude', icon: 'bot' }]);
+  assert.deepEqual(s.agents, [{ id: 'codex', name: 'Codex' }, { id: 'claude', name: 'Claude' }]);
   assert.deepEqual(rows(s), [['m', 'M', 'codex'], ['n', 'N', 'codex'], ['claude\ndeep', 'Deep', 'claude'], ['claude\nquick', 'Quick', 'claude']]);
   assert.equal(s.switchAsk, null);
 
@@ -102,7 +102,7 @@ test('a chat that cannot switch now shows the other agents off and says why; a p
   const { store, switches } = await open(t, { prompt: () => held.then(() => ({ status: 202, body: {} })) });
   void store.sendMessage(A, 'Still there?');
   let s = await until(store, s => s.agents[1].off);
-  assert.deepEqual(s.agents, [{ id: 'codex', name: 'Codex', icon: 'bot' }, { id: 'claude', name: 'Claude', icon: 'bot', off: 'Switch after this turn: stop it or wait for it to end.' }]);
+  assert.deepEqual(s.agents, [{ id: 'codex', name: 'Codex' }, { id: 'claude', name: 'Claude', off: 'Switch after this turn: stop it or wait for it to end.' }]);
   assert.deepEqual(rows(s), [['m', 'M', 'codex'], ['n', 'N', 'codex'], ['claude\ndeep', 'Deep', 'claude', 'off'], ['claude\nquick', 'Quick', 'claude', 'off']], 'its own rows are picked as ever');
   store.setModelConfig({ modelId: 'claude\ndeep', agentId: 'claude' });
   assert.deepEqual([store.getState().switchAsk, switches()], [null, []]);

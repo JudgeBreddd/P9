@@ -124,7 +124,7 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     // null for a chat that is not started.
     menu(s, a, name) {
       if (!started(s)) return null;
-      const me = s.profile ? 'profile:' + s.profile.id : a, all = others(s, me), rail = (id, name, why) => ({ id, name, icon: 'bot', ...(why && { off: why }) });
+      const me = s.profile ? 'profile:' + s.profile.id : a, all = others(s, me), rail = (id, name, why) => ({ id, name, ...(why && { off: why }) });
       return { me, agents: [rail(me, name, all.some(o => o.id === me && o.rows.length) && offWhy(s, me, name)), ...all.filter(o => o.id !== me).map(o => rail(o.id, o.name, offWhy(s, o.id, o.name)))],
         rows: all.flatMap(o => { const off = !!offWhy(s, o.id, ''); return o.rows.map(r => [o.id, r, false, off]); }) };
     },
