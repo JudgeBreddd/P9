@@ -5,8 +5,10 @@ import * as React from "react"
 import { createPortal } from "react-dom"
 import { ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { imgSrc, webLink } from "../helpers.mjs"
 import type { GithubAnswer, MarkdownView } from "./github-reference-dialog"
+import { TAPS } from "./github-review"
 import type { PictureAt } from "./picture-view"
 
 const PictureView = React.lazy(() => import("./picture-view").then((m) => ({ default: m.PictureView })))
@@ -58,7 +60,7 @@ export function Artifacts({ list, head, number, choose, ...shared }: { list: Art
   const a = order.find((x) => x.number === number) ?? order[0]
   if (!a) return <p className="text-muted-foreground">No artifacts.</p>
   return <div data-slot="pr-artifacts" className="flex flex-col gap-3">
-    {order.length > 1 && <div role="group" aria-label="Artifacts" className="flex flex-wrap gap-1 pointer-coarse:*:h-11">
+    {order.length > 1 && <div role="group" aria-label="Artifacts" className={cn("flex flex-wrap gap-1 pointer-coarse:gap-2 pointer-coarse:pt-1", TAPS)}>
       {order.map((x) => <Button key={x.number} type="button" variant={x === a ? "secondary" : "ghost"} size="sm" aria-pressed={x === a} className="max-w-full" onClick={() => choose(x.number)}>
         <span className="truncate">{x.name}</span></Button>)}
     </div>}

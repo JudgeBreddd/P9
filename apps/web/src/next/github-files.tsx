@@ -4,6 +4,7 @@ import * as React from "react"
 import { ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { TAP } from "./github-review"
 
 type State = "VIEWED" | "UNVIEWED" | "DISMISSED"
 type Note = { number: number; level: string; title: string; text: string; path: string; line: number | null; url: string | null }
@@ -73,7 +74,7 @@ export function useViewed({ call, repo, head, showing, stamp }: { call: Call; re
   const line = (shown: string[], refresh: () => void) => {
     if (!answer || tooOld(answer)) return null
     const missing = (v?.total ?? 0) - (v?.files?.filter((f) => shown.includes(f.path)).length ?? 0)
-    const button = (label: string, press: () => void) => <Button type="button" variant="outline" size="xs" className="pointer-coarse:h-11" onClick={press}>{label}</Button>
+    const button = (label: string, press: () => void) => <Button type="button" variant="outline" size="xs" className={TAP} onClick={press}>{label}</Button>
     return <div data-slot="pr-viewed" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
       {!head ? <><span role="alert">GitHub did not give this pull request’s newest commit, so there are no Viewed boxes here.</span>{button("Refresh", refresh)}</>
         : moved ? <><span role="alert" className="text-destructive">New commits were pushed, so this diff is an older one.</span>{button("Refresh", refresh)}</>
@@ -98,12 +99,12 @@ export function CodeqlNotes({ call, head, stamp, showing, jump, openLink }: { ca
     <h3 className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><b className="font-medium text-foreground">CodeQL notes</b>{notes.length > 0 && <span className="tabular-nums">{notes.length}{v?.more && "+"}</span>}</h3>
     {!answer ? <p role="status" className="text-muted-foreground">Reading CodeQL’s notes…</p>
       : !v ? <p role="status">{reason(answer)}</p> : late ? <p role="status">{late}</p> : !notes.length && <p className="text-muted-foreground">No CodeQL notes.</p>}
-    {answer && (!v || late) && <Button type="button" variant="outline" size="xs" className="self-start pointer-coarse:h-11" onClick={() => void again()}>Read again</Button>}
-    {notes.length > 0 && <ul className="flex flex-col">{notes.map((n) => <li key={n.number} data-note={n.number} className="flex flex-col gap-0.5 border-b border-border/60 py-1.5">
+    {answer && (!v || late) && <Button type="button" variant="outline" size="xs" className={cn("self-start", TAP)} onClick={() => void again()}>Read again</Button>}
+    {notes.length > 0 && <ul className="flex flex-col">{notes.map((n) => <li key={n.number} data-note={n.number} className="flex flex-col gap-0.5 border-b border-border/60 py-1.5 pointer-coarse:gap-2">
       <span className="flex items-baseline gap-2"><span className={cn("shrink-0 font-mono text-xs", TONE[n.level] ?? "text-muted-foreground")}>{n.level}</span><span className="min-w-0 flex-1 font-medium wrap-anywhere">{n.title}</span>
-        {n.url && <Button type="button" variant="ghost" size="xs" className="pointer-coarse:h-11" onClick={() => openLink(n.url!)}>Open<ExternalLink /></Button>}</span>
+        {n.url && <Button type="button" variant="ghost" size="xs" className={TAP} onClick={() => openLink(n.url!)}>Open<ExternalLink /></Button>}</span>
       {n.text && n.text !== n.title && <span className="whitespace-pre-wrap text-muted-foreground wrap-anywhere">{n.text}</span>}
-      {n.path && <Button type="button" variant="ghost" size="xs" className="h-auto min-w-0 self-start p-0 font-mono whitespace-normal text-link wrap-anywhere pointer-coarse:min-h-11" onClick={() => jump(n.path + (n.line ? `:${n.line}` : ""))}>{n.path}{n.line && `:${n.line}`}</Button>}
+      {n.path && <Button type="button" variant="ghost" size="xs" className={cn("h-auto min-w-0 self-start p-0 font-mono whitespace-normal text-link wrap-anywhere", TAP)} onClick={() => jump(n.path + (n.line ? `:${n.line}` : ""))}>{n.path}{n.line && `:${n.line}`}</Button>}
     </li>)}</ul>}
     {v?.more && <p className="text-xs text-muted-foreground">There may be more. Open on GitHub shows them.</p>}
   </section>

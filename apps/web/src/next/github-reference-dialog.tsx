@@ -270,7 +270,7 @@ export function FileDiff({ file, target = null, bare, cut, viewed, folded = fals
   return <section aria-label={file.path} data-file={file.path} data-target={target != null && !hit ? "" : undefined}
     className={cn(!bare && "overflow-hidden rounded-lg border border-border", target != null && !hit && "border-link")}>
     {!bare && <h3 className={cn("flex items-center gap-2 bg-muted/40 px-3 py-1.5 font-mono text-xs", !folded && "border-b border-border")}>
-      {fold && <Button type="button" variant="ghost" size="icon-xs" className="-ml-1.5 pointer-coarse:size-11" aria-label={`${folded ? "Open" : "Fold"} ${file.path}`} aria-expanded={!folded} onClick={fold}>{folded ? <ChevronRight /> : <ChevronDown />}</Button>}
+      {fold && <Button type="button" variant="ghost" size="icon-xs" className={cn("-ml-1.5", TAP)} aria-label={`${folded ? "Open" : "Fold"} ${file.path}`} aria-expanded={!folded} onClick={fold}>{folded ? <ChevronRight /> : <ChevronDown />}</Button>}
       <span className="min-w-0 flex-1 truncate">{file.path}</span>
       <span className="text-success">+{file.added}</span><span className="text-destructive">−{file.removed}</span>
       {viewed && <label className="flex shrink-0 items-center gap-1.5 font-sans pointer-coarse:min-h-11">
@@ -645,9 +645,9 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
               {item.comments.length === 0 && !item.commentsIncomplete && <p className="text-muted-foreground">No comments.</p>}
               {item.comments.map((c, i) => <CommentCard key={`${c.path ? "inline" : "thread"}-${c.id}`} c={c} later={item.comments.slice(i + 1)} jump={pull ? jump : undefined} Markdown={Markdown} />)}
             </div>} /></div>}
-            {tab === "diff" && pull && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 empty:hidden">
+            {tab === "diff" && pull && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 empty:hidden pointer-coarse:pt-1">
               {files && ticks.line(files.map((f) => f.path), () => setAttempt((n) => n + 1))}
-              {say && <Button type="button" variant="outline" size="sm" data-slot="pr-extra" className="pointer-coarse:h-11" disabled={!!saying} onClick={() => send("extra", extraText(item))}>
+              {say && <Button type="button" variant="outline" size="sm" data-slot="pr-extra" className={TAP} disabled={!!saying} onClick={() => send("extra", extraText(item))}>
                 {saying === "extra" ? "Sending…" : "Look for extra code"}</Button>}
             </div>}
             {tab === "diff" && (patch?.status === 200 ? <div data-slot="pr-diff" className="flex flex-col gap-3">
