@@ -1086,6 +1086,17 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   agent signed out or with none of its plan left is refused. The message runs no wider than its sender. In a sprint
   the agent must be one a roles.json row other than the lead's starts, and the worker lands on a row's model and
   effort. A model or effort the agent does not list, or a message too long to send, is refused before the switch.
+- **A switched chat's handover.** The agent a switched chat left is asked once to write a handover for the new one. It
+  is asked at the first message the new agent gets, not at the switch, so a switch taken back spends none of its plan.
+  Its kept session is resumed in the hidden one-answer session the Git writer uses (chat.mjs `writeOnce`): the agent's
+  no-write mode, refused if the agent does not confirm it; no MCP server; every permission refused and every question
+  cancelled; ended after its one answer or 2 minutes. What it writes is cut at 8,000 characters, quoted as any history
+  P9 hands an agent is, and goes to the new agent under a P9 line that names who wrote it, in front of P9's own record
+  of the chat, which always goes. It is not asked while the agent lock is on, when it is signed out or has none of its
+  plan left, or when it kept no session; then, and when it gives no answer, P9's record goes alone and the chat's
+  divider says why. The message that waits on it shows who is writing, and `POST /chat/:id/handover/skip` (the desktop
+  and a signed-in phone, as Stop is) only ends that wait: 409 `not-writing` when nothing is being written. A Stop
+  during the wait hands the message back to the box; the next message goes with P9's record alone.
 - **Notes (`send_chat` with `when: note`).** A note passes information on and asks for nothing: a
   result, a branch that is ready, something found. It is the one message that is not held to the
   sender's mode, and the one that reaches a worker's parent when the two share no project. What

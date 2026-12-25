@@ -597,7 +597,7 @@ type ChatThread = {
   commands?: { name: string; desc: string }[]
   pickNote?: string | null
   handoverBack?: boolean // live: the x on that line can still take the switch back whole
-  handoverTo?: string | null // live: a switched chat's new agent, still owed its handover: it goes with the next message
+  handoverTo?: string | { writing: string; to: string } | null // live: a switched chat's new agent, still owed its handover: it goes with the next message; both agents while the old one writes its own
   folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
 }
 

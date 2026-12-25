@@ -8,6 +8,9 @@ import { lastModels } from '../model-lists.mjs';
 
 const WHY = { 'turn-running': 'this chat is working: stop it or wait for it to end', 'waiting-on-user': 'this chat waits on your answer', 'tasks-running': 'its background tasks are still running', 'mode-refused': 'it has no mode as narrow as this chat’s',
   'agent-lock-on': 'the agent lock is on', 'chat-archived': 'this chat is archived', 'handed-off': 'this chat is handed off to Remote Control' };
+// Why the agent a chat left wrote no handover of its own (the daemon's `handover` event), after "<agent> wrote no handover: ".
+const NONE = { 'no-session': 'it had no session to go back to', 'signed-out': 'it is signed out', 'no-room': 'it has none of its plan left', 'agent-lock-on': 'the agent lock is on', timeout: 'it did not answer in time',
+  empty: 'it answered with nothing', failed: 'it could not be asked', unavailable: 'it could not be asked', skipped: 'it was skipped', stopped: 'the chat was stopped', interrupted: 'P9 closed while it wrote' };
 
 // The store's own parts: chats, call, emit, busy and live as the store has them; agents (null until the daemon's list
 // is read), profiles, plan and stopped read what the store holds now; names: the agents' names; profileAgent: the
@@ -57,9 +60,10 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
   // message is the one that took it.
   const owed = (s) => {
     const i = s.events.findLastIndex(e => e.t === 'switched'), d = s.events[i];
-    let sent = false, took = false;
+    // back: a Stop while the old agent wrote its handover gave the message that asked for it back, so it carried nothing.
+    let sent = false, took = false, back = d?.wrote?.why === 'stopped';
     for (const e of d?.handover ? s.events.slice(i + 1) : []) {
-      if (e.t === 'user' && !e.info) { took = !sent && !/^\/[\w-]+(\s|$)/.test(String(e.text ?? '').trimStart()); sent ||= took; }
+      if (e.t === 'user' && !e.info) { took = !sent && !/^\/[\w-]+(\s|$)/.test(String(e.text ?? '').trimStart()); if (took && back) took = back = false; sent ||= took; }
       else if (e.t === 'error' && e.ends) { if (took) sent = false; took = false; }
     }
     return d?.handover && !sent ? d : null;
@@ -67,6 +71,9 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
   // The owed switch a switch straight back takes away whole (its divider goes and the mode comes back): only while
   // nothing came after it, the reducer's and the daemon's rule for a cancelled switch.
   const undoable = (s) => (d => d && d === s.events.at(-1) ? d : null)(owed(s));
+  // The switch whose old agent is writing its handover now, or null: the chat's first message after it waits on that.
+  // A chat that no longer works is not waited on (P9 closed meanwhile).
+  const writing = (s) => (d => d?.wrote === 1 && busy(s) ? d : null)(s.events.findLast(e => e.t === 'switched'));
   const label = (a, p) => p?.name ?? names[a] ?? a;
   // A new agent (or a profile's other model) for an empty chat: a new chat is made where it was, then the empty one is
   // deleted only if it is still empty (the daemon checks); else the new one goes and the old stays (the old screen's
@@ -131,12 +138,15 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     // What the divider of a switch says: who to whom with the model each was on, who asked, the mode when it had to
     // narrow, and the handover the new agent is given, to check.
     divider(e) {
-      const to = label(e.to, e.profile), fromModel = e.fromProfile?.model ?? e.fromModel, toModel = e.profile?.model ?? e.toModel;
-      return { from: label(e.from, e.fromProfile), to, ...(fromModel && { fromModel }), ...(toModel && { toModel }), by: !e.by || e.by === 'user' ? 'you' : chats.get(e.by)?.title ?? 'another chat',
-        ...(e.narrowed && e.mode && { mode: `Mode: ${e.mode}` + (e.fromMode ? ` (${to} has no ${e.fromMode})` : '') }), ...(e.handover && { handover: e.handover }) };
+      const to = label(e.to, e.profile), from = label(e.from, e.fromProfile), fromModel = e.fromProfile?.model ?? e.fromModel, toModel = e.profile?.model ?? e.toModel;
+      return { from, to, ...(fromModel && { fromModel }), ...(toModel && { toModel }), by: !e.by || e.by === 'user' ? 'you' : chats.get(e.by)?.title ?? 'another chat',
+        ...(e.narrowed && e.mode && { mode: `Mode: ${e.mode}` + (e.fromMode ? ` (${to} has no ${e.fromMode})` : '') }), ...(e.handover && { handover: e.handover }),
+        // What the old agent wrote goes in front of P9's record, or why P9's record went alone.
+        ...(e.handover && e.wrote?.by && { wrote: e.wrote.by === 'agent' ? { by: from, text: e.wrote.text } : { why: `${from} wrote no handover: ${NONE[e.wrote.why] ?? e.wrote.why}.` } }) };
     },
-    // The agent the line above the box names while it is still owed its handover, or null.
-    due: (s) => owed(s) ? label(s.agent, s.profile) : null,
+    // What the line above the box says, or null: both agents while the old one writes its handover, else the agent
+    // still owed one.
+    due: (s) => (d => d ? { writing: label(d.from, d.fromProfile), to: label(d.to, d.profile) } : owed(s) ? label(s.agent, s.profile) : null)(writing(s)),
     // The question the screen shows for the open chat, or null.
     ask: (active) => ask?.id === active ? { title: `Switch this chat to ${ask.name}?`, text: `${ask.name} gets a handover of this chat; its tool output, pictures and reasoning are not copied.` } : null,
     // A pick of another agent's row (agent + newline + model) on a started chat: it asks first. A row the menu shows
@@ -158,8 +168,10 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     },
     // The x on the handover line: back to the agent the chat was on. Nothing was sent to the new one, so the daemon
     // gives the chat its mode back and the divider goes.
-    back: (s) => !!undoable(s),
+    // While the old agent writes, the line's button skips the wait instead: the message goes with P9's record alone.
+    back: (s) => !!(writing(s) || undoable(s)),
     cancel(s) {
+      if (s && writing(s)) return void call('skipHandover', { id: s.id });
       const d = s && undoable(s);
       if (d) void go(s, { provider: d.from, ...(d.fromProfile && { profile: d.fromProfile.id, model: d.fromProfile.model }) }, label(d.from, d.fromProfile));
     },
