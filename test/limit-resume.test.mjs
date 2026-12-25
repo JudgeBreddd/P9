@@ -6,22 +6,22 @@ import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createLimitResume, dropWait, recordWait, waiting, MARGIN, NO_READING, OVERDUE } from '../apps/server/limit-resume.mjs';
+import { createLimitResume, dropWait, endWait, limitNews, recordWait, waiting, MARGIN, NO_READING, OVERDUE } from '../apps/server/limit-resume.mjs';
 import { start, call, pause, until, events } from './delegate-helpers.mjs';
 import { restart, ledgerPath } from './helpers.mjs';
 
-const MIN = 60_000, HOUR = 60 * MIN, GO_ON = '[p9] Your Claude usage limit has reset. Go on where you left off.';
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, GO_ON = '[p9] Your Claude usage limit has reset. Go on where you left off.';
 function fake(t, on = true) {
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec(`CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE conversations (id TEXT, provider TEXT, archived INTEGER DEFAULT 0);
     CREATE TABLE events (cursor INTEGER PRIMARY KEY, conversation TEXT, type TEXT, data TEXT)`);
-  const s = { db, now: 1_800_000_000_000, sent: [], limits: {}, place: null, goal: null, answer: { status: 202 }, reads: 0, told: [] };
+  const s = { db, now: 1_800_000_000_000, sent: [], limits: {}, place: null, goal: null, answer: { status: 202 }, reads: 0, told: [], news: [] };
   s.event = (id, type, data = {}) => Number(db.prepare('INSERT INTO events (conversation, type, data) VALUES (?, ?, ?)').run(id, type, JSON.stringify(data)).lastInsertRowid);
   // before: while the message is still starting; during: as it goes; stored: once it is in the chat, before the answer.
   const take = async (id, text, still, more) => { await s.before?.(); if (!still()) return { status: 409, error: 'cancelled' };
     s.sent.push([id, text]); s.during?.(); if (s.answer.status < 300 || s.answer.saved) s.event(id, 'user', { text, from: 'p9', ...more }); await s.stored?.(); return s.answer; };
   const chat = { db, tellLimit: (id) => s.told.push([id, s.resume.view(id)]), lastGoal: () => s.goal, resumeAfterLimit: (id, { command, text }, still) => take(id, command ?? text, still, command && { command: true }) };
-  s.resume = createLimitResume({ chat, now: () => s.now, gate: () => s.place, usage: async () => { s.reads += 1; return { limits: s.limits }; } });
+  s.resume = createLimitResume({ chat, now: () => s.now, gate: () => s.place, usage: async () => { s.reads += 1; return { limits: s.limits }; }, news: (id, words, how) => s.news.push([id, words.replace(/ (at|\w{3}) \d+:\d\d [AP]M/g, ' TIME'), how === 'gone']) });
   if (on) s.resume.setOn(true);
   // A chat whose turn did some work and then met the limit. more.work false: the limit came before any answer.
   s.limit = (id, { resetsAt = s.now + HOUR, work = true, text = 'build it', user = {}, account = 'claude', provider = 'claude', busy = false } = {}) => {
@@ -281,6 +281,14 @@ test("the user's own Resume now before the reset leaves the automatic one as it 
     assert.equal(await s.after(MARGIN - 1), 4, time);
     assert.equal(await s.after(1), 5, time);
   }
+  const own = fake(t, false), resetsAt = own.now + HOUR; // the setting off, this chat's Resume at reset pressed
+  own.limit('a', { resetsAt });
+  assert.deepEqual(await own.resume.act('a', 'at-reset'), {});
+  own.now += MIN;
+  assert.deepEqual(await own.resume.act('a', 'now'), {});
+  own.now += 1000;
+  own.hitAgain('a', resetsAt);
+  assert.deepEqual([own.resume.view('a').waiting, own.resume.view('a').at], [true, resetsAt + MARGIN]);
   for (const answer of [{ status: 500, error: 'failed' }, { status: 500, error: 'config-failed', saved: true }]) {
     const s = fake(t);
     s.limit('a');
@@ -387,6 +395,107 @@ test('what it says: the message the limit left unanswered, a goal, or go on', as
   assert.equal(s.sent[1][1], s.sent[0][1], 'a resume that got no answer says the same message again');
 });
 
+test("a parent is told in words when its worker's limit resets and whether it goes on", () => {
+  const now = new Date(2027, 0, 14, 23, 0).getTime(), at = new Date(2027, 0, 15, 1, 8).getTime();
+  const says = (view) => limitNews({ provider: 'codex', window: null, resetsAt: at, busy: false, waiting: false, at: null, off: null, ...view }, now);
+  assert.equal(says({ waiting: true, at }), 'hit its Codex limit; it resumes Fri 1:08 AM.');
+  assert.equal(limitNews({ provider: 'codex', resetsAt: at, waiting: true, at }, at - MIN), 'hit its Codex limit; it resumes at 1:08 AM.');
+  assert.equal(says({}), 'hit its Codex limit; it resets Fri 1:08 AM. Auto resume is off.');
+  assert.equal(says({ off: 'cancelled' }), "hit its Codex limit; it resets Fri 1:08 AM. It won't resume by itself.");
+  assert.equal(says({ resetsAt: null, waiting: true }), 'hit its Codex limit; it resumes when Codex shows room again.');
+  for (const off of [null, 'no-time']) assert.equal(says({ provider: 'claude', resetsAt: null, off }), "hit its Claude limit; P9 can't tell when it resets, so it won't resume by itself.");
+  assert.equal(says({ off: 'limits' }), 'hit its Codex limit again after each resume, so P9 stopped trying; it resets Fri 1:08 AM.');
+  assert.equal(says({ resetsAt: null, busy: true, off: 'busy' }), "stopped because Codex was too busy to answer; it won't resume by itself.");
+  assert.equal(says({ off: 'overdue' }), "hit its Codex limit and P9 could not resume it; it won't resume by itself.");
+  assert.equal(says({ resetsAt: new Date(2027, 0, 24, 1, 8).getTime() }), 'hit its Codex limit; it resets Sun, Jan 24 1:08 AM. Auto resume is off.', 'a weekday alone would be read as this week');
+});
+
+test('a parent hears once of a resume, a time found, a wait given up and what the user changes', async (t) => {
+  const s = fake(t);
+  s.limit('a');
+  await s.after(MIN);
+  assert.deepEqual(s.news, [], 'the limit itself is told at the end of the turn');
+  await s.after(HOUR + MARGIN);
+  assert.deepEqual(s.news, [['a', 'resumed after its Claude limit reset.', false]]);
+
+  const read = fake(t);
+  read.limit('a', { resetsAt: null });
+  read.limits = { claude: { fiveHour: { usedPercent: 100, resetsAt: read.now + HOUR }, asOf: read.now + MIN } };
+  await read.after(MARGIN);
+  await read.after(MARGIN);
+  assert.deepEqual(read.news, [['a', 'hit its Claude limit; it resumes TIME.', false]]);
+
+  const none = fake(t);
+  none.limit('a', { resetsAt: null });
+  await none.after(NO_READING);
+  await none.after(HOUR);
+  assert.deepEqual(none.news, [['a', "hit its Claude limit; P9 can't tell when it resets, so it won't resume by itself.", true]]);
+
+  const user = fake(t);
+  user.limit('a');
+  await user.resume.act('a', 'cancel');
+  await user.resume.act('a', 'cancel');
+  await user.resume.act('a', 'at-reset');
+  await user.resume.act('a', 'now');
+  assert.deepEqual(user.news.map(([, words]) => words), ["hit its Claude limit; it resets TIME. It won't resume by itself.", 'hit its Claude limit; it resumes TIME.', 'was resumed by the user after its Claude limit.']);
+
+  const off = fake(t);
+  off.limit('a');
+  off.resume.setOn(false);
+  off.resume.setOn(true);
+  assert.deepEqual(off.news.map(([, words, gone]) => [words, gone]), [['hit its Claude limit; it resets TIME. Auto resume is off.', false], ['hit its Claude limit; it resumes TIME.', false]]);
+
+  // The user's own press while a resume is starting is told by that press, not again as a wait P9 gave up.
+  for (const press of [(s) => s.resume.act('a', 'cancel'), (s) => s.resume.setOn(false)]) {
+    const mid = fake(t);
+    mid.limit('a');
+    mid.before = () => press(mid);
+    await mid.after(HOUR + MARGIN);
+    assert.deepEqual([mid.sent, mid.news.map(([, , gone]) => gone)], [[], [false]]);
+  }
+
+  const late = fake(t);
+  late.limit('a');
+  await late.after(2 * DAY);
+  assert.deepEqual(late.news.map(([, words, gone]) => [words, gone]), [['hit its Claude limit and P9 could not resume it; it won\'t resume by itself.', true]]);
+});
+
+test("a parent hears once that a stop, an archive or a move ended its worker's wait, and nothing of its own", async (t) => {
+  const line = ["hit its Claude limit; it resets TIME. It won't resume by itself."];
+  const told = async (end, on = true) => { const s = fake(t, on); s.limit('a'); await s.after(MIN); await end(s); await s.after(MIN); await s.after(MIN); return s.news.map(([, words]) => words); };
+  assert.deepEqual(await told((s) => dropWait(s.db, 'a', { stopped: true, tell: true })), line, 'the user\'s Stop');
+  for (const type of ['stopped', 'archived', 'handed-off']) assert.deepEqual(await told((s) => s.event('a', type)), line, type);
+  assert.deepEqual(await told((s) => { dropWait(s.db, 'a', { stopped: true }); s.event('a', 'stopped'); }), [], "the parent's own stop_chat");
+  assert.deepEqual(await told((s) => { endWait(s.db, 'a'); }), line, 'a switch to another agent, and back before the next check');
+  assert.deepEqual(await told((s) => { s.resume.drop('a'); s.event('a', 'archived'); }), [], "the parent's own archive");
+  assert.deepEqual(await told((s) => { dropWait(s.db, 'a', { stopped: true, tell: true }); s.event('a', 'user', { text: 'go' }); }), [], 'a message after the Stop');
+  assert.deepEqual(await told((s) => dropWait(s.db, 'a', { stopped: true, tell: true }), false), [], 'the setting off: nothing was waiting');
+  assert.deepEqual(await told(async (s) => { dropWait(s.db, 'a', { stopped: true, tell: true }); await s.resume.act('a', 'at-reset'); }), ['hit its Claude limit; it resumes TIME.'], 'Resume at reset after the Stop');
+});
+
+test('the goal a worker is owed stays through a limit that comes back, and ends with a stop, an archive or its being dropped', async (t) => {
+  const owed = { goal: 'Build it', caller: 'p' };
+  const held = (s = fake(t)) => { s.limit('a'); s.resume.holdGoal('a', owed); return s; };
+  const s = held();
+  await s.after(HOUR + MARGIN);
+  assert.equal(s.sent.length, 1);
+  s.hitAgain('a');
+  assert.deepEqual(s.resume.goal('a'), owed, 'lost at the second limit');
+  await s.after(3 * HOUR);
+  await s.after(HOUR);
+  assert.deepEqual(s.resume.goal('a'), owed, 'lost while its turn had not ended');
+  s.resume.dropGoal('a');
+  assert.equal(s.resume.goal('a'), null);
+  const none = held();
+  await none.resume.act('a', 'cancel');
+  assert.deepEqual(none.resume.goal('a'), owed, "Don't resume only leaves the worker for the user to start");
+  const away = held();
+  endWait(away.db, 'a');
+  await away.after(MIN);
+  assert.deepEqual([away.resume.goal('a'), away.resume.view('a')], [owed, null], 'a switch keeps the goal owed, not the wait');
+  for (const end of [(s) => s.resume.drop('a'), (s) => s.event('a', 'stopped'), (s) => s.event('a', 'archived')]) { const s = held(); end(s); assert.equal(s.resume.goal('a'), null, String(end)); }
+});
+
 test('a daemon keeps the wait over a restart, sends it once when due, and Stop ends one', { timeout: 180000 }, async (t) => {
   const env = { P9_LIMIT_CHECK_MS: '200' };
   let instance = await start(t, env);
@@ -420,7 +529,7 @@ test('a daemon keeps the wait over a restart, sends it once when due, and Stop e
   assert.equal((await events(instance, stopped)).filter((e) => e.type === 'user').length, 1);
 });
 
-test('a resume whose chat cannot get its mode back sends nothing to the agent', { timeout: 180000 }, async (t) => {
+test('a resume whose chat cannot get its mode back sends nothing to the agent, and goes on in that mode once it can', { timeout: 180000 }, async (t) => {
   let instance = await start(t, { P9_LIMIT_CHECK_MS: '200' });
   await call(instance, '/limit-resume', 'POST', { on: true });
   const chat = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
@@ -433,11 +542,25 @@ test('a resume whose chat cannot get its mode back sends nothing to the agent', 
   await writeFile(file('calls.log'), '');
   instance = await restart(t, instance, 'state-2');
   const db = new DatabaseSync(ledgerPath(instance)); t.after(() => db.close());
-  db.prepare("UPDATE prefs SET value = json_set(value, '$.due', ?) WHERE key = ?").run(Date.now() - 1000, 'limit-wait:' + chat);
+  const due = () => db.prepare("UPDATE prefs SET value = json_set(value, '$.due', ?) WHERE key = ?").run(Date.now() - 1000, 'limit-wait:' + chat);
+  const waits = () => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('limit-wait:' + chat).value);
+  due();
   const refused = await until(instance, (e) => e.conversation === chat && e.type === 'error', cursor);
   assert.match(refused.hit.data.message, /could not restore Read-only mode/);
   await pause(1000); // five more checks
   assert.equal(await prompts(), 0, 'the agent was sent the message outside its mode');
+  assert.equal((await call(instance, `/chat/${chat}/limit`)).body.limit.waiting, true, 'a refused mode ended the wait');
+  assert.equal(waits().tries, 1);
+  assert.ok(waits().due > Date.now(), 'tried again at once');
+
+  await writeFile(file('fail-mode'), '');
+  await writeFile(file('sets.log'), '');
+  due();
+  await until(instance, (e) => e.conversation === chat && e.type === 'turn-end', refused.cursor);
+  assert.equal(await prompts(), 1);
+  assert.match(await readFile(file('sets.log'), 'utf8'), /^resume mode=read-only$/m);
+  const modes = (await events(instance, chat)).filter((e) => e.type === 'mode');
+  assert.equal(modes.at(-1).data.name, 'Read-only');
 });
 
 test('a Stop while the resume is still starting sends nothing', { timeout: 120000 }, async (t) => {
