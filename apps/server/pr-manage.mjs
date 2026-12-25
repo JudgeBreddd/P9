@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { stillAuthorized } from './authority.mjs';
 import { ghApi, ghWhy, LIMITS } from './git-actions.mjs';
+import { inFlight } from './git-switch.mjs';
 import { refusedOutright, said } from './pr-review.mjs';
 
 const OID = /^[0-9a-f]{40,64}$/, LOGIN = /^[A-Za-z0-9][\w-]{0,99}(\[bot\])?$/, MAX_TEXT = 20_000;
@@ -85,9 +86,7 @@ export function createPrManage({ chat, linkedRepo, find, allOn, wrote = () => {}
       text: continueText({ ...s.p, repo: s.repo, number: s.n, since: s.owner && !s.standIn ? chat.workedAt(s.owner.id) ?? s.owner.used : Infinity, fresh: s.standIn }) };
   }
 
-  // A chat whose work a rewritten branch would break: anything P9 sees in flight (a turn, a background task, a message
-  // waiting), or handed off to a terminal, where P9 cannot see. ponytail: a job left running by a finished shell is not seen.
-  const working = (c) => !c.archived && (['turn', 'stopping', 'moving'].includes(c.state) || (chat.isLive(c.id) && !chat.idleLive().includes(c.id)) || chat.handedOff(c.id));
+  const working = (c) => inFlight(c, chat);
   const chatsOn = async (repo, n, branch) => { const on = branch ? await allOn(repo, branch) : [], f = find(repo, n, branch), own = f.how === 'fallback' ? null : f.chat; return [...(own && !own.archived && !on.some((c) => c.id === own.id) ? [own] : []), ...on]; };
 
   const ACTS = {
