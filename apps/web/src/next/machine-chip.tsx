@@ -19,7 +19,8 @@ export const machineWhyNot = (m: MachineEntry & { down?: boolean }) =>
 // A linked machine with no name of its own is known by its address: the host alone, without the tailnet's suffix.
 const short = (m: MachineEntry) => m.name || m.address.replace(/^https?:\/\//, "").replace(/\.[^.]+\.ts\.net(:\d+)?$/, "") || m.id
 
-const LOOK = "flex h-7 min-w-0 items-center gap-1 rounded-sm px-1.5 text-xs text-muted-foreground"
+// Starts narrow and grows into the room the model pick leaves: in a tight row the name is cut first, down to a few letters.
+const LOOK = "flex h-7 max-w-max min-w-0 grow basis-20 items-center gap-1 rounded-sm px-1.5 text-xs text-muted-foreground"
 
 export function MachineChip({ machines, at, pick, onPick }: {
   machines: MachineEntry[]

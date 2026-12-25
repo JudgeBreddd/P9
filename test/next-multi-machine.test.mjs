@@ -652,7 +652,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const row = () => touch.locator('[data-slot="chat-dock"]').evaluate((el) => {
     const c = el.querySelector('[data-slot="machine-chip"]'), name = c.querySelector('span.truncate'), model = el.querySelector('[data-slot="model-menu-trigger"]'), label = model.querySelector('span');
     const at = (x) => x.getBoundingClientRect(), cr = at(c), mr = at(model), ir = at(c.querySelector('svg'));
-    return { name: name.scrollWidth > name.clientWidth, label: label.scrollWidth > label.clientWidth, icon: ir.width > 0 && ir.left >= cr.left && ir.right <= at(name).left,
+    return { name: name.scrollWidth > name.clientWidth, label: label.scrollWidth > label.clientWidth, first: name.clientWidth < label.clientWidth, icon: ir.width > 0 && ir.left >= cr.left && ir.right <= at(name).left,
       apart: cr.right <= mr.left || cr.bottom <= mr.top, on: cr.left >= 0 && mr.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1 };
   });
   const longChip = (tag) => touch.waitForFunction(([tag, long]) => { const c = document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]'); return c?.tagName === tag && c.textContent.trim() === long; }, [tag, long], { timeout: 20000 });
@@ -660,13 +660,15 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await touch.getByText('Nightly backup check', { exact: true }).first().click();
   await longChip('SPAN');
   await touch.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] [data-slot="model-menu-trigger"]')?.textContent.includes('Default (recommended)'), null, { timeout: 20000 });
-  assert.deepEqual(await row(), { name: true, label: true, icon: true, apart: true, on: true });
+  // The name gives way first: the model's label keeps more of the row than the machine's name.
+  assert.deepEqual(await row(), { name: true, label: true, first: true, icon: true, apart: true, on: true });
   await shots(touch, 'machine-chip-phone-tight-started');
   // The same on an empty chat, where the chip also has its arrow. The laptop is still on hold: the menu says so.
   await touch.getByRole('button', { name: 'Open threads sidebar' }).click();
   await touch.getByRole('button', { name: 'New chat', exact: true }).first().click();
   await longChip('BUTTON');
-  assert.deepEqual({ ...await row(), label: true }, { name: true, label: true, icon: true, apart: true, on: true });
+  // A short model label leaves the name its room, so here the name is the wider of the two.
+  assert.deepEqual({ ...await row(), label: true }, { name: true, label: true, first: false, icon: true, apart: true, on: true });
   await shots(touch, 'machine-chip-phone-tight-new-chat');
   await tchip.tap();
   await choice(touch, 'Work Laptop').waitFor();
