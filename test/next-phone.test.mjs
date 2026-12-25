@@ -1605,21 +1605,28 @@ async function phoneWithChat(t, name, contextOptions) {
 // a message box already in use: that chat stays open, with its words.
 test('a phone\'s /next stays on the chat being typed in when the fresh list has a newer one, and else opens the newer one', { timeout: 120000 }, async (t) => {
   const { server, page, errors, chat } = await phoneWithChat(t, 'next-saved-list');
-  await page.waitForFunction((id) => JSON.parse(localStorage.getItem('p9-phone-cache-v1') ?? '{}').tails?.[id]?.events?.length, chat, { timeout: 10000 });
+  // Its question has a field in the thread, saved with the list once the page has read it.
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'ask-text' })).status, 202);
+  await page.getByText('Name it').first().waitFor({ timeout: 20000 });
+  await page.reload();
+  await page.waitForFunction((id) => JSON.stringify(JSON.parse(localStorage.getItem('p9-phone-cache-v1') ?? '{}').tails?.[id] ?? '').includes('Name it'), chat, { timeout: 20000 });
   const newer = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   assert.equal((await server.desk('/chat/' + newer + '/prompt', 'POST', { text: 'written at the desk since' })).status, 202);
   const saved = await page.evaluate((chat) => { const c = JSON.parse(localStorage.getItem('p9-phone-cache-v1')); c.conversations = c.conversations.filter((x) => x.id === chat); return JSON.stringify(c); }, chat);
   await page.addInitScript((saved) => { if (location.pathname.startsWith('/next')) localStorage.setItem('p9-phone-cache-v1', saved); }, saved);
   const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
-  const open = (id) => page.locator(`[data-thread-chat="${id}"]`);
-  for (const use of ['tapped', 'typed', 'typed, the keyboard put away', 'only read']) {
+  const open = (id) => page.locator(`[data-thread-chat="${id}"]`), field = open(chat).locator('input:visible, textarea:visible').first();
+  for (const use of ['tapped', 'a button tapped', 'an answer typed', 'typed', 'typed, the keyboard put away', 'only read']) {
     // The list as it was before the newer chat came, and the fresh one held until the box is in use.
     await page.goto('about:blank');
     let release; const held = new Promise((r) => { release = r; });
     await page.route((u) => u.pathname === '/chat', async (r) => { if (r.request().method() === 'GET') await held; await r.continue().catch(() => {}); });
     await page.goto(server.origin + '/next/');
     await open(chat).getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
-    if (use !== 'only read') await box.click();
+    if (use === 'tapped') await box.click();
+    // On an iPhone a tapped button takes no focus.
+    if (use === 'a button tapped') await page.locator('[data-slot="chat-dock"] [aria-label="Attach file"]').first().dispatchEvent('pointerdown');
+    if (use === 'an answer typed') await field.fill('half a name');
     if (use.startsWith('typed')) await box.fill('half a thought');
     if (use.endsWith('away')) await box.evaluate((b) => b.blur());
     release();
@@ -1628,8 +1635,9 @@ test('a phone\'s /next stays on the chat being typed in when the fresh list has 
     await page.waitForFunction((id) => JSON.parse(localStorage.getItem('p9-phone-cache-v1')).conversations.some((c) => c.id === id), newer, { timeout: 30000 });
     await page.waitForTimeout(500);
     assert.equal(await open(chat).count(), 1, `the chat whose box is in use stays open: ${use}`);
-    assert.equal(await box.inputValue(), use === 'tapped' ? '' : 'half a thought', `its words stay in its box: ${use}`);
-    await shot(page, 'phone-next-saved-list-' + use.split(',')[0]);
+    assert.equal(await box.inputValue(), use.startsWith('typed') ? 'half a thought' : '', `its words stay in its box: ${use}`);
+    if (use === 'an answer typed') assert.equal(await field.inputValue(), 'half a name', 'the answer stays in its field');
+    await shot(page, 'phone-next-saved-list-' + use.replace(/\W+/g, '-'));
   }
   assert.deepEqual(errors, []);
 });
