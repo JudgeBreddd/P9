@@ -60,10 +60,10 @@ const put = (at: string, d: Draft | null) => { if (d) drafts.set(at, d); else dr
 const patch = (at: string, part: Partial<Draft>) => { const d = drafts.get(at); if (d) put(at, { ...d, ...part }) }
 const useDraft = (at: string) => React.useSyncExternalStore(watch, () => drafts.get(at))
 
-function Fields({ at, d, rows }: { at: string; d: Draft; rows: number }) {
+function Fields({ at, d, focus }: { at: string; d: Draft; focus?: boolean }) {
   return <>
-    <Input aria-label="Title" placeholder="Title" maxLength={256} disabled={d.busy} value={d.title} onChange={(e) => patch(at, { title: e.target.value })} className="shrink-0 pointer-coarse:h-11" />
-    <Textarea aria-label="Text" placeholder="What is it about? Markdown works." rows={rows} maxLength={65536} disabled={d.busy} value={d.text} onChange={(e) => patch(at, { text: e.target.value })} className="max-h-[40dvh] shrink-0" />
+    <Input aria-label="Title" placeholder="Title" autoFocus={focus} maxLength={256} disabled={d.busy} value={d.title} onChange={(e) => patch(at, { title: e.target.value })} className="shrink-0 pointer-coarse:h-11" />
+    <Textarea aria-label="Text" placeholder="What is it about? Markdown works." maxLength={65536} disabled={d.busy} value={d.text} onChange={(e) => patch(at, { text: e.target.value })} className="max-h-[40dvh] min-h-40 shrink-0" />
   </>
 }
 
@@ -84,6 +84,7 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat }: {
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")
   const callRef = React.useRef(call), up = React.useRef(true)
+  const pressed = React.useRef(false) // Edit goes once pressed, so the cursor goes to the title; a kept edit takes none
   callRef.current = call
   React.useEffect(() => { up.current = true; return () => { up.current = false } }, [])
   React.useEffect(() => {
@@ -129,7 +130,7 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat }: {
   return <section aria-label="Manage" data-slot="issue-manage" className="flex flex-col gap-2">
     <div className="flex flex-wrap items-center gap-2 pointer-coarse:[&>button]:h-11">
       {start}
-      {can.edit && !d && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { const text = plain(v.text); put(at, { title: v.title, text, was: { title: v.title, text, version: v.version } }) }}>Edit</Button>}
+      {can.edit && !d && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { const text = plain(v.text); pressed.current = true; put(at, { title: v.title, text, was: { title: v.title, text, version: v.version } }) }}>Edit</Button>}
       {can.label && <Many label="Labels" now={v.labels.map((l) => l.name)} all={v.choices.labels} off={busy} set={(name, on) => void run({ act: "label", name, on })} />}
       {can.assign && <Many label="Assigned to" now={v.assignees} all={people(v.choices)} off={busy} set={(name, on) => void run({ act: "assignee", name, on })} />}
       {open && can.close && <DropdownMenu>
@@ -152,7 +153,7 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat }: {
       </div>
     </section>}
     {d && <section aria-label="Edit issue" className="flex flex-col gap-2 rounded-lg border border-border p-3">
-      <Fields at={at} d={d} rows={8} />
+      <Fields at={at} d={d} focus={pressed.current} />
       {d.error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{d.error}</p>}
       <div className="flex flex-wrap items-center gap-2 pointer-coarse:*:data-[slot=button]:h-11">
         <Button type="button" size="sm" disabled={d.busy || !d.title.trim() || !can.edit} onClick={() => void save()}>{d.busy ? "Saving…" : "Save"}</Button>
@@ -216,7 +217,7 @@ export function NewIssue({ repos, first, call, openLink, made, close }: {
         <DialogTitle>New issue</DialogTitle>
         <DialogDescription render={<div />} className="flex flex-wrap items-center gap-2 pointer-coarse:*:h-11">
           {repos.length < 2 ? <span className="wrap-anywhere">{repo}</span> : <DropdownMenu>
-            <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" disabled={d.busy} className="max-w-full min-w-0" />}><span className="sr-only">Repository: </span><span className="truncate">{repo}</span><ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
+            <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" disabled={d.busy} className="max-w-full min-w-0 text-foreground" />}><span className="sr-only">Repository: </span><span className="truncate">{repo}</span><ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-h-72 max-w-80 min-w-44 overflow-y-auto">
               <DropdownMenuRadioGroup value={repo} onValueChange={(r) => patch(NEW, { repo: r as string, error: undefined })}>
                 {repos.map((r) => <DropdownMenuRadioItem key={r} value={r} closeOnClick className="pointer-coarse:min-h-11"><span className="truncate">{r}</span></DropdownMenuRadioItem>)}
@@ -224,7 +225,7 @@ export function NewIssue({ repos, first, call, openLink, made, close }: {
             </DropdownMenuContent>
           </DropdownMenu>}
           {!!v?.templates.length && <DropdownMenu>
-            <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" disabled={d.busy} />}>Template<ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
+            <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" disabled={d.busy} className="text-foreground" />}>Template<ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-h-72 max-w-80 min-w-44 overflow-y-auto">
               {v.templates.map((t, i) => <DropdownMenuItem key={i} className="pointer-coarse:min-h-11" onClick={() => use(t)}><span className="truncate">{t.name || "Untitled"}</span></DropdownMenuItem>)}
             </DropdownMenuContent>
@@ -233,7 +234,7 @@ export function NewIssue({ repos, first, call, openLink, made, close }: {
       </DialogHeader>
       {!!v?.forms.length && <p data-slot="issue-forms" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">Its forms open on GitHub:
         {v.forms.map((f) => <Button key={f.file} type="button" variant="link" size="xs" className="max-w-full min-w-0 shrink px-0 pointer-coarse:h-9" onClick={() => openLink(`https://github.com/${repo}/issues/new?template=${encodeURIComponent(f.file)}`)}><span className="truncate">{f.name}</span></Button>)}</p>}
-      <Fields at={NEW} d={d} rows={10} />
+      <Fields at={NEW} d={d} />
       {v?.triage && <div className="flex flex-wrap gap-2">
         <Many label="Labels" now={mine.labels} all={v.choices.labels} off={!!d.busy} set={(name, on) => patch(NEW, { labels: toggled(mine.labels, name, on) })} />
         <Many label="Assigned to" now={mine.assignees} all={people(v.choices)} off={!!d.busy} set={(name, on) => patch(NEW, { assignees: toggled(mine.assignees, name, on) })} />

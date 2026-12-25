@@ -72,6 +72,7 @@ for (const phone of [false, true]) test(`an issue on a ${phone ? 'phone' : 'desk
   await p.page.waitForFunction(() => window.acts.length === 2);
   // An edit: only what was changed goes; one that met a newer text keeps yours, and the next Save is made from the newest.
   await p.button(p.line, 'Edit').click();
+  await p.page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Title');
   const edit = p.view.getByRole('region', { name: 'Edit issue' }), text = edit.getByLabel('Text');
   assert.deepEqual([await edit.getByLabel('Title').inputValue(), await text.inputValue()], ['Broken total', 'It is wrong.\nBadly.']);
   await text.fill('It is a cent off.');

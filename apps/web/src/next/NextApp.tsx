@@ -1461,7 +1461,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   /** Text for the open chat's message box, after what is typed there; nothing is sent. */
   const toComposer = (t: string) => { addText(t); typeIn(composerBox) }
   /** Start a chat on an issue: its number in the new chat's box. */
-  const issueChat = (id: string, n: number) => { addText(`#${n} `, id); typeIn(composerBox) }
+  const issueChat = (id: string, n: number) => { handleSelectThread(id); addText(`#${n} `, id); typeIn(composerBox) }
   // From an open file: what hides or covers the message box goes (a page, Bento, Dev without its chat, the cards' drawer).
   const askFromFile = activeId ? (t: string) => { setPage(null); setProjectPage(null); showChat(); if (!floatStack) closeCards(); toComposer(t) } : undefined
   const readPr = () => (store as unknown as { gitPr: () => void }).gitPr()
