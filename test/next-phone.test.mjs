@@ -1817,9 +1817,12 @@ test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops termi
   await picker.waitFor();
   assert.equal(await picker.getByRole('menuitemradio').count(), 2, 'both terminals are in the picker');
   assert.equal(await picker.getByRole('menuitemradio', { checked: true }).count(), 1);
-  // Two terminals made within the same minute read apart, and the picker's time is the button's, in one format.
+  // Two terminals made within the same minute read apart (two made in the same second share a name: by id they are still two), and
+  // the picker's time is the button's, in one format.
   const names = await picker.getByRole('menuitemradio').allInnerTexts(), open = (await choose.innerText()).replace('Terminal · ', '').trim();
-  assert.equal(new Set(names).size, 2, 'the two terminals read apart: ' + names.join(' | '));
+  const seconds = (await server.desk('/terminals')).body.terminals.filter((x) => x.id === first[0] || x.id === made[0]).map((x) => Math.floor(x.created / 1000));
+  assert.equal(seconds.length, 2);
+  assert.equal(new Set(names).size, new Set(seconds).size, 'the two terminals read apart: ' + names.join(' | '));
   assert.ok((await picker.getByRole('menuitemradio', { checked: true }).innerText()).includes(open), `the button's ${open} is in the open terminal's picker name`);
   for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: 844 });
