@@ -1168,6 +1168,8 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await page.locator('[data-slot="toast-title"]', { hasText: away + ' is outside the workspace; it opens in the P9 desktop app.' }).first().waitFor();
   assert.equal(await editor.count(), 0, 'nothing opened');
   await shot(page, 'phone-next-reply-path-outside');
+  await page.getByRole('button', { name: 'Close toast' }).first().click(); // it lies over the reply's last lines, where the next link is
+  await page.locator('[data-slot="toast"]').waitFor({ state: 'detached' });
   // A pdf comes over from the daemon in pieces and opens on the phone itself (this browser shares no files: a new tab).
   await page.evaluate(() => {
     // The page's CSP lets no fetch read a blob: URL, so the file is kept as it is made.
