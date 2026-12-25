@@ -568,6 +568,7 @@ type ChatThread = {
   pinned: boolean
   archived: boolean
   askable?: boolean // live: other chats in its project may ask it a question
+  prWake?: boolean // live: false once its menu turned off waking for its PR's news
   links?: string[] // live: the chats it is linked to, the newest first
   names?: { title: string; agent?: string }[] // live, the open chat: linked chats' names its messages may hold
   usedAt?: number
@@ -2448,6 +2449,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         <DropdownMenuItem onClick={() => chatAct(t, "askable", !t.askable, { text: !t.askable ? `${t.title} is open to questions from other chats in its project. It answers them read-only.` : `${t.title} no longer takes questions from other chats.` })}>
           <MessageCircleQuestionIcon />{t.askable ? "Close to questions" : "Open to questions"}
         </DropdownMenuItem>
+        {githubOf(t) && <DropdownMenuItem data-slot="chat-pr-wake" onClick={() => chatAct(t, "prWake", t.prWake === false)}>
+          <ZapIcon />{t.prWake === false ? "Wake on PR news" : "Don't wake on PR news"}
+        </DropdownMenuItem>}
         <DropdownMenuItem variant="destructive" onClick={() => setDeleting(t)}><Trash2Icon />Delete…</DropdownMenuItem>
         {snap.projects.length > 0 && <p className="px-1.5 py-1 text-[11.5px] leading-snug text-muted-foreground">It reads a project's instructions and files from its next message; its folder and files stay where they are.</p>}
       </DropdownMenuContent>
