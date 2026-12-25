@@ -17,6 +17,7 @@ import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, listDef, listMark, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 import { readPhoneCache, writePhoneCache } from './phone-cache.mjs';
+import { shownChat } from './phone-chat.mjs';
 const PHONE_TAIL = 30;
 const isRemotePhone = () => !globalThis.window?.p9?.chat && !!globalThis.document?.querySelector?.('meta[name="p9-remote"]');
 
@@ -1085,7 +1086,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: a turn that ended in the gap leaves no unseen mark, and a message handed back in it does not go back in the box.
   let catching = null;
   const catchUp = () => catching ||= (async () => {
-    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : pick()); }
+    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : shownChat.typed ? null : pick()); }
   })().finally(() => { catching = null; });
   const run = async () => {
     // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.

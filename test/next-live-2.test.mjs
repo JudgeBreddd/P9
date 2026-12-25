@@ -3777,7 +3777,7 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
 // The box with no chat open is the new chat's once it opens: words typed before or after New chat is pressed stay in it.
 test('/next: words typed with no chat open go along to the new chat, however late it opens, and stay when it cannot start', { timeout: 120000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const way of ['typed', 'refused', 'another chat', 'its own row']) {
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const way of ['typed', 'refused', 'another chat', 'its own row', 'made elsewhere']) {
     const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
     const page = await context.newPage(), at = `${label}, ${way}`;
     await page.addInitScript(() => {
@@ -3790,7 +3790,7 @@ test('/next: words typed with no chat open go along to the new chat, however lat
         window.calls.push([action, body]);
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'profiles') return { status: 200, body: { profiles: [] } };
-        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'list') return { status: 200, body: { conversations: window.others ?? [], lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
         if (action === 'create') return new Promise((r) => { window.answer = r; });
@@ -3811,6 +3811,22 @@ test('/next: words typed with no chat open go along to the new chat, however lat
     };
     const open = async (title, words = '') => { await list(); await chats.getByText(title, { exact: true }).first().click(); await page.waitForFunction((w) => document.querySelector('textarea[aria-label="Message composer"]')?.value === w, words); };
     const made = () => page.evaluate(() => window.answer({ status: 201, body: { conversation: 'new-1' } }));
+    if (way === 'made elsewhere') { // another window's chat comes in: the words stay where they are typed until a chat is picked
+      await box.fill('x');
+      await page.evaluate(() => { window.others = [{ id: 'other-1', provider: 'claude', title: 'Other chat', created: Date.now() }]; });
+      await page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Other chat' }));
+      await page.waitForTimeout(500);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT words-stay-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+      assert.equal(await box.inputValue(), 'x', `${at}: the words stay when another window's chat comes in`);
+      if (!phone) { // the list's refresh button reads everything again
+        await page.getByRole('button', { name: /^(Refresh|Reload|Read)/ }).first().click();
+        await page.waitForFunction(() => window.calls.filter(([a]) => a === 'list').length > 1);
+        await page.waitForTimeout(300);
+        assert.equal(await box.inputValue(), 'x', `${at}: the words stay when the list is read again`);
+      }
+      await box.fill('');
+      await page.waitForTimeout(200);
+    }
     await box.fill('Before.');
     await press(1);
     await box.click();
@@ -3825,6 +3841,8 @@ test('/next: words typed with no chat open go along to the new chat, however lat
     }
     if (way === 'another chat') {
       await page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Other chat' }));
+      await page.waitForTimeout(300);
+      assert.equal(await box.inputValue(), want, `${at}: the words stay until it is picked`);
       await open('Other chat');
     }
     if (way === 'typed' || way === 'its own row') { // the daemon's usual order: the row is there before the create is answered
@@ -3852,7 +3870,7 @@ test('/next: words typed with no chat open go along to the new chat, however lat
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'));
     assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => [b.id, b.text])), [['new-1', want]], `${at}: they are sent to the new chat, once`);
-    if (way === 'another chat') { await open('Other chat'); assert.equal(await box.inputValue(), '', `${at}: the other chat's box stayed empty`); }
+    if (way === 'another chat' || way === 'made elsewhere') { await open('Other chat'); assert.equal(await box.inputValue(), '', `${at}: the other chat's box stayed empty`); }
     await context.close();
   }
 });
