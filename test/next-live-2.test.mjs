@@ -3196,7 +3196,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
         server: call('server'), sshAnswer: call('sshAnswer'), remoteAdmin: call('remoteAdmin'), remoteKeep: call('remoteKeep'), sshKey: call('sshKey'),
         chat: async (action, body) => {
           if (action === 'list' && window.__down) return { status: 503, body: { error: 'daemon-unavailable' } };
-          if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+          if (action === 'list') { window.__read ??= performance.now(); return { status: 200, body: { conversations: LIST, lists: {} } }; }
           if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
           if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
           if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
@@ -3362,7 +3362,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await page.waitForTimeout(300);
   await page.evaluate(() => { window.__down = false; window.__t = performance.now(); dispatchEvent(new Event('p9:remote-up')); });
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 5000 });
-  const waited = await page.evaluate(() => performance.now() - window.__t);
+  const waited = await page.evaluate(() => window.__read - window.__t); // to the read itself: drawing the chat takes its own time
   assert.ok(waited < 1200, 'the list read went at once, not after its 2 s pause: ' + Math.round(waited) + ' ms');
   await page.close();
   assert.deepEqual(errors, []);
