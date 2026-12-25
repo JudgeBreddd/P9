@@ -129,7 +129,6 @@ import { readDrafts } from "../draft-list.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
-import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
 // A switch to another agent: its divider, the handover line above the box and the question before it (switch-ui.tsx).
@@ -138,6 +137,9 @@ const SwitchPart = (p: React.ComponentProps<typeof SwitchLazy>) => <React.Suspen
 let switchAsked = false
 const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
 const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
+import type { Limit } from "./limit-line"
+const LimitLine = lazy(() => import("./limit-line"), "LimitLine")
+const LimitClock = lazy(() => import("./limit-line"), "LimitClock")
 const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
 const NoteDot = lazy(() => import("./quick-note"), "NoteDot")
 import { canonKey } from "../../../../packages/protocol/index.mjs"
@@ -544,6 +546,8 @@ const greeting = (id: string) => GREETINGS[[...id].reduce((h, c) => (h * 31 + c.
 
 const NO_NAMES: AtName[] = []
 type ChatThread = {
+  /** Its wait after a usage limit stopped it (limit-line.tsx). */
+  limit?: Limit
   id: string
   title: string
   asks?: number // its open Asks (the live store's row)
@@ -828,7 +832,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [phoneBack, navOpen])
   // On a phone in Chat Focus, a swipe right from the left half of the screen opens the Chats list (edge-swipe.mjs). Not while a window is over the page (a
   // picture, a menu, an ask: its backdrop reaches the edge too), nor on something scrolled sideways (a code block, a table:
-  // the drag scrolls it back).
+  // the drag scrolls it back), nor on a toast (the drag dismisses it; one elsewhere on the page does not count).
   const chatFocus = snap.focus === "chat"
   React.useEffect(() => {
     if (isDesktop || !chatFocus || navOpen) return
@@ -837,7 +841,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const t = e.touches[0]
       let sideways = false
       for (let el = e.target as Element | null; el && !sideways; el = el.parentElement) sideways = el.scrollLeft > 0
-      start = e.touches.length === 1 && fromEdge(t.clientX, window.innerWidth) && !sideways && !document.querySelector("[role=dialog],[role=alertdialog],[role=menu]") ? { x: t.clientX, y: t.clientY } : null
+      start = e.touches.length === 1 && fromEdge(t.clientX, window.innerWidth) && !sideways && !(e.target as Element).closest("[data-slot=toast]") && !document.querySelector(MODAL + ",[role=menu]") ? { x: t.clientX, y: t.clientY } : null
     }
     const move = (e: TouchEvent) => {
       const t = e.touches[0]
@@ -1192,11 +1196,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
     if (!bridge?.getStatus || pane) return
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
-    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then((r) => {
+    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then(async (r) => {
+      const words = await import("../daemon-label.mjs").catch(() => null) // its own file, so the first draw does not wait for it
       if (gone) return
       const ok = r.status === "ok", remote = r.mode === "server"
-      if (!remote || ok || shown !== r.host) {
-        const [text, title] = daemonLabel(r)
+      if (words && (!remote || ok || shown !== r.host)) {
+        const [text, title] = words.daemonLabel(r)
         setDaemon({ text, title, remote: remote && ok ? r.host : undefined, background: r.background })
       }
       if (remote && ok) shown = r.host ?? ""
@@ -1593,6 +1598,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const prChat = React.useRef<string | null>(null)
   React.useEffect(() => { prChat.current = activeChat?.id ?? null; setPrSay(null) }, [activeChat?.id])
   const prBusy = React.useRef(false) // a double click asks once
+  const clearing = React.useRef(new Set<string>()) // chats whose Clear N stopped still runs: a second press sends nothing
   const createPr = async (list: Change[]) => {
     const id = activeChat?.id
     if (!id || prBusy.current) return
@@ -2123,10 +2129,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const name = m?.local ? chosenName(machine, host) || (m.name === "This computer" ? machineName(machine, host) : m.name) : m?.name
     return name?.replace(/\..*\.ts\.net$/i, "") || undefined
   }
+  // A chat waiting for its usage limit to reset wears a clock (limit-line.tsx).
+  const resting = (t: ChatThread) => !!t.limit?.waiting && t.state !== "running" && t.state !== "needs-review"
+  const nameOf = (id: string) => usageNames[id as keyof typeof usageNames] ?? id
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...(c.front && { titleIcon: headset }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+    .map((c) => ({ ...c, ...((c.front || resting(c)) && { titleIcon: <>{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
   const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
@@ -2295,7 +2304,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Clear N stopped, as the old card's: each archived in turn, a refused one skipped (the card keeps it, so Clear can be
   // pressed again); a closed sprint's lead goes last, only once every worker went. One note says what went, with Undo,
   // and why one did not.
-  const clearWorkers = async (ts: ChatThread[], lead: ChatThread | null) => {
+  const clearWorkers = async (from: string, ts: ChatThread[], lead: ChatThread | null) => {
+    if (clearing.current.has(from)) return
+    clearing.current.add(from)
+    try { await clearEach(ts, lead) } finally { clearing.current.delete(from) }
+  }
+  const clearEach = async (ts: ChatThread[], lead: ChatThread | null) => {
     const act = (store as unknown as { chatAction: (id: string, what: string, v?: unknown) => Promise<string | null> }).chatAction
     const done: ChatThread[] = []; let why = "", left = 0
     for (const t of ts) { const e = await act(t.id, "archive", true); if (e) { left++; why = e === "not-found" ? "a chat is gone" : e } else done.push(t) }
@@ -2316,9 +2330,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   const archivedProjects: { id: string; name: string; icon?: string; color?: string }[] = (snap as { archivedProjects?: { id: string; name: string; icon?: string; color?: string }[] }).archivedProjects ?? []
   // The bots strip, with the sidebar closed (the old panel's collapsed strip): every chat not stopped, and a stopped one with a
-  // result not seen yet, across all projects, in the list's order. Its mark says waiting on you, failed or finished unread.
-  const stripThreads = (snap.chats as ChatThread[]).filter((c) => !c.archived && (c.state !== "stopped" || c.unseen))
-  const stripLabel = (c: ChatThread) => c.state === "needs-review" ? "Waiting on you" : c.state === "running" ? "Running" : c.unseen === "failed" ? "Failed" : c.unseen === "done" ? "Finished, not read yet" : "Idle"
+  // result not seen yet or waiting for its usage limit, across all projects, in the list's order. Its mark says waiting on you, failed or finished unread.
+  const stripThreads = (snap.chats as ChatThread[]).filter((c) => !c.archived && (c.state !== "stopped" || c.unseen || resting(c)))
+  const stripLabel = (c: ChatThread) => c.state === "needs-review" ? "Waiting on you" : c.state === "running" ? "Running" : resting(c) ? "Waiting for its usage limit to reset" : c.unseen === "failed" ? "Failed" : c.unseen === "done" ? "Finished, not read yet" : "Idle"
   // Right-click on a row opens its ⋯ menu, as the old row's right-click did (the row itself is a pinned part).
   const rowRightClick = (e: React.MouseEvent) => {
     const more = (e.target as Element).closest('[data-slot="sidebar-thread"]')?.querySelector<HTMLElement>('[data-slot="thread-more"]')
@@ -2329,7 +2343,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const f = folds[t.id]
     return (
       <>
-        {t.state !== "running" && t.state !== "needs-review" && t.unseen && (
+        {/* A chat waiting for its usage limit to reset has its clock, not the failed mark that limit left. */}
+        {!resting(t) && t.state !== "running" && t.state !== "needs-review" && t.unseen && (
           <span data-slot="thread-unseen" data-unseen={t.unseen} role="img" aria-label={t.unseen === "failed" ? "Failed" : "Finished, not read yet"} title={t.unseen === "failed" ? "Failed" : "Finished, not read yet"}
             className="pointer-events-none absolute top-1.5 left-1 grid size-2 place-items-center">
             {t.unseen === "failed" ? <XIcon className="size-2 stroke-4 text-destructive" /> : <span className="size-1.5 rounded-full bg-foreground" />}
@@ -3017,7 +3032,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   onClear={live ? (id) => { const t = workers.find((w: ChatThread) => w.id === id); if (t) archiveChat(t, true) } : undefined}
                   // With Workers hidden the list is empty, not done: no Clear this chat then.
                   closed={(on("workers") || workers.length > 0) && live && !!activeChat?.sprintClosed && !activeChat.archived}
-                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
+                  onClearAll={live && activeChat ? (ids, self) => void clearWorkers(activeChat.id, ids.map((id) => workers.find((w: ChatThread) => w.id === id)).filter(Boolean) as ChatThread[], self ? activeChat : null) : undefined}
                   onSprintView={live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
                 {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
@@ -3753,6 +3768,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </div>
                 )
               }))}
+              {activeChat?.limit && activeChat.state !== "running" && !activeChat.loading && (
+                <React.Suspense fallback={null}>
+                  <LimitLine key={activeChat.id} drawn={() => { const el = threadScrollRef.current; if (el && followRef.current && !movedUp(el)) readTopRef.current = follow(el) }} limit={activeChat.limit} name={nameOf(activeChat.limit.provider)} phone={isPhone} act={(a) => (store as unknown as { limitAct: (id: string, a: string) => Promise<unknown> }).limitAct(activeChat.id, a)} />
+                </React.Suspense>
+              )}
               {(() => {
                 const ms = activeChat?.messages ?? [], at = ms.findIndex((m) => m.role === "lane")
                 return <KeepPlace key={activeChat?.id} line={ms[at]} next={at < 0 ? undefined : ms[at + 1]?.id} scroller={() => threadScrollRef.current} follows={() => { const el = threadScrollRef.current; if (el && followRef.current && movedUp(el)) followRef.current = false; return followRef.current }} kept={(el) => { readTopRef.current = restTop(el) }} />
@@ -4312,7 +4332,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                       className={cn("relative text-muted-foreground aria-[current]:bg-accent aria-[current]:text-foreground", c.state === "running" && "text-ring")}>
                       <BotIcon className={cn(c.state === "running" && "animate-pulse")} />
                       {c.state === "needs-review" ? <HandIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-(--status-amber)" aria-hidden="true" />
-                        : c.state === "running" ? null : c.unseen === "failed" ? <XIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-destructive" aria-hidden="true" />
+                        : c.state === "running" ? null : resting(c) ? <ClockIcon className="absolute -right-0.5 -bottom-0.5 size-3" aria-hidden="true" /> : c.unseen === "failed" ? <XIcon className="absolute -right-0.5 -bottom-0.5 size-3 text-destructive" aria-hidden="true" />
                         : c.unseen === "done" ? <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-ring" aria-hidden="true" /> : null}
                     </Button>
                   ))}

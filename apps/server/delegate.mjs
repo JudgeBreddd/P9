@@ -68,7 +68,7 @@ export const DELEGATE_TOOLS = (input) => {
     pause_schedule: 'Do not pause one the user scheduled unless they asked you to stop it.',
     list_schedules: 'Do not poll it to wait for a run; a scheduled prompt arrives as a message.',
     ask_user: 'Do not use it for a destructive action (deleting, overwriting, force-pushing): ask in your reply and wait for the yes.',
-    withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike.',
+    withdraw_ask: 'Do not withdraw an Ask to dodge an answer you expect to dislike, or a worker\'s that is still a real question.',
     chose_ask: 'Do not use it to give yourself a yes: on an Ask set to wait, wait. If you did go on, record it.',
     resume_sprint: 'Do not resume a sprint the user paused unless the user asked you to.',
     hands_off: 'Do not offer money, merges, sudo, logins, hardware or deleting as an option: those are asked each time.',
@@ -113,8 +113,8 @@ export const DELEGATE_TOOLS = (input) => {
     ['chose_ask', 'Say what you went with on one of your open Asks when you go on without the user\'s answer, before its time is up. The Ask stays open and shows your choice and why; '
       + 'the user keeps it (you are told nothing needs redoing) or picks another (you are told to change it).',
     input({ askId: { type: 'string' }, choice: { type: 'string', maxLength: CHOICE_MAX }, why: { type: 'string', maxLength: WHY_MAX } }, ['askId', 'choice'])],
-    ['withdraw_ask', 'Withdraw one of your open Asks once you no longer need its answer: it leaves the user\'s list. Only the chat that asked withdraws it; '
-      + 'one already answered or withdrawn returns ask-closed.', input({ askId: { type: 'string' } }, ['askId'])],
+    ['withdraw_ask', 'Withdraw one of your open Asks, or one of a chat you started (list_chats lists them on its row, asks: id and question), once its answer is no longer needed: it leaves the user\'s list, and that chat is told. '
+      + 'One already answered or withdrawn returns ask-closed.', input({ askId: { type: 'string' } }, ['askId'])],
     ['list_schedules', 'The prompts you scheduled (by: agent), then the ones the user scheduled on this chat (by: you), each soonest first: id, chat, text, once or every minutes, next run, paused, and the last run\'s result.', input({})],
     ['pause_schedule', 'Pause one of your scheduled prompts, or one the user scheduled on this chat, by id. Only the user resumes or removes theirs.', input({ id: { type: 'string' } }, ['id'])],
     ['remove_schedule', 'Delete one of your scheduled prompts by id.', input({ id: { type: 'string' } }, ['id'])],
@@ -147,9 +147,9 @@ export const DELEGATE_TOOLS = (input) => {
     ['save_reply', 'Save the newest finished reply of a chat you can read, as unchanged UTF-8 text, to a new file. '
       + 'Use a path relative to your chat folder or an absolute path within your chat folder or your chat’s temp folder. Returns path and size in bytes.',
     input({ chat, file: { type: 'string' } }, ['chat', 'file'])],
-    ['stop_chat', 'Interrupt the running turn of a chat you started, and of the chats it started. With close: true they are stopped altogether, which frees their places, and archived (archive_chat with archived: false brings one back). A chat the user stops takes the chats it started with it.',
+    ['stop_chat', 'Interrupt the running turn of a chat you started, and of the chats it started. With close: true they are stopped altogether, which frees their places, and archived (archive_chat with archived: false brings one back); withdrawn: the open Asks that took off the user\'s list. A chat the user stops takes the chats it started with it.',
       input({ chat, close: { type: 'boolean' } }, ['chat'])],
-    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted at once: the user can open or unarchive it, until the Delete archived chats after setting (30 days unless changed) deletes it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working. A refusal names the chat that blocked it (chat), lists in stopped the chats already stopped, and in archived any of those it archived.',
+    ['archive_chat', 'Move a chat you started to Archived when its work is done (archived: false brings it back). Nothing is deleted at once: the user can open or unarchive it, until the Delete archived chats after setting (30 days unless changed) deletes it. A chat that is working or waiting on an answer is refused: stop it first. One still running (a background command) is stopped as it is archived, with the chats it started, and is refused while one of those is working. A refusal names the chat that blocked it (chat), lists in stopped the chats already stopped, and in archived any of those it archived. Its open Asks leave the user\'s list without an answer (withdrawn names them) and are open again when it is brought back.',
       input({ chat, archived: { type: 'boolean' } }, ['chat'])],
     ['ledger', FRONT_NAME + ' only: what each of your workers has open and what was chosen for the user. Each worker has title, status (P9 sets it on each event, and so can you), open and at. choice records "' + FRONT_NAME + ' chose <choice> (rule c)"; chat with status sets that worker\'s line. pr (with chat and status): the worker\'s PR on GitHub, https://github.com/<owner>/<repo>/pull/<n>; P9 watches it and tells you when it is merged. Returns the whole ledger.',
       input({ choice: { type: 'string', maxLength: 500 }, chat, status: { type: 'string', maxLength: 300 }, pr: { type: 'string', maxLength: 300 } }, [])],
@@ -1290,7 +1290,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // Asks (asks.mjs): no database, none, as for schedules.
   // A front chat worker's Ask and the user's answer to it are events for the front chat's back lane (the answer itself goes to the worker).
   const frontOf = (id) => { const at = chat.info(id)?.parent; return at && chat.front?.(at) && !shelved(at) ? at : null; };
-  const userAsks = chat.db ? createAsks({ chat, asleep, acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
+  const userAsks = chat.db ? createAsks({ chat, asleep, leads: (caller, id) => below(chat.family(), caller).includes(id), acts: { loop: pairAnswer, wake: wakeAnswer }, wake: (id) => (onHold(id) ? { error: 'paused' } : mayStart(id)), told: (kind, r) => { const front = frontOf(r.chat); if (!front) return;
     chat.planBar(front);
     if (kind === 'answered') notify(front, 'answered', `[p9] The user answered ${chat.info(r.chat)?.title ?? r.chat}'s Ask "${r.question.slice(0, 200)}": ${String(r.answer ?? '').slice(0, 600)}`, r.chat + ':answered:' + r.id); } }) : null, NO_ASKS = { error: 'asks-unavailable' };
   const limitResume = chat.db && usage ? createLimitResume({ chat, usage, gate: (id) => {
@@ -1672,15 +1672,18 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // #255 FIX1: a close archives each chat it stopped under archive_chat's rule, read again at the moment of archiving (the
   // read and the archive are synchronous, nothing runs between them): one stopped early may have started again while a
   // later stop was awaited, and stays. The chats archived, and the ones kept with the reason.
+  // withdrawn: the open Asks an archive takes off the user's list (closeAll, just after it), read before it.
+  const asksOf = (ids) => { const list = userAsks?.openIn(ids) ?? []; return list.length ? { withdrawn: list } : {}; };
   const shelve = (ids) => {
-    const archived = [], kept = [];
+    const archived = [], kept = [], asks = asksOf(ids).withdrawn ?? [];
     for (const id of ids) {
       const info = chat.info(id), no = info ? unsettled(info) : { error: 'chat-not-found' };
       const result = no ? null : chat.projects.chats.archive(id, { archived: true });
       if (result?.status === 200) archived.push(id);
       else kept.push({ chat: id, error: no?.error ?? result.error, ...(info?.state && { state: info.state }) });
     }
-    return { archived, ...(kept.length && { kept }) };
+    const withdrawn = asks.filter((a) => archived.includes(a.chat));
+    return { archived, ...(kept.length && { kept }), ...(withdrawn.length && { withdrawn }) };
   };
   // archive_chat's busy check for each chat its close takes. A chat whose stop P9 could not confirm (cleanup-failed) does
   // not block it: the close stops that chat again, and only a confirmed stop is archived. null when the close may go on.
@@ -1737,7 +1740,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       if (done.error) return done;
       const others = (list) => (list ?? []).filter((c) => (c.chat ?? c) !== args.chat);
       const stopped = others(done.chats), also = others(done.archived), kept = others(done.kept);
-      const lists = { ...(stopped.length && { stopped }), ...(also.length && { archived: also }), ...(kept.length && { kept }) };
+      const lists = { ...(stopped.length && { stopped }), ...(also.length && { archived: also }), ...(kept.length && { kept }), ...(done.withdrawn && { withdrawn: done.withdrawn }) };
       if (!done.archived?.includes(args.chat)) return { error: done.kept?.find((k) => k.chat === args.chat)?.error ?? 'archive-failed', chat: args.chat, ...lists };
       return { chat: args.chat, action: 'archived', ...lists };
     }
@@ -1745,8 +1748,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const back = !archived && shelved(args.chat) ? chat.family().find((c) => c.id === args.chat) : null;
     const over = back?.parent && !['stopped', 'moved'].includes(back.state) && full(back.parent);
     if (over) return over;
-    const result = chat.projects.chats.archive(args.chat, { archived });
-    return result.status === 200 ? { chat: args.chat, action: archived ? 'archived' : 'unarchived' } : { error: result.error };
+    const asks = archived ? asksOf([args.chat]) : {}, result = chat.projects.chats.archive(args.chat, { archived });
+    return result.status === 200 ? { chat: args.chat, action: archived ? 'archived' : 'unarchived', ...asks } : { error: result.error };
   }
 
   // daemon-10 (SECURITY.md § Delegate, "Compacting"): the agent's own /compact, alone in the prompt (chat.command).
@@ -1854,10 +1857,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     const rows = all.filter((c) => c.id !== caller && !c.archived && !chat.laneOf?.(c.id) && (mine.includes(c.id) || linked.has(c.id) || (me?.project && c.project === me.project)));
     // O267b: a worker the caller holds is given past the first 200 too, so its usage watch can release it. An archived one
     // is not: it starts no turn, so release waits until it is brought back (then it is listed held, and the watch sees it).
-    const held = (c) => c.parent === caller && chat.paused?.(c.id) && !isLead(c.id);
+    const held = (c) => c.parent === caller && chat.paused?.(c.id) && !isLead(c.id), open = userAsks?.openIn(mine) ?? [];
     const past = rows.slice(200).filter((c) => held(c) || linked.has(c.id)); // a chat the user linked too
     return { guidance: CROSS_CHAT, chats: [...rows.slice(0, 200), ...past].map((c) => ({ id: c.id, title: c.title, provider: c.provider, state: stateOf({ ...c, busy: false, compacting: chat.compacting?.(c.id) }), ...(chat.compacting?.(c.id) && { compacting: true }), waiting: c.waiting,
-      ...chat.gauge(c.id), budget: chat.sprint?.(c.id).budget ?? null, plan: planOf(c), active: new Date(c.used).toISOString(), parent: c.parent ?? null, key: family.find((f) => f.id === c.id)?.key ?? null, yours: mine.includes(c.id),
+      ...((asks) => asks.length && { asks: asks.map(({ id, question }) => ({ id, question })) })(open.filter((a) => a.chat === c.id)), ...chat.gauge(c.id), budget: chat.sprint?.(c.id).budget ?? null, plan: planOf(c), active: new Date(c.used).toISOString(), parent: c.parent ?? null, key: family.find((f) => f.id === c.id)?.key ?? null, yours: mine.includes(c.id),
       // askable: open to questions, and not the caller's parent or below it (ask_chat's own two checks).
       ...(linked.has(c.id) && { linked: true }), askable: (c.askable || linked.has(c.id)) && !mine.includes(c.id) && !below(family, c.id).includes(caller), preview: c.preview, ...((chat.paused?.(c.parent) || (chat.paused?.(c.id) && isLead(c.id))) && { paused: true }), ...(chat.paused?.(c.id) && !isLead(c.id) && { held: true }), ...((g) => g && { goal: g })(chat.goal?.(c.id)), ...((s) => s?.length && { switches: s })(chat.switches?.(c.id)) })), ...(rows.length - 200 - past.length > 0 && { more: rows.length - 200 - past.length }) };
   }
@@ -2036,11 +2039,12 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // stopped then (after a restart, say) and started within END_HOLD_MS gets no end line steered into its new turn.
   // A front chat's worker archived (by its front chat or the user): its line on the front chat's bar is ticked, its status kept. The hook fires
   // again at each turn end of an archived chat, so only an open line is written.
-  // Its open and held Asks close with it, and so do a worker's own worker's, however deep: nobody is left to need the answer.
+  // The open and held Asks of any chat another one started close with it: nobody is left to need the answer. One asked after the
+  // archive (the user wrote to it) stays, and so do those of a chat the user started: an answer carries its work on (asks.mjs deliver).
   chat.archived?.((id) => { const front = chat.info(id)?.parent;
-    let above = front; for (let n = 0; above && !chat.front?.(above); n += 1) above = n < 50 ? chat.info(above)?.parent : null;
-    if (above && chat.info(id)?.archived) userAsks?.closeAll(id);
+    if (front && chat.info(id)?.archived) userAsks?.closeAll(id, chat.db.prepare("SELECT max(at) AS at FROM events WHERE conversation = ? AND type = 'archived'").get(id).at ?? 0);
     if (front && chat.front?.(front) && chat.info(id)?.archived && chat.ledger(front).workers[id]?.open === true) chat.ledger(front, (l) => Object.assign(l.workers[id], { open: false, at: Date.now() })); });
+  chat.unarchived?.((id) => userAsks?.reopen(id));
   chat.settled((id, ok, how) => { const lead = chat.laneOf(id); if (lead) return void laneEnded(lead, id);
     if (chat.front?.(id)) chat.planBar(id);
     goalStuck(id);

@@ -3,6 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createLimitResume, dropWait, recordWait, waiting, MARGIN, NO_READING, OVERDUE } from '../apps/server/limit-resume.mjs';
 import { start, call, pause, until, events } from './delegate-helpers.mjs';
@@ -13,12 +15,12 @@ function fake(t, on = true) {
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec(`CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE conversations (id TEXT, provider TEXT, archived INTEGER DEFAULT 0);
     CREATE TABLE events (cursor INTEGER PRIMARY KEY, conversation TEXT, type TEXT, data TEXT)`);
-  const s = { db, now: 1_800_000_000_000, sent: [], limits: {}, place: null, goal: null, answer: { status: 202 }, reads: 0 };
+  const s = { db, now: 1_800_000_000_000, sent: [], limits: {}, place: null, goal: null, answer: { status: 202 }, reads: 0, told: [] };
   s.event = (id, type, data = {}) => Number(db.prepare('INSERT INTO events (conversation, type, data) VALUES (?, ?, ?)').run(id, type, JSON.stringify(data)).lastInsertRowid);
   // before: while the message is still starting; during: as it goes; stored: once it is in the chat, before the answer.
   const take = async (id, text, still, more) => { await s.before?.(); if (!still()) return { status: 409, error: 'cancelled' };
     s.sent.push([id, text]); s.during?.(); if (s.answer.status < 300 || s.answer.saved) s.event(id, 'user', { text, from: 'p9', ...more }); await s.stored?.(); return s.answer; };
-  const chat = { db, lastGoal: () => s.goal, resumeAfterLimit: (id, { command, text }, still) => take(id, command ?? text, still, command && { command: true }) };
+  const chat = { db, tellLimit: (id) => s.told.push([id, s.resume.view(id)]), lastGoal: () => s.goal, resumeAfterLimit: (id, { command, text }, still) => take(id, command ?? text, still, command && { command: true }) };
   s.resume = createLimitResume({ chat, now: () => s.now, gate: () => s.place, usage: async () => { s.reads += 1; return { limits: s.limits }; } });
   if (on) s.resume.setOn(true);
   // A chat whose turn did some work and then met the limit. more.work false: the limit came before any answer.
@@ -45,6 +47,44 @@ test('a chat goes on once, two minutes after its usage resets', async (t) => {
   assert.equal(s.resume.view('a'), null);
   assert.equal(await s.after(HOUR), 1);
   assert.equal(s.db.prepare("SELECT count(*) AS n FROM prefs WHERE key LIKE 'limit-wait:%'").get().n, 0, 'an ended wait is not kept');
+});
+
+test('every open window is told what a waiting chat shows, by a check only when it changed', async (t) => {
+  const s = fake(t, false);
+  s.limit('a');
+  s.resume.setOn(true);
+  assert.deepEqual(s.told.map(([id, view]) => [id, view.waiting]), [['a', true]]);
+  await s.resume.act('a', 'cancel');
+  assert.deepEqual(s.told.slice(1).map(([, view]) => [view.waiting, view.off]), [[false, 'cancelled']]);
+  await s.resume.act('a', 'at-reset');
+  const told = s.told.length;
+  await s.resume.act('a', 'at-reset');
+  assert.equal(s.told.length, told + 1, 'a press is always told: a limit or a Stop since may have shown something else');
+  s.place = { hold: 'sprint-paused' };
+  await s.after(HOUR + MARGIN);
+  s.place = null; s.answer = { status: 409, error: 'turn-running' };
+  await s.after(MIN);
+  assert.equal(s.told.length, told + 1, 'a check that changes nothing says nothing');
+  s.answer = { status: 202 };
+  s.limits = { claude: { fiveHour: { usedPercent: 100, resetsAt: s.now + 3 * HOUR }, asOf: s.now + HOUR } };
+  const later = s.limits.claude.fiveHour.resetsAt;
+  await s.after(MIN);
+  assert.equal(s.told.at(-1)[1].resetsAt, later, 'a later reset the plan names');
+  s.event('a', 'user', { text: 'wait' });
+  await s.after(HOUR);
+  assert.deepEqual(s.told.at(-1), ['a', null], 'its row goes');
+});
+
+test('a resume that was stored and then refused shows its row again', async (t) => {
+  const s = fake(t);
+  s.limit('a', { resetsAt: null });
+  await s.after(3 * MIN);
+  s.limits = { claude: { fiveHour: { usedPercent: 10, resetsAt: null }, asOf: s.now } };
+  s.answer = { status: 500, error: 'failed', saved: true };
+  const before = s.resume.view('a'), told = s.told.length;
+  await s.after(0);
+  assert.equal(s.sent.length, 1);
+  assert.deepEqual([s.told.length, s.told.at(-1)], [told + 1, ['a', before]], 'the message took the row away in the windows');
 });
 
 test('anything the user or a parent does first ends the wait', async (t) => {
@@ -378,6 +418,26 @@ test('a daemon keeps the wait over a restart, sends it once when due, and Stop e
   assert.equal(sent.length, 1);
   assert.match(sent[0].data.text, /^\[p9\] Your Codex usage limit has reset\. The last message got no answer\. It was from the user:\n\nlimit-error /);
   assert.equal((await events(instance, stopped)).filter((e) => e.type === 'user').length, 1);
+});
+
+test('a resume whose chat cannot get its mode back sends nothing to the agent', { timeout: 180000 }, async (t) => {
+  let instance = await start(t, { P9_LIMIT_CHECK_MS: '200' });
+  await call(instance, '/limit-resume', 'POST', { on: true });
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
+  await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'limit-error Your usage limit is reached, try again in 2 hours.', mode: 'Read-only' });
+  const { cursor } = await until(instance, (e) => e.conversation === chat && e.type === 'limited');
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  const file = (name) => path.join(instance.workspace, name), prompts = async () => (await readFile(file('calls.log'), 'utf8')).match(/ prompt$/gm)?.length ?? 0;
+  await writeFile(file('fail-mode'), 'read-only');
+  await writeFile(file('calls.log'), '');
+  instance = await restart(t, instance, 'state-2');
+  const db = new DatabaseSync(ledgerPath(instance)); t.after(() => db.close());
+  db.prepare("UPDATE prefs SET value = json_set(value, '$.due', ?) WHERE key = ?").run(Date.now() - 1000, 'limit-wait:' + chat);
+  const refused = await until(instance, (e) => e.conversation === chat && e.type === 'error', cursor);
+  assert.match(refused.hit.data.message, /could not restore Read-only mode/);
+  await pause(1000); // five more checks
+  assert.equal(await prompts(), 0, 'the agent was sent the message outside its mode');
 });
 
 test('a Stop while the resume is still starting sends nothing', { timeout: 120000 }, async (t) => {
