@@ -69,7 +69,8 @@ for (const phone of [false, true]) test(`an issue on a ${phone ? 'phone' : 'desk
   const p = await openPage(t, await openDist(t), { phone });
   await p.open(); await p.shot('issue-view');
   // One row of buttons, the link last; every button in the view is one height, on a phone too.
-  const high = async (at) => [...new Set(await at.getByRole('button').evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().height))))];
+  // offsetHeight, since the dialog's opening zoom shrinks what getBoundingClientRect gives.
+  const high = async (at) => [...new Set(await at.getByRole('button').evaluateAll((all) => all.map((b) => b.offsetHeight)))];
   assert.equal(await p.line.getByRole('button').last().innerText(), 'Open on GitHub');
   assert.equal(await p.view.locator('[data-slot="pr-actions"]').count(), 0);
   const [height, ...others] = await high(p.line); assert.deepEqual(others, []);
@@ -122,7 +123,7 @@ for (const phone of [false, true]) test(`New issue on a ${phone ? 'phone' : 'des
   await p.box.getByRole('button', { name: /^Labels\s*checkout/ }).waitFor();
   assert.deepEqual(await sticksOut(p.page, '[data-slot="new-issue"]'), []);
   await p.shot('new-issue');
-  const tall = async (b) => Math.round((await b.boundingBox()).height);
+  const tall = (b) => b.evaluate((el) => el.offsetHeight);
   assert.equal(await tall(create), await tall(p.button(p.box, 'Template')));
   await p.replies({ status: 409, body: { error: 'visibility-changed' } }); await create.click();
   await p.box.locator('[data-slot="new-issue-error"]').getByText(/^Who can see the repository changed/).waitFor();
