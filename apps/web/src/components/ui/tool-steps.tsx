@@ -19,6 +19,8 @@ export type Step = {
   detail?: string
   /** What `detail` is called when the row is opened. */
   detailLabel?: string
+  /** Drawn when the row is opened, for a row that is not a call. */
+  body?: React.ReactNode
   output?: string
   error?: string
   /** A unified patch: the row then reads as a diff. */
@@ -62,7 +64,7 @@ function OutputBlock({
 function StepRow({ step, labels }: { step: Step; labels?: Partial<StepLabels> }) {
   const [open, setOpen] = React.useState(false)
   const words = { ...defaultLabels, ...labels }
-  const canOpen = Boolean(step.patch || step.detail || step.output || step.error)
+  const canOpen = Boolean(step.patch || step.detail || step.output || step.error || step.body)
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} disabled={!canOpen} data-slot="step-row" className="flex flex-col gap-1.5">
@@ -76,6 +78,7 @@ function StepRow({ step, labels }: { step: Step; labels?: Partial<StepLabels> })
       </CollapsibleTrigger>
 
       <CollapsibleContent className="flex flex-col gap-1.5">
+        {step.body}
         {step.patch && <DiffView patch={step.patch} />}
         {step.detail && <OutputBlock label={step.detailLabel ?? words.detail} text={step.detail} />}
         {step.error ? (

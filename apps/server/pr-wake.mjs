@@ -254,8 +254,8 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, github = git
     for (const p of got.open) {
       // Only one a chat that could be woken is recorded on or has the branch of: find() looks through every chat.
       if (!known.has(p.number) && !watched.has(p.number) && !branches.has(p.branch)) continue;
-      const { chat: owner, unsure } = find(repo, p.number, p.branch && !DEFAULT_BRANCH.test(p.branch) ? p.branch : null);
-      if (!owner || unsure) continue;
+      const { chat: owner, how, unsure } = find(repo, p.number, p.branch && !DEFAULT_BRANCH.test(p.branch) ? p.branch : null);
+      if (!owner || unsure || how === 'fallback') continue; // fallback: the front chat standing in, so nobody's
       const key = keyOf(repo, p.number);
       if (!may(owner.id)) { const prior = get(key); if (prior && !prior.done) drop(key, prior); continue; }
       const can = await access(repo, got.viewer, p, get(key));

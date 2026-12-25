@@ -75,9 +75,14 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     const linked = new Map(), yes = (project) => { if (!linked.has(project)) linked.set(project, same(link.projectGithub(project)?.repo, repo)); return linked.get(project); };
     return db.prepare('SELECT id, project FROM conversations WHERE project IS NOT NULL AND archived = ?').all(archived ? 1 : 0).filter((c) => yes(c.project)).map((c) => c.id);
   };
-  // Workers whose ledger row holds this PR's link.
+  // Workers whose ledger row holds this PR's URL: latest `pr` or any earlier URL in `prs`.
   const workersOn = (repo, number) => once('workers', () => db.prepare("SELECT value FROM prefs WHERE key LIKE 'ledger:%'").all().flatMap(({ value }) => {
-    try { return Object.entries(JSON.parse(value)?.workers ?? {}).flatMap(([id, w]) => { const m = PR_URL.exec(w?.pr ?? ''); return m ? [{ id, repo: m[1], number: Number(m[2]) }] : []; }); } catch { return []; }
+    try {
+      return Object.entries(JSON.parse(value)?.workers ?? {}).flatMap(([id, w]) => {
+        const links = [...new Set([...(w?.pr ? [w.pr] : []), ...(Array.isArray(w?.prs) ? w.prs : [])])];
+        return links.flatMap((u) => { const m = PR_URL.exec(u ?? ''); return m ? [{ id, repo: m[1], number: Number(m[2]) }] : []; });
+      });
+    } catch { return []; }
   })).filter((w) => w.number === number && same(w.repo, repo)).map((w) => w.id);
   // A front chat's back lane is hidden from the user, so it is never a PR's chat.
   const rows = (ids) => { const own = new Set(ids.filter((id) => UUID.test(id) && !chat.laneOf(id))); return own.size ? once('list', () => chat.list()).filter((c) => own.has(c.id)) : []; }; // last used first
@@ -97,6 +102,8 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
   // before, then a chat last seen on its branch. A fork's branch names nothing here. What is found is kept, so it
   // outlives the branch and the folder. quick (a whole list): nothing is kept, as nobody opened the PR, and the archived
   // chats' branches are not looked through, since the first look at each walks its events.
+  // Nobody known, in the PR's own view: the open front chat stands in (how 'fallback'). It is never kept and decides
+  // nothing about the PR, so the worker takes over as soon as its PR link is known.
   function find(repo, number, branch, quick = false) {
     const key = 'pr-chat:' + at(repo, number), kept = get(key), had = kept?.chat && rows([kept.chat])[0];
     if (kept?.by === 'you' && (kept.chat === null || had)) return { chat: had || null, how: 'you' };
@@ -108,7 +115,9 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     const here = found && how === 'branch' && branch ? onBranch(repo, branch) : [];
     const unsure = here.length > 1 || Boolean(found && how === 'branch' && kept?.unsure && kept.chat === found.id && !(here.length === 1 && here[0].id === found.id));
     if (found && !quick && (found.id !== kept?.chat || unsure !== Boolean(kept.unsure))) put(key, { chat: found.id, by: how, ...(unsure && { unsure }) });
-    return { chat: found, how: found ? how : null, ...(unsure && { unsure }) };
+    if (found || quick) return { chat: found, how: found ? how : null, ...(unsure && { unsure }) };
+    const front = rows(chatsOf(repo, false).filter((id) => chat.front(id)))[0] ?? null;
+    return { chat: front, how: front ? 'fallback' : null };
   }
   const brief = (c) => ({ id: c.id, title: c.title, archived: c.archived });
   const projectOf = (id) => link.row(id)?.project ?? id;
@@ -123,7 +132,7 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
     if (linkedRepo(id) !== repo) return refuse(409, 'github-link-changed');
     if (p.error) return p;
     const { chat: owner, how } = find(repo, n, p.branch), choices = rows(chatsOf(repo, false)).slice(0, MAX_CHOICES);
-    const setting = owner?.project && same(link.projectGithub(owner.project)?.repo, repo) ? owner.project : projectOf(id);
+    const setting = how !== 'fallback' && owner?.project && same(link.projectGithub(owner.project)?.repo, repo) ? owner.project : projectOf(id); // a stand-in chat's project decides nothing
     const pin = get('pr-auto:' + at(repo, n)), told = get('pr-verdict:' + at(repo, n));
     const github = p.latest && { APPROVED: 'approve', CHANGES_REQUESTED: 'changes' }[p.latest.state] ? { verdict: p.latest.state === 'APPROVED' ? 'approve' : 'changes', head: p.latest.commit?.oid, at: Date.parse(p.latest.submittedAt) || 0 } : null;
     const last = [github, told].filter(Boolean).sort((a, b) => b.at - a.at)[0];

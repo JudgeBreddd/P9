@@ -36,7 +36,7 @@ function stand(t) {
       return { viewer: 'sam', open: s.gone ? [] : [structuredClone(s.pr)], more: false, states: Object.fromEntries(numbers.map((k) => [k, s.gone ?? undefined])) }; },
     canPush: async (_, login) => (typeof s.push === 'function' ? s.push(login) : s.push),
   };
-  s.wake = createPrWake({ db, chat, link, find: () => ({ chat: s.owner && { id: s.owner }, how: 'branch', ...(s.unsure && { unsure: true }) }),
+  s.wake = createPrWake({ db, chat, link, find: () => ({ chat: s.owner && { id: s.owner }, how: s.how ?? 'branch', ...(s.unsure && { unsure: true }) }),
     gate: () => (s.held ? null : { release: () => { s.released += 1; } }), askOpen: () => s.asking, github, now: () => s.now });
   s.read = async () => { s.now += 2 * MIN; await s.wake.tick(); return s.sent.length; };
   // Something that happens on GitHub now: a minute after the last look, so it is newer than what was seen.
@@ -167,7 +167,7 @@ test('never: stopped, archived or turned off drops the news, and the chat starts
 });
 
 test('nobody: no chat, a branch two chats are on, a default branch, a plan limit, a hold, the setting off', async (t) => {
-  for (const [why, change] of [['no chat', (s) => { s.owner = null; }], ['unsure', (s) => { s.unsure = true; }], ['another branch', (s) => { s.branch = 'other'; }],
+  for (const [why, change] of [['no chat', (s) => { s.owner = null; }], ['unsure', (s) => { s.unsure = true; }], ['front chat standing in', (s) => { s.how = 'fallback'; }], ['another branch', (s) => { s.branch = 'other'; }],
     ['default branch', (s) => { s.branch = s.pr.branch = 'main'; }], ['plan limit', (s) => { s.over = true; }], ['held', (s) => { s.held = true; }], ['off', (s) => { s.wake.setOn(false); }]]) {
     const s = stand(t);
     change(s);
