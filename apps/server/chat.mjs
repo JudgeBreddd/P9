@@ -48,7 +48,7 @@ import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, agentLabel, handover, unanswered } from './handover.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1916,7 +1916,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const modeName = (provider, mode) => Object.keys(MODES[provider]).find((name) => MODES[provider][name] === mode) ?? mode;
   // asked: the mode the agent runs this one instead of (FALLBACK), so the window ends a pick of it.
   const fellBack = (session, provider, asked) => asked !== undefined && FALLBACK[provider]?.[asked] === session.mode;
-  const tellMode = (session, provider, asked) => { session.told = true; emit(session.id, 'mode', { mode: session.mode, name: modeName(provider, session.mode), lock: locked, ...(fellBack(session, provider, asked) && { asked: modeName(provider, asked) }) }); };
+  const tellMode = (session, provider, asked, other = fellBack(session, provider, asked)) => { session.told = true; emit(session.id, 'mode', { mode: session.mode, name: modeName(provider, session.mode), lock: locked, ...(other && { asked: modeName(provider, asked) }) }); };
   const setOption = (session, configId, value, then, ms) => {
     let gaveUp = false;
     // O273: nor is a set whose turn came after its session started stopping (the cap frees the chain as it stops it), and a
@@ -2088,7 +2088,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       try {
         await setMode(session, conversation.provider, mode, false);
         if (session.mode === mode || fellBack(session, conversation.provider, mode)) return;
-      } catch {}
+      } catch (error) {
+        // Only the agent's own answer has a code: a set it never answered (it exited, or took too long) says nothing about the
+        // mode. Nor does one whose Claude session ended: it refuses every mode, so the one to go on in is confirmed first.
+        const other = REFUSED[conversation.provider]?.[mode];
+        if (mode === savedMode && Number.isInteger(error?.code) && other && other === session.mode) {
+          const answered = await setMode(session, conversation.provider, other, false).then(() => session.mode === other, () => false);
+          if (answered) { session.refused = mode; return; }
+        }
+      }
       throw restoreFailed(modeName(conversation.provider, mode));
     }
   };
@@ -2758,7 +2766,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             if (previous.current !== current?.current) changes.push('Effort: ' + label(current));
           }
           // With the agent lock on, the mode is the lock's on purpose; that is not a setting that failed to come back.
-          if (!locked && !selection?.mode && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (modeName(conversation.provider, session.mode) ?? 'unknown'));
+          if (!locked && (!selection?.mode || session.refused) && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (session.refused ? modeName(conversation.provider, session.refused) + ' (now ' + modeName(conversation.provider, session.mode) + ')' : modeName(conversation.provider, session.mode) ?? 'unknown'));
           // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
           if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
           emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
@@ -3735,6 +3743,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const selection = solo ? undefined : { mode: MODES[conversation.provider][body.mode], config: new Map(picks) };
       try { session = await connect(conversation, null, selection); } catch (error) { release(); return unsent(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
       release();
+      // Set when the resume was refused the saved mode and went on in a narrower one: for this message only.
+      const refusedMode = session.refused;
+      session.refused = undefined;
       // #540 review 11 and 12: every way this start can end before its turn (a Stop, a refused or timed-out setting, a device
       // revoked meanwhile, a throw) leaves through this one exit (finally, below): the chat is back to running, and an Interrupt
       // held meanwhile (sendNow) goes then, not after the chat's next turn. drain checks each held message's own authority, so
@@ -3777,6 +3788,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           } catch { emit(id, 'error', { message: 'The model could not be set; nothing was sent.', ends: true }); return unsent(500, 'model-failed'); }
         }
         want = locked || solo ? NARROW[conversation.provider] : (body.mode && MODES[conversation.provider][body.mode]) || session.back;
+        // A message that asks for the mode the resume was refused goes in the session's. Said after the model is set, so the
+        // window ends its pick; a later pick is asked for again.
+        if (want && want === refusedMode) { want = session.mode; tellMode(session, conversation.provider, refusedMode, true); }
         if (want && (want !== session.mode || session.setWaits)) {
           // A solo's set is quiet: the window's pill and a later resume keep the chat's own mode.
           try { await setMode(session, conversation.provider, want, !solo, 5000); }
