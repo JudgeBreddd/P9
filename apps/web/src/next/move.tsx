@@ -158,7 +158,8 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   const frame = (now: number) => {
     const L = live.current
     L.raf = requestAnimationFrame(frame)
-    if (now - L.drawn < 33 || !L.fx || !sky.current) return
+    // Out of sight behind another chat (data-on is off), nothing is drawn.
+    if (now - L.drawn < 33 || !L.fx || !sky.current || !root.current?.hasAttribute("data-on")) return
     const dt = L.drawn ? Math.min(0.1, (now - L.drawn) / 1000) : 0, k = Math.min(1, (now - L.t0) / 2400), e = 1 - (1 - k) ** 5
     L.drawn = now
     // The hole draws closer as the chat goes in.
