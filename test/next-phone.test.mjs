@@ -2199,7 +2199,7 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   const clear = await page.evaluate(() => { const top = (slot) => document.querySelector(`[data-slot="${slot}"]`).getBoundingClientRect(); return top('chat-dock').top - top('toast').bottom; });
   assert.ok(clear >= 0, `the notice lies ${-clear}px over the message box`);
   await page.keyboard.press('Escape'); // the card's drawer
-  await shot(page, 'phone-next-schedules-notice');
+  await bothThemes(page, 'phone-next-schedules-notice');
   // Edit the first one's text; pause it; remove the new one, from the composer's clock.
   await open();
   await row('Check the nightly').getByRole('button', { name: 'Edit' }).click();
