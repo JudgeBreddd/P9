@@ -393,7 +393,9 @@ An alert says which chat needs you, or has a new Ask. A tap opens that chat, and
 2. Open Settings → **Alerts**, choose **Turn on alerts**, and allow notifications when asked.
 3. **Send a test alert** shows one in a few seconds.
 
-Three switches there pick what this device gets: a chat that needs you, a new Ask, and a chat that finished or failed (off until you tick it; never for a worker chat). P9 waits 10 seconds first and sends nothing if you answered or opened the chat by then. Alerts come from the P9 whose address you opened, not from its linked machines, and they need that computer on and online. The text is encrypted; [SECURITY.md](../SECURITY.md) says what the push company can see.
+Three switches there pick what this device gets: a chat that needs you, a new Ask, and a chat that finished or failed (off until you tick it; never for a worker chat). P9 waits 10 seconds first and sends nothing if you answered or opened the chat by then. Alerts come from the P9 whose address you opened, not from its linked machines, and they need that computer on and online. On a computer, the browser that gets them must be running. The text is encrypted; [SECURITY.md](../SECURITY.md) says what the push company can see.
+
+**Where to change what:** which alerts you get, and turning them off, are in P9, under Settings → **Alerts**. Sound, banners and the Lock Screen belong to the device: on an iPhone or iPad, open its own Settings app, then Notifications, then P9.
 
 ### Turn on phone access
 

@@ -539,7 +539,7 @@ enrollment mutation; a missing or different Origin is 403.
   - **Where P9 sends.** Only https, on the usual port, to `push.apple.com` and its subdomains, `fcm.googleapis.com` and
     `push.services.mozilla.com` and its subdomains. Any other address is refused when it is saved and checked again before
     each send, and a redirect is not followed, so a device cannot aim P9 at another server.
-  - **What an alert holds:** the chat's title, one of five fixed lines ("Needs your approval"), the chat's id and how many
+  - **What an alert holds:** the chat's title, one of five fixed lines ("This chat needs your approval"), the chat's id and how many
     things wait on you. Never replies, commands, questions or file names. It is encrypted for that one browser; the push
     company sees the device's address there, this computer's internet address, P9's public key and project page, the size,
     the time, and a per-chat code (the chat's id) that lets a newer alert replace an older one. The title shows on a
