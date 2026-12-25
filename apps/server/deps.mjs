@@ -87,8 +87,9 @@ export async function versionOf(file, { platform = process.platform, run = execF
   if (at && version) versions.set(file, { at, version });
   return version;
 }
-// HOME and PATH only: a version check needs no more (deps.mjs cannot import child-env.mjs, which imports this file).
-const childEnvLite = () => Object.fromEntries(['HOME', 'PATH', 'Path', 'USERPROFILE', 'SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
+// HOME and PATH, and the person's own off switch for agy's background updater: a version check needs no more (deps.mjs cannot import child-env.mjs, which imports this file).
+const childEnvLite = () => Object.fromEntries(['HOME', 'PATH', 'Path', 'USERPROFILE', 'SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP',
+  'AGY_CLI_DISABLE_AUTO_UPDATE'].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 
 // The program an agent's chat runs: the user's own, at the catalog's oldest working version (if it names one) or newer.
 // { path, version } when it can run; else { error, message }, the message naming the official install or update command.
