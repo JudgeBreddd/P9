@@ -51,7 +51,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   // viewed: the open chat, whose PR is read again every 30 s while its checks run.
   const prs = new Map(), prOne = id => prs.get(id) ?? prs.set(id, {}).get(id);
   let viewed = null;
-  let capped = new Map(), plan = null, planAt = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
+  let capped = new Map(), plan = null, planAt = 0, planRead = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
   // Nothing is scheduled after stop, even by a read that ends after it.
   const wait = (fn, ms) => { if (off) return null; const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
   // One read per key at a time. A failed read holds its key for RETRY, then the next draw reads again; a done one is kept
@@ -145,17 +145,18 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     planReading = false;
     // A failed read keeps the last limits: they carry their own reset times (the old screen's rule). Kept before any
     // follow-up read, so a failed follow-up cannot lose it.
-    if (r?.status === 200) plan = r.body?.limits ?? null;
+    if (r?.status === 200) { plan = r.body?.limits ?? null; planRead = Date.now(); }
     // Each chat's context size as the daemon counts it: Claude's capped at its auto-compact window (server.mjs usageNow).
     if (r?.status === 200) capped = new Map((r.body?.contexts ?? []).map(c => [c.conversation, Number(c.size) || 0]));
     emit();
     if (planAgain) return readPlan();
-    planNext(USAGE_EVERY);
+    planNext(watching ? USAGE_EVERY : 2 * USAGE_EVERY + 1);
   };
-  // The plan windows' one schedule: the next read in ms (a read for any other reason replaces it).
+  // The plan windows' one schedule: the next read in ms (a read for any other reason replaces it). With no watcher
+  // left it is the reading running out (limits), which the page is told, so a menu drawn from it is drawn again.
   const planNext = ms => {
     if (planTimer) { clearTimeout(planTimer); timers.delete(planTimer); }
-    planTimer = wait(() => { planTimer = null; readPlan(); }, ms);
+    planTimer = wait(() => { planTimer = null; if (watching) readPlan(); else emit(); }, ms);
   };
 
   const windows = agent => WINDOWS.flatMap(([key, label, mins]) => {
@@ -270,7 +271,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       // The first watcher reads now if the last read is a minute old, else waits out the rest of the minute.
       if (watching++ === 0 && !planReading) { const age = Date.now() - planAt; if (age >= USAGE_EVERY) readPlan(); else planNext(USAGE_EVERY - age); }
       let on = true;
-      return () => { if (on && (on = false, --watching === 0) && planTimer) { clearTimeout(planTimer); timers.delete(planTimer); planTimer = null; } };
+      return () => { if (on && (on = false, --watching === 0)) planNext(planRead + 2 * USAGE_EVERY + 1 - Date.now()); };
     },
     // The window came back, or the store rebuilt its chats: the branch, the files and the macros may have changed outside
     // P9 (the store marks the folders due itself), and a rebuilt chat holds no macro runs until they are read again.
@@ -312,6 +313,10 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       if (v.url !== seen) return { why: `The pull request changed while GitHub answered: it is now #${p.pr.pr.number}. Nothing was opened; look again.` };
       return { url: v.url };
     },
+    // The last plan reading, for a switch's check of where an agent stands (switch-store.mjs).
+    // Only while fresh: it is read again only while the Usage card is drawn, and an old one would keep an agent off
+    // in the model menu after its window reset or it signed in.
+    limits: () => Date.now() - planRead < 2 * USAGE_EVERY ? plan : null,
     // The sidebar row's PR mark (prMark), kept while a re-read is out: no flicker.
     prMark(id) { const st = git.get(id)?.st; return st ? prMark(prFor(st, prs.get(id)?.pr)) : null; },
     macro: (s, id) => lists.get(s.project)?.macros.find(m => m.id === id) ?? null,
