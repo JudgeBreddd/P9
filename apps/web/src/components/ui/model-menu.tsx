@@ -120,8 +120,8 @@ export function ModelMenu({
   note?: string
   // An empty chat: the click on another agent's name moves the chat there.
   byName?: boolean
-  // The chat is changing over to another agent: Reasoning, Speed and Permission are hidden (a pick would be lost with the
-  // old chat) and keep their room, so that no name moves under the pointer.
+  // An empty chat is being replaced (another agent, profile, folder or project): Reasoning, Speed and Permission are hidden,
+  // since most picks made now would go with the old chat, and keep their room, so that no name moves under the pointer.
   leaving?: boolean
   className?: string
 }) {

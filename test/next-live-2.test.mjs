@@ -476,6 +476,10 @@ test('/next: while an empty chat changes over to another agent, the menu hides t
     await codex.waitFor({ timeout: 10000 });
     await page.waitForTimeout(400); // the menu's opening move
     assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [...old, 'Mode'], `${label}: the chat's own agent's controls are in the menu`);
+    const modes = menu.locator('[data-slot="permissions-panel"]');
+    await menu.locator('[data-slot="permissions-trigger"]').click();
+    await modes.waitFor();
+    await page.waitForTimeout(400); // the panel's opening move
     const at = await codex.boundingBox();
     // Refused: the chat stays, and so do its controls.
     for (const taken of [false, true]) {
@@ -484,11 +488,13 @@ test('/next: while an empty chat changes over to another agent, the menu hides t
       await page.waitForTimeout(300);
       await shot(`out-${taken}`);
       assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [], `${label}: none of them while the change is out`);
+      assert.equal(await modes.isVisible(), false, `${label}: nor the open Permission panel`);
       assert.deepEqual(await codex.boundingBox(), at, `${label}: and no name moves under the pointer`);
       assert.equal(await codex.getAttribute('aria-pressed'), 'true', `${label}: the menu still says where the chat is going`);
       await page.evaluate((yes) => { const go = window.answer; window.answer = null; go(yes); }, taken);
       await menu.getByText(taken ? 'Vast' : 'Huge').first().waitFor({ timeout: 5000 });
       assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [...(taken ? fresh : old), 'Mode'], `${label}: ${taken ? 'then the new agent\'s' : 'a refused change brings them back'}`);
+      assert.equal(await modes.isVisible(), true, `${label}: the panel is open again too`);
     }
     await shot('after');
     await context.close();
