@@ -21,6 +21,8 @@ The repository is public, so downloading and updating need no GitHub account. Ev
 2. Run it. The installer isn't signed yet, so SmartScreen says "Windows protected your PC": click **More info**, then **Run anyway**.
 3. Open P9 from the Start menu. From then on it [updates itself](#update-roll-back-uninstall).
 
+The first start puts the [Dev Focus editor server](#the-editor-server-by-hand) the installer carries in `%LOCALAPPDATA%\P9\codium-server`, checked against a pinned SHA-256, with no download. An older install gets it at its first start after an update. VSCodium has no server for Windows on Arm, so the Arm installer carries the x64 one, which Windows 11 runs under its own emulation.
+
 It installs for your user only and registers a per-user Scheduled Task, `P9 Foundation`, for the daemon; it runs on battery too. On the first install the workspace is a new, empty `%USERPROFILE%\P9`; an update keeps the folder the task already has. To use another folder, run `resources\daemon\scripts\install-windows.ps1 -Workspace <folder>` from the install folder in PowerShell (it replaces the task). The task runs a small launcher from `%LOCALAPPDATA%\P9\launcher`, which starts the daemon copy in `%LOCALAPPDATA%\P9\daemon\<version>` (the newest two are kept). The installer also puts `p9` on your PATH, for [`p9 doctor`](#p9-doctor).
 
 A terminal window that flashes up and takes the focus now and then, with Antigravity signed in, is agy's own background updater. Set the user environment variable `AGY_CLI_DISABLE_AUTO_UPDATE` to `true` (Settings > System > About > Advanced system settings > Environment Variables) and restart P9: agy then stops updating itself, so run `agy update` now and then instead.
@@ -552,7 +554,7 @@ A source checkout never updates itself.
 
 ### Uninstall
 
-- **Windows:** turn **Private https address** off if it is on, then uninstall P9 from Settings → Apps. It stops and removes the Scheduled Task, the launcher and the daemon copies. The rest of your state in `%LOCALAPPDATA%\P9` stays; delete it if you want it gone.
+- **Windows:** turn **Private https address** off if it is on, then uninstall P9 from Settings → Apps. It stops and removes the Scheduled Task, the launcher and the daemon copies. The rest of your state in `%LOCALAPPDATA%\P9` stays, the editor server included; delete it if you want it gone.
 - **AppImage:** `node ~/.local/share/p9/daemon/<version>/scripts/uninstall-service.mjs`, then delete the AppImage.
 - **Mac:** paste `R="/Applications/P9 Event Horizon.app/Contents/Resources/daemon"; "$R/node" "$R/scripts/uninstall-service.mjs"` in Terminal, then move P9 to the Trash. With P9 only moved to the Trash, the service stops starting but its file, `com.judgebreddd.p9.plist`, stays in the Library folder's LaunchAgents.
 - **Source checkout:** `node scripts/uninstall-service.mjs` in the clone.
