@@ -221,6 +221,24 @@ test('auto-merge asks first, pins the commit, starts no turn, and goes off when 
   assert.equal((await s.gh.wrote()).length, wrote);
 });
 
+test('auto-merge takes the method the user chose, only one the repository allows, and the confirm names it', async (t) => {
+  const s = await setup(t, { 13: pr(13) }), to = s.add('Builder', { branch: 'fix-cards' });
+  const body = { verdict: 'approve', merge: 'auto', steps: ['auto', 'chat'], chat: to };
+  assert.deepEqual((await s.read()).methods, ['SQUASH']);
+  assert.equal((await s.send({ ...body, method: 'REBASE' })).error, 'method-not-allowed');
+  await s.gh.set((x) => { x.repo = { mergeCommitAllowed: true, rebaseMergeAllowed: true }; });
+  assert.deepEqual((await s.read()).methods, ['SQUASH', 'MERGE', 'REBASE']);
+  assert.equal((await s.send(body)).method, 'SQUASH', 'none chosen: squash first');
+  for (const method of ['rebase', '', null, ['REBASE']]) assert.equal((await s.send({ ...body, method })).error, method === null ? 'confirm-review' : 'method-not-allowed', JSON.stringify(method));
+  assert.equal((await s.send({ ...body, merge: 'me', steps: ['chat'], method: 'REBASE' })).error, 'request-refused', 'only auto-merge has one here');
+  const ask = await s.send({ ...body, method: 'REBASE' });
+  assert.deepEqual([ask.error, ask.method], ['confirm-review', 'REBASE']);
+  assert.equal((await s.send({ ...body, method: 'MERGE', confirm: ask.token })).error, 'confirm-review', 'a yes to one method is not a yes to another');
+  assert.deepEqual(await s.gh.wrote(), []);
+  assert.deepEqual((await s.send({ ...body, method: 'REBASE', confirm: ask.token })).done, ['auto', 'chat']);
+  assert.deepEqual(await s.gh.wrote(), [{ what: 'enable', method: 'REBASE', head: A }]);
+});
+
 test('auto-merge GitHub refused is not told to the chat; one whose answer was lost is read back', async (t) => {
   const s = await setup(t, { 13: pr(13) }), to = s.add('Builder', { branch: 'fix-cards' });
   const body = { verdict: 'approve', merge: 'auto', steps: ['auto', 'chat'], chat: to };

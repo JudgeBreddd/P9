@@ -1111,7 +1111,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
         repo, number: Number(number), kind, url: `https://github.com/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`,
         title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
         body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
-        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, checksState: det?.checks ?? null, mergeable: det?.mergeable ?? null, mergeState: det?.mergeState ?? null, ...(conflictFiles && { conflictFiles: conflictFiles.slice(0, 50), ...(conflictFiles.length > 50 && { conflictFilesCut: true }) }), ...(conflictFiles === false && { conflictBaseMissing: true }), head: det?.headOid ?? null, base: det?.base ?? null,
+        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, methods: det?.methods ?? [], checks: det?.checkList ?? null, checksState: det?.checks ?? null, mergeable: det?.mergeable ?? null, mergeState: det?.mergeState ?? null, ...(conflictFiles && { conflictFiles: conflictFiles.slice(0, 50), ...(conflictFiles.length > 50 && { conflictFilesCut: true }) }), ...(conflictFiles === false && { conflictBaseMissing: true }), head: det?.headOid ?? null, base: det?.base ?? null,
         // By time, both kinds together: what a later comment says of a finding counts, an earlier one's does not.
         comments: [...(comments ?? []), ...(inline ?? [])].sort((a, b) => (a.at ?? '~') < (b.at ?? '~') ? -1 : (a.at ?? '~') > (b.at ?? '~') ? 1 : 0), commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
         author: String(value.user?.login ?? '').slice(0, 100), opened: when(value.created_at), updated: when(value.updated_at), closed: when(value.closed_at),
@@ -1217,7 +1217,9 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   async function mergePull(pr, det, b, api) {
     if (det.isDraft) return refuse(409, 'pr-draft');
     if (det.mergeable === 'CONFLICTING') return refuse(409, 'pr-conflicts');
-    const method = det.methods[0]; if (!method) return refuse(409, 'no-merge-method');
+    if (!det.methods.length) return refuse(409, 'no-merge-method');
+    const method = b.method ?? det.methods[0]; // the user's pick, else squash first
+    if (!det.methods.includes(method)) return refuse(409, 'method-not-allowed');
     const token = createHash('sha256').update([pr.repo, b.number, b.prHead, det.base, method].join('\0')).digest('hex').slice(0, 32);
     if (b.confirm !== token) return refuse(409, 'confirm-merge', { number: b.number, title: pr.title, repo: pr.repo, base: det.base, method, prHead: b.prHead, token });
     stillAuthorized();
