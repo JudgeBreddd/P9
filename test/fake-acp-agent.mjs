@@ -828,7 +828,7 @@ const connection = acp.connectAgent(stream, {
     // rejected window (resets in 2 h) first, says it and fails with it, then makes a tool call nobody prompted;
     // "limit-full <message>" fails as Claude's adapter does with the weekly window full too (resets in 3 days);
     // "limit-compact <message>" ends the turn, compacts, then says the message in the run after it.
-    const limit = /^limit-(error|reply|later|told|full|compact) ([^]+)$/.exec(text);
+    const limit = /^(?:Your brief\..*\n\n)?limit-(error|reply|later|told|full|compact) ([^]+)$/.exec(text); // a front chat's brief too
     if (limit) {
       const [, how, message] = limit;
       if (how === 'reply') { await say('Working on it.\n'); await say('\n' + message + '\n'); return { stopReason: 'end_turn' }; }

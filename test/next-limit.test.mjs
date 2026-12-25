@@ -60,7 +60,7 @@ test('/next: a stopped chat says when it resumes, its buttons ask P9, the sideba
       if (action === 'limitResume') { if (typeof body.on === 'boolean') window.on = body.on; return { status: 200, body: { on: window.on } }; }
       return new Promise(() => {});
     } };
-  }, { LIST: LIST.map((c, i) => (i ? c : { ...c, state: 'idle', limit: waits })), HISTORY: [...HISTORY, hit], waits });
+  }, { LIST: LIST.map((c, i) => (i ? c : { ...c, state: 'idle', limit: waits })), HISTORY: [...HISTORY.filter((e) => e.type !== 'turn-end' || e.data.stopReason !== 'refusal'), hit], waits });
   const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); } };
   let late = 0;
   await page.route(/\/limit-line[^/]*\.js/, async (route) => { late += 1; await new Promise((r) => setTimeout(r, 1500)); await route.continue(); }); // the row comes after the messages
@@ -78,6 +78,7 @@ test('/next: a stopped chat says when it resumes, its buttons ask P9, the sideba
   const mark = page.locator('[data-slot="thread-limit"]');
   assert.equal(await mark.count(), 1);
   assert.match(await mark.getAttribute('title'), /^Resumes /);
+  assert.equal(await line.locator('p').evaluate((el) => getComputedStyle(el).fontFamily === getComputedStyle(document.body).fontFamily), true, 'the font of the lines above it');
   await shot('limit-waiting');
   await page.getByRole('button', { name: 'Chats sidebar' }).click();
   assert.match(await page.locator('[data-slot="bots-strip-chat"]').first().getAttribute('aria-label'), /Waiting for its usage limit to reset$/);
@@ -90,6 +91,7 @@ test('/next: a stopped chat says when it resumes, its buttons ask P9, the sideba
   assert.deepEqual(await buttons(), ['Resume at reset', 'Resume now']);
   assert.equal(await mark.count(), 0, 'no clock on a chat that does not wait');
   await page.getByText('Not changed: the agent lock is on.').waitFor({ state: 'detached', timeout: 5000 });
+  await page.mouse.move(0, 0); // no button drawn as pointed at
   await shot('limit-off');
   await line.getByRole('button', { name: 'Resume at reset' }).click();
   await line.getByRole('button', { name: "Don't resume" }).waitFor({ timeout: 5000 });
@@ -102,6 +104,7 @@ test('/next: a stopped chat says when it resumes, its buttons ask P9, the sideba
   const box = page.locator('[data-slot="settings-window"]').getByRole('checkbox', { name: 'Resume chats when usage resets', exact: true });
   await box.waitFor({ timeout: 10000 });
   assert.equal(await box.isChecked(), false, 'off from the start');
+  await page.getByText('When a usage limit stops a chat, it carries on by itself after the limit resets.').waitFor({ timeout: 5000 });
   await box.click();
   await page.waitForFunction(() => window.on === true);
   await box.scrollIntoViewIfNeeded();

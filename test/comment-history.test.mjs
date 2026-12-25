@@ -32,7 +32,7 @@ const ALLOW = {
   'apps/server/chat.mjs': 188,
   'apps/server/child-env.mjs': 1,
   'apps/server/claude-usage.mjs': 1,
-  'apps/server/delegate.mjs': 76,
+  'apps/server/delegate.mjs': 75,
   'apps/server/deps.mjs': 1,
   'apps/server/folder-copy.mjs': 9,
   'apps/server/idle-stop.mjs': 1,
