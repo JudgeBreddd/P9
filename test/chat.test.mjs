@@ -1875,17 +1875,18 @@ test('resume reports settings the agent refused without sending a notice in the 
 
 for (const { provider, name, pick, value, text, result, choose, chosen } of [
   { provider: 'claude', name: 'Plan', pick: { mode: 'Plan' }, value: 'plan', text: 'mode', result: 'mode:plan', choose: { mode: 'Manual' }, chosen: 'mode:default' },
+  { provider: 'claude', name: 'Auto', pick: { mode: 'Auto' }, value: 'auto', text: 'mode', result: 'mode:auto', choose: { mode: 'Manual' }, chosen: 'mode:default' },
   { provider: 'codex', name: 'Read-only', pick: { mode: 'Read-only' }, value: 'read-only', text: 'mode', result: 'mode:read-only', choose: { mode: 'Workspace access' }, chosen: 'mode:workspace-write' },
   { provider: 'codex', name: 'Plan', pick: { config: { collaboration_mode: 'plan' } }, value: 'plan', text: 'config', result: 'collaboration_mode=plan', choose: { config: { collaboration_mode: 'default' } }, chosen: 'collaboration_mode=default' },
-]) {
-  test(`resume stops before sending when ${provider} refuses the saved ${name} mode`, async (t) => {
+]) for (const { how, file } of [{ how: 'refuses', file: 'fail-mode' }, { how: 'answers with another mode than', file: 'ignore-mode' }]) {
+  test(`resume stops before sending when ${provider} ${how} the saved ${name} mode`, async (t) => {
     const first = await start(t);
     const id = await create(first, provider);
     const send = (instance, body = {}) => call(instance, `/chat/${id}/prompt`, 'POST', { text, ...body });
     assert.equal((await send(first, pick)).status, 202);
     const done = await until(first, (e) => e.type === 'turn-end' && e.conversation === id);
     assert.ok(done.seen.some((e) => said(id, '')(e) && e.data.content.text.includes(result)));
-    const refusal = path.join(first.workspace, 'fail-mode'), calls = path.join(first.workspace, 'calls.log');
+    const refusal = path.join(first.workspace, file), calls = path.join(first.workspace, 'calls.log');
     await writeFile(refusal, value);
     await writeFile(calls, '');
     await writeFile(path.join(first.workspace, 'report-resume-settings'), '');

@@ -285,6 +285,8 @@ const connection = acp.connectAgent(stream, {
     if (cwd.startsWith('resume:') && existsSync(path.join(folder, 'refuse-resume-settings')) && !(params.configId === 'mode' && params.value === 'default')) throw new Error('restore refused');
     if (existsSync('sets.log')) appendFileSync('sets.log', cwd.split(':')[0] + ' ' + params.configId + '=' + params.value + '\n'); // O39: every setting P9 sets, and whether the session was new or resumed
     if (params.configId === 'model') { if (!(listedModels()?.map((m) => m.value) ?? ['default', 'opus', 'haiku']).includes(params.value)) throw new Error('unknown model'); model = params.value; }
+    // O623: ignore-mode, when present, takes a set of the mode or plan switch to the value it names but keeps the old one, and says so.
+    else if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('ignore-mode') && readFileSync('ignore-mode', 'utf8').trim() === String(params.value)) { /* kept */ }
     else if (Object.hasOwn(picked, params.configId)) { picked[params.configId] = String(params.value); } else mode = String(params.value);
     return { configOptions: configOptions() };
   },
