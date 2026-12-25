@@ -4,6 +4,7 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
 import { ChevronDown } from "lucide-react"
+import { useKept } from "./view-frame"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
@@ -89,8 +90,8 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
 }) {
   const [answer, setAnswer] = React.useState<ManageAnswer | null>(null)
   const [attempt, setAttempt] = React.useState(0)
-  const [box, setBox] = React.useState<"" | "chat" | "more">(carryOn ? "chat" : "")
-  const [words, setWords] = React.useState<string | null>(null) // as edited
+  const [box, setBox] = useKept<"" | "chat" | "more">("manage-box", carryOn ? "chat" : "")
+  const [words, setWords] = useKept<string | null>("manage-words", null) // as edited
   const [ask, setAsk] = React.useState<Confirm | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")

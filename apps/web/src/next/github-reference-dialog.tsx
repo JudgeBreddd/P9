@@ -13,9 +13,10 @@ import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
 import { refStateWord, refTone } from "./github-ref-state.mjs"
 import { RefSymbol } from "./github-refs-store"
+import { useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DialogHeader } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { toast } from "@/components/ui/toast"
 import { useHighlightedCode } from "@/hooks/use-highlighted-code"
@@ -99,11 +100,11 @@ function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pi
   }, [attempt]) // eslint-disable-line react-hooks/exhaustive-deps
   const list = answer?.status === 200 ? (answer.body as unknown as { repo: string; pulls: Pull[]; age?: number; problem?: string }) : null
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent data-slot="github-pulls" className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+    <View close={close}>
+      <ViewContent data-slot="github-pulls" data-keep-scroll className="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Pull requests</DialogTitle>
-          <DialogDescription>{list ? `${list.repo} · ${list.pulls.length} open` : "Open pull requests on GitHub"}</DialogDescription>
+          <ViewTitle>Pull requests</ViewTitle>
+          <ViewDescription>{list ? `${list.repo} · ${list.pulls.length} open` : "Open pull requests on GitHub"}</ViewDescription>
         </DialogHeader>
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !list && <div className="flex flex-col items-start gap-2">
@@ -125,8 +126,8 @@ function PullList({ read, pick, close }: { read: () => Promise<GithubAnswer>; pi
             </Button>
           </li>
         })}</ul>}
-      </DialogContent>
-    </Dialog>
+      </ViewContent>
+    </View>
   )
 }
 
@@ -368,10 +369,10 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   const [sameChat, setSameChat] = React.useState(false) // the review's Ask goes to this chat too: one Ask is enough
   const [picks, setPicks] = React.useState(0) // the review's chat was chosen by hand: Continue goes there
   const [branchInfo, setBranchInfo] = React.useState<{ ahead: number | null; behind: number | null; base: string } | null>(null)
-  const [tab, setTab] = React.useState<Tab>("overview")
-  const [talk, setTalk] = React.useState(false) // an issue's Comments tab was opened: read then (a pull request's at once, for PersonalMarks), and kept
+  const [tab, setTab] = useKept<Tab>("github-tab", "overview")
+  const [talk, setTalk] = useKept("github-talk", false) // an issue's Comments tab was opened: read then (a pull request's at once, for PersonalMarks), and kept
   const [said, setSaid] = React.useState<{ comments: { id: string | number; body: string; author: string }[]; cut: boolean; old: boolean } | null>()
-  const [ran, setRan] = React.useState(false) // the Checks tab, the same: an open log stays open
+  const [ran, setRan] = useKept("github-ran", false) // the Checks tab, the same: an open log stays open
   const [target, setTarget] = React.useState<{ file: string; line: number } | null>(null)
   const panel = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
@@ -409,7 +410,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   const artRef = React.useRef(artifacts)
   artRef.current = artifacts
   const pictures = usePictures((a, n) => artRef.current(a, n), (e) => messages[e ?? ""] ?? "GitHub did not answer.")
-  const [artNumber, setArtNumber] = React.useState<number | null>(null)
+  const [artNumber, setArtNumber] = useKept<number | null>("github-artifact", null)
   const artFor = item?.kind === "pull" ? item.head ?? "" : null
   React.useEffect(() => {
     if (artFor === null) return
@@ -432,7 +433,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   const files = React.useMemo(() => patch?.status === 200 ? filesOf(patch.body?.diff ?? "") : null, [patch])
   const ticks = useViewed({ call: viewed, repo: item?.repo ?? "", head: pull ? item?.head ?? "" : "", showing: pull && tab === "diff", stamp: attempt })
   // A viewed file is folded until its own arrow, a finding or a mark opens it; a new tick folds or opens it again.
-  const [folds, setFolds] = React.useState<Record<string, boolean>>({})
+  const [folds, setFolds] = useKept<Record<string, boolean>>("github-folds", {})
   const fold = (path: string, on?: boolean) => setFolds(({ [path]: _, ...rest }) => on === undefined ? rest : { ...rest, [path]: on })
   const aim = (at: { file: string; line: number } | null) => { setTarget(at); if (at) fold(at.file, false) }
   // A finding's file:line: the Diff tab, scrolled to that line once it is drawn.
@@ -553,14 +554,14 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
     </Button>)}
   </div>
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl has-[[data-all]]:[&>[data-slot=dialog-close]:not(:hover)]:bg-popover">
+    <View close={close}>
+      <ViewContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl has-[[data-all]]:[&>[data-slot=dialog-close]:not(:hover)]:bg-popover">
         {/* With the whole conflict list open the tab's content keeps 120px: the list shrinks first, then the header scrolls. In a
             short window the header keeps its height and this box scrolls. The close button is outside it, so it stays in view. */}
         <div data-slot="pr-scroll" className="-m-4 flex min-h-0 flex-1 flex-col gap-3 p-4 has-[[data-all]]:overflow-y-auto max-sm:gap-2">
         <DialogHeader className="-mx-1 px-1 [@media(min-height:48rem)]:has-[[data-all]]:min-h-24 [@media(min-height:48rem)]:has-[[data-all]]:overflow-y-auto">
-          <DialogTitle className="pr-8 break-words">{item ? <><span className="text-link">#{number}</span> {item.title}</> : `GitHub reference #${number}`}</DialogTitle>
-          <DialogDescription render={<div />} data-slot="pr-header" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          <ViewTitle className="pr-8 break-words">{item ? <><span className="text-link">#{number}</span> {item.title}</> : `GitHub reference #${number}`}</ViewTitle>
+          <ViewDescription data-slot="pr-header" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             {item && <>
               <span data-slot="pr-state" data-pr-tone={prTone} className={cn("rounded-full border px-2 py-0.5 font-medium", STATE_BORDER[prTone] ?? "border-border")}>{stateWord}</span>
               {item.author && <span className="font-medium text-foreground">{item.author}</span>}
@@ -572,7 +573,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
               {item.deletions != null && <span className="font-mono text-destructive">−{item.deletions}</span>}
               <span className="text-muted-foreground">{item.repo}</span>
             </>}
-          </DialogDescription>
+          </ViewDescription>
           {frontStatus && <div data-slot="pr-status" className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs">
             {frontStatus.checksText && <Button type="button" variant="ghost" size="xs" data-slot="pr-status-checks" className={cn("h-auto px-0 py-0 font-medium hover:bg-transparent hover:underline", TAP, frontStatus.checksTone)}
               onClick={() => { setTab("checks"); setRan(true) }}>{frontStatus.checksText}</Button>}
@@ -652,7 +653,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           {workNote && <p role="status" data-slot="pr-work-note" className="text-sm text-link">{workNote}</p>}
           {pull ? <PersonalMarks key={`${item.repo}#${number}`} repo={item.repo} number={number} body={item.body ?? ""} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || (item.body ?? "").length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
             retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { aim(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }}>{tabRow}</PersonalMarks> : tabRow}
-          <div ref={panel} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm group-has-[[data-all]]/pr:min-h-30">
+          <div ref={panel} data-keep-scroll={tab} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm group-has-[[data-all]]/pr:min-h-30">
             {tab === "overview" && (item.body ? <div data-pr-text="overview"><Markdown text={item.body} github /></div> : <p className="text-muted-foreground">No description.</p>)}
             {pull && ran && <div hidden={tab !== "checks"} className="group/checks"><CodeqlNotes call={viewed} head={item.head ?? ""} stamp={attempt} showing={tab === "checks"} jump={jump} openLink={openLink} /><GithubChecks head={item.head ?? ""} checks={item.checks} call={checks} stamp={attempt} showing={tab === "checks"} refresh={() => setAttempt((n) => n + 1)} openLink={openLink} /></div>}
             {(talk || pull) && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} pull={pull} call={comments} onRead={setSaid} stamp={attempt} jump={pull ? jump : undefined}
@@ -692,8 +693,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           </div>
         </>}
         </div>
-      </DialogContent>
-    </Dialog>
+      </ViewContent>
+    </View>
   )
 }
 
@@ -702,44 +703,26 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
 export const call = async (action: string, body: { id: string; [k: string]: unknown }): Promise<GithubAnswer> =>
   (await shownChat.call?.(body.id, action, body)) ?? {}
 
-// Mounted by NextApp only while a chat of a linked project is showing (keyed by chat and repository, so either
-// changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
-// opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
-// Split view's right pane mounts its own (pane), for the #N pressed in it, and so does the GitHub page: what the view sends goes to the chat it was opened from.
-export default function GithubReferences({ chat, project, store, say, ask, onChat, onIssue, pane, openLink, Markdown, first, carryOn, took }: { chat: string; project?: string | null; store: unknown; say?: (text: string) => Promise<string | null>; ask?: (n: number) => void; onChat?: (id: string) => void; onIssue?: (chat: string, n: number) => void; pane?: boolean | "page"; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; carryOn?: boolean; took?: () => void }) {
-  const [number, setNumber] = React.useState<number | null>(first ?? null)
-  const [fromList, setFromList] = React.useState(false)
-  const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
-  React.useEffect(() => {
-    if (first) took?.() // a sidebar row's PR number, opened as this chat's view mounts
-    const click = (event: MouseEvent) => {
-      const button = (event.target as Element | null)?.closest?.<HTMLElement>("[data-github-reference]")
-      const at = button?.closest<HTMLElement>('[data-slot="split-pane"], [data-github-pane]')
-      if (button && String(at?.dataset.githubPane ?? !!at) === String(pane ?? false)) show(Number(button.dataset.githubReference))
-    }
-    const asked = (event: Event) => show((event as CustomEvent<number>).detail)
-    const ev = pane ? "p9-github-pane" : "p9-github"
-    document.addEventListener("click", click)
-    if (pane !== "page") window.addEventListener(ev, asked)
-    return () => { document.removeEventListener("click", click); if (pane !== "page") window.removeEventListener(ev, asked) }
-  }, [])
-  if (number === 0) return <PullList read={() => call("githubPulls", { id: chat, refs: true })} pick={(n) => show(n, true)} close={() => show(null)} />
-  return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}
+type Place = { chat: string; project?: string | null; store: unknown; say?: (text: string) => Promise<string | null>; ask?: (n: number) => void; onChat?: (id: string) => void; onIssue?: (chat: string, n: number) => void; pane?: boolean | "page"; openLink: (url: string) => void; Markdown: MarkdownView }
+
+/** One pull request or issue, in its window or as a tab of the side panel (view-frame.tsx). back: the list it was picked from. */
+export function GithubOne({ number, carryOn, close, back, chat, project, store, say, ask, onChat, onIssue, pane, openLink, Markdown }: Place & { number: number; carryOn?: boolean; close: () => void; back?: () => void }) {
+  return <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { close(); if (id !== chat || pane === "page") onChat(id) })}
     review={(act) => call("githubReview", { id: chat, number, ...(act && { act }) }) as Promise<ReviewAnswer>}
-    manage={(act) => call("githubManage", { id: chat, number, ...(act && { act }) }) as Promise<ManageAnswer>} carryOn={carryOn && number === first}
+    manage={(act) => call("githubManage", { id: chat, number, ...(act && { act }) }) as Promise<ManageAnswer>} carryOn={carryOn}
     issue={(act) => call("githubIssue", { id: chat, number, ...(act && { act }) }) as Promise<IssueAnswer>}
     // A new chat in this project with #N in its box; nothing is sent.
     startIssue={async () => {
       const made = await (store as { addChat: (o: object) => Promise<string | null> }).addChat({ projectId: project ?? null })
       if (!made) return "The chat did not start."
-      onIssue?.(made, number); show(null); return null
+      onIssue?.(made, number); close(); return null
     }}
     comments={(act) => call("githubComments", { id: chat, number, ...(act && { act }) }) as Promise<CommentsAnswer>}
     viewed={(ask) => call("githubFiles", { id: chat, number, ...ask }) as Promise<FilesAnswer>}
     checks={(ask) => call("githubChecks", { id: chat, number, ...ask }) as Promise<ChecksAnswer>}
     // Asked of the machine this view's chat is on: the pull request's chat is there too.
     unarchive={async (id) => (await shownChat.call?.(chat, "archiveChat", { id, archived: false })) ?? {}}
-    close={() => show(null)} back={fromList ? () => show(0) : undefined}
+    close={close} back={back}
     read={(diff, kept) => call("githubReference", { id: chat, number, ...(diff && { diff: true }), ...(kept && { kept: true }) })}
     artifacts={(artifact, picture) => call("githubArtifacts", { id: chat, number, ...(artifact !== undefined && { artifact, picture }) })}
     merge={(merge) => call("githubReference", { id: chat, number, merge }).then(r => { if (r.status === 200) (store as { gitPr: () => void }).gitPr(); return r })}
@@ -753,9 +736,44 @@ export default function GithubReferences({ chat, project, store, say, ask, onCha
       if (r.body.notPrHead && !anyway) return { note: `The folder ${r.body.folder} is ready. Its branch ${r.body.branch ?? ""} was kept as it was: it is not at the pull request’s head.` }
       const made = await (store as { addChat: (o: object) => Promise<string | null> }).addChat({ projectId: project ?? null, folder: r.body.folder })
       if (!made) return `The folder ${r.body.folder} is ready, but the chat did not start.`
-      show(null); return null
+      close(); return null
     }}
     say={say}
-    ask={() => { show(null); ask?.(number) }} pane={pane}
-    openLink={openLink} Markdown={Markdown} /> : null
+    ask={() => { close(); ask?.(number) }} pane={pane}
+    openLink={openLink} Markdown={Markdown} />
 }
+
+// Mounted by NextApp only while a chat of a linked project is showing (keyed by chat and repository, so either
+// changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
+// opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
+// Split view's right pane mounts its own (pane), for the #N pressed in it, and so does the GitHub page: what the view sends goes to the chat it was opened from.
+// take: the side panel, offered each number before a window opens; true once it has it.
+export default function GithubReferences({ first, carryOn, took, take, ...place }: Place & { first?: number; carryOn?: boolean; took?: () => void; take?: (n: number) => boolean }) {
+  const { chat, pane } = place
+  const [number, setNumber] = React.useState<number | null>(take ? null : first ?? null)
+  const [fromList, setFromList] = React.useState(false)
+  const takeRef = React.useRef(take)
+  takeRef.current = take
+  const show = (n: number | null, listed = false) => {
+    const taken = n !== null && !!takeRef.current?.(n)
+    setNumber(taken ? null : n); setFromList(listed)
+  }
+  React.useEffect(() => {
+    if (first) { if (take) show(first); took?.() } // a sidebar row's PR number, opened as this chat's view mounts
+    const click = (event: MouseEvent) => {
+      const button = (event.target as Element | null)?.closest?.<HTMLElement>("[data-github-reference]")
+      const at = button?.closest<HTMLElement>('[data-slot="split-pane"], [data-github-pane]')
+      if (button && String(at?.dataset.githubPane ?? !!at) === String(pane ?? false)) show(Number(button.dataset.githubReference))
+    }
+    const asked = (event: Event) => show((event as CustomEvent<number>).detail)
+    const ev = pane ? "p9-github-pane" : "p9-github"
+    document.addEventListener("click", click)
+    if (pane !== "page") window.addEventListener(ev, asked)
+    return () => { document.removeEventListener("click", click); if (pane !== "page") window.removeEventListener(ev, asked) }
+  }, [])
+  if (number === 0) return <PullList read={() => call("githubPulls", { id: chat, refs: true })} pick={(n) => show(n, true)} close={() => show(null)} />
+  return number ? <GithubOne key={number} {...place} number={number} carryOn={carryOn && number === first} close={() => show(null)} back={fromList ? () => show(0) : undefined} /> : null
+}
+
+/** The open pull requests as a tab of the side panel; a row opens as a tab of its own. */
+export const GithubPulls = ({ chat, pick }: { chat: string; pick: (n: number) => void }) => <PullList read={() => call("githubPulls", { id: chat, refs: true })} pick={pick} close={() => {}} />

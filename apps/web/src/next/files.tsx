@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils"
 import { lazy } from "./lazy"
 import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
 import { say } from "./say"
+import { useInTab, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
 import { toast } from "@/components/ui/toast"
 
 import type { Lines } from "./code-editor"
@@ -136,14 +137,14 @@ const Note = ({ depth, children }: { depth: number; children: React.ReactNode })
 export function FileTree({ files, root, query, current, onOpen, opened, reread, show }: { files: Files; root: string; query: string; current?: string | null; onOpen: (name: string) => void; opened?: string; reread?: number; show?: (dir: string) => void }) {
   const [dirs, setDirs] = React.useState<Record<string, { entries: Entry[] } | Failed | "loading">>({})
   const down = opened ? opened.split("/").filter(Boolean).map((_, i, a) => a.slice(0, i + 1).join("/")) : []
-  const [open, setOpen] = React.useState<Set<string>>(() => new Set(down))
+  const [open, setOpen] = useKept<Set<string>>("tree-open:" + root, () => new Set(down))
   const asked = React.useRef(new Set<string>())
   const want = (dir: string) => {
     if (asked.current.has(dir)) return
     asked.current.add(dir)
     void files.list(dir).then((r) => setDirs((d) => ({ ...d, [dir]: r })))
   }
-  React.useEffect(() => { [root, ...down].forEach(want) }, [root]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { if (down.some((d) => !open.has(d))) setOpen(new Set([...open, ...down])); [root, ...open, ...down].forEach(want) }, [root]) // eslint-disable-line react-hooks/exhaustive-deps
   // Only a reread asked after this tree was drawn: a tree drawn again (a scope switch) has just read its folders.
   const readAt = React.useRef(reread)
   React.useEffect(() => { if (!reread || reread === readAt.current) return; readAt.current = reread; asked.current.clear(); for (const d of [root, ...open]) want(d) }, [reread]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -160,11 +161,14 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
   const ask = (a: NonNullable<typeof asking>) => { setAsking(a); setNote(""); setTyped(a.kind === "rename" ? a.path.split("/").pop()! : "") }
   const parentOf = (p: string) => p.split("/").slice(0, -1).join("/")
   const relist = (dir: string) => { asked.current.delete(dir); want(dir) }
+  // An open tab of a renamed file, or of one in a renamed folder, follows it.
+  const moved = (from: string, to: string) => { if (!files.place) window.dispatchEvent(new CustomEvent("p9-file-moved", { detail: { from, to } })) }
   const keyOf = (p: string) => (files.place ?? "") + "\0" + p
   // What the page keeps by a file's name, which follows a rename: its draft and its run.
   const kept: Map<string, unknown>[] = [docs, runs]
   // Those under a folder that moved or went: moved with it to its new name, or dropped.
   const under = (from: string, to?: string) => {
+    if (to !== undefined) moved(from, to)
     for (const m of kept) for (const [k, d] of [...m]) if (k.startsWith(keyOf(from) + "/")) { m.delete(k); if (to !== undefined) m.set(keyOf(to) + k.slice(keyOf(from).length), d) }
     setOpen((s) => new Set([...s].flatMap((o) => (o === from || o.startsWith(from + "/") ? (to === undefined ? [] : [to + o.slice(from.length)]) : [o]))))
   }
@@ -192,7 +196,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
     if (asking.dir && edit.folder) return void run(() => edit.folder!.move(from, to), "Not renamed: ", () => { under(from, to); relist(dir) })
     void run(() => edit.move(from, to), "Not renamed: ", () => { renamed(from, to); relist(dir) })
   }
-  const renamed = (from: string, to: string) => { for (const m of kept) { const d = m.get(keyOf(from)); m.delete(keyOf(from)); if (d) m.set(keyOf(to), d) } }
+  const renamed = (from: string, to: string) => { moved(from, to); for (const m of kept) { const d = m.get(keyOf(from)); m.delete(keyOf(from)); if (d) m.set(keyOf(to), d) } }
   // Move to: the folder shown in its picker, one press a level, each read again: a folder made since the tree was drawn is there too. The list keeps the focus the pressed row had.
   const moving = asking?.kind === "move" ? asking : null, picker = React.useRef<HTMLDivElement>(null)
   const browse = (path: string, to: string) => { relist(to); setNote(""); setAsking({ kind: "move", path, to }); picker.current?.focus() }
@@ -398,11 +402,17 @@ const runs = new Map<string, { id: string; ended: boolean; hidden: boolean }>()
 const KEPT = "p9-next-file-drafts" // NextApp reads it too (the Files tab opens on it)
 let shown: string | null = null
 // A draft typed in place and not saved yet, for a list that marks it.
+const draftsHeard = new Set<() => void>()
+/** fn at each file that got a draft or lost it; the answer ends it. */
+export const onDrafts = (fn: () => void) => { draftsHeard.add(fn); return () => { draftsHeard.delete(fn) } }
+/** Drops what was typed in a file and not saved. */
+export const dropDraft = (place: string, name: string) => { docs.delete(place + "\0" + name) }
 export const drafted = (place: string, name: string) => { const d = docs.get(place + "\0" + name); return !!d && d.text !== d.saved }
-beforeLogin.add(() => {
-  const drafts = [...docs].filter(([, d]) => d.text !== d.saved)
+const keepDrafts = (others: [string, Doc][] = []) => {
+  const drafts = [...others, ...[...docs].filter(([, d]) => d.text !== d.saved)]
   if (drafts.length) localStorage.setItem(KEPT, JSON.stringify({ drafts, shown }))
-})
+}
+beforeLogin.add(() => keepDrafts())
 function takeKept(): string | null {
   let kept: { drafts?: unknown; shown?: unknown } | null = null
   try { kept = JSON.parse(localStorage.getItem(KEPT) ?? "null") } catch {}
@@ -424,9 +434,19 @@ function takeKept(): string | null {
   return typeof kept.shown === "string" ? kept.shown : null
 }
 
-// The modal editor for name: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
+// The desktop window reloading or closing keeps its drafts the same way: its file tabs come back, and so does their text.
+if (typeof window !== "undefined" && (window as { p9?: { mission?: unknown } }).p9?.mission) {
+  takeKept()
+  window.addEventListener("pagehide", () => {
+    let others: [string, Doc][] = [] // what another window kept as it closed; this one took its own as it loaded
+    try { others = (JSON.parse(localStorage.getItem(KEPT) ?? "null")?.drafts ?? []).filter(([k]: [string]) => !docs.has(k)) } catch {}
+    keepDrafts(others)
+  })
+}
+
+// The editor for name, in a window or as a tab of the side panel: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
 // read-only, and so is a project's own file or one files.readOnly names. Preview draws a Markdown file rendered and a code file as a Code Block, Edit goes back; readMd: a Markdown file opens in Preview (the phone's).
-// line: open with the cursor on that line, scrolled to it (a `file:line` path from a reply), once per open.
+// line: open with the cursor on that line, scrolled to it (a `file:line` path from a reply), once per open, and again for a new n (a second click on the same link).
 // A P9 reached over the network (the phone, a browser) with this device offline: Save waits, as on the old phone page.
 export function useOffline() {
   const remote = typeof document !== "undefined" && !!document.querySelector('meta[name="p9-remote"]')
@@ -454,7 +474,7 @@ export type Ask = (text: string) => void
 // The editor's window: on a phone the whole visible screen, above the keyboard. The phone's Changes view opens in the same one.
 export const EDITOR_FRAME = "flex h-[min(85vh,48rem)] flex-col gap-2 p-2 *:data-[slot=dialog-close]:top-1 *:data-[slot=dialog-close]:right-1 max-sm:top-[var(--vvtop,0px)] max-sm:h-[var(--vvh,100dvh)] max-sm:max-w-none max-sm:translate-y-0 max-sm:gap-0 max-sm:rounded-none max-sm:p-0 max-sm:pb-[env(safe-area-inset-bottom)] max-sm:[.kbd_&]:pb-0 sm:max-w-4xl pointer-coarse:[.kbd_&]:top-[var(--vvtop,0px)] pointer-coarse:[.kbd_&]:h-[var(--vvh,100dvh)] pointer-coarse:[.kbd_&]:translate-y-0"
 
-export function FileEditor({ files, name, line, onClose, readMd, ask }: { files: Files; name: string | null; line?: number; onClose: () => void; readMd?: boolean; ask?: Ask }) {
+export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { files: Files; name: string | null; line?: number; n?: number; onClose: () => void; readMd?: boolean; ask?: Ask }) {
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const offline = useOffline()
   const [error, setError] = React.useState<string | null>(null)
@@ -463,7 +483,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
   const [answer, setConflict] = React.useState<{ name: string; diskContent?: string; diskHash?: string } | null>(null)
   const [reads, setReads] = React.useState(0), [loads, setLoads] = React.useState(0)
   const [copied, setCopied] = React.useState("")
-  const jumped = React.useRef("")
+  const [jumped, setJumped] = useKept("file-jumped", "")
   const picked = React.useRef<(() => Lines) | null>(null), [hasPick, setHasPick] = React.useState(false)
   const [keysAt, setKeysAt] = React.useState<HTMLElement | null>(null)
   const project = name ? PROJECT.exec(name) : null, own = name ? CHAT.exec(name) : null
@@ -473,11 +493,12 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
   const mdFile = !!name && /\.md$/i.test(name), isMd = !!readMd && mdFile
   const lang = name && !isImage ? codeLanguage(name.match(/\.([^./]+)$/)?.[1]) : "text"
   const canRead = mdFile || lang !== "text"
-  const [reading, setReading] = React.useState(isMd)
+  const [reading, setReading] = useKept("file-reading", isMd)
   const key = name && (files.place ?? "") + "\0" + name
   const pressed = React.useRef("") // the run that Run or Show run opened while the file was open: its terminal takes the cursor
-  React.useEffect(() => { shown = key || null; if (!key) jumped.current = pressed.current = "" }, [key])
-  React.useEffect(() => setReading(isMd), [name, isMd])
+  React.useEffect(() => { shown = key || null; if (!key) { setJumped(""); pressed.current = "" } }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  const readOf = React.useRef(name)
+  React.useEffect(() => { if (readOf.current !== name) setReading(isMd); readOf.current = name }, [name, isMd]) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
     setError(null); setImage(null); setConflict(null); setCopied("")
     if (!name || !key) return
@@ -502,6 +523,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
   const d = key ? docs.get(key) : undefined
   const conflict = answer?.name === name ? answer : null
   const dirty = !!d && d.text !== d.saved
+  React.useEffect(() => { for (const heard of draftsHeard) heard() }, [key, dirty])
   const busy = !!key && saving.has(key)
   // Whether the text was saved; it says why when it was not.
   const save = async (over?: string) => {
@@ -543,13 +565,13 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
     else { shownRun.ended = true; redraw() }
   }
   const hide = (hidden: boolean) => { if (shownRun) { shownRun.hidden = hidden; pressed.current = shownRun.id; redraw() } }
-  const spot = line ? key + ":" + line : ""
+  const spot = line ? [key, line, n ?? 0].join(":") : ""
   return (
-    <Dialog open={!!name} onOpenChange={(o) => { if (!o) onClose() }}>
+    <View open={!!name} close={onClose}>
       {/* On a phone it is the whole visible screen, above the keyboard (as on any touch screen while its keyboard is up), and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
-      <DialogContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className={cn("max-sm:z-[60]", EDITOR_FRAME)}>
-        <DialogTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</DialogTitle>
-        <DialogDescription className="sr-only">{fixed || isImage ? "Read-only" : keyText("Edit, then Ctrl S to save.") + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</DialogDescription>
+      <ViewContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className={cn("max-sm:z-[60]", EDITOR_FRAME)}>
+        <ViewTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</ViewTitle>
+        <ViewDescription className="sr-only">{fixed || isImage ? "Read-only" : keyText("Edit, then Ctrl S to save.") + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</ViewDescription>
         {conflict && (
           <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:p-2">
             {conflict.diskHash !== undefined ? (
@@ -580,7 +602,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
             <p className="m-auto text-xs text-muted-foreground">{error ? "Not readable: " + error : "Loading…"}</p>
           ) : reading ? (
             // md shows raw HTML as text and links and images as plain text, as the old screens' preview.
-            <div data-md data-slot="file-rendered" className="min-w-0 flex-1 overflow-auto p-3 text-sm">
+            <div data-md data-slot="file-rendered" data-keep-scroll className="min-w-0 flex-1 overflow-auto p-3 text-sm">
               {mdFile ? mdParts(md, d.text).map((p: any, i: number) => p.html === undefined
                 ? <CodeView key={i} code={p.code} language={p.lang} className="my-2" />
                 : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)
@@ -590,7 +612,7 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
             <React.Suspense fallback={<p className="m-auto text-xs text-muted-foreground">Loading…</p>}>
               {/* The disk's version starts a new editor, so undo cannot bring the old text back over it. */}
               <CodeEditor key={key + "\0" + loads} value={d.text} language={lang} label={shownName} readOnly={fixed}
-                line={jumped.current === spot ? undefined : line} onJumped={() => { jumped.current = spot }}
+                line={jumped === spot ? undefined : line} onJumped={() => setJumped(spot)}
                 onChange={(text) => { d.text = text; redraw() }} onPick={(lines) => { picked.current = lines; setHasPick(!!lines) }} keysAt={keysAt} />
             </React.Suspense>
           )}
@@ -626,8 +648,8 @@ export function FileEditor({ files, name, line, onClose, readMd, ask }: { files:
           )}
         </div>
         <div ref={setKeysAt} className="contents [[data-slot=file-editor]:has([data-slot=file-run]:focus-within)_&]:hidden" />
-      </DialogContent>
-    </Dialog>
+      </ViewContent>
+    </View>
   )
 }
 
@@ -714,10 +736,10 @@ export async function openReplyPath(chat: string, text: string, project: string 
 }
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them.
-export function ReplyFile({ name, line, host, phone, onClose, ask }: { name: string | null; line?: number; host?: string; phone: boolean; onClose: () => void; ask?: Ask }) {
+export function ReplyFile({ name, line, n, host, phone, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => phone ? phoneFiles(null, () => {}) : mission ? desktopFiles(mission, host) : null, [phone, mission, host])
-  return files && <FileEditor files={files} name={name} line={line} onClose={onClose} readMd={phone && !line} ask={ask} />
+  return files && <FileEditor files={files} name={name} line={line} n={n} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
 
 type Scope = "project" | "workspace"
@@ -743,16 +765,20 @@ function useShown(openAt?: OpenAt | null) {
   return [shown, (dir: string) => setShown((s) => ({ dir, n: Math.min(s?.n ?? 0, 0) - 1 }))] as const
 }
 
-export function LiveFiles({ at, host, send, last, onClose, className, openAt, find, found, ask }: {
+export function LiveFiles({ at, host, send, last, onClose, className, openAt, find, found, ask, onOpen }: {
   at: { root: string; label: string }; host?: string; send?: (folder: string) => Promise<boolean | null>; last?: string; onClose: () => void; className?: string; openAt?: OpenAt | null; find?: boolean; found?: () => void; ask?: Ask
+  /** The side panel, offered each file before a window opens; true once it has it. */
+  onOpen?: (name: string) => boolean
 }) {
+  const inTab = useInTab()
   const findRef = useFind(find, found)
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => mission && desktopFiles(mission, host), [mission, host])
-  const [scope, setScope] = React.useState<Scope>(() => openAt ? "workspace" : readScope())
+  const [scope, setScope] = useKept<Scope>("tree-scope", () => openAt ? "workspace" : readScope())
   const [shown, show] = useShown(openAt)
-  const [query, setQuery] = React.useState("")
-  React.useEffect(() => { if (shown) { setScope("workspace"); setQuery("") } }, [shown]) // a search would hide the folder's files
+  const [query, setQuery] = useKept("tree-query", "")
+  const [did, setDid] = useKept("tree-shown", 0) // a tab that comes back to the front does not go to the linked folder again
+  React.useEffect(() => { if (shown && shown.n !== did) { setDid(shown.n); setScope("workspace"); setQuery("") } }, [shown]) // a search would hide the folder's files
   const [openName, setOpenName] = React.useState<string | null>(null)
   const [sending, setSending] = React.useState(false), [reads, setReads] = React.useState(0)
   const root = scope === "workspace" ? "" : at.root, label = scope === "workspace" ? "Workspace" : at.label
@@ -769,24 +795,29 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
         }).finally(() => setSending(false))
       }}>Send files</Button>
   )
-  return (
-    <Panel data-slot="files-panel" title="Files" actions={sendButton} onClose={onClose} className={className}>
-      <div className="flex flex-col gap-2 px-3 pt-1 pb-3">
+  const open = (name: string) => { if (!onOpen?.(name)) setOpenName(name) }
+  const body = (
+    <div className={cn("flex flex-col gap-2 px-3 pt-1 pb-3", inTab && "min-h-0 flex-1 pt-3")}>
+      <div className="flex items-center justify-between gap-2">
         <ToggleGroup aria-label="Which files" size="sm" variant="outline" value={[scope]}
           onValueChange={(v: string[]) => { const s = (v[0] as Scope) ?? scope; localStorage.setItem(SCOPE_KEY, s); setScope(s) }}>
           <ToggleGroupItem value="project" className="text-xs">Current project</ToggleGroupItem>
           <ToggleGroupItem value="workspace" className="text-xs">Workspace</ToggleGroupItem>
         </ToggleGroup>
-        <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-7 rounded-lg border-border bg-card px-2 text-xs" />
-        <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={label}>{label}</p>
-        <div className="next-scroll next-fade-b flex max-h-64 flex-col overflow-y-auto pb-5">
-          {files ? <FileTree key={root + "\0" + (shown?.n ?? "")} reread={reads} files={files} root={root} query={query} current={openName} onOpen={setOpenName} opened={scope === "workspace" ? shown?.dir : undefined} show={show} />
-            : <p className="text-xs text-muted-foreground">Files open in the P9 desktop app.</p>}
-        </div>
+        {inTab && sendButton}
       </div>
-      {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} ask={ask} />}
-    </Panel>
+      <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-7 rounded-lg border-border bg-card px-2 text-xs" />
+      <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={label}>{label}</p>
+      <div data-keep-scroll className={cn("next-scroll next-fade-b flex flex-col overflow-y-auto pb-5", inTab ? "min-h-0 flex-1" : "max-h-64")}>
+        {files ? <FileTree key={root + "\0" + (shown?.n ?? "")} reread={reads} files={files} root={root} query={query} current={openName} onOpen={open} opened={scope === "workspace" ? shown?.dir : undefined} show={show} />
+          : <p className="text-xs text-muted-foreground">Files open in the P9 desktop app.</p>}
+      </div>
+    </div>
   )
+  const editor = files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} ask={ask} />
+  // In a tab every file opens as a tab of its own.
+  if (inTab) return <div data-slot="files-panel" className="flex h-full min-h-0 flex-col">{body}</div>
+  return <Panel data-slot="files-panel" title="Files" actions={sendButton} onClose={onClose} className={className}>{body}{editor}</Panel>
 }
 
 // The phone's Files: this origin's /files routes, behind the phone's cookie and CSRF token (phoneRequest; the daemon checks
