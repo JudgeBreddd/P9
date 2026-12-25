@@ -87,9 +87,8 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
   // chat on that model.
   const target = (s, patch) => {
     const id = patch.modelId, g = patch.agentId, model = (id ?? '').replace(/^[^\n]*\n/, ''), p = typeof g === 'string' && g.startsWith('profile:') && profiles().find(q => 'profile:' + q.id === g);
-    if (p) { const m = model || p.models?.[0]; return !s.profile && m ? [profileAgent, m, { id: p.id, name: p.name }] : null; }
-    if (g && g !== s.agent) return !s.profile && agents()?.some(x => x.id === g) ? [g, model] : null;
-    return s.profile && id ? [s.agent, id, s.profile] : null; // the store has checked that the profile offers it
+    if (p) { const m = model || p.models?.[0]; return m ? [profileAgent, m, { id: p.id, name: p.name }] : null; }
+    return agents()?.some(x => x.id === g) ? [g, model] : null; // the store has checked that this is not where the chat is
   };
   const replace = async (s, agent, model, profile = null, folder = s.folder, project = s.project) => {
     const old = s.id;
