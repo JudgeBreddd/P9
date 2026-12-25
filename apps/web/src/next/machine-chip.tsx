@@ -8,10 +8,12 @@ import { MachineIcon } from "./machine-icon"
 import type { MachineEntry } from "./machines.mjs"
 
 // Why a machine cannot take a new chat, in the words Settings > Your machines uses for it; "" when it can.
-export const machineWhyNot = (m: MachineEntry) =>
+// down: the list still says connected, and the machine has stopped answering since.
+export const machineWhyNot = (m: MachineEntry & { down?: boolean }) =>
   m.status === "outdated" ? m.error || "too old: update first, then connect"
     : m.status === "connecting" ? "Connecting…"
     : m.status !== "connected" ? m.error || "Offline"
+    : m.down ? "Offline"
     : m.hold ? "On hold" : ""
 
 // A linked machine with no name of its own is known by its address: the host alone, without the tailnet's suffix.

@@ -355,7 +355,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, payload); });
   await page.exposeFunction('__p9Peer', (address, action, payload) => {
     record(action, payload);
-    if (address === 'https://laptop.tailnet.ts.net') return tB(action, payload);
+    if (address === 'https://laptop.tailnet.ts.net') return wire.laptopGone ? { status: 503, body: { error: 'daemon-unavailable' } } : tB(action, payload);
     if (address === 'https://old.tailnet.ts.net' && action === 'machine') return { status: 404, body: { error: 'not-found' } };
     return { status: 503, body: { error: 'daemon-unavailable' } };
   });
@@ -591,6 +591,20 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await page.keyboard.press('Escape');
   await chip.click();
   assert.equal(await choice(page, 'Work Laptop').evaluate((el) => el.hasAttribute('data-disabled')), false);
+  // The laptop stops answering after the list said it was connected: the chip says so, it cannot be picked, and New chat
+  // starts on this page's own machine. Once it answers again it can be picked.
+  wire.laptopGone = true;
+  const laptopSays = (words, off) => page.waitForFunction(([words, off]) => { const el = [...document.querySelectorAll('[role="menuitemradio"]')].find((x) => x.textContent.includes('Work Laptop'));
+    return el && el.innerText.replace(/\s+/g, ' ').trim() === words && el.hasAttribute('data-disabled') === off; }, [words, off], { timeout: 30000 });
+  await laptopSays('Work Laptop Offline', true);
+  await page.keyboard.press('Escape');
+  const goneA = await listed(tA), goneB = await listed(tB);
+  await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+  assert.equal((await emptyOn(tA, goneA)).length, 1, 'New chat passes over a machine that stopped answering');
+  wire.laptopGone = false;
+  assert.deepEqual(await listed(tB), goneB);
+  await chip.click();
+  await laptopSays('Work Laptop', false);
   await page.keyboard.press('Escape');
 
   // The same chip on a phone: on the new-chat screen, inside the box's row, with a menu that fits the screen.
@@ -758,8 +772,10 @@ test('a new chat for a named project starts on the machine that project is on an
 test('O524: New chat with no project starts on the machine picked in the box, and a pick on an empty chat starts it again there', async () => {
   const made = [], dropped = [], kept = new Map();
   const store = (name) => { const chats = []; let active = null; const st = { refuse: false, chats, start() { return st; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
-    getState: () => ({ chats, activeChatId: active, projects: [], archivedProjects: [], openAsks: [], live: { error: st.refuse ? 'No such agent.' : null } }), selectChat: (id) => { active = id; return true; },
-    addChat: async (o = {}) => { if (st.refuse) return null; made.push(name); const id = name + made.length; chats.push({ id, fresh: true }); if (!o.quiet) active = id; return id; },
+    getState: () => ({ chats, activeChatId: active, projects: [], archivedProjects: [], openAsks: [], live: { error: st.said ?? null, offline: !!st.down, ready: !st.unread } }), selectChat: (id) => { active = id; return true; },
+    // As the real store: a quiet refusal shows nothing itself, and its reason is asked for (newWhy).
+    startable: () => [{ id: name === 'here' ? 'claude' : 'codex', name }], newWhy: () => st.refuse ? 'No such agent.' : null,
+    addChat: async (o = {}) => { if (st.refuse) { if (!o.quiet) st.said = 'No such agent.'; return null; } made.push(name); const id = name + made.length; chats.push({ id, fresh: true }); if (!o.quiet) active = id; return id; },
     dropEmpty: async (id) => { dropped.push(id); const i = chats.findIndex((c) => c.id === id); if (i >= 0) chats.splice(i, 1); } }; return st; };
   const machines = [{ id: 'here', local: true, name: 'Here', status: 'connected', hold: false }, { id: 'far', name: 'Far', status: 'connected', hold: false }, { id: 'off', name: 'Off', status: 'offline', hold: false }];
   const here = store('here'), far = store('far');
@@ -807,6 +823,41 @@ test('O524: New chat with no project starts on the machine picked in the box, an
   far.addChat = async (o) => { const id = await add(o); here.chats.find((c) => c.id === 'here6').fresh = false; return id; };
   assert.equal(await multi.pickMachine('here6', 'far'), false);
   assert.deepEqual([open(), kept.get('pick'), moved.length, dropped.at(-1)], ['here6', 'here', 2, 'far7']);
+  far.addChat = add;
+  // The picked machine stopped answering after the list was read, which still says connected: New chat passes it over
+  // for this page's own, the chip's list marks it, and it cannot be picked.
+  kept.set('pick', 'far'); far.down = true;
+  assert.equal(await multi.addChat({}), 'here8');
+  assert.deepEqual(multi.getState().machines.map((m) => !!m.down), [false, true, false]);
+  assert.equal(await multi.pickMachine('here8', 'far'), false);
+  far.down = false;
+  // The agents offered for a new chat are those of the machine it starts on, whichever chat is open.
+  assert.deepEqual(multi.newChatAgents(null).map((a) => a.id), ['codex']);
+  kept.set('pick', 'here'); multi.selectChat('far3');
+  assert.deepEqual(multi.newChatAgents(null).map((a) => a.id), ['claude']);
+  // A chat given a folder and no project starts where the open chat is: the folder was made there.
+  assert.equal(await multi.addChat({ folder: 'pr-1' }), 'far9');
+  // A slow pick: the chat says it is changing over, and a chat opened meanwhile stays open.
+  multi.selectChat('here8');
+  let go; far.addChat = (o) => new Promise((done) => { go = () => done(add(o)); });
+  const slow = multi.pickMachine('here8', 'far');
+  assert.match(multi.getState().chats.find((c) => c.id === 'here8').pickNote, /^Changing over/);
+  multi.selectChat('here4');
+  go();
+  assert.equal(await slow, true);
+  assert.deepEqual([open(), kept.get('pick'), moved.at(-1), dropped.at(-1)], ['here4', 'far', ['here8', 'far10'], 'here8']);
+  assert.equal(multi.getState().chats.find((c) => c.id === 'far10').pickNote, undefined);
+  // Split view's other pane: its chat says its machine, the machines are there for its chip, and another machine's chat
+  // offers no folder picker.
+  far.view = () => ({ getState: () => ({ chats: [{ id: 'far3', folderPick: true }] }), subscribe: () => () => {} });
+  const pane = multi.view('far3', () => {}).getState();
+  assert.deepEqual([pane.chats[0].machineId, pane.chats[0].folderPick, pane.machines.length], ['far', false, 3]);
+  // A kept box is dropped for a chat that is gone only once every machine's chats are in: not while one is offline or unread.
+  assert.equal(multi.getState().chatsIn, false);
+  machines.length = 2;
+  assert.equal(multi.getState().chatsIn, true);
+  far.unread = true;
+  assert.equal(multi.getState().chatsIn, false);
 });
 
 test('skills: a project\'s go to its machine, the ones for all projects to this P9 or the machine named, and Browse fits only this P9\'s', async () => {

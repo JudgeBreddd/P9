@@ -1306,6 +1306,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // written a moment after a change, and at once when the page is hidden or left (a phone may never come back to it).
   const keepDrafts = !pane && isLive
   // The kept boxes' chats, until the first chat list says which of them still exist (a gone chat's box is then dropped).
+  // With machines linked, that waits for every machine's chats (chatsIn): a box may be for a chat on one not read yet.
+  const chatsIn = (snap as { chatsIn?: boolean }).chatsIn
   const [keptIds, setKeptIds] = React.useState<string[] | null>(null)
   React.useEffect(() => {
     if (!keepDrafts) return
@@ -1327,11 +1329,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => {
-    if (!keptIds || !liveReady || liveError) return
+    if (!keptIds || !liveReady || liveError || chatsIn === false) return
     setKeptIds(null)
     const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => !have.has(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
-  }, [keptIds, liveReady, liveError, chats])
+  }, [keptIds, liveReady, liveError, chatsIn, chats])
   const keptWas = React.useRef<Record<string, Draft>>({})
   React.useEffect(() => {
     if (!keepDrafts) return
@@ -2615,8 +2617,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     // This chat's macros, as its card's Run button runs them.
     const macros = (snap.macros as { id: string; title: string; running?: boolean }[]).filter((m) => m.title.toLowerCase().includes(q))
       .map((m) => [m.title, () => store.toggleMacro(m.id, "run"), undefined, m.running ? "Macro · running" : "Macro"])
-    // A New chat row for each agent this computer has (the old screen's New Claude and New Codex session).
-    const starts = ((store as { startable?: () => { id: string; name: string }[] }).startable?.() ?? [])
+    // A New chat row for each agent the machine it would start on has (the old screen's New Claude and New Codex session).
+    const from = store as { startable?: () => { id: string; name: string }[]; newChatAgents?: (project: string | null) => { id: string; name: string }[] }
+    const starts = (from.newChatAgents?.(snap.selectedProjectId === "all" ? null : snap.selectedProjectId) ?? from.startable?.() ?? [])
       .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
     // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
     const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
@@ -4058,10 +4061,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 }
                 leading={
                   <>
-                  {/* With two or more machines, the one this chat is on; on an empty chat, a menu to start it on another. */}
+                  {/* With two or more machines, the one this chat is on; on an empty chat, a menu to start it on another (not in split view's other pane, which only says it). */}
                   {activeChat?.machineId && ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2 && (
                     <React.Suspense fallback={null}>
-                      <MachineChip machines={(snap as unknown as { machines: import("./machines.mjs").MachineEntry[] }).machines} at={activeChat.machineId} pick={!!activeChat.fresh && !activeChat.loading}
+                      <MachineChip machines={(snap as unknown as { machines: import("./machines.mjs").MachineEntry[] }).machines} at={activeChat.machineId} pick={!pane && !!activeChat.fresh && !activeChat.loading}
                         onPick={(id) => void (store as unknown as { pickMachine?: (chat: string, machine: string) => Promise<boolean> }).pickMachine?.(activeChat.id, id)} />
                     </React.Suspense>
                   )}

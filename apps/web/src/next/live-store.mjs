@@ -335,7 +335,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
   // making: the create out, { op, agent, def: its saved defaults, id once claimed }, until its chat took them; starts: the last
   // good read of the saved New chats defaults.
-  let newSay = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
+  let newSay = null, newWhy = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
   // The front chat's switch and name (GET /front), read once the daemon answers and again when Settings saves the switch
   // ('p9:front'); null until read or on a P9 without it, so its button stays hidden.
   let front = null;
@@ -1202,6 +1202,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const newChat = ({ projectId = null, agent: asked = null, title = null, quiet = false, front: asFront = false, mode, folder } = {}) => {
     const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
     const agent = asked ?? (ids.includes(last) ? last : ids[0]), project = projectId || null;
+    newWhy = null;
     if (stopped || newBusy) return Promise.resolve(null);
     if (!quiet) dropLink(); // asked for now, so a link still waiting does not take over while it is made
     if (!ready || !ids.length) {
@@ -1209,7 +1210,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       newWait?.res(null); newSay = 'Connecting to the P9 daemon. Your new chat opens once it answers.'; emit();
       return new Promise(res => { newWait = { projectId, agent: asked, title, front: asFront, folder, res }; });
     }
-    if (!ids.includes(agent)) return Promise.resolve(null);
+    // An agent this P9 does not offer (asked for from another machine's list): said, not dropped. newWhy holds the last
+    // refusal's words for a quiet caller, which shows nothing here.
+    if (!ids.includes(agent)) { newWhy = 'P9 has no ' + (NAMES[agent] || agent) + ' agent to start this chat with.'; if (!quiet) { newSay = newWhy; emit(); } return Promise.resolve(null); }
     newBusy = true; if (!quiet) newSay = null; emit();
     // The saved defaults are read first, and the create carries its own op: the daemon's 'created' (which carries op) comes
     // before or after its answer, and whichever comes first applies them, so the row is never sendable without them.
@@ -1223,7 +1226,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         const id = r?.status === 201 && r.body?.conversation;
         if (stopped || !id) making = null;
         if (stopped) return null;
-        if (!id) { if (quiet) { emit(); return null; } newSay = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9').replace(/\.?$/, '.'); emit(); return null; }
+        if (!id) { newWhy = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9').replace(/\.?$/, '.'); if (!quiet) newSay = newWhy; emit(); return null; }
         // Claimed by its 'created' first: the row is the daemon's, and gone if something removed it since (an agent change's
         // delete); the answer never draws it again.
         if (m.id) { if (!chats.has(id)) return null; } else {
@@ -1445,6 +1448,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return true;
     },
     // The agents a new chat can start on: the daemon's list, the preload's until it answers (as newChat picks from).
+    newWhy: () => newWhy,
     startable: () => (agentList ?? preload?.agents ?? []).filter(a => /^[a-z0-9-]+$/.test(a?.id)).map(a => ({ id: a.id, name: NAMES[a.id] || a.name || a.id })),
     // Session controls' Stop sessions: the daemon's Stop all (every P9-owned agent, script and terminal); each chat's own
     // 'stopped' event draws it. One that did not finish says why in the bell.
