@@ -1252,7 +1252,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           if (!chats.has(id)) chats.set(id, { ...stubOf({ id, provider: agent, project, created: Date.now(), ...(typeof folder === 'string' && { folder }) }), loaded: true });
           claim(m, id);
         }
-        if (!quiet) openChat(id); return id;
+        // Words typed with no chat open (box '') are this chat's: the page moves them before it opens, as for a replaced chat.
+        if (!quiet) { swappers.forEach(fn => fn('', id)); openChat(id); } return id;
       });
     });
   };
