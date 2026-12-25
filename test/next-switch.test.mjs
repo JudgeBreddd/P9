@@ -8,7 +8,7 @@ import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
 import { A, B, N0, T0, ev, chunk, bridge, until, mine, openDist, sends, swapBridge } from './next-live-shared.mjs';
 
 const HIST = [ev(1, A, 'user', { text: 'Read the deploy log' }), chunk(2, A, 'It deployed at nine.'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
-const CHATS = [{ id: A, provider: 'codex', title: 'Deploy check', folder: '/w', project: null, created: T0, used: T0 + 3000, state: 'idle' },
+const CHATS = [{ id: A, provider: 'codex', title: 'Deploy check', folder: '/w', project: null, created: T0, used: T0 + 3000, said: T0 + 1000, state: 'idle' },
   { id: B, provider: 'codex', title: 'Planner', folder: '/w', project: null, created: T0 - 9e6, used: T0 - 9e6, state: 'idle' }];
 const AGENTS = [{ id: 'codex', name: 'Codex', modes: [] }, { id: 'claude', name: 'Claude', modes: [] }];
 const opt = (value, name) => ({ value, name });
@@ -44,6 +44,13 @@ async function open(t, { profiles = [], history = HIST, refuse = null, usage, li
 }
 const rows = s => s.models.map(m => [m.id, m.name, m.agentId, ...(m.off ? ['off'] : [])]);
 const divider = c => c.messages.find(m => m.switched)?.switched;
+
+// The list of several machines' chats sorts by saidAt (multi-store.mjs), so the live store must send it.
+test('a chat\'s row carries when you last wrote (saidAt), apart from its last event of any kind (usedAt)', { timeout: 30000 }, async (t) => {
+  const { chat } = await open(t);
+  assert.equal(chat().saidAt, HIST[0].at);
+  assert.equal(chat().usedAt, HIST.at(-1).at);
+});
 
 test('a started chat\'s menu lists the other agents, and a pick there asks before it switches the chat', { timeout: 30000 }, async (t) => {
   const { b, store, chat, switches } = await open(t);
