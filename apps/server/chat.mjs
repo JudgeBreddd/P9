@@ -43,6 +43,7 @@ import { counted, eachImage, openAsk, placed, NOTE_MAX } from './ledger.mjs';
 import { READ_MAX } from './delegate.mjs';
 import { shellEnd, shellStart } from './shell-edits.mjs';
 import { git } from './folder-copy.mjs';
+import { inFlight } from './git-switch.mjs';
 import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
@@ -4304,6 +4305,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // (its newest 'folder' event). of: only the chats it says yes to. archived: the archived ones instead.
       chatsAt: (of = () => true, archived = false) => db.prepare('SELECT id FROM conversations WHERE archived = ?').all(archived ? 1 : 0).filter((r) => of(r.id))
         .map((r) => { const at = lastFolder(r.id); return { id: r.id, folder: at?.folder, branch: at?.branch }; }).filter((r) => typeof r.folder === 'string'),
+      // Switch branch: whether a chat has work in flight, and each open chat that has, with the folders it works in (where it
+      // starts, and the git repository folder set for it) and its project's linked checkout.
+      chatWorking: (id) => api.working(id),
+      workingChats: () => Promise.all(db.prepare('SELECT * FROM conversations WHERE archived = 0').all().filter((r) => api.working(r.id)).map(async (r) => {
+        const repo = repoOf(r.id), start = await startOf(r).catch(() => null), linked = projects.githubOf(r.project)?.folder;
+        return { id: r.id, title: r.title, folders: [start, repo === null ? null : folderPath(repo)].filter((f) => typeof f === 'string'), linked: linked ? folderPath(linked) : null };
+      })),
       record: appendEvent, flush: flushChunks, publish, park: parkStrict,
       epoch: epochOf, // U11 hooks: the chat's newest user event's cursor, a hook's epoch
       gen: (id) => ({ stop: 0, turn: 0, ...gens.get(id) }), // and its lifecycle generation (above)
@@ -4708,6 +4716,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
     isLive: (id) => live.has(id),
+    working: (id) => { const c = row(id); return !!c && inFlight(c, api); }, // git-switch.mjs
     // The live chats, any chat mid-turn, stopping, moving or waiting for its usage limit to reset, and every chat above them:
     // all idle-stop and the memory guard read.
     liveFamily: () => { const waits = (id) => prefs.has('limit-wait:' + id) && limitWait(db, id), prefs = new Set(db.prepare("SELECT key FROM prefs WHERE key LIKE 'limit-wait:%'").all().map((r) => r.key));

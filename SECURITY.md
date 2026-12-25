@@ -2481,6 +2481,20 @@ answers whichever screen the window loaded (https or http only).
   act only on the chat's own folder. Each step in that folder keeps the card's checks (seen root, branch, head, stamp,
   the push question's token), and all of a repository's worktrees share its one-action-at-a-time lock (keyed by git's
   common folder), so two rows never fetch or push at once. The list offers no delete.
+- **Switch branch.** `GET /chat/:id/git/branches` lists the linked checkout's local branches and its `origin`'s
+  (`apps/server/git-switch.mjs`), each open in another worktree with that folder, and what stops a switch now. It writes
+  nothing: the remote is asked with `git ls-remote`, or its last fetched branches are given, marked stale.
+  `POST /chat/:id/git` with `{ action: 'switch-branch', root, branch, head, to }` switches that checkout. It needs the
+  project's linked checkout (`github-not-linked`) at the folder, branch and commit the list showed (`folder-moved`,
+  `branch-moved`), and is refused while this chat is working or handed off (`chat-working`), another open chat that starts
+  in that folder, has its repository set to it, or has no folder in the repository and is in a project linked to it is
+  (`folder-in-use`, with its name), a merge, rebase, cherry-pick, revert or bisect is unfinished (`in-progress`), anything is changed or untracked (`dirty`, `unmerged`), or the folder holds
+  commits on no branch (`detached-commits`). A branch open in another folder answers `branch-elsewhere` with it. `to` must
+  pass `git check-ref-format --branch` and not start with `-`. A branch only `origin` has is fetched by its full name
+  first, and all of this is checked again after. Git runs with `--no-overwrite-ignore`, so an ignored file the other
+  branch tracks stops the switch instead of being replaced. The repository's `post-checkout` hook runs, as in a terminal.
+  Not seen: a program the user or an ended shell left running there, a chat of another project, or one with its
+  own worktree of the repository, working there by full path, and a turn that starts while git is switching.
 - **Work on PR.** `POST /chat/:id/git` with `{ action: 'work-pr', number }` takes a PR number of 1 to 2147483647 (else 400 `bad-pr`) and
   needs the project's linked GitHub checkout (else 409 `github-not-linked`). It reads that PR from the linked repo and refuses one that is not open (`pr-closed`),
   whose head is in another repository (`pr-from-fork`), or whose branch fails `git check-ref-format --branch` or starts

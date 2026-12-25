@@ -11,6 +11,7 @@ import path from 'node:path';
 import { imageType, MAX_IMAGE } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
+import { createSwitch } from './git-switch.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
 // prMs: the PR read, from the request's arrival, inside the desktop's 60 s wait.
@@ -340,6 +341,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
 
   const refuse = (status, error, extra = {}) => ({ status, body: { error, ...extra } });
   const str = (v, max) => typeof v === 'string' && v.length <= max;
+  const switching = createSwitch({ look, run, read, folderOf, repoOf, treesOf, busy, link, refuse, str, actionMs: LIMITS.actionMs });
 
   // body: { action: 'commit', root, branch and head (the folder, branch and commit the card showed; head null when the
   // branch has no commit yet), stamp (the status's, of the staging the card saw), message, files (paths the card listed),
@@ -354,6 +356,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
     if (b.action === 'merge' || b.action === 'ready') return prAct(id, b);
     if (b.action === 'write') return write(id, b);
     if (b.action === 'switch-main') return switchMain(id, b);
+    if (b.action === 'switch-branch') return switching.act(id, b);
     if (b.action === 'work-pr') return workPr(id, b.number);
     if (b.action !== 'commit') return refuse(400, 'bad-action');
     if (!str(b.branch, 255)) return refuse(400, 'bad-branch');
@@ -1380,5 +1383,5 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   const flat = ({ status, body }) => ({ status, ...body });
   // What P9 changed on GitHub (or may have: 'merge-unknown') is read again at once.
   const told = (r) => { if (cache && r.status !== 409 && r.status !== 400) void cache.wrote(); return r; };
-  return { linkedRepo, mergeReference: (id, number, body) => mergeReference(id, number, body).then(told).then(flat), reference: (id, number, diff, kept) => reference(id, number, diff, kept).then(flat), fileDiff: (id, file) => fileDiff(id, file).then(flat), pulls: (id, wide, fresh) => pulls(id, wide, fresh).then(flat), artifacts: (id, number) => artifactsOf(id, number).then(flat), artifactPicture: (id, number, artifact, index) => artifactPicture(id, number, artifact, index).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(r => ['push', 'open-pr', 'merge', 'ready'].includes(body?.action) ? told(r) : r).then(flat) };
+  return { linkedRepo, mergeReference: (id, number, body) => mergeReference(id, number, body).then(told).then(flat), reference: (id, number, diff, kept) => reference(id, number, diff, kept).then(flat), fileDiff: (id, file) => fileDiff(id, file).then(flat), pulls: (id, wide, fresh) => pulls(id, wide, fresh).then(flat), artifacts: (id, number) => artifactsOf(id, number).then(flat), artifactPicture: (id, number, artifact, index) => artifactPicture(id, number, artifact, index).then(flat), status: (id, folder) => status(id, folder).then(flat), worktrees: (id) => worktrees(id).then(flat), branches: (id) => switching.list(id).then(flat), pr: (id) => pr(id).then(flat), act: (id, body) => act(id, body).then(r => ['push', 'open-pr', 'merge', 'ready'].includes(body?.action) ? told(r) : r).then(flat) };
 }
