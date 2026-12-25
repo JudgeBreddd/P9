@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { Many } from "./github-manage"
+import { TAP, TAPS } from "./github-review"
 
 type Label = { name: string; color: string | null }
 type Choices = { labels: Label[]; people: string[] }
@@ -120,15 +121,15 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat }: {
     }
     if (up.current) refresh()
   }
-  if (!v) return <div data-slot="issue-manage" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground pointer-coarse:*:data-[slot=issue-chat]:h-11">
+  if (!v) return <div data-slot="issue-manage" className={`flex flex-wrap items-center gap-2 text-xs text-muted-foreground ${TAPS}`}>
     {start}
-    {!answer ? <span role="status">Reading its labels and people…</span> : !tooOld(answer) && <><span role="alert">{reason(answer)}</span><Button type="button" variant="outline" size="xs" className="pointer-coarse:h-9" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></>}
+    {!answer ? <span role="status">Reading its labels and people…</span> : !tooOld(answer) && <><span role="alert">{reason(answer)}</span><Button type="button" variant="outline" size="xs" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></>}
     {error && <span role="alert" className="text-destructive">{error}</span>}
   </div>
 
   const open = v.state === "OPEN", can = v.can
   return <section aria-label="Manage" data-slot="issue-manage" className="flex flex-col gap-2">
-    <div className="flex flex-wrap items-center gap-2 pointer-coarse:[&>button]:h-11">
+    <div className={`flex flex-wrap items-center gap-2 ${TAPS}`}>
       {start}
       {can.edit && !d && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { const text = plain(v.text); pressed.current = true; put(at, { title: v.title, text, was: { title: v.title, text, version: v.version } }) }}>Edit</Button>}
       {can.label && <Many label="Labels" now={v.labels.map((l) => l.name)} all={v.choices.labels} off={busy} set={(name, on) => void run({ act: "label", name, on })} />}
@@ -215,7 +216,7 @@ export function NewIssue({ repos, first, call, openLink, made, close }: {
     <DialogContent data-slot="new-issue" data-github-pane="page" className="flex max-h-dvh flex-col gap-3 overflow-y-auto max-sm:h-dvh max-sm:max-w-none max-sm:content-start max-sm:rounded-none sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>New issue</DialogTitle>
-        <DialogDescription render={<div />} className="flex flex-wrap items-center gap-2 pointer-coarse:*:h-11">
+        <DialogDescription render={<div />} className={`flex flex-wrap items-center gap-2 ${TAPS}`}>
           {repos.length < 2 ? <span className="wrap-anywhere">{repo}</span> : <DropdownMenu>
             <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" disabled={d.busy} className="max-w-full min-w-0 text-foreground" />}><span className="sr-only">Repository: </span><span className="truncate">{repo}</span><ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-h-72 max-w-80 min-w-44 overflow-y-auto">
@@ -233,14 +234,14 @@ export function NewIssue({ repos, first, call, openLink, made, close }: {
         </DialogDescription>
       </DialogHeader>
       {!!v?.forms.length && <p data-slot="issue-forms" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">Its forms open on GitHub:
-        {v.forms.map((f) => <Button key={f.file} type="button" variant="link" size="xs" className="max-w-full min-w-0 shrink px-0 pointer-coarse:h-9" onClick={() => openLink(`https://github.com/${repo}/issues/new?template=${encodeURIComponent(f.file)}`)}><span className="truncate">{f.name}</span></Button>)}</p>}
+        {v.forms.map((f) => <Button key={f.file} type="button" variant="link" size="xs" className={`max-w-full min-w-0 shrink px-0 ${TAP}`} onClick={() => openLink(`https://github.com/${repo}/issues/new?template=${encodeURIComponent(f.file)}`)}><span className="truncate">{f.name}</span></Button>)}</p>}
       <Fields at={NEW} d={d} />
-      {v?.triage && <div className="flex flex-wrap gap-2">
+      {v?.triage && <div className={`flex flex-wrap gap-2 ${TAPS}`}>
         <Many label="Labels" now={mine.labels} all={v.choices.labels} off={!!d.busy} set={(name, on) => patch(NEW, { labels: toggled(mine.labels, name, on) })} />
         <Many label="Assigned to" now={mine.assignees} all={people(v.choices)} off={!!d.busy} set={(name, on) => patch(NEW, { assignees: toggled(mine.assignees, name, on) })} />
       </div>}
       {v ? <p data-slot="posts-as" className="text-xs wrap-anywhere text-muted-foreground">{v.enabled ? <>Posts as <b className="font-medium text-foreground">{v.account}</b> on {repo}, which is <b className="font-medium text-foreground">{open ? "public" : v.visibility.toLowerCase()}</b>: {open ? "anyone can read it." : "only people with access can read it."}</> : WHY["issues-off"]}</p>
-        : failed ? <div className="flex flex-wrap items-center gap-2 text-sm"><p role="alert">{tooOld(failed) ? WHY["daemon-outdated"] : reason(failed)}</p><Button type="button" variant="outline" size="xs" className="pointer-coarse:h-9" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></div>
+        : failed ? <div className="flex flex-wrap items-center gap-2 text-sm"><p role="alert">{tooOld(failed) ? WHY["daemon-outdated"] : reason(failed)}</p><Button type="button" variant="outline" size="xs" className={TAP} onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></div>
         : <p role="status" className="text-xs text-muted-foreground">Reading the repository…</p>}
       {d.error && <p role="alert" data-slot="new-issue-error" className="text-sm wrap-anywhere text-destructive">{d.error}</p>}
       <div className="flex gap-2 pointer-coarse:*:h-11">

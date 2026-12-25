@@ -26,6 +26,7 @@ async function openPage(t, { server, browser }, { phone = false, issue = {}, fre
       if (action === 'list') return { status: 200, body: { conversations: g.list, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: g.projects } };
       if (action === 'events' && body.only) return { status: 200, body: { events: g.history.filter((e) => body.only.includes(e.conversation)), cursor: 8 } };
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
       if (action === 'create') { window.made.push(body.project); return { status: 201, body: { conversation: 'chat-new' } }; }
       if (action === 'githubPulls') return window.wide[body.id];

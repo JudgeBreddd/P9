@@ -6,7 +6,7 @@ import { GithubComments, type CommentsAnswer } from "./github-comments"
 import { GithubIssue, type IssueAnswer } from "./github-issue"
 import { GithubManage, type ManageAnswer } from "./github-manage"
 import { PersonalMarks } from "./github-marks"
-import { GithubReview, type ReviewAnswer } from "./github-review"
+import { GithubReview, TAP, TAPS, type ReviewAnswer } from "./github-review"
 import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
 import { refStateWord, refTone } from "./github-ref-state.mjs"
@@ -32,6 +32,11 @@ export type ReferenceResult = {
   canMerge?: boolean
   head?: string
   checks: Check[] | null
+  checksState?: string | null
+  mergeable?: string | null
+  mergeState?: string | null
+  conflictFiles?: string[] | null
+  conflictFilesCut?: boolean
   comments: { id: number; body: string; author: string; path?: string; at?: string | null; association?: string | null }[]
   commentsIncomplete: boolean
   author?: string
@@ -134,7 +139,7 @@ const trusted = (c: Comment) => WRITERS.includes(c.association ?? "")
 const outcomes = (later: Comment[]) => {
   const said = new Map<number, string>()
   for (const c of later.filter(trusted)) {
-    for (const m of c.body.matchAll(/^[ \t]*(\d+)[ \t]+(fixed|no change|skipped)\b/gim)) said.set(Number(m[1]), outcomeWord(m[2].toLowerCase()))
+    for (const m of c.body.matchAll(/^[ \t]*(?:[-*][ \t]+)?(\d+)[ \t]+(fixed|no change|skipped)\b/gim)) said.set(Number(m[1]), outcomeWord(m[2].toLowerCase()))
     for (const f of findingsOf(c.body) ?? []) if (f.outcome) said.set(f.n, outcomeWord(f.outcome))
   }
   return said
@@ -176,6 +181,28 @@ ${block}
 ${fence}`
 }
 
+// On a narrow screen a finding's file may wrap and its words go on their own row under it: beside a long file name they
+// had no width left and broke after every letter.
+const NARROW_FILE = "max-sm:justify-self-start max-sm:min-w-0 max-sm:text-left max-sm:whitespace-normal max-sm:wrap-anywhere"
+
+// The files in conflict: three, then a count that opens the rest in place. The open list scrolls, so the tabs keep their room,
+// and "Show fewer" stays in view under it. The count is one button open and closed, so it keeps the keyboard's focus.
+function Conflicts({ files, cut, github }: { files: string[]; cut: boolean; github: () => void }) {
+  const [all, setAll] = React.useState(false)
+  const rest = files.length > 4 ? files.length - 3 : 0, open = all && !!rest
+  // Open, the list is the first thing to give room back when the view is short (data-all: the header may shrink then).
+  return <div data-slot="pr-conflicts" data-all={open || undefined} className={cn("flex min-h-0 flex-col items-start gap-2 pt-0.5 text-xs", open && "pb-1")}>
+    <div className={cn("flex self-stretch", open ? "min-h-0 flex-col items-start gap-2" : "flex-wrap items-baseline gap-x-2 gap-y-1")}>
+      <span className="font-medium text-(--status-red)">Resolve {cut && "more than "}{files.length} {files.length === 1 ? "conflict" : "conflicts"}:</span>
+      <div className={open ? "flex max-h-[20dvh] min-h-10 flex-wrap gap-x-2 gap-y-1 self-stretch overflow-y-auto rounded-md border border-border px-2 py-1" : "contents"}>
+        {(rest && !open ? files.slice(0, 3) : files).map((f) => <code key={f} className="font-mono text-foreground wrap-anywhere">{f}</code>)}
+      </div>
+      {!!rest && <Button type="button" variant="link" size="xs" aria-expanded={open} className={cn("h-auto shrink-0 p-0 text-link", TAP)} onClick={() => setAll(!open)}>{open ? "Show fewer" : `and ${rest} more`}</Button>}
+    </div>
+    {cut && <p className="shrink-0 text-muted-foreground">Only the first {files.length} are listed here. <Button type="button" variant="link" size="xs" className={cn("h-auto p-0 text-link", TAP)} onClick={github}>Open on GitHub</Button> shows the rest.</p>}
+  </div>
+}
+
 function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Comment[]; jump?: (file: string) => void; Markdown: MarkdownView; end?: React.ReactNode }) {
   const [raw, setRaw] = React.useState(false)
   const findings = React.useMemo(() => findingsOf(c.body), [c.body])
@@ -190,12 +217,12 @@ function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Com
       <Markdown text={c.body.split(/\n\s*\n/)[0]} github />
       <ul aria-label="Review findings" className="flex flex-col">{findings.map((f) => {
         const done = settled(f, said) ?? "open"
-        return <li key={f.n} className="flex items-baseline gap-2 border-t border-border/60 py-1.5">
+        return <li key={f.n} className="flex items-baseline gap-2 border-t border-border/60 py-1.5 max-sm:grid max-sm:grid-cols-[1.25rem_minmax(0,1fr)_auto] max-sm:gap-y-0.5">
           <span className="w-5 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">{f.n}</span>
-          {f.file && (jump ? <Button type="button" variant="ghost" size="xs" className="h-auto shrink-0 p-0 font-mono text-link" onClick={() => jump(f.file!)}>{f.file}</Button>
-            : <span className="shrink-0 font-mono text-xs text-link">{f.file}</span>)}
-          <span className="min-w-0 flex-1 break-words">{f.summary}</span>
-          <span className={cn("shrink-0 font-mono text-xs", done === "fixed" ? "text-success" : "text-muted-foreground")}>{done}</span>
+          {f.file && (jump ? <Button type="button" variant="ghost" size="xs" className={cn("h-auto shrink-0 p-0 font-mono text-link", NARROW_FILE)} onClick={() => jump(f.file!)}>{f.file}</Button>
+            : <span className={cn("shrink-0 font-mono text-xs text-link", NARROW_FILE)}>{f.file}</span>)}
+          <span className="min-w-0 flex-1 break-words max-sm:col-span-2 max-sm:col-start-2 max-sm:row-start-2">{f.summary}</span>
+          <span className={cn("shrink-0 font-mono text-xs max-sm:col-start-3 max-sm:row-start-1", done === "fixed" ? "text-success" : "text-muted-foreground")}>{done}</span>
         </li>
       })}</ul>
     </>}</div>
@@ -247,6 +274,9 @@ export function FileDiff({ file, target = null, bare }: { file: FilePatch; targe
 
 export type MarkdownView = React.ComponentType<{ text: string; github?: boolean }>
 type Tab = "overview" | "diff" | "checks" | "comments" | "commits" | "artifacts"
+const FAIL_CHECK = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"])
+const RUN_CHECK = new Set(["PENDING", "EXPECTED", "IN_PROGRESS", "QUEUED", "WAITING", "REQUESTED"])
+const STATE_BORDER: Record<string, string> = { purple: "border-(--status-purple)/40", red: "border-(--status-red)/40", green: "border-(--status-green)/40", blue: "border-link/40", grey: "border-border" }
 
 // Work on PR's refusals the git messages do not already say.
 const WORK_WHY: Record<string, string> = {
@@ -315,6 +345,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   const [attempt, setAttempt] = React.useState(0)
   const [sameChat, setSameChat] = React.useState(false) // the review's Ask goes to this chat too: one Ask is enough
   const [picks, setPicks] = React.useState(0) // the review's chat was chosen by hand: Continue goes there
+  const [branchInfo, setBranchInfo] = React.useState<{ ahead: number | null; behind: number | null; base: string } | null>(null)
   const [tab, setTab] = React.useState<Tab>("overview")
   const [talk, setTalk] = React.useState(false) // an issue's Comments tab was opened: read then (a pull request's at once, for PersonalMarks), and kept
   const [said, setSaid] = React.useState<{ comments: { id: string | number; body: string; author: string }[]; cut: boolean; old: boolean } | null>()
@@ -345,8 +376,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
       else if (why) toast.add({ title: `Pull request #${number}: the message was not sent`, description: why, type: "error" })
     })
   }
-  // The pull request's artifacts, read once it is on screen, and again for a new head commit. No tab until there are some
-  // or the read failed, and none on a P9 too old to read them.
+  // The pull request's artifacts, read once it is on screen, and again for a new head commit. The tab shows their count, 0 too, once
+  // they are read or the read failed; none on a P9 too old to read them.
   const [art, setArt] = React.useState<GithubAnswer | null>(null)
   const [artAttempt, setArtAttempt] = React.useState(0)
   const [readingArt, setReadingArt] = React.useState(false)
@@ -390,8 +421,16 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
     if (!item?.head) return
     setMerging(true)
     setMergeError("")
-    const reply = await merge({ repo: item.repo, prHead: item.head, ...(confirmation && { confirm: confirmation.token }) })
-    setMerging(false)
+    let reply: GithubAnswer = {}
+    try {
+      reply = await merge({ repo: item.repo, prHead: item.head, ...(confirmation && { confirm: confirmation.token }) })
+    } catch {
+      setMergeAsk(null)
+      setMergeError("P9 did not answer.")
+      return
+    } finally {
+      setMerging(false)
+    }
     if (reply.body?.error === "confirm-merge") {
       setMergeAsk(reply.body as MergeConfirmation)
     } else {
@@ -401,7 +440,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
         setAttempt((n) => n + 1)
       } else {
         const why = reply.body?.error ?? ""
-        setMergeError(messages[why] ?? (GIT_WHY as Record<string, string>)[why] ?? "GitHub did not confirm the merge.")
+        setMergeError(why === "step-failed" ? failText(reply) : messages[why] ?? (GIT_WHY as Record<string, string>)[why] ?? "GitHub did not confirm the merge.")
         // new commits since this was read: read the PR again so the next Merge pins the new head
         if (why === "pr-moved") setAttempt((n) => n + 1)
       }
@@ -410,14 +449,70 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   const startWork = () => { setWorking(true); setWorkError(""); void work(workNote !== "").catch(() => "P9 did not answer.").then((why) => {
     setWorking(false); setWorkError(typeof why === "string" ? why : ""); setWorkNote(typeof why === "object" && why ? why.note : "") }) }
   const pull = item?.kind === "pull"
-  // The state chip: blue open, green merged, plain draft or closed.
-  const [stateWord, stateTone] = !item ? ["", ""] : item.state === "MERGED" ? ["Merged", "border-success/40 text-success"]
-    : item.draft ? ["Draft", "border-border text-muted-foreground"] : item.state === "OPEN" ? ["Open", "border-link/40 text-link"] : ["Closed", "border-border text-muted-foreground"]
+  const rollup = item?.checksState !== undefined ? item.checksState
+    : !item?.checks?.length ? null
+    : item.checks.some((c) => FAIL_CHECK.has(c.state)) ? "FAILURE"
+    : item.checks.some((c) => RUN_CHECK.has(c.state)) ? "PENDING"
+    : "SUCCESS"
+  const prTone = item ? refTone({ kind: item.kind, state: item.state, draft: item.draft, checks: rollup, mergeable: item.mergeable ?? null }, true) : "blue"
+  const stateWord = !item ? "" : item.state === "MERGED" ? "Merged" : item.draft ? "Draft" : item.state === "OPEN" ? "Open" : "Closed"
+  const frontStatus = React.useMemo(() => {
+    if (!item || !pull) return null
+    const list = item.checks ?? []
+    let passed = 0, failed = 0, running = 0
+    for (const c of list) {
+      if (FAIL_CHECK.has(c.state)) failed++
+      else if (RUN_CHECK.has(c.state)) running++
+      else passed++
+    }
+    const total = list.length
+    const rollupFailed = item.checksState === "FAILURE" || item.checksState === "ERROR"
+    const rollupRunning = item.checksState === "PENDING" || item.checksState === "EXPECTED"
+    const checksText = failed > 0 ? `${failed} ${failed === 1 ? "check" : "checks"} failing${total > failed ? ` (${passed}/${total} passing)` : ""}`
+      : rollupFailed ? "Checks failing"
+      : running > 0 ? `${running} ${running === 1 ? "check" : "checks"} running${passed > 0 ? ` (${passed}/${total} passing)` : ""}`
+      : rollupRunning ? "Checks running"
+      : total > 0 ? `Checks passing (${total}/${total})`
+      : item.checksState === "SUCCESS" ? "Checks passing"
+      // Not read (GitHub's detail read failed) is not the same as none.
+      : item.checks == null && item.checksState == null ? ""
+      : "No checks"
+    const checksTone = failed > 0 || rollupFailed ? "text-(--status-red)"
+      : running > 0 || rollupRunning ? "text-(--status-amber)"
+      : total > 0 || item.checksState === "SUCCESS" ? "text-(--status-green)" : "text-muted-foreground"
+    const conflicting = item.mergeable === "CONFLICTING" || item.mergeState === "DIRTY"
+    const base = branchInfo?.base || item.base || "base"
+    let readyText = "", readyTone = "text-muted-foreground"
+    if (item.state === "OPEN") {
+      if (item.draft) { readyText = "Draft"; readyTone = "text-muted-foreground" }
+      else if (conflicting) { readyText = `Has conflicts with ${base}`; readyTone = "text-(--status-red)" }
+      else if (failed > 0 || rollupFailed) { readyText = "Not ready: checks failing"; readyTone = "text-(--status-red)" }
+      // Behind is said once: by the count beside it when that is known.
+      else if (item.mergeState === "BEHIND" && !branchInfo?.behind) { readyText = `Behind ${base}`; readyTone = "text-(--status-amber)" }
+      else if (running > 0 || rollupRunning) { readyText = "Waiting on checks"; readyTone = "text-(--status-amber)" }
+      else if (item.mergeState === "BLOCKED") { readyText = "Blocked"; readyTone = "text-(--status-amber)" }
+      else if (item.mergeState === "CLEAN" || item.mergeState === "HAS_HOOKS" || ((!item.mergeState || item.mergeState === "UNKNOWN") && item.mergeable === "MERGEABLE" && (item.checksState === "SUCCESS" || (total > 0 && failed === 0 && running === 0)))) { readyText = "Ready to merge"; readyTone = "text-(--status-green)" }
+    }
+    const ahead = branchInfo?.ahead ?? null
+    const behind = branchInfo?.behind ?? null
+    let branchText = "", branchTone = "text-muted-foreground"
+    if (item.state === "OPEN" && (ahead != null || behind != null)) {
+      if (behind != null && behind > 0) {
+        branchText = `${ahead != null ? `${ahead} ahead, ` : ""}${behind} behind ${base}`
+        branchTone = "text-(--status-amber)"
+      } else if (behind === 0) {
+        branchText = ahead != null ? `${ahead} ahead · up to date with ${base}` : `Up to date with ${base}`
+      } else if (ahead != null) {
+        branchText = `${ahead} ahead of ${base}`
+      }
+    }
+    return { checksText, checksTone, readyText, readyTone, branchText, branchTone, conflicting, conflicts: item.conflictFiles ?? null }
+  }, [item, pull, branchInfo])
   // A P9 too old for this read has no such route: a linked machine's, or a phone's, answers a 404 with no word for it.
   const tooOld = art?.body?.error === "daemon-outdated" || (art?.status === 404 && !art.body?.error)
   const tabs: [Tab, string, number?][] = pull
     ? [["overview", "Overview"], ["diff", "Diff"], ["checks", "Checks", item.checks?.length], ["comments", "Comments", said?.comments.length ?? item.comments.length], ["commits", "Commits", item.commits?.length],
-      ...(art && !tooOld && (!artList || artList.length || tab === "artifacts") ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
+      ...(art && !tooOld ? [["artifacts", "Artifacts", artList?.length] as [Tab, string, number?]] : [])]
     : [["overview", "Overview"], ["comments", "Comments", said?.comments.length ?? item?.comments.length]]
   const tabRow = <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className={cn("flex gap-1 overflow-x-auto max-sm:gap-0", pull ? "min-w-0 flex-1" : "shrink-0 border-b border-border")}>
     {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true); if (k === "checks") setRan(true) }}
@@ -427,12 +522,13 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   </div>
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent data-slot="github-reference" data-github-pane={pane} className="flex max-h-dvh flex-col gap-3 max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
-        <DialogHeader>
+      <DialogContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col gap-3 max-sm:h-dvh max-sm:gap-2 max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
+        {/* With the whole conflict list open the tab's content keeps 120px: the list shrinks first, then the header scrolls. */}
+        <DialogHeader className="-mx-1 px-1 has-[[data-all]]:min-h-24 has-[[data-all]]:overflow-y-auto">
           <DialogTitle className="pr-8 break-words">{item ? <><span className="text-link">#{number}</span> {item.title}</> : `GitHub reference #${number}`}</DialogTitle>
           <DialogDescription render={<div />} data-slot="pr-header" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             {item && <>
-              <span data-slot="pr-state" className={cn("rounded-full border px-2 py-0.5 font-medium", stateTone)}>{stateWord}</span>
+              <span data-slot="pr-state" data-pr-tone={prTone} className={cn("rounded-full border px-2 py-0.5 font-medium", STATE_BORDER[prTone] ?? "border-border")}>{stateWord}</span>
               {item.author && <span className="font-medium text-foreground">{item.author}</span>}
               {pull && item.branch && <span className="font-mono text-link">{`${item.branch} → ${item.base ?? "?"}`}</span>}
               {item.opened && <span>opened {day(item.opened)}</span>}
@@ -443,6 +539,13 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
               <span className="text-muted-foreground">{item.repo}</span>
             </>}
           </DialogDescription>
+          {frontStatus && <div data-slot="pr-status" className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs">
+            {frontStatus.checksText && <Button type="button" variant="ghost" size="xs" data-slot="pr-status-checks" className={cn("h-auto px-0 py-0 font-medium hover:bg-transparent hover:underline", TAP, frontStatus.checksTone)}
+              onClick={() => { setTab("checks"); setRan(true) }}>{frontStatus.checksText}</Button>}
+            {frontStatus.readyText && <span data-slot="pr-status-ready" className={cn("font-medium", frontStatus.readyTone)}>{frontStatus.readyText}</span>}
+            {frontStatus.branchText && <span data-slot="pr-status-branch" className={frontStatus.branchTone}>{frontStatus.branchText}</span>}
+          </div>}
+          {frontStatus?.conflicting && !!frontStatus.conflicts?.length && <Conflicts files={frontStatus.conflicts} cut={!!item?.conflictFilesCut} github={() => openLink(item!.url)} />}
         </DialogHeader>
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !item && <div>
@@ -450,7 +553,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
         </div>}
         {item && <>
-          <div data-slot="pr-actions" className="flex flex-wrap gap-2 pointer-coarse:*:h-11">
+          <div data-slot="pr-actions" className={cn("flex flex-wrap gap-2", TAPS)}>
             {back && <Button type="button" variant="ghost" size="sm" onClick={back}>All pull requests</Button>}
             <Button type="button" variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
             {pull && item.state === "OPEN" && <Button type="button" variant="outline" size="sm" data-slot="pr-work" disabled={working} onClick={startWork}>
@@ -465,6 +568,28 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
                 {saying === "fix" ? "Sending…" : `Fix findings (${toFix.length})`}</Button>}
             </>}
           </div>
+          {mergeAsk && <section aria-label="Confirm merge" className="flex shrink-0 flex-col gap-2 rounded-lg border border-border p-3">
+            <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
+            <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
+              {/* Focus lands on Cancel: a second Enter on "Merge pull request…" must never merge. */}
+              <Button type="button" variant="ghost" size="sm" autoFocus disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
+            </div>
+          </section>}
+          {mergeError && <p role="alert" data-slot="pr-merge-error" className="shrink-0 text-sm text-destructive">{mergeError}</p>}
+          {merged && <p role="status" className="shrink-0 text-sm">Merged pull request #{number}.</p>}
+          {!!toFix?.length && <ul aria-label="Findings to fix" data-slot="pr-open-findings" className="flex max-h-36 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-border px-3 py-2 text-xs">
+            {toFix.map((f) => { const [, folder, name, line] = /^(.*\/)?(.*?)(:\d+)?$/.exec(f.file ?? "") ?? []; return <li key={f.n} className="flex items-baseline gap-2">
+              <span className="w-4 shrink-0 text-right font-mono text-muted-foreground tabular-nums">{f.n}</span>
+              {f.file && <Button type="button" variant="ghost" size="xs" className="h-auto min-w-0 shrink gap-0 p-0 font-mono text-link sm:max-w-[60%]" onClick={() => jump(f.file!)}>
+                {/* The folder part gives way first, then the file's name; the line number, which says where, is never cut. Not
+                    a cut from the front by text direction: browsers do not agree on which end of the path that keeps. */}
+                {folder && <span className="truncate">{folder}</span>}
+                <span className="flex max-w-full shrink-0"><span className="truncate">{name}</span>{line && <span className="shrink-0">{line}</span>}</span></Button>}
+              <span className="min-w-16 flex-1 truncate text-foreground">{f.summary}</span>
+            </li> })}
+          </ul>}
           {(item.kept || item.failed) && <div data-slot="pr-kept" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <p role="status">{item.kept && `As read ${span(item.age ?? 0)} ago. `}{!item.failed ? "Reading GitHub…" : `Not read again: ${messages[item.failed] ?? "GitHub did not answer."}`}</p>
             {item.failed && <Button type="button" variant="outline" size="xs" onClick={() => { setAnswer((was) => was && { ...was, body: { ...was.body, failed: undefined } as GithubAnswer["body"] }); setAttempt((n) => n + 1) }}>Retry</Button>}
@@ -473,25 +598,15 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           {pull && item.head && !item.kept && <GithubReview number={number} repo={item.repo} head={item.head} open={item.state === "OPEN"} author={item.author} chatId={chat} call={review} unarchive={unarchive}
             openChat={openChat} refresh={() => setAttempt((n) => n + 1)} found={setSameChat} picked={() => setPicks((n) => n + 1)} />}
           {pull && item.head && !item.kept && <GithubManage key={picks} repo={item.repo} head={item.head} state={item.state} carryOn={carryOn} call={manage} unarchive={unarchive}
-            openChat={openChat} refresh={() => setAttempt((n) => n + 1)} startChat={working ? undefined : startWork} />}
+            openChat={openChat} refresh={() => setAttempt((n) => n + 1)} startChat={working ? undefined : startWork} onBranch={setBranchInfo} />}
           {!pull && !item.kept && <GithubIssue repo={item.repo} number={number} call={issue} stamp={attempt} refresh={() => setAttempt((n) => n + 1)} startChat={startIssue} />}
           {say && !toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
           {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}
           {workNote && <p role="status" data-slot="pr-work-note" className="text-sm text-link">{workNote}</p>}
-          {mergeAsk && <section aria-label="Confirm merge" className="flex flex-col gap-2 rounded-lg border border-border p-3">
-            <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
-            <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
-            <div className="flex gap-2">
-              <Button type="button" size="sm" disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
-              <Button type="button" variant="ghost" size="sm" disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
-            </div>
-          </section>}
-          {mergeError && <p role="alert" className="text-sm text-destructive">{mergeError}</p>}
-          {merged && <p role="status" className="text-sm">Merged pull request #{number}.</p>}
           {pull ? <PersonalMarks key={`${item.repo}#${number}`} repo={item.repo} number={number} body={item.body ?? ""} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || (item.body ?? "").length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
             retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { setTarget(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }}>{tabRow}</PersonalMarks> : tabRow}
-          <div ref={panel} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm">
+          <div ref={panel} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 text-sm group-has-[[data-all]]/pr:min-h-30">
             {tab === "overview" && (item.body ? <div data-pr-text="overview"><Markdown text={item.body} github /></div> : <p className="text-muted-foreground">No description.</p>)}
             {pull && ran && <div hidden={tab !== "checks"}><GithubChecks head={item.head ?? ""} checks={item.checks} call={checks} stamp={attempt} showing={tab === "checks"} refresh={() => setAttempt((n) => n + 1)} openLink={openLink} /></div>}
             {(talk || pull) && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} pull={pull} call={comments} onRead={setSaid} stamp={attempt} jump={pull ? jump : undefined}
