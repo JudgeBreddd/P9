@@ -2606,6 +2606,19 @@ answers whichever screen the window loaded (https or http only).
     text or a comment, which anyone can write.
   - *A label* must be one the repository has, and a person one it offers. An answer from GitHub that never came is read
     back or reported as unknown, never as done.
+- **Issues.** `GET /chat/:id/github/:number/issue` reads an issue's title, text, labels, people and state, and `POST` changes
+  one thing at a time: a label, an assignee, the title and text, close (done or not planned) or reopen. With `new` as the
+  number, the read gives what a new issue needs and the `POST` makes one (desktop and phone). Only repositories linked to
+  a project; no agent tool reaches the route and a chat's own token does not open it.
+  - *Who and where.* Each send names the repository and the account the view showed, and a new issue also whether the
+    repository was public or private. If any of them has changed, nothing is sent.
+  - *An edit* names the text it was made from. Changed on GitHub since, it is refused and yours stays in the box.
+  - *Once.* A second press, or a retry after an answer that never came, finds the issue already made instead of making
+    another, unless that one was closed since. When GitHub does not list the account's newest issues, nothing is sent.
+    An answer that never came is read back or reported as unknown, never as done.
+  - *Close* asks first. The confirm is bound to the account, repository, number and reason. The rest can be undone.
+  - *A label* must be one the repository has, and a person one it offers. A form template opens on GitHub.
+  - *Start a chat* puts only the issue's number in a new chat's message box, and nothing goes until you send it.
 - **Pull request comments.** `GET /chat/:id/github/:number/comments` reads a pull request's review threads, reviews and
   comments, or an issue's comments, and `POST` carries your Reply, Resolve or Unresolve, Comment and 👍 (desktop and
   phone), as the signed-in `gh` account. No agent tool reaches the route and a chat's own token does not open it.
@@ -2634,6 +2647,12 @@ answers whichever screen the window loaded (https or http only).
   Dismiss stops one mark counting in that pull request, on every device that opens this P9. P9 keeps only a SHA-256 of the mark and
   its whole line (prefs `pr-dismissed:<repo>#<number>`, `GET`/`POST /pr-dismissed`, the newest 2,000), so a changed line
   is flagged again. No agent tool reads or sets it, and a list that cannot be read hides nothing.
+- **Pull request files.** `GET /chat/:id/github/:number/files` reads which files you ticked Viewed on GitHub, `?notes=1` the
+  pull request's open CodeQL notes, and `POST` carries one tick (desktop and phone), as the signed-in `gh` account. No agent
+  tool reaches the route and a chat's own token does not open it. A tick is GitHub's own Viewed box: it approves nothing,
+  tells no chat and is not asked about first. It is pinned to the commit you were shown and stops if newer ones came; one
+  that meets a push on its way is taken back, and the view says so if it could not be. The notes are drawn as plain text, and
+  "No CodeQL notes" shows only once CodeQL has read the newest commit, in every language it reads on the default branch.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),

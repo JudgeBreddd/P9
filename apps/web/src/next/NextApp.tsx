@@ -1161,10 +1161,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [store])
   const deleteProject = React.useCallback((id: string) => (store as unknown as { deleteProject: (id: string) => Promise<{ status?: number; body?: { moved?: string[] } }> }).deleteProject(id), [store])
   const runners = React.useCallback(() => (store as { runners?: () => Runners }).runners?.() ?? { agents: [], profiles: [] }, [store])
-  const activeChat = chats.find((c) => c.id === snap.activeChatId) ?? chats[0]
+  // Words typed with no chat open keep their box when another window's chat comes in: it is shown once it is picked. The chat
+  // New chat made has the words already (onReplaced), so it is shown at once.
+  const movedRef = React.useRef(new Map<string, string>()), typedRef = React.useRef(false)
+  typedRef.current = !snap.activeChatId && (typedRef.current || !!drafts[""]?.text)
+  const activeChat = chats.find((c) => c.id === (snap.activeChatId ?? movedRef.current.get(""))) ?? (typedRef.current ? undefined : chats[0])
   // A send would wait on this phone (the store's sendMessage test): offline, or behind a message already waiting.
   const queuedHere = liveAway || !!activeChat?.messages?.some((m) => m.held?.id.startsWith("local:"))
   shownChat.id = activeChat?.id ?? null
+  if (!pane) shownChat.typed = typedRef.current
   if (!pane) shownChat.call = (store as unknown as { chatCall?: typeof shownChat.call }).chatCall ?? null
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
   const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
@@ -1193,20 +1198,30 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!project) return
     setMacroEdit({ project, macro: id ? project.macros.find((m: { id: string }) => m.id === id) ?? null : null })
   }
+  // The machine this window was loaded from (the first answer): its chats say nothing of a remote being switched to.
+  const loadedFrom = React.useRef<string | null>(null)
+  const readyNow = React.useRef(liveReady)
+  React.useEffect(() => { readyNow.current = liveReady }, [liveReady])
   const askNow = React.useRef(() => {})
   React.useEffect(() => {
     const bridge = (window as { p9?: { getStatus?: () => Promise<Status> } }).p9
     if (!bridge?.getStatus || pane) return
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false, shown = ""
-    const ask = () => void bridge.getStatus!().catch(() => ({ status: "unavailable" }) as Status).then(async (r) => {
+    const ask = () => void bridge.getStatus!().catch(() => null).then(async (answer) => {
+      const r = answer ?? ({ status: "unavailable" } as Status)
       const words = await import("../daemon-label.mjs").catch(() => null) // its own file, so the first draw does not wait for it
       if (gone) return
       const ok = r.status === "ok", remote = r.mode === "server"
-      if (words && (!remote || ok || shown !== r.host)) {
-        const [text, title] = words.daemonLabel(r)
-        setDaemon({ text, title, remote: remote && ok ? r.host : undefined, background: r.background })
+      if (answer) loadedFrom.current ??= remote ? r.host ?? "" : "" // a failed ask names no machine
+      // Main stopped there until Try again: the line says why, also on a remote shown connected.
+      const stopped = remote && !!words?.STOPPED.test(r.error ?? "")
+      // Its chats are in: it was reached, whatever an older status still says.
+      const up = ok || (remote && !stopped && !!r.host && r.host === loadedFrom.current && readyNow.current)
+      if (words && (!remote || ok || stopped || shown !== r.host)) {
+        const [text, title] = words.daemonLabel(remote && up ? { ...r, status: "ok" } : r)
+        setDaemon({ text, title, remote: remote && up ? r.host : undefined, background: r.background })
       }
-      if (remote && ok) shown = r.host ?? ""
+      if (remote && up) shown = r.host ?? ""
       // One timer: an ask now that answers while a timed ask is out does not start a second loop.
       clearTimeout(timer)
       if (remote) setRemote(r)
@@ -1339,10 +1354,26 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     beforeLogin.add(signIn)
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Words typed (or kept) with no chat open go to the chat the first list opens, after its own draft, in the draw that
+  // shows it. Once: with none opened (no chats, or a New chat waits for them) they stay in the box of no chat.
+  const listDrawn = React.useRef(false)
+  React.useLayoutEffect(() => {
+    if (listDrawn.current || !keptIds || !liveReady) return
+    listDrawn.current = true
+    const w = drafts[""], id = snap.activeChatId
+    if (w && id) setDrafts(({ "": _, ...all }) => {
+      const was = all[id]
+      return { ...all, [id]: !was || empty(was) ? { ...was, ...w } : { ...was, text: [was.text, w.text].filter(Boolean).join("\n"), names: [...(was.names ?? []), ...(w.names ?? [])] } }
+    })
+  })
+  // The chat shown because it is the only one, or the first, is opened, so the next one to come in does not take its place.
+  // Not under a project's page, which opening a chat closes.
+  const showsUnopened = !pane && isLive && liveReady && !snap.activeChatId && !projectPage && activeChat?.id
+  React.useEffect(() => { if (showsUnopened) store.selectChat(showsUnopened) }, [showsUnopened, store])
   React.useEffect(() => {
     if (!keptIds || !liveReady || liveError || chatsIn === false) return
     setKeptIds(null)
-    const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => !have.has(id))
+    const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => id && !have.has(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
   }, [keptIds, liveReady, liveError, chatsIn, chats])
   const keptWas = React.useRef<Record<string, Draft>>({})
@@ -1455,8 +1486,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const mod = await import("../phone-link.mjs").catch(() => null)
     setPhone({ id, html: mod ? mod.phoneDialogBody(r?.status === 200 ? r.body.remoteOrigin : "", id) : null })
   }
-  const patchDraft = (fn: (d: Draft) => Draft, id = activeId) =>
+  const patchDraft = (fn: (d: Draft) => Draft, id = activeId) => {
+    while (movedRef.current.has(id)) id = movedRef.current.get(id)! // a key pressed after its box moved and before the page drew that
     setDrafts((all) => ({ ...all, [id]: fn(all[id] ?? { text: "", chips: [] }) }))
+  }
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   const addText = (t: string, id?: string) => patchDraft((d) => ({ ...d, text: d.text ? d.text + "\n" + t : t }), id)
   // A closing dialog holds the cursor until it has faded, then gives it back to what opened it: the box takes it after that,
@@ -1471,6 +1504,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   /** Text for the open chat's message box, after what is typed there; nothing is sent. */
   const toComposer = (t: string) => { addText(t); typeIn(composerBox) }
+  /** Start a chat on an issue: its number in the new chat's box. */
+  const issueChat = (id: string, n: number) => { handleSelectThread(id); addText(`#${n} `, id); typeIn(composerBox) }
   // From an open file: what hides or covers the message box goes (a page, Bento, Dev without its chat, the cards' drawer).
   const askFromFile = activeId ? (t: string) => { setPage(null); setProjectPage(null); showChat(); if (!floatStack) closeCards(); toComposer(t) } : undefined
   const readPr = () => (store as unknown as { gitPr: () => void }).gitPr()
@@ -1743,12 +1778,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const view = threadScrollRef.current
       if (view?.dataset.threadChat !== h.chat) continue
       let el: HTMLElement | null = null, best = -1
-      // What another chat sent is an entry of the lane's line: the line, its older entries, then the entry are opened, one a frame.
+      // What another chat sent is an entry of the lane's line: the line, its older entries when it is one of them, then the
+      // entry are opened, one a frame.
       const line = view.querySelector<HTMLElement>('[data-slot="lane-line"]'), at = line?.dataset.curs?.split(" ").indexOf(String(cursor)) ?? -1
       if (line && at >= 0) {
         el = line.querySelector<HTMLElement>(`[data-cur="${cursor}"]`)
-        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), count = line.dataset.curs!.split(" ").length
-        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : rows.length < count ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : rows[at].ariaExpanded === "true" ? null : rows[at])?.click()
+        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), row = rows[at - line.dataset.curs!.split(" ").length + rows.length] // the entry's row, when the list reaches back to it
+        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : !row ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : row.ariaExpanded === "true" ? null : row)?.click()
       } else for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
       if (!el) continue
       el.scrollIntoView({ block: "center" })
@@ -1815,9 +1851,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // One chat's picks attach one after another (the old screen's adding): a send waits for none of them, it is refused
   // while one reads, so no message leaves without the file just picked. true: every file attached.
   // A picker opened before its chat was replaced attaches to the chat that took its box.
-  const addingRef = React.useRef(new Map<string, Promise<boolean>>()), movedRef = React.useRef(new Map<string, string>())
+  const addingRef = React.useRef(new Map<string, Promise<boolean>>())
   // Opening a chat again (an old one a lost delete left in the list) ends its hand-over: what is added there now stays there.
-  React.useEffect(() => { movedRef.current.delete(activeId) }, [activeId])
+  React.useLayoutEffect(() => { movedRef.current.delete(activeId) }, [activeId])
   const addFiles = (picked: File[]): Promise<boolean> => !picked.length ? Promise.resolve(false) : queueAdd((id) => attachNow(id, picked))
   // A dropped folder waits in the same line, so a send or a chat swap made while its path is looked up waits for it too.
   const queueAdd = (job: (id: string) => Promise<boolean>): Promise<boolean> => {
@@ -2125,7 +2161,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const rowMachines = (snap as { machines?: { id: string; local?: boolean; name: string }[] }).machines ?? []
   const showMachineIcons = rowMachines.length >= 2
   const rowMachineIcon = (c: { machineId?: string; machineName?: string }) => {
-    // No other machine connected yet: the chats are this P9's own and carry no machineId.
+    // A row with no machineId is this P9's own.
     const m = showMachineIcons ? rowMachines.find((x) => (c.machineId ? x.id === c.machineId : x.local)) : undefined
     const host = machine?.host ?? ""
     const name = m?.local ? chosenName(machine, host) || (m.name === "This computer" ? machineName(machine, host) : m.name) : m?.name
@@ -2167,15 +2203,16 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The open artifact's versions (the same title sent again in its chat, oldest first): the view steps between them.
   const versions = (artifact && artifact.chat === activeChat?.id && (snap.artifacts as { title: string; versions?: Artifact[] }[]).find((r) => r.title === artifact.a.title)?.versions) || []
   const versionAt = versions.length > 1 ? versions.findIndex((v) => artSig(v) === artSig(artifact!.a)) : -1
-  // The old artifact view's modes: Back to list (opened from the Artifacts panel), Pin, Full screen.
+  // The old artifact view's modes: Back to list (opened from the Artifacts panel), Pin, Full screen. Leaving full screen by
+  // closing or Pin keeps `full`, so the window fades out at its size; the next opening sets it afresh (openArtifact).
   const artifactModes = (inPanel: boolean) => artifact && (
     <>
-      {artifact.list && !inPanel && <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => { setArtifact({ ...artifact, open: false, full: false }); setShowArtifacts(true) }}>Back to list</Button>}
+      {artifact.list && !inPanel && <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => { setArtifact({ ...artifact, open: false }); setShowArtifacts(true) }}>Back to list</Button>}
       <Button type="button" variant={artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.pinned} className="shrink-0"
         title={artifact.pinned ? "Back into its own window" : "Keep it open beside this chat"}
-        onClick={() => { if (!artifact.pinned) { setCardsPref(true); showTop() } setArtifact({ ...artifact, open: true, full: false, pinned: !artifact.pinned }) }}>Pin</Button>
-      <Button type="button" variant={artifact.full ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.full} className="shrink-0"
-        onClick={() => setArtifact({ ...artifact, open: true, pinned: false, full: !artifact.full })}>Full screen</Button>
+        onClick={() => { if (!artifact.pinned) { setCardsPref(true); showTop() } setArtifact({ ...artifact, open: true, full: artifact.full && !artifact.pinned, pinned: !artifact.pinned }) }}>Pin</Button>
+      <Button type="button" variant={artifact.full && !artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.full && !artifact.pinned} className="shrink-0"
+        onClick={() => setArtifact({ ...artifact, open: true, pinned: false, full: artifact.pinned || !artifact.full })}>Full screen</Button>
     </>
   )
   // A turn of the chat on screen ended: the newest artifact of its reply opens by itself (else its chip waits). Each artifact
@@ -3492,7 +3529,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             ) : page === "usage" ? (
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "github" ? (
-              <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onClose={() => setPage(null)} /></React.Suspense>
+              <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onIssue={issueChat} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
               <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile}
                 changes={isLive && snap.activeChatId && activeChat ? { chatId: snap.activeChatId, title: activeChat.title, st: gitSnap?.st ?? null, refresh: () => (store as unknown as { gitRead: () => void }).gitRead(),
@@ -3591,7 +3628,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </div>
                 )
               })()}
-              {(shortDraw ? activeChat!.messages.slice(-FIRST_ROWS) : activeChat?.messages ?? []).map((msg) => keepRow(msg, () => {
+              {(shortDraw ? activeChat!.messages.filter((m) => !m.other).slice(-FIRST_ROWS) : activeChat?.messages ?? []).map((msg) => keepRow(msg, () => {
                 if (msg.userAsk) {
                   const ask = msg.userAsk
                   return (
@@ -4185,7 +4222,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The PR view and its list. What its buttons send goes to this chat, queued behind a turn or an open ask; Ask a question
   // adds #N to what the box holds and sends nothing.
   const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
-    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} pane={!!pane}
+    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onIssue={issueChat} pane={!!pane}
       say={async (text) => {
         const sent = store.sendMessage(activeId, text, "user", { when: "queue", ...(isPhone && { phone: true }) }) as Promise<string | null> | null
         if (!sent) return "Not sent: this chat takes no messages now."
@@ -4406,12 +4443,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {late && <div className={workerNotes || renaming || deleting ? "fixed right-4 bottom-4 z-50" : "hidden"}><React.Suspense fallback={null}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></React.Suspense></div>}
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
-        {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
-        <Dialog open={!!artifact?.open && !artifact.pinned} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false, full: false }) }}>
+        {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button).
+            It fades in with no zoom: a zoom moves its buttons from under a press made as it opens. */}
+        <Dialog open={!!artifact?.open && !artifact.pinned} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
           <DialogContent data-slot="artifact-view" data-full={artifact?.full || undefined} initialFocus={artifactTitle}
-            className={cn("flex flex-col gap-3", artifact?.full ? "h-svh w-screen max-w-none rounded-none sm:max-w-none" : "h-[85svh] w-[96vw] max-w-5xl sm:max-w-5xl")}>
+            className={cn("flex flex-col gap-3 data-open:zoom-in-100! data-closed:zoom-out-100!", artifact?.full ? "h-svh w-screen max-w-none rounded-none sm:max-w-none" : "h-[85svh] w-[96vw] max-w-5xl sm:max-w-5xl")}>
             <div className="flex min-w-0 items-center gap-2 pr-8">
-              <DialogTitle ref={artifactTitle} tabIndex={-1} className="min-w-0 truncate outline-none">{artifact?.a.title}{versionAt >= 0 ? ` · version ${versionAt + 1} of ${versions.length}` : ""}</DialogTitle>
+              <DialogTitle ref={artifactTitle} tabIndex={-1} className="min-w-0 truncate leading-normal outline-none">{artifact?.a.title}{versionAt >= 0 ? ` · version ${versionAt + 1} of ${versions.length}` : ""}</DialogTitle>
               {versionAt > 0 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt - 1])}>Older version</Button>}
               {versionAt >= 0 && versionAt < versions.length - 1 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt + 1])}>Newer version</Button>}
               <span className="flex-1" />
@@ -4458,7 +4496,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {!pane && <footer data-slot={isPhone ? undefined : "status-bar"} className={isPhone ? "contents" : "next-status"}>
         {!isPhone && statusLine}
         {noMachine && <React.Suspense fallback={null}><MacWelcome /></React.Suspense>}
-        {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} ask={() => askNow.current()} /></React.Suspense>}
+        {remote && <React.Suspense fallback={null}><RemoteConnect status={remote} loaded={liveReady && !!remote.host && remote.host === loadedFrom.current} ask={() => askNow.current()} /></React.Suspense>}
         {serverFolders && <React.Suspense fallback={null}><RemoteFolders pick={serverFolders} /></React.Suspense>}
         {newProject && (
           <React.Suspense fallback={null}>

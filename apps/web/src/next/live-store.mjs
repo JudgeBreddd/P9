@@ -3,6 +3,7 @@
 // not wired yet (the Files and Tasks panels, a project's scripts) still comes from base, the fake
 // store, until its own PR (MIGRATION-PLAN.md, Phase 3 Part 2). Same shape as the fake store, so NextApp reads either.
 import { applyEvent, agentKey, SWITCHED, said as saidAt, toBox, TAIL, tailed, earlierAsk, earlierEvents, prependPage, senderName, answerContent } from '../chat-events.mjs';
+import { msSince, stamp as moment } from '../composer.mjs';
 import { liveCall } from '../live-call.mjs';
 import { defaultEffort } from '../../../../packages/protocol/effort.mjs';
 import { raises } from '../../../../packages/protocol/index.mjs';
@@ -16,6 +17,7 @@ import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, listDef, listMark, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 import { readPhoneCache, writePhoneCache } from './phone-cache.mjs';
+import { shownChat } from './phone-chat.mjs';
 const PHONE_TAIL = 30;
 const isRemotePhone = () => !globalThis.window?.p9?.chat && !!globalThis.document?.querySelector?.('meta[name="p9-remote"]');
 
@@ -114,6 +116,10 @@ const partsOf = e => {
 // Plain data (a message as toMessages makes it) equal all the way down.
 export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)
   && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && same(a[k], b[k])));
+const REPEAT = 'sent again after a restart, may be a repeat';
+// Where the lane line's opened list starts: at the entry it started with (from, its id), so one hidden or dropped before
+// it moves nothing, and never with fewer than the newest 10. null: all of them.
+export const laneStart = (events, from) => from === null ? 0 : Math.min(events.findIndex(e => e.id === from) >>> 0, Math.max(0, events.length - 10)); // >>> 0: an entry not found counts as past the end
 export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   const out = [], lane = [];
   // A reply is named by the agent that wrote it: in a switched chat, the ones above a divider by the agent it left.
@@ -159,19 +165,27 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       return;
     }
     // An open ask is drawn last (below), so it does not split the steps around its place into two groups side by side.
+    const above = steps;
     if (e.t !== 'approval' && e.t !== 'question') steps = null;
     if (e.t === 'user') {
       if (e.cur != null) turn = e.cur;
       // Another chat's note, message or question is not the user's: it is an entry in the lane's line, named by its kind,
-      // sender, time and first words, so the thread holds only what the user and the agent said. A row that is not drawn (other) keeps its place, so
-      // what reads a turn from its start still finds it.
+      // sender, time and first words (cut between characters), so the thread holds only what the user and the agent said.
+      // A row that is not drawn (other) marks where its turn starts, for what reads a turn from its start. Nothing is drawn
+      // between that turn's steps and a group right above it, so they go on in that group, the row before it.
+      // ponytail: until the new turn's first step, the group's last step reads as that turn's (the phone's current step).
       const who = e.ask || e.info || e.from;
-      if (typeof who === 'string' && who !== 'p9') { lane.push({ id, label: `${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)} · ${stamp(e.at).time ?? ''} · ${(e.text ?? '').split('\n')[0].slice(0, 80)}`, status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) }); out.push({ id, role: 'user', text: e.text ?? '', other: true }); return; }
+      if (typeof who === 'string' && who !== 'p9') {
+        const row = { id, role: 'user', text: e.text ?? '', other: true };
+        lane.push({ id, label: [`${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...(e.text ?? '').trim().split('\n')[0].trimEnd()].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
+        if (above) { out.splice(-1, 0, row); steps = above; } else out.push(row); // an open group is always the last row
+        return;
+      }
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
       // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
-      const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
+      const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && REPEAT].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
     } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
@@ -414,11 +428,18 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
   // mark saves one chat's over what is stored now: another window's or machine's older copy brings no cleared one back.
   const storedUnseen = () => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } };
-  const unseen = storedUnseen();
+  let unseen = storedUnseen();
   const mark = (id, kind) => { const all = storedUnseen(); for (const m of [unseen, all]) { if (kind) m[id] = kind; else delete m[id]; } try { localStorage.setItem('p9-unseen', JSON.stringify(all)); } catch {} };
   // isDrawn: whether this store's open chat is the one drawn (multi-store.mjs draws one machine's at a time).
   let isDrawn = () => true;
-  let clearing = false; // dismissUnseen's one draw is on its way
+  let clearing = false; // one draw for all the marks cleared together is on its way
+  // Another window saved the marks: this one takes them over, storage wins. Its Dismiss all saves once for each chat, hence the wait.
+  const onMarks = e => {
+    if (e.key !== 'p9-unseen') return;
+    unseen = storedUnseen();
+    if (!clearing) { clearing = true; setTimeout(() => { clearing = false; emit(); }, 50); }
+  };
+  globalThis.addEventListener?.('storage', onMarks);
   const onScreen = id => (id === active && isDrawn() || panes.has(id)) && base.getState().focus === 'chat' && !globalThis.document?.hidden && (globalThis.document?.hasFocus?.() ?? true);
   const seen = id => { if (id && unseen[id] && onScreen(id)) mark(id); };
   // A turn that ends with no held message that starts the next one, off screen, leaves its mark; with the window in the
@@ -494,7 +515,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
+    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -638,7 +659,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || profiles.find(p => 'profile:' + p.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
           while (this.has(n)) n = `${b} (${g}${k > 1 ? ' ' + k : ''})`, k++; this.add(n); return n === r.name ? r : { ...r, name: n }; }, new Set()),
       modelConfig: { agentId: (offers(s) && swaps.has(s.id) ? s.swapTo : me) ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
-      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note, byName: offers(s) },
+      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note, byName: offers(s), leaving: swaps.has(s?.id) },
     };
   };
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
@@ -780,6 +801,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (s.reading) s.buf.push(ev);
     const was = picks(s), mode0 = s.mode;
     try { apply(s, ev, null, on); } catch {}
+    // The agent runs another mode for the picked one on this model: the pick ends there, or each message would ask for it
+    // again. One waiting to go with another model stays.
+    if (ev.type === 'mode' && s.modePick && ev.data?.asked === s.modePick && (!s.modelPick || s.modelPick === s.models?.current)) s.modePick = s.mode;
     // A mode the user picked, taken by the chat as it happens, is said in the chat (the old screen's turnEnd notice).
     if (ev.type === 'project') card.gitMoved(s);
     if (ev.type === 'mode' && s.modePick && s.mode !== mode0 && s.mode === s.modePick) s.events.push({ t: 'notice', text: `Mode is now ${s.mode}.`, at: ev.at });
@@ -1062,8 +1086,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: a turn that ended in the gap leaves no unseen mark, and a message handed back in it does not go back in the box.
   let catching = null;
   const catchUp = () => catching ||= (async () => {
-    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : pick()); }
+    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : shownChat.typed ? null : pick()); }
   })().finally(() => { catching = null; });
+  // The saved list's chat with its message box, or a field in its thread (a question's), in use is a chat you chose: the fresh
+  // list opens no other. A tap counts too: on an iPhone a button takes no focus.
+  const inBox = e => { if (e.target?.closest?.('[data-slot="chat-dock"], [data-thread-chat] :is(input, textarea)')) userPicked = true; };
   const run = async () => {
     // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.
     if (isRemotePhone()) {
@@ -1079,6 +1106,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           chats.set(c.id, s);
         }
         cachedConvs = cached.conversations;
+        for (const on of ['focusin', 'pointerdown']) globalThis.document?.addEventListener(on, inBox);
         const pick0 = pick();
         if (pick0) active = pick0;
         emit();
@@ -1086,11 +1114,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       loadProjects(); loadAgents(); loadProfiles();
     }
     while (!(await readNow())) await pause(2000);
+    for (const on of ['focusin', 'pointerdown']) globalThis.document?.removeEventListener(on, inBox);
     if (stopped) return;
     error = null; if (!ready) setTimeout(drainAll); ready = true;
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
-    show(userPicked && chats.has(active) ? active : pick()); flushNew();
+    // A New chat already asked for, with words typed: no other chat is shown first, the words stay in view until it opens.
+    show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : pick()); flushNew();
     setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
@@ -1256,7 +1286,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped) { newBusy = false; return null; }
       // A failed read keeps the last good one (the old screen keeps its read); with none, the chat starts on its agent's own.
       if (d?.status === 200 && d.body && typeof d.body === 'object') starts = d.body;
-      const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null, mode };
+      const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null, mode, quiet };
       return call('create', { op, provider: agent, ...(project && { project }), ...(title && { title }), ...(asFront && { front: true }), ...(typeof folder === 'string' && { folder }) }).then(r => {
         newBusy = false;
         const id = r?.status === 201 && r.body?.conversation;
@@ -1277,6 +1307,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // a pick made in the chat after is never overwritten.
   const claim = (m, id) => {
     const s = chats.get(id); m.id = id; if (making === m) making = null;
+    // Words typed while no chat was open are this chat's (box ''): the page moves them before its row is drawn, as for a replaced chat.
+    if (!m.quiet) swappers.forEach(fn => fn('', id));
     if (s) { s.modePick = m.mode; saved(s, m.def); } // live() drops a mode the agent does not list
   };
   // An empty chat moved to an agent by name takes them too (switch-store.mjs replace).
@@ -1581,8 +1613,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // A command changed outside P9 runs only through the window's own confirmation, which shows what it runs (a click
       // cannot pass it; no confirm, no run).
       if (!run && m.kind === 'command' && m.trusted === false && !globalThis.confirm?.(`${m.name} was changed outside P9. It runs:\n\n${m.command}\n\nRun it?`)) return true;
-      if (!run && Date.now() - (clicked.get(key) ?? 0) < TWICE) return true;
-      if (!run) clicked.set(key, Date.now());
+      if (!run && msSince(clicked.get(key)) < TWICE) return true;
+      if (!run) clicked.set(key, moment());
       macroBusy.add(key); const done = () => macroBusy.delete(key);
       if (!run && m.kind === 'prompt') send(s.id, m.text, [], undefined, { id: m.id, rev: m.rev }).then(why => { done(); if (why) card.macroList(s); });
       else {
@@ -1755,7 +1787,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").
     start() { run(); call('newChatDefaults', {}).then(d => { if (!stopped && !starts && d?.status === 200 && d.body && typeof d.body === 'object') { starts = d.body; emit(); } }, () => {}); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('storage', onMarks); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

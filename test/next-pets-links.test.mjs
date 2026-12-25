@@ -8,7 +8,7 @@ import { deflateSync, crc32 } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const look = (on, roles = {}) => ({ on, size: 48, claude: null, codex: null, system: null, top: null, pane: null, ...roles });
 // The pet check of every released P9 (main.mjs before the per-agent pets): an older P9 refuses the whole settings file, and
@@ -62,8 +62,7 @@ test('/next desktop: pets refused, picked, shown per chat and kept; the top bar 
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const launch = async () => {
     const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-    const proc = app.process();
-    t.after(async () => { await Promise.race([app.close(), sleep(15000)]); proc.kill(); });
+    instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });

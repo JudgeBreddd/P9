@@ -52,10 +52,10 @@ const reason = (r: ManageAnswer) => { const e = r.body?.error ?? ""
     : e === "chat-working" ? `The chat ${titled(r.body?.chat)} is working on this branch, and a rebase would pull its commits from under it. Wait for it, or use Update branch.`
     : WHY[e] ?? (r.status ? `P9 could not do it (${e || r.status}).` : "P9 did not answer.") }
 
-function Many({ label, now, all, off, set }: { label: string; now: string[]; all: Label[]; off: boolean; set: (name: string, on: boolean) => void }) {
+export function Many({ label, now, all, off, set }: { label: string; now: string[]; all: Label[]; off: boolean; set: (name: string, on: boolean) => void }) {
   const listed = [...all, ...now.filter((n) => !all.some((a) => a.name === n)).map((name) => ({ name, color: null }))]
   return <DropdownMenu>
-    <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" className="max-w-full min-w-0 pointer-coarse:h-11" />}>
+    <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" className={`max-w-full min-w-0 ${TAP}`} />}>
       <span className="shrink-0 text-muted-foreground">{label}</span><span className="truncate">{now.join(", ") || "None"}</span><ChevronDown aria-hidden="true" />
     </DropdownMenuTrigger>
     <DropdownMenuContent align="start" className="max-h-72 max-w-80 min-w-44 overflow-y-auto bg-popover">
@@ -134,7 +134,7 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
     if (["label", "assignee", "reviewer"].includes(act.act)) setAttempt((n) => n + 1); else again()
   }
   const update = (method: Method) => ({ act: "update", method, prHead: head })
-  const goto = (c: Chat) => <Button key={c.id} type="button" variant="link" size="xs" disabled={!openChat} onClick={() => openChat?.(c.id)} className="max-w-full min-w-0 shrink px-0 pointer-coarse:h-9"><span className="truncate">{titled(c)}</span></Button>
+  const goto = (c: Chat) => <Button key={c.id} type="button" variant="link" size="xs" disabled={!openChat} onClick={() => openChat?.(c.id)} className={`max-w-full min-w-0 shrink px-0 ${TAP}`}><span className="truncate">{titled(c)}</span></Button>
   const toggle = (k: "chat" | "more") => { setBox(box === k ? "" : k); setAsk(null); setError(""); setSaid(null) }
   const setIn = (act: string) => (name: string, on: boolean) => void run({ act, name, on })
   const people = v.choices.people.map((name) => ({ name, color: null }))
@@ -155,7 +155,7 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
         : <p>{ask.method === "REBASE" ? <>Rebase #{ask.number} onto <b>{ask.base}</b></> : <>Merge <b>{ask.base}</b> into #{ask.number}</>} in <b>{ask.repo}</b> as <b>{ask.account}</b>? It is {commits(ask.behind ?? 0)} behind.</p>}
       <p className="text-xs text-muted-foreground">{ask.act === "close" ? "Everyone who can see it sees it closed. You can reopen it while its branch exists."
         : `Its checks run again, and an approval covers only the earlier commit.${ask.method === "REBASE" ? " Its commits get new IDs, so any copy of the branch must be fetched again." : ""}`}</p>
-      <div className="flex gap-2 pointer-coarse:*:h-11">
+      <div className={`flex gap-2 ${TAPS}`}>
         <Button type="button" size="sm" variant={ask.act === "close" ? "destructive" : "default"} disabled={busy} onClick={() => void run(ask.act === "close" ? { act: "close" } : update(ask.method!), ask)}>{busy ? "Asking GitHub…" : ask.act === "close" ? "Close it" : ask.method === "REBASE" ? "Rebase it" : "Update it"}</Button>
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setAsk(null)}>Cancel</Button>
       </div>
@@ -163,11 +163,11 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
     {box === "chat" && open && <section aria-label="Continue" className="flex max-h-[50dvh] flex-col gap-2 overflow-y-auto rounded-lg border border-border p-3 text-sm">
       {!chat ? <>
         <p>No chat was found for this pull request. A new one starts on its branch, in its own folder.</p>
-        <div className="flex gap-2 pointer-coarse:*:h-11"><Button type="button" size="sm" disabled={!startChat} onClick={startChat}>{startChat ? "Start a chat" : "Making the folder…"}</Button></div>
+        <div className={`flex gap-2 ${TAPS}`}><Button type="button" size="sm" disabled={!startChat} onClick={startChat}>{startChat ? "Start a chat" : "Making the folder…"}</Button></div>
       </> : <>
         <p className="flex flex-wrap items-center gap-x-1.5"><span>Goes to the chat</span>{goto(chat)}{chat.archived && <span className="text-muted-foreground">It is archived.</span>}</p>
         <Textarea aria-label="Message to its chat" rows={7} maxLength={20000} className="max-h-72 shrink-0" disabled={busy || chat.archived} value={text} onChange={(e) => setWords(e.target.value)} />
-        <div className="flex flex-wrap gap-2 pointer-coarse:*:h-11">
+        <div className={`flex flex-wrap gap-2 ${TAPS}`}>
           {chat.archived ? <Button type="button" size="sm" disabled={busy} onClick={() => { setBusy(true); setError(""); void unarchive(chat.id).catch(() => ({ status: 0 })).then((r) => { setBusy(false); if (r.status !== 200) setError("The chat could not be unarchived."); setAttempt((n) => n + 1) }) }}>Unarchive</Button>
             : <Button type="button" size="sm" disabled={busy || !text.trim()} onClick={() => void run({ act: "continue", chat: chat.id, text })}>{busy ? "Sending…" : "Send"}</Button>}
           <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setBox(""); setWords(null) }}>Cancel</Button>
@@ -181,12 +181,12 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
         <Many label="Reviewers" now={v.reviewers} all={people.filter((p) => p.name !== v.author)} off={busy} set={setIn("reviewer")} />
       </>}
       {!!v.teams.length && <span className="text-xs text-muted-foreground">Also asked: {v.teams.join(", ")}</span>}
-      {open && v.can.edit && <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-11" disabled={busy} onClick={() => void run({ act: v.draft ? "ready" : "draft" })}>{v.draft ? "Ready for review" : "Make it a draft"}</Button>}
-      {open && v.can.close && <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-11" disabled={busy} onClick={() => void run({ act: "close" })}>Close…</Button>}
-      {v.state === "CLOSED" && v.can.reopen && <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-11" disabled={busy} onClick={() => void run({ act: "reopen" })}>Reopen</Button>}
+      {open && v.can.edit && <Button type="button" variant="outline" size="sm" className={TAP} disabled={busy} onClick={() => void run({ act: v.draft ? "ready" : "draft" })}>{v.draft ? "Ready for review" : "Make it a draft"}</Button>}
+      {open && v.can.close && <Button type="button" variant="outline" size="sm" className={TAP} disabled={busy} onClick={() => void run({ act: "close" })}>Close…</Button>}
+      {v.state === "CLOSED" && v.can.reopen && <Button type="button" variant="outline" size="sm" className={TAP} disabled={busy} onClick={() => void run({ act: "reopen" })}>Reopen</Button>}
       {!Object.values(v.can).some(Boolean) && <p className="text-xs text-muted-foreground">{v.account} may not change this pull request.</p>}
     </section>}
-    {said && <p role="status" data-slot="pr-managed" className="flex flex-wrap items-center gap-x-1.5 text-sm"><span>{said.words}</span>{said.chats.map(goto)}{said.after && <span className="text-muted-foreground">{said.after}</span>}</p>}
+    {said && <p role="status" data-slot="pr-managed" className="flex flex-wrap items-center gap-x-1.5 text-sm pointer-coarse:gap-2"><span>{said.words}</span>{said.chats.map(goto)}{said.after && <span className="text-muted-foreground">{said.after}</span>}</p>}
     {error && <p role="alert" data-slot="pr-manage-error" className="text-sm wrap-anywhere text-destructive">{error}</p>}
   </section>
 }

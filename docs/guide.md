@@ -56,7 +56,7 @@ gh auth status >/dev/null 2>&1 || gh auth login -h github.com -p https --web && 
 
 It signs you in to GitHub if needed, clones P9 to `~/p9`, checks the other tools, builds, installs the Dev Focus editor server, starts the daemon and ends with `Open P9:` and the command that opens it. The workspace is `~/work`; for another folder, run `bash ~/p9/scripts/install.sh <folder>` instead of the last part.
 
-- **Node.** Without Node 26.14.0, the script downloads P9's own copy from nodejs.org into `~/.local/share/p9` (checked against a pinned SHA-256; your system Node is left alone) and prints the PATH line to add to `~/.bashrc`.
+- **Node.** Without Node 26.15.1, the script downloads P9's own copy from nodejs.org into `~/.local/share/p9` (checked against a pinned SHA-256; your system Node is left alone) and prints the PATH line to add to `~/.bashrc`.
 - **tmux.** Without it, the script downloads P9's pinned static tmux into P9's own folder (SHA-256 checked, no admin password), and asks your package manager only if that fails.
 - **Admin steps.** For what only your package manager can supply (`curl`, `libatomic1`, the AppArmor rule for P9's window), it shows the reason, then the command, then asks y/N. It never runs `sudo` unasked.
 - **If a step failed** after the clone worked, fix what it printed and run `bash ~/p9/scripts/install.sh` again.
@@ -64,7 +64,7 @@ It signs you in to GitHub if needed, clones P9 to `~/p9`, checks the other tools
 By hand, the same steps are:
 
 ```sh
-node --version   # must print v26.14.0
+node --version   # must print v26.15.1
 git clone https://github.com/JudgeBreddd/p9.git ~/p9 && cd ~/p9
 command -v pnpm || npm install -g pnpm@12.27.0
 pnpm install --frozen-lockfile
@@ -179,6 +179,21 @@ When an agent makes something to look at, such as a page, a diagram or a plan, i
 - **Artifacts and Changes.** The panel beside the chat has two tabs. Artifacts lists what the agent made to look at; Changes lists the files the chat edited or created, and clicking one shows a read-only diff taken from the agent's own edits (removed lines red, added green). Nothing there edits the file. Each chat keeps its newest 30 artifacts in this window, so they stay listed after the chat compacts or the window reloads.
 - **Comments.** Select text in the artifact and press *Add comment*. Collect as many as you like, then *Send N comments* sends one message that quotes each. *Cancel* clears them. Nothing is sent until you press Send.
 - The pinned **Plan** card, and the plan Claude shows when it asks to leave plan mode, have an **Open** button that opens the plan the same way, with the same comments.
+
+### When a chat hits a usage limit
+
+When your Claude, Codex or Antigravity plan runs out in the middle of a chat, the chat stops and a row under the error says when that limit resets. P9 can then go on by itself: the same chat, on the same provider, once the plan has room again. It never switches a chat to another provider.
+
+This is off by default. Turn it on in **Settings → Chat Focus → Resume chats when usage resets**.
+
+- **On**, a stopped chat shows "Resumes at" and the time, with **Resume now** and **Don't resume**, and a clock on its row in the sidebar. It resumes about two minutes after the reset, with a short message from P9: go on, or the message that got no answer once more. Chats on one plan start one after another, not all at once.
+- **Off**, the row still says when the limit resets. **Resume at reset** arms that one chat, and **Resume now** tries at once.
+- **No known time.** With the setting on, P9 first looks for a newer usage reading that shows a time or room again. Without one, the row says that P9 can't tell when the limit resets and that the chat won't resume by itself, and **Resume now** is the only button.
+- **What ends a wait**: **Don't resume**, **Stop**, a message in the chat, switching it to another agent, archiving it or handing it off. Turning the setting off ends every wait except one you started with **Resume at reset**.
+- **What holds one**: an open approval or question in the chat, the agent lock and a paused sprint. It goes on when that is over.
+- **When P9 stops trying**: after three resumes that each met the limit again, or when the time passed more than a day ago because P9 was closed. The row says so.
+
+A worker waits and resumes the same way. The chat that started it gets one line when the limit stops the worker, one when it resumes, and one if you change or end the wait. Those lines start no turn; if P9 gives the wait up, that chat starts a turn, so it can decide what to do.
 
 ### Delegate
 
@@ -472,6 +487,7 @@ The gear opens Settings. It has seven pages, picked on the left: **General**, **
 - **Archive unused chats after** (the Chat Focus page): Never (the default), 24, 48 or 72 hours, or 7, 30 or 90 days. P9 checks every hour, and once when you save the setting, and moves each chat nobody has used for that long to Archived. Used means a message or the agent's work in it; opening or reading a chat does not count, so a chat open in a tab can go. A chat and its workers count as one: while any of them is in use, none goes. Left alone: a chat you pinned, with its workers; a chat that is working or waiting on your answer, one with an open Ask, one with workers still listed under it (it goes at a later check, after they have), a chat with a scheduled prompt, one never sent to, one you brought back from Archived within that time, and a sprint's chats while it is paused. A worker's report waiting on its review counts as use when it was sent. Write in a chat the check archived, or send it a note from the Sprint View, and it comes back with its lead and workers. Nothing is deleted: the Archived page brings a chat back. Archiving a worker, by you or by the chat that started it, takes its open Asks off your list without an answer; Undo, or bringing it back within 7 days, puts them back. A worker that is only stopped keeps them. The Notification Center says, in one line, how many went, also for a check that ran while the window was closed. The setting is kept by the P9 the window is connected to, for that P9's chats. P9 remembers the newest 20 checks that archived something; older ones drop off.
 - **Keep long chats warm while they wait on you** (the Chat Focus page, under Agents can ask without stopping), on by default: a Claude chat holding 100,000 tokens or more that waits on an Ask gets a tiny message about 55 minutes after its last one, so your answer reads the prompt cache instead of writing the whole chat to it again. Each one is a small turn on your usage, and the chat shows one line, "Kept warm 3 times while waiting". It stops after 8 hours, and sends nothing while Agent lock is on, to a chat with a goal or a provider profile, or on an account at its plan limit.
 - **Wake a chat when its PR has news** (the Chat Focus page), on by default: when the checks on a chat's pull request finish, it stops merging cleanly, or someone with write access reviews or comments on it, P9 sends that chat a short message and it carries on. An idle chat is woken, and so is one P9 stopped for sitting idle; one you stopped is left alone. The chat shows one line, "Woken: checks passed on #12". Each wake is a turn on your usage, at most six for a pull request in 24 hours without a message from you. It needs `gh` signed in. A chat's menu turns it off for that chat. What it will and will not do: [SECURITY.md](../SECURITY.md#a-pull-requests-news).
+- **Resume chats when usage resets** (the Chat Focus page) is off by default. On, a chat a usage limit stopped goes on by itself when that plan resets: see [When a chat hits a usage limit](#when-a-chat-hits-a-usage-limit).
 - **Provider profiles** (the Chat Focus page) add another service that speaks Claude's API, for Claude chats: a name, the service's base URL, its model names, and a key (typed once, or printed by a command you name). Each model then appears under New Claude in the New chat menu. A chat started on one sends everything to that service, runs on that one model, is left out of the Claude plan's usage bars, and stays on this computer (Send to remote is off for it). Removing a profile leaves its chats readable but stops them.
 - **Focus modes** and **Pets**: see [Focus modes](#focus-modes) and [Pets](#pets).
 - **Show the shell's welcome message in terminals** (General): see [Terminal](#terminal).
@@ -531,7 +547,7 @@ Connecting to a remote whose P9 is 0.1.6 or later but older than this one asks f
 
 A source checkout never updates itself.
 
-- **Update.** First move any private root `AGENTS.md` or `CLAUDE.md` out of the clone: since 0.1.9 the repository tracks both, and the pull replaces a local file of the same name (see [UPGRADE.md](../UPGRADE.md)). Then `git pull && pnpm install --frozen-lockfile && pnpm build`, then `systemctl --user restart p9-foundation`. Before a new build changes the state database, it copies the old one to `p9.db.v<N>.bak` beside it. A migration that dies halfway is undone on the next start.
+- **Update.** First move any private root `AGENTS.md` or `CLAUDE.md` out of the clone: since 0.1.9 the repository tracks both, and the pull replaces a local file of the same name (see [UPGRADE.md](../UPGRADE.md)). Then `git pull && pnpm install --frozen-lockfile && pnpm build`, then `node scripts/service-node.mjs --restart`, which moves P9's service to the Node this version needs, restarts it and says which Node it runs on. Before a new build changes the state database, it copies the old one to `p9.db.v<N>.bak` beside it. A migration that dies halfway is undone on the next start.
 - **Roll back.** Stop the daemon, check out the older version, then run `node scripts/rollback.mjs` to restore the newest backup (the current file is kept beside it). Phones sign in again afterwards, and a phone you revoked stays revoked. If the checked-out build already opens the current file, it says `state-current` and changes nothing. Then `pnpm install --frozen-lockfile && pnpm build`, `systemctl --user start p9-foundation` and [`p9 doctor`](#p9-doctor). A build older than the state file refuses to open it rather than damage it.
 
 ### Uninstall

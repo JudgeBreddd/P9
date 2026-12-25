@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { REMOTE_WHY } from "../daemon-label.mjs"
+import { REMOTE_WHY, STOPPED } from "../daemon-label.mjs"
 import { keyChanged, keyNeeded, KEY_SAID, lastLine, installWhy, keepLine, elapsed } from "../remote-words.mjs"
 import { noLocal } from "./keys.mjs"
 import hole from "../black-hole.html?raw"
@@ -29,17 +29,17 @@ type AdminAsk = { title: string; lead: string; need: string[]; command: string; 
 type KeepAsk = { host: string; keep: boolean; offer: boolean }
 
 const WRONG = "That password did not work. Check it and try again."
-const PERSON = /^ssh-(refused|cancelled|failed)$/
-const RETRY = /^ssh-(refused|cancelled|failed|host-key-changed|key-needed)$/
 
-export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus; ask: () => void }) {
+// loaded: this remote's chats are in this window, so it was reached whatever an older status still says.
+export default function RemoteConnect({ status: r, loaded, ask }: { status: RemoteStatus; loaded: boolean; ask: () => void }) {
   const p9 = (window as unknown as { p9?: Bridge }).p9
   const host = r.host ?? "", ok = r.status === "ok", i = r.install, phase = i?.phase
   // The remote this window has shown connected; once shown, a slow or failed poll opens nothing (main reconnects on its own),
   // only a login that needs the person does.
-  const shown = React.useRef("")
+  const shown = React.useRef(""), up = React.useRef("")
   const seen = React.useRef({ admin: "", ssh: 0, key: 0, keep: false })
   const [layer, setLayer] = React.useState(false)
+  const layerBox = React.useRef<HTMLDivElement>(null), keepBox = React.useRef<HTMLDivElement>(null)
   const [retrying, setRetrying] = React.useState(false)
   const [ssh, setSsh] = React.useState<SshAsk | null>(null)
   const [admin, setAdmin] = React.useState<AdminAsk | null>(null)
@@ -61,19 +61,20 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
   React.useEffect(() => {
     // Main stopped waiting for the password (the login timed out or ended): its window goes, and the layer comes back.
     if (ssh && r.sshAsk?.id !== ssh.id) setSsh(null)
-    if (ok) {
-      // The first answer in this window: the chat store's retry goes at once instead of waiting out its pause.
-      if (shown.current !== host) dispatchEvent(new Event("p9:remote-up"))
+    const person = !!r.sshAsk || STOPPED.test(r.error ?? "")
+    if (ok || (loaded && !person && shown.current !== host)) {
+      // The first ok in this window: the chat store's retry goes at once, and the machine is read again now main is connected.
+      if (ok && up.current !== host) { up.current = host; dispatchEvent(new Event("p9:remote-up")) }
       shown.current = host
       setLayer(false)
-    } else if (shown.current !== host || !!r.sshAsk || PERSON.test(r.error ?? "")) {
+    } else if (shown.current !== host || person) {
       setLayer(true)
       // The set-up stopped at an admin step: the window opens once for each stop; Continue opens it again.
       const at = String(i?.started) + (i?.error ?? "")
       if (phase === "admin" && i?.command && p9?.remoteAdmin && seen.current.admin !== at) { seen.current.admin = at; openInstallAdmin() }
       if (r.sshAsk && r.sshAsk.id !== seen.current.ssh && p9?.sshAnswer) { seen.current.ssh = r.sshAsk.id; setSsh(r.sshAsk) }
     }
-    if (!RETRY.test(r.error ?? "") && phase !== "failed" && phase !== "already-there") setRetrying(false)
+    if (!STOPPED.test(r.error ?? "") && phase !== "failed" && phase !== "already-there") setRetrying(false)
     // One window after connecting: Temporary or Always on when that question is due; after a password login, the key
     // checkbox (ticked).
     const keepDue = ok && !!r.ask && !seen.current.keep && !!p9?.remoteKeep
@@ -84,7 +85,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
       setBoxes({ remember: false, key: false })
       setKeep({ host, keep: keepDue, offer })
     }
-  }, [r]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [r, loaded]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // The ssh answer goes to main once: Connect sends what was typed, Cancel or Esc sends null (the login stops).
   const answerSsh = (send: boolean) => {
@@ -134,7 +135,7 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
   const why = (r.sshAsk?.dropped ? "The connection to " + host + " dropped. No ssh key works there, so P9 needs your password to connect again." : "")
     || (err === "ssh-host-key-changed" ? keyChanged(host, r.knownHosts) : err === "ssh-key-needed" ? keyNeeded(host) : "")
     || (i ? installWhy(host, i) : REMOTE_WHY[err] ?? "Not connected yet (" + err + ")")
-  const retry = RETRY.test(err) || phase === "failed" || phase === "already-there"
+  const retry = STOPPED.test(err) || phase === "failed" || phase === "already-there"
   const addKey = "type $env:USERPROFILE\\.ssh\\id_ed25519.pub | ssh " + host + " \"umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys\""
   const code = "mt-1 block rounded-md border border-border bg-[oklch(0.12_0.02_262)] px-2.5 py-1.5 font-mono text-[12px] leading-snug break-all select-all"
 
@@ -147,9 +148,10 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
         </span>
       )}
       {/* The connecting layer: the black hole, one plain line and the progress; only Try again and the admin step need the person.
-          It steps aside while ssh asks for the password: a modal opened later hid the password window and its Connect. */}
+          It steps aside while ssh asks for the password: a modal opened later hid the password window and its Connect.
+          It takes the focus itself, not its button: a key being typed as it opens must not leave the remote. */}
       <Dialog open={layer && !ok && !ssh} onOpenChange={() => {}}>
-        <DialogContent data-slot="connecting" showCloseButton={false}
+        <DialogContent data-slot="connecting" ref={layerBox} initialFocus={layerBox} showCloseButton={false}
           className="inset-0 top-0 left-0 flex h-screen w-screen max-w-none translate-x-0 translate-y-0 flex-col items-center justify-center gap-3.5 rounded-none border-0 bg-[radial-gradient(90%_70%_at_50%_42%,oklch(0.18_0.06_275),#000_70%)] text-center text-[oklch(0.96_0.01_255)] ring-0 sm:max-w-none">
           <div className="mb-2.5" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hole }} />
           <DialogTitle className="text-xl font-medium tracking-wide">{(/^ssh-(host-key-changed|key-needed)$/.test(err) ? "Not connecting to " : shown.current === host ? "Reconnecting to " : "Connecting to ") + host}</DialogTitle>
@@ -225,9 +227,9 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
           </form>
         </DialogContent>
       </Dialog>
-      {/* After connecting: Temporary or Always on, and the key checkbox. */}
+      {/* After connecting: Temporary or Always on, and the key checkbox. It can open while the person types, so it takes the focus itself too. */}
       <Dialog open={!!keep} onOpenChange={(open) => { if (!open) answerKeep("") }}>
-        <DialogContent data-slot="keep-ask" showCloseButton={false} className="sm:max-w-lg">
+        <DialogContent data-slot="keep-ask" ref={keepBox} initialFocus={keepBox} showCloseButton={false} className="sm:max-w-lg">
           <DialogTitle>{keep?.keep ? "How should P9 run on " + keep.host + "?" : "Connected to " + keep?.host}</DialogTitle>
           {keep?.keep && <DialogDescription>Settings &gt; Remote Connect changes this later.</DialogDescription>}
           {keep?.keep && (
@@ -241,8 +243,8 @@ export default function RemoteConnect({ status: r, ask }: { status: RemoteStatus
           <DialogFooter>
             {keep?.keep ? <>
               <Button type="button" variant="outline" onClick={() => answerKeep("no")}>Temporary</Button>
-              <Button type="button" autoFocus onClick={() => answerKeep("yes")}>Always on</Button>
-            </> : <Button type="button" autoFocus onClick={() => answerKeep("done")}>Done</Button>}
+              <Button type="button" onClick={() => answerKeep("yes")}>Always on</Button>
+            </> : <Button type="button" onClick={() => answerKeep("done")}>Done</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

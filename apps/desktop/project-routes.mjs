@@ -100,6 +100,9 @@ export const projectRoutes = (uuid) => {
     // act: { act: 'label' | 'update' | 'continue' | ..., ... } posts it, checked by the server (pr-manage.mjs).
     githubManage: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && !Object.keys(rest).length
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/manage`, act],
+    // An issue (issue-manage.mjs): the same shape; without a number, what a new one needs, or its 'create'.
+    githubIssue: ({ id, number, act, ...rest }) => uuid(id) && (number === undefined || Number.isSafeInteger(number) && number > 0) && (act === undefined || body(act)) && !Object.keys(rest).length
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${number ?? 'new'}/issue`, act],
     // The same shape for the Comments tab (pr-comments.mjs): 'reply', 'comment', 'resolve' or 'like', or its read.
     githubComments: ({ id, number, act, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && (act === undefined || body(act)) && only(rest)
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/comments`, act],
@@ -107,6 +110,10 @@ export const projectRoutes = (uuid) => {
     githubChecks: ({ id, number, act, job, whole, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
       && (act === undefined || (body(act) && job === undefined)) && (job === undefined ? whole === undefined : Number.isSafeInteger(job) && job > 0) && (whole === undefined || whole === true)
       && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/checks${job ? `?job=${job}${whole ? '&whole=1' : ''}` : ''}`, act],
+    // Its files (pr-files.mjs): which are ticked Viewed, or that tick (act); notes: the open CodeQL notes instead.
+    githubFiles: ({ id, number, act, notes, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && !Object.keys(rest).length
+      && (act === undefined || (body(act) && notes === undefined)) && (notes === undefined || notes === true)
+      && [act ? 'POST' : 'GET', `/chat/${id}/github/${number}/files${notes ? '?notes=1' : ''}`, act],
     // artifact and picture (its place in the artifact's text): that one picture instead of the list.
     githubArtifacts: ({ id, number, artifact, picture, ...rest }) => uuid(id) && Number.isSafeInteger(number) && number > 0 && only(rest)
       && (artifact === undefined ? picture === undefined : Number.isSafeInteger(artifact) && artifact > 0 && Number.isSafeInteger(picture) && picture >= 0)

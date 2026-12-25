@@ -143,7 +143,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   function getState(cardToo = true) {
     const machines = catalog.list();
     const pId = primaryId();
-    if (!secondaries.size) {
+    // One machine listed. A linked one that does not answer has no store, and is still listed: the chats then say their
+    // machine below, as with its store, or the box's chip goes with the machine.
+    if (!secondaries.size && machines.length < 2) {
       const base = primaryStore.getState(cardToo);
       chatOwner.clear();
       projectOwner.clear();
@@ -152,7 +154,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       for (const p of base.archivedProjects ?? []) projectOwner.set(p.id, pId);
       askOwner.clear();
       for (const a of primaryStore.allOpenAsks?.() ?? base.openAsks ?? []) askOwner.set(a.id, pId);
-      return { ...base, machines, chatsIn: machines.every((m) => m.local) };
+      return { ...base, machines, chatsIn: true };
     }
 
     const activeSt = ownerStore();
@@ -220,8 +222,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       }
     }
 
-    // Keep pinned chats first, then newest activity across all machines.
-    mergedChats.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.usedAt ?? 0) - (a.usedAt ?? 0));
+    // Pinned chats first, then by the user's own last message, as each machine's store does: an agent writing moves no row.
+    mergedChats.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.saidAt ?? 0) - (a.saidAt ?? 0));
 
     // Active chat's own Asks first, followed by open Asks from every other machine/chat.
     const mergedAsks = [];

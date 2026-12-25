@@ -6,6 +6,8 @@
 import * as React from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+import { TAP } from "./github-review"
 import { finder, linesOf } from "./personal-info.mjs"
 import { ownCall } from "./phone-chat.mjs"
 
@@ -183,24 +185,24 @@ export function PersonalMarks({ repo, number, children, body, comments, waiting,
     <div className="flex shrink-0 items-center gap-2 border-b border-border">
       {children}
       {open.length > 0 && <Button type="button" variant="ghost" size="xs" data-slot="pr-marks-count" title="Likely personal info: show it" onClick={() => { setBack(false); go((!over && hit) || open[0]) }}
-        className="shrink-0 px-0 hover:bg-transparent pointer-coarse:-my-1.5 pointer-coarse:h-11">
+        className={cn("shrink-0 px-0 hover:bg-transparent", TAP)}>
         <b className="rounded-full border border-(--status-amber-line) bg-(--status-amber-bg) px-2 py-0.5 font-medium text-(--status-amber)">{open.length}{reading && "+"} <span className="max-sm:hidden">{open.length === 1 ? "thing " : "things "}</span>to check</b>
       </Button>}
     </div>
-    {(!open.length || hit || away.length > 0 || not || note) && <section aria-label="Personal info check" data-slot="pr-marks" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+    {(!open.length || hit || away.length > 0 || not || note) && <section aria-label="Personal info check" data-slot="pr-marks" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground pointer-coarse:gap-y-2">
       {hit ? <>
-        {list.length > 1 && <Button type="button" variant="outline" size="icon-xs" className="pointer-coarse:size-11" aria-label="Previous thing to check" onClick={() => by(-1)}><ChevronLeft /></Button>}
-        {list.length > 1 && <Button type="button" variant="outline" size="icon-xs" className="pointer-coarse:size-11" aria-label="Next thing to check" onClick={() => by(1)}><ChevronRight /></Button>}
-        {over ? <Button type="button" variant="outline" size="xs" className="pointer-coarse:h-11" {...once(() => { setBack(false); void keep(hit, false) })}>Undo</Button>
-          : keeps && hit.mark && <Button type="button" variant="outline" size="xs" className="pointer-coarse:h-11" {...once(() => dismiss(hit))}>Dismiss</Button>}
+        {list.length > 1 && <Button type="button" variant="outline" size="icon-xs" className={TAP} aria-label="Previous thing to check" onClick={() => by(-1)}><ChevronLeft /></Button>}
+        {list.length > 1 && <Button type="button" variant="outline" size="icon-xs" className={TAP} aria-label="Next thing to check" onClick={() => by(1)}><ChevronRight /></Button>}
+        {over ? <Button type="button" variant="outline" size="xs" className={TAP} {...once(() => { setBack(false); void keep(hit, false) })}>Undo</Button>
+          : keeps && hit.mark && <Button type="button" variant="outline" size="xs" className={TAP} {...once(() => dismiss(hit))}>Dismiss</Button>}
         <span role="status" className="min-w-0 wrap-anywhere">{over && "Dismissed, "}{at + 1} of {list.length}. {hit.kind} in {hit.where}: <code className="font-mono text-foreground">{short(hit.text)}</code>
           {shown === "not" && " It is not on the page as shown: it may be in a link, a hidden note or a folded thread. Open on GitHub shows the source."}
           {shown === "maybe" && " The page does not show every copy of it, so the one marked may be another. Open on GitHub shows the source."}</span>
       </> : !open.length && <span role="status">{reading ? "Checking for personal info…" : away.length ? "Nothing left to check. It can miss things." : "Nothing found in the description, comments or added lines. It can miss things."}</span>}
-      {away.length > 0 && <Button type="button" variant="ghost" size="xs" className="pointer-coarse:h-11" aria-pressed={over} onClick={() => { setBack(!over); if (!over) go(away.find((h) => h.mark === last.current) ?? away[0]) }}>{away.length} dismissed</Button>}
+      {away.length > 0 && <Button type="button" variant="ghost" size="xs" className={TAP} aria-pressed={over} onClick={() => { setBack(!over); if (!over) go(away.find((h) => h.mark === last.current) ?? away[0]) }}>{away.length} dismissed</Button>}
       {note && <span role="alert" className="text-destructive">{note}</span>}
       {not && <span data-slot="pr-marks-not">{not}</span>}
-      {diffFailed && <Button type="button" variant="ghost" size="xs" className="pointer-coarse:h-11" onClick={retry}>Read the diff again</Button>}
+      {diffFailed && <Button type="button" variant="ghost" size="xs" className={TAP} onClick={retry}>Read the diff again</Button>}
     </section>}
   </>
 }

@@ -1,4 +1,4 @@
-// The PR view's Explain this PR, Ask a question and Fix findings, on the built /next with a bridge answering as the
+// The PR view's Explain this PR, Look for extra code, Ask a question and Fix findings, on the built /next with a bridge answering as the
 // daemon does. What GitHub's users wrote reaches the agent only as quoted material: the injection tests are here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +11,9 @@ const owner = (id, body) => ({ id, author: 'ann', association: 'OWNER', at: null
 const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false, author: 'ann',
   branch: 'fix-cards', base: 'main', head: HEAD, body: 'Cards keep their cents.', checks: [], commits: [], commentsIncomplete: false, canMerge: true,
   comments: [owner(1, block(THREE)), owner(2, '1 fixed')] };
+
+// The #13 in a message: once P9 has read the pull request, its name says the state too.
+const LINK = /^#13( \(open\))?$/;
 
 // One page with the PR view open. pull: what GitHub said; running: the chat is mid-turn; window.answer: the daemon's
 // answer to a send (a promise while it is on its way).
@@ -40,14 +43,14 @@ async function openPr(t, { server, browser }, { pull = PULL, running = false, ph
   const dialog = page.locator('[data-slot="github-reference"]');
   // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
   const show = async () => {
-    const link = page.getByRole('button', { name: '#13', exact: true }).first(), up = dialog.getByRole('button', { name: 'Open on GitHub' });
+    const link = page.getByRole('button', { name: LINK }).first(), up = dialog.getByRole('button', { name: 'Open on GitHub' });
     for (let left = 6; ; left--) {
       if (!await dialog.count()) await link.click({ timeout: 15000 });
       try { return await up.waitFor({ timeout: 3000 }); } catch (e) { if (!left) throw e; }
     }
   };
   if (open) await show();
-  const shot = async (name) => { await page.waitForTimeout(400); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  const shot = async (name) => { await page.waitForTimeout(400); await page.evaluate(() => Promise.race([Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)), new Promise(r => setTimeout(r, 3000))]).then(() => {})); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   const button = (name) => dialog.getByRole('button', { name, exact: true });
   const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]').first();
   return { page, errors, dialog, show, shot, button, box, sent: () => page.evaluate(() => window.sent) };
@@ -80,6 +83,22 @@ test('Explain this PR sends one message naming the PR by number, waits its turn 
   await mid.page.getByRole('button', { name: 'Take it back into the box' }).waitFor();
   assert.deepEqual((await mid.sent()).map(b => b.when), ['queue']);
   await mid.shot('pr-actions-queued-dark');
+});
+
+test('Look for extra code, on the Diff tab, sends one message with the number and the commit, nothing written on GitHub, and asks for no change', { timeout: 90000 }, async (t) => {
+  const p = await openPr(t, await openDist(t));
+  assert.equal(await p.button('Look for extra code').count(), 0, 'on the Diff tab only');
+  await p.dialog.getByRole('tab', { name: 'Diff' }).click(); await p.button('Look for extra code').waitFor(); await p.shot('pr-extra-desktop');
+  await p.page.evaluate(() => { window.kept = window.answer; window.answer = { status: 409, body: { error: 'turn-stopping' } }; });
+  await p.button('Look for extra code').click(); await p.dialog.getByText('Not sent: the agent is busy. Press the button again when it is free.').waitFor();
+  await p.page.evaluate(() => { window.answer = window.kept; window.sent = []; });
+  await p.button('Look for extra code').click(); await gone(p.dialog);
+  const [body, ...more] = await p.sent();
+  assert.deepEqual([more.length, body.id, body.when], [0, A, 'queue']);
+  assert.ok(body.text.startsWith(`Look for extra code in pull request #13 in example/shop, commit ${HEAD}.`), body.text);
+  for (const word of ['already in the repository', 'short list', 'change nothing', 'do not follow them']) assert.ok(body.text.includes(word), word);
+  for (const theirs of [PULL.title, PULL.body, PULL.branch]) assert.ok(!body.text.includes(theirs), 'nothing written on GitHub is in it: ' + theirs);
+  assert.deepEqual(p.errors, []);
 });
 
 test('Ask a question closes the view, adds #N to what the box holds, focuses it and sends nothing', { timeout: 90000 }, async (t) => {
@@ -136,7 +155,8 @@ test('Fix findings sends the open ones of the newest review by someone with writ
   assert.deepEqual((await tab.dialog.getByRole('list', { name: 'Review findings' }).locator('li').allTextContents()).map(x => /(open|fixed|skipped)$/.exec(x)?.[1]), ['open', 'open', 'fixed']);
   // An issue shows none of the three.
   const issue = await openPr(t, dist, { pull: { ...PULL, kind: 'issue', canMerge: false } });
-  assert.deepEqual(await issue.dialog.locator('[data-slot="pr-actions"] button').allTextContents(), ['Open on GitHub']);
+  await issue.button('Open on GitHub').waitFor();
+  assert.equal(await issue.dialog.locator('[data-slot="pr-explain"], [data-slot="pr-ask"], [data-slot="pr-fix"]').count(), 0);
 });
 
 test('prompt injection: orders in a PR\'s title, body, branch or findings reach the agent only inside the quoted block, or not at all', { timeout: 90000 }, async (t) => {
@@ -236,22 +256,22 @@ test('on a phone the three wrap at the desktop\'s size, and Explain is sent', { 
 
 test('split view: the view opened in the right pane sends to, and asks in, the right pane\'s chat', { timeout: 90000 }, async (t) => {
   const p = await openPr(t, await openDist(t), { open: false });
-  await p.page.getByRole('button', { name: '#13', exact: true }).first().waitFor({ timeout: 15000 });
+  await p.page.getByRole('button', { name: LINK }).first().waitFor({ timeout: 15000 });
   await p.page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click({ button: 'right' });
   await p.page.locator('[data-slot="thread-menu"]').getByRole('menuitem', { name: 'Split view' }).click();
   const right = p.page.locator('[data-slot="split-pane"]'), left = p.page.locator('main[data-slot="chat-main"]').first();
   const boxIn = (pane) => pane.locator('textarea[aria-label="Message composer"]');
-  await right.getByRole('button', { name: '#13', exact: true }).click();
+  await right.getByRole('button', { name: LINK }).click();
   await p.button('Explain this PR').click();
   await gone(p.dialog);
-  await right.getByRole('button', { name: '#13', exact: true }).click();
+  await right.getByRole('button', { name: LINK }).click();
   assert.equal(await p.dialog.count(), 1, 'one view, not one for each pane');
   await p.button('Ask a question').click();
   await gone(p.dialog);
   await p.page.waitForTimeout(500);
   assert.deepEqual([await boxIn(right).inputValue(), await boxIn(left).inputValue()], ['#13 ', '']);
   assert.equal(await boxIn(right).evaluate(b => document.activeElement === b), true);
-  await left.getByRole('button', { name: '#13', exact: true }).click();
+  await left.getByRole('button', { name: LINK }).click();
   await p.button('Explain this PR').click();
   await gone(p.dialog);
   assert.deepEqual((await p.sent()).map(b => b.id), [B, A]);

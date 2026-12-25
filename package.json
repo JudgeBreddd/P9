@@ -10,7 +10,7 @@
   "type": "module",
   "packageManager": "pnpm@12.27.0",
   "engines": {
-    "node": "26.15.0"
+    "node": "26.15.1"
   },
   "scripts": {
     "postinstall": "node -e \"require('electron')\"",
@@ -52,7 +52,7 @@
     "@simplewebauthn/server": "14.1.0",
     "cmdk": "^1.1.1",
     "electron-updater": "6.8.11",
-    "hono": "4.13.23",
+    "hono": "5.0.5",
     "parse5": "8.0.0",
     "web-push": "4.0.0",
     "ws": "8.23.1"

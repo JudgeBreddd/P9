@@ -75,7 +75,7 @@ export function failureWords({ host, error }) {
     'unpack-failed': ['the downloaded file did not unpack', 'To download it again, ' + retry + log],
     incomplete: ['the file sent to it arrived incomplete', 'Connect again to send it again.'],
     'build-failed': ['the new version did not build', 'Nothing changed on ' + host + '. To try again, ' + retry + log],
-    'dependency-check-failed': ['the check for the programs the new version needs did not run', 'Nothing changed on ' + host + '. To try again, ' + retry + log],
+    'dependency-check-failed': ['the check of its Node and the other programs the new version needs did not finish', 'P9 on ' + host + ' keeps running as it was. Check that ' + host + ' can reach nodejs.org, then ' + retry + log],
     'restart-not-started': ['the restart into the new version did not start', 'Run systemctl --user status p9-foundation on ' + host + ', then ' + retry + '.'],
   }[error] ?? [error, 'To try again, ' + retry + log];
   return { why, fix };
@@ -256,7 +256,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
     const result = folder && await readFile(path.join(folder, 'result.json'), 'utf8').then(JSON.parse).catch(() => null);
     const report = folder && await readFile(path.join(folder, 'missing.json'), 'utf8').then(JSON.parse).catch(() => null);
     const current = job && (({ log, ...rest }) => ({ ...rest, logTail: job.phase === 'failed' ? log.slice(-1500) : undefined }))(job);
-    return { status: 200, version, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}), ...(report ? { report } : {}) };
+    return { status: 200, version, node: process.versions.node, supported: supported(), ...(current ? { job: current } : {}), ...(result ? { result } : {}), ...(report ? { report } : {}) };
   }
   function start(id, target, commit, archiveFile) {
     job = { id, phase: 'building', version: target, ...(commit ? { commit } : {}), from: version, turns: 0, missing: [], log: '', started: Date.now() };

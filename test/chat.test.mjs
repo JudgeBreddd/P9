@@ -1880,6 +1880,7 @@ for (const { provider, name, pick, value, text, result, choose, chosen } of [
   { provider: 'codex', name: 'Read-only', pick: { mode: 'Read-only' }, value: 'read-only', text: 'mode', result: 'mode:read-only', choose: { mode: 'Workspace access' }, chosen: 'mode:workspace-write' },
   { provider: 'codex', name: 'Plan', pick: { config: { collaboration_mode: 'plan' } }, value: 'plan', text: 'config', result: 'collaboration_mode=plan', choose: { config: { collaboration_mode: 'default' } }, chosen: 'collaboration_mode=default' },
 ]) for (const { how, file } of [{ how: 'refuses', file: 'fail-mode' }, { how: 'answers with another mode than', file: 'ignore-mode' }]) {
+  if (value === 'auto' && file === 'fail-mode') continue; // goes on in Manual: "Auto turned off", below
   test(`resume stops before sending when ${provider} ${how} the saved ${name} mode`, async (t) => {
     const first = await start(t);
     const id = await create(first, provider);
@@ -1902,6 +1903,126 @@ for (const { provider, name, pick, value, text, result, choose, chosen } of [
     assert.equal((await send(second)).status, 502, 'the retry must still enforce the saved mode');
     assert.equal((await send(second, choose)).status, 202, 'the newly selected mode should work while the old mode is refused');
     await until(second, (e) => said(id, '')(e) && e.data.content.text.includes(chosen), hit.cursor);
+  });
+}
+
+// Claude's adapter runs Accept edits where Auto is asked for on a model without Auto. A chat that worked that way comes back
+// in Accept edits after a restart, whichever way it lost Auto, and whether or not the next message asks for Auto.
+const NO_AUTO = { restartIn: async (t, first, state) => { first.child.kill('SIGTERM'); await once(first.child, 'exit'); return restart(t, first, state); },
+  send: async (instance, id, body, after) => {
+    const reply = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mode', ...body });
+    assert.equal(reply.status, 202, reply.text);
+    return until(instance, (e) => e.type === 'turn-end' && e.conversation === id, after);
+  },
+  ran: (id, seen) => seen.filter(said(id, 'mode:')).at(-1)?.data.content.text,
+  told: (id, seen) => seen.filter((e) => e.type === 'mode' && e.conversation === id).at(-1)?.data };
+for (const { how, turns } of [
+  { how: 'asked for Auto on a model without it', turns: [{ model: 'plain' }, { mode: 'Auto' }] },
+  { how: 'asked for Auto and that model in its first message', turns: [{ mode: 'Auto', model: 'plain' }] },
+  { how: 'left Auto by moving to that model', turns: [{ mode: 'Auto' }, { model: 'plain' }] },
+]) for (const again of [{}, { mode: 'Auto' }]) {
+  test(`resume: a chat that ${how} is not stuck${again.mode ? ' when the next message asks for Auto' : ''}`, async (t) => {
+    const first = await start(t);
+    await writeFile(path.join(first.workspace, 'no-auto-on'), 'plain');
+    await writeFile(path.join(first.workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'plain', name: 'Plain' }]));
+    const id = await create(first);
+    let after = 0, seen = [];
+    for (const body of turns) { const done = await NO_AUTO.send(first, id, body, after); after = done.end; seen.push(...done.seen); }
+    assert.equal(NO_AUTO.ran(id, seen), 'mode:acceptEdits', 'the stand-in did not fall back');
+    const saved = NO_AUTO.told(id, seen);
+    assert.deepEqual([saved.mode, saved.name, saved.asked], ['acceptEdits', 'Accept edits', 'Auto'], 'the chat does not say the mode the agent runs in');
+    const second = await NO_AUTO.restartIn(t, first, 'state-no-auto');
+    assert.equal(NO_AUTO.ran(id, (await NO_AUTO.send(second, id, again, after)).seen), 'mode:acceptEdits');
+  });
+}
+
+test('prompt: Auto picked together with a model that can run it runs in Auto, from a model that cannot', async (t) => {
+  const instance = await start(t);
+  await writeFile(path.join(instance.workspace, 'no-auto-on'), 'plain');
+  await writeFile(path.join(instance.workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'plain', name: 'Plain' }]));
+  const id = await create(instance);
+  const on = await NO_AUTO.send(instance, id, { model: 'plain', mode: 'Auto' }, 0);
+  assert.equal(NO_AUTO.ran(id, on.seen), 'mode:acceptEdits');
+  const back = await NO_AUTO.send(instance, id, { model: 'default', mode: 'Auto' }, on.end);
+  assert.equal(NO_AUTO.ran(id, back.seen), 'mode:auto');
+  assert.equal(NO_AUTO.told(id, back.seen).name, 'Auto');
+});
+
+test('resume: a chat with Auto saved though its model cannot run it goes on in Accept edits, and that is saved', async (t) => {
+  const first = await start(t);
+  const id = await create(first);
+  const done = await NO_AUTO.send(first, id, { mode: 'Auto' }, 0);
+  assert.equal(NO_AUTO.told(id, done.seen).mode, 'auto');
+  await writeFile(path.join(first.workspace, 'no-auto-on'), 'default');
+  const second = await NO_AUTO.restartIn(t, first, 'state-wrong-auto');
+  const back = await NO_AUTO.send(second, id, {}, done.end);
+  assert.equal(NO_AUTO.ran(id, back.seen), 'mode:acceptEdits');
+  assert.deepEqual([NO_AUTO.told(id, back.seen).name, back.seen.find((e) => e.type === 'resumed').data.restoreNotice], ['Accept edits', ['Mode: Accept edits']]);
+});
+
+for (const { name, asked, run } of [{ name: 'Auto', asked: 'auto', run: 'bypassPermissions' }, { name: 'Auto', asked: 'auto', run: 'plan' }, { name: 'Plan', asked: 'plan', run: 'acceptEdits' }]) {
+  test(`resume stops before sending when claude runs ${run} for the saved ${name} mode`, async (t) => {
+    const first = await start(t);
+    const id = await create(first);
+    const done = await NO_AUTO.send(first, id, { mode: name }, 0);
+    await writeFile(path.join(first.workspace, 'other-mode'), `${asked}=${run}`);
+    await writeFile(path.join(first.workspace, 'calls.log'), '');
+    const second = await NO_AUTO.restartIn(t, first, 'state-other-mode');
+    const reply = await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode' });
+    assert.equal(reply.status, 502, reply.text);
+    const { hit } = await until(second, (e) => e.type === 'error' && e.conversation === id, done.end);
+    assert.match(hit.data.message, new RegExp(`could not restore ${name} mode`));
+    assert.doesNotMatch(await readFile(path.join(first.workspace, 'calls.log'), 'utf8'), / prompt$/m);
+  });
+}
+
+// Auto turned off in Claude's own settings: the agent refuses it at every start, so a chat saved in Auto goes on in Manual,
+// says so, and stays there, also when the message that resumes it asks for Auto (the window's pick, still on Auto).
+for (const { again, says = '' } of [{ again: {} }, { again: {}, says: 'Invalid Mode' }, { again: { mode: 'Auto' } }, { again: { mode: 'Auto', model: 'plain' } }]) {
+  test(`resume: a chat saved in Auto goes on in Manual once Auto is turned off${says && ` (${says})`}, sent with ${JSON.stringify(again)}`, async (t) => {
+    const first = await start(t);
+    await writeFile(path.join(first.workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'plain', name: 'Plain' }]));
+    const id = await create(first);
+    const done = await NO_AUTO.send(first, id, { mode: 'Auto' }, 0);
+    assert.equal(NO_AUTO.ran(id, done.seen), 'mode:auto');
+    await writeFile(path.join(first.workspace, 'auto-off'), says);
+    const second = await NO_AUTO.restartIn(t, first, 'state-auto-off');
+    const back = await NO_AUTO.send(second, id, again, done.end);
+    assert.equal(NO_AUTO.ran(id, back.seen), 'mode:default');
+    const told = NO_AUTO.told(id, back.seen);
+    assert.deepEqual([told.mode, told.name], ['default', 'Manual']);
+    assert.equal(back.seen.some((e) => e.type === 'mode' && e.data.name === 'Manual' && e.data.asked === 'Auto'), again.mode === 'Auto', 'the window keeps its pick of Auto');
+    assert.ok(back.seen.find((e) => e.type === 'resumed').data.restoreNotice.includes('Mode: Auto (now Manual)'), 'the chat does not say Auto was not restored');
+    const pick = await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
+    assert.equal(pick.status, 500, 'a new pick of Auto is refused, not run in another mode');
+    const third = await NO_AUTO.restartIn(t, second, 'state-auto-off-2');
+    assert.equal(NO_AUTO.ran(id, (await NO_AUTO.send(third, id, {}, back.end)).seen), 'mode:default');
+  });
+}
+
+test('Auto turned off: a resuming message that was not sent leaves nothing behind for the next pick of Auto', async (t) => {
+  const first = await start(t);
+  const id = await create(first);
+  await NO_AUTO.send(first, id, { mode: 'Auto' }, 0);
+  await writeFile(path.join(first.workspace, 'auto-off'), '');
+  const second = await NO_AUTO.restartIn(t, first, 'state-auto-off-unsent');
+  assert.equal((await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto', model: 'gone' })).status, 400);
+  assert.equal((await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto' })).status, 500, 'a new pick of Auto is refused, not run in another mode');
+});
+
+for (const { how, saved, pick, off } of [{ how: 'the agent ends instead of answering', saved: 'Auto', pick: {}, off: 'exit' }, { how: 'the Claude session behind the agent has ended', saved: 'Auto', pick: {}, off: 'ended' }, { how: 'Auto is only picked now', saved: 'Accept edits', pick: { mode: 'Auto' }, off: '' }]) {
+  test(`resume with Auto turned off still stops before sending when ${how}`, async (t) => {
+    const first = await start(t);
+    const id = await create(first);
+    const done = await NO_AUTO.send(first, id, { mode: saved }, 0);
+    await writeFile(path.join(first.workspace, 'auto-off'), off);
+    await writeFile(path.join(first.workspace, 'calls.log'), '');
+    const second = await NO_AUTO.restartIn(t, first, 'state-auto-off-stop');
+    const reply = await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', ...pick });
+    assert.equal(reply.status, 502, reply.text);
+    const { seen } = await until(second, (e) => e.type === 'error' && e.conversation === id, done.end);
+    assert.equal(NO_AUTO.told(id, seen), undefined, 'a stopped start changed the saved mode');
+    assert.doesNotMatch(await readFile(path.join(first.workspace, 'calls.log'), 'utf8'), / prompt$/m);
   });
 }
 

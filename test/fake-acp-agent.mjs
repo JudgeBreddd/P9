@@ -128,6 +128,7 @@ const provider = (what, params) => {
 };
 const called = (what) => { if (existsSync('calls.log')) appendFileSync('calls.log', process.argv[2] + ' ' + what + '\n'); };
 // As agy, the modes agy lists where its terminal sandbox is not rolled out (no auto), and it refuses any other.
+let sessionEnded = false; // auto-off, below
 const MODE_OPTIONS = process.argv[2] === 'agy' ? ['default', 'accept-edits', 'plan'].map((value) => ({ value, name: value }))
   : [{ value: 'agent', name: 'Agent' }, { value: 'workspace-write', name: 'Workspace write' }];
 const configOptions = () => [{ id: 'mode', name: 'Mode', type: 'select', currentValue: mode, options: MODE_OPTIONS },
@@ -269,6 +270,16 @@ const connection = acp.connectAgent(stream, {
       if (params.configId === 'mode' && existsSync('hang-mode') && [String(params.value), ''].includes(readFileSync('hang-mode', 'utf8').trim())) { writeFileSync('config-started', ''); while (existsSync('hang-mode')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('fail-mode') && readFileSync('fail-mode', 'utf8').trim() === String(params.value)) throw new Error('mode refused');
       if (params.configId === 'mode' && process.argv[2] === 'agy' && !MODE_OPTIONS.some((o) => o.value === params.value)) throw new Error('Auto mode is not available');
+      // auto-off: Auto is turned off in Claude's own settings, so claude-agent-acp refuses it, with its own
+      // error or the text in the file; saying exit, it ends there instead; saying ended,
+      // only the Claude session behind it ends, so every later mode set is refused too.
+      if (params.configId === 'mode' && (params.value === 'auto' || sessionEnded) && existsSync('auto-off')) {
+        const says = readFileSync('auto-off', 'utf8');
+        if (says === 'exit') process.exit(3);
+        if (says === 'ended') { sessionEnded = true; throw new Error('The Claude Agent session has ended'); }
+        if (says) throw new Error(says);
+        throw acp.RequestError.invalidParams(undefined, 'Mode auto is not available in this session');
+      }
       const answer = await this.setOne(params);
       if (existsSync('order.log')) appendFileSync('order.log', 'set ' + params.configId + '=' + params.value + '\n');
       return existsSync('quiet-config') ? {} : answer;
@@ -301,8 +312,16 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('sets.log')) appendFileSync('sets.log', cwd.split(':')[0] + ' ' + params.configId + '=' + params.value + '\n'); // O39: every setting P9 sets, and whether the session was new or resumed
     if (params.configId === 'model') { if (!(listedModels()?.map((m) => m.value) ?? ['default', 'opus', 'haiku']).includes(params.value)) throw new Error('unknown model'); model = params.value; }
     // O623: ignore-mode, when present, takes a set of the mode or plan switch to the value it names but keeps the old one, and says so.
+    // other-mode ("asked=run") runs another mode for the one asked, and says so.
+    else if (params.configId === 'mode' && existsSync('other-mode') && readFileSync('other-mode', 'utf8').split('=')[0] === String(params.value)) mode = readFileSync('other-mode', 'utf8').split('=')[1];
     else if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('ignore-mode') && readFileSync('ignore-mode', 'utf8').trim() === String(params.value)) { /* kept */ }
     else if (Object.hasOwn(picked, params.configId)) { picked[params.configId] = String(params.value); } else mode = String(params.value);
+    // no-auto-on names a model that cannot run Auto. Like claude-agent-acp, Auto on it becomes Accept edits, whether the
+    // mode or the model is set; a model switch that ends Auto says so in an update before its answer.
+    if (mode === 'auto' && existsSync('no-auto-on') && readFileSync('no-auto-on', 'utf8').trim() === model) {
+      mode = 'acceptEdits';
+      if (params.configId === 'model') await connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: mode } });
+    }
     return { configOptions: configOptions() };
   },
   async prompt(params) {

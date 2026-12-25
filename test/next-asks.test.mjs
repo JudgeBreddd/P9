@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { openDist } from './next-live-shared.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { root } from './helpers.mjs';
+import { linkName, root } from './helpers.mjs';
 import { kitCss } from '../apps/web/src/k9/kit.mjs';
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
@@ -546,14 +546,14 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
 
     // In the chat: the question's and the why's numbers are links; the answer buttons are as they were.
     const block = page.locator(`[data-ask-block="${Q1}"]`);
-    await block.getByRole('button', { name: '#13', exact: true }).waitFor({ timeout: 15000 });
-    await block.getByRole('button', { name: '#12', exact: true }).waitFor();
+    await block.getByRole('button', { name: linkName(13) }).waitFor({ timeout: 15000 });
+    await block.getByRole('button', { name: linkName(12) }).waitFor();
     for (const name of ['Merge it', "Don't merge yet", 'None of these']) assert.equal(await block.getByRole('button', { name, exact: true }).count(), 1, name);
     await shot('ask-chat-dark');
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await shot('ask-chat-light');
     await page.evaluate(() => document.documentElement.classList.add('dark'));
-    await block.getByRole('button', { name: '#13', exact: true }).click();
+    await block.getByRole('button', { name: linkName(13) }).click();
     await view(13).getByText('The settings pages.').waitFor();
     await shot('ask-pr-view-dark');
     await shut(13);
@@ -571,25 +571,25 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
       await page.getByRole('button', { name: /^Asks \(/ }).waitFor();
       if (!(await list.isVisible())) await page.getByRole('button', { name: /^Asks \(/ }).click();
     };
-    await list.getByRole('button', { name: '#15', exact: true }).waitFor({ timeout: 5000 });
+    await list.getByRole('button', { name: linkName(15) }).waitFor({ timeout: 5000 });
     assert.equal(await list.getByText('Merge PR #17 (head f3e588e00)?', { exact: true }).count(), 1);
-    assert.equal(await list.getByRole('button', { name: '#17', exact: true }).count(), 0, 'no repository, no link');
-    await list.getByRole('button', { name: '#15', exact: true }).scrollIntoViewIfNeeded();
+    assert.equal(await list.getByRole('button', { name: linkName(17) }).count(), 0, 'no repository, no link');
+    await list.getByRole('button', { name: linkName(15) }).scrollIntoViewIfNeeded();
     await shot('ask-list-dark');
     await page.evaluate(() => document.documentElement.classList.remove('dark'));
     await shot('ask-list-light');
     await page.evaluate(() => document.documentElement.classList.add('dark'));
-    await list.getByRole('button', { name: '#15', exact: true }).click();
+    await list.getByRole('button', { name: linkName(15) }).click();
     await view(15).waitFor();
     await shut(15);
     assert.deepEqual((await reads()).slice(1), [{ id: A, number: 15 }]);
     assert.ok(await list.isVisible(), 'the list is still there to answer from');
 
-    for (const name of ['#23', '#24']) assert.equal(await list.getByRole('button', { name, exact: true }).count(), 1, name);
-    assert.equal(await list.getByRole('button', { name: '#22', exact: true }).count(), 2, 'the option and what the agent went with');
+    for (const n of [23, 24]) assert.equal(await list.getByRole('button', { name: linkName(n) }).count(), 1, `#${n}`);
+    assert.equal(await list.getByRole('button', { name: linkName(22) }).count(), 2, 'the option and what the agent went with');
     // A number in a tick box's label opens the view and ticks nothing.
     const box = name => list.locator('label').filter({ hasText: name }).getByRole('checkbox');
-    await list.getByRole('button', { name: '#21', exact: true }).click();
+    await list.getByRole('button', { name: linkName(21) }).click();
     await view(21).waitFor();
     await shut(21);
     assert.equal(await box('Close #21').isChecked(), false);
@@ -598,7 +598,7 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     await shot('ask-pick-dark');
 
     // Ask a question from the view: the number is in the box, and on a phone the list is out of its way.
-    await list.getByRole('button', { name: '#15', exact: true }).click();
+    await list.getByRole('button', { name: linkName(15) }).click();
     await view(15).waitFor();
     await view(15).getByRole('button', { name: 'Ask a question' }).click();
     await view(15).waitFor({ state: 'hidden' });
@@ -615,7 +615,7 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     // Something typed and not sent is still there after the link has switched chats.
     const other = list.locator('[data-ask-open]').filter({ hasText: 'PR #16' }).getByRole('textbox', { name: 'Your answer' });
     await other.fill('after the other one');
-    await list.getByRole('button', { name: '#16', exact: true }).click();
+    await list.getByRole('button', { name: linkName(16) }).click();
     await view(16).waitFor();
     await shut(16);
     assert.deepEqual((await reads()).at(-1), { id: X, number: 16 });
