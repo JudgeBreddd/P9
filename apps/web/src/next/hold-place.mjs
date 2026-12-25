@@ -65,9 +65,9 @@ export function holdPlace(stack) {
   };
 }
 
-// A ref for a panel that opens above the cards (a pinned artifact, a preview): the stack comes to its top to show it, and
+// For a press that opens a panel above the cards (a pinned artifact, a preview): the stack goes to its top to show it, and
 // there nothing is held, so a panel that loads late still shows.
-export function showTop(el) {
-  const box = el?.closest('[data-slot="right-panel-stack"]')?.parentElement;
+export function showTop() {
+  const box = document.querySelector('[data-slot="right-panel-stack"]')?.parentElement;
   if (box) box.scrollTop = 0;
 }

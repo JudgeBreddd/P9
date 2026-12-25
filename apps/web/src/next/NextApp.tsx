@@ -753,7 +753,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The Preview panel: a macro's preview address, from its row's Open preview or a run with Open preview on run.
   // Each open is a new one (n), so a run of the same macro loads its page again.
   const [preview, setPreview] = React.useState<(import("./preview").PreviewAt & { n: number }) | null>(null)
-  const showPreview = (at: import("./preview").PreviewAt) => { setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); setCardsPref(true) }
+  const showPreview = (at: import("./preview").PreviewAt) => { showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); setCardsPref(true) }
   // A window under 1400px at start opens with the cards closed, so the chat has the full width; the header button opens them.
   const [roomy] = React.useState(() => typeof window === "undefined" || window.innerWidth >= 1400)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
@@ -1253,7 +1253,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }, [activeChat?.id, activeChat?.loading, messageCount > 0, drawnWhole]) // not the count: each new row would put the full draw off
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
   // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
-  // Pinned, it stays at the top of the side stack beside its own chat; full, the view fills the window; list, it was opened
+  // Pinned, it stays at the top of the side stack (under an open preview) beside its own chat; full, the view fills the window; list, it was opened
   // from the Artifacts panel, so Back to list returns there. Stepping versions of the open artifact keeps all three.
   const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean; pinned?: boolean; full?: boolean; list?: boolean } | null>(null)
   const artPinned = !!artifact?.open && !!artifact.pinned && artifact.chat === activeChat?.id
@@ -2107,7 +2107,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [picture, setPicture] = React.useState<PictureAt | null>(null)
   // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
   const [notes, setNotes] = React.useState<ArtNotes | null>(null)
-  const openArtifact = (a: Artifact, list?: boolean) => {
+  // auto: a turn's end opened it, not a press, so the cards someone is reading stay where they are.
+  const openArtifact = (a: Artifact, list?: boolean, auto?: boolean) => {
+    if (a.mode === "pinned" && !auto) showTop()
     const chat = activeChat?.id ?? "", key = `${chat}\n${noteKind(a.kind)}\n${a.src}`
     setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
     // Pinned shows in the side cards, so they open as Pin's button opens them.
@@ -2131,7 +2133,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       {artifact.list && !inPanel && <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => { setArtifact({ ...artifact, open: false, full: false }); setShowArtifacts(true) }}>Back to list</Button>}
       <Button type="button" variant={artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.pinned} className="shrink-0"
         title={artifact.pinned ? "Back into its own window" : "Keep it open beside this chat"}
-        onClick={() => { if (!artifact.pinned) setCardsPref(true); setArtifact({ ...artifact, open: true, full: false, pinned: !artifact.pinned }) }}>Pin</Button>
+        onClick={() => { if (!artifact.pinned) { setCardsPref(true); showTop() } setArtifact({ ...artifact, open: true, full: false, pinned: !artifact.pinned }) }}>Pin</Button>
       <Button type="button" variant={artifact.full ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.full} className="shrink-0"
         onClick={() => setArtifact({ ...artifact, open: true, pinned: false, full: !artifact.full })}>Full screen</Button>
     </>
@@ -2159,7 +2161,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
     found.forEach((a) => seen.add(artSig(a)))
     const last = found.at(-1), mine = artifact?.open && artifact.chat === c.id
-    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length && !notes?.draft.trim() && !notes?.sel))) { openArtifact(last); turnSeen.current.open = false }
+    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length && !notes?.draft.trim() && !notes?.sel))) { openArtifact(last, undefined, true); turnSeen.current.open = false }
   }, [activeChat?.id, activeChat?.state, activeChat?.loading, activeChat?.messages?.[0], activeChat?.messages?.at(-1)]) // eslint-disable-line react-hooks/exhaustive-deps
   // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
   const sendNotes = () => {
@@ -2907,13 +2909,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       <div ref={holdPlace} data-slot="right-panel-stack" className="flex flex-col gap-3">
         {/* First, so a page is read whole at the top of the stack, not under the cards. */}
         {preview && (
-          <div key={preview.n} ref={showTop} className={wrapClass}>
-            <React.Suspense fallback={null}><PreviewPanel at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
+          <div className={wrapClass}>
+            <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
           </div>
         )}
         {/* A pinned artifact, beside its own chat only; it comes back when that chat is opened again. */}
         {artifact && artPinned && (
-          <div ref={showTop} className={wrapClass}>
+          <div className={wrapClass}>
             <Panel data-slot="artifact-pinned" title={artifact.a.title} actions={artifactModes(true)} onClose={() => setArtifact({ ...artifact, open: false, pinned: false })} className={panelClass}>
               <div className="flex h-[60svh] flex-col gap-2 px-3 pb-3">
                 <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>
