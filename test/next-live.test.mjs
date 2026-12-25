@@ -5600,6 +5600,47 @@ test('live store: an empty profile chat offers the other agents and profiles, an
   }
 });
 
+test('live store: an empty chat moved to an agent by name starts on that agent\'s saved defaults, as a new chat does; a model picked meanwhile wins', async (t) => {
+  const E = 'chat-s10', o = (...v) => v.map(x => ({ value: x, name: x.toUpperCase() }));
+  const effort = { id: 'effort', name: 'Effort', category: 'thought_level', current: 'low', options: o('low', 'high') };
+  // The kept lists are shared with the tests before this one: these are newer than any of theirs.
+  const lists = () => ({ codex: { state: 'ok', at: 9.95e12, model: { current: 'm', options: o('m') }, pickers: [] }, other: { state: 'ok', at: 9.95e12, model: { current: 'x', options: o('x', 'y', 'z') }, pickers: [effort] } });
+  for (const [saved, pick, want] of [[{ model: 'y', effort: 'high' }, null, ['y', { effort: 'high' }]], [{ model: 'gone' }, null, [undefined, undefined]], [{ model: 'y' }, 'z', ['z', undefined]]]) {
+    const b = bridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }], lists, history: [],
+      act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'codex', name: 'Codex' }, { id: 'other', name: 'Other' }] } } : a === 'newChatDefaults' ? { status: 200, body: { other: saved } }
+        : a === 'create' ? { status: 201, body: { conversation: N0 } } : a === 'prompt' ? { status: 202, body: {} } : ['deleteChat', 'quickNote'].includes(a) && { status: 200, body: { text: '', rev: 0 } } });
+    const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 2 && (saved.model === 'gone' || s.models.some(m => m.name === 'Y (Default)')));
+    store.setModelConfig({ agentId: 'other' });
+    if (pick) store.setModelConfig({ agentId: 'other', modelId: 'other\n' + pick });
+    await until(store, s => s.activeChatId === N0);
+    assert.equal(await store.sendMessage(N0, 'Go'), null);
+    assert.deepEqual([sends(b)[0].model, sends(b)[0].config], want, 'the message goes on what the menu marks (Default), or on the model picked');
+  }
+});
+
+test('live store: in an empty chat the question before a loosened mode names the chat\'s own agent or profile, and a profile\'s star is its own', async (t) => {
+  const E = 'chat-s11', modes = [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }];
+  const was = globalThis.localStorage; globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  t.after(() => { if (was === undefined) delete globalThis.localStorage; else globalThis.localStorage = was; });
+  for (const [provider, profile, name] of [['claude', undefined, 'Claude'], ['claude', { id: 'pr1', name: 'Router', model: 'x' }, 'Router']]) {
+    const b = bridge({ list: [{ id: E, provider, title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle', profile }], history: [],
+      lists: () => ({ other: { state: 'ok', at: 9.97e12, model: { current: 'x', options: [{ value: 'x', name: 'X' }] }, pickers: [] }, claude: { state: 'ok', at: 9.97e12, model: { current: 'x', options: [{ value: 'x', name: 'X' }] }, pickers: [] } }),
+      act: a => a === 'agents' ? { status: 200, body: { agents: [{ id: 'other', name: 'Other', modes }, { id: 'claude', name: 'Claude', modes }] } } : a === 'newChatDefaults' ? { status: 200, body: { other: { model: 'x' } } } : a === 'profiles' && { status: 200, body: { profiles: [{ id: 'pr1', name: 'Router', models: ['x'] }] } } });
+    const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+    t.after(() => { store.stop(); b.push(); });
+    await until(store, s => s.activeChatId === E && s.chats.find(c => c.id === E).loading === false && s.agents.length === 3 && s.modelMenu.permissions.length && b.calls.some(([a]) => a === 'newChatDefaults'));
+    assert.equal(store.getState().agents[0].name, 'Other', 'another agent is listed first');
+    store.setModelConfig({ permission: 'Free' });
+    assert.equal(store.getState().modeAsk?.title, `Turn on Free for ${name}?`);
+    if (!profile) continue;
+    assert.deepEqual(store.getState().models.filter(m => m.agentId === 'other').map(m => m.name), ['X (Default)'], 'another agent\'s default is marked here too');
+    store.toggleFavoriteModel('x');
+    assert.deepEqual(store.getState().models.filter(m => m.favorite).map(m => m.agentId), ['profile:pr1'], 'not Claude\'s model of the same ID');
+  }
+});
+
 test('live store: a model picked while an empty chat is on its way to its agent or profile is taken once it is there', async (t) => {
   const E = 'chat-s8';
   for (const [agentId, modelId, want] of [['other', 'other\ny', [['other', undefined, undefined]]], ['profile:pr1', 'profile:pr1\nm2', [['claude', 'pr1', 'm1'], ['claude', 'pr1', 'm2']]]]) {

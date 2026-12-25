@@ -17,8 +17,9 @@ const NONE = { 'no-session': 'it had no session to go back to', 'signed-out': 'i
 // agent a profile runs on; swaps: the chats being replaced. For an empty chat's replacement: made and hidden (the new
 // chats not yet handed over), stubOf (a chat's row before it is read), swappers
 // (the page's moves of the box), show, active (the open chat's ID), created and swapEnd (the store's two ends of it),
-// fresh (an empty chat that can be replaced) and begin (the store's start of a replacement, which then calls replace here).
-export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan, stopped, names, profileAgent, swaps, made, hidden, stubOf, swappers, show, active, created, swapEnd, fresh, begin) {
+// fresh (an empty chat that can be replaced) and begin (the store's start of a replacement, which then calls replace here),
+// saved (gives a chat its agent's saved New chats defaults).
+export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan, stopped, names, profileAgent, swaps, made, hidden, stubOf, swappers, show, active, created, swapEnd, fresh, begin, saved) {
   let ask = null;
   // A chat with a message in it: only that one switches. An empty chat is replaced instead (the live store).
   const started = s => !!s?.loaded && !!agents() && !swaps.has(s.id) && (s.more !== undefined || s.events.some(e => e.t === 'user'));
@@ -91,9 +92,9 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     return agents()?.some(x => x.id === g) ? [g, model] : null; // the store has checked that this is not where the chat is
   };
   const replace = async (s, agent, model, profile = null, folder = s.folder, project = s.project) => {
-    const old = s.id;
+    const old = s.id; let byName = false;
     // A pick in the model menu comes as the pick itself: one that changes nothing ends here, the chat as it was.
-    if (typeof agent === 'object') { const to = target(s, agent); if (!to) { created(); return swapEnd(old, 0, null); } [agent, model, profile = null] = to; }
+    if (typeof agent === 'object') { const to = target(s, agent); if (!to) { created(); return swapEnd(old, 0, null); } [agent, model, profile = null] = to; byName = !model; }
     // The folder goes too, so the new chat starts where the old one did ('' is the workspace itself); a ':' value is the daemon's own marker, found again from the project.
     const r = await call('create', { provider: agent, ...(project && { project }), ...(typeof folder === 'string' && !folder.startsWith(':') && { folder }), ...(profile && { profile: profile.id, model }) });
     const id = r?.status === 201 && r.body?.conversation;
@@ -112,7 +113,7 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     // An answer that never came (the connection dropped, or outcome-unknown at the call's deadline) may be a delete done: the box moves anyway, and the old chat, if
     // it is still there, stays in the list rather than take the draft with it.
     if (!s.gone && [400, 409, 500].includes(d?.status) && d.body?.error !== 'outcome-unknown') { call('deleteChat', { id, empty: true }); chats.delete(id); return end(d.body?.error === 'not-empty' ? 'This chat has a message now, so it stays as it was.' : 'The chat could not be replaced.'); }
-    const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick;
+    const c = chats.get(id); if (!profile && model) c.modelPick = model; else if (profile) c.modePick = s.modePick; else if (byName) saved(c);
     // A new folder only (same agent and profile): the picks made in the box go along, as on the old screen.
     if (folder !== s.folder && agent === s.agent) Object.assign(c, { modelPick: s.modelPick, modePick: s.modePick, pick: s.pick });
     // The git repository folder set on the empty chat goes along (the delete took its own).
