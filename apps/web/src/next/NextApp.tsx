@@ -178,6 +178,7 @@ import { MODAL } from "./over-view"
 import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
+import { useWelcome } from "./welcome"
 import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
 import { tellMode } from "./session-mode"
@@ -541,10 +542,6 @@ function CacheClock({ from }: { from: number | null }) {
     </span>
   )
 }
-
-// L167: an empty chat's greeting, one of a few, picked by the chat's id so it holds still while the chat is open.
-const GREETINGS = ["What are we working on today?", "What are we building today?", "Where should we start?", "What's on the list today?", "What should we tackle first?"]
-const greeting = (id: string) => GREETINGS[[...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % GREETINGS.length]
 
 const NO_NAMES: AtName[] = []
 type ChatThread = {
@@ -2006,6 +2003,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // page in it, and Dev without the chat hides it; either way the reader's place waits for the chat to show again.
   const chatShown = snap.focus === "dev" && !isPhone ? devChat : snap.focus === "chat"
   const threadShown = chatShown && !page && !projectPage // a page drawn in the scroller keeps its own place
+  // An empty chat greets; on a desktop its message box waits in the middle, under the greeting.
+  const emptyChat = isLive && !!activeChat && !activeChat.loading && !activeChat.loadError && !activeChat.more && !messageCount
+  const boxMiddle = emptyChat && threadShown && isDesktop && !isPhone
+  const { greeting, dock: dockRef } = useWelcome(activeChat?.id ?? "", emptyChat, boxMiddle, movedRef.current)
   React.useLayoutEffect(() => {
     followRef.current = true
     setFarUp(false)
@@ -3459,7 +3460,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               readTopRef.current = restTop(el)
               if (isPhone) setFarUp(gap(el) > 400)
             }}
-            className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
+            className={cn("next-scroll min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8", !boxMiddle && "next-gutter-stable")} // the gutter would put the greeting off the box's centre
           >
           {scrollEl && activeChat && isLive && <React.Suspense fallback={null}>
             <LinkPreview container={chatMainRef.current ?? scrollEl} store={store as PreviewStore} chat={activeChat.id} github={!!githubRepo} />
@@ -3467,7 +3468,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           <div
             ref={threadColMount}
             data-slot="thread-column"
-            className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
+            className={cn("next-col mx-auto flex w-full max-w-[760px] flex-col gap-5", boxMiddle && "min-h-full")}
             style={page === "github" ? { maxWidth: "none" } : undefined} // computeSteadyColumn sets its width
           >
             {projectPage && isLive && !page && sprintLead ? (
@@ -3592,11 +3593,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 </Button>
               )}
               {/* An empty live chat says where it works, as the old screen does; outside a project the folder is a button. */}
-              {"live" in snap && activeChat && !activeChat.loading && !activeChat.loadError && activeChat.messages.length === 0 && !activeChat.more && (() => {
+              {emptyChat && activeChat && (() => {
                 const folder = (snap as { workspace?: WorkspaceInfo }).workspace?.folder || "the workspace"
                 return (
-                  <div data-slot="chat-welcome" className="flex max-w-full flex-col items-center gap-1.5 self-center pt-10 text-center">
-                  <h2 className="text-lg font-medium text-foreground">{greeting(activeChat.id)}</h2>
+                  <div data-slot="chat-welcome" className={cn("flex max-w-full flex-col items-center gap-1.5 self-center text-center", boxMiddle ? "mt-auto" : "pt-10")}>
+                  <h2 className={cn("max-w-full font-medium text-balance text-foreground", boxMiddle ? "text-2xl" : "text-lg")}>{greeting || "\u00a0"}</h2>
                   <p data-slot="chat-folder" className="flex max-w-full items-center gap-1 self-center text-[12.5px] text-muted-foreground">
                     <span className="shrink-0">Working directory ·</span>
                     {activeChat.folderPick ? (
@@ -3885,6 +3886,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {/* A phone's Usage and Files tabs are their own screens, as on the old phone page. */}
         {(snap.focus === "chat" || (dev && devChat)) && !(projectPage && isLive && !page) && !(isPhone && page) && (
           <div
+            ref={dockRef}
             data-slot="chat-dock"
             onPaste={onPasteFiles}
             onKeyDown={onDockKey}
@@ -4198,6 +4200,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </div>
           </div>
         )}
+        {/* As much room under the box as over it. */}
+        {boxMiddle && <div aria-hidden="true" className="flex-1" />}
       </main>
       {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
 
