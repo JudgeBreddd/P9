@@ -155,7 +155,7 @@ export function applyEvent(s, ev, into, on = {}) {
   // The guess at the user's next message (session_info_update below) is spent once anything newer is said here.
   if (s.guess && (['user', 'note', 'uncapped'].includes(ev.type) || (ev.type === 'update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)))) s.guess = null;
   switch (ev.type) {
-    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.turnAt = s.prompted && s.turnAt || ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
+    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); if (typeof d.woken === 'string') notice('Woken: ' + d.woken); else s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.turnAt = s.prompted && s.turnAt || ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
     // A message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
@@ -292,6 +292,9 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'renamed': s.title = d.title; s.named = true; break;
     case 'archived': s.archived = !!d.archived; break;
     case 'askable': s.askable = !!d.on; break;
+    // A PR's news (server pr-wake.mjs): the chat menu's switch, and the line when P9 stops waking it.
+    case 'pr-wake': s.prWake = !!d.on; break;
+    case 'woken': notice(d.text); break;
     // A link with another chat, made or gone (server links.mjs). linkNames: what the user's messages called each, for its colour.
     case 'link': s.links = [...(d.on ? [d.chat] : []), ...(s.links ?? []).filter(x => x !== d.chat)]; if (d.on && d.title) (s.linkNames ??= new Map()).set(d.title, d.chat); break;
     case 'pinned': s.pinned = !!d.on; break;
