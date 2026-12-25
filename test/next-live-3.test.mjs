@@ -1638,7 +1638,8 @@ test('/next: the bell\'s x clears one finished or failed chat, Dismiss all the r
   const list = [...LIST.filter(c => c.id === A || c.id === B),
     chat(1, 'Which port?', { waiting: true }), chat(2, 'Front', { front: true }),
     chat(3, 'Front worker', { parent: id(2) }), chat(4, 'Its reviewer', { parent: id(3) }), chat(5, 'Broken worker', { parent: id(2) }),
-    chat(6, 'Lead'), chat(7, 'Lead worker', { parent: id(6) }), chat(8, 'Nightly notes')];
+    chat(6, 'Lead'), chat(7, 'Lead worker', { parent: id(6) }), chat(8, 'Nightly notes'),
+    ...Array.from({ length: 70 }, (_, i) => ({ ...chat(9, `Done ${i + 1}`), id: `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, used: T0 - 100 - i }))];
   await page.addInitScript(({ list, HISTORY, unseen }) => {
     if (!localStorage.getItem('p9-unseen')) localStorage.setItem('p9-unseen', JSON.stringify(unseen));
     let queue = [], wake = null;
@@ -1698,6 +1699,20 @@ test('/next: the bell\'s x clears one finished or failed chat, Dismiss all the r
   await bell.click();
   await rows.first().waitFor();
   assert.deepEqual(await rows.allInnerTexts(), ['Claude needs you\nWhich port?'], 'what was cleared stays gone after a reload');
+  // Seventy finished chats: the list scrolls and Dismiss all stays on screen under it, on the phone too.
+  await page.evaluate(ids => localStorage.setItem('p9-unseen', JSON.stringify(Object.fromEntries(ids.map(i => [i, 'done'])))), list.slice(-70).map(c => c.id));
+  await page.reload();
+  await counted(71);
+  await bell.click();
+  await all.waitFor();
+  await shot('bell-long');
+  for (const [width, height] of [[390, 844], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    const [button, list70] = [await all.boundingBox(), await center.locator('ul').boundingBox()];
+    assert.ok(button.y >= list70.y + list70.height && button.y + button.height <= height, `under the list and on screen at ${width}: ` + JSON.stringify([button, list70]));
+  }
+  await all.click();
+  await counted(1);
   assert.deepEqual(errors, []);
 });
 
