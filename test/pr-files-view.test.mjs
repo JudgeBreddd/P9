@@ -31,6 +31,7 @@ async function openPull(t, { server, browser }, { phone = false, head = HEAD, tr
       if (action === 'githubReference') return { status: 200, body: body.diff ? { diff: window.diff, truncated: window.truncated } : structuredClone(window.pull) };
       if (action === 'githubComments' && !body.act) return { status: 200, body: structuredClone(window.talk) };
       if (action === 'prWords') return { status: 200, body: { words: '' } };
+      if (action === 'prDismissed') return { status: 200, body: { keys: [] } };
       if (action === 'githubChecks' && !body.act) return body.job ? { status: 200, body: { job: body.job, step: 'Lint', text: 'one\ntwo', errors: [], left: 0 } }
         : { status: 200, body: { repo: 'example/shop', number: 13, head: window.pull.head, missing: 0, checks: [{ ...window.pull.checks[0], job: 91, run: 9 }] } };
       if (action === 'githubFiles' && !body.act) { const k = body.notes ? 'notes' : 'files'; window.reads[k]++; const r = structuredClone(window[k]); if (window.holdRead) await new Promise(r => { window.freeRead = r; }); return r; }
@@ -147,7 +148,7 @@ test('a CodeQL note is plain text and opens its line, in a folded file too; so d
   assert.equal(await p.box('price.mjs').getAttribute('aria-checked'), 'true'); await p.seen('price.mjs', 50); await p.shot('codeql-jump-desktop');
   await p.tab('Checks'); await button(p.notes, 'big.lock:3').click(); await p.dialog.getByText('big.lock is not in the diff shown here. Open on GitHub shows it.').waitFor();
   await button(p.file('price.mjs'), 'Fold price.mjs').click(); assert.equal(await p.rows('price.mjs'), 0);
-  await p.dialog.getByRole('button', { name: 'Next thing to check' }).click(); await p.seen('price.mjs', 61);
+  await p.dialog.locator('[data-slot="pr-marks-count"]').click(); await p.seen('price.mjs', 61);
   assert.deepEqual([await p.get('ran'), await p.get('acts'), await p.get('others'), p.errors], [undefined, [], [], []]);
 });
 
