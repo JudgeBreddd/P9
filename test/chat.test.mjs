@@ -1126,7 +1126,7 @@ test('every process the server starts gets childEnv(); only launchTree adds name
     GIT_TERMINAL_PROMPT: 'git never asks', GIT_OPTIONAL_LOCKS: 'git status takes no lock', SSH_ASKPASS_REQUIRE: 'git never asks', GIT_PAGER: 'git never pages', GH_PROMPT_DISABLED: 'gh never asks (Capcom\'s PR watch)',
     PATH: 'toolPath(): the daemon\'s own node folder too, for pnpm', CI: 'the update\'s pnpm runs non-interactive',
     TAILSCALE_BE_CLI: 'Tailscale\'s Mac app answers as the command, with no window',
-    LC_ALL: 'a Mac\'s ps answers in one language', TZ: 'a Mac\'s ps answers in one time zone',
+    LC_ALL: 'a Mac\'s ps answers in one language, and git where its words are read', LANGUAGE: 'the same, for git\'s translations', TZ: 'a Mac\'s ps answers in one time zone',
     P9_SCRIPT_SOCKET: 'O189: a sprint script\'s run, the desktop socket', P9_SCRIPT_TOKEN: 'O189: a sprint script\'s run, its own token',
     // MC-15 shell-edits.mjs: its snapshot's private git folder; the values are paths it builds or constants, none read from the repo.
     GIT_NO_LAZY_FETCH: 'MC-15: a snapshot fetches no missing object', GIT_DIR: 'MC-15: the snapshot\'s private git folder',
@@ -1880,6 +1880,7 @@ for (const { provider, name, pick, value, text, result, choose, chosen } of [
   { provider: 'codex', name: 'Read-only', pick: { mode: 'Read-only' }, value: 'read-only', text: 'mode', result: 'mode:read-only', choose: { mode: 'Workspace access' }, chosen: 'mode:workspace-write' },
   { provider: 'codex', name: 'Plan', pick: { config: { collaboration_mode: 'plan' } }, value: 'plan', text: 'config', result: 'collaboration_mode=plan', choose: { config: { collaboration_mode: 'default' } }, chosen: 'collaboration_mode=default' },
 ]) for (const { how, file } of [{ how: 'refuses', file: 'fail-mode' }, { how: 'answers with another mode than', file: 'ignore-mode' }]) {
+  if (value === 'auto' && file === 'fail-mode') continue; // goes on in Manual: "Auto turned off", below
   test(`resume stops before sending when ${provider} ${how} the saved ${name} mode`, async (t) => {
     const first = await start(t);
     const id = await create(first, provider);
@@ -1971,6 +1972,56 @@ for (const { name, asked, run } of [{ name: 'Auto', asked: 'auto', run: 'bypassP
     assert.equal(reply.status, 502, reply.text);
     const { hit } = await until(second, (e) => e.type === 'error' && e.conversation === id, done.end);
     assert.match(hit.data.message, new RegExp(`could not restore ${name} mode`));
+    assert.doesNotMatch(await readFile(path.join(first.workspace, 'calls.log'), 'utf8'), / prompt$/m);
+  });
+}
+
+// Auto turned off in Claude's own settings: the agent refuses it at every start, so a chat saved in Auto goes on in Manual,
+// says so, and stays there, also when the message that resumes it asks for Auto (the window's pick, still on Auto).
+for (const { again, says = '' } of [{ again: {} }, { again: {}, says: 'Invalid Mode' }, { again: { mode: 'Auto' } }, { again: { mode: 'Auto', model: 'plain' } }]) {
+  test(`resume: a chat saved in Auto goes on in Manual once Auto is turned off${says && ` (${says})`}, sent with ${JSON.stringify(again)}`, async (t) => {
+    const first = await start(t);
+    await writeFile(path.join(first.workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'plain', name: 'Plain' }]));
+    const id = await create(first);
+    const done = await NO_AUTO.send(first, id, { mode: 'Auto' }, 0);
+    assert.equal(NO_AUTO.ran(id, done.seen), 'mode:auto');
+    await writeFile(path.join(first.workspace, 'auto-off'), says);
+    const second = await NO_AUTO.restartIn(t, first, 'state-auto-off');
+    const back = await NO_AUTO.send(second, id, again, done.end);
+    assert.equal(NO_AUTO.ran(id, back.seen), 'mode:default');
+    const told = NO_AUTO.told(id, back.seen);
+    assert.deepEqual([told.mode, told.name], ['default', 'Manual']);
+    assert.equal(back.seen.some((e) => e.type === 'mode' && e.data.name === 'Manual' && e.data.asked === 'Auto'), again.mode === 'Auto', 'the window keeps its pick of Auto');
+    assert.ok(back.seen.find((e) => e.type === 'resumed').data.restoreNotice.includes('Mode: Auto (now Manual)'), 'the chat does not say Auto was not restored');
+    const pick = await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
+    assert.equal(pick.status, 500, 'a new pick of Auto is refused, not run in another mode');
+    const third = await NO_AUTO.restartIn(t, second, 'state-auto-off-2');
+    assert.equal(NO_AUTO.ran(id, (await NO_AUTO.send(third, id, {}, back.end)).seen), 'mode:default');
+  });
+}
+
+test('Auto turned off: a resuming message that was not sent leaves nothing behind for the next pick of Auto', async (t) => {
+  const first = await start(t);
+  const id = await create(first);
+  await NO_AUTO.send(first, id, { mode: 'Auto' }, 0);
+  await writeFile(path.join(first.workspace, 'auto-off'), '');
+  const second = await NO_AUTO.restartIn(t, first, 'state-auto-off-unsent');
+  assert.equal((await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto', model: 'gone' })).status, 400);
+  assert.equal((await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto' })).status, 500, 'a new pick of Auto is refused, not run in another mode');
+});
+
+for (const { how, saved, pick, off } of [{ how: 'the agent ends instead of answering', saved: 'Auto', pick: {}, off: 'exit' }, { how: 'the Claude session behind the agent has ended', saved: 'Auto', pick: {}, off: 'ended' }, { how: 'Auto is only picked now', saved: 'Accept edits', pick: { mode: 'Auto' }, off: '' }]) {
+  test(`resume with Auto turned off still stops before sending when ${how}`, async (t) => {
+    const first = await start(t);
+    const id = await create(first);
+    const done = await NO_AUTO.send(first, id, { mode: saved }, 0);
+    await writeFile(path.join(first.workspace, 'auto-off'), off);
+    await writeFile(path.join(first.workspace, 'calls.log'), '');
+    const second = await NO_AUTO.restartIn(t, first, 'state-auto-off-stop');
+    const reply = await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', ...pick });
+    assert.equal(reply.status, 502, reply.text);
+    const { seen } = await until(second, (e) => e.type === 'error' && e.conversation === id, done.end);
+    assert.equal(NO_AUTO.told(id, seen), undefined, 'a stopped start changed the saved mode');
     assert.doesNotMatch(await readFile(path.join(first.workspace, 'calls.log'), 'utf8'), / prompt$/m);
   });
 }

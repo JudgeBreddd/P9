@@ -39,5 +39,6 @@ export const WHATS_NEW = {
     "GitHub page: make an issue there. An issue's view edits, labels, assigns, closes and reopens it, or starts a chat on it.",
     "With P9 open in two windows, a chat you clear or open in one leaves the bell in the other too.",
     "The Git card's menu has Switch branch: this machine's branches and GitHub's, when no chat is working in the folder.",
+    "Pull and Switch to main no longer replace an ignored file such as .env: they stop and name it.",
   ],
 };

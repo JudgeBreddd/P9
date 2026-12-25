@@ -7,9 +7,23 @@
 //   --place: first, a missing tmux comes from P9's own pinned build (row 60), no admin password; if that fails it is asked
 // A server update (apps/server/update.mjs) imports this file for ensureDependencies(), so the check runs only when this
 // file is the program node started.
-import { dependencies, ensureDependencies, found, packageManager, placeTmux } from '../apps/server/deps.mjs';
+import { cloneElectron, dependencies, ensureDependencies as systemDependencies, found, packageManager, placeTmux } from '../apps/server/deps.mjs';
 
-export { ensureDependencies };
+// The update's whole check. First the service's Node (service-node.mjs, not in the slim bundle, so loaded here): if it cannot
+// be moved this throws, the update stops before its swap, and the old P9 keeps running on its old Node.
+export async function ensureDependencies(options = {}) {
+  const { moveServiceNode, leftWords } = await import('./service-node.mjs');
+  const root = (options.electron ?? cloneElectron()).replace(/\/node_modules\/electron\/dist\/electron$/, '');
+  const node = process.platform === 'linux' ? await moveServiceNode({ root }).catch((error) => {
+    const why = `Node was not updated, so P9 was not either: ${error.message.replace(/\.$/, '')}. Nothing changed; the P9 you have keeps running.`;
+    throw Object.assign(new Error(why), { stack: why });
+  }) : { moved: [], own: [], edited: [] };
+  if (node.moved.length) console.log(`The service now names Node ${node.pinned}: ${node.moved.join(', ')}.`);
+  const { placed, missing } = await systemDependencies(options);
+  const why = leftWords(node).join(' '); // one item: the setup notice keeps one per id
+  return { placed: [...node.moved.length ? ['node'] : [], ...placed],
+    missing: [...why ? [{ id: 'node', why, command: '' }] : [], ...missing] };
+}
 
 if (import.meta.main) {
   const headless = process.argv.includes('--headless');

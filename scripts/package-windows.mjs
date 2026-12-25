@@ -8,13 +8,13 @@ import { bundleDaemon } from './bundle-daemon.mjs';
 import { pingAddress } from '../apps/desktop/ping.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const version = '26.14.0';
+const version = '26.15.1';
 // B9: one installer per architecture, each built on a runner of that architecture (windows-installer.yaml), so pnpm has
 // installed that architecture's build binaries. ponytail: cross-building needs pnpm supportedArchitectures.
 const arch = process.env.P9_ARCH || process.arch;
 const archiveHash = {
-  x64: '3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c',
-  arm64: '0ac064b041fe012ca8f95ee97f021f1d9538bb01b891d069a26a1874d1a17c20',
+  x64: 'd2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e',
+  arm64: '41319cc1ed09ff2ec785fcc23343867d03e9479c5ebed3546a7fa50fb220729a',
 }[arch];
 if (!archiveHash) throw new Error(`unsupported-windows-arch:${arch}`);
 const nodeName = `node-v${version}-win-${arch}`;

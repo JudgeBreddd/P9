@@ -18,7 +18,7 @@ import { createSwitch } from './git-switch.mjs';
 export const LIMITS = { files: 2000, message: 10_000, output: 4000, statusMs: 10_000, actionMs: 480_000, prMs: 30_000, prBody: 60_000, artifacts: 30, artifactBody: 100_000, pictures: 6, pictureMs: 20_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// One process; resolves { code, out } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
+// One process; resolves { code, out, stdout, stderr } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
 // code: the exit code; 'missing' (not installed), 'killed' (timed out or a signal), 'error' (anything else), so a caller
 // that reads exit 1 as an answer never mistakes a stopped process for it.
 function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) {
@@ -28,12 +28,13 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
     GIT_ALLOW_PROTOCOL: x.GIT_ALLOW_PROTOCOL, GIT_DIR: x.GIT_DIR, GIT_COMMON_DIR: x.GIT_COMMON_DIR, GIT_WORK_TREE: x.GIT_WORK_TREE,
     GIT_CONFIG_GLOBAL: x.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: x.GIT_CONFIG_NOSYSTEM, GIT_INDEX_FILE: x.GIT_INDEX_FILE,
     GIT_EDITOR: x.GIT_EDITOR, GIT_LITERAL_PATHSPECS: x.GIT_LITERAL_PATHSPECS, SSH_AUTH_SOCK: x.SSH_AUTH_SOCK,
-    GIT_CONFIG_COUNT: x.GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0: x.GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0: x.GIT_CONFIG_VALUE_0 };
+    GIT_CONFIG_COUNT: x.GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0: x.GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0: x.GIT_CONFIG_VALUE_0,
+    ...(x.english ? { LC_ALL: 'C.UTF-8', LANGUAGE: 'C' } : {}) }; // for an answer read by its words
   return new Promise((resolve) => {
     const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env },
     (err, stdout = '', stderr = '') => {
       const out = redact(String(stdout) + String(stderr)).slice(-LIMITS.output); // whole URLs redacted before the cut
-      resolve({ code: !err ? 0 : err.code === 'ENOENT' ? 'missing' : err.killed || err.signal ? 'killed' : typeof err.code === 'number' ? err.code : 'error', stdout: String(stdout), out });
+      resolve({ code: !err ? 0 : err.code === 'ENOENT' ? 'missing' : err.killed || err.signal ? 'killed' : typeof err.code === 'number' ? err.code : 'error', stdout: String(stdout), stderr: String(stderr), out });
     });
     // A child that exits without reading all of its input (gh refusing early) closes the pipe: EPIPE is that child's
     // failure, which its exit already reports, never the daemon's.
@@ -44,6 +45,15 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
 // Reads: no hooks, no fsmonitor, no optional locks, and no transport at all (an empty allowlist wins over every
 // protocol setting the repository has), so a partial clone missing a blob fails the read instead of fetching it.
 const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
+// The untracked files a refused switch or merge named as in its way (with --no-overwrite-ignore, ignored ones too), or null:
+// git's own list, one name a line after a tab, a folder whose files would be lost with a / at its end. A refusal that also
+// names the person's changes is not only theirs. It takes all of stderr: a long list loses its first line in run's cut.
+const inWay = ({ stderr }) => {
+  if (/Your local changes to the following files would be overwritten/.test(stderr)) return null;
+  const files = [...stderr.matchAll(/^error: (?:The following untracked working tree files would be |(Updating the following directories would lose untracked files))[^\n]*\n((?:\t[^\n]*\n)+)/gm)]
+    .flatMap((m) => m[2].split('\n').filter(Boolean).map((l) => l.slice(1) + (m[1] ? '/' : '')));
+  return files.length ? files : null;
+};
 export const ghWhy = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
 export const ghApi = (args, options) => run('gh', ['api', '--hostname', 'github.com', ...args], options);
 const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
@@ -685,10 +695,10 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
 
   // body: { action: 'pull', root, branch, head (what the card showed) }. Fetches the upstream's branch, then moves this
   // branch to it only by a fast-forward (git merge --ff-only, as a terminal pull --ff-only: changes in the working tree
-  // that the new commits touch make git refuse, the rest are carried). Never a merge commit or a rebase: a branch with
+  // that the new commits touch make git refuse, as an ignored file they track does; the rest are carried). Never a merge commit or a rebase: a branch with
   // its own commits the upstream lacks is refused (409 diverged) and keeps everything.
   // Switch to main: a detached HEAD back onto the default branch (main when P9 cannot tell), only from a clean tree, so
-  // nothing the person has is carried over or lost. No local branch of that name: git makes it from the remote's.
+  // nothing the person has is carried over or lost; an ignored file that branch tracks stops it. No local branch of that name: git makes it from the remote's.
   async function switchMain(id, b) {
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
     const f = await folderOf(id); if (!f.cwd) return f;
@@ -711,7 +721,9 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
       const wt = await look(cwd, ['worktree', 'list', '--porcelain']);
       if (wt.code === 0 && wt.stdout.split('\n').includes('branch refs/heads/' + to)) return refuse(409, 'branch-elsewhere');
       stillAuthorized();
-      const r = await run('git', ['switch', '--no-recurse-submodules', to], { cwd, timeout: LIMITS.actionMs });
+      const r = await run('git', ['switch', '--no-recurse-submodules', '--no-overwrite-ignore', to], { cwd, timeout: LIMITS.actionMs, env: { english: true } });
+      const files = r.code !== 0 && inWay(r);
+      if (files) return refuse(409, 'files-in-way', { files });
       if (r.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'switch', output: r.out, done: [] } };
       const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['switch'], branch: to, git: now.error ? null : now } };
@@ -838,7 +850,13 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
       const again = await read(cwd, f.github);
       if (again.error || again.branch !== b.branch || again.head !== b.head) return { status: 409, body: { error: 'branch-moved', done: ['fetch'], now: again.branch ?? null } };
       stillAuthorized();
-      const m = await run('git', ['merge', '--ff-only', '--no-squash', '--no-autostash', '--no-edit', '--no-stat', tip], { cwd, timeout: LIMITS.actionMs, env: { GIT_EDITOR: ':' } });
+      // On a branch with no commit yet, git merge replaces an ignored file whatever the flag says; making the branch at the
+      // fetched commit does not, and carries or refuses staged and untracked files as the merge does.
+      // The repository's hooks are off: a failing post-checkout, which a merge does not run, would make a finished Pull read as failed.
+      const m = await run('git', st.head ? ['merge', '--ff-only', '--no-squash', '--no-autostash', '--no-edit', '--no-stat', '--no-overwrite-ignore', tip]
+        : ['-c', 'core.hooksPath=' + devNull, 'switch', '--no-recurse-submodules', '--no-overwrite-ignore', '--no-track', '-c', b.branch, tip], { cwd, timeout: LIMITS.actionMs, env: { GIT_EDITOR: ':', english: true } });
+      const files = m.code !== 0 && inWay(m);
+      if (files) return refuse(409, 'files-in-way', { files, done: ['fetch'] });
       if (m.code !== 0) return { status: 409, body: { error: /would be overwritten|untracked working tree files/i.test(m.out) ? 'pull-dirty' : 'step-failed', step: 'merge', output: m.out, done: ['fetch'] } };
       const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['fetch', 'merge'], from: st.head, to: tip, git: now.error ? null : now } };

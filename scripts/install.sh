@@ -31,6 +31,39 @@ admin_run() {
   else admin_install "sudo sh -c $(q "$1")"
   fi
 }
+# P9's own Node from nodejs.org, checked against the pinned SHA-256 from
+# nodejs.org/dist/v26.15.1/SHASUMS256.txt (the same list package-windows.mjs pins its Windows zip from).
+# $1, optional: the most seconds the download may take, so it ends and cleans up before a caller's own limit kills it.
+place_node() {
+  local arch sum tmp url limit=${1:+timeout $1}
+  case "$(uname -m)" in
+    x86_64) arch=x64 sum=1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd ;;
+    aarch64 | arm64) arch=arm64 sum=445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5 ;;
+    *) echo "P9 needs Node v26.15.1 and has no download for $(uname -m). Install it yourself, then run this again."; exit 1 ;;
+  esac
+  share="$HOME/.local/share/p9" name="node-v26.15.1-linux-$arch"
+  if [ ! -x "$share/$name/bin/node" ]; then
+    echo "Downloading Node v26.15.1 for P9 into $share/$name"
+    mkdir -p -- "$share"
+    tmp=$(mktemp -d "$share/.download-XXXXXX")
+    url="https://nodejs.org/dist/v26.15.1/$name.tar.gz"
+    if ! { if command -v curl >/dev/null; then $limit curl -fsSL -o "$tmp/node.tar.gz" "$url"; else $limit wget -q -O "$tmp/node.tar.gz" "$url"; fi; }; then
+      rm -f -- "$tmp/node.tar.gz"; rmdir -- "$tmp"
+      echo "Node could not be downloaded from nodejs.org; nothing was installed."
+      exit 1
+    fi
+    if ! echo "$sum  $tmp/node.tar.gz" | sha256sum -c --quiet; then
+      rm -f -- "$tmp/node.tar.gz"; rmdir -- "$tmp"
+      echo "The Node download does not match its pinned checksum; nothing was installed."
+      exit 1
+    fi
+    tar -xzf "$tmp/node.tar.gz" -C "$tmp"
+    mv -- "$tmp/$name" "$share/$name"
+    rm -f -- "$tmp/node.tar.gz"; rmdir -- "$tmp"
+  fi
+}
+# --place-node: only that, and where it is on the last line, for scripts/service-node.mjs.
+if [ "${1:-}" = --place-node ]; then place_node 420; echo "$share/$name/bin/node"; exit 0; fi
 run_dir="$HOME/.local/share/p9/run"
 workspace=$(realpath -m -- "${1:-$HOME/work}")
 cd "$(dirname -- "$0")/.."
@@ -184,30 +217,9 @@ system_deps() {
 }
 
 path_added=()
-# Without Node v26.14.0 on PATH, P9 gets its own copy from nodejs.org, checked against the pinned SHA-256 from
-# nodejs.org/dist/v26.14.0/SHASUMS256.txt (the same list package-windows.mjs pins its Windows zip from).
-if [ "$(node --version 2>/dev/null || true)" != "v26.14.0" ]; then
-  case "$(uname -m)" in
-    x86_64) arch=x64 sum=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c ;;
-    aarch64 | arm64) arch=arm64 sum=206121672327663b8b41d73a3a72bd412f4e5d336aad55cbdb3abe4af06787c7 ;;
-    *) echo "P9 needs Node v26.14.0 and has no download for $(uname -m). Install it yourself, then run this again."; exit 1 ;;
-  esac
-  share="$HOME/.local/share/p9" name="node-v26.14.0-linux-$arch"
-  if [ ! -x "$share/$name/bin/node" ]; then
-    echo "Downloading Node v26.14.0 for P9 into $share/$name"
-    mkdir -p -- "$share"
-    tmp=$(mktemp -d "$share/.download-XXXXXX")
-    url="https://nodejs.org/dist/v26.14.0/$name.tar.gz"
-    if command -v curl >/dev/null; then curl -fsSL -o "$tmp/node.tar.gz" "$url"; else wget -q -O "$tmp/node.tar.gz" "$url"; fi
-    if ! echo "$sum  $tmp/node.tar.gz" | sha256sum -c --quiet; then
-      rm -f -- "$tmp/node.tar.gz"; rmdir -- "$tmp"
-      echo "The Node download does not match its pinned checksum; nothing was installed."
-      exit 1
-    fi
-    tar -xzf "$tmp/node.tar.gz" -C "$tmp"
-    mv -- "$tmp/$name" "$share/$name"
-    rm -f -- "$tmp/node.tar.gz"; rmdir -- "$tmp"
-  fi
+# Without Node v26.15.1 on PATH, P9 runs its own copy (place_node, above).
+if [ "$(node --version 2>/dev/null || true)" != "v26.15.1" ]; then
+  place_node
   export PATH="$share/$name/bin:$PATH"; path_added+=("$share/$name/bin")
 fi
 # Node itself needs libatomic1, which a minimal Ubuntu (a server image, a container) lacks; the desktop has it.
@@ -245,6 +257,8 @@ if [ -d node_modules ] && { [ -e "$HOME/.config/systemd/user/p9-foundation.servi
   "$node" scripts/install-editor.mjs || echo "Dev Focus's editor server was not installed; Dev Focus offers Install the editor server."
   if [ -n "$background" ]; then write_start; echo "P9 is already installed here; a desktop's connect starts it."; exit 0; fi
   if [ -n "$headless" ]; then write_start; fi
+  # The service names one Node by its version: point it at the one above. If that fails it says so, and P9 runs on as it was.
+  "$node" scripts/service-node.mjs || true
   write_menu
   for f in AGENTS.md CLAUDE.md; do
     # The repository tracks both at its root since 0.1.9; a pull replaces an ignored local copy without asking.
@@ -252,7 +266,7 @@ if [ -d node_modules ] && { [ -e "$HOME/.config/systemd/user/p9-foundation.servi
       echo "Before you update, move your own $f out of this folder: the update replaces it (see UPGRADE.md)."
     fi
   done
-  echo "P9 is already installed. To update: git pull && pnpm install --frozen-lockfile && pnpm build && systemctl --user restart p9-foundation"
+  echo "P9 is already installed. To update: git pull && pnpm install --frozen-lockfile && pnpm build && node scripts/service-node.mjs --restart"
   exit 0
 fi
 system_deps ${headless:+--headless} || exit 1
