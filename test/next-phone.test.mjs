@@ -3090,6 +3090,79 @@ const pushStandIn = () => {
   PushManager.prototype.subscribe = async ({ applicationServerKey }) => (sub = made(applicationServerKey.buffer ?? applicationServerKey));
 };
 
+// At each iPhone size, without a keyboard, with one that shrinks the page (Android) and with one that lies over it (iOS,
+// which scrolls what is visible instead): a notice is on screen and lies over none of these answers, with the
+// thread at its end, and none of the message box's buttons.
+async function noticeClear(page, answers, what) {
+  for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]]) for (const keyboard of ['', 'shrinks', 'lies over, at the top', 'lies over, scrolled']) {
+    await page.setViewportSize({ width, height: keyboard === 'shrinks' ? height - 260 : height });
+    await page.evaluate(async ([height, keyboard]) => {
+      // As after a turn of the phone, so the page's tallest is this size's; the shrunk page keeps the full size's.
+      if (!keyboard) dispatchEvent(new Event('orientationchange'));
+      if (keyboard.startsWith('lies')) {
+        document.documentElement.style.setProperty('--vvh', height - 260 + 'px');
+        document.documentElement.style.setProperty('--vvtop', (keyboard.endsWith('top') ? 0 : 130) + 'px');
+        document.body.classList.add('kbd');
+      }
+    }, [height, keyboard]);
+    await page.waitForFunction((up) => document.body.classList.contains('kbd') === up, !!keyboard, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    const under = await page.evaluate((answers) => {
+      const dock = document.querySelector('[data-slot="chat-dock"]'), notices = [...document.querySelectorAll('[data-slot="toast"]')].map((n) => n.getBoundingClientRect());
+      const root = document.documentElement.style, seen = parseFloat(root.getPropertyValue('--vvtop'));
+      const end = () => { for (const s of document.querySelectorAll('.next-scroll')) s.scrollTop = 1e9; };
+      const shown = (e) => e.getClientRects().length > 0, named = (b) => b.getAttribute('aria-label') || b.textContent.trim() || b.placeholder;
+      const asked = [...document.querySelectorAll('[data-slot="ask-card"] button, [data-ask-open] button')].filter((b) => shown(b) && answers.includes(named(b)));
+      const free = (b) => { const r = b.getBoundingClientRect(); return !notices.some((n) => r.left < n.right && n.left < r.right && r.top < n.bottom && n.top < r.bottom); };
+      // Above a keyboard the answers may not all fit at once: each is scrolled to, as a finger would.
+      const reach = (b) => { end(); if (document.body.classList.contains('kbd')) b.scrollIntoView({ block: 'end' }); return free(b); };
+      const under = [...asked.filter((b) => !reach(b)), ...[...dock.querySelectorAll('button')].filter((b) => shown(b) && !free(b))];
+      end();
+      return { notices: notices.filter((n) => n.top >= seen && n.bottom <= seen + parseFloat(root.getPropertyValue('--vvh'))).length, asked: asked.map(named), under: under.map(named), at: notices.map((n) => [n.top, n.bottom].map(Math.round)), box: Math.round(dock.getBoundingClientRect().top), answers: asked.map((b) => Math.round(b.getBoundingClientRect().top)) };
+    }, answers);
+    const where = `${what}, ${width}x${height}${keyboard ? ', a keyboard that ' + keyboard : ''}: ${JSON.stringify(under)}`;
+    assert.equal(under.notices, 1, 'one notice on screen: ' + where);
+    assert.deepEqual(under.asked.sort(), [...answers].sort(), 'the answers are there: ' + where);
+    assert.deepEqual(under.under, [], 'nothing is under the notice: ' + where);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => dispatchEvent(new Event('orientationchange')));
+}
+
+test("on a phone, a notice leaves an Ask's answers free", { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  await server.desk('/asks/setting', 'POST', { on: true });
+  const chat = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'mcp' });
+  let entry;
+  for (let after = 0, i = 0; !entry && i < 40; i++) {
+    const { body } = await server.desk(`/chat/events?after=${after}&wait=2000`);
+    after = body.cursor;
+    const hit = body.events.find((e) => e.conversation === chat && e.data?.content?.text?.startsWith('mcp:'));
+    if (hit) [entry] = JSON.parse(hit.data.content.text.slice(4));
+  }
+  const client = new Client({ name: 'p9-test', version: '1' });
+  await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
+  t.after(() => client.close());
+  const { device, session } = await signedIn(t, server, 'next-ask-notice');
+  const { page } = device;
+  await device.context.addInitScript(pushStandIn);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });
+  await client.callTool({ name: 'ask_user', arguments: { question: 'Ship tonight?', recommended: 'Wait', options: ['Ship', 'Wait'], ifNoAnswer: 'wait' } });
+  const ask = page.locator('[data-ask-open]').first();
+  await ask.waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="toast"]:not([data-starting-style])').filter({ hasText: 'Get an alert when a chat needs you?' }).waitFor({ timeout: 30000 });
+  await noticeClear(page, ['Wait', 'Ship', 'None of these'], 'an open Ask');
+  // Answered, the notice that is still up goes above the message box.
+  await ask.getByRole('button', { name: 'Wait', exact: true }).click();
+  await ask.waitFor({ state: 'detached', timeout: 15000 });
+  await noticeClear(page, [], 'nothing asked');
+});
+
 test('a phone turns alerts on in Settings, picks what it gets, and turns them off; the first chat that waits offers it once', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
@@ -3119,11 +3192,13 @@ test('a phone turns alerts on in Settings, picks what it gets, and turns them of
   assert.equal(await page.evaluate(() => window.asked), 0, 'nothing is asked before the tap');
   assert.equal((await own()).waiting, 1);
   // The question it is about can be answered while the offer is up.
-  for (const name of ['Allow', 'Reject']) {
-    const free = await page.getByRole('button', { name, exact: true }).evaluate((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); });
-    assert.ok(free, name + ' is under the notice');
-  }
+  await noticeClear(page, ['Allow', 'Reject'], 'a permission');
   await bothThemes(page, 'phone-next-alerts-offer');
+  await page.setViewportSize({ width: 320, height: 308 });
+  await page.waitForFunction(() => document.body.classList.contains('kbd'));
+  await page.evaluate(() => { for (const s of document.querySelectorAll('.next-scroll')) s.scrollTop = 1e9; });
+  await bothThemes(page, 'phone-next-alerts-offer-typing');
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await page.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 30000 });
   await page.waitForTimeout(1500);
