@@ -89,10 +89,15 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await shot('others-phone-show-older');
 
   // Hide steps hides the agent's steps, not what other chats sent.
+  // An entry open when Hide steps is pressed stays open, where it is.
+  await entries.nth(3).getByRole('button').first().click();
+  await entries.nth(3).locator('[data-slot="lane-said"]').waitFor();
   await page.getByRole('button', { name: 'Hide steps' }).click();
   await page.getByRole('button', { name: 'Show steps' }).waitFor();
   await page.locator('[data-slot="lane-line"]').getByText('15 events').waitFor();
   assert.equal(await entries.count(), 15);
+  assert.equal(await entries.nth(3).locator('[data-slot="lane-said"]').isVisible(), true);
+  assert.match(await entries.nth(3).innerText(), /note 4/);
 
   // A search pick of what another chat sent opens the line and that entry, and its words flash there.
   await page.locator('[data-slot="lane-line"]').getByRole('button', { name: /^Back lane/ }).click();
@@ -108,6 +113,9 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
     const a = el.getBoundingClientRect(), b = view.getBoundingClientRect();
     return a.top >= b.top - 1 && a.bottom <= b.bottom + 1 && [...(CSS.highlights.get('p9-quote-flash') ?? [])].some((r) => ['green', 'side'].includes(r.toString().toLowerCase()));
   }, cursor, { timeout: 30000 });
+  // Its entry is one of the newest 10 the reopened line lists, so the older ones stay folded.
+  assert.equal(await entries.count(), 10);
+  assert.equal(await page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Show older' }).count(), 1);
   await shot('others-phone-search-pick');
   assert.deepEqual(errors, []);
 });

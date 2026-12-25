@@ -12,6 +12,9 @@ const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://git
   branch: 'fix-cards', base: 'main', head: HEAD, body: 'Cards keep their cents.', checks: [], commits: [], commentsIncomplete: false, canMerge: true,
   comments: [owner(1, block(THREE)), owner(2, '1 fixed')] };
 
+// The #13 in a message: once P9 has read the pull request, its name says the state too.
+const LINK = /^#13( \(open\))?$/;
+
 // One page with the PR view open. pull: what GitHub said; running: the chat is mid-turn; window.answer: the daemon's
 // answer to a send (a promise while it is on its way).
 async function openPr(t, { server, browser }, { pull = PULL, running = false, phone = false, open = true } = {}) {
@@ -40,7 +43,7 @@ async function openPr(t, { server, browser }, { pull = PULL, running = false, ph
   const dialog = page.locator('[data-slot="github-reference"]');
   // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
   const show = async () => {
-    const link = page.getByRole('button', { name: '#13', exact: true }).first(), up = dialog.getByRole('button', { name: 'Open on GitHub' });
+    const link = page.getByRole('button', { name: LINK }).first(), up = dialog.getByRole('button', { name: 'Open on GitHub' });
     for (let left = 6; ; left--) {
       if (!await dialog.count()) await link.click({ timeout: 15000 });
       try { return await up.waitFor({ timeout: 3000 }); } catch (e) { if (!left) throw e; }
@@ -152,7 +155,8 @@ test('Fix findings sends the open ones of the newest review by someone with writ
   assert.deepEqual((await tab.dialog.getByRole('list', { name: 'Review findings' }).locator('li').allTextContents()).map(x => /(open|fixed|skipped)$/.exec(x)?.[1]), ['open', 'open', 'fixed']);
   // An issue shows none of the three.
   const issue = await openPr(t, dist, { pull: { ...PULL, kind: 'issue', canMerge: false } });
-  assert.deepEqual(await issue.dialog.locator('[data-slot="pr-actions"] button').allTextContents(), ['Open on GitHub']);
+  await issue.button('Open on GitHub').waitFor();
+  assert.equal(await issue.dialog.locator('[data-slot="pr-explain"], [data-slot="pr-ask"], [data-slot="pr-fix"]').count(), 0);
 });
 
 test('prompt injection: orders in a PR\'s title, body, branch or findings reach the agent only inside the quoted block, or not at all', { timeout: 90000 }, async (t) => {
@@ -252,22 +256,22 @@ test('on a phone the three wrap at the desktop\'s size, and Explain is sent', { 
 
 test('split view: the view opened in the right pane sends to, and asks in, the right pane\'s chat', { timeout: 90000 }, async (t) => {
   const p = await openPr(t, await openDist(t), { open: false });
-  await p.page.getByRole('button', { name: '#13', exact: true }).first().waitFor({ timeout: 15000 });
+  await p.page.getByRole('button', { name: LINK }).first().waitFor({ timeout: 15000 });
   await p.page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click({ button: 'right' });
   await p.page.locator('[data-slot="thread-menu"]').getByRole('menuitem', { name: 'Split view' }).click();
   const right = p.page.locator('[data-slot="split-pane"]'), left = p.page.locator('main[data-slot="chat-main"]').first();
   const boxIn = (pane) => pane.locator('textarea[aria-label="Message composer"]');
-  await right.getByRole('button', { name: '#13', exact: true }).click();
+  await right.getByRole('button', { name: LINK }).click();
   await p.button('Explain this PR').click();
   await gone(p.dialog);
-  await right.getByRole('button', { name: '#13', exact: true }).click();
+  await right.getByRole('button', { name: LINK }).click();
   assert.equal(await p.dialog.count(), 1, 'one view, not one for each pane');
   await p.button('Ask a question').click();
   await gone(p.dialog);
   await p.page.waitForTimeout(500);
   assert.deepEqual([await boxIn(right).inputValue(), await boxIn(left).inputValue()], ['#13 ', '']);
   assert.equal(await boxIn(right).evaluate(b => document.activeElement === b), true);
-  await left.getByRole('button', { name: '#13', exact: true }).click();
+  await left.getByRole('button', { name: LINK }).click();
   await p.button('Explain this PR').click();
   await gone(p.dialog);
   assert.deepEqual((await p.sent()).map(b => b.id), [B, A]);

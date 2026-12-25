@@ -4,6 +4,7 @@ import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
 import { GithubChecks, type Check, type ChecksAnswer } from "./github-checks"
 import { GithubComments, type CommentsAnswer } from "./github-comments"
+import { GithubIssue, type IssueAnswer } from "./github-issue"
 import { GithubManage, type ManageAnswer } from "./github-manage"
 import { CodeqlNotes, useViewed, type FilesAnswer, type ViewedBox } from "./github-files"
 import { PersonalMarks } from "./github-marks"
@@ -39,6 +40,7 @@ export type ReferenceResult = {
   mergeState?: string | null
   conflictFiles?: string[] | null
   conflictFilesCut?: boolean
+  conflictBaseMissing?: boolean
   comments: { id: number; body: string; author: string; path?: string; at?: string | null; association?: string | null }[]
   commentsIncomplete: boolean
   author?: string
@@ -302,7 +304,7 @@ const WORK_WHY: Record<string, string> = {
   "github-reference-unavailable": "GitHub did not find this pull request.",
 }
 
-function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments, checks, viewed, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
+function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, startIssue, comments, checks, viewed, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
   number: number
   /** The chat (or, on the GitHub page, maybe the project) the view was opened from. */
   chat: string
@@ -312,6 +314,10 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
   manage: (act?: object) => Promise<ManageAnswer>
   /** Opened by a stalled row's Continue. */
   carryOn?: boolean
+  /** An issue's words, labels, people and state (github-issue.tsx): the read, or one act. */
+  issue: (act?: object) => Promise<IssueAnswer>
+  /** Opens a new chat with #N in its box; what went wrong, or null. */
+  startIssue: () => Promise<string | null>
   unarchive: (chat: string) => Promise<ReviewAnswer>
   openChat?: (chat: string) => void
   /** Explain, Look for extra code and Fix findings: sends the text to the chat; why it was not sent, or null once it was (the view closes).
@@ -466,12 +472,14 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
   }
   const startWork = () => { setWorking(true); setWorkError(""); void work(workNote !== "").catch(() => "P9 did not answer.").then((why) => {
     setWorking(false); setWorkError(typeof why === "string" ? why : ""); setWorkNote(typeof why === "object" && why ? why.note : "") }) }
+  const github = <Button type="button" variant="outline" size="sm" onClick={() => openLink(item!.url)}>Open on GitHub</Button>
   const rollup = item?.checksState !== undefined ? item.checksState
     : !item?.checks?.length ? null
     : item.checks.some((c) => FAIL_CHECK.has(c.state)) ? "FAILURE"
     : item.checks.some((c) => RUN_CHECK.has(c.state)) ? "PENDING"
     : "SUCCESS"
-  const prTone = item ? refTone({ kind: item.kind, state: item.state, draft: item.draft, checks: rollup, mergeable: item.mergeable ?? null }, true) : "blue"
+  // The view says Open in green for an issue; a #N link to one stays blue.
+  const prTone = item?.kind === "issue" && item.state === "OPEN" ? "green" : item ? refTone({ kind: item.kind, state: item.state, draft: item.draft, checks: rollup, mergeable: item.mergeable ?? null }, true) : "blue"
   const stateWord = !item ? "" : item.state === "MERGED" ? "Merged" : item.draft ? "Draft" : item.state === "OPEN" ? "Open" : "Closed"
   const frontStatus = React.useMemo(() => {
     if (!item || !pull) return null
@@ -523,7 +531,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
         branchText = `${ahead} ahead of ${base}`
       }
     }
-    return { checksText, checksTone, readyText, readyTone, branchText, branchTone, conflicting, conflicts: item.conflictFiles ?? null }
+    return { checksText, checksTone, readyText, readyTone, branchText, branchTone, conflicting, conflicts: item.conflictFiles ?? null, base }
   }, [item, pull, branchInfo])
   // A P9 too old for this read has no such route: a linked machine's, or a phone's, answers a 404 with no word for it.
   const tooOld = art?.body?.error === "daemon-outdated" || (art?.status === 404 && !art.body?.error)
@@ -539,8 +547,9 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
   </div>
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col gap-3 max-sm:h-dvh max-sm:gap-2 max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
-        {/* With the whole conflict list open the tab's content keeps 120px: the list shrinks first, then the header scrolls. */}
+      <DialogContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col gap-3 has-[[data-all]]:overflow-y-auto max-sm:h-dvh max-sm:gap-2 max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
+        {/* With the whole conflict list open the tab's content keeps 120px: the list shrinks first, then the header scrolls, and in
+            a window too short for both the view itself scrolls, so nothing ends below its edge. */}
         <DialogHeader className="-mx-1 px-1 has-[[data-all]]:min-h-24 has-[[data-all]]:overflow-y-auto">
           <DialogTitle className="pr-8 break-words">{item ? <><span className="text-link">#{number}</span> {item.title}</> : `GitHub reference #${number}`}</DialogTitle>
           <DialogDescription render={<div />} data-slot="pr-header" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -563,6 +572,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
             {frontStatus.branchText && <span data-slot="pr-status-branch" className={frontStatus.branchTone}>{frontStatus.branchText}</span>}
           </div>}
           {frontStatus?.conflicting && !!frontStatus.conflicts?.length && <Conflicts files={frontStatus.conflicts} cut={!!item?.conflictFilesCut} github={() => openLink(item!.url)} />}
+          {/* No list, and the server knows why: the base commit GitHub names is not in this folder yet. P9 does not fetch it. */}
+          {frontStatus?.conflicting && item?.conflictBaseMissing && <p data-slot="pr-conflicts-unlisted" className="pt-0.5 text-xs text-muted-foreground">The conflicting files can’t be listed until the latest {frontStatus.base} is fetched.</p>}
         </DialogHeader>
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !item && <div>
@@ -570,9 +581,10 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
           <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
         </div>}
         {item && <>
-          <div data-slot="pr-actions" className={cn("flex flex-wrap gap-2", TAPS)}>
+          {/* An issue read just now has its own row, with the link last in it. */}
+          {(pull || item.kept || back) && <div data-slot="pr-actions" className={cn("flex flex-wrap gap-2", TAPS)}>
             {back && <Button type="button" variant="ghost" size="sm" onClick={back}>All pull requests</Button>}
-            <Button type="button" variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
+            {(pull || item.kept) && github}
             {pull && item.state === "OPEN" && <Button type="button" variant="outline" size="sm" data-slot="pr-work" disabled={working} onClick={startWork}>
               {working ? "Making the folder…" : workNote ? "Start the chat there" : "Work on PR"}</Button>}
             {(item.canMerge || (item.kept && pull && item.state === "OPEN" && !item.draft)) && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging || item.kept}
@@ -584,7 +596,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
               {!!toFix?.length && <Button type="button" variant="outline" size="sm" data-slot="pr-fix" disabled={!!saying || item.kept} onClick={() => send("fix", fixText(item, toFix))}>
                 {saying === "fix" ? "Sending…" : `Fix findings (${toFix.length})`}</Button>}
             </>}
-          </div>
+          </div>}
           {mergeAsk && <section aria-label="Confirm merge" className="flex shrink-0 flex-col gap-2 rounded-lg border border-border p-3">
             <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
             <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
@@ -616,6 +628,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
             openChat={openChat} refresh={() => setAttempt((n) => n + 1)} found={setSameChat} picked={() => setPicks((n) => n + 1)} />}
           {pull && item.head && !item.kept && <GithubManage key={picks} repo={item.repo} head={item.head} state={item.state} carryOn={carryOn} call={manage} unarchive={unarchive}
             openChat={openChat} refresh={() => setAttempt((n) => n + 1)} startChat={working ? undefined : startWork} onBranch={setBranchInfo} />}
+          {!pull && !item.kept && <GithubIssue repo={item.repo} number={number} call={issue} stamp={attempt} refresh={() => setAttempt((n) => n + 1)} startChat={startIssue} link={github} />}
           {say && !toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
           {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}
@@ -675,7 +688,7 @@ export const call = async (action: string, body: { id: string; [k: string]: unkn
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
 // Split view's right pane mounts its own (pane), for the #N pressed in it, and so does the GitHub page: what the view sends goes to the chat it was opened from.
-export default function GithubReferences({ chat, project, store, say, ask, onChat, pane, openLink, Markdown, first, carryOn, took }: { chat: string; project?: string | null; store: unknown; say?: (text: string) => Promise<string | null>; ask?: (n: number) => void; onChat?: (id: string) => void; pane?: boolean | "page"; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; carryOn?: boolean; took?: () => void }) {
+export default function GithubReferences({ chat, project, store, say, ask, onChat, onIssue, pane, openLink, Markdown, first, carryOn, took }: { chat: string; project?: string | null; store: unknown; say?: (text: string) => Promise<string | null>; ask?: (n: number) => void; onChat?: (id: string) => void; onIssue?: (chat: string, n: number) => void; pane?: boolean | "page"; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; carryOn?: boolean; took?: () => void }) {
   const [number, setNumber] = React.useState<number | null>(first ?? null)
   const [fromList, setFromList] = React.useState(false)
   const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
@@ -696,6 +709,13 @@ export default function GithubReferences({ chat, project, store, say, ask, onCha
   return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}
     review={(act) => call("githubReview", { id: chat, number, ...(act && { act }) }) as Promise<ReviewAnswer>}
     manage={(act) => call("githubManage", { id: chat, number, ...(act && { act }) }) as Promise<ManageAnswer>} carryOn={carryOn && number === first}
+    issue={(act) => call("githubIssue", { id: chat, number, ...(act && { act }) }) as Promise<IssueAnswer>}
+    // A new chat in this project with #N in its box; nothing is sent.
+    startIssue={async () => {
+      const made = await (store as { addChat: (o: object) => Promise<string | null> }).addChat({ projectId: project ?? null })
+      if (!made) return "The chat did not start."
+      onIssue?.(made, number); show(null); return null
+    }}
     comments={(act) => call("githubComments", { id: chat, number, ...(act && { act }) }) as Promise<CommentsAnswer>}
     viewed={(ask) => call("githubFiles", { id: chat, number, ...ask }) as Promise<FilesAnswer>}
     checks={(ask) => call("githubChecks", { id: chat, number, ...ask }) as Promise<ChecksAnswer>}
