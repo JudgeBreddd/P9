@@ -708,7 +708,7 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   b.push(ev(9, A, 'answered', { request: 'r1', answer: { outcome: { outcome: 'selected', optionId: 'y' } } }));
   s = await until(store, s => s.chats.find(c => c.id === A).state !== 'needs-review');
   assert.ok(!s.chats.find(c => c.id === A).messages.some(m => m.ask), 'the answered approval is gone');
-  assert.equal(s.chats.find(c => c.id === A).messages.at(-1).divider, 'You chose: Allow');
+  assert.equal(s.chats.find(c => c.id === A).messages.findLast(m => m.role !== 'lane').divider, 'You chose: Allow');
   b.push(ev(10, A, 'turn-end', { stopReason: 'end_turn' }));
   s = await until(store, s => s.chats.find(c => c.id === A).state === 'idle');
   // A rename of the sender redraws each heading with no send-time title (a note, an old message), with no reload.

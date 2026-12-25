@@ -59,9 +59,9 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await shot('others-phone-entry-opened');
 
   // Hide steps hides the agent's steps, not what other chats sent.
-  await page.evaluate(() => localStorage.setItem('p9-hide-steps', '1'));
-  await page.reload();
-  await page.goto(server.origin + '/next/#chat=' + A);
-  await page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Other chats · 3 events', exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Hide steps' }).click();
+  await page.getByRole('button', { name: 'Show steps' }).waitFor();
+  await line.waitFor();
+  assert.equal(await entries.count(), 3);
   assert.deepEqual(errors, []);
 });
