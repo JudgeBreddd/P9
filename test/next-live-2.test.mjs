@@ -96,9 +96,9 @@ test('live store: an empty profile chat whose model left the profile still offer
   const b = swapBridge({ list: [{ id: P, provider: 'claude', title: 'Profile', folder: '/w', created: T0, used: T0, state: 'idle', profile: pr }], profiles: [{ id: 'pr2', name: 'Router', models: ['new'] }] });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.models.length === 2);
-  assert.deepEqual([store.getState().models.map(m => m.id), store.getState().modelConfig.modelId], [['old', 'new'], 'old']);
-  store.setModelConfig({ modelId: 'new', agentId: 'claude' });
+  await until(store, s => s.activeChatId === P && mine(s).length === 2);
+  assert.deepEqual([mine(store.getState()).map(m => m.id), store.getState().modelConfig.modelId], [['old', 'new'], 'old']);
+  store.setModelConfig({ modelId: 'new', agentId: 'profile:pr2' });
   await until(store, s => s.activeChatId === N0);
   assert.equal(b.calls.find(([a]) => a === 'create')[1].model, 'new');
 });
@@ -194,8 +194,8 @@ test('live store: a profile list that failed at start is read again, so an empty
     profiles: () => asked++ ? { status: 200, body: { profiles: [{ id: 'pr3', name: 'Router', models: ['a', 'b'] }] } } : { status: 500, body: { error: 'daemon-unavailable' } } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.models.length === 2);
-  assert.deepEqual(store.getState().models.map(m => m.id), ['a', 'b']);
+  await until(store, s => s.activeChatId === P && mine(s).length === 2);
+  assert.deepEqual(mine(store.getState()).map(m => m.id), ['a', 'b']);
   assert.ok(asked >= 2, 'the list was read again after the failed read');
 });
 
@@ -208,8 +208,8 @@ test('live store: a profile read that ends outcome-unknown at the call\'s deadli
       : (Date.now = () => real() + 120000, { status: 409, body: { error: 'outcome-unknown' } }) });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { Date.now = real; store.stop(); b.push(); });
-  await until(store, s => s.activeChatId === P && s.models.length === 2);
-  assert.deepEqual(store.getState().models.map(m => m.id), ['a', 'b']);
+  await until(store, s => s.activeChatId === P && mine(s).length === 2);
+  assert.deepEqual(mine(store.getState()).map(m => m.id), ['a', 'b']);
   assert.ok(asked >= 2, 'the list was read again after the read that got no answer');
 });
 
@@ -331,6 +331,7 @@ test('/next on a phone: every agent and provider profile in the model menu can b
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     await page.addInitScript(({ agents, profiles }) => {
+      let made = 0;
       const lists = Object.fromEntries(agents.map((a) => [a.id, { state: 'ok', at: 1, def: { model: 'm-' + a.id, pickers: {} }, model: { current: 'm-' + a.id, options: [{ value: 'm-' + a.id, name: a.name + ' model' }] }, pickers: [] }]));
       window.p9 = { chat: async (action, body) => {
         if (action === 'agents') return { status: 200, body: { agents } };
@@ -338,7 +339,9 @@ test('/next on a phone: every agent and provider profile in the model menu can b
         if (action === 'list') return { status: 200, body: { conversations: [], lists } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
-        if (action === 'create') return { status: 201, body: { conversation: 'new-chat' } };
+        if (action === 'create') return { status: 201, body: { conversation: 'new-chat-' + ++made } };
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'deleteChat') return { status: 200, body: {} };
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
         return new Promise(() => {});
       } };
@@ -363,13 +366,75 @@ test('/next on a phone: every agent and provider profile in the model menu can b
         return el.contains(at) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; });
       assert.equal(hit, true, `${label}: ${name} is on screen with nothing over it`);
       await b.tap();
+      await rail.locator('button[aria-pressed="true"]').getByText(name, { exact: true }).waitFor({ timeout: 5000 }).catch(() => {});
       assert.equal(await b.getAttribute('aria-pressed'), 'true', `${label}: a tap picks ${name}`);
+      // The tap moves the empty chat there; the next one is taken once it has.
+      await page.getByText('Changing over', { exact: false }).first().waitFor({ state: 'detached', timeout: 5000 });
     }
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT phone-${label}-last ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
     // The models under the row are still there to pick.
     const row = page.locator('[data-slot="model-menu-popover"] [data-slot="command-item"]').first();
     await row.scrollIntoViewIfNeeded();
     assert.equal(await row.isVisible(), true, `${label}: the last one's models are listed`);
+    await context.close();
+  }
+});
+
+// The name that looks selected in an empty chat's menu is where its next message goes: agent, provider profile and back.
+test('/next: a click on an agent\'s or a provider profile\'s name moves an empty chat there, and the message goes to the one shown', { timeout: 120000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const to = { Claude: ['claude', null], Codex: ['codex', null], Router: ['claude', 'pr1'] };
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const path of [['Codex'], ['Router'], ['Codex', 'Router', 'Claude'], ['Router', 'Codex']]) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage(), at = `${label}, ${path.join(' then ')}`;
+    await page.addInitScript(() => {
+      window.calls = []; let made = 0;
+      const list = (id, name) => ({ state: 'ok', at: 1, model: { current: id, options: [{ value: id, name }] }, pickers: [] });
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }, { id: 'codex', name: 'Codex', modes: [] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [{ id: 'pr1', name: 'Router', models: ['router-large', 'router-small'] }] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: { claude: list('deep', 'Deep'), codex: list('wide', 'Wide') } } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return { status: 201, body: { conversation: 'chat-' + ++made } };
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'deleteChat') return { status: 200, body: {} };
+        if (action === 'prompt') return { status: 202, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
+    await (phone ? page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }) : page.getByRole('button', { name: 'New chat', exact: true }).first()).click();
+    const box = page.getByRole('textbox', { name: 'Message composer' }), rail = page.locator('[data-slot="model-agent-rail"]');
+    // The names are in the menu once the chat is there; only then type, as the box before it is not the chat's.
+    const names = async () => { await page.locator('[data-slot="model-menu-trigger"]').click(); await rail.getByRole('button', { name: 'Router', exact: true }).waitFor({ timeout: 10000 }); };
+    await names();
+    await page.keyboard.press('Escape');
+    await rail.waitFor({ state: 'detached' });
+    await box.fill('Hello from the box');
+    await names();
+    await page.waitForTimeout(400); // the menu's opening move
+    for (const [i, name] of path.entries()) {
+      const b = rail.getByRole('button', { name, exact: true });
+      assert.equal(await b.count(), 1, `${at}: ${name} is in the menu`);
+      const place = await b.boundingBox();
+      await b.click();
+      await page.waitForFunction((n) => window.calls.filter(([a]) => a === 'deleteChat').length === n, i + 1, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(500);
+      assert.equal(await b.getAttribute('aria-pressed'), 'true', `${at}: ${name} is the one shown`);
+      assert.deepEqual([(await b.boundingBox()).x, (await rail.locator('button').allInnerTexts()).slice(1).map((x) => x.trim())], [place.x, ['Claude', 'Codex', 'Router']], `${at}: no name moves under the pointer, and a profile chat lists the agents too`);
+      if (path.length === 1 && name === 'Router' && !process.env.GITHUB_ACTIONS) console.log(`P9_SHOT profile-menu-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    }
+    await page.keyboard.press('Escape');
+    assert.equal(await box.inputValue(), 'Hello from the box', `${at}: the message came along`);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'));
+    const went = await page.evaluate(() => { const of = (x) => window.calls.filter(([a]) => a === x).map(([, b]) => b), made = of('create'); return of('prompt').map((p) => made[p.id.slice(5) - 1]).map((c) => [c.provider, c.profile ?? null]); });
+    assert.deepEqual(went, [to[path.at(-1)]], `${at}: the message goes to ${path.at(-1)}`);
     await context.close();
   }
 });
@@ -773,12 +838,10 @@ test('/next draws live chats when the window has the bridge', { timeout: 60000 }
   await page.getByText('Old chat', { exact: true }).first().click();
   await page.waitForFunction(() => document.querySelector('[data-slot="model-menu-trigger"]')?.innerText.trim() === 'gone');
   await trigger.click();
-  // Old chat has no message, so it may change agent: the Claude rail still picked lists Claude's models, and its own rail its own.
-  await pop.getByText('Quick', { exact: true }).waitFor();
-  await pop.getByRole('button', { name: 'Codex', exact: true }).click();
+  // Old chat has no message, so a click on a name would move it: its menu opens on its own agent, whatever rail was picked before.
   await pop.getByText('Fresh', { exact: true }).waitFor();
   assert.equal(await pop.locator('[data-slot="model-menu-note"]').innerText(), 'This chat was on gone, which Codex no longer lists. Pick one of these.');
-  // Picking another agent's model replaces the chat; a file chosen in a picker opened while it changes over lands in the
+  // The click on another agent's name replaces the chat, and a model picked while it changes over is the new chat's; a file chosen in a picker opened while it changes over lands in the
   // new chat's box.
   await pop.getByRole('button', { name: 'Claude', exact: true }).click();
   await pop.getByText('Deep', { exact: true }).click();

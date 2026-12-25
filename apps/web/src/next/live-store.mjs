@@ -453,13 +453,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let profiles = [];
   const fresh = s => !!s?.loaded && s.more === undefined && !busy(s) && !swaps.has(s.id) && !s.events.some(e => e.t === 'user');
   // The menu of an empty chat, also while it is being replaced (swapTo: the agent it goes to, shown as picked until the change ends).
-  const offers = s => !!s && !s.profile && !!agentList && (fresh(s) || swaps.has(s.id));
+  const offers = s => !!s && !!agentList && (fresh(s) || swaps.has(s.id));
+  // A chat's own name in its menu: its agent, or its provider profile.
+  const railOf = s => s?.profile ? 'profile:' + s.profile.id : s?.agent;
   const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
   // A chat with a message in it keeps its thread when another agent's model is picked in its menu (the daemon's
   // switch), where an empty chat is replaced. Both (switch-store.mjs) load when a chat's menu is first drawn, or with
   // the first change-over, and the screen draws again then. A load that failed is tried again after 3 s, not at every draw.
   let sw = null, swLoad = null;
-  const needSw = () => swLoad ??= loadSwitch().then(m => { sw = m.makeSwitch(chats, call, emit, busy, live, () => agentList, () => profiles, card.limits, () => stopped, NAMES, PROFILE_AGENT, swaps, made, hidden, stubOf, swappers, show, () => active, created, swapEnd, fresh, replace); emit(); }, () => { setTimeout(() => { swLoad = null; }, 3000); });
+  const needSw = () => swLoad ??= loadSwitch().then(m => { sw = m.makeSwitch(chats, call, emit, busy, live, () => agentList, () => profiles, card.limits, () => stopped, NAMES, PROFILE_AGENT, swaps, made, hidden, stubOf, swappers, show, () => active, created, swapEnd, fresh, replace, s => saved(s, starts?.[s.agent])); emit(); }, () => { setTimeout(() => { swLoad = null; }, 3000); });
   // What the chat itself still runs: the turn, an ask it waits on, or background tasks past the turn. The side bar's Stop session
   // shows for it and the status line counts it as running.
   const runs = s => s.state !== 'stopped' && !!(s.working || s.pending || s.tasks);
@@ -552,7 +554,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents[0]?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -593,14 +595,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // still offers it, else the agent's own start value. A save in this window's Settings (starts) counts at once; else the
     // daemon's list says it (listMark). Once this window has
     // Settings' answer, a cleared default is the agent's own value, not the list's older mark.
-    // Not on a profile chat, nor on a row the agent already calls default.
+    // Not on a profile's rows, nor on a row the agent already calls default.
     const startOn = (g, p) => { const mine = p ? p === eff && startEffort : starts?.[g]?.model, m = starts ? listDef[g] : listMark[g] ?? listDef[g];
       return mine && (p ? p.options : lastModels[g]?.options)?.some(o => o.value === mine) ? mine : p ? m?.pickers?.[p.id] : m?.model; };
-    const dflt = (g, p, o) => !s?.profile && !String(g).startsWith('profile:') && !/default/i.test(o.name) && o.value === startOn(g, p) ? o.name + ' (Default)' : o.name;
+    const dflt = (g, p, o) => !(p && s?.profile) && !String(g).startsWith('profile:') && !/default/i.test(o.name) && o.value === startOn(g, p) ? o.name + ' (Default)' : o.name;
     const name = s?.profile?.name || runner?.name || NAMES[a] || a;
     // sm: a started chat's rail and the other agents' rows (switch-store.mjs menu), once that has loaded; until then the
-    // chat lists only its own agent. me: its own rail, which a profile chat has as its profile's.
-    const sm = (s && (sw ?? void needSw()))?.menu(s, a, name), me = sm?.me ?? a;
+    // chat lists only its own agent.
+    const sm = (s && (sw ?? void needSw()))?.menu(s, a, name), me = railOf(s);
     const choices = p => p ? p.options.map(o => ({ value: o.value, label: dflt(a, p, o) })) : [];
     const v = modelPick || mine, named = x => options.find(o => o.value === x)?.name || x;
     const next = [modelPick && named(modelPick), modePick, ...[eff, fast, planP].filter(p => p && pick[p.id] !== undefined).map(p => p.options.find(o => o.value === pick[p.id])?.name || pick[p.id])].filter(Boolean);
@@ -616,20 +618,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const note = !s ? '' : [status, s.profile?.gone && 'This profile was removed in Settings, so this chat can be read but not continued.', gone && `This chat was on ${gone}, which ${name} no longer lists. Pick one of these.`, said(lost),
       next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
-      // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.
-      // An agent that has reported no model list yet has no row to pick: the click on its name is the pick (byName, and
-      // setModelConfig with no model). A started chat's names only browse: its pick is always a row.
+      // An empty chat offers every agent and the models each last listed; picking one replaces the chat. The click on a
+      // name is a pick too (byName, and setModelConfig with no model): the chat goes to that agent on its default model.
+      // The names keep one order whichever the chat is on: a click must not put another name under the pointer.
+      // A started chat's names only browse: its pick is always a row.
       // The provider profiles that list a model follow (Claude behind another provider's models), as 'profile:<id>' (the old
       // New chat menu's rows).
       // A started chat offers them too: a pick there switches the chat, after a confirm (setModelConfig). off: why an
       // agent's rows cannot be picked now. A profile chat's own profile can list other models: they are rows of its rail.
       agents: !s ? [] : sm ? sm.agents
-        : !offers(s) ? [{ id: a, name }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name }))],
+        : (l => l.some(x => x.id === me) ? l : [{ id: me, name }, ...l])(offers(s) ? [...agentList.map(x => ({ id: x.id, name: x.name })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name }))] : []),
       // Another agent's row has the ID agent + newline + model (no model ID holds a newline): the menu hands back only the
       // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
-      models: [...options.map(o => [me, o, true]), ...(sm?.rows ?? []), ...(offers(s) ? agentList : []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
-        ...(offers(s) ? profiles : []).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
-        .map(([g, o, mine, off]) => ({ id: mine ? o.value : g + '\n' + o.value, name: dflt(g, null, o), agentId: g, favorite: favs.has((mine ? a : g) + ':' + o.value), shortcut: '', ...(off && { off }) }))
+      models: [...options.map(o => [me, o, true]), ...(sm?.rows ?? []), ...(offers(s) ? agentList : []).filter(x => x.id !== me).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
+        ...(offers(s) ? profiles : []).filter(p => 'profile:' + p.id !== me).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
+        .map(([g, o, mine, off]) => ({ id: mine ? o.value : g + '\n' + o.value, name: dflt(g, null, o), agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '', ...(off && { off }) }))
         // The menu tells rows apart by name for the keyboard (model-menu's cmdk value, which it trims), so no two rows share
         // one once trimmed: a name an earlier row has gets its agent's name, then a number, until none has it.
         .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || profiles.find(p => 'profile:' + p.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
@@ -643,7 +646,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const emit = () => {
     if (want && ready && chats.has(want)) { const id = want; dropLink(); return show(id); }
     const main = lent ?? active;
-    seen(main); for (const id of panes.keys()) seen(id); for (const c of chats.values()) settle(c); const snap = under(main, getState); for (const fn of listeners) fn(snap);
+    seen(main); for (const id of panes.keys()) seen(id); for (const c of chats.values()) settle(c);
+    // A listener may read the state again itself (multi-store.mjs), so in a pane's call it runs with the open chat back too.
+    const say = () => { const snap = getState(); for (const fn of listeners) fn(snap); };
+    if (lent) under(lent, say); else say();
   };
 
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
@@ -965,7 +971,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const swapEnd = (old, id, words) => { swaps.delete(old); made.delete(id); hidden.delete(id); const c = chats.get(old); if (c) { c.swapNote = words; if (c.gone) on.deleted(c); } emit(); };
   const NOSWAP = 'The chat could not be replaced.';
   const replace = async (s, ...to) => {
-    swaps.add(s.id); s.swapTo = to[0].agentId ?? to[0]; s.swapNote = 'Changing over… Your message waits in the box.'; emit();
+    swaps.add(s.id); s.swapTo = to[0].agentId ?? (to[2] ? 'profile:' + to[2].id : to[0]); s.swapPick = null; s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
     if (!sw) await needSw();
     return sw ? sw.replace(s, ...to) : (created(), swapEnd(s.id, 0, NOSWAP));
@@ -1271,9 +1277,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The chat this New chat made takes the saved defaults its agent offers, once (the old screen's claimFresh and startDefaults);
   // a pick made in the chat after is never overwritten.
   const claim = (m, id) => {
-    const s = chats.get(id), { agent, def } = m; m.id = id; if (making === m) making = null;
-    if (s) s.modePick = m.mode; // live() drops a mode the agent does not list
-    if (!s || !def) return;
+    const s = chats.get(id); m.id = id; if (making === m) making = null;
+    if (s) { s.modePick = m.mode; saved(s, m.def); } // live() drops a mode the agent does not list
+  };
+  // An empty chat moved to an agent by name takes them too (switch-store.mjs replace).
+  const saved = (s, def) => {
+    const agent = s.agent; if (!def) return;
     const eff = lastPickers[agent]?.find(x => pickerKind(x) === 'effort');
     if (def.model && lastModels[agent]?.options.some(o => o.value === def.model)) s.modelPick = def.model;
     if (!agentList?.find(a => a.id === agent)?.effortDefaultFrom && def.effort && eff?.options.some(o => o.value === def.effort)) s.pick = { ...s.pick, [eff.id]: def.effort };
@@ -1300,7 +1309,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return new Proxy(t, { get(_, k) {
         if (k === 'getState') return () => as(id, () => getState(false));
         if (k === 'subscribe') return fn => {
-          const w = () => fn(as(id, () => getState(false)));
+          const w = () => { if (chats.has(id)) fn(as(id, () => getState(false))); }; // gone: the pane moves on or closes, and draws no other chat till then
           listeners.add(w); panes.set(id, (panes.get(id) ?? 0) + 1); const off = base.subscribe(() => emit());
           return () => { listeners.delete(w); off(); const n = panes.get(id) - 1; if (n) panes.set(id, n); else { panes.delete(id); if (id !== active) drop(id); } };
         };
@@ -1691,8 +1700,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // Another agent's row, a profile's, or another of a profile's models, on an empty chat: the chat is replaced.
       // Which chat it becomes loads with the switch (switch-store.mjs target); the start is here, in the click's tick,
       // and so is the check that the profile offers the model, which the chat's list stops showing once it is marked.
-      if (patch.agentId && patch.agentId !== s.agent) return void (fresh(s) && replace(s, patch));
-      if (s.profile && fresh(s) && patch.modelId && patch.modelId !== s.profile.model && live(s).options.some(o => o.value === patch.modelId)) return void replace(s, patch);
+      // swapPick: a model of the agent the chat is already on its way to, taken once it is there (switch-store.mjs replace).
+      const me = railOf(s), { agentId = me, modelId } = patch, other = agentId !== me;
+      if (other || s.profile && modelId) {
+        if (!fresh(s)) { if (modelId && agentId === s.swapTo) s.swapPick = modelId; }
+        else if (other || modelId !== s.profile.model && live(s).options.some(o => o.value === modelId)) replace(s, { agentId, modelId });
+        return;
+      }
       const { options, pk, mine } = live(s); s.unoffered = { ...s.unoffered };
       if (patch.modelId !== undefined && options.some(o => o.value === patch.modelId)) { s.modelPick = patch.modelId === mine && !busy(s) ? null : patch.modelId; delete s.unoffered['']; }
       for (const [k, kind] of [['effort', 'effort'], ['speed', 'model']]) {
@@ -1736,7 +1750,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // Reload chats: the list and the shown chat read again (catch-up), for a window that looks out of date.
     reload: () => ready ? catchUp() : Promise.resolve(),
     toggleFavoriteModel(id) {
-      const at = id.indexOf('\n'), k = at < 0 ? chats.get(active)?.agent + ':' + id : id.slice(0, at) + ':' + id.slice(at + 1); if (!favs.delete(k)) favs.add(k);
+      const at = id.indexOf('\n'), k = at < 0 ? railOf(chats.get(active)) + ':' + id : id.slice(0, at) + ':' + id.slice(at + 1); if (!favs.delete(k)) favs.add(k);
       try { localStorage.setItem('p9-next-favorite-models', JSON.stringify([...favs])); } catch {}
       emit();
     },
