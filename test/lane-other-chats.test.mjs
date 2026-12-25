@@ -16,6 +16,10 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   const a = await agent(t, server, { project, title: 'Alpha' }), b = await agent(t, server, { project, title: 'Beta' });
   const A = a.conversation;
   await settled(server, A); await settled(server, b.conversation);
+  // Ordinary talk first, so the screenshots are of a chat and not of the helper's setup turn.
+  await call(server, `/chat/${A}/prompt`, 'POST', { text: 'Plan for today:\n\n' + Array.from({ length: 9 }, (_, i) => `- step ${i + 1} of the plan`).join('\n') });
+  await until(server, (e) => e.conversation === A && e.data?.content?.text?.includes('step 9 of the plan'));
+  await settled(server, A);
   await call(server, `/chat/${A}/prompt`, 'POST', { text: 'what is next for the release' });
   await until(server, (e) => e.conversation === A && e.data?.content?.text?.includes('echo:what is next'));
   await settled(server, A);
@@ -55,6 +59,7 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   assert.deepEqual(await sticksOut(page, '[data-slot="lane-line"]'), []);
   await shot('others-phone-opened');
   await entries.first().getByRole('button').first().click();
+  await page.locator('[data-slot="lane-line"]').getByText('What it said').waitFor();
   await page.locator('[data-slot="lane-line"]').getByText('the build is green on my side').waitFor();
   await shot('others-phone-entry-opened');
 

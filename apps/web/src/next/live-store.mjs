@@ -162,7 +162,7 @@ export function toMessages(s, titleOf = () => null, skip = null) {
       // Another chat's note, message or question is not the user's: it is an entry in the lane's line, named by its kind and
       // sender, so the thread holds only what the user and the agent said.
       const who = e.ask || e.info || e.from;
-      if (typeof who === 'string' && who !== 'p9') { lane.push({ id, label: `${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, status: 'done', detail: e.text ?? '', other: true }); return; }
+      if (typeof who === 'string' && who !== 'p9') { lane.push({ id, label: `${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, status: 'done', detail: e.text ?? '', detailLabel: 'What it said', other: true }); return; }
       // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
       const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && 'sent again after a restart, may be a repeat'].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
