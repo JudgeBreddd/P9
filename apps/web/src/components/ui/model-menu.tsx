@@ -195,10 +195,10 @@ export function ModelMenu({
           </div>
         )}
         <div className={cn("grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto", efforts.length ? "sm:grid-cols-[7.5rem_minmax(0,1fr)_148px]" : "sm:grid-cols-[7.5rem_minmax(0,1fr)]")}>
-          {/* Left rail: Favorites star + each agent by name; on a phone the names wrap */}
+          {/* Left rail: Favorites star + each agent by name, a long one scrolling beside the models; on a phone the names wrap */}
           <div
             data-slot="model-agent-rail"
-            className="flex min-w-0 flex-row flex-wrap items-center gap-1 border-b border-border bg-panel/70 p-1.5 sm:flex-col sm:flex-nowrap sm:items-start sm:border-r sm:border-b-0"
+            className="flex min-w-0 flex-row flex-wrap items-center gap-1 border-b border-border bg-panel/70 p-1.5 sm:max-h-[min(62vh,380px)] sm:flex-col sm:flex-nowrap sm:items-start sm:overflow-y-auto sm:border-r sm:border-b-0"
           >
             <Button
               type="button"

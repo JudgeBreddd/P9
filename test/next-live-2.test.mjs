@@ -542,9 +542,10 @@ test('/next: the model menu opens with the chat\'s own agent in view, however lo
     await last.waitFor();
     await page.waitForTimeout(500); // the menu's opening move
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT own-name-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
-    const [n, m] = [await last.boundingBox(), await menu.boundingBox()];
+    const [n, m, f] = [await last.boundingBox(), await menu.boundingBox(), await menu.getByRole('combobox', { name: 'Search models' }).boundingBox()];
     assert.equal(await last.getAttribute('aria-pressed'), 'true', `${label}: the chat is on the last agent`);
     assert.ok(n.y >= m.y && n.y + n.height <= m.y + m.height, `${label}: its name is inside the menu (${n.y}-${n.y + n.height} in ${m.y}-${m.y + m.height})`);
+    assert.ok(f.y >= m.y && f.y + f.height <= m.y + m.height, `${label}: and the models stay in view beside it`);
     assert.equal(await page.evaluate(() => document.scrollingElement.scrollTop), 0, `${label}: the page did not scroll`);
     await context.close();
   }
