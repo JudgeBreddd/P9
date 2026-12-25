@@ -793,6 +793,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (s.reading) s.buf.push(ev);
     const was = picks(s), mode0 = s.mode;
     try { apply(s, ev, null, on); } catch {}
+    // The agent runs another mode for the picked one on this model: the pick ends there, or each message would ask for it
+    // again. One waiting to go with another model stays.
+    if (ev.type === 'mode' && s.modePick && ev.data?.asked === s.modePick && (!s.modelPick || s.modelPick === s.models?.current)) s.modePick = s.mode;
     // A mode the user picked, taken by the chat as it happens, is said in the chat (the old screen's turnEnd notice).
     if (ev.type === 'project') card.gitMoved(s);
     if (ev.type === 'mode' && s.modePick && s.mode !== mode0 && s.mode === s.modePick) s.events.push({ t: 'notice', text: `Mode is now ${s.mode}.`, at: ev.at });
