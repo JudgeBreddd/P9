@@ -38,6 +38,8 @@ export type ModelAgent = {
   id: string
   name: string
   icon: "bot" | "shield" | "zap"
+  // Why its rows cannot be picked now: its rail button is dimmed, and its list says this in one line.
+  off?: string
 }
 
 export type ModelOption = {
@@ -47,6 +49,8 @@ export type ModelOption = {
   favorite: boolean
   shortcut: string
   extra?: boolean
+  // A row that cannot be picked now (its agent's off says why): shown greyed.
+  off?: boolean
 }
 
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max"
@@ -144,6 +148,10 @@ export function ModelMenu({
   const baseModels = filteredByRail.filter((m) => !m.extra)
   const extraModels = filteredByRail.filter((m) => m.extra)
   const visibleModels = showMore ? filteredByRail : baseModels.length > 0 ? baseModels : filteredByRail
+  // Favorites lists rows of several agents: it says each reason its greyed rows are off, once.
+  const railOff = rail === "favorites"
+    ? [...new Set(visibleModels.filter((m) => m.off).map((m) => agents.find((a) => a.id === m.agentId)?.off).filter(Boolean))].join(" ")
+    : agents.find((a) => a.id === rail)?.off
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -219,7 +227,8 @@ export function ModelMenu({
                     "size-8 rounded-lg",
                     selected
                       ? "bg-accent text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                    ag.off && ag.id !== config.agentId && "opacity-50"
                   )}
                 >
                   <AgentGlyph icon={ag.icon} className="size-3.5" />
@@ -230,6 +239,11 @@ export function ModelMenu({
 
           {/* Middle: searchable model list */}
           <div className="flex min-w-0 flex-col border-b border-border sm:border-r sm:border-b-0">
+            {railOff && (
+              <div data-slot="model-menu-off" role="status" className="border-b border-border px-3 py-1.5 text-[11.5px] text-muted-foreground">
+                {railOff}
+              </div>
+            )}
             <Command className="rounded-none! bg-transparent p-1">
               <CommandInput placeholder="Search models..." aria-label="Search models" />
               <CommandList className="next-scroll max-h-[220px]">
@@ -244,6 +258,7 @@ export function ModelMenu({
                         key={m.id}
                         value={`${m.name} ${m.shortcut}`}
                         data-checked={isCurrent ? "true" : "false"}
+                        disabled={m.off}
                         onSelect={() => {
                           onChange({ modelId: m.id, agentId: m.agentId })
                         }}
