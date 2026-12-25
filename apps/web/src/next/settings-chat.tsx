@@ -139,6 +139,29 @@ function NextMessage() {
   </>
 }
 
+// Whether chats a usage limit stopped go on by themselves (the daemon's GET and POST /limit-resume).
+const LIMIT = {
+  note: "Chats a usage limit stopped go on by themselves when the limit resets. You can still resume or cancel each chat.",
+  none: "Resume chats when usage resets: the P9 this window is on does not have it yet.",
+  failed: "Resume chats when usage resets: P9 did not answer. Open Settings again to retry.",
+}
+const limitCall = (body: { on?: boolean } = {}): Promise<any> => ownCall("limitResume", body)
+function LimitResume() {
+  const [on, setOn] = React.useState<boolean | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => {
+    limitCall().then((r: any) => { if (r?.status === 200) setOn(r.body.on); else setNote(r?.status === 404 ? LIMIT.none : LIMIT.failed) }, () => setNote(LIMIT.failed))
+  }, [])
+  const change = async (want: boolean) => {
+    const r = await limitCall({ on: want }).catch(() => null)
+    if (r?.status === 200) { setOn(r.body.on); setNote("") } else setNote(CHATS.notSaved)
+  }
+  return <>
+    <Box title="Resume chats when usage resets" note={LIMIT.note} on={on === true} busy={on === null} change={change} />
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </>
+}
+
 // Who may start workers (the daemon's GET and POST /delegation). Worker rows are gone: a
 // worker starts on what its parent names, else New chats start in.
 const delegation = (start?: string): Promise<any> => ownCall("delegation", start ? { start } : {})
@@ -284,6 +307,7 @@ function Chats() {
         <Pick label="Memory P9 may use" value={String(limit && !fixed ? limit.percent : 0)} off={!limit || !!fixed}
           choices={limitChoices(limit)} change={(v) => memory(Number(v))} />
       </Row>
+      <LimitResume />
       <NextMessage />
       <Asks />
       <Workers />
