@@ -152,7 +152,7 @@ for (const phone of [false, true]) test(`New issue on a ${phone ? 'phone' : 'des
 test('Create opens the new issue; Start a chat puts its number in a new chat of that project and sends nothing', { timeout: 90000 }, async (t) => {
   const p = await openPage(t, await openDist(t), { fresh: { blank: false } });
   await p.button(p.hub, 'New issue').click();
-  await p.box.getByText('This repository asks for a template or a form.').waitFor();
+  await p.box.getByText('This repository asks for a template or a form.').waitFor(); await p.shot('new-issue-no-blank');
   await p.button(p.box, 'Bug report').click();
   await p.page.waitForFunction(() => window.opened.length === 1);
   assert.deepEqual(await p.page.evaluate(() => window.opened), ['https://github.com/example/shop/issues/new?template=bug.yml']);
