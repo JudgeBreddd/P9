@@ -2793,16 +2793,22 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const mapped = !locked && switchedAt(conversation.id) ? Object.values(MODES[conversation.provider]).find((value) => value === lastPicks(conversation.id).mode) : undefined;
           // A mode picked with the message goes before both, told by the prompt. The agent must name the one asked for, and one
           // it refuses with an error reads the same to the user, unless it is signed out (agentError).
-          const picked = locked ? undefined : selection?.mode, value = picked ?? mapped;
+          const picked = locked ? undefined : selection?.mode, value = picked ?? mapped, model = selection?.model;
+          session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
+          models(session, conversation.id, created.configOptions, false);
+          session.fresh = false;
+          // A mode that only some models run (FALLBACK) is asked for on the model picked with it, or the agent warns of the
+          // one it would run instead. A model it refuses is left: the prompt asks again and says so.
+          if (FALLBACK[conversation.provider]?.[picked] && model !== session.models?.current && session.models?.options.some((o) => o.value === model)) {
+            await bounded(setOption(session, 'model', model, (result) => { if (!models(session, conversation.id, result?.configOptions, false)) session.models.current = model; }).catch(() => {}));
+          }
           await bounded(setMode(session, conversation.provider, value, !picked && (TELL_START[conversation.provider] || locked || mapped !== undefined), undefined, true).catch((error) => {
             throw !locked && Number.isInteger(error?.code) && error.code !== -32000 ? restoreFailed(modeName(conversation.provider, value ?? START[conversation.provider])) : error;
           }));
           // Kept only now: a session that never had a turn cannot be resumed (Claude), so a start that stopped here starts a new one.
           db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
           emit(conversation.id, 'connected', { session: session.sessionId });
-          session.fresh = true; // nobody has changed this session yet: its current values are the agent's defaults (MC-16)
-          models(session, conversation.id, created.configOptions);
-          session.fresh = false;
+          if (session.models) emit(conversation.id, 'config', configOf(session));
         }
       }
       if (!session.stopping) setState(conversation.id, 'running');
@@ -3759,7 +3765,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // saved: the message is in the chat already, so whoever sent it does not send it again.
       const unsent = (status, error) => ({ ...refused(status, error), saved: true });
       let session;
-      const selection = solo ? undefined : { mode: MODES[conversation.provider][body.mode], config: new Map(picks) };
+      const selection = solo ? undefined : { mode: MODES[conversation.provider][body.mode], model: body.model, config: new Map(picks) };
       try { session = await connect(conversation, null, selection); } catch (error) { release(); return unsent(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
       release();
       // Set when the resume was refused the saved mode and went on in a narrower one: for this message only.

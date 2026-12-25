@@ -2087,6 +2087,16 @@ for (const { provider, name, asked, run } of [
   assert.equal(NO_AUTO.told(id, done.seen).name, name);
 });
 
+test('new chat: Auto picked with a model that has it is asked for on that model, not on a default without it', async (t) => {
+  const instance = await start(t), dir = instance.workspace, id = await create(instance);
+  await writeFile(path.join(dir, 'no-auto-on'), 'default');
+  await writeFile(path.join(dir, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'plain', name: 'Plain' }]));
+  await writeFile(path.join(dir, 'sets.log'), '');
+  const { seen } = await NO_AUTO.send(instance, id, { mode: 'Auto', model: 'plain' }, 0);
+  assert.equal(NO_AUTO.ran(id, seen), 'mode:auto');
+  assert.deepEqual((await readFile(path.join(dir, 'sets.log'), 'utf8')).split('\n').filter((l) => / mode=| model=/.test(l)), ['new model=plain', 'new mode=auto']);
+});
+
 test('resume: an agent signed out when its mode is set says so, not that the mode failed', async (t) => {
   const first = await start(t), id = await create(first);
   const done = await NO_AUTO.send(first, id, { mode: 'Plan' }, 0);
