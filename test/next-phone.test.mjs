@@ -2900,6 +2900,33 @@ test('a phone\'s /next opens the Chats list on a swipe right from the left half,
   assert.deepEqual(errors, []);
 });
 
+// The offer of alerts is a toast that stays until it is answered, so a toast that blocked the swipe blocked it for good.
+test('a phone\'s /next opens the Chats list on a swipe beside a toast, and a swipe on the toast only dismisses it', { timeout: 120000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-swipe-toast', { hasTouch: true });
+  const chats = page.getByRole('dialog', { name: 'Chats' }), toast = page.locator('[data-slot="toast"]');
+  await page.context().addInitScript(pushStandIn);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  // Another chat waits, so the offer comes up over this one.
+  const other = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + other + '/prompt', 'POST', { text: 'permission' })).status, 202);
+  await toast.filter({ hasText: 'Get an alert when a chat needs you?' }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(700); // its slide in
+  await shot(page, 'phone-next-swipe-toast');
+  await drag(page, { x: 150, y: 300 }, { x: 300, y: 310 });
+  await chats.waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await chats.waitFor({ state: 'detached', timeout: 5000 });
+  const at = await toast.boundingBox(), y = at.y + at.height / 2;
+  // Watched, not looked at after: a list that opened under the finger could be shut again by the same swipe's end.
+  await page.evaluate(() => { window.opened = 0; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches('[role=dialog]:not([data-slot=toast])') || n.querySelector('[role=dialog]:not([data-slot=toast])'))) window.opened += 1; }).observe(document.body, { childList: true, subtree: true }); });
+  await drag(page, { x: 60, y }, { x: 250, y });
+  await toast.waitFor({ state: 'detached', timeout: 5000 });
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.opened), 0, 'the swipe that dismisses a toast does not open the Chats list, not even for a moment');
+  assert.deepEqual(errors, []);
+});
+
 // The bar: nobody is sent to a terminal (ported from phone-no-terminal.test.mjs, the old phone page). tmux missing where P9
 // runs: the phone cannot carry the admin password, so its Terminal says in words that this step is finished in the P9
 // desktop app on a computer: no command, no terminal button, no Copy. The daemon's /terminals answers tmux-not-found (routed).
