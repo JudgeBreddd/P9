@@ -195,8 +195,9 @@ try {
   run('mv', aside, app);
   await until('the app back in its place, the daemon runs again', async () => (await health(places.state)).version === NEXT);
   console.log(run(node, inside(app, 'daemon', 'scripts', 'uninstall-service.mjs')).trim());
-  if ((await macStatus()).loaded || spawnSync('test', ['-e', places.plist]).status === 0) throw new Error('the service is still there');
-  console.log('ok   uninstalled: no service, no plist');
+  if (spawnSync('test', ['-e', places.plist]).status === 0) throw new Error('the plist is still there');
+  // bootout returns before the service is gone; launchd gives the daemon up to its ExitTimeOut, 20 s.
+  await until('uninstalled: no service, no plist', async () => !(await macStatus()).loaded, 30000);
 } finally {
   spawnSync('sh', ['-c', 'cp "$HOME/Library/Application Support/"*/p9-update.log "$HOME/.p9/daemon.log" "$HOME/.local/share/p9/service-install.log" "$HOME/Library/LaunchAgents/"com.judgebreddd* "$1/" 2>/dev/null; launchctl print "gui/$(id -u)/com.judgebreddd.p9" > "$1/launchd.txt" 2>&1; ps -axo pid,ppid,command > "$1/ps.txt"; screencapture -x "$1/screen-last.png"', 'sh', out]);
   spawnSync('pkill', ['-f', exe]);
