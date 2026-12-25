@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createLimitResume, dropWait, limitNews, recordWait, waiting, MARGIN, NO_READING, OVERDUE } from '../apps/server/limit-resume.mjs';
+import { createLimitResume, dropWait, endWait, limitNews, recordWait, waiting, MARGIN, NO_READING, OVERDUE } from '../apps/server/limit-resume.mjs';
 import { start, call, pause, until, events } from './delegate-helpers.mjs';
 import { restart, ledgerPath } from './helpers.mjs';
 
@@ -466,6 +466,7 @@ test("a parent hears once that a stop, an archive or a move ended its worker's w
   assert.deepEqual(await told((s) => dropWait(s.db, 'a', { stopped: true, tell: true })), line, 'the user\'s Stop');
   for (const type of ['stopped', 'archived', 'handed-off']) assert.deepEqual(await told((s) => s.event('a', type)), line, type);
   assert.deepEqual(await told((s) => { dropWait(s.db, 'a', { stopped: true }); s.event('a', 'stopped'); }), [], "the parent's own stop_chat");
+  assert.deepEqual(await told((s) => { endWait(s.db, 'a'); }), line, 'a switch to another agent, and back before the next check');
   assert.deepEqual(await told((s) => { s.resume.drop('a'); s.event('a', 'archived'); }), [], "the parent's own archive");
   assert.deepEqual(await told((s) => { dropWait(s.db, 'a', { stopped: true, tell: true }); s.event('a', 'user', { text: 'go' }); }), [], 'a message after the Stop');
   assert.deepEqual(await told((s) => dropWait(s.db, 'a', { stopped: true, tell: true }), false), [], 'the setting off: nothing was waiting');
@@ -488,6 +489,10 @@ test('the goal a worker is owed stays through a limit that comes back, and ends 
   const none = held();
   await none.resume.act('a', 'cancel');
   assert.deepEqual(none.resume.goal('a'), owed, "Don't resume only leaves the worker for the user to start");
+  const away = held();
+  endWait(away.db, 'a');
+  await away.after(MIN);
+  assert.deepEqual([away.resume.goal('a'), away.resume.view('a')], [owed, null], 'a switch keeps the goal owed, not the wait');
   for (const end of [(s) => s.resume.drop('a'), (s) => s.event('a', 'stopped'), (s) => s.event('a', 'archived')]) { const s = held(); end(s); assert.equal(s.resume.goal('a'), null, String(end)); }
 });
 

@@ -32,7 +32,7 @@ export const resumeOn = (db) => db.prepare("SELECT value FROM prefs WHERE key = 
 // closing), handed to a terminal, given any message, or put on another agent.
 export function waitOf(db, id) {
   const wait = kept(db, id), chat = wait && db.prepare('SELECT provider, archived FROM conversations WHERE id = ?').get(id);
-  if (!chat || chat.archived || chat.provider !== wait.provider || profileOf(db, id) !== wait.profile) return null;
+  if (!chat || wait.ended || chat.archived || chat.provider !== wait.provider || profileOf(db, id) !== wait.profile) return null;
   return closed(db, id, wait.after) || words(db, id, wait.after) ? null : wait;
 }
 // Whether this wait goes on by itself: the user chose it for the chat, or the setting is on.
@@ -79,7 +79,7 @@ const goalOf = (db, id) => { const wait = kept(db, id); return wait?.goal && db.
 export function recordWait(db, id, limit, account, now = Date.now()) {
   const before = kept(db, id), last = db.prepare(`SELECT cursor FROM events WHERE conversation = ? AND ${WORD} ORDER BY cursor DESC LIMIT 1`).get(id)?.cursor;
   // The resume ran into the limit again: the same wait goes on. Only P9's own resumes count towards MOST, not the user's.
-  const again = Boolean(before?.sentAt) && now - before.sentAt < AGAIN && words(db, id, before.after) === 1;
+  const again = Boolean(before?.sentAt) && !before.ended && now - before.sentAt < AGAIN && words(db, id, before.after) === 1;
   const tries = again ? before.tries + (before.asked ? 0 : 1) : 0;
   // A limit that names no time leaves the one P9 knew, when that is still ahead.
   const { window, resetsAt, busy } = again && limit.resetsAt === null && before.resetsAt > now ? before : limit, timed = resetsAt !== null;
@@ -104,8 +104,13 @@ export function dropWait(db, id, { stopped = false, tell = false } = {}) {
   return was;
 }
 
-// The chat goes to another agent: its wait goes with the switch, so a switch back does not bring it back. True when it had one.
-export const endWait = (db, id) => db.prepare('DELETE FROM prefs WHERE key = ?').run(KEY + id).changes > 0;
+// The chat goes to another agent: its wait ends for good, so a switch back does not bring it back. The row stays for the next
+// check, which tells the parent, and for the goal the chat is owed. True when it had one.
+export function endWait(db, id) {
+  const wait = kept(db, id);
+  if (wait) write(db, id, { ...wait, ended: true });
+  return Boolean(wait);
+}
 
 // When a full window of this reading resets: ms, null with room in every window, or undefined when one is full with no
 // reset time. since: a reading older than this says nothing of a window whose reset it does not name.
