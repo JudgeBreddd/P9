@@ -325,17 +325,18 @@ test('O188: a worker\'s end is a note to its running parent; still stopped after
   const woken = async () => (await notices(instance, a.conversation)).filter((text) => text.includes('has been stopped'));
   // The end: one note, and no turn in the parent.
   const had = await turns();
+  const opened = performance.now(); // not Date.now(): a clock set back a second or two would read as an early wake
   const made = await a.tool('open_chat', { text: 'late', title: 'Kid' });
   const noted = await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9');
-  const notedAt = performance.now(); // not Date.now(): a clock set back a second or two would read as an early wake
   await pause(1000);
   assert.deepEqual(await told(instance, a.conversation), ['[p9] Kid ended its turn: late reply'], 'the end was not one note');
   assert.equal(await turns(), had, 'the end note started a turn in the parent');
   // Still stopped after the wake time: one prompt, and the parent's turn runs.
   const woke = await until(instance, (e) => e.conversation === a.conversation && e.type === 'user' && e.data.from === 'p9', noted.cursor);
   assert.equal(woke.hit.data.text, '[p9] Kid has been stopped 10 min: late reply');
-  const waited = performance.now() - notedAt;
-  assert.ok(waited >= WAKE - 1500, 'the wake came too soon: ' + Math.round(waited) + ' ms after the note');
+  // The 3 s hold, then the wake time. Counted from before the chat opened, so a slow test only reads a longer wait.
+  const waited = performance.now() - opened;
+  assert.ok(waited >= 3000 + WAKE - 100, 'the wake came too soon: ' + Math.round(waited) + ' ms after the chat was opened');
   for (let i = 0; i < 100 && await turns() === had; i += 1) await pause(100);
   assert.equal(await turns(), had + 1, 'the wake did not start the parent\'s turn');
   await pause(WAKE + 4000);
@@ -352,10 +353,10 @@ test('O188: a worker\'s end is a note to its running parent; still stopped after
   await pause(WAKE + 4000);
   assert.equal((await woken()).length, 1, 'a stopped turn woke the parent');
   // A failed turn: the parent is prompted at once (after the 3 s hold), not after the wake time.
-  const crashedAt = Date.now();
+  const crashedAt = performance.now();
   await a.tool('send_chat', { chat: made.chat, text: 'crash' });
   await until(instance, (e) => e.conversation === a.conversation && e.type === 'user' && e.data.text === '[p9] Kid failed; read_chat shows why.');
-  assert.ok(Date.now() - crashedAt < WAKE, 'the failed line waited for the wake time: ' + (Date.now() - crashedAt) + ' ms');
+  assert.ok(performance.now() - crashedAt < WAKE, 'the failed line waited for the wake time: ' + Math.round(performance.now() - crashedAt) + ' ms');
   console.log('PASS O188: end note with no parent turn; one wake after ' + WAKE + ' ms; a new turn and its stop woke nobody; a failed turn prompted at once');
 });
 

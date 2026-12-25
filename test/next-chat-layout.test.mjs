@@ -63,7 +63,7 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.equal(themeInfo.composerFooterRingCount, 0, 'separate spinner/ring at bottom right of composer must be removed');
 
   // 2. Composer taller than Solid Glass default + AskCard fully visible above dock + Workspace card padding
-  // The goal bar loads late and makes the dock taller; the thread follows in that same frame, before it is painted. Measure what was painted.
+  // The goal bar loads late and makes the dock taller, and the thread follows. This checks the settled layout: the bar in, one frame painted.
   await page.waitForSelector('[data-slot="goal-bar"]');
   await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => setTimeout(painted))));
   const dockGeometry = await page.evaluate(() => {
