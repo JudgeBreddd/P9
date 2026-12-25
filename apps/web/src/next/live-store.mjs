@@ -431,6 +431,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   let creating = 0;
   let profiles = [];
   const fresh = s => !!s?.loaded && s.more === undefined && !busy(s) && !swaps.has(s.id) && !s.events.some(e => e.t === 'user');
+  // The menu of an empty chat, also while it is being replaced (swapTo: the agent it goes to, shown as picked until the change ends).
+  const offers = s => !!s && !s.profile && !!agentList && (fresh(s) || swaps.has(s.id));
   const busy = s => s.working || s.pending || sending.get(s.id) || s.held?.length;
   // What the chat itself still runs: the turn, an ask it waits on, or background tasks past the turn. The side bar's Stop session
   // shows for it and the status line counts it as running.
@@ -580,20 +582,20 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       next.length && `${next.join(', ')} pending: it applies with your next message.`].filter(Boolean).join(' ');
     return {
       // An empty chat (not a profile's) offers every agent and the models each last listed; picking one replaces the chat.
-      // ponytail: an agent that has reported no model list yet has no row to click; it shows once any chat reads its list.
+      // An agent that has reported no model list yet has no row to pick: the click on its name is the pick (setModelConfig, no model).
       // The provider profiles that list a model follow (Claude behind another provider's models), as 'profile:<id>' (the old
       // New chat menu's rows).
-      agents: !s ? [] : s.profile || !fresh(s) || !agentList ? [{ id: a, name }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name }))],
+      agents: !s ? [] : !offers(s) ? [{ id: a, name }] : [...[...agentList].sort((x, y) => (y.id === a) - (x.id === a)).map(x => ({ id: x.id, name: x.name })), ...profiles.filter(p => p.models?.some(m => typeof m === 'string')).map(p => ({ id: 'profile:' + p.id, name: p.name }))],
       // Another agent's row has the ID agent + newline + model (no model ID holds a newline): the menu hands back only the
       // ID, so a star or a pick says whose row it was, and the chat's own model lights only its own row.
-      models: [...options.map(o => [a, o]), ...(s && !s.profile && fresh(s) && agentList || []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
-        ...(s && !s.profile && fresh(s) && agentList ? profiles : []).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
+      models: [...options.map(o => [a, o]), ...(offers(s) ? agentList : []).filter(x => x.id !== a).flatMap(x => (lastModels[x.id]?.options ?? []).map(o => [x.id, o])),
+        ...(offers(s) ? profiles : []).flatMap(p => (p.models ?? []).filter(m => typeof m === 'string').map(m => ['profile:' + p.id, { value: m, name: m }]))]
         .map(([g, o]) => ({ id: g === a ? o.value : g + '\n' + o.value, name: dflt(g, null, o), agentId: g, favorite: favs.has(g + ':' + o.value), shortcut: '' }))
         // The menu tells rows apart by name for the keyboard (model-menu's cmdk value, which it trims), so no two rows share
         // one once trimmed: a name an earlier row has gets its agent's name, then a number, until none has it.
         .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || profiles.find(p => 'profile:' + p.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
           while (this.has(n)) n = `${b} (${g}${k > 1 ? ' ' + k : ''})`, k++; this.add(n); return n === r.name ? r : { ...r, name: n }; }, new Set()),
-      modelConfig: { agentId: a ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
+      modelConfig: { agentId: (offers(s) && swaps.has(s.id) ? s.swapTo : a) ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
       modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note },
     };
   };
@@ -912,7 +914,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // folder for the new chat (pickFolder), else the old one's.
   // project: the picked project for the new chat (pickProject, with no folder, so the daemon starts it in the project's work folder).
   const replace = async (s, agent, model, profile = null, folder = s.folder, project = s.project) => {
-    const old = s.id; swaps.add(old); s.swapNote = 'Changing over… Your message waits in the box.'; emit();
+    const old = s.id; swaps.add(old); s.swapTo = profile ? 'profile:' + profile.id : agent; s.swapNote = 'Changing over… Your message waits in the box.'; emit();
     creating++;
     // The folder goes too, so the new chat starts where the old one did ('' is the workspace itself); a ':' value is the daemon's own marker, found again from the project.
     const r = await call('create', { provider: agent, ...(project && { project }), ...(typeof folder === 'string' && !folder.startsWith(':') && { folder }), ...(profile && { profile: profile.id, model }) });

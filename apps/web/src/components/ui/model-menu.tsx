@@ -132,6 +132,7 @@ export function ModelMenu({
     if (rail === "favorites") return m.favorite
     return m.agentId === rail
   })
+  const railAgent = agents.find((a) => a.id === rail)
   const baseModels = filteredByRail.filter((m) => !m.extra)
   const extraModels = filteredByRail.filter((m) => m.extra)
   const visibleModels = showMore ? filteredByRail : baseModels.length > 0 ? baseModels : filteredByRail
@@ -205,7 +206,11 @@ export function ModelMenu({
                   size="xs"
                   title={ag.name}
                   aria-pressed={selected}
-                  onClick={() => setRailFilter(ag.id)}
+                  onClick={() => {
+                    setRailFilter(ag.id)
+                    // No model of its own to pick yet: the click is the pick.
+                    if (ag.id !== config.agentId && !models.some((m) => m.agentId === ag.id)) onChange({ modelId: "", agentId: ag.id })
+                  }}
                   className={cn(
                     "h-8 max-w-full rounded-lg sm:w-full sm:justify-start",
                     selected
@@ -224,8 +229,10 @@ export function ModelMenu({
             <Command className="rounded-none! bg-transparent p-1">
               <CommandInput placeholder="Search models..." aria-label="Search models" />
               <CommandList className="next-scroll max-h-[220px]">
-                <CommandEmpty className="py-4 text-xs text-muted-foreground">
-                  No matching models.
+                <CommandEmpty className="px-3 py-4 text-xs text-muted-foreground">
+                  {railAgent && !filteredByRail.length
+                    ? `${railAgent.name}'s models are not listed yet.`
+                    : "No matching models."}
                 </CommandEmpty>
                 <CommandGroup>
                   {visibleModels.map((m) => {
