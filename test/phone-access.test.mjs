@@ -109,6 +109,7 @@ test('a signed-in phone gets the desktop\'s answer on every opened route, and no
   const routes = [
     ['GET', () => `/chat/${chat}/git`, 200],
     ['GET', () => `/chat/${chat}/git/worktrees`, 200],
+    ['GET', () => `/chat/${chat}/git/branches`, null], // linked by a write below, so only that both get the same answer
     ['GET', () => `/chat/${chat}/git/diff?file=desk.txt`, 200],
     ['GET', () => `/chat/${chat}/git/pr`, null], // GitHub's answer: no network here, so only that both get the same one
     ['POST', () => `/chat/${chat}/git`, 200, (who) => commitBody(server, chat, who + '.txt')],

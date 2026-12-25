@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils"
 export type Worktree = { folder: string; head: string | null; branch: string | null; bare: boolean; prunable: boolean; chats: string[] }
 export type TreeChat = { id: string; title: string; state: string }
 const WorktreeList = React.lazy(() => import("./worktree-list"))
+const BranchSwitch = React.lazy(() => import("./branch-switch"))
 // A call about the chat body.id names, to the machine that chat is on; null when none was answered.
 export const gitCall = async (action: string, body: { id: string; [k: string]: unknown }): Promise<GitAnswer> => {
   const r = await shownChat.call?.(body.id, action, body)
@@ -42,7 +43,7 @@ export type GitPr = { pr: { number: number; title: string; url: string; isDraft?
 
 // What an action says while it is out.
 const runOf = (a: Act) => a.action === "merge" ? (a.confirm ? "Merging…" : "Asking GitHub…") : a.action === "ready" ? "Marking ready…"
-  : a.action === "open-pr" ? (a.confirm ? "Opening PR…" : "Asking GitHub…") : ({ commit: "Committing…", push: "Pushing…", pull: "Pulling…", "switch-main": "Switching…" } as Record<string, string>)[a.action]
+  : a.action === "open-pr" ? (a.confirm ? "Opening PR…" : "Asking GitHub…") : ({ commit: "Committing…", push: "Pushing…", pull: "Pulling…", "switch-main": "Switching…", "switch-branch": "Switching…" } as Record<string, string>)[a.action]
 // What the Open PR dialog held, per chat, source repository and branch, until a PR is opened or found:
 // a refused or failed one reopens with it, never on another branch's PR.
 const prDrafts = new Map<string, { title: string; body: string; draft: boolean }>()
@@ -76,6 +77,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   // An answer's words, as the old card's toasts say them (kind git); a finished one does not wait in the Notification Center.
   const tell = (a: { txt: string; level: string }, done = false) => say({ kind: "git", ...a }, done)
   const [committing, setCommitting] = React.useState(false)
+  const [branching, setBranching] = React.useState(false)
   const [push, setPush] = React.useState<PushAsk | null>(null)
   const [merge, setMerge] = React.useState<MergeAsk | null>(null)
   const [opening, setOpening] = React.useState<PrAsk | null>(null)
@@ -118,6 +120,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
     if (action === "pull") return void send({ action: "pull", root: st.root, branch: st.branch, head: st.head ?? null })
     if (action === "view-pr") return void view()
     if (action === "switch-main") return void send({ action, root: st.root })
+    if (action === "branches") return setBranching(true)
     if (action === "pulls") return void window.dispatchEvent(new CustomEvent("p9-github", { detail: 0 }))
     if (action === "open-pr") void send({ action: "open-pr", root: st.root, branch: st.branch, head: st.head })
   }
@@ -140,8 +143,9 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
   const readTrees = () => { if (trees) void gitCall("gitWorktrees", { id: chatId }).then((r) => r?.status === 200 && setList(r.body)) }
   React.useEffect(readTrees, [chatId, !!trees]) // eslint-disable-line react-hooks/exhaustive-deps
   const agents = list ? new Set(list.worktrees.flatMap((w) => w.chats).filter((id) => trees?.chats.some((c) => c.id === id))).size : 0
-  // A linked project: its open PRs from GitHub, whatever is checked out (github-reference-dialog.tsx).
-  if (github) items.push({ action: "pulls", label: "Pull requests", disabled: false, why: "" })
+  // A linked project: Switch branch (branch-switch.tsx says there what stops it), and its open PRs from GitHub, whatever is
+  // checked out (github-reference-dialog.tsx).
+  if (github) items.push({ action: "branches", label: "Switch branch…", disabled: false, why: "" }, { action: "pulls", label: "Pull requests", disabled: false, why: "" })
   return (
     <div data-slot="git-actions" className={cn("mt-1.5 flex flex-col gap-1 pl-5", className)}>
       {row && (() => {
@@ -193,6 +197,7 @@ export default function GitActions({ chatId, st, run, pr, act, write, wantPr, vi
             reread={readTrees} close={() => setListing(false)} />
         </React.Suspense>
       )}
+      {branching && <React.Suspense fallback={null}><BranchSwitch chatId={chatId} send={send} close={() => setBranching(false)} /></React.Suspense>}
       <Dialog open={!!merge} onOpenChange={(open) => { if (!open) setMerge(null) }}>
         <DialogContent data-slot="git-merge-ask" showCloseButton={false} className="sm:max-w-md">
           {merge && (
