@@ -173,7 +173,7 @@ async function assetPicture(asset, fetch) {
 }
 
 // cache: github-cache.mjs's, what the lists, the card and the view are drawn from.
-export function createGit({ link, writer = null, fetch = globalThis.fetch, cache = null, chatOf = null, stopAfter = null }) {
+export function createGit({ link, writer = null, fetch = globalThis.fetch, cache = null, wakeStopped = null, chatOf = null, stopAfter = null }) {
   // Repositories with an action running, one at a time each: keyed by git's common folder, which every worktree of a
   // repository shares with its refs and origin, so two worktrees' fetch and push never race for the same ref lock.
   const busy = new Set();
@@ -976,7 +976,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
     const closed = (state) => k.rows.filter(x => x.kind === 'pull' && x.state === state).map(pullOf);
     return { status: 200, body: { repo, age: k.age, ...(k.error && { problem: 'gh-' + k.error }),
       pulls: open('pull').map(p => ({ ...pullOf(p),
-        ...(wide && { ...more(p), mergeable: p.mergeable, additions: p.additions, deletions: p.deletions, quietAt: p.quietAt ?? null, chat: chatOn(p) }) })),
+        ...(wide && { ...more(p), mergeable: p.mergeable, additions: p.additions, deletions: p.deletions, quietAt: p.quietAt ?? null, chat: chatOn(p), ...(wakeStopped?.(repo, p.number) && { wakeStopped: true }) }) })),
       issues: open('issue').map(i => ({ number: i.number, title: i.title, ...(refs && { state: i.state, author: i.author, opened: i.opened ?? null, updated: i.updated ?? null }), ...(wide && { ...more(i), author: i.author, comments: i.comments }) })),
       ...(refs && { merged: closed('MERGED'), closed: closed('CLOSED') }),
       ...(wide && { me: k.me, totals: k.totals, main: k.main, stopAfter: stopAfter?.() ?? null }) } };

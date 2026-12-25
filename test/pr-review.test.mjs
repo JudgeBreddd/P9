@@ -103,6 +103,13 @@ test('a pull request names its chat: worker link, opened by P9, branch, remember
   assert.deepEqual(await of('13'), ['Second', 'branch'], 'of two, the one used last');
   s.edit(last, { branch: 'main' });
   assert.deepEqual(await of('13'), ['Second', 'branch'], 'remembered after its branch is gone');
+  // Picked of two, so it stays a guess (pr-wake.mjs wakes nobody for it) until that chat is the only one on the branch.
+  const unsure = () => s.review.find(REPO, 13, 'fix-cards').unsure ?? false;
+  assert.equal(unsure(), true, 'still a guess');
+  s.edit(last, { branch: 'fix-cards' }); s.db.prepare("UPDATE conversations SET branch = 'main' WHERE title = 'First'").run(); await 0; // the branch lookup is kept until this run of code ends
+  assert.equal(unsure(), false, 'alone on the branch');
+  s.edit(last, { branch: 'main' }); await 0;
+  assert.equal(unsure(), false, 'and it stays known');
   const lane = s.add('Back lane', { branch: 'other' }); s.w.lanes[lane] = last;
   assert.deepEqual([await of('15'), (await s.read('15')).choices.some((c) => c.id === lane)], [[null, null], false], 'a back lane is hidden, so it is never the chat');
   assert.deepEqual(await of('14'), [null, null], 'a fork\'s branch of the same name is not this chat\'s');
