@@ -19,7 +19,7 @@ import { createLimitResume } from './limit-resume.mjs';
 import { quote, TOO_LONG } from './macro-tools.mjs';
 import { decide } from './carry.mjs';
 import { usageReport, noRoom } from './limits.mjs';
-import { TIER, AUTO, modeTier, modesIn, modeUnder, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE } from './agents.mjs';
+import { TIER, AUTO, modeTier, modesIn, modeUnder, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE, agentKey } from './agents.mjs';
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
@@ -127,12 +127,15 @@ export const DELEGATE_TOOLS = (input) => {
       + 'when: note passes information on and asks for nothing (a result, a branch that is ready, something you found): it never starts a turn, the chat reads it in its running turn '
       + 'or with its next message, and it also reaches your parent, whatever mode either of you is in. At most ' + NOTE_MAX + ' characters. Use a note to share context; use the others to ask for work. A handoff asks for work, so it is never a note: a note can sit unread. '
       + 'A chat the user linked to yours (list_chats: linked) takes your message as a turn of its own, after its turn and what the user has waiting there, whatever when says; write only what helps the user\'s request, and after ' + LINK_ROUNDS + ' with no word from the user P9 asks the user first. A stopped chat that is neither above nor below you takes your message only once the user says yes: P9 asks, and sends it then. Your worker\'s turn end reaches you from P9 as such a note by default, or as a message that starts your turn when Settings > Notices says so (see wait_chat). '
-      + 'key (not with a note) gives a worker you started, reused for another role, that role\'s key first, so this message carries roles/<key>.rules.md; a worker in its own worktree keeps its key.',
+      + 'key (not with a note) gives a worker you started, reused for another role, that role\'s key first, so this message carries roles/<key>.rules.md; a worker in its own worktree keeps its key. '
+      + 'provider (not with a note) switches a worker you started to another agent first: the chat, its key, folder and notes stay, the new agent reads a handover of the chat so far, and this message is the first after it. It runs no wider than the worker did or than you do. '
+      + 'A provider signed out or at 0% left is refused, as in open_chat. While the worker works it is refused with turn-running and nothing is sent: wait_chat for its turn to end, or stop_chat it, then send again. Naming the agent it is on already switches nothing and the message goes.',
     input({ chat, text: { type: 'string' }, when: { type: 'string', enum: ['auto', 'steer', 'queue', 'now', 'note'] },
       replaces: { type: 'string', description: 'The held ID of your own earlier message still waiting for the turn to end (returned as held): this one replaces it, and it is marked replaced, not sent.' },
       key: { type: 'string', description: 'The role this worker now does: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID' },
       model: { type: 'string', description: 'A worker you started runs on this model from this message on: one the agent lists (in a sprint, one a roles.json row starts). Not while it works, not with a note, not for a profile chat.' },
-      effort: { type: 'string', description: 'The same for its effort.' } }, ['chat', 'text'])],
+      effort: { type: 'string', description: 'The same for its effort.' },
+      provider: { type: 'string', description: 'The agent a worker you started runs on from this message on: ' + AGENT_IDS.join(', ') + ', or profile:<id> (list_providers); model then names one of its models (in a sprint, a roles.json row decides both). Not while it works or is paused, not with a note. The user is asked first, as for a new worker.' } }, ['chat', 'text'])],
     ['wait_chat', 'Wait until a chat\'s turn ends, or it asks for an approval or an answer, or timeoutMs passes (default and most: ' + WAIT_MS + '). Returns state (working, idle, '
       + 'stopped or failed), ended, waiting (the open approval or question, or null), timedOut, last (the end of its newest reply) and goal ({ objective, status }) when its agent keeps one. A timeout stops nothing: call it again. '
       + 'Not waiting, a worker\'s turn end reaches you from P9 as a note, which starts no turn (unless Settings > Notices makes it a message); one still stopped 10 minutes later starts your turn once, and a failed turn at once. '
@@ -162,7 +165,7 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat }, ['chat'])],
     ['rename_chat', 'Rename a chat you started, or your own chat (no chat), so the list and the sprint card name the work it does now. The user can rename it again; P9 no longer names it from its first message.',
       input({ chat, title: { type: 'string', maxLength: 120, description: 'The new name: 1 to 120 characters, one line.' } }, ['title'])],
-    ['list_chats', 'The chats you can reach: your project\'s and the ones you started. Each has id, title, provider, state, waiting, linked: true on a chat the user linked to yours (it may be in another project), askable (ask_chat may ask it), model, plan (the pool in plan_usage it spends; null when it spends none P9 reads: a local profile, or a cloud profile whose key is not the key that owns that pool\'s Usage row), context (tokens used and the window\'s size, or null), spent (what it has used so far: inputTokens, outputTokens and cachedTokens of its prompted turns and of the runs Claude Code started itself, costUsd of every run, and turns, or null until it reports any), budget (the US dollars open_chat gave it, or null), active (when it was last used), parent, key and preview, paused: true while its sprint is paused, held: true while its lead holds it (pause_sprint with chat), and goal ({ objective, status }) when its agent keeps one.', input({})],
+    ['list_chats', 'The chats you can reach: your project\'s and the ones you started. Each has id, title, provider, state, waiting, linked: true on a chat the user linked to yours (it may be in another project), askable (ask_chat may ask it), model, plan (the pool in plan_usage it spends; null when it spends none P9 reads: a local profile, or a cloud profile whose key is not the key that owns that pool\'s Usage row), context (tokens used and the window\'s size, or null), spent (what it has used so far: inputTokens, outputTokens and cachedTokens of its prompted turns and of the runs Claude Code started itself, costUsd of every run, and turns, or null until it reports any), budget (the US dollars open_chat gave it, or null), active (when it was last used), parent, key and preview, paused: true while its sprint is paused, held: true while its lead holds it (pause_sprint with chat), goal ({ objective, status }) when its agent keeps one, and switches ([{ from, to, at, by }], oldest first, its last 20) on a chat that was switched to another agent: by is user, or the ID of the chat that asked.', input({})],
     ['list_providers', 'What can be named as provider, in open_chat and in a sprint\'s roles.json: ' + AGENT_IDS.join(', ') + ' with the models and efforts each offers (null until P9 has read that agent\'s list), and each provider profile the user made in Settings as profile:<id> with its name and models. '
       + 'A profile takes Claude\'s efforts. open_chat may start any of them; plan_usage says how much room each has left.', input({})],
     ['plan_usage', 'Every provider\'s plan use, from the same source as the user\'s Usage page: providers has one key per provider P9 runs, null when nothing is recorded or it is signed out (signedOut lists those). '
@@ -1381,24 +1384,70 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
   // I3 (SECURITY.md § Delegate): send_chat's model and effort, for a worker the caller started, from its next turn. Allowed
   // is what open_chat allows, never swapped for a near one: in a sprint, a value some roles.json row (not the lead's) starts
   // on the worker's agent; outside one, anything (the agent refuses a model it does not list).
+  // What a sprint's workers may run on: each roles.json row but the lead's, checked. null outside a sprint.
+  function roleRows(caller) {
+    const roles = chat.sprintFiles.exists(caller) ? chat.sprintFiles.read(caller, 'roles.json') : undefined;
+    if (!(sprintLead(caller) || chat.projects.prepOf(caller) || (roles !== undefined && roles !== null))) return null;
+    let parsed; try { parsed = JSON.parse(roles ?? 'null'); } catch { parsed = null; }
+    const profiles = chat.profiles.list().profiles;
+    return (Array.isArray(parsed?.roles) ? parsed.roles : []).filter((r) => r && typeof r === 'object' && r.key !== 'lead').map((r) => ({ key: r.key, ...roleOf(r, profiles) })).filter((r) => !r.error)
+      .map((r) => ({ key: r.key, provider: r.provider, profile: r.profile, model: r.model, effort: r.effortId ? r.effort : undefined }));
+  }
+  // send_chat provider: a worker's switch to another agent, checked whole before anything changes. Only its starter may,
+  // and never during a turn. A sprint's roles.json bounds it as it bounds a new worker: the agent must be one a row (not
+  // the lead's) starts, and the worker lands on a row's model and effort (its own key's row first). A model or effort
+  // the agent does not list is refused here, never after the switch. A worker kept waiting by a pause takes no switch:
+  // what is kept for it was written for the agent it is on. The agent it is on already is no switch ({ same }), so a
+  // call sent twice is safe.
+  function moveTo(caller, target, args) {
+    if (target.parent !== caller) return { error: 'request-refused', detail: 'Only the chat that started a worker can change its provider.' };
+    const named = PROFILE.test(args.provider) ? chat.profiles.list().profiles.find((p) => p.id === args.provider.slice(8)) : null;
+    if (PROFILE.test(args.provider) && !named) return { error: 'provider-refused', field: 'provider', detail: `${args.provider}: no provider profile by that id (list_providers).` };
+    const to = named ? PROFILE_AGENT : args.provider, was = chat.profileOf(target.id) ?? null;
+    // A profile named with no model is the profile the worker is on, whichever of its models that is.
+    if (target.provider === to && (was?.id ?? null) === (named?.id ?? null) && (!named || args.model === undefined || args.model === was.model)) return { same: true };
+    if (onHold(target.id)) return { error: 'sprint-paused', detail: 'A paused worker keeps its provider, and nothing was sent. Send this again once it is resumed or released.' };
+    if (stateOf(target) === 'working') return { error: 'turn-running', detail: 'A running turn keeps its provider, and nothing was sent. wait_chat for its end, or stop_chat it, then send this again.' };
+    const known = chat.lists()[to], levels = known?.pickers?.find((o) => o.category === 'thought_level'), effortId = levels?.id;
+    if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
+    let model = args.model, effort = args.effort;
+    const rows = roleRows(caller);
+    if (rows) {
+      let fit = rows.filter((r) => r.provider === to && r.profile === (named?.id ?? null));
+      const no = (k, allowed) => ({ error: 'role-refused', role: target.key ?? null, field: k,
+        detail: `${k} "${args[k]}" is not one the user allows for this worker: no roles.json row (but the lead's) starts it${k === 'provider' ? '' : ' on ' + args.provider}. Allowed ${k}: ${[...new Set(allowed.filter(Boolean))].join(', ') || 'none'}.` });
+      if (!fit.length) return no('provider', rows.map((r) => (r.profile ? 'profile:' + r.profile : r.provider)));
+      for (const k of ['model', 'effort']) {
+        if (args[k] === undefined) continue;
+        const next = fit.filter((r) => r[k] === args[k]);
+        if (!next.length) return no(k, fit.map((r) => r[k]));
+        fit = next;
+      }
+      ({ model, effort } = fit.find((r) => r.key === (args.key ?? target.key)) ?? fit[0]);
+    }
+    if (named) model ??= named.models[0];
+    if (named ? !named.models.includes(model) : model !== undefined && known?.model?.options && !known.model.options.some((o) => o.value === model))
+      return { error: 'provider-refused', field: 'model', detail: `${args.provider} does not offer "${model}" (list_providers).` };
+    if (!named && model !== undefined && !known?.model?.options) return { error: 'provider-refused', field: 'model', detail: `P9 has not read ${to}'s model list yet; leave model out.` };
+    if (effort !== undefined && !levels?.options?.some((o) => o.value === effort))
+      return { error: 'provider-refused', field: 'effort', detail: `${to} has no effort "${effort}" (${(levels?.options ?? []).map((o) => o.value).join(', ')}).` };
+    // The message will run no wider than its sender: an agent with no mode that narrow takes no switch from it.
+    const fits = modeFor(caller, { provider: to, mode: null });
+    if (fits.error) return fits.error === 'request-refused' ? { error: 'mode-refused', detail: 'That agent has no mode as narrow as yours, so the worker stays on the agent it is on.' } : fits;
+    const profile = named && { id: named.id, model };
+    return { to, mode: fits.mode, model: model ?? null, effort: effort ?? null, from: agentKey(target.provider, was), key: agentKey(to, profile), body: { provider: to, ...(named && { profile: named.id, model }) },
+      re: { ...(!named && model !== undefined && { model }), ...(effort !== undefined && effortId && { config: { [effortId]: effort } }) } };
+  }
   function repick(caller, target, args) {
     if (target.parent !== caller) return { error: 'request-refused', detail: 'Only the chat that started a worker can change its model or effort.' };
     if (stateOf(target) === 'working') return { error: 'turn-running', detail: 'A running turn keeps its model and effort. wait_chat, then send them: they apply from its next turn.' };
     if (args.model !== undefined && target.profile) return { error: 'request-refused', field: 'model', detail: 'A provider profile chat keeps the model it started on; leave model out.' };
     const effortId = target.effort?.id ?? chat.lists()[target.provider]?.pickers?.find((o) => o.category === 'thought_level')?.id;
     if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
-    const roles = chat.sprintFiles.exists(caller) ? chat.sprintFiles.read(caller, 'roles.json') : undefined;
-    const sprint = sprintLead(caller) || chat.projects.prepOf(caller) || (roles !== undefined && roles !== null);
     // Outside a sprint any model and effort the agent lists may be picked (no Settings rows); a sprint's roles.json bounds it.
     const change = { ...(args.model !== undefined && { model: args.model }), ...(args.effort !== undefined && { config: { [effortId]: args.effort } }) };
-    if (!sprint) return change;
-    let rows;
-    {
-      let parsed; try { parsed = JSON.parse(roles ?? 'null'); } catch { parsed = null; }
-      const profiles = chat.profiles.list().profiles;
-      rows = (Array.isArray(parsed?.roles) ? parsed.roles : []).filter((r) => r && typeof r === 'object' && r.key !== 'lead').map((r) => roleOf(r, profiles)).filter((r) => !r.error)
-        .map((r) => ({ provider: r.provider, profile: r.profile, model: r.model, effort: r.effortId ? r.effort : undefined }));
-    }
+    const rows = roleRows(caller);
+    if (!rows) return change;
     let fit = rows.filter((r) => r.provider === target.provider && r.profile === (target.profile?.id ?? null));
     // The pair the worker would run on is checked, not only the fields named: the one left out stays what it is now (the
     // live session's, else the newest config event's), so opus/high then effort medium alone is opus/medium, refused.
@@ -1416,9 +1465,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     }
     return change;
   }
+  const NOT_SENT = 'The worker was switched to the provider you named, but this message was not sent. Send it again: naming the provider it is on now switches nothing.';
   // by: 'user', who said yes to this very message (the loop guard's Continue, or Wake it), so neither asks again. 'ran' (wakeSend)
   // and 'schedule' start a stopped chat with no question; the loop guard counts them.
-  async function sendChat(caller, args, by = null) {
+  async function sendChat(caller, args, by = null, signal) {
     const continued = by === 'user';
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
     if (!text(args.text, 100_000) || (args.when !== undefined && !['auto', 'steer', 'queue', 'now', 'note'].includes(args.when))) return { error: 'request-refused' };
@@ -1426,8 +1476,10 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
       return { error: 'request-refused', detail: 'key: 1 to 64 of a-z 0-9 . _ -, not shaped like a chat ID, and only with a message that asks for work, never a note.' };
     if (['model', 'effort'].some((k) => args[k] !== undefined && (!text(args[k], 200) || args.when === 'note')))
       return { error: 'request-refused', detail: 'model and effort: 1 to 200 characters, and only with a message that asks for work, never a note.' };
+    if (args.provider !== undefined && (typeof args.provider !== 'string' || (!Object.hasOwn(TIER, args.provider) && !PROFILE.test(args.provider)) || args.when === 'note'))
+      return { error: 'request-refused', detail: 'provider: ' + AGENT_IDS.join(', ') + ' or profile:<id>, and only with a message that asks for work, never a note.' };
     // A worker's message or note to its front chat goes to the front chat's back lane, never into the chat the user talks in. A note
-    // waits there for the lane's next turn; when, key, model and effort are the lane's own, so they are not taken.
+    // waits there for the lane's next turn; when, key, provider, model and effort are the lane's own, so they are not taken.
     if (args.chat && chat.info(caller)?.parent === args.chat && chat.front(args.chat)) {
       const line = `[p9] ${chat.info(caller).title} says: ${args.text}`;
       if (args.when === 'note') {
@@ -1435,7 +1487,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
         return noted.status === 202 ? { chat: args.chat, sent: 'as a note to its back lane' } : { error: 'chat-not-sendable', reason: noted.error };
       }
       await toLane(args.chat, 'message', line, caller);
-      return { chat: args.chat, sent: 'to its back lane', ...(['when', 'key', 'model', 'effort'].some((k) => args[k] !== undefined) && { detail: 'when, key, model and effort are not used for a message to your ' + FRONT_NAME + '.' }) };
+      return { chat: args.chat, sent: 'to its back lane', ...(['when', 'key', 'provider', 'model', 'effort'].some((k) => args[k] !== undefined) && { detail: 'when, key, provider, model and effort are not used for a message to your ' + FRONT_NAME + '.' }) };
     }
     // A note asks for nothing and starts nothing, so it has no mode and is not held to the sender's: it reaches what
     // send_chat reaches, and a worker's parent always (SECURITY.md § Delegate, "Notes").
@@ -1460,17 +1512,40 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if ((!peer || args.replaces !== undefined) && stateOf(target) === 'working' && !(tierOf(target.provider, target.mode) <= picked.ceiling)) {
       return { error: 'mode-escalation', detail: 'It is running wider than you; wait_chat, then send.' };
     }
-    // I3: a new model or effort, checked before anything changes; the message carries it, so its turn starts on it.
-    const re = args.model !== undefined || args.effort !== undefined ? repick(caller, target, args) : null;
+    // A switch to another agent (provider), checked before anything changes: one signed out or with none of its plan left
+    // is refused here, as open_chat refuses it. The switch itself comes last, just before the message.
+    const move = args.provider !== undefined ? moveTo(caller, target, args) : null;
+    if (move?.error) return move;
+    const limits = move?.body && usage ? (await Promise.resolve().then(usage).catch(() => null))?.limits ?? null : null;
+    const full = move?.body && !move.body.profile ? noRoom(limits, move.to) : null;
+    if (full) return { error: 'provider-refused', field: 'provider', detail: full.detail };
+    // I3: a new model or effort, checked before anything changes; the message carries it, so its turn starts on it. A
+    // profile named again with the model the worker is on names nothing new.
+    const named = move?.same && target.profile ? { ...args, model: undefined } : args;
+    const re = move?.body ? move.re : named.model !== undefined || named.effort !== undefined ? repick(caller, target, named) : null;
     if (re?.error) return re;
+    // A switch passes the two gates a new worker on that agent passes (open_chat): the user is asked unless the mode is
+    // Unrestricted or the sender is the front chat, and a sprint's blocking before-new-worker script may refuse it. The
+    // worker's chat so far goes to the agent named, so the question names both. What the call itself refuses (a key the
+    // worker cannot take, its length) is refused first, so the user is not asked about a switch that cannot happen.
+    const rekey = args.key !== undefined && args.key !== target.key;
+    if (rekey && target.parent !== caller) return { error: 'request-refused', detail: 'Only the chat that started a worker can change its key.' };
+    if (rekey && target.folder === WORKER) return { error: 'request-refused', detail: 'A worker in its own worktree keeps its key: its folder and branch are named by it.' };
+    const long = { error: 'chat-not-sendable', reason: 'text-too-long', detail: 'The message is over 100000 characters once quoted. The worker was not switched and nothing was sent.' };
+    if (move?.body) {
+      if (chat.quoted(args.text).length > 100_000) return long;
+      const name = (key) => (key.startsWith('profile:') ? quote(chat.profiles.list().profiles.find((x) => x.id === key.slice(8).split('/')[0])?.name ?? 'profile') : SHORT[key] ?? key);
+      const title = `P9 Delegate: switch the worker ${quote(target.title)} from ${name(move.from)} to ${name(move.key)}. Its chat so far goes to ${name(move.key)} as a handover.`;
+      if (!chat.front(caller) && !await allowed(caller, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+      const refused = await hooks.fire(caller, 'before-new-worker', { key: args.key ?? target.key ?? null, chat: target.id, provider: move.to, profile: move.body.profile ?? null, model: move.model, effort: move.effort, mode: move.mode });
+      if (refused) return refused;
+    }
     const asleepNow = by ? null : await wakeFirst(caller, args.chat, args.text);
     if (asleepNow) return asleepNow;
     // O82: the new key is set before the message, so rulesFor reads the new role's rules file for it. The worker is told
     // where its notes now live and where the old ones are; nothing is moved.
     let told = '', rekeyed = false;
-    if (args.key !== undefined && args.key !== target.key) {
-      if (target.parent !== caller) return { error: 'request-refused', detail: 'Only the chat that started a worker can change its key.' };
-      if (target.folder === WORKER) return { error: 'request-refused', detail: 'A worker in its own worktree keeps its key: its folder and branch are named by it.' };
+    if (rekey) {
       const keyed = chat.rekey(args.chat, args.key);
       if (keyed.error) return keyed;
       chat.sprintFiles.ensureWorker(caller, args.key);
@@ -1479,21 +1554,44 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     }
     // F8: a stopped worker gave up its place, so starting it again needs a free one, like open_chat. A worker that is
     // idle or waiting on an answer still holds its place and is never refused here.
-    const place = target.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
+    const seat = target.parent && await stoppedNow(args.chat, target) ? take(target.parent) : null;
     // now: the user's own send-now path (chat.mjs sendNow). The turn stops, and this goes first, so the worker is told why.
     if (args.when === 'now' && stateOf(chat.info(args.chat)) === 'working' && !chat.info(args.chat).compacting && !onHold(args.chat)) told += '[P9: this message stopped the turn you were in. A command you started there may still be running: check, and end it unless this message says to keep it.]\n\n';
-    const guarded = peer && !continued && !place?.error, swap = guarded && args.replaces !== undefined && chat.waits(args.chat, args.replaces, caller), counts = guarded && !swap;
+    const guarded = peer && !continued && !seat?.error, swap = guarded && args.replaces !== undefined && chat.waits(args.chat, args.replaces, caller), counts = guarded && !swap;
     const no = guarded ? pairCount(caller, args.chat, args.text, swap) : null;
-    if (no) { place?.release(); return no; }
-    if (place?.error) { if (rekeyed) chat.rekey(args.chat, target.key ?? null); return place; }
-    const sent = await chat.prompt(args.chat, { text: args.text, ...(told && { notice: told }), mode: picked.mode, ...re, ...(when && when !== 'auto' && { when }), ...(args.replaces !== undefined && { replaces: args.replaces }) }, undefined, caller).finally(() => place?.release());
+    if (no) { seat?.release(); return no; }
+    if (seat?.error) { if (rekeyed) chat.rekey(args.chat, target.key ?? null); return seat; }
+    // The switch, with every other refusal behind it. The message then runs in the mode the switch chose, brought down to
+    // the sender's own tier: never the sender's wider mode, and never wider than the sender.
+    let mode = picked.mode, switched, sent, place = seat;
+    const back = () => { if (rekeyed) chat.rekey(args.chat, target.key ?? null); if (counts) chat.links.count(caller, args.chat, -1); };
+    try {
+      if (move?.body) {
+        // What the prompt would refuse for its length is refused here, with the worker still on its agent.
+        if ((told + chat.quoted(args.text)).length > 100_000) { back(); return long; }
+        const moved = await chat.switch(args.chat, move.body, { limits, by: caller });
+        const fits = moved.status === 200 ? modeFor(caller, { provider: moved.provider, mode: moved.mode }) : null;
+        if (!fits || fits.error) {
+          back();
+          if (fits) return { ...fits, detail: NOT_SENT };
+          const wait = ['turn-running', 'waiting-on-user', 'tasks-running'].includes(moved.error);
+          return { error: moved.error, ...(moved.error === 'provider-refused' && { field: 'provider' }), detail: moved.detail ?? (wait ? 'It cannot switch now, and nothing was sent. wait_chat for its turn to end, or stop_chat it, then send this again.' : 'The worker was not switched and nothing was sent.') };
+        }
+        mode = fits.mode;
+        switched = { from: move.from, to: move.key, mode, resumes: moved.resumes, ...((moved.narrowed || mode !== moved.mode) && { narrowed: true }) };
+        // The switch ended the old agent's session, so an idle worker gave up its place: it takes one again for this turn.
+        if (!place && target.parent && await stoppedNow(args.chat, chat.info(args.chat))) place = take(target.parent);
+        if (place?.error) { back(); return { ...place, switched, detail: NOT_SENT }; }
+      }
+      sent = await chat.prompt(args.chat, { text: args.text, ...(told && { notice: told }), mode, ...re, ...(when && when !== 'auto' && { when }), ...(args.replaces !== undefined && { replaces: args.replaces }) }, undefined, caller);
+    } catch (error) { back(); throw error; } finally { place?.release?.(); }
     // A message not taken puts the old key back, so a retry re-keys and the notice still goes out with it.
     if (sent.status !== 202 && rekeyed) chat.rekey(args.chat, target.key ?? null);
     if (sent.status !== 202 && counts) chat.links.count(caller, args.chat, -1);
-    if (sent.status !== 202) return { error: 'chat-not-sendable', reason: sent.error, state: stateOf(chat.info(args.chat)), ...(sent.error === 'turn-running' && { detail: 'It cannot take a message now: a run it started itself, or a Stop ending its turn. Send it again once that ends.' }) };
+    if (sent.status !== 202) return { error: 'chat-not-sendable', reason: sent.error, state: stateOf(chat.info(args.chat)), ...(sent.error === 'turn-running' && { detail: 'It cannot take a message now: a run it started itself, or a Stop ending its turn. Send it again once that ends.' }), ...(switched && { switched, detail: NOT_SENT }) };
     chat.links?.woke(caller, args.chat);
     if (!by) wakeOver(caller, args.chat);
-    return { chat: args.chat, sent: sent.held ? (args.when === 'now' && sent.when !== 'pause' ? 'first, as soon as its turn stops' : sent.when === 'pause' ? 'kept until its sprint resumes or its lead releases it' : 'waiting for ' + (sent.when === 'queue' ? 'the turn to end' : 'its next step')) : sent.steered ? 'into its running turn' : 'started a turn', ...(sent.held && { held: sent.held }), ...(args.replaces !== undefined && { replaced: sent.replaced ?? null }) };
+    return { chat: args.chat, sent: sent.held ? (args.when === 'now' && sent.when !== 'pause' ? 'first, as soon as its turn stops' : sent.when === 'pause' ? 'kept until its sprint resumes or its lead releases it' : 'waiting for ' + (sent.when === 'queue' ? 'the turn to end' : 'its next step')) : sent.steered ? 'into its running turn' : 'started a turn', ...(sent.held && { held: sent.held }), ...(args.replaces !== undefined && { replaced: sent.replaced ?? null }), ...(switched && { switched }) };
   }
 
   async function waitChat(caller, args, signal) {
@@ -1761,7 +1859,7 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     return { guidance: CROSS_CHAT, chats: [...rows.slice(0, 200), ...past].map((c) => ({ id: c.id, title: c.title, provider: c.provider, state: stateOf({ ...c, busy: false, compacting: chat.compacting?.(c.id) }), ...(chat.compacting?.(c.id) && { compacting: true }), waiting: c.waiting,
       ...chat.gauge(c.id), budget: chat.sprint?.(c.id).budget ?? null, plan: planOf(c), active: new Date(c.used).toISOString(), parent: c.parent ?? null, key: family.find((f) => f.id === c.id)?.key ?? null, yours: mine.includes(c.id),
       // askable: open to questions, and not the caller's parent or below it (ask_chat's own two checks).
-      ...(linked.has(c.id) && { linked: true }), askable: (c.askable || linked.has(c.id)) && !mine.includes(c.id) && !below(family, c.id).includes(caller), preview: c.preview, ...((chat.paused?.(c.parent) || (chat.paused?.(c.id) && isLead(c.id))) && { paused: true }), ...(chat.paused?.(c.id) && !isLead(c.id) && { held: true }), ...((g) => g && { goal: g })(chat.goal?.(c.id)) })), ...(rows.length - 200 - past.length > 0 && { more: rows.length - 200 - past.length }) };
+      ...(linked.has(c.id) && { linked: true }), askable: (c.askable || linked.has(c.id)) && !mine.includes(c.id) && !below(family, c.id).includes(caller), preview: c.preview, ...((chat.paused?.(c.parent) || (chat.paused?.(c.id) && isLead(c.id))) && { paused: true }), ...(chat.paused?.(c.id) && !isLead(c.id) && { held: true }), ...((g) => g && { goal: g })(chat.goal?.(c.id)), ...((s) => s?.length && { switches: s })(chat.switches?.(c.id)) })), ...(rows.length - 200 - past.length > 0 && { more: rows.length - 200 - past.length }) };
   }
 
   async function answerChat(caller, args, signal) {
@@ -2158,8 +2256,8 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     ready: (args, caller, signal) => ready(caller, args, signal),
     verdict: (args, caller) => verdict(caller, args),
     open_chat: (args, caller, signal) => openChat(caller, args, signal),
-    send_chat: async (args, caller) => {
-      const out = await sendChat(caller, args);
+    send_chat: async (args, caller, signal) => {
+      const out = await sendChat(caller, args, null, signal);
       if (!out?.error && args?.when !== 'note' && args?.chat && args.chat === chat.info(caller)?.parent) toLead.set(caller, Date.now()); // O193
       return out;
     },
