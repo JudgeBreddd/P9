@@ -1,4 +1,4 @@
-// The sidebar's Updates popover: P9 and each agent program P9 runs (Claude Code, Codex), one row each. A row offers its
+// The sidebar's Updates popover: P9 and each agent program P9 runs (Claude Code, Codex, Antigravity), one row each. A row offers its
 // update, or a green check when it is up to date; a program that is missing shows its official install command to copy.
 import * as React from "react"
 import { CopyIcon } from "lucide-react"

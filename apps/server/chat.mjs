@@ -2112,7 +2112,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // The environment that points an agent's adapter at the user's own program (CLAUDE_CODE_EXECUTABLE, CODEX_PATH);
   // P9 ships none. A missing or too-old program throws, its message naming the command that fixes it (deps.mjs agentCli).
   const cliEnv = async (provider) => {
-    if (adapterOverride || !CLI[provider]) return {};
+    if (adapterOverride || !CLI[provider]?.env) return {};
     const cli = await agentCli(provider);
     if (cli.error) throw Object.assign(new Error('agent-cli-' + cli.error), { cli: pathless(cli) }); // reaches the phone: no path
     return { [CLI[provider].env]: cli.path };

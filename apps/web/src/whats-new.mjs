@@ -43,5 +43,6 @@ export const WHATS_NEW = {
     "Pull and Switch to main no longer replace an ignored file such as .env: they stop and name it.",
     "Pull no longer loses a staged file when the new commits have a file where its folder is: it stops and names it.",
     "A pull request's view: pick squash, merge commit or rebase by its Merge button, and mark a draft Ready for review.",
+    "Updates has a row for Antigravity too: its version, the newest one, and an Update button when it is behind.",
   ],
 };
