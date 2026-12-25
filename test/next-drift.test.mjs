@@ -240,3 +240,24 @@ test('every pinned file keeps LF on every checkout (.gitattributes text eol=lf)'
   const missing = pinned.map((f) => f.path).filter((p) => !attributes.has(`/${p}`));
   assert.deepEqual(missing, [], 'add `/<path> text eol=lf` to .gitattributes for each pinned file');
 });
+
+// astro.config.mjs points @radix-ui/react-dialog at lib/no-radix-dialog.mjs, whose parts throw when drawn. That is safe only
+// while cmdk is the one package that asks for it and nothing here draws cmdk's own dialog.
+test('cmdk\'s own dialog, left out of the build, is used by nothing', async () => {
+  const web = path.join(root, 'apps/web/src'), users = [], bad = [];
+  for (const f of await readdir(web, { recursive: true })) {
+    if (!/\.(tsx?|jsx?|mjs|astro)$/.test(f)) continue;
+    const text = await readFile(path.join(web, f), 'utf8'), file = f.split(path.sep).join('/');
+    if (/["']cmdk["']/.test(text)) users.push(file);
+    if (/["']@radix-ui\//.test(text) || /\bCommandPrimitive\s*\.\s*Dialog\b/.test(text)) bad.push(file);
+  }
+  assert.deepEqual(users, ['components/ui/command.tsx'], 'cmdk is imported only by the shared command menu');
+  assert.deepEqual(bad, [], 'nothing draws cmdk\'s dialog or imports Radix: use CommandDialog from components/ui/command');
+  assert.match(await readFile(path.join(web, 'components/ui/command.tsx'), 'utf8'), /^import \{ Command as CommandPrimitive \} from "cmdk"$/m, 'cmdk comes in under the one name checked above');
+  // Each package's block in the lockfile's snapshots, and whether it lists Radix's dialog.
+  const lock = (await readFile(path.join(root, 'pnpm-lock.yaml'), 'utf8')).replaceAll('\r\n', '\n');
+  const asks = lock.slice(lock.indexOf('\nsnapshots:')).split(/\n(?=  \S)/).filter((b) => /^ {6}'@radix-ui\/react-dialog':/m.test(b)).map((b) => b.trim().split('@')[0]);
+  assert.deepEqual(asks, ['cmdk'], 'only cmdk asks for Radix\'s dialog; another package that does would get parts that throw');
+  const stub = await import('../apps/web/src/lib/no-radix-dialog.mjs');
+  for (const part of ['Root', 'Portal', 'Overlay', 'Content']) assert.throws(stub[part], /cmdk's own dialog is left out/, part);
+});
