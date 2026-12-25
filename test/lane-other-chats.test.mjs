@@ -7,6 +7,7 @@ import { remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { call, agent, until, fake, rows, pause } from './delegate-helpers.mjs';
 
+const LONG = 'The drawer scroll-jump bug went to its own row, and #1569 holds the fix for the phone.\n\nSecond paragraph: ' + 'the list keeps its place when a new row comes in above the reader. '.repeat(3);
 const settled = async (server, id) => { for (let i = 0; i < 200; i++) { if ((await rows(server)).find((c) => c.id === id).state !== 'turn') return; await pause(50); } throw new Error('still in a turn'); };
 
 test('other chats on a phone: a message, a note and a question sit in one line, named by kind and sender; Hide steps keeps it', { timeout: 240000 }, async (t) => {
@@ -24,6 +25,8 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await until(server, (e) => e.conversation === A && e.data?.content?.text?.includes('echo:what is next'));
   await settled(server, A);
   assert.equal((await call(server, `/chat/${A}/askable`, 'POST', { on: true })).status, 200);
+  // Eleven notes first, the last a long one, so the line holds more than it lists at once.
+  for (let n = 1; n <= 11; n++) assert.match((await b.tool('send_chat', { chat: A, text: n < 11 ? `note ${n}` : LONG, when: 'note' })).sent, /^as a note/);
   assert.match((await b.tool('send_chat', { chat: A, text: 'the build is green on my side' })).sent, /^started a turn/);
   await until(server, (e) => e.conversation === A && e.data?.content?.text?.includes('echo:the build is green'));
   await settled(server, A);
@@ -44,7 +47,7 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
   await page.goto(server.origin + '/next/#chat=' + A);
-  const line = page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Back lane · 3 events', exact: true });
+  const line = page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Back lane · 14 events', exact: true });
   await line.waitFor({ timeout: 30000 });
   assert.equal(await page.locator('[data-slot="lane-line"]').count(), 1);
   // Only the user's own message and the agent's replies are in the thread.
@@ -56,18 +59,34 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await line.click();
   const entries = page.locator('[data-slot="lane-line"] [data-slot="step-list"] > div');
   const drawn = (await entries.allInnerTexts()).map((x) => x.split('\n')[0].trim());
-  assert.deepEqual(drawn.map((x) => x.replace(/ · \d\d:\d\d · /, ' | ')), ['Message from Beta | the build is green on my side', 'Note from Beta | the docs moved to a new folder', 'Question from Beta | mode']);
+  assert.equal(drawn.length, 10, 'opened, the line lists its newest 10');
+  assert.match(drawn[6], /^Note from Beta · \d\d:\d\d · The drawer scroll-jump bug went to its own row/);
+  assert.deepEqual(drawn.slice(-3).map((x) => x.replace(/ · \d\d:\d\d · /, ' | ')), ['Message from Beta | the build is green on my side', 'Note from Beta | the docs moved to a new folder', 'Question from Beta | mode']);
   assert.deepEqual(await sticksOut(page, '[data-slot="lane-line"]'), []);
   await shot('others-phone-opened');
-  await entries.first().getByRole('button').first().click();
-  await page.locator('[data-slot="lane-line"]').getByText('What it said').waitFor();
-  await page.locator('[data-slot="lane-line"]').getByText('the build is green on my side').nth(1).waitFor();
+  // Opened, an entry reads as chat text: wrapped, in the chat's own type, with Copy; no code box and no heading.
+  await entries.nth(6).getByRole('button').first().click();
+  const said = entries.nth(6).locator('[data-slot="lane-said"]');
+  await said.getByText('Second paragraph').waitFor();
+  assert.equal(await said.evaluate((el) => getComputedStyle(el).whiteSpace), 'pre-wrap');
+  assert.equal(await said.evaluate((el) => getComputedStyle(el).fontFamily === getComputedStyle(document.body).fontFamily), true, 'the chat\'s type, not the code box\'s');
+  assert.equal(await entries.nth(6).locator('pre').count(), 0);
+  assert.equal(await page.locator('[data-slot="lane-line"]').getByText('What it said').count(), 0);
+  await entries.nth(6).getByRole('button', { name: /copy/i }).waitFor();
+  assert.deepEqual(await sticksOut(page, '[data-slot="lane-line"]'), []);
   await shot('others-phone-entry-opened');
+  await entries.nth(6).getByRole('button').first().click();
+  // Show older brings the rest; none is out of reach.
+  await page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Show older' }).click();
+  assert.equal(await entries.count(), 14);
+  assert.match(await entries.first().innerText(), /^Note from Beta · \d\d:\d\d · note 1/);
+  assert.equal(await page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Show older' }).count(), 0);
+  await shot('others-phone-show-older');
 
   // Hide steps hides the agent's steps, not what other chats sent.
   await page.getByRole('button', { name: 'Hide steps' }).click();
   await page.getByRole('button', { name: 'Show steps' }).waitFor();
   await line.waitFor();
-  assert.equal(await entries.count(), 3);
+  assert.equal(await entries.count(), 14);
   assert.deepEqual(errors, []);
 });

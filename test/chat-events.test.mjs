@@ -418,6 +418,7 @@ test('lane line: a message, a note and a question from another chat are entries 
   assert.deepEqual(lineOf(s).events.map((e) => [e.label.split(' · ')[0], e.detail, e.other]), [['Message from Beta', 'please look', true], ['Note from Beta', 'for your information', true],
     ['Note from a deleted chat', 'a note event', true], ['Question from Beta', 'which branch?', true]]);
   assert.equal(new Set(lineOf(s).events.map((e) => e.id)).size, 4, 'each keeps its own id');
+  assert.equal(lineOf(s).events.some((e) => e.detailLabel), false, 'its words are chat text, under no heading');
   // Each row says when it came and how it starts, so several from one sender read apart.
   assert.match(lineOf(s).events[0].label, /^Message from Beta · \d\d:\d\d · please look$/);
   applyEvent(s, other({ text: 'x'.repeat(200) + '\nsecond line' }, 6));
