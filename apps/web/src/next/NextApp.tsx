@@ -1737,8 +1737,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const line = view.querySelector<HTMLElement>('[data-slot="lane-line"]'), at = line?.dataset.curs?.split(" ").indexOf(String(cursor)) ?? -1
       if (line && at >= 0) {
         el = line.querySelector<HTMLElement>(`[data-cur="${cursor}"]`)
-        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), count = line.dataset.curs!.split(" ").length
-        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : at < count - rows.length ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : rows[at - count + rows.length].ariaExpanded === "true" ? null : rows[at - count + rows.length])?.click()
+        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), row = rows[at - line.dataset.curs!.split(" ").length + rows.length] // the entry's row, when the list reaches back to it
+        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : !row ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : row.ariaExpanded === "true" ? null : row)?.click()
       } else for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
       if (!el) continue
       el.scrollIntoView({ block: "center" })

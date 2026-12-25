@@ -113,7 +113,7 @@ export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' &&
 const REPEAT = 'sent again after a restart, may be a repeat';
 // Where the lane line's opened list starts: at the entry it started with (from, its id), so one hidden or dropped before
 // it moves nothing, and never with fewer than the newest 10. null: all of them.
-export const laneStart = (events, from) => { const i = events.findIndex(e => e.id === from), top = Math.max(0, events.length - 10); return from === null ? 0 : i < 0 ? top : Math.min(i, top); };
+export const laneStart = (events, from) => from === null ? 0 : Math.min(events.findIndex(e => e.id === from) >>> 0, Math.max(0, events.length - 10)); // >>> 0: an entry not found counts as past the end
 export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   const out = [], lane = [];
   // A reply is named by the agent that wrote it: in a switched chat, the ones above a divider by the agent it left.
@@ -170,9 +170,9 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       // ponytail: a step a stopped turn left running in that group then reads as the new turn's.
       const who = e.ask || e.info || e.from;
       if (typeof who === 'string' && who !== 'p9') {
-        const row = { id, role: 'user', text: e.text ?? '', other: true }, joins = above && out.at(-1) === above;
+        const row = { id, role: 'user', text: e.text ?? '', other: true };
         lane.push({ id, label: [`${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...(e.text ?? '').trim().split('\n')[0]].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
-        if (joins) { out.splice(-1, 0, row); steps = above; } else out.push(row);
+        if (above && out.at(-1) === above) { out.splice(-1, 0, row); steps = above; } else out.push(row);
         return;
       }
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
