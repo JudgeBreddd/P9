@@ -101,6 +101,7 @@ export function ModelMenu({
   permissions = PERMISSIONS,
   note,
   byName = false,
+  leaving = false,
   className,
 }: {
   agents: ModelAgent[]
@@ -119,12 +120,17 @@ export function ModelMenu({
   note?: string
   // An empty chat: the click on another agent's name moves the chat there.
   byName?: boolean
+  // An empty chat is being replaced (another agent, profile, folder or project): Reasoning, Speed and Permission are hidden,
+  // since most picks made now would go with the old chat, and keep their room, so that no name moves under the pointer.
+  leaving?: boolean
   className?: string
 }) {
   const [open, setOpen] = React.useState(false)
   const [railFilter, setRailFilter] = React.useState<string>("favorites")
   const [showMore, setShowMore] = React.useState(false)
   const [permOpen, setPermOpen] = React.useState(false)
+  // The menu opens on the chat's own agent, which scrolls its name into view in a long list.
+  const own = React.useRef<HTMLButtonElement>(null)
 
   // A value no row offers (a model the agent no longer lists) is named as it is, never as another row.
   const currentModel = models.find((m) => m.id === config.modelId) ?? (config.modelId ? { name: config.modelId } : undefined)
@@ -176,6 +182,7 @@ export function ModelMenu({
 
       <PopoverContent
         data-slot="model-menu-popover"
+        initialFocus={own}
         side="top"
         align="start"
         sideOffset={8}
@@ -188,10 +195,10 @@ export function ModelMenu({
           </div>
         )}
         <div className={cn("grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto", efforts.length ? "sm:grid-cols-[7.5rem_minmax(0,1fr)_148px]" : "sm:grid-cols-[7.5rem_minmax(0,1fr)]")}>
-          {/* Left rail: Favorites star + each agent by name; on a phone the names wrap */}
+          {/* Left rail: Favorites star + each agent by name, a long one scrolling beside the models; on a phone the names wrap */}
           <div
             data-slot="model-agent-rail"
-            className="flex min-w-0 flex-row flex-wrap items-center gap-1 border-b border-border bg-panel/70 p-1.5 sm:flex-col sm:flex-nowrap sm:items-start sm:border-r sm:border-b-0"
+            className="flex min-w-0 flex-row flex-wrap items-center gap-1 border-b border-border bg-panel/70 p-1.5 sm:max-h-[min(62vh,380px)] sm:flex-col sm:flex-nowrap sm:items-start sm:overflow-y-auto sm:border-r sm:border-b-0"
           >
             <Button
               type="button"
@@ -214,6 +221,7 @@ export function ModelMenu({
               return (
                 <Button
                   key={ag.id}
+                  ref={ag.id === config.agentId ? own : undefined}
                   type="button"
                   variant="ghost"
                   size="xs"
@@ -319,7 +327,7 @@ export function ModelMenu({
           </div>
 
           {/* Right column: Reasoning levels */}
-          {efforts.length > 0 && <div data-slot="model-reasoning-column" className="flex flex-col gap-0.5 p-2">
+          {efforts.length > 0 && <div data-slot="model-reasoning-column" className={cn("flex flex-col gap-0.5 p-2", leaving && "invisible")}>
             <div className="px-2 pb-1 text-[10.5px] font-medium uppercase tracking-[0.07em] text-muted-foreground">
               Reasoning
             </div>
@@ -355,7 +363,7 @@ export function ModelMenu({
         </div>
 
         {/* Footer: Speed toggle on left, Permissions control on right */}
-        {(speeds.length > 0 || permission) && <div className="border-t border-border bg-panel/80 px-2.5 py-2">
+        {(speeds.length > 0 || permission) && <div className={cn("border-t border-border bg-panel/80 px-2.5 py-2", leaving && "invisible")}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             {speeds.length > 0 && <ToggleGroup
               value={[config.speed]}

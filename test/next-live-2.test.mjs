@@ -439,6 +439,118 @@ test('/next: a click on an agent\'s or a provider profile\'s name moves an empty
   }
 });
 
+// While the change is out the chat shown is still the old one, which is then deleted: a Reasoning, Speed or Permission pick would be lost with it.
+test('/next: while an empty chat changes over to another agent, the menu hides the old agent\'s Reasoning, Speed and Permission', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.calls = []; let made = 0;
+      const o = (...v) => v.map((x) => ({ value: x.toLowerCase(), name: x }));
+      const list = (model, efforts, speeds) => ({ state: 'ok', at: 1, model: { current: model.toLowerCase(), options: o(model) }, pickers: [
+        { id: 'effort', name: 'Effort', category: 'thought_level', current: efforts[0].toLowerCase(), options: o(...efforts) },
+        { id: 'fast', name: 'Fast', category: 'model_config', current: speeds[0].toLowerCase(), options: o(...speeds) }] });
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Careful', tier: 1 }] }, { id: 'codex', name: 'Codex', modes: [{ name: 'Watchful', tier: 1 }] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: { claude: list('Deep', ['Low', 'Huge'], ['Calm', 'Quick']), codex: list('Wide', ['Tiny', 'Vast'], ['Steady', 'Rapid']) } } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') {
+          if (made && !(await new Promise((r) => { window.answer = r; }))) return { status: 409, body: { error: 'refused' } };
+          return { status: 201, body: { conversation: 'chat-' + ++made } };
+        }
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'deleteChat') return { status: 200, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
+    await (phone ? page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }) : page.getByRole('button', { name: 'New chat', exact: true }).first()).click();
+    const menu = page.locator('[data-slot="model-menu-popover"]'), codex = page.locator('[data-slot="model-agent-rail"]').getByRole('button', { name: 'Codex', exact: true });
+    const shot = async (n) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT swap-controls-${label}-${n} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); };
+    const shown = async (...names) => { const text = await menu.innerText(), mode = await menu.locator('[data-slot="permissions-trigger"]').isVisible(); return names.filter((n) => n === 'Mode' ? mode : text.includes(n)); };
+    const old = ['Low', 'Huge', 'Calm', 'Quick'], fresh = ['Tiny', 'Vast', 'Steady', 'Rapid'];
+    await page.locator('[data-slot="model-menu-trigger"]').click();
+    await codex.waitFor({ timeout: 10000 });
+    await page.waitForTimeout(400); // the menu's opening move
+    assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [...old, 'Mode'], `${label}: the chat's own agent's controls are in the menu`);
+    const modes = menu.locator('[data-slot="permissions-panel"]');
+    await menu.locator('[data-slot="permissions-trigger"]').click();
+    await modes.waitFor();
+    await page.waitForTimeout(400); // the panel's opening move
+    const at = await codex.boundingBox();
+    // Refused: the chat stays, and so do its controls.
+    for (const taken of [false, true]) {
+      await codex.click();
+      await page.waitForFunction(() => window.answer);
+      await page.waitForTimeout(300);
+      await shot(`out-${taken}`);
+      assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [], `${label}: none of them while the change is out`);
+      assert.equal(await modes.isVisible(), false, `${label}: nor the open Permission panel`);
+      assert.deepEqual(await codex.boundingBox(), at, `${label}: and no name moves under the pointer`);
+      assert.equal(await codex.getAttribute('aria-pressed'), 'true', `${label}: the menu still says where the chat is going`);
+      await page.evaluate((yes) => { const go = window.answer; window.answer = null; go(yes); }, taken);
+      await menu.getByText(taken ? 'Vast' : 'Huge').first().waitFor({ timeout: 5000 });
+      assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [...(taken ? fresh : old), 'Mode'], `${label}: ${taken ? 'then the new agent\'s' : 'a refused change brings them back'}`);
+      assert.equal(await modes.isVisible(), true, `${label}: the panel is open again too`);
+    }
+    await shot('after');
+    await context.close();
+  }
+});
+
+// The names keep one order, so with many of them the chat's own can sit below the menu's edge.
+test('/next: the model menu opens with the chat\'s own agent in view, however long the list', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.calls = []; let made = 0;
+      const agents = Array.from({ length: 16 }, (_, i) => ({ id: 'agent' + (i + 1), name: 'Agent ' + (i + 1), modes: [] }));
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return { status: 201, body: { conversation: 'chat-' + ++made } };
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'deleteChat') return { status: 200, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 0 } };
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap();
+    await (phone ? page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: /^New chat/ }) : page.getByRole('button', { name: 'New chat', exact: true }).first()).click();
+    const last = page.locator('[data-slot="model-agent-rail"]').getByRole('button', { name: 'Agent 16', exact: true }), menu = page.locator('[data-slot="model-menu-popover"]');
+    await page.locator('[data-slot="model-menu-trigger"]').click();
+    await last.click();
+    await page.waitForFunction(() => window.calls.some(([a]) => a === 'deleteChat'));
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    await page.locator('[data-slot="model-menu-trigger"]').click();
+    await last.waitFor();
+    await page.waitForTimeout(500); // the menu's opening move
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT own-name-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+    const [n, m, f] = [await last.boundingBox(), await menu.boundingBox(), await menu.getByRole('combobox', { name: 'Search models' }).boundingBox()];
+    assert.equal(await last.getAttribute('aria-pressed'), 'true', `${label}: the chat is on the last agent`);
+    assert.ok(n.y >= m.y && n.y + n.height <= m.y + m.height, `${label}: its name is inside the menu (${n.y}-${n.y + n.height} in ${m.y}-${m.y + m.height})`);
+    assert.ok(f.y >= m.y && f.y + f.height <= m.y + m.height, `${label}: and the models stay in view beside it`);
+    assert.equal(await page.evaluate(() => document.scrollingElement.scrollTop), 0, `${label}: the page did not scroll`);
+    await context.close();
+  }
+});
+
 // An agent whose models P9 has not read has no model to pick, so the click on its name is the pick: the empty chat moves to it.
 test('/next: an agent with no model list yet can be clicked in an empty chat: it stays selected, the menu says why, and nothing is sent to the old agent', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
