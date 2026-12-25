@@ -898,13 +898,14 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   await page.locator('[data-macro-id="m-serve"] button').first().click();
   await panel.getByText('Preview · Serve').waitFor();
   await page.waitForTimeout(400);
-  const shown = await panel.boundingBox();
-  assert.ok(shown.y >= 0 && shown.y < 200, 'the panel is in view: ' + JSON.stringify(shown) + ', scrolled ' + await scrolled());
+  assert.equal(await scrolled(), 0, 'the panel is in view, at the top of the stack');
+  await page.waitForFunction(() => window.asks.some(a => a.visible && a.reload));
+  const over = (b) => ({ visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+  assert.deepEqual(await page.evaluate(() => window.asks.find(a => a.visible)), { ...over(await area.boundingBox()), reload: true }, 'the view lies exactly over the area and loads the page');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(400);
-  await page.waitForFunction(() => window.asks.some(a => a.visible && a.reload));
-  const box = await area.boundingBox(), first = await page.evaluate(() => ({ ...window.asks.findLast(a => a.visible), reload: window.asks.find(a => a.visible).reload }));
-  assert.deepEqual(first, { visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), reload: true }, 'the view lies exactly over the area and loads the page');
+  const box = await area.boundingBox(), first = await page.evaluate(() => window.asks.findLast(a => a.visible));
+  assert.deepEqual(first, over(box), 'the view follows the area in a taller window, without loading again');
   assert.ok(box.height >= 300, 'tall enough to read a page: ' + box.height);
   assert.ok(first.y + first.height <= 900 && first.x + first.width <= 1440, 'the view stays inside the window: ' + JSON.stringify(first));
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT preview-panel ' + (await page.screenshot()).toString('base64')); }

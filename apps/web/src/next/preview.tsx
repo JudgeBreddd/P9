@@ -5,7 +5,6 @@ import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
-import { cn } from "@/lib/utils"
 import { PREVIEW_WHY } from "../macro-rules.mjs"
 import { reachedOver, shown, underDialog } from "./over-view"
 
@@ -18,8 +17,6 @@ export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClos
   const [error, setError] = React.useState<string | null>(null)
   const [reloads, setReloads] = React.useState(0)
   const ask = bridge()
-  // It opens above the cards, whose reading place is held (hold-place.mjs): a stack scrolled down comes up to show it.
-  React.useLayoutEffect(() => { area.current?.closest('[data-slot="preview-panel"]')?.scrollIntoView({ block: "start" }) }, [])
   React.useEffect(() => {
     const el = area.current
     if (!ask || !el || error) return
@@ -60,7 +57,7 @@ export function PreviewPanel({ at, onClose, className }: { at: PreviewAt; onClos
       data-slot="preview-panel"
       title={"Preview · " + at.name}
       onClose={onClose}
-      className={cn("scroll-mt-3", className)}
+      className={className}
       actions={<Button variant="ghost" size="xs" data-slot="preview-reload" onClick={() => { setError(null); setReloads((n) => n + 1) }}>Reload</Button>}
     >
       <code className="truncate px-3 pb-1.5 text-xs text-muted-foreground" title={at.url}>{at.url}</code>

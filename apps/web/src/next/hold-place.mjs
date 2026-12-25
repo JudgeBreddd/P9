@@ -26,31 +26,49 @@ export function holdPlace(stack) {
   const el = stack?.parentElement;
   if (!el || typeof ResizeObserver === 'undefined') return;
   el.style.overflowAnchor = 'none';
-  // top: where the reader is; left: where the view was left, lower than top while the content is too short to reach it.
-  let top = 0, left = 0, marks = [];
-  const record = () => { top = left = restTop(el); marks = marksIn(el, stack); };
+  // top: where the reader is; left: where the view was left, less than top while the content is too short to reach it.
+  let top = 0, left = 0, marks = [], wait;
+  const record = () => { clearTimeout(wait); wait = 0; top = left = restTop(el); marks = marksIn(el, stack); };
   // The content got shorter and the browser pulled the view up to its new end: not the reader scrolling.
   const clamped = () => restTop(el) < left && gap(el) <= 1;
   const moved = () => Math.abs(restTop(el) - left) > 1 && !clamped();
   const hold = () => {
     const kept = marks.filter((m) => m.node.isConnected);
     // At the top the newest rows show; a view someone just moved (a finger, a scrollIntoView) is where they want it.
-    if (top <= 0 || !kept.length || moved()) return record();
+    if (!top || !left || !kept.length || moved()) return record();
     const edge = el.getBoundingClientRect().top - el.scrollTop;
     const now = kept.map(({ node }) => ({ node, y: node.getBoundingClientRect().top - edge }));
-    // The least any of them moved: a row that opens under another, or changes places in its list, moves nothing else.
+    // The least any of them moved: a row that opens under another moves nothing. When a row in view leaves for the top of
+    // its list, the rows under it stay and those over it move down.
     const by = now.map((m, i) => m.y - kept[i].y).reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
     top += by;
-    if (Math.abs(top - el.scrollTop) >= 1) el.scrollTop = top;
+    // Against where it rests, not where a bounce has it: writing over a bounce stops it dead (stick.mjs).
+    const to = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+    if (Math.abs(to - restTop(el)) >= 1) el.scrollTop = to;
     left = restTop(el);
-    if (Math.abs(left - top) <= 1) record();
-    else marks = now; // too short for now (a list being read again): the place comes back with the content
+    if (Math.abs(left - top) <= 1) return record();
+    // Too short for now: a list being read again brings the place back with it. A card that is closed, or a list that is
+    // done, does not: after a moment, or at the next press, the reader is where the view is.
+    marks = now;
+    wait ||= setTimeout(record, 3000);
   };
   const onScroll = () => { if (moved()) record(); };
   const rows = new MutationObserver(hold), size = new ResizeObserver(hold);
+  const onPress = () => { if (wait) record(); };
   el.addEventListener('scroll', onScroll, { passive: true });
+  document.addEventListener('pointerdown', onPress, true);
   rows.observe(stack, { childList: true, subtree: true, characterData: true });
   size.observe(stack);
   record();
-  return () => { rows.disconnect(); size.disconnect(); el.removeEventListener('scroll', onScroll); };
+  return () => {
+    clearTimeout(wait); rows.disconnect(); size.disconnect();
+    el.removeEventListener('scroll', onScroll); document.removeEventListener('pointerdown', onPress, true);
+  };
+}
+
+// A ref for a panel that opens above the cards (a pinned artifact, a preview): the stack comes to its top to show it, and
+// there nothing is held, so a panel that loads late still shows.
+export function showTop(el) {
+  const box = el?.closest('[data-slot="right-panel-stack"]')?.parentElement;
+  if (box) box.scrollTop = 0;
 }

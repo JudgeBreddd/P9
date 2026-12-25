@@ -823,6 +823,37 @@ for (const phone of [true, false]) test(`/next ${phone ? 'phone: the Workspace d
     c = 300000;
     await page.waitForTimeout(2500); await same('a full catch-up');
   }
+  // At the end of the list the last Ask is answered, and the shorter list pulls the view up: that is the place now, after
+  // a moment or at the next press, so an Ask that comes later moves nothing.
+  let n = 1;
+  const last = state => push(worker(9), 'ask', { id: `90000000-0000-4000-8000-00000000000${n}`, chat: worker(9), folder: '/w', question: 'A new one?', options: ['Yes', 'No'], at: new Date().toISOString(), state, ...(state === 'answered' && { answer: 'Yes' }) });
+  await last('open'); // the catch-up read the list without it
+  await page.waitForTimeout(400);
+  for (const how of ['press', 'wait']) {
+    await page.evaluate(() => { window.__w.box.scrollTop = 99999; });
+    await page.waitForTimeout(200);
+    const end = (await at()).top;
+    await last('answered');
+    await page.waitForTimeout(400);
+    was = await at();
+    assert.ok(was.top < end - 40, `${how}: the shorter list pulled the view up (${end} to ${was.top})`);
+    if (how === 'wait') await page.waitForTimeout(3000);
+    else await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    n++;
+    await last('open'); await same(`${how}: an Ask after the last was answered`);
+  }
+  // A bounce past the end (iOS): a change that moves nothing writes nothing over it.
+  await page.evaluate(() => { window.__w.box.scrollTop = 99999; });
+  await page.waitForTimeout(200);
+  const wrote = await page.evaluate(async () => {
+    const { box, line } = window.__w, end = box.scrollHeight - box.clientHeight, wrote = [];
+    Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => end + 30, set: v => wrote.push(v) });
+    line.firstChild.data = line.firstChild.data.replace('Line 1 ', 'Line 1. ');
+    await new Promise(r => setTimeout(r, 300));
+    delete box.scrollTop;
+    return wrote;
+  });
+  assert.deepEqual(wrote, [], 'a bounce is left alone');
   // At the top, the newest rows show: nothing is held.
   await page.evaluate(() => { window.__w.box.scrollTop = 0; });
   await page.waitForTimeout(200);

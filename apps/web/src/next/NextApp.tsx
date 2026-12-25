@@ -113,7 +113,7 @@ import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
-import { holdPlace } from "./hold-place.mjs"
+import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { machineLine, machineName, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
@@ -2907,7 +2907,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       <div ref={holdPlace} data-slot="right-panel-stack" className="flex flex-col gap-3">
         {/* A pinned artifact, beside its own chat only; it comes back when that chat is opened again. */}
         {artifact && artPinned && (
-          <div className={wrapClass}>
+          <div ref={showTop} className={wrapClass}>
             <Panel data-slot="artifact-pinned" title={artifact.a.title} actions={artifactModes(true)} onClose={() => setArtifact({ ...artifact, open: false, pinned: false })} className={panelClass}>
               <div className="flex h-[60svh] flex-col gap-2 px-3 pb-3">
                 <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>
@@ -2917,8 +2917,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         )}
         {/* First, so a page is read whole at the top of the stack, not under the cards. */}
         {preview && (
-          <div className={wrapClass}>
-            <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
+          <div key={preview.n} ref={showTop} className={wrapClass}>
+            <React.Suspense fallback={null}><PreviewPanel at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
           </div>
         )}
 
