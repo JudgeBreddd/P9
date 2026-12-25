@@ -114,7 +114,7 @@ const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
-import { machineLine, machineName, type Machine } from "./machine"
+import { chosenName, machineLine, machineName, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
@@ -151,7 +151,6 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 // The sidebar rows' hover card loads the first time one opens (it is never on screen at startup).
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
 const ProjectPage = lazy(() => import("./project-page"), "ProjectPage")
-const MachineIcon = lazy(() => import("./machine-icon"), "MachineIcon")
 import { agentColour, nameParts, namesIn } from "./at-names.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
@@ -2110,10 +2109,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const projectIcons = React.useMemo(() => new Map((snap.projects as { id: string; icon?: string; color?: string }[]).filter((p) => p.icon || p.color)
     .map((p) => [p.id, <ProjectIcon key={p.id} icon={p.icon} color={p.color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" />])), [snap.projects])
   const rowProjectIcon = (id?: string | null) => (id ? projectIcons.get(id) : undefined)
-  // Mono machine icons appear on sidebar rows only once 2+ machines are paired.
-  const showMachineIcons = ((snap as { machines?: unknown[] }).machines?.length ?? 0) >= 2
-  const rowMachineIcon = (c: { machineIcon?: string; machineKind?: string; machineName?: string }) => (showMachineIcons && c.machineIcon
-    ? <React.Suspense fallback={null}><MachineIcon icon={c.machineIcon} kind={c.machineKind} label={c.machineName} className="size-3" /></React.Suspense> : undefined)
+  // A sidebar row says its machine's name only once 2+ machines are paired: the chosen name or the hostname, never "This
+  // computer" (what the list calls this P9 until it answers) and never a whole tailnet address.
+  const rowMachines = (snap as { machines?: { id: string; local?: boolean; name: string }[] }).machines ?? []
+  const showMachineIcons = rowMachines.length >= 2
+  const rowMachineIcon = (c: { machineId?: string; machineName?: string }) => {
+    // No other machine connected yet: the chats are this P9's own and carry no machineId.
+    const m = showMachineIcons ? rowMachines.find((x) => (c.machineId ? x.id === c.machineId : x.local)) : undefined
+    const host = machine?.host ?? ""
+    const name = m?.local ? chosenName(machine, host) || (m.name === "This computer" ? machineName(machine, host) : m.name) : m?.name
+    return name?.replace(/\..*\.ts\.net$/i, "") || undefined
+  }
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
