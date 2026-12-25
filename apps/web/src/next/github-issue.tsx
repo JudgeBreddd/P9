@@ -68,7 +68,7 @@ function Fields({ at, d, focus }: { at: string; d: Draft; focus?: boolean }) {
   </>
 }
 
-export function GithubIssue({ repo, number, call, stamp, refresh, startChat }: {
+export function GithubIssue({ repo, number, call, stamp, refresh, startChat, link }: {
   repo: string; number: number
   /** No act: the read. */
   call: (act?: object) => Promise<IssueAnswer>
@@ -77,6 +77,8 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat }: {
   refresh: () => void
   /** Opens a new chat with #N in its box; answers what went wrong. */
   startChat: () => Promise<string | null>
+  /** Open on GitHub: the row's last button. */
+  link: React.ReactNode
 }) {
   const at = `${repo}#${number}`, d = useDraft(at)
   const [answer, setAnswer] = React.useState<IssueAnswer | null>(null)
@@ -125,6 +127,7 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat }: {
     {start}
     {!answer ? <span role="status">Reading its labels and people…</span> : !tooOld(answer) && <><span role="alert">{reason(answer)}</span><Button type="button" variant="outline" size="xs" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></>}
     {error && <span role="alert" className="text-destructive">{error}</span>}
+    {link}
   </div>
 
   const open = v.state === "OPEN", can = v.can
@@ -144,11 +147,12 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat }: {
       {!open && can.reopen && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run({ act: "reopen" })}>Reopen</Button>}
       {!open && DONE[v.reason ?? ""] && <span className="text-xs text-muted-foreground">Closed as {DONE[v.reason!]}</span>}
       {!Object.values(can).some(Boolean) && <span className="text-xs text-muted-foreground">{v.account} may not change this issue.</span>}
+      {link}
     </div>
     {ask && <section aria-label="Confirm close" className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
       <p>Close #{ask.number} <span className="wrap-anywhere">{ask.title}</span> in <b>{ask.repo}</b> as <b>{ask.account}</b>, marked {DONE[ask.reason]}?</p>
       <p className="text-xs text-muted-foreground">Everyone who can see it sees it closed. You can reopen it.</p>
-      <div className="flex gap-2 pointer-coarse:*:h-11">
+      <div className={`flex gap-2 ${TAPS}`}>
         <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => void run({ act: "close", reason: ask.reason }, ask)}>{busy ? "Asking GitHub…" : "Close it"}</Button>
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setAsk(null)}>Cancel</Button>
       </div>
@@ -156,7 +160,7 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat }: {
     {d && <section aria-label="Edit issue" className="flex flex-col gap-2 rounded-lg border border-border p-3">
       <Fields at={at} d={d} focus={pressed.current} />
       {d.error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{d.error}</p>}
-      <div className="flex flex-wrap items-center gap-2 pointer-coarse:*:data-[slot=button]:h-11">
+      <div className={`flex flex-wrap items-center gap-2 ${TAPS}`}>
         <Button type="button" size="sm" disabled={d.busy || !d.title.trim() || !can.edit} onClick={() => void save()}>{d.busy ? "Saving…" : "Save"}</Button>
         <Button type="button" variant="ghost" size="sm" disabled={d.busy} onClick={() => put(at, null)}>Cancel</Button>
         <span data-slot="posts-as" className="min-w-0 text-xs wrap-anywhere text-muted-foreground">Saves as <b className="font-medium text-foreground">{v.account}</b> on {repo}</span>
@@ -244,7 +248,7 @@ export function NewIssue({ repos, first, call, openLink, made, close }: {
         : failed ? <div className="flex flex-wrap items-center gap-2 text-sm"><p role="alert">{tooOld(failed) ? WHY["daemon-outdated"] : reason(failed)}</p><Button type="button" variant="outline" size="xs" className={TAP} onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></div>
         : <p role="status" className="text-xs text-muted-foreground">Reading the repository…</p>}
       {d.error && <p role="alert" data-slot="new-issue-error" className="text-sm wrap-anywhere text-destructive">{d.error}</p>}
-      <div className="flex gap-2 pointer-coarse:*:h-11">
+      <div className={`flex gap-2 ${TAPS}`}>
         <Button type="button" size="sm" disabled={d.busy || !v?.enabled || !d.title.trim()} onClick={() => void send()}>{d.busy ? "Creating…" : "Create issue"}</Button>
         <Button type="button" variant="ghost" size="sm" disabled={d.busy} onClick={() => { put(NEW, null); close() }}>Discard</Button>
       </div>

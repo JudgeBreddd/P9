@@ -136,7 +136,8 @@ test('Fix findings sends the open ones of the newest review by someone with writ
   assert.deepEqual((await tab.dialog.getByRole('list', { name: 'Review findings' }).locator('li').allTextContents()).map(x => /(open|fixed|skipped)$/.exec(x)?.[1]), ['open', 'open', 'fixed']);
   // An issue shows none of the three.
   const issue = await openPr(t, dist, { pull: { ...PULL, kind: 'issue', canMerge: false } });
-  assert.deepEqual(await issue.dialog.locator('[data-slot="pr-actions"] button').allTextContents(), ['Open on GitHub']);
+  await issue.button('Open on GitHub').waitFor();
+  assert.equal(await issue.dialog.locator('[data-slot="pr-explain"], [data-slot="pr-ask"], [data-slot="pr-fix"]').count(), 0);
 });
 
 test('prompt injection: orders in a PR\'s title, body, branch or findings reach the agent only inside the quoted block, or not at all', { timeout: 90000 }, async (t) => {

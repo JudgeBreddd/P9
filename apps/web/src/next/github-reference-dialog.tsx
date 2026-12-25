@@ -449,12 +449,14 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   const startWork = () => { setWorking(true); setWorkError(""); void work(workNote !== "").catch(() => "P9 did not answer.").then((why) => {
     setWorking(false); setWorkError(typeof why === "string" ? why : ""); setWorkNote(typeof why === "object" && why ? why.note : "") }) }
   const pull = item?.kind === "pull"
+  const github = <Button type="button" variant="outline" size="sm" onClick={() => openLink(item!.url)}>Open on GitHub</Button>
   const rollup = item?.checksState !== undefined ? item.checksState
     : !item?.checks?.length ? null
     : item.checks.some((c) => FAIL_CHECK.has(c.state)) ? "FAILURE"
     : item.checks.some((c) => RUN_CHECK.has(c.state)) ? "PENDING"
     : "SUCCESS"
-  const prTone = item ? refTone({ kind: item.kind, state: item.state, draft: item.draft, checks: rollup, mergeable: item.mergeable ?? null }, true) : "blue"
+  // The view says Open in green for an issue; a #N link to one stays blue.
+  const prTone = item?.kind === "issue" && item.state === "OPEN" ? "green" : item ? refTone({ kind: item.kind, state: item.state, draft: item.draft, checks: rollup, mergeable: item.mergeable ?? null }, true) : "blue"
   const stateWord = !item ? "" : item.state === "MERGED" ? "Merged" : item.draft ? "Draft" : item.state === "OPEN" ? "Open" : "Closed"
   const frontStatus = React.useMemo(() => {
     if (!item || !pull) return null
@@ -553,9 +555,10 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
         </div>}
         {item && <>
-          <div data-slot="pr-actions" className={cn("flex flex-wrap gap-2", TAPS)}>
+          {/* An issue read just now has its own row, with the link last in it. */}
+          {(pull || item.kept || back) && <div data-slot="pr-actions" className={cn("flex flex-wrap gap-2", TAPS)}>
             {back && <Button type="button" variant="ghost" size="sm" onClick={back}>All pull requests</Button>}
-            <Button type="button" variant="outline" size="sm" onClick={() => openLink(item.url)}>Open on GitHub</Button>
+            {(pull || item.kept) && github}
             {pull && item.state === "OPEN" && <Button type="button" variant="outline" size="sm" data-slot="pr-work" disabled={working} onClick={startWork}>
               {working ? "Making the folder…" : workNote ? "Start the chat there" : "Work on PR"}</Button>}
             {(item.canMerge || (item.kept && pull && item.state === "OPEN" && !item.draft)) && !mergeAsk && !merged && <Button type="button" variant="outline" size="sm" disabled={merging || item.kept}
@@ -567,7 +570,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
               {!!toFix?.length && <Button type="button" variant="outline" size="sm" data-slot="pr-fix" disabled={!!saying || item.kept} onClick={() => send("fix", fixText(item, toFix))}>
                 {saying === "fix" ? "Sending…" : `Fix findings (${toFix.length})`}</Button>}
             </>}
-          </div>
+          </div>}
           {mergeAsk && <section aria-label="Confirm merge" className="flex shrink-0 flex-col gap-2 rounded-lg border border-border p-3">
             <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
             <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
@@ -599,7 +602,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
             openChat={openChat} refresh={() => setAttempt((n) => n + 1)} found={setSameChat} picked={() => setPicks((n) => n + 1)} />}
           {pull && item.head && !item.kept && <GithubManage key={picks} repo={item.repo} head={item.head} state={item.state} carryOn={carryOn} call={manage} unarchive={unarchive}
             openChat={openChat} refresh={() => setAttempt((n) => n + 1)} startChat={working ? undefined : startWork} onBranch={setBranchInfo} />}
-          {!pull && !item.kept && <GithubIssue repo={item.repo} number={number} call={issue} stamp={attempt} refresh={() => setAttempt((n) => n + 1)} startChat={startIssue} />}
+          {!pull && !item.kept && <GithubIssue repo={item.repo} number={number} call={issue} stamp={attempt} refresh={() => setAttempt((n) => n + 1)} startChat={startIssue} link={github} />}
           {say && !toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
           {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}

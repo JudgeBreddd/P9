@@ -68,6 +68,12 @@ const SENT = { repo: REPO, account: 'sam' };
 for (const phone of [false, true]) test(`an issue on a ${phone ? 'phone' : 'desktop'}: labels, people, an edit that meets a newer one, close asks first, reopen`, { timeout: 90000 }, async (t) => {
   const p = await openPage(t, await openDist(t), { phone });
   await p.open(); await p.shot('issue-view');
+  // One row of buttons, the link last; every button in the view is one height, on a phone too.
+  const high = async (at) => [...new Set(await at.getByRole('button').evaluateAll((all) => all.map((b) => Math.round(b.getBoundingClientRect().height))))];
+  assert.equal(await p.line.getByRole('button').last().innerText(), 'Open on GitHub');
+  assert.equal(await p.view.locator('[data-slot="pr-actions"]').count(), 0);
+  const [height, ...others] = await high(p.line); assert.deepEqual(others, []);
+  assert.equal(await p.view.locator('[data-slot="pr-state"]').getAttribute('data-pr-tone'), 'green');
   await p.line.getByRole('button', { name: /^Labels/ }).click(); await p.page.getByRole('menuitemcheckbox', { name: 'checkout' }).click();
   await p.line.getByRole('button', { name: /^Assigned to/ }).click(); await p.page.getByRole('menuitemcheckbox', { name: 'ann' }).click();
   await p.page.waitForFunction(() => window.acts.length === 2);
@@ -80,7 +86,7 @@ for (const phone of [false, true]) test(`an issue on a ${phone ? 'phone' : 'desk
   await p.page.keyboard.press('Escape'); await p.view.waitFor({ state: 'detached' });
   await p.hub.getByRole('button', { name: 'Broken total' }).click(); await text.waitFor();
   assert.equal(await text.inputValue(), 'It is a cent off.', 'closing the view keeps it');
-  await p.shot('issue-edit');
+  await p.shot('issue-edit'); assert.deepEqual(await high(edit), [height]);
   await p.replies({ status: 409, body: { error: 'issue-changed' } }); await p.now({ version: 'v2', text: 'Somebody wrote this.' });
   await p.button(edit, 'Save').click();
   await edit.getByRole('alert').getByText(/^It changed on GitHub since you began/).waitFor();
@@ -95,7 +101,7 @@ for (const phone of [false, true]) test(`an issue on a ${phone ? 'phone' : 'desk
   await p.button(p.line, 'Close').click(); await p.page.getByRole('menuitem', { name: 'As not planned…' }).click();
   const ask = p.view.getByRole('region', { name: 'Confirm close' });
   assert.match(await ask.innerText(), /Close #7 Broken total in example\/shop as sam, marked not planned\?/);
-  await p.shot('issue-close');
+  await p.shot('issue-close'); assert.deepEqual(await high(ask), [height]);
   await p.now({ state: 'CLOSED', reason: 'NOT_PLANNED' }); await p.button(ask, 'Close it').click();
   await p.line.getByText('Closed as not planned').waitFor();
   await p.button(p.line, 'Reopen').click(); await p.page.waitForFunction(() => window.acts.length === 7);
@@ -115,6 +121,8 @@ for (const phone of [false, true]) test(`New issue on a ${phone ? 'phone' : 'des
   await p.box.getByRole('button', { name: /^Labels\s*checkout/ }).waitFor();
   assert.deepEqual(await sticksOut(p.page, '[data-slot="new-issue"]'), []);
   await p.shot('new-issue');
+  const tall = async (b) => Math.round((await b.boundingBox()).height);
+  assert.equal(await tall(create), await tall(p.button(p.box, 'Template')));
   await p.replies({ status: 409, body: { error: 'visibility-changed' } }); await create.click();
   await p.box.locator('[data-slot="new-issue-error"]').getByText(/^Who can see the repository changed/).waitFor();
   // Closed and opened again, and on another repository and back: the words are there.
