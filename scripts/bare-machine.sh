@@ -113,8 +113,8 @@ discover)
     [ "$status" = 0 ] && { echo "BARE_INSTALLED round $round"; installed=1; break; }
     line=$(grep -m1 '^MISSING' /tmp/p9-bare-install.log || true)
     lib=$(grep -m1 -o 'error while loading shared libraries: [^:]*' /tmp/p9-bare-install.log | sed 's/.*: //' || true)
-    # Item 15's install.sh asks instead (no answer here, so it stops): its "- <id>: <why>" lines, as Ubuntu packages.
-    asked=$(grep -oE '^- [a-z0-9]+:' /tmp/p9-bare-install.log | sed 's/^- //; s/:$//; s/^ssh$/openssh-client/' | grep -vx sandbox | tr '\n' ' ' || true)
+    # --headless with no password stops where an admin is needed and prints the command: the packages that command names.
+    asked=$(sed -n 's/^P9_ADMIN command .*apt-get install -y //p' /tmp/p9-bare-install.log | tr '\n' ' ')
     if [ -n "$line" ]; then
       tools=${line#*MISSING: }; tools=${tools%%.*}
       for t in $tools; do needed+=("${pkg[$t]:-$t}"); done
@@ -165,7 +165,10 @@ install)
     [ "${GITHUB_ACTIONS:-}" = true ] || { echo "bare-machine.sh install desktop runs in CI only: it loads an AppArmor profile into this machine's kernel"; exit 2; }
     have="wget apparmor libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libgbm1 libgtk-3-0t64 libnspr4 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2"
     flag=
-  else have=wget flag=--headless; fi
+  else
+    # The desktop's way: the admin password is stdin's first line (user p9 needs none, so any line passes).
+    have=wget flag="--headless --admin-stdin"
+  fi
   docker exec "$NAME" bash -c "DEBIAN_FRONTEND=noninteractive apt-get install -y $have" | tail -1
   if as_p9 "yes | bash scripts/install.sh $flag" > /tmp/p9-bare-install.log 2>&1; then status=0; else status=$?; fi
   cat /tmp/p9-bare-install.log

@@ -258,7 +258,8 @@ const connection = acp.connectAgent(stream, {
     commands(params.sessionId);
     return { configOptions: configOptions() };
   },
-  async closeSession() { if (existsSync('slow-close')) await new Promise((resolve) => setTimeout(resolve, 2000)); return {}; },
+  // closes.log, when present, gets a line for each session closed; mode-signed-out answers a mode set as an agent that is signed out does.
+  async closeSession(params) { if (existsSync('closes.log')) appendFileSync('closes.log', params.sessionId + '\n'); if (existsSync('slow-close')) await new Promise((resolve) => setTimeout(resolve, 2000)); return {}; },
   // O273: overlaps.log, when present, gets a line for each set that arrives while another is unanswered; hang-model holds
   // a model set until the file goes; fail-mode refuses a mode set to the value it names; quiet-config answers a set
   // without naming any option (the mode included).
@@ -270,6 +271,7 @@ const connection = acp.connectAgent(stream, {
       if (params.configId === 'model' && existsSync('hang-model')) { writeFileSync('config-started', ''); while (existsSync('hang-model')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (params.configId === 'mode' && existsSync('hang-mode') && [String(params.value), ''].includes(readFileSync('hang-mode', 'utf8').trim())) { writeFileSync('config-started', ''); while (existsSync('hang-mode')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('fail-mode') && readFileSync('fail-mode', 'utf8').trim() === String(params.value)) throw new Error('mode refused');
+      if (params.configId === 'mode' && existsSync('mode-signed-out')) throw acp.RequestError.authRequired();
       if (params.configId === 'mode' && process.argv[2] === 'agy' && !MODE_OPTIONS.some((o) => o.value === params.value)) throw new Error('Auto mode is not available');
       // auto-off: Auto is turned off in Claude's own settings, so claude-agent-acp refuses it, with its own
       // error or the text in the file; saying exit, it ends there instead; saying ended,
