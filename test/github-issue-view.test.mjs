@@ -160,12 +160,12 @@ test('Create opens the new issue; Start a chat puts its number in a new chat of 
   assert.deepEqual(p.errors, []);
 });
 
-test('no right to change an issue offers only the chat; a P9 without the route says so in New issue and shows no buttons on an issue', { timeout: 90000 }, async (t) => {
+test('no right to change an issue offers only the chat and the link; a P9 without the route says so in New issue and shows no buttons on an issue', { timeout: 90000 }, async (t) => {
   const dist = await openDist(t), none = { edit: false, label: false, assign: false, close: false, reopen: false };
   const p = await openPage(t, dist, { issue: { can: none } });
   await p.hub.getByRole('button', { name: 'Broken total' }).click();
   await p.line.getByText('sam may not change this issue.').waitFor();
-  assert.deepEqual(await p.line.getByRole('button').allInnerTexts(), ['Start a chat']);
+  assert.deepEqual(await p.line.getByRole('button').allInnerTexts(), ['Start a chat', 'Open on GitHub']);
   const q = await openPage(t, dist, { fresh: { status: 404, body: null } });
   await q.button(q.hub, 'New issue').click();
   await q.box.getByText('The P9 on that machine is too old for this. Update it first.').waitFor();
