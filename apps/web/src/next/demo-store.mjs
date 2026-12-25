@@ -20,9 +20,9 @@ export function createSeededFakeStore() {
       { id: 'desktop-rig', label: 'Desktop host', status: 'offline', detail: 'asleep' },
     ],
     agents: [
-      { id: 'primary', name: 'Primary Agent', icon: 'bot' },
-      { id: 'review', name: 'Review Agent', icon: 'shield' },
-      { id: 'fast', name: 'Fast Agent', icon: 'zap' },
+      { id: 'primary', name: 'Primary Agent' },
+      { id: 'review', name: 'Review Agent' },
+      { id: 'fast', name: 'Fast Agent' },
     ],
     models: [
       { id: 'model-large', name: 'Model Large', agentId: 'primary', favorite: true, shortcut: '', extra: false },

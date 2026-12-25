@@ -272,6 +272,12 @@ export function setupRoutes(outer) {
   // what is named changes. provider null is the chat's own agent.
   outer.api.get('/git-writer', (c) => c.json(outer.chat.gitWriter()));
   outer.api.post('/git-writer', async (c) => { const r = outer.chat.setGitWriter(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
+  // Settings > Git: the words the pull request view marks as personal (chat.mjs prWords). Body { words }.
+  outer.api.get('/pr-words', (c) => c.json(outer.chat.prWords()));
+  outer.api.post('/pr-words', async (c) => { const r = outer.chat.setPrWords(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
+  // What was dismissed in one pull request's view (chat.mjs prDismissed). Body { repo, number, key, on }.
+  outer.api.get('/pr-dismissed', (c) => { const r = outer.chat.prDismissed({ repo: c.req.query('repo'), number: Number(c.req.query('number')) }); return c.json(r.body ?? { error: r.error }, r.status); });
+  outer.api.post('/pr-dismissed', async (c) => { const r = outer.chat.setPrDismissed(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
   // Settings > Notices (O197): how each kind of P9 notice reaches a parent chat, 'note' or 'message'.
   outer.api.get('/notices', (c) => c.json(outer.chat.notices()));
   // Body { set: { <kind>: 'note' | 'message' } }: only the kinds named change.

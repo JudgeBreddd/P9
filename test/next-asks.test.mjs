@@ -21,7 +21,7 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   const long = 'Keep the old export endpoint for one more release and log every caller so the owners can move first';
   // Q1: asked in A's loaded transcript, open. Q2: A's, older, not in the loaded page (only the list has it). Q3: asked and
   // withdrawn in A's transcript (two events, one block).
-  const q1 = { id: Q1, chat: A, folder: '/w', question: 'Ship the migration tonight or wait for the backup?', recommended: 'Wait for the backup', options: ['Ship tonight', 'Wait for the backup', long], why: 'The backup finishes at 02:00.', at: iso(5 * 60000), state: 'open' };
+  const q1 = { id: Q1, chat: A, folder: '/w', question: 'Ship the migration tonight or wait for the backup?', recommended: 'Wait for the backup', options: ['Ship tonight', 'Wait for the backup', long], why: 'The backup finishes at 02:00.', at: iso(5.5 * 60000), state: 'open' };
   const q2 = { id: Q2, chat: A, folder: '/w', question: 'Which region first?', options: ['EU', 'US'], at: iso(3 * 3600000), state: 'open' };
   const q3 = { id: Q3, chat: A, folder: '/w', question: 'Rename the table too?', at: iso(20 * 60000), state: 'open' };
   const ev = (cursor, conversation, type, data = {}) => ({ cursor, conversation, type, at: now - (10 - cursor) * 60000, data });
@@ -275,7 +275,7 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
   await pr.click();
   const view = page.locator('[data-slot="github-reference"]');
   await view.waitFor({ timeout: 5000 });
-  assert.deepEqual((await calls('githubReference')).filter(b => !b.kept).map(b => [b.id, b.number]), [[B, 7]]);
+  assert.deepEqual((await calls('githubReference')).filter(b => !b.kept && !b.diff).map(b => [b.id, b.number]), [[B, 7]]);
   await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent.includes('Release notes'));
   await shot('row-pr-view');
   await page.keyboard.press('Escape');
@@ -332,9 +332,10 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
 
 // What the agent goes with when no answer comes: the open Ask says it beforehand; once chosen, live, the block shows
 // the choice and why with Keep it first. The same on a phone's width, and in the Asks inbox widget.
+// Times whose minutes a test reads sit mid-minute (7.5, 5.5): a clock set back a second or two still reads the same.
 const chosen = (now) => {
   const at = new Date(now - 12 * 60000).toISOString();
-  const first = { id: Q1, chat: A, folder: '/w', agent: 'Claude', question: 'Which name should the export button have?', recommended: 'Export', options: ['Export', 'Save a copy', 'Download'], at, state: 'open', ifNoAnswer: { choice: 'Export', at: new Date(now + 8 * 60000).toISOString() } };
+  const first = { id: Q1, chat: A, folder: '/w', agent: 'Claude', question: 'Which name should the export button have?', recommended: 'Export', options: ['Export', 'Save a copy', 'Download'], at, state: 'open', ifNoAnswer: { choice: 'Export', at: new Date(now + 7.5 * 60000).toISOString() } };
   const { ifNoAnswer, ...rest } = first;
   return { first, timed: { ...rest, chose: { choice: 'Export', by: 'timer', at: new Date(now).toISOString() } }, own: { ...rest, chose: { choice: 'Download', why: 'The other pages already say Download.', by: 'agent', at: new Date(now).toISOString() } } };
 };
@@ -534,7 +535,7 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
       } };
     }, { LIST, HISTORY, OPEN });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference' && !c[1].kept && !c[1].summary).map(c => ({ id: c[1].id, number: c[1].number })));
+    const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference' && !c[1].kept && !c[1].diff && !c[1].summary).map(c => ({ id: c[1].id, number: c[1].number })));
     const view = n => page.getByRole('dialog', { name: `#${n} Phone settings` });
     // Escape goes to whatever has focus, and the view takes it a moment after it shows (over a phone's drawer too).
     const shut = async n => {
