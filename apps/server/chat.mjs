@@ -35,7 +35,7 @@ import { createWorkerFolders, WORKER } from './worker-folders.mjs';
 import { reportFailure, short } from './failures.mjs';
 import { MARKED, SENT, createSprintFiles, hashOf, itemsOf, notesLine, writerKey } from './sprint-files.mjs';
 import { limitLine, onlyBusy, ownLimit, readLimit } from './usage-limit.mjs';
-import { dropWait, recordWait, waiting as limitWait } from './limit-resume.mjs';
+import { dropWait, endWait, recordWait, viewOf as limitView, waiting as limitWait } from './limit-resume.mjs';
 import { NOT_USE, PROGRAM, RAISE, TAIL_MAX, shellLine } from '../../packages/protocol/index.mjs';
 import { defaultEffort } from '../../packages/protocol/effort.mjs';
 import { readPiece } from './pieces.mjs';
@@ -1093,6 +1093,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // an archived chat's agent as soon as it is idle, never mid-turn.
   const archivedHooks = new Set();
   settledHooks.add((id) => { if (archivedHooks.size && row(id)?.archived) for (const hook of archivedHooks) { try { hook(id); } catch {} } });
+  const unarchivedHooks = new Set(); // called when a chat is brought back from Archived (delegate.mjs: its Asks)
   const askedHooks = new Set(); // O84: called when a chat starts waiting on an approval or question (delegate.mjs: the parent's note)
   // A7 list_chats: a chat's model and context use, from its newest config and usage_update events. Read from the ledger
   // once per chat (gauge, below), then kept current here.
@@ -1286,7 +1287,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const limit = { provider: session.provider, window: own?.window ?? told.window, resetsAt, source: own ? 'agent' : resetsAt === null ? null : 'message', busy: !own && Boolean(error) && onlyBusy(error) };
     // A question another chat asked on the side is that chat's to ask again, so it leaves no wait.
     emit(id, 'limited', limit, session.solo ? undefined : () => recordWait(db, id, limit, session.profile ? profileAccount(id) : session.provider));
+    if (!session.solo) tellLimit(id);
   };
+  // What the chat's row under its limit line shows now, for every open window.
+  const tellLimit = (id) => emit(id, 'limit-wait', { limit: limitView(db, id) });
   // The same for a turn, or a run nobody prompted, that ended normally with the limit as its reply. One reply is told once.
   // Read from the newest piece of the reply: the agents send the limit whole, and a run nobody prompted has no break
   // between the reply before it and its own.
@@ -3177,7 +3181,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
     changed: () => { projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
-    stop: (id) => stopConversation(id), settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // #654 r1 1: the archive's stop waits for the settle macro's claim, or it would cancel it
+    stop: (id) => stopConversation(id), restored: (id) => { for (const hook of unarchivedHooks) { try { hook(id); } catch {} } }, settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // The archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
@@ -3355,6 +3359,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
           ...(repo !== null && { repo }),
           ...(paused && { paused: true }),
+          ...(prefMap.has('limit-wait:' + c.id) && { limit: limitView(db, c.id) }),
           ...(prefMap.has('sprint-close:' + c.id) && { sprintClosed: true }),
           ...(profile && { profile }),
           goal: goalNow(c.id),
@@ -3983,6 +3988,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const session = ID.test(id) && live.get(id);
       // A Stop also ends the chat's wait for its usage to reset, the only thing to stop when nothing runs.
       const dropped = !now && ID.test(id) && dropWait(db, id);
+      if (dropped || (!now && limitView(db, id))) tellLimit(id); // a wait that was not going by itself is cancelled too
       if (!session?.turn && !session?.quiet && !session?.ghost && !session?.unstop) return dropped ? { status: 200, ok: true } : refused(409, 'no-turn');
       // A question or approval still open is declined, prompted turn or not, so the agent's wait on it ends.
       cancelAsks(session, id);
@@ -4177,13 +4183,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           mode, ...(fromMode && { fromMode }), ...(narrowed && { narrowed: true }), by, ...(session && { resumes: true }), ...(unwritten && { unwritten }), ...(text && { handover: text }) };
         const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'), drop = db.prepare('DELETE FROM prefs WHERE key = ?');
         // One write: the chat's agent, its session, its profile, the sessions kept and the handover owed change together or not at all.
+        let waited = false;
         const written = emit(id, 'switched', data, () => {
           db.prepare('UPDATE conversations SET provider = ?, session = ? WHERE id = ?').run(to, session, id);
           put.run('sessions:' + id, JSON.stringify(sessions));
           if (profile) put.run('profile:' + id, JSON.stringify(profile)); else drop.run('profile:' + id);
           if (text) put.run('handover:' + id, 'true'); else drop.run('handover:' + id);
+          waited = endWait(db, id);
         }, true);
         if (!written) return refused(500, 'switch-failed');
+        if (waited) tellLimit(id);
         gauges.delete(id);
         // The mode the new agent starts in (connect), and what every screen's mode pill shows until it does.
         emit(id, 'mode', { mode: MODES[to][mode], name: mode, lock: false });
@@ -4220,6 +4229,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // A7 Delegate (delegate.mjs). info: one chat as the tools need it; mode is the name in MODES, null until its agent runs.
     // A2 step 5: the chat's goal as its agent last said it, or null (none, or cleared).
     goal: (id) => (ID.test(id ?? '') ? goalNow(id) : null),
+    tellLimit: (id) => { if (row(id)) tellLimit(id); },
     lastGoal: (id) => (GOALS[row(id)?.provider] ? goalOfLastRun(id) : null), // the goal its last agent run held
     info(id) {
       const c = ID.test(id ?? '') && row(id);
@@ -4739,6 +4749,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }),
     settled: (hook) => { settledHooks.add(hook); },
     archived: (hook) => { archivedHooks.add(hook); },
+    unarchived: (hook) => { unarchivedHooks.add(hook); },
     projectsChanged: (hook) => { projectHooks.add(hook); },
     wakeAll: () => { for (const wake of listeners) wake('github'); }, // not an event: the live poll answers now, with server.mjs's counts
     asked: (hook) => { askedHooks.add(hook); },

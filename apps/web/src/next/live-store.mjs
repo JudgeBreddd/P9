@@ -52,7 +52,11 @@ const stepStatus = s => s === 'completed' || s === 'ended' ? 'done' : s === 'fai
 // one that does go on (a background task) says so with its next update. Here and not in chat-events.mjs, as the Ask below.
 const SETTLES = ['turn-end', 'moving', 'exited', 'stopped', 'interrupted'];
 const endTools = (s) => { for (const e of s.events) if (e.t === 'tool' && e.status !== 'completed' && e.status !== 'failed') e.status = 'ended'; };
+// What ends a chat's wait after a usage limit (server limit-resume.mjs waitOf): its row goes at once, not at P9's next word.
+const endsLimit = (type, d) => (type === 'user' && !d?.ask) || type === 'archived' || type === 'handed-off' || (type === 'stopped' && !d?.by && !d?.quit);
 export const apply = (s, ev, into, on) => { const d = ev.data;
+  if (ev.type === 'limit-wait') { s.limit = d?.limit ?? null; return null; }
+  if (s.limit && endsLimit(ev.type, d)) s.limit = null;
   if (ev.type === 'user' && s.events?.length) { const i = s.events.findIndex(x => x.opt != null && x.text === (d?.text ?? '')); if (i >= 0) s.events.splice(i, 1); }
   if (ev.type !== 'ask') { const r = applyEvent(s, ev, into, on); if (SETTLES.includes(ev.type) || (ev.type === 'error' && d?.ends)) { endTools(s); s.endSeen = true; } return r; }
   if (raises(ev.type, d)) s.raised = Math.max(s.raised || 0, ev.at);
@@ -213,10 +217,13 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
 // quiet: stopped or moved before anything was sent (the daemon's sent: false; a row without it is shown), so the list leaves it out until it is opened (the old panel's rule).
 const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && ['stopped', 'moved'].includes(c.state), agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, links: c.links ?? [], front: !!c.front, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, links: c.links ?? [], front: !!c.front, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
+const NOT_RESUMED = 'Not changed', LIMIT_WHY = { 'waiting-for-user': 'this chat waits for your answer first', 'turn-running': 'this chat is working already', 'sprint-paused': 'its sprint is paused', 'agent-lock-on': 'the agent lock is on',
+  'no-limit': 'this chat no longer waits on a limit', 'not-waiting': 'this chat no longer waits on a limit', 'no-reset-time': 'P9 does not know when the limit resets', closed: 'its sprint is closed', 'sprint-closed': 'its sprint is closed',
+  'too-many-chats': 'too many workers run at once now', cancelled: 'the resume was stopped' };
 // The old screen's words for a read P9 refused or never answered.
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
   : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
@@ -405,18 +412,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   globalThis.addEventListener?.('hashchange', onHash);
   // The unseen marks, under the old screen's key so either screen keeps what the other set: done, a turn ended with the chat
   // off screen (the bell's "<agent> finished"); failed, it errored. A chat on screen in a focused window is seen (emit).
-  const unseen = (() => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } })();
-  const keepUnseen = () => { try { localStorage.setItem('p9-unseen', JSON.stringify(unseen)); } catch {} };
+  // mark saves one chat's over what is stored now: another window's or machine's older copy brings no cleared one back.
+  const storedUnseen = () => { try { return JSON.parse(localStorage.getItem('p9-unseen') || '{}') || {}; } catch { return {}; } };
+  const unseen = storedUnseen();
+  const mark = (id, kind) => { const all = storedUnseen(); for (const m of [unseen, all]) { if (kind) m[id] = kind; else delete m[id]; } try { localStorage.setItem('p9-unseen', JSON.stringify(all)); } catch {} };
   // isDrawn: whether this store's open chat is the one drawn (multi-store.mjs draws one machine's at a time).
   let isDrawn = () => true;
+  let clearing = false; // dismissUnseen's one draw is on its way
   const onScreen = id => (id === active && isDrawn() || panes.has(id)) && base.getState().focus === 'chat' && !globalThis.document?.hidden && (globalThis.document?.hasFocus?.() ?? true);
-  const seen = id => { if (id && unseen[id] && onScreen(id)) { delete unseen[id]; keepUnseen(); } };
+  const seen = id => { if (id && unseen[id] && onScreen(id)) mark(id); };
   // A turn that ends with no held message that starts the next one, off screen, leaves its mark; with the window in the
   // background, also a desktop notice that opens the chat. A note and a message waiting for a paused sprint start no turn
   // (server chat.mjs drain), so they do not hold the notice back. Only P9's words, never reply text (the old screen's finished()).
   const finished = s => {
     if (s.held?.some(h => !h.info && h.when !== 'pause') || onScreen(s.id)) return;
-    if (unseen[s.id] !== 'failed') { unseen[s.id] = 'done'; keepUnseen(); } // failed outranks done, as the old keepUnseen
+    if (unseen[s.id] !== 'failed') mark(s.id, 'done'); // failed outranks done
     if (globalThis.document?.hasFocus?.() !== false || typeof Notification !== 'function') return;
     const n = new Notification((NAMES[s.agent] ?? s.agent) + ' finished', { body: s.title || 'New chat' });
     n.onclick = () => { window.focus(); base.setFocus('chat'); if (chats.has(s.id)) openChat(s.id); };
@@ -427,7 +437,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) { delete unseen[s.id]; keepUnseen(); } if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -482,7 +492,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
+    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -768,7 +778,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (ev.type === 'project') card.gitMoved(s);
     if (ev.type === 'mode' && s.modePick && s.mode !== mode0 && s.mode === s.modePick) s.events.push({ t: 'notice', text: `Mode is now ${s.mode}.`, at: ev.at });
     if (ev.type === 'turn-end') { card.turnEnded(s); stops.get(s.id)?.end(); finished(s); }
-    if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) { unseen[s.id] = 'failed'; keepUnseen(); }
+    if (ev.type === 'error' || (ev.type === 'exited' && ev.data?.code)) mark(s.id, 'failed');
     // A chat P9 stopped by itself (server idle-stop.mjs, for idle time or memory) says which one and why; an archived one is done with.
     const by = ev.type === 'stopped' && !s.archived && ev.data?.by, name = `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}”`;
     if (by === 'idle') tell({ kind: 'chat stopped', txt: `${name} stopped after ${ev.data.minutes} minutes unused, to free its agent. A message resumes it.` });
@@ -843,6 +853,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     tailed(f, r?.body ?? { events: [] });
     replay(f, [...r?.body.events ?? [], ...s.buf]);
     if (s.goal !== undefined) f.goal = s.goal; // the list's goal is newer than an older one in the tail (the old screen's rule)
+    if (s.limit !== undefined) f.limit = s.limit;
     f.tasks = s.tasks; // likewise the list's count of background tasks: the tail's last one may be from a process now gone
     f.taskList = s.taskList;
     for (const o of opts) if (!f.events.some(e => e.t === 'user' && e.text === o.text)) f.events.push(o);
@@ -1279,6 +1290,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The chat's quick note: args {} reads it, { text, rev } saves it (quick-note-state.mjs holds the box's state).
     quickNote: (id, args) => call('quickNote', { id, ...args }),
     selectChat(chatId) { if (!chats.has(chatId)) return false; openChat(chatId); return true; },
+    // The bell's x and Dismiss all: one chat a call (multi-store.mjs routes it by the id), drawn once for them all.
+    dismissUnseen(id) { mark(id); if (!clearing) { clearing = true; queueMicrotask(() => { clearing = false; emit(); }); } },
     setDrawn(fn) { isDrawn = fn; },
     // A chat in split view's right pane: the store as that pane sees it, its history read. A chat it opens (pick) replaces
     // the pane's, not the open chat. Its state leaves the Workspace card out: the card is the open chat's.
@@ -1543,6 +1556,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const r = await call('goal', { id, action });
       if (r?.status !== 200) { refused.set(id, 'Goal not ' + (action === 'set' ? 'sent' : 'cleared') + ' (' + (r?.body?.error || r?.status || 'no answer from P9') + ')'); emit(); }
       else if (refused.get(id)?.startsWith('Goal not ')) { refused.delete(id); emit(); }
+    },
+    // The buttons of the row under a usage limit's line (limit-line.tsx): at-reset, now or cancel.
+    async limitAct(id, action) {
+      const r = await call('limitAct', { id, action }), s = chats.get(id);
+      if (r?.status === 200) { if (s) s.limit = r.body.limit; if (refused.get(id)?.startsWith(NOT_RESUMED)) refused.delete(id); }
+      else refused.set(id, `${NOT_RESUMED}: ${LIMIT_WHY[r?.body?.error] ?? (r?.status ? 'P9 could not do that now. Try again in a moment' : 'no answer from P9')}.`);
+      emit();
     },
     // trigger: 'key' when the macro's own key ran it (the daemon records how a run started), else 'click'.
     toggleMacro(macroId, want, trigger = 'click') {
