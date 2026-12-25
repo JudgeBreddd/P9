@@ -177,7 +177,8 @@
       "target": "src/components/ui/dropdown-menu.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
       "sha256": "28fc10a35adb2696b8b4d82574586d0a3ab20b3391483fab0fea81b38d815872",
-      "origin": "shadcn/base-nova/dropdown-menu"
+      "origin": "shadcn/base-nova/dropdown-menu",
+      "customizations": "No longer matches source at commit: the menus are painted the solid popover colour, with no see-through glass. Not in DUWOP yet; carry over."
     },
     {
       "registry": "input",
@@ -362,7 +363,8 @@
       "target": "src/components/ui/context-menu.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
       "sha256": "677e8de615caa41dae869910f16526f7fb9fd4538505ce25ff96217f65f9ba64",
-      "origin": "shadcn/base-nova/context-menu"
+      "origin": "shadcn/base-nova/context-menu",
+      "customizations": "No longer matches source at commit: the menus are painted the solid popover colour, with no see-through glass. Not in DUWOP yet; carry over."
     },
     {
       "registry": "checkbox",

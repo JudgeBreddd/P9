@@ -226,6 +226,9 @@ test('menus are solid in every theme: no text shows through "Choose a chat" or a
   await row.hover(); await row.locator('[aria-haspopup="menu"]').click();
   await solid(d.page.locator('[data-slot="thread-menu"]'), 'a chat row\'s menu');
   await d.shot('solid-menu-thread-desktop');
+  await d.page.keyboard.press('Escape'); await d.page.locator('[data-slot="thread-menu"]').waitFor({ state: 'hidden' });
+  await d.page.locator('[data-slot="workspace-panel"]').click({ button: 'right', position: { x: 12, y: 12 } });
+  await solid(d.page.locator('[data-slot="card-sections-menu"]'), 'the workspace card\'s right-click menu');
   assert.deepEqual(d.errors, []);
 });
 
