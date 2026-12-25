@@ -478,8 +478,9 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
     : item.checks.some((c) => FAIL_CHECK.has(c.state)) ? "FAILURE"
     : item.checks.some((c) => RUN_CHECK.has(c.state)) ? "PENDING"
     : "SUCCESS"
-  // The view says Open in green for an issue; a #N link to one stays blue.
-  const prTone = item?.kind === "issue" && item.state === "OPEN" ? "green" : item ? refTone({ kind: item.kind, state: item.state, draft: item.draft, checks: rollup, mergeable: item.mergeable ?? null }, true) : "blue"
+  // The view says Open in green, unless a check failed or it conflicts (red) or it is a draft (grey); a #N link keeps blue for "not ready yet".
+  const linkTone = item ? refTone({ kind: item.kind, state: item.state, draft: item.draft, checks: rollup, mergeable: item.mergeable ?? null }, true) : "blue"
+  const prTone = item?.state === "OPEN" && linkTone === "blue" ? "green" : linkTone
   const stateWord = !item ? "" : item.state === "MERGED" ? "Merged" : item.draft ? "Draft" : item.state === "OPEN" ? "Open" : "Closed"
   const frontStatus = React.useMemo(() => {
     if (!item || !pull) return null
@@ -621,7 +622,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           </ul>}
           {(item.kept || item.failed) && <div data-slot="pr-kept" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <p role="status">{item.kept && `As read ${span(item.age ?? 0)} ago. `}{!item.failed ? "Reading GitHub…" : `Not read again: ${messages[item.failed] ?? "GitHub did not answer."}`}</p>
-            {item.failed && <Button type="button" variant="outline" size="xs" onClick={() => { setAnswer((was) => was && { ...was, body: { ...was.body, failed: undefined } as GithubAnswer["body"] }); setAttempt((n) => n + 1) }}>Retry</Button>}
+            {item.failed && <Button type="button" variant="outline" size="xs" className={TAP} onClick={() => { setAnswer((was) => was && { ...was, body: { ...was.body, failed: undefined } as GithubAnswer["body"] }); setAttempt((n) => n + 1) }}>Retry</Button>}
           </div>}
           {/* As Merge: only on what GitHub says now. */}
           {pull && item.head && !item.kept && <GithubReview number={number} repo={item.repo} head={item.head} open={item.state === "OPEN"} author={item.author} chatId={chat} call={review} unarchive={unarchive}
