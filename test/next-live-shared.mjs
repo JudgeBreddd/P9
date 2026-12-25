@@ -78,7 +78,7 @@ export function bridge({ act = null, history = HISTORY, slowHistory = null, list
   const polled = n => waitFor(() => calls.some(([a, b]) => a === 'events' && !b.only && b.after >= n), 'a poll after ' + n);
   return { bridge, calls, fail, polled, push: (...e) => { queued.push(...e); waiting.splice(0).forEach(r => r()); } };
 }
-export const waitFor = async (fn, what) => { for (const end = Date.now() + 3000; !fn(); await new Promise(r => setTimeout(r, 5))) if (Date.now() > end) throw new Error('timed out: ' + what); };
+export const waitFor = async (fn, what) => { for (const end = Date.now() + 3000; !await fn(); await new Promise(r => setTimeout(r, 5))) if (Date.now() > end) throw new Error('timed out: ' + what); };
 export const until = (store, fn) => new Promise((res, rej) => {
   const t = setTimeout(() => rej(new Error('timed out: ' + fn)), 6000);
   const check = s => { if (fn(s)) { clearTimeout(t); off(); res(s); } };
