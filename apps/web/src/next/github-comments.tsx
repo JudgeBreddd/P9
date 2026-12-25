@@ -96,7 +96,7 @@ export function GithubComments({ where, pull, call, stamp, refresh, jump, card, 
     {/* A P9 too old for this read has no such route: the list alone. */}
     {!(answer.body?.error === "daemon-outdated" || (answer.status === 404 && !answer.body?.error)) && <div role="alert" className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span>{WHY[answer.body?.error ?? ""] ?? "GitHub did not answer."} Reply, Resolve and Comment are not available.</span>
-      <Button type="button" variant="outline" size="xs" onClick={() => { setAnswer(null); void load() }}>Retry</Button></div>}
+      <Button type="button" variant="outline" size="xs" className={TAP} onClick={() => { setAnswer(null); void load() }}>Retry</Button></div>}
     {flat}
   </>
 
@@ -159,7 +159,7 @@ export function GithubComments({ where, pull, call, stamp, refresh, jump, card, 
   const open = v.threads.filter((t) => !t.resolved), done = v.threads.filter((t) => t.resolved), older = [v.missing.comments && many(v.missing.comments, "older comment"), v.missing.reviews && many(v.missing.reviews, "older review")].filter(Boolean).join(" and ")
   const shown = [...[...v.comments, ...v.reviews].map((c) => ({ at: c.at, el: () => one(c) })), ...open.map((t) => ({ at: t.comments[0]?.at, el: () => thread(t) }))].sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""))
   return <div data-slot="github-comments" className="flex flex-col gap-2">
-    {old && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive"><span>GitHub could not be read again: this may be out of date.</span><Button type="button" variant="outline" size="xs" onClick={() => void load()}>Retry</Button></div>}
+    {old && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive"><span>GitHub could not be read again: this may be out of date.</span><Button type="button" variant="outline" size="xs" className={TAP} onClick={() => void load()}>Retry</Button></div>}
     {older && <p className="text-xs text-muted-foreground">{older} not shown. Open on GitHub shows them.</p>}
     {v.missing.threads > 0 && <p className="text-xs text-muted-foreground">{many(v.missing.threads, "older thread")} not shown, so some may still be open. Open on GitHub shows them.</p>}
     {!all.length && !older && !v.missing.threads && <p className="text-muted-foreground">No comments.</p>}

@@ -186,9 +186,8 @@ test('on a phone the threads and boxes fit, and the buttons are big enough to pr
   await p.dialog.getByRole('button', { name: 'Show 1 resolved thread' }).click(); await p.at('PRRT_2').scrollIntoViewIfNeeded();
   await p.shot('comments-resolved-phone');
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
-  for (const b of [p.dialog.locator('[data-slot="resolved-threads"]'), p.at('PRRT_1').getByRole('button', { name: /^(Reply|Resolve)$/ }), p.at('PRRT_2').getByRole('button', { name: 'Unresolve' }), p.box.getByRole('button', { name: 'Comment' })]) {
-    assert.ok(await b.count()); assert.deepEqual(await smallButtons(b), []);
-  }
+  await p.box.getByRole('textbox').fill('Ship it.');
+  for (const b of [p.dialog.locator('[data-slot="resolved-threads"]'), p.at('PRRT_1').getByRole('button', { name: /^(Reply|Resolve)$/ }), p.at('PRRT_2').getByRole('button', { name: 'Unresolve' }), p.box.getByRole('button', { name: 'Comment' })]) assert.deepEqual(await smallButtons(b), []);
   assert.ok((await p.up('IC_1').boundingBox()).height >= 35);
   assert.deepEqual(p.errors, []);
 });

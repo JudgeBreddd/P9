@@ -134,7 +134,7 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
     if (["label", "assignee", "reviewer"].includes(act.act)) setAttempt((n) => n + 1); else again()
   }
   const update = (method: Method) => ({ act: "update", method, prHead: head })
-  const goto = (c: Chat) => <Button key={c.id} type="button" variant="link" size="xs" disabled={!openChat} onClick={() => openChat?.(c.id)} className="max-w-full min-w-0 shrink px-0 pointer-coarse:h-9"><span className="truncate">{titled(c)}</span></Button>
+  const goto = (c: Chat) => <Button key={c.id} type="button" variant="link" size="xs" disabled={!openChat} onClick={() => openChat?.(c.id)} className={`max-w-full min-w-0 shrink px-0 ${TAP}`}><span className="truncate">{titled(c)}</span></Button>
   const toggle = (k: "chat" | "more") => { setBox(box === k ? "" : k); setAsk(null); setError(""); setSaid(null) }
   const setIn = (act: string) => (name: string, on: boolean) => void run({ act, name, on })
   const people = v.choices.people.map((name) => ({ name, color: null }))
@@ -186,7 +186,7 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
       {v.state === "CLOSED" && v.can.reopen && <Button type="button" variant="outline" size="sm" className={TAP} disabled={busy} onClick={() => void run({ act: "reopen" })}>Reopen</Button>}
       {!Object.values(v.can).some(Boolean) && <p className="text-xs text-muted-foreground">{v.account} may not change this pull request.</p>}
     </section>}
-    {said && <p role="status" data-slot="pr-managed" className="flex flex-wrap items-center gap-x-1.5 text-sm"><span>{said.words}</span>{said.chats.map(goto)}{said.after && <span className="text-muted-foreground">{said.after}</span>}</p>}
+    {said && <p role="status" data-slot="pr-managed" className="flex flex-wrap items-center gap-x-1.5 text-sm pointer-coarse:gap-2"><span>{said.words}</span>{said.chats.map(goto)}{said.after && <span className="text-muted-foreground">{said.after}</span>}</p>}
     {error && <p role="alert" data-slot="pr-manage-error" className="text-sm wrap-anywhere text-destructive">{error}</p>}
   </section>
 }

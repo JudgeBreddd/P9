@@ -114,7 +114,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   // A P9 too old for this read has no such route.
   if (answer && !v && (answer.body?.error === "daemon-outdated" || (answer.status === 404 && !answer.body?.error))) return null
   if (!v) return <div data-slot="pr-chat" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-    {answer ? <><span role="alert">The chat that pushed this could not be read.</span><Button type="button" variant="outline" size="xs" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></> : <span role="status">Finding its chat…</span>}
+    {answer ? <><span role="alert">The chat that pushed this could not be read.</span><Button type="button" variant="outline" size="xs" className={TAP} onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></> : <span role="status">Finding its chat…</span>}
   </div>
 
   const chat = v.chat

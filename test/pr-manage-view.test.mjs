@@ -148,11 +148,16 @@ test('Continue on a phone: its buttons are the small size, with room around them
   await p.button('Continue…').click();
   await p.box('Continue').getByRole('button', { name: 'Send' }).waitFor();
   assert.deepEqual(await smallButtons(p.box('Continue').getByRole('button', { name: /^(Send|Cancel)$/ })), []);
+  assert.deepEqual(await smallButtons(p.box('Continue').getByRole('button', { name: 'Old chat' }), 24), []);
   await p.shot('pr-continue-phone');
+  const a = await openPr(t, dist, { phone: true, manage: { chat: { ...OLD, archived: true } } }), un = a.box('Continue').getByRole('button', { name: 'Unarchive' });
+  await a.button('Continue…').click();
+  await un.waitFor();
+  assert.deepEqual(await smallButtons(un), []);
   const q = await openPr(t, dist, { phone: true, manage: { chat: null } });
   await q.button('Start a chat…').click();
   const start = q.box('Continue').getByRole('button', { name: 'Start a chat', exact: true });
   await start.waitFor();
   assert.deepEqual(await smallButtons(start), []);
-  assert.deepEqual([...p.errors, ...q.errors], []);
+  assert.deepEqual([...p.errors, ...a.errors, ...q.errors], []);
 });

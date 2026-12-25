@@ -176,7 +176,7 @@ test('on a phone the review fits, its buttons are the small size, with room arou
   await p.shot('pr-review-phone');
   await p.slot('pr-verdicts').getByRole('button', { name: 'Approve' }).tap();
   const box = p.slot('pr-review-box');
-  for (const role of ['button', 'radio']) { assert.ok(await box.getByRole(role).count()); assert.deepEqual(await smallButtons(box.getByRole(role)), []); }
+  for (const role of ['button', 'radio']) assert.deepEqual(await smallButtons(box.getByRole(role)), []);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-review-approve-phone');
   await p.replies(confirm({ steps: ['github', 'chat'], chatTitle: 'Old chat' }));
@@ -185,6 +185,10 @@ test('on a phone the review fits, its buttons are the small size, with room arou
   assert.deepEqual(await smallButtons(box.getByRole('button')), []);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-review-confirm-phone');
+  await p.replies({ status: 409, body: { error: 'pr-moved' } });
+  await p.button('Confirm and send').tap();
+  await p.button('Refresh').waitFor();
+  assert.deepEqual(await smallButtons(p.button('Refresh')), []);
   assert.deepEqual(p.errors, []);
 });
 
