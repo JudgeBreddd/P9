@@ -163,7 +163,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       // sender, time and first words, so the thread holds only what the user and the agent said. A row that is not drawn (other) keeps its place, so
       // what reads a turn from its start still finds it.
       const who = e.ask || e.info || e.from;
-      if (typeof who === 'string' && who !== 'p9') { lane.push({ id, label: `${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)} · ${hhmm(e.at)} · ${(e.text ?? '').split('\n')[0].slice(0, 80)}`, status: 'done', detail: e.text ?? '', other: true }); out.push({ id, role: 'user', text: e.text ?? '', other: true }); return; }
+      if (typeof who === 'string' && who !== 'p9') { lane.push({ id, label: `${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)} · ${stamp(e.at).time ?? ''} · ${(e.text ?? '').split('\n')[0].slice(0, 80)}`, status: 'done', detail: e.text ?? '', other: true }); out.push({ id, role: 'user', text: e.text ?? '', other: true }); return; }
       // Sent pictures by their hash (drawn from the daemon's copy, imageOf); files by name. An old event without the hash names them.
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];

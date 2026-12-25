@@ -11,10 +11,13 @@ import { StepList, type Step } from "@/components/ui/tool-steps"
  * so it never reads as a group of steps. Opened, its entries, oldest first. The whole line is the button.
  */
 export function LaneLine({ events, dropped, phone, onToggle }: { events: Step[]; dropped?: boolean; phone?: boolean; onToggle: () => void }) {
-  // Opened, the newest 10 are listed; Show older lists them all.
-  const [open, setOpen] = React.useState(false), [all, setAll] = React.useState(false), shown = all ? events : events.slice(-10)
+  // Opened, the newest 10 are listed and Show older lists them all. The list starts where it did when the line was opened,
+  // so one that comes in joins it and pushes out none that is being read.
+  const [open, setOpen] = React.useState(false), [from, setFrom] = React.useState(0)
+  // Hide steps can shorten the list under it: never fewer than the newest 10.
+  const start = Math.min(from, Math.max(0, events.length - 10))
   return (
-    <Collapsible data-slot="lane-line" open={open} onOpenChange={(next) => { setOpen(next); onToggle() }} className="flex flex-col gap-1.5">
+    <Collapsible data-slot="lane-line" open={open} onOpenChange={(next) => { setOpen(next); if (next) setFrom(Math.max(0, events.length - 10)); onToggle() }} className="flex flex-col gap-1.5">
       {/* The look of shadcn's marker, separator variant: a rule on each side, drawn by the button itself. */}
       <CollapsibleTrigger className={cn("group/lane flex w-full items-center gap-2 rounded-sm font-mono text-xs text-muted-foreground outline-none transition-colors before:mr-1 before:h-px before:min-w-4 before:flex-1 before:bg-border after:ml-1 after:h-px after:min-w-4 after:flex-1 after:bg-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50", phone && "min-h-11")}>
         <span className="flex items-center gap-1 whitespace-nowrap">
@@ -23,8 +26,8 @@ export function LaneLine({ events, dropped, phone, onToggle }: { events: Step[];
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        {shown.length < events.length && <Button type="button" variant="ghost" size="xs" className="mb-1 text-muted-foreground" onClick={() => setAll(true)}>Show older</Button>}
-        <StepList steps={shown} />
+        {start > 0 && <Button type="button" variant="ghost" size="xs" className="mb-1 text-muted-foreground" onClick={() => setFrom(0)}>Show older</Button>}
+        <StepList steps={events.slice(start)} />
       </CollapsibleContent>
     </Collapsible>
   )
