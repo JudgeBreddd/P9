@@ -2513,6 +2513,14 @@ answers whichever screen the window loaded (https or http only).
   - *Run again asks first*, since it uses CI minutes. It is pinned to the commit you were shown and stops if newer ones
     came. A double press starts one run. An answer that never came is looked up, and said to be unknown if it still is
     not clear.
+- **Pull request marks.** The pull request view marks likely personal info (home folders, email addresses, private network
+  addresses, phone numbers, keys and your own words) in its description, comments and the diff's added lines. It is a
+  hint, never a promise: it blocks nothing and says "It can miss things", and what was cut or not read is named as not
+  checked. The check runs in the page. Your words are kept on this machine (prefs `pr-words`, `GET`/`POST /pr-words`,
+  desktop and phone, at most 5,000 characters): no agent tool reads them, no log has them and GitHub is never sent them.
+  Dismiss stops one mark counting in that pull request, on every device that opens this P9. P9 keeps only a SHA-256 of the mark and
+  its whole line (prefs `pr-dismissed:<repo>#<number>`, `GET`/`POST /pr-dismissed`, the newest 2,000), so a changed line
+  is flagged again. No agent tool reads or sets it, and a list that cannot be read hides nothing.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),

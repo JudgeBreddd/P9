@@ -110,6 +110,8 @@ export const NEXT_ACTIONS = [
   'memoryLimit',
   'stopCommand',
   'gitWriter',
+  'prWords',
+  'prDismissed',
   'profileSave',
   'profileRemove',
   'devices',
@@ -260,6 +262,11 @@ export const chatRoutes = (AGENT_IDS) => {
     delegation: body => !Object.keys(body).length ? ['GET', '/delegation'] : ['POST', '/delegation', body],
     // Settings > New chats start in: {} reads them, anything else saves them (the daemon checks the shape).
     newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],
+    // Settings > Git: {} reads the words marked as personal in a pull request, { words } saves them.
+    prWords: body => !Object.keys(body).length ? ['GET', '/pr-words'] : typeof body.words === 'string' && Object.keys(body).length === 1 && ['POST', '/pr-words', body],
+    // A pull request's view: what was dismissed in it, or with key and on, one more or one less (the daemon checks the shape).
+    prDismissed: ({ repo, number, key, on, ...rest }) => typeof repo === 'string' && Number.isSafeInteger(number) && !Object.keys(rest).length
+      && (key === undefined && on === undefined ? ['GET', `/pr-dismissed?repo=${encodeURIComponent(repo)}&number=${number}`] : ['POST', '/pr-dismissed', { repo, number, key, on }]),
     // Settings > Git: {} reads who writes commit and PR text, anything else saves it (the daemon checks the shape).
     gitWriter: body => !Object.keys(body).length ? ['GET', '/git-writer'] : ['POST', '/git-writer', body],
     // Settings > Notices: {} reads them, anything else saves them (the daemon checks the shape).
