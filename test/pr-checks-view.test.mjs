@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDist, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+import { linkName } from './helpers.mjs';
 
 const HEAD = 'a'.repeat(40), gh = (run, job) => `https://github.com/example/shop/actions/runs/${run}/job/${job}`;
 const CHECKS = [{ name: 'Unit tests (linux)', state: 'FAILURE', url: gh(7, 71), seconds: 312, job: 71, run: 7 }, { name: 'Lint', state: 'TIMED_OUT', url: gh(9, 91), seconds: 600, job: 91, run: 9 },
@@ -38,7 +39,7 @@ async function openChecks(t, { server, browser }, { phone = false, answer, pull 
     } };
   }, { list: LIST, history, pull, checks: CHECKS, lines: LINES, answer });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: linkName(13) }).first();
   for (let left = 6; ; left--) {
     if (!await dialog.count()) await link.click({ timeout: 15000 });
     try { await dialog.getByRole('tab', { name: /^Checks/ }).waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }

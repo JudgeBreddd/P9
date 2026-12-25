@@ -10,6 +10,7 @@ import { deflateSync, crc32 } from 'node:zlib';
 import { createGit, LIMITS } from '../apps/server/git-actions.mjs';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
 import { openDist, LIST, HISTORY } from './next-live-shared.mjs';
+import { linkName } from './helpers.mjs';
 
 const HEAD = 'a'.repeat(40), OLD = 'abc1234' + 'b'.repeat(33);
 const asset = (n) => `0000000${n}-0000-4000-8000-000000000000`;
@@ -174,7 +175,7 @@ async function openPr(t, { server, browser }, answers, { phone = false, pictures
   const dialog = page.locator('[data-slot="github-reference"]');
   // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
   for (let left = 6; ; left--) {
-    if (!await dialog.count()) await page.getByRole('button', { name: '#13', exact: true }).first().click({ timeout: 15000 });
+    if (!await dialog.count()) await page.getByRole('button', { name: linkName(13) }).first().click({ timeout: 15000 });
     try { await dialog.getByRole('button', { name: 'Open on GitHub' }).waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
   }
   const tab = dialog.getByRole('tab', { name: /^Artifacts/ });
