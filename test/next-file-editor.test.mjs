@@ -515,6 +515,9 @@ test('/next Files: Move to takes a file\'s unsaved edits and its run to the new 
   await file('small.py').hover();
   await files.getByRole('button', { name: 'More for small.py' }).click();
   await page.getByRole('menuitem', { name: 'Move to…' }).click();
+  const [letters, line] = await move.getByRole('heading', { name: 'Move small.py' }).evaluate((e) => [e.scrollHeight, e.clientHeight]);
+  assert.ok(letters <= line, `the title's letters are ${letters} px high in a line of ${line} px`);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT file-move ' + (await page.screenshot()).toString('base64')); }
   await box.click();
   // The answer is held: no other folder can be shown under it.
   await page.evaluate(() => { window.moveAnswer = new Promise((r) => { window.refuse = () => r({ status: 409, body: { error: 'other-drive' } }); }); });
