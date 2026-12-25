@@ -63,7 +63,8 @@ test('Update branch says how far behind, asks first and names the commit; a reba
   await p.now({ behind: 0 });
   await p.button('Update it').click();
   await p.slot('pr-managed').getByText('GitHub is updating the branch, and its checks run again. Told to fetch it first:').waitFor();
-  await p.slot('pr-behind').getByText('Up to date with main').waitFor();
+  await p.slot('pr-status-branch').getByText('Up to date with main').waitFor();
+  assert.equal(await p.slot('pr-behind').count(), 0, 'the header says it; Manage does not say it again');
   assert.equal(await p.button('Update branch…').count(), 0);
   const act = { act: 'update', method: 'MERGE', prHead: HEAD, repo: 'example/shop' };
   assert.deepEqual(await p.acts(), [act, { ...act, confirm: 'tok' }]);

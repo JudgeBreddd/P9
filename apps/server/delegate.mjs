@@ -2228,8 +2228,13 @@ export function createDelegate({ chat, allowed, usage, prState = ghPr }) {
     if (args.pr !== undefined && (args.status === undefined || !PR_URL.test(args.pr))) return { error: 'request-refused', detail: 'pr: with chat and status, a GitHub PR link, https://github.com/<owner>/<repo>/pull/<n>.' };
     if (args.choice !== undefined || args.status !== undefined) chat.ledger(caller, (l) => {
       if (args.choice !== undefined) l.choices.push({ at: Date.now(), text: FRONT_NAME + ' chose ' + args.choice.trim() + ' (rule c)' });
-      if (args.status !== undefined) Object.assign(l.workers[args.chat] ??= { title: chat.info(args.chat)?.title, open: true }, { status: args.status, at: Date.now() },
-        args.pr !== undefined && l.workers[args.chat].pr !== args.pr && { pr: args.pr, prState: 'open' }); // a new PR is taken as open until GitHub says otherwise
+      if (args.status !== undefined) {
+        const w = l.workers[args.chat] ??= { title: chat.info(args.chat)?.title, open: true };
+        const prs = args.pr !== undefined ? [...new Set([...(Array.isArray(w.prs) ? w.prs : []), ...(w.pr ? [w.pr] : []), args.pr])].slice(-50) : undefined;
+        Object.assign(w, { status: args.status, at: Date.now() },
+          args.pr !== undefined && { prs },
+          args.pr !== undefined && w.pr !== args.pr && { pr: args.pr, prState: 'open' }); // a new PR is taken as open until GitHub says otherwise
+      }
     });
     return chat.ledger(caller);
   }
