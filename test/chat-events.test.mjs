@@ -415,9 +415,13 @@ test('lane line: a message, a note and a question from another chat are entries 
   applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'a note event', from: 'c2' }, at: 4 });
   applyEvent(s, other({ text: 'which branch?', ask: true }, 5));
   assert.deepEqual(drawnLane(s), ['mine', 'lane', 'one'], 'none of the four is a bubble');
-  assert.deepEqual(lineOf(s).events.map((e) => [e.label, e.detail, e.other]), [['Message from Beta', 'please look', true], ['Note from Beta', 'for your information', true],
+  assert.deepEqual(lineOf(s).events.map((e) => [e.label.split(' · ')[0], e.detail, e.other]), [['Message from Beta', 'please look', true], ['Note from Beta', 'for your information', true],
     ['Note from a deleted chat', 'a note event', true], ['Question from Beta', 'which branch?', true]]);
   assert.equal(new Set(lineOf(s).events.map((e) => e.id)).size, 4, 'each keeps its own id');
+  // Each row says when it came and how it starts, so several from one sender read apart.
+  assert.match(lineOf(s).events[0].label, /^Message from Beta · \d\d:\d\d · please look$/);
+  applyEvent(s, other({ text: 'x'.repeat(200) + '\nsecond line' }, 6));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d · x{80}$/);
 });
 
 test('lane line: a turn another chat\'s message started shows only the reply in the thread', () => {
@@ -446,7 +450,7 @@ test('lane line: entries from other chats are outside the newest-10 limit, in th
   applyEvent(s, other({ text: 'late' }, 13));
   const line = lineOf(s);
   assert.equal(line.dropped, true);
-  assert.deepEqual(line.events.map((e) => e.label), ['Note from Beta', ...[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `W${n} ended its turn`), 'Message from Beta']);
+  assert.deepEqual(line.events.map((e) => e.label.split(' · ')[0]), ['Note from Beta', ...[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `W${n} ended its turn`), 'Message from Beta']);
   // With no turn dropped, nothing says so.
   const few = chat();
   for (let n = 0; n < 12; n++) applyEvent(few, other({ text: 'n' + n, info: true }, n));

@@ -55,12 +55,13 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await shot('others-phone-closed');
   await line.click();
   const entries = page.locator('[data-slot="lane-line"] [data-slot="step-list"] > div');
-  assert.deepEqual((await entries.allInnerTexts()).map((x) => x.split('\n')[0].trim()), ['Message from Beta', 'Note from Beta', 'Question from Beta']);
+  const drawn = (await entries.allInnerTexts()).map((x) => x.split('\n')[0].trim());
+  assert.deepEqual(drawn.map((x) => x.replace(/ · \d\d:\d\d · /, ' | ')), ['Message from Beta | the build is green on my side', 'Note from Beta | the docs moved to a new folder', 'Question from Beta | mode']);
   assert.deepEqual(await sticksOut(page, '[data-slot="lane-line"]'), []);
   await shot('others-phone-opened');
   await entries.first().getByRole('button').first().click();
   await page.locator('[data-slot="lane-line"]').getByText('What it said').waitFor();
-  await page.locator('[data-slot="lane-line"]').getByText('the build is green on my side').waitFor();
+  await page.locator('[data-slot="lane-line"]').getByText('the build is green on my side').nth(1).waitFor();
   await shot('others-phone-entry-opened');
 
   // Hide steps hides the agent's steps, not what other chats sent.
