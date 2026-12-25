@@ -92,21 +92,31 @@ export const opened = async (b, id = A) => { const store = createLiveStore(creat
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const distDir = path.join(root, 'apps/web/dist');
 export const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
-// Runs in the page before P9 does. A test's stand-in bridge that leaves the live poll open would put "Cannot reach P9" on the
-// screen 20 s in, so its poll ends empty a little after the wait it asked for, as the daemon's does (which answers first, if
-// real). The open poll is not lost: the next one takes it up, so events the test sends later still arrive. A stand-in that
-// replaces fetch, not window.p9, is not covered, and none here can leave its poll silent on purpose.
+// Runs in the page before P9 does. A test's stand-in (its window.p9.chat, or its fetch) that leaves the live poll open would put
+// "Cannot reach P9" on the screen 20 s in, so its poll ends empty a little after the wait it asked for, as the daemon's does (which
+// answers first, if real). The open poll is not lost: the next one takes it up, so events the test sends later still arrive.
+// No stand-in here can leave its poll silent on purpose.
 const answerPolls = () => {
-  const p9 = window.p9, chat = p9?.chat; if (!chat) return;
-  const LATE = {}; let open = null, newest = 0, last = {};
-  p9.chat = async (action, body, ...rest) => {
-    if (action !== 'events' || !body?.wait || body.only) return chat.call(p9, action, body, ...rest);
-    const n = ++newest, asked = open ?? chat.call(p9, action, body, ...rest); open = null;
-    let timer; const r = await Promise.race([asked, new Promise(res => { timer = setTimeout(res, body.wait + 2000, LATE); })]);
-    clearTimeout(timer);
-    if (r !== LATE) { if (r?.status === 200) last = r.body; return r; }
-    if (n === newest) open = asked;
-    return { status: 200, body: { ...last, events: [], cursor: body.after } };
+  // One caller's polls: ask starts one, read gives an answer's status and body, empty makes the answer that ends one.
+  const relay = () => {
+    const LATE = {}; let open = null, newest = 0, last = {};
+    return async (ask, wait, after, read, empty) => {
+      const n = ++newest, asked = open ?? ask(); open = null;
+      let timer; const r = await Promise.race([asked, new Promise(res => { timer = setTimeout(res, wait + 2000, LATE); })]);
+      clearTimeout(timer);
+      if (r !== LATE) { const got = await read(r); if (got?.status === 200) last = got.body; return r; }
+      if (n === newest) open = asked;
+      return empty({ ...last, events: [], cursor: after });
+    };
+  };
+  const p9 = window.p9, chat = p9?.chat, viaBridge = relay();
+  if (chat) p9.chat = (action, body, ...rest) => action !== 'events' || !body?.wait || body.only ? chat.call(p9, action, body, ...rest)
+    : viaBridge(() => chat.call(p9, action, body, ...rest), body.wait, body.after, r => r, body => ({ status: 200, body }));
+  const real = window.fetch, viaFetch = relay();
+  window.fetch = (url, init) => {
+    const { pathname, searchParams: q } = new URL(url?.url ?? url, location.href), wait = Number(q.get('wait'));
+    return pathname !== '/chat/events' || !wait || q.has('only') ? real.call(window, url, init)
+      : viaFetch(() => real.call(window, url, init), wait, Number(q.get('after')), async r => ({ status: r.status, body: r.ok ? await r.clone().json() : null }), body => Response.json(body));
   };
 };
 // A static server for apps/web/dist and a browser, both closed when the test ends.
