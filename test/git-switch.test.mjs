@@ -158,15 +158,19 @@ test('the Git card\'s Switch branch dialog lists, finds and switches, and says w
       } };
     }, { LIST, HISTORY });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    const shot = async (name) => { if (process.env.GITHUB_ACTIONS) return; await page.waitForTimeout(300); console.log(`P9_SHOT ${name}-${width} ` + (await page.screenshot()).toString('base64')); };
-    const open = async () => {
+    const shot = async (name) => { if (process.env.GITHUB_ACTIONS) return; for (const theme of ['', '-light']) {
+      await page.evaluate((light) => document.documentElement.classList.toggle('dark', !light), !!theme); await page.waitForTimeout(300);
+      console.log(`P9_SHOT ${name}-${width}${theme} ` + (await page.screenshot()).toString('base64'));
+    } await page.evaluate(() => document.documentElement.classList.add('dark')); };
+    const open = async (menu = false) => {
       const panels = page.getByRole('button', { name: 'Open workspace panels', exact: true });
       if (phone && !await page.locator('[data-slot="git-menu"]').isVisible()) await panels.click({ timeout: 15000 });
       await page.locator('[data-slot="git-menu"]').click({ timeout: 15000 });
+      await page.locator('[data-git-item="branches"]').waitFor(); if (menu) await shot('git-switch-menu');
       await page.locator('[data-git-item="branches"]').click();
     };
     const dialog = page.getByRole('dialog', { name: 'Switch branch' }), row = (name) => dialog.locator(`[data-branch="${name}"]`);
-    await open(); await row('main').waitFor();
+    await open(true); await row('main').waitFor();
     assert.deepEqual([await row('main').isDisabled(), await row('checkout-totals').isDisabled(), await row('prices-in-cents').isDisabled()], [true, true, false]);
     assert.match(await row('checkout-totals').innerText(), /Open in \/srv\/work\/card-shop-pr-20/); assert.match(await row('bot/update-1').innerText(), /on GitHub/);
     await dialog.getByText('24 more: type part of a name to find one.').waitFor({ state: 'attached' });
