@@ -44,7 +44,7 @@ test('other chats on a phone: a message, a note and a question sit in one line, 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
   await page.goto(server.origin + '/next/#chat=' + A);
-  const line = page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Other chats · 3 events', exact: true });
+  const line = page.locator('[data-slot="lane-line"]').getByRole('button', { name: 'Back lane · 3 events', exact: true });
   await line.waitFor({ timeout: 30000 });
   assert.equal(await page.locator('[data-slot="lane-line"]').count(), 1);
   // Only the user's own message and the agent's replies are in the thread.
