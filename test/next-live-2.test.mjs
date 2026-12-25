@@ -1648,6 +1648,9 @@ test('/next live: a full-screen artifact keeps its size while it fades out, and 
   assert.deepEqual(await size(), normal, 'from the card to its window');
   await ended();
   await page.setViewportSize({ width: 390, height: 844 });
+  await size();
+  const left = (await view.boundingBox()).x;
+  assert.ok(left >= 0, 'the window is inside the phone-sized screen: ' + left);
   await title('on a phone-sized window');
   await shot('artifact-title-phone');
   assert.deepEqual(errors, []);
