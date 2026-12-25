@@ -33,5 +33,6 @@ export const WHATS_NEW = {
     "A dim picture of space glows slowly behind your chats. Turn it off in Settings > General, under Theme.",
     "Switch a chat to another agent from its Model menu: the conversation stays, and the new agent gets a handover.",
     "With machines linked, a chip in the message box picks where a new chat runs. Hold in Settings keeps a machine out.",
+    "GitHub page: make an issue there. An issue's view edits, labels, assigns, closes and reopens it, or starts a chat on it.",
   ],
 };

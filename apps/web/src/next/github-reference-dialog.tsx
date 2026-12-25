@@ -3,6 +3,7 @@ import { GIT_WHY, METHOD, failText } from "../git-state.mjs"
 import { Artifacts, usePictures, type Artifact } from "./github-artifacts"
 import { GithubChecks, type Check, type ChecksAnswer } from "./github-checks"
 import { GithubComments, type CommentsAnswer } from "./github-comments"
+import { GithubIssue, type IssueAnswer } from "./github-issue"
 import { GithubManage, type ManageAnswer } from "./github-manage"
 import { PersonalMarks } from "./github-marks"
 import { GithubReview, type ReviewAnswer } from "./github-review"
@@ -257,7 +258,7 @@ const WORK_WHY: Record<string, string> = {
   "github-reference-unavailable": "GitHub did not find this pull request.",
 }
 
-function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments, checks, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
+function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, startIssue, comments, checks, unarchive, openChat, read, artifacts, merge, work, say, ask, pane, close, back, openLink, Markdown }: {
   number: number
   /** The chat (or, on the GitHub page, maybe the project) the view was opened from. */
   chat: string
@@ -267,6 +268,10 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
   manage: (act?: object) => Promise<ManageAnswer>
   /** Opened by a stalled row's Continue. */
   carryOn?: boolean
+  /** An issue's words, labels, people and state (github-issue.tsx): the read, or one act. */
+  issue: (act?: object) => Promise<IssueAnswer>
+  /** Opens a new chat with #N in its box; what went wrong, or null. */
+  startIssue: () => Promise<string | null>
   unarchive: (chat: string) => Promise<ReviewAnswer>
   openChat?: (chat: string) => void
   /** Explain and Fix findings: sends the text to the chat; why it was not sent, or null once it was (the view closes).
@@ -469,6 +474,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
             openChat={openChat} refresh={() => setAttempt((n) => n + 1)} found={setSameChat} picked={() => setPicks((n) => n + 1)} />}
           {pull && item.head && !item.kept && <GithubManage key={picks} repo={item.repo} head={item.head} state={item.state} carryOn={carryOn} call={manage} unarchive={unarchive}
             openChat={openChat} refresh={() => setAttempt((n) => n + 1)} startChat={working ? undefined : startWork} />}
+          {!pull && !item.kept && <GithubIssue repo={item.repo} number={number} call={issue} stamp={attempt} refresh={() => setAttempt((n) => n + 1)} startChat={startIssue} />}
           {say && !toFix && <p role="status" data-slot="pr-fix-unread" className="text-sm text-muted-foreground">The newest review’s findings could not be read here, so there is no Fix findings. Open on GitHub shows them.</p>}
           {sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError}</p>}
           {workError && <p role="alert" data-slot="pr-work-error" className="text-sm text-destructive">{workError}</p>}
@@ -529,7 +535,7 @@ export const call = async (action: string, body: { id: string; [k: string]: unkn
 // changing closes the view). A #N reference button in the chat, or the Git card's View PR (the "p9-github" event),
 // opens that number here, and the card's Pull requests (the event with 0) the list; kept out of NextApp so none of it is parsed before /next is usable.
 // Split view's right pane mounts its own (pane), for the #N pressed in it, and so does the GitHub page: what the view sends goes to the chat it was opened from.
-export default function GithubReferences({ chat, project, store, say, ask, onChat, pane, openLink, Markdown, first, carryOn, took }: { chat: string; project?: string | null; store: unknown; say?: (text: string) => Promise<string | null>; ask?: (n: number) => void; onChat?: (id: string) => void; pane?: boolean | "page"; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; carryOn?: boolean; took?: () => void }) {
+export default function GithubReferences({ chat, project, store, say, ask, onChat, onIssue, pane, openLink, Markdown, first, carryOn, took }: { chat: string; project?: string | null; store: unknown; say?: (text: string) => Promise<string | null>; ask?: (n: number) => void; onChat?: (id: string) => void; onIssue?: (chat: string, n: number) => void; pane?: boolean | "page"; openLink: (url: string) => void; Markdown: MarkdownView; first?: number; carryOn?: boolean; took?: () => void }) {
   const [number, setNumber] = React.useState<number | null>(first ?? null)
   const [fromList, setFromList] = React.useState(false)
   const show = (n: number | null, listed = false) => { setNumber(n); setFromList(listed) }
@@ -550,6 +556,13 @@ export default function GithubReferences({ chat, project, store, say, ask, onCha
   return number ? <GithubReferenceDialog key={number} number={number} chat={chat} openChat={onChat && ((id) => { show(null); if (id !== chat || pane === "page") onChat(id) })}
     review={(act) => call("githubReview", { id: chat, number, ...(act && { act }) }) as Promise<ReviewAnswer>}
     manage={(act) => call("githubManage", { id: chat, number, ...(act && { act }) }) as Promise<ManageAnswer>} carryOn={carryOn && number === first}
+    issue={(act) => call("githubIssue", { id: chat, number, ...(act && { act }) }) as Promise<IssueAnswer>}
+    // A new chat in this project with #N in its box; nothing is sent.
+    startIssue={async () => {
+      const made = await (store as { addChat: (o: object) => Promise<string | null> }).addChat({ projectId: project ?? null })
+      if (!made) return "The chat did not start."
+      onIssue?.(made, number); show(null); return null
+    }}
     comments={(act) => call("githubComments", { id: chat, number, ...(act && { act }) }) as Promise<CommentsAnswer>}
     checks={(ask) => call("githubChecks", { id: chat, number, ...ask }) as Promise<ChecksAnswer>}
     // Asked of the machine this view's chat is on: the pull request's chat is there too.

@@ -50,7 +50,7 @@ const reason = (r: ManageAnswer) => { const e = r.body?.error ?? ""
     : e === "chat-working" ? `The chat ${titled(r.body?.chat)} is working on this branch, and a rebase would pull its commits from under it. Wait for it, or use Update branch.`
     : WHY[e] ?? (r.status ? `P9 could not do it (${e || r.status}).` : "P9 did not answer.") }
 
-function Many({ label, now, all, off, set }: { label: string; now: string[]; all: Label[]; off: boolean; set: (name: string, on: boolean) => void }) {
+export function Many({ label, now, all, off, set }: { label: string; now: string[]; all: Label[]; off: boolean; set: (name: string, on: boolean) => void }) {
   const listed = [...all, ...now.filter((n) => !all.some((a) => a.name === n)).map((name) => ({ name, color: null }))]
   return <DropdownMenu>
     <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" className="max-w-full min-w-0 pointer-coarse:h-11" />}>
