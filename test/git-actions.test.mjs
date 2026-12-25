@@ -1241,6 +1241,46 @@ test('Git actions: a long list and a folder in the way still get the message', {
   assert.match(gitSaid({}, { status: r.status, body: r }).txt, /replace p\/ here .*out of the way first; leave the rest of a folder\. Nothing was changed\.$/);
 });
 
+// git drops a staged new file without a word when the incoming commits have a file where its folder is.
+test('Git actions: Pull stops at a staged new file whose folder is a file in the new commits, names it and changes nothing', { timeout: 120000 }, async (t) => {
+  const make = async (theirs) => {
+    const s = await setup(); t.after(() => rm(s.top, { recursive: true, force: true }));
+    const { git, id, repo, bare, top, g } = s, put = async (file, text) => { await mkdir(path.dirname(path.join(repo, file)), { recursive: true }); await writeFile(path.join(repo, file), text); };
+    const other = path.join(top, 'other'); g(top, 'clone', '-q', bare, other); g(other, 'config', 'user.name', 'O'); g(other, 'config', 'user.email', 'o@example.invalid');
+    await mkdir(path.dirname(path.join(other, theirs)), { recursive: true }); await writeFile(path.join(other, theirs), 'theirs\n'); g(other, 'add', '.'); g(other, 'commit', '-qm', 'theirs'); g(other, 'push', '-q', 'origin', 'main');
+    const pull = async () => { const st = await git.status(id); return git.act(id, { action: 'pull', root: st.root, branch: st.branch, head: st.head }); };
+    // Refused, the file named, and the file, the staging and the branch as they were.
+    const kept = async (file) => {
+      const was = [g(repo, 'status', '--porcelain=v2', '--branch', '-uall').replace(/^# branch\.ab.*\n/m, ''), g(repo, 'ls-files', '-s')], r = await pull();
+      assert.equal(await readFile(path.join(repo, file), 'utf8').catch(() => 'gone'), 'mine\n', 'the staged file was lost: ' + JSON.stringify([r.status, r.error]));
+      assert.deepEqual([r.status, r.error, r.files, r.at], [409, 'staged-in-way', [file], [theirs]], JSON.stringify(r));
+      assert.deepEqual([g(repo, 'status', '--porcelain=v2', '--branch', '-uall').replace(/^# branch\.ab.*\n/m, ''), g(repo, 'ls-files', '-s')], was);
+      const said = gitSaid({}, { status: r.status, body: r }); assert.equal(said.level, 'warn'); assert.ok(said.txt.includes(file), said.txt); assert.match(said.txt, /Nothing was changed\.$/);
+    };
+    return { ...s, put, pull, kept };
+  };
+  await t.test('staged, with git add -N, and two folders down', async () => {
+    const { repo, g, put, pull, kept } = await make('notes');
+    await put('notes/today.md', 'mine\n'); g(repo, 'add', 'notes/today.md'); await kept('notes/today.md');
+    g(repo, 'reset', '-q'); g(repo, 'add', '-N', 'notes/today.md'); await kept('notes/today.md');
+    g(repo, 'reset', '-q'); await rm(path.join(repo, 'notes'), { recursive: true }); await put('notes/a/b.md', 'mine\n'); g(repo, 'add', 'notes/a/b.md'); await kept('notes/a/b.md');
+    // Unstaged and out of the way, the same Pull goes through, carrying a staged file with a name that only starts the same.
+    g(repo, 'reset', '-q'); await rm(path.join(repo, 'notes'), { recursive: true }); await put('notes-2/c.md', 'mine\n'); g(repo, 'add', 'notes-2/c.md');
+    const r = await pull(); assert.equal(r.status, 200, JSON.stringify(r));
+    assert.equal(await readFile(path.join(repo, 'notes'), 'utf8'), 'theirs\n'); assert.equal(g(repo, 'status', '--porcelain'), 'A  notes-2/c.md\n');
+  });
+  await t.test('on a branch with no commit yet', async () => {
+    const { repo, g, put, kept } = await make('notes');
+    g(repo, 'rm', '-qrf', '.'); g(repo, 'update-ref', '-d', 'refs/heads/main');
+    await put('notes/today.md', 'mine\n'); g(repo, 'add', 'notes/today.md'); await kept('notes/today.md');
+  });
+  await t.test('the other way round, a staged file where the new commits have a folder', async () => {
+    const { repo, g, put, pull } = await make('notes/today.md');
+    await put('notes', 'mine\n'); g(repo, 'add', 'notes'); const r = await pull();
+    assert.equal(await readFile(path.join(repo, 'notes'), 'utf8').catch(() => 'gone'), 'mine\n', JSON.stringify(r)); assert.deepEqual([r.status, r.error, r.files], [409, 'files-in-way', ['notes']], JSON.stringify(r)); // git itself refuses this one
+  });
+});
+
 test('Git actions: the status read of a partial clone fetches nothing', async (t) => {
   const s = await setup(), marker = path.join(s.top, 'fetched'), PATH = process.env.PATH;
   t.after(async () => { process.env.PATH = PATH; await rm(s.top, { recursive: true, force: true }); });

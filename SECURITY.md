@@ -2788,7 +2788,8 @@ answers whichever screen the window loaded (https or http only).
   `diverged` and keeps them; uncommitted changes the new commits would overwrite make git refuse (409 `pull-dirty`, the
   changes stay), as does an untracked or ignored file they track (409 `files-in-way`, with the names; `--no-overwrite-ignore`,
   and on a branch with no commit yet `git switch -c` to the fetched commit, since a merge there ignores that flag),
-  other uncommitted changes are carried, as git does. Hooks the repository has for a merge run as they
+  and a staged new file whose folder is a file in the new commits, which git would drop without a word (409
+  `staged-in-way`, with the names; P9 compares the staging with the fetched commit itself, just before the move); other uncommitted changes are carried, as git does. Hooks the repository has for a merge run as they
   would in a terminal, but none run for that `git switch -c`: a failing `post-checkout`, which a merge does not run,
   would make a finished Pull read as failed.
 - **View PR reads GitHub through the person's own `gh`.** `GET /chat/:id/git/pr` reads

@@ -54,6 +54,23 @@ const inWay = ({ stderr }) => {
     .flatMap((m) => m[2].split('\n').filter(Boolean).map((l) => l.slice(1) + (m[1] ? '/' : '')));
   return files.length ? files : null;
 };
+// The staged new files (git add -N too) that a Pull to tip would drop: git takes a file the new commits have where such a
+// file's folder is, and says nothing. { files, at: those incoming files }, null for none, or the failed read's { out }.
+async function stagedInWay(cwd, head, tip) {
+  const names = (r) => r.stdout.split('\0').filter(Boolean), added = ['--name-only', '--no-renames', '--diff-filter=A', '-z'];
+  const mine = await look(cwd, head ? ['diff-index', '--cached', '--ita-visible-in-index', ...added, head, '--'] : ['ls-files', '-z']);
+  if (mine.code !== 0) return mine;
+  const deep = names(mine).filter((f) => f.includes('/'));
+  if (!deep.length) return null; // the usual Pull reads no further
+  const theirs = await look(cwd, head ? ['diff-tree', '-r', ...added, head, tip, '--'] : ['ls-tree', '-r', '-z', '--name-only', '--full-tree', tip]);
+  if (theirs.code !== 0) return theirs;
+  // Windows and macOS hold Notes and notes as one name.
+  const fold = (f) => process.platform === 'win32' || process.platform === 'darwin' ? f.toLowerCase() : f;
+  const come = new Map(names(theirs).map((f) => [fold(f), f]));
+  const over = (f) => { for (let i = f.indexOf('/'); i > 0; i = f.indexOf('/', i + 1)) { const at = come.get(fold(f.slice(0, i))); if (at) return at; } };
+  const files = deep.filter(over);
+  return files.length ? { files, at: [...new Set(files.map(over))] } : null;
+}
 export const ghWhy = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
 export const ghApi = (args, options) => run('gh', ['api', '--hostname', 'github.com', ...args], options);
 const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
@@ -849,6 +866,9 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
       // ponytail: a switch in the milliseconds between this check and git merge's own locks is not caught.
       const again = await read(cwd, f.github);
       if (again.error || again.branch !== b.branch || again.head !== b.head) return { status: 409, body: { error: 'branch-moved', done: ['fetch'], now: again.branch ?? null } };
+      const staged = await stagedInWay(cwd, st.head, tip);
+      if (staged?.files) return refuse(409, 'staged-in-way', { ...staged, done: ['fetch'] });
+      if (staged) return { status: 409, body: { error: 'step-failed', step: 'merge', output: staged.out, done: ['fetch'] } };
       stillAuthorized();
       // On a branch with no commit yet, git merge replaces an ignored file whatever the flag says; making the branch at the
       // fetched commit does not, and carries or refuses staged and untracked files as the merge does.

@@ -162,6 +162,10 @@ export function failText(r) {
     return `Git would replace ${b.files.slice(0, 3).join(', ')}${n > 3 ? ' and more' : ''} here with the incoming ${one ? 'version' : 'versions'}. `
       + (dirs ? 'Move your ignored or untracked files out of the way first; leave the rest of a folder.' : `Move or rename ${one ? 'it' : 'them'} first.`) + ' Nothing was changed.';
   }
+  if (b.error === 'staged-in-way' && b.files?.length) {
+    const few = (l) => l.slice(0, 3).join(', ') + (l.length > 3 ? ' and more' : ''), it = b.files.length === 1 ? 'it' : 'them';
+    return `Your staged ${few(b.files)} would be lost: the new commits have a file where ${b.files.length === 1 ? 'its folder is' : 'their folders are'} (${few(b.at)}). Unstage ${it} and move ${it} out of the way first. Nothing was changed.`;
+  }
   return named(b) ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
     : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
     : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : b.step === 'merge-pr' ? 'GitHub did not merge it: ' + said : b.step === 'ready' ? 'GitHub did not mark it ready: ' + said : `The ${b.step} step failed: ${said}`);
