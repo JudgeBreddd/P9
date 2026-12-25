@@ -129,6 +129,8 @@ export function ModelMenu({
   const [railFilter, setRailFilter] = React.useState<string>("favorites")
   const [showMore, setShowMore] = React.useState(false)
   const [permOpen, setPermOpen] = React.useState(false)
+  // The menu opens on the chat's own agent, which scrolls its name into view in a long list.
+  const own = React.useRef<HTMLButtonElement>(null)
 
   // A value no row offers (a model the agent no longer lists) is named as it is, never as another row.
   const currentModel = models.find((m) => m.id === config.modelId) ?? (config.modelId ? { name: config.modelId } : undefined)
@@ -180,6 +182,7 @@ export function ModelMenu({
 
       <PopoverContent
         data-slot="model-menu-popover"
+        initialFocus={own}
         side="top"
         align="start"
         sideOffset={8}
@@ -218,6 +221,7 @@ export function ModelMenu({
               return (
                 <Button
                   key={ag.id}
+                  ref={ag.id === config.agentId ? own : undefined}
                   type="button"
                   variant="ghost"
                   size="xs"
