@@ -638,9 +638,6 @@ const PHONE_TABS: { id: "chat" | "usage" | "files" | "terminal" | "bento"; label
   { id: "bento", label: "Bento", Icon: LayoutGridIcon },
 ]
 
-// A preview opens above the cards, whose reading place is held (hold-place.mjs): it is brought into view when it opens.
-const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" })
-
 function readCardHidden(): CardSection[] {
   if (typeof window === "undefined") return []
   try {
@@ -2920,7 +2917,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         )}
         {/* First, so a page is read whole at the top of the stack, not under the cards. */}
         {preview && (
-          <div key={preview.n} ref={intoView} className={wrapClass}>
+          <div className={wrapClass}>
             <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
           </div>
         )}

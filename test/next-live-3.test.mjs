@@ -888,11 +888,22 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   const last = () => page.evaluate(() => window.asks.at(-1));
   await page.locator('[data-macro-id="m-lint"]').waitFor({ timeout: 15000 });
   assert.equal(await page.locator('[data-macro-id="m-lint"] [data-slot="macro-preview"]').count(), 0, 'a macro with no preview address has no Open preview');
-  // Open preview on run: the run starts, then the panel opens and the view is asked to load over the area.
+  // Open preview on run: the run starts, then the panel opens and the view is asked to load over the area. It opens above
+  // the cards, so a stack scrolled down to its last macro comes up to show it.
+  await page.setViewportSize({ width: 1440, height: 420 });
+  const scrolled = () => page.evaluate(() => Math.round(document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop));
+  await page.evaluate(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; box.scrollTop += document.querySelector('[data-macro-id="m-serve"]').getBoundingClientRect().top - box.getBoundingClientRect().top - 40; });
+  await page.waitForTimeout(200);
+  assert.ok(await scrolled() > 40, 'the cards are scrolled: ' + await scrolled());
   await page.locator('[data-macro-id="m-serve"] button').first().click();
   await panel.getByText('Preview · Serve').waitFor();
+  await page.waitForTimeout(400);
+  const shown = await panel.boundingBox();
+  assert.ok(shown.y >= 0 && shown.y < 200, 'the panel is in view: ' + JSON.stringify(shown) + ', scrolled ' + await scrolled());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(400);
   await page.waitForFunction(() => window.asks.some(a => a.visible && a.reload));
-  const box = await area.boundingBox(), first = await page.evaluate(() => window.asks.find(a => a.visible));
+  const box = await area.boundingBox(), first = await page.evaluate(() => ({ ...window.asks.findLast(a => a.visible), reload: window.asks.find(a => a.visible).reload }));
   assert.deepEqual(first, { visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), reload: true }, 'the view lies exactly over the area and loads the page');
   assert.ok(box.height >= 300, 'tall enough to read a page: ' + box.height);
   assert.ok(first.y + first.height <= 900 && first.x + first.width <= 1440, 'the view stays inside the window: ' + JSON.stringify(first));
