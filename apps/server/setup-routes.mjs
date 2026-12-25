@@ -317,6 +317,14 @@ export function setupRoutes(outer) {
     try { stopped = outer.idleStop().length; } catch { /* saved all the same: the next check tries again */ }
     return c.json({ minutes, choices: STOP_MINUTES, stopped });
   });
+  // Settings > Chats: "Wake a chat when its PR has news" (pr-wake.mjs), on unless turned off.
+  outer.api.get('/pr-wake', (c) => c.json({ on: outer.prWake.on() }));
+  outer.api.post('/pr-wake', async (c) => {
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on') return c.json({ error: 'bad-request' }, 400);
+    const r = outer.prWake.setOn(body.on);
+    return r.error ? c.json({ error: 'bad-request' }, 400) : c.json(r);
+  });
   // Settings > Chats, "Memory P9 may use": { percent }, 0 for Automatic. The p9.slice file is the one record.
   outer.api.get('/memory-limit', async (c) => c.json(await describeLimit(await outer.memoryRoom())));
   outer.api.post('/memory-limit', async (c) => {

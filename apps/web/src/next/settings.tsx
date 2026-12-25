@@ -12,7 +12,8 @@ import type { SkillsApi } from "./project-skills"
 import { say } from "./say"
 import { openSetup } from "./setup-open"
 import { MAINTENANCE, NIGHTLY_NOTE, opens, updateLine } from "../maintenance.mjs"
-import { serviceNote } from "../wiz-err.mjs"
+import { WIZ_ERR } from "../wiz-err.mjs"
+import { serviceNote } from "./service-note.mjs"
 import { PING_NOTE } from "../helpers.mjs"
 import { FILE_PROTECTION_RISK, serverUpdateNotice } from "../../../../packages/protocol/index.mjs"
 import { phoneRequest } from "./phone-chat.mjs"
@@ -253,7 +254,7 @@ const service = async (repair: boolean, setBusy: Busy) => {
   setBusy(repair ? "mtRepair" : "mtRestart")
   const r = await (repair ? p9().repairService() : p9().restartService()).catch(() => ({ error: (repair ? "repair" : "restart") + "-failed" }))
   setBusy(null)
-  const note = serviceNote(r, repair)
+  const note = serviceNote(r, repair, WIZ_ERR)
   if (note) say(note, true)
 }
 const rebuild = async (setBusy: Busy) => {
