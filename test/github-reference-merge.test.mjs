@@ -139,9 +139,9 @@ test('after new commits refuse a merge, the PR viewer reads the PR again and pin
 });
 
 test('merge confirmation appears above review controls with focus, and step-failed shows GitHub refusal text', { timeout: 60000 }, async (t) => {
-  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { openDist, LIST, HISTORY, smallButtons } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
-  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, hasTouch: true });
   const repo = 'example/shop', sha = 'a'.repeat(40);
   const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13.' } } } : e);
   await page.addInitScript(({ LIST, history, repo, sha }) => {
@@ -179,6 +179,7 @@ test('merge confirmation appears above review controls with focus, and step-fail
     await page.waitForTimeout(300);
     console.log('P9_SHOT pr-view-merge-confirm-desktop-dark ' + (await page.screenshot()).toString('base64'));
   }
+  assert.deepEqual(await smallButtons(confirm.getByRole('button')), []);
   await confirm.getByRole('button', { name: 'Confirm merge' }).click();
   await dialog.locator('[data-slot="pr-merge-error"]').filter({ hasText: 'GitHub did not merge it: Required status check missing' }).waitFor();
   await page.close();

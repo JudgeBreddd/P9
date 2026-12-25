@@ -579,7 +579,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !item && <div>
           <p role="alert">{messages[error ?? ""] ?? "GitHub did not answer."}</p>
-          <Button type="button" variant="outline" size="sm" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
+          <Button type="button" variant="outline" size="sm" className={TAP} onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button>
         </div>}
         {item && <>
           {/* An issue read just now has its own row, with the link last in it. */}
@@ -602,17 +602,17 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
             <p className="text-sm">{METHOD[mergeAsk.method]} #{number} into <b>{mergeAsk.base}</b> on <b>{mergeAsk.repo}</b>.</p>
             <p className="text-xs text-muted-foreground">GitHub will merge commit <code>{mergeAsk.prHead.slice(0, 7)}</code> if it is still the pull request’s head.</p>
             <div className="flex gap-2">
-              <Button type="button" size="sm" disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
+              <Button type="button" size="sm" className={TAP} disabled={merging} onClick={() => void sendMerge(mergeAsk)}>{merging ? "Merging…" : "Confirm merge"}</Button>
               {/* Focus lands on Cancel: a second Enter on "Merge pull request…" must never merge. */}
-              <Button type="button" variant="ghost" size="sm" autoFocus disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
+              <Button type="button" variant="ghost" size="sm" className={TAP} autoFocus disabled={merging} onClick={() => setMergeAsk(null)}>Cancel</Button>
             </div>
           </section>}
           {mergeError && <p role="alert" data-slot="pr-merge-error" className="shrink-0 text-sm text-destructive">{mergeError}</p>}
           {merged && <p role="status" className="shrink-0 text-sm">Merged pull request #{number}.</p>}
-          {!!toFix?.length && <ul aria-label="Findings to fix" data-slot="pr-open-findings" className="flex max-h-36 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-border px-3 py-2 text-xs">
+          {!!toFix?.length && <ul aria-label="Findings to fix" data-slot="pr-open-findings" className="flex max-h-36 shrink-0 flex-col gap-1 pointer-coarse:gap-2 overflow-y-auto rounded-lg border border-border px-3 py-2 text-xs">
             {toFix.map((f) => { const [, folder, name, line] = /^(.*\/)?(.*?)(:\d+)?$/.exec(f.file ?? "") ?? []; return <li key={f.n} className="flex items-baseline gap-2">
               <span className="w-4 shrink-0 text-right font-mono text-muted-foreground tabular-nums">{f.n}</span>
-              {f.file && <Button type="button" variant="ghost" size="xs" className="h-auto min-w-0 shrink gap-0 p-0 font-mono text-link sm:max-w-[60%]" onClick={() => jump(f.file!)}>
+              {f.file && <Button type="button" variant="ghost" size="xs" className={cn("h-auto min-w-0 shrink gap-0 p-0 font-mono text-link sm:max-w-[60%]", TAP)} onClick={() => jump(f.file!)}>
                 {/* The folder part gives way first, then the file's name; the line number, which says where, is never cut. Not
                     a cut from the front by text direction: browsers do not agree on which end of the path that keeps. */}
                 {folder && <span className="truncate">{folder}</span>}
@@ -660,7 +660,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
               {patch.body?.truncated && <p className="text-xs text-muted-foreground">Showing the first part of the diff.</p>}
             </div> : patch ? <div className="flex flex-col items-start gap-2">
               <p role="alert">The diff could not be loaded.</p>
-              <Button type="button" variant="outline" size="sm" disabled={loadingDiff} onClick={() => void loadDiff()}>Retry</Button>
+              <Button type="button" variant="outline" size="sm" className={TAP} disabled={loadingDiff} onClick={() => void loadDiff()}>Retry</Button>
             </div> : <p role="status">Loading diff…</p>)}
             {tab === "commits" && (!item.commits ? <p className="text-muted-foreground">Commits unavailable.</p>
               : <ul className="flex flex-col">{item.commits.length === 100 && <li className="py-1.5 text-xs text-muted-foreground">Showing the first 100 commits.</li>}{item.commits.map((c) => <li key={c.sha} className="flex items-baseline gap-2 border-b border-border/60 py-1.5">
@@ -671,7 +671,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
             {tab === "artifacts" && (artList ? <Artifacts list={artList} head={item.head} url={item.url} number={artNumber} choose={setArtNumber} pictures={pictures} openLink={openLink} Markdown={Markdown} />
               : <div className="flex flex-col items-start gap-2">
                 <p role="alert">{messages[art?.body?.error ?? ""] ?? "GitHub did not answer."}</p>
-                <Button type="button" variant="outline" size="sm" disabled={readingArt} onClick={() => setArtAttempt((n) => n + 1)}>{readingArt ? "Reading GitHub…" : "Retry"}</Button>
+                <Button type="button" variant="outline" size="sm" className={TAP} disabled={readingArt} onClick={() => setArtAttempt((n) => n + 1)}>{readingArt ? "Reading GitHub…" : "Retry"}</Button>
               </div>)}
           </div>
         </>}
