@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, prMark, openPr, pushWhy, newBranchText, prRow, prTask } from '../apps/web/src/git-state.mjs';
+import { quickAction, menuItems, onDefault, GIT_WHY, viewPr, prFor, prMark, openPr, pushWhy, newBranchText, prRow, prTask, gitSaid } from '../apps/web/src/git-state.mjs';
 import { authority } from '../apps/server/authority.mjs';
 import { createGit, parsePorcelain, githubRepo, LIMITS, prHover } from '../apps/server/git-actions.mjs';
 
@@ -1166,6 +1166,45 @@ test('Git actions: Switch to main leaves a detached HEAD for the default branch,
   g(repo, 'switch', '-q', '--detach'); g(repo, 'branch', '-q', '-D', 'main');
   st = await git.status(id); r = await sw(st);
   assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(g(repo, 'rev-parse', '--abbrev-ref', 'main@{upstream}').trim(), 'origin/main');
+});
+
+// git replaces an ignored file without a word when the other side tracks that name, so a .env could be lost.
+async function ignoredSetup(t) {
+  const s = await setup(); t.after(() => rm(s.top, { recursive: true, force: true }));
+  const { repo, bare, top, g } = s, put = (file, text) => writeFile(path.join(repo, file), text);
+  await put('.gitignore', '.env\nlocal.json\n'); g(repo, 'add', '.gitignore'); g(repo, 'commit', '-qm', 'ignore'); g(repo, 'push', '-q'); const old = s.head();
+  // Upstream's main starts to track both ignored names.
+  const other = path.join(top, 'other'); g(top, 'clone', '-q', bare, other); g(other, 'config', 'user.name', 'O'); g(other, 'config', 'user.email', 'o@example.invalid');
+  await writeFile(path.join(other, '.env'), 'THEIRS=1\n'); await writeFile(path.join(other, 'local.json'), '{}\n');
+  g(other, 'add', '-f', '.env', 'local.json'); g(other, 'commit', '-qm', 'tracks them'); g(other, 'push', '-q', 'origin', 'main');
+  const env = () => readFile(path.join(repo, '.env'), 'utf8');
+  // Refused, each file named, and the files, the commit and the tree as they were.
+  const kept = async (r, files) => {
+    assert.equal(await env(), 'MINE=1\n', 'the ignored file was replaced');
+    assert.deepEqual([r.status, r.error, r.files, s.head(), g(repo, 'status', '--porcelain')], [409, 'files-in-way', files, old, ''], JSON.stringify(r));
+    const said = gitSaid({}, { status: r.status, body: r });
+    assert.equal(said.level, 'warn'); for (const f of files) assert.ok(said.txt.includes(f), said.txt); assert.match(said.txt, /Nothing was changed\.$/);
+  };
+  return { ...s, put, old, env, kept, gone: (file) => rm(path.join(repo, file)) };
+}
+
+test('Git actions: Pull stops at an ignored file the new commits track, names it and changes nothing', { timeout: 60000 }, async (t) => {
+  const { git, id, root, put, env, kept, gone } = await ignoredSetup(t);
+  const pull = async () => { const st = await git.status(id); return git.act(id, { action: 'pull', root, branch: st.branch, head: st.head }); };
+  await put('.env', 'MINE=1\n'); await kept(await pull(), ['.env']);
+  await put('local.json', '[]\n'); await kept(await pull(), ['.env', 'local.json']);
+  // Out of the way: the same Pull goes through.
+  await gone('.env'); await gone('local.json'); const r = await pull();
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(await env(), 'THEIRS=1\n');
+});
+
+test('Git actions: Switch to main stops at an ignored file main tracks, names it and changes nothing', { timeout: 60000 }, async (t) => {
+  const { git, id, repo, g, old, put, env, kept, gone } = await ignoredSetup(t);
+  g(repo, 'pull', '-q', '--ff-only'); g(repo, 'switch', '-q', '--detach', old); await put('.env', 'MINE=1\n');
+  const sw = async () => git.act(id, { action: 'switch-main', root: (await git.status(id)).root });
+  await kept(await sw(), ['.env']); assert.equal((await git.status(id)).branch, null);
+  await gone('.env'); const r = await sw();
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.git.branch, 'main'); assert.equal(await env(), 'THEIRS=1\n');
 });
 
 test('Git actions: the status read of a partial clone fetches nothing', async (t) => {

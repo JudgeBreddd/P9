@@ -43,6 +43,14 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
 // Reads: no hooks, no fsmonitor, no optional locks, and no transport at all (an empty allowlist wins over every
 // protocol setting the repository has), so a partial clone missing a blob fails the read instead of fetching it.
 const QUIET = ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'protocol.allow=never'];
+// The untracked files a refused switch or merge named as in its way (with --no-overwrite-ignore, ignored ones too), or null:
+// git's own list, one name a line after a tab. A refusal that also names the person's changes is not only theirs.
+const inWay = (out) => {
+  if (/Your local changes to the following files would be overwritten/.test(out)) return null;
+  const files = [...out.matchAll(/^error: (?:The following untracked working tree files would be |Updating the following directories would lose untracked files)[^\n]*\n((?:\t[^\n]*\n)+)/gm)]
+    .flatMap((m) => m[1].split('\n').filter(Boolean).map((l) => l.slice(1)));
+  return files.length ? files : null;
+};
 export const ghWhy = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
 export const ghApi = (args, options) => run('gh', ['api', '--hostname', 'github.com', ...args], options);
 const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
@@ -682,10 +690,10 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
 
   // body: { action: 'pull', root, branch, head (what the card showed) }. Fetches the upstream's branch, then moves this
   // branch to it only by a fast-forward (git merge --ff-only, as a terminal pull --ff-only: changes in the working tree
-  // that the new commits touch make git refuse, the rest are carried). Never a merge commit or a rebase: a branch with
+  // that the new commits touch make git refuse, as an ignored file they track does; the rest are carried). Never a merge commit or a rebase: a branch with
   // its own commits the upstream lacks is refused (409 diverged) and keeps everything.
   // Switch to main: a detached HEAD back onto the default branch (main when P9 cannot tell), only from a clean tree, so
-  // nothing the person has is carried over or lost. No local branch of that name: git makes it from the remote's.
+  // nothing the person has is carried over or lost; an ignored file that branch tracks stops it. No local branch of that name: git makes it from the remote's.
   async function switchMain(id, b) {
     if (!str(b.root, 4096)) return refuse(400, 'bad-root');
     const f = await folderOf(id); if (!f.cwd) return f;
@@ -708,7 +716,9 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
       const wt = await look(cwd, ['worktree', 'list', '--porcelain']);
       if (wt.code === 0 && wt.stdout.split('\n').includes('branch refs/heads/' + to)) return refuse(409, 'branch-elsewhere');
       stillAuthorized();
-      const r = await run('git', ['switch', '--no-recurse-submodules', to], { cwd, timeout: LIMITS.actionMs });
+      const r = await run('git', ['switch', '--no-recurse-submodules', '--no-overwrite-ignore', to], { cwd, timeout: LIMITS.actionMs });
+      const files = r.code !== 0 && inWay(r.out);
+      if (files) return refuse(409, 'files-in-way', { files });
       if (r.code !== 0) return { status: 409, body: { error: 'step-failed', step: 'switch', output: r.out, done: [] } };
       const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['switch'], branch: to, git: now.error ? null : now } };
@@ -835,7 +845,9 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
       const again = await read(cwd, f.github);
       if (again.error || again.branch !== b.branch || again.head !== b.head) return { status: 409, body: { error: 'branch-moved', done: ['fetch'], now: again.branch ?? null } };
       stillAuthorized();
-      const m = await run('git', ['merge', '--ff-only', '--no-squash', '--no-autostash', '--no-edit', '--no-stat', tip], { cwd, timeout: LIMITS.actionMs, env: { GIT_EDITOR: ':' } });
+      const m = await run('git', ['merge', '--ff-only', '--no-squash', '--no-autostash', '--no-edit', '--no-stat', '--no-overwrite-ignore', tip], { cwd, timeout: LIMITS.actionMs, env: { GIT_EDITOR: ':' } });
+      const files = m.code !== 0 && inWay(m.out);
+      if (files) return refuse(409, 'files-in-way', { files, done: ['fetch'] });
       if (m.code !== 0) return { status: 409, body: { error: /would be overwritten|untracked working tree files/i.test(m.out) ? 'pull-dirty' : 'step-failed', step: 'merge', output: m.out, done: ['fetch'] } };
       const now = await read(cwd, f.github);
       return { status: 200, body: { done: ['fetch', 'merge'], from: st.head, to: tip, git: now.error ? null : now } };

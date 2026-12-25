@@ -149,6 +149,10 @@ export function newBranchText(b, to) {
 // A failed step says which and what git said (a push's hook or the remote's refusal is in git's own words).
 export function failText(r) {
   const b = r.body ?? {}, said = String(b.output || '').trim().split('\n').slice(-3).join(' ').slice(0, 300) || 'no output';
+  if (b.error === 'files-in-way' && b.files?.length) {
+    const n = b.files.length, one = n === 1;
+    return `Git would replace ${b.files.slice(0, 3).join(', ')}${n > 3 ? ` and ${n - 3} more` : ''} here with the incoming ${one ? 'version' : 'versions'}. Move or rename ${one ? 'it' : 'them'} first. Nothing was changed.`;
+  }
   return GIT_WHY[b.error] ?? (b.error !== 'step-failed' ? 'Git action failed (' + (b.error || r.status) + ').'
     : b.step === 'index' ? 'Your staging was not updated to match it: ' + said : b.step === 'hook' ? 'A commit hook refused it: ' + said
     : b.step === 'push' ? 'The push failed: ' + said : b.step === 'fetch' ? 'Fetching the upstream failed: ' + said : b.step === 'merge' ? 'Git did not fast-forward: ' + said : b.step === 'pr' ? 'GitHub did not open the pull request: ' + said : b.step === 'merge-pr' ? 'GitHub did not merge it: ' + said : b.step === 'ready' ? 'GitHub did not mark it ready: ' + said : `The ${b.step} step failed: ${said}`);
