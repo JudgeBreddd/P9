@@ -2006,8 +2006,8 @@ test('/next: with P9 open in two windows, a chat cleared or opened in one leaves
   await two.counted(0);
   const draws = await two.page.evaluate(() => window.draws);
   assert.ok(draws <= 5, `the other window drew ${draws} times for one Dismiss all`);
-  // Both still hear of the next one.
-  for (const w of [one, two]) await w.page.evaluate(e => window.push(e), ev(10, id(5), 'turn-end', { stopReason: 'end_turn' }));
+  // The next one to finish shows in both, though only the first window has heard of it.
+  await one.page.evaluate(e => window.push(e), ev(10, id(5), 'turn-end', { stopReason: 'end_turn' }));
   await one.counted(1); await two.counted(1);
   assert.deepEqual(errors, []);
 });
