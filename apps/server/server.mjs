@@ -21,7 +21,7 @@ import { SETTINGS, SPACES_DIR, activeOnly, pickedText } from './mission-fields.m
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
 import { createCommunity } from './community.mjs';
-import { createChat } from './chat.mjs';
+import { createChat, STOP_AFTER } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
 import { chatSlice, idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
@@ -41,6 +41,7 @@ import { createGit, ghApi, ghWhy, githubCheckout } from './git-actions.mjs';
 import { createGithubCache } from './github-cache.mjs';
 import { createPrChecks } from './pr-checks.mjs';
 import { createPrComments } from './pr-comments.mjs';
+import { createPrManage } from './pr-manage.mjs';
 import { createPrReview } from './pr-review.mjs';
 import { previewSock } from './preview-sock.mjs';
 import { createAuth, SESSION_MS } from './auth.mjs';
@@ -278,10 +279,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const github = createGithubCache({ db: ledger.db, gh: ghApi, why: ghWhy, changed: chat.wakeAll });
   chat.githubCache(github);
   chat.projectsChanged(github.relinked);
-  const git = createGit({ link: chat.macroLink, cache: github, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
+  const git = createGit({ link: chat.macroLink, cache: github, chatOf: (...pr) => prReview.find(...pr).chat, stopAfter: () => chat.stopAfter() || STOP_AFTER, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const prComments = createPrComments({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request comments
   const prChecks = createPrChecks({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request checks
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
+  const prManage = createPrManage({ chat, linkedRepo: git.linkedRepo, find: prReview.find, allOn: prReview.allOn, wrote: github.wrote }); // SECURITY.md § Managing a pull request
   const machine = createMachine({ db: ledger.db, version: VERSION });
   let links = null;
   const makeAuth = () => {
@@ -997,6 +999,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/github/:number/review', async (c) => reply(c, await prReview.read(c.req.param('id'), c.req.param('number'))));
   api.post('/chat/:id/github/:number/review', async (c) => reply(c,
     await prReview.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
+  // The PR's labels, people, state and branch, and Continue (SECURITY.md § Managing a pull request): the desktop and a
+  // signed-in phone, no MCP tool.
+  api.get('/chat/:id/github/:number/manage', async (c) => reply(c, await prManage.read(c.req.param('id'), c.req.param('number'))));
+  api.post('/chat/:id/github/:number/manage', async (c) => reply(c,
+    await prManage.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   // Its review threads and comments, and the user's Reply, Resolve, Comment and 👍 (SECURITY.md § Pull request comments).
   api.get('/chat/:id/github/:number/comments', async (c) => reply(c, await prComments.read(c.req.param('id'), c.req.param('number'))));
   api.post('/chat/:id/github/:number/comments', async (c) => reply(c,

@@ -247,6 +247,8 @@
   "pr-checks.test.mjs": 6,
   "pr-comments-view.test.mjs": 24,
   "pr-comments.test.mjs": 3,
+  "pr-manage-view.test.mjs": 13,
+  "pr-manage.test.mjs": 6,
   "pr-marks-view.test.mjs": 31,
   "pr-review-view.test.mjs": 19,
   "pr-review.test.mjs": 6,
