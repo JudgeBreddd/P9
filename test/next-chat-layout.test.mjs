@@ -417,7 +417,7 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   await page.getByRole('dialog', { name: 'Chats' }).waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('dialog', { name: 'Chats' }).waitFor({ state: 'detached' });
+  assert.equal(await drawerGone(page), 0, 'the drawer is gone in a wide window');
   const beforeDrag = await page.evaluate(() => Number(localStorage.getItem('p9-next-sidebar-width')));
   await scriptedDrag(120, 10);
   const afterDrag = await page.evaluate(() => Number(localStorage.getItem('p9-next-sidebar-width')));
