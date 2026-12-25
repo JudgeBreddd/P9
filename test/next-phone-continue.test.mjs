@@ -358,6 +358,33 @@ test('a touch phone\'s /next edits a message where it waits with Save and Cancel
   assert.deepEqual(errors, []);
 });
 
+// A save with no sure answer is remembered with the edit; a later save whose code did not load keeps that, so the note still
+// says the words may have gone when the message leaves.
+test('a phone\'s /next edit that may already be saved still says so after a save whose code did not load', { timeout: 120000 }, async (t) => {
+  // The service worker would serve the file past page.route.
+  const { server, page, errors, chat } = await phone(t, 'next-held-lost', undefined, { hasTouch: true, serviceWorkers: 'block' });
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'gate' })).status, 202);
+  await page.getByText('gating', { exact: true }).waitFor({ timeout: 20000 });
+  const { held } = (await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'then fix the docs', when: 'queue' })).body;
+  const editor = page.locator('[data-slot="held-edit"]'), lost = () => page.evaluate(([k, h]) => JSON.parse(localStorage.getItem(k) ?? '{}')[h]?.lost, ['p9-next-held-edits:' + chat, held]);
+  await page.route('**/held-text', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'daemon-unavailable' }) }));
+  await page.getByRole('button', { name: 'Edit it where it waits' }).click();
+  await editor.fill('then fix the tests');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText('got no sure answer').waitFor({ timeout: 20000 });
+  assert.equal(await lost(), 'then fix the tests');
+  await page.route(/\/store-clicks[-.][^/]*\.js(\?.*)?$/, (route) => route.abort());
+  await page.reload();
+  await editor.waitFor({ timeout: 20000 });
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByText('was not saved (this part of P9 did not load; if P9 was updated, reload the page). It is still open.').waitFor({ timeout: 10000 });
+  await shot(page, 'phone-held-edit-no-code');
+  assert.equal(await lost(), 'then fix the tests', 'still marked as maybe saved');
+  assert.equal((await server.desk('/chat/' + chat + '/unhold', 'POST', { held, drop: true })).status, 200);
+  await page.getByText('it may have gone with these words', { exact: false }).waitFor({ timeout: 20000 });
+  assert.deepEqual(errors, []);
+});
+
 // An edited message needs its sender and its editor: a phone revoked (or locked) while the message waits stops the one it worded and
 // the one it sent, whoever touched it last, and nothing else in the queue.
 test('a phone revoked while messages wait sends neither the one it edited nor the one it sent', { timeout: 120000 }, async (t) => {

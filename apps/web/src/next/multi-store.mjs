@@ -34,6 +34,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   const askOwner = new Map(); // askId -> machineId
   let activeOwner = catalog.primary().id;
   let farSay = null; // why another machine did not make the last New chat, until a chat is opened or New chat is pressed again
+  let picking = null; // the empty chat a machine pick is starting again: one at a time
   let stopped = false;
 
   const emit = () => {
@@ -64,6 +65,20 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   };
 
   const ownerStore = () => storeFor(activeOwner) ?? primaryStore;
+  // The list says connected from its last check; a machine whose own store has since stopped hearing from it is down.
+  const down = (id) => !!storeFor(id)?.getState(false).live?.offline;
+  // The machines that can take a new chat now: connected, not on hold, and still answering. The one rule for New chat,
+  // a pick and the chip's list. This page's own machine stays in while it does not answer (a restart): New chat then
+  // says so here, and does not start on a machine nobody picked.
+  const takers = () => catalog.connectable().filter((m) => m.local || !down(m.id));
+  // Where New chat with no project starts: the machine picked in the box's chip on this device while it can take one,
+  // else this page's own machine, else the first that can.
+  // ponytail: no automatic fallback by weight or load; a pick that cannot take the chat is passed over for this page's own.
+  const newChatStore = () => {
+    const can = takers(), want = catalog.picked();
+    const m = can.find((x) => x.id === want) ?? can.find((x) => x.local) ?? can[0];
+    return (m && storeFor(m.id)) ?? primaryStore;
+  };
   primaryStore.setDrawn?.(() => ownerStore() === primaryStore);
   const rank = (st, id) => ({ moving: 2, moved: 0 })[st?.moveOf?.(id)?.state] ?? 1;
 
@@ -137,7 +152,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       for (const p of base.archivedProjects ?? []) projectOwner.set(p.id, pId);
       askOwner.clear();
       for (const a of primaryStore.allOpenAsks?.() ?? base.openAsks ?? []) askOwner.set(a.id, pId);
-      return { ...base, machines };
+      return { ...base, machines, chatsIn: machines.every((m) => m.local) };
     }
 
     const activeSt = ownerStore();
@@ -151,6 +166,11 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     askOwner.clear();
 
     const mergedChats = [];
+    const gone = new Set();
+    // chatsIn: every listed machine's chats are in the list (none connecting, offline, too old or not read yet), so a chat
+    // that is not there is gone. Until then a kept box whose chat is missing may be another machine's, and is not dropped.
+    // ponytail: a machine that stays offline keeps the boxes of chats deleted elsewhere until a later load.
+    let chatsIn = machines.every((m) => m.local || secondaries.has(m.id));
     const mergedProjects = [];
     const mergedArchived = [];
     const seenProjects = new Set();
@@ -159,6 +179,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     for (const [mId, st] of allStores()) {
       const m = catalog.get(mId);
       const s = st === activeSt ? activeState : st === primaryStore ? primaryState : st.getState(false);
+      if (s.live?.offline && !m?.local) gone.add(mId);
+      if (!s.live?.ready) chatsIn = false;
       for (const c of s.chats ?? []) {
         // A chat sent to another machine is on both under one id: one row, the copy that can still go on. While it moves that
         // is the paused one, which finishes or ends the move; after it, the one that did not move away.
@@ -170,10 +192,14 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         chatOwner.set(c.id, mId);
         mergedChats.push({
           ...c,
+          // The folder picker shows this page's own machine's folders, so only its chats offer it.
+          folderPick: !!c.folderPick && st === primaryStore,
           machineId: mId,
           machineName: m?.name ?? mId,
           machineIcon: m?.icon ?? 'server',
           machineKind: m?.kind ?? 'server',
+          // A machine pick is starting this empty chat again: said above the box, as a new folder or agent is.
+          ...(c.id === picking && { pickNote: 'Changing over… Your message waits in the box.' }),
         });
       }
       for (const p of s.projects ?? []) {
@@ -225,7 +251,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       openAsks: mergedAsks,
       projects: mergedProjects,
       archivedProjects: mergedArchived,
-      machines,
+      chatsIn,
+      // down: connected in the list, and not answering now (the chip says Offline and will not pick it).
+      machines: gone.size ? machines.map((m) => (gone.has(m.id) ? { ...m, down: true } : m)) : machines,
     };
   }
 
@@ -365,9 +393,11 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     async reload() {
       await Promise.all(allStores().map(([, st]) => st.reload?.().catch(() => null)));
     },
-    // A new chat starts on the machine its project is on, whichever chat is showing, and is opened as one here is (quiet: not).
+    // A new chat starts on the machine its project is on, whichever chat is showing; one given a folder and no project,
+    // where the open chat is (the folder was made there); with neither, on the machine picked in the box's chip
+    // (newChatStore). It is opened as one here is (quiet: not).
     async addChat(opts = {}) {
-      const st = opts.projectId ? resolveProjectStore(opts.projectId) : ownerStore();
+      const st = opts.projectId ? resolveProjectStore(opts.projectId) : typeof opts.folder === 'string' ? ownerStore() : newChatStore();
       farSay = null;
       const id = await st.addChat(opts);
       if (opts.quiet || st === ownerStore()) return id;
@@ -375,8 +405,42 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       else { farSay = st.getState(false).live?.error ?? null; emit(); }
       return id;
     },
+    // The agents a new chat can start with: those of the machine it will start on (its project's, else the picked one),
+    // not the open chat's.
+    newChatAgents: (projectId) => (projectId ? resolveProjectStore(projectId) : newChatStore()).startable?.() ?? [],
+    // The box's machine chip on an empty chat: the chat starts again on the picked machine, as a new folder or agent
+    // starts an empty chat again (live-store replace), and the pick is kept for this device's next New chat. The box's
+    // draft and files move first (onReplaced), then the new chat is shown, and the empty one goes if it is still empty.
+    // A chat opened while the other machine answered stays open: the new one is in the list.
+    // false: nothing changed (not an empty chat, or the machine cannot take one: offline, too old, on hold).
+    async pickMachine(chatId, machineId) {
+      const from = findChatOwner(chatId), old = from && storeFor(from), to = storeFor(machineId);
+      if (picking || !old || !to || !takers().some((m) => m.id === machineId)) return false;
+      if (from === machineId) { catalog.pick(machineId); return true; }
+      const empty = () => !!old.getState(false).chats?.find((c) => c.id === chatId)?.fresh;
+      if (!empty()) return false;
+      picking = chatId; farSay = null; emit();
+      try {
+        const id = await to.addChat({ quiet: true });
+        if (!id) {
+          farSay = to.newWhy?.() ?? to.getState(false).live?.error ?? `${catalog.get(machineId)?.name ?? 'That machine'} did not start the chat. Try again.`;
+          return false;
+        }
+        // A message sent while the other machine answered: the chat stays where it is, and the one just made goes.
+        if (!empty()) { void to.dropEmpty?.(id); return false; }
+        catalog.pick(machineId);
+        await Promise.all([...hookFns.onReplaced].map((fn) => Promise.resolve(fn(chatId, id)).catch(() => {})));
+        if (ownerStore() === old && old.getState(false).activeChatId === chatId) api.selectChat(id);
+        void old.dropEmpty?.(chatId);
+        return true;
+      } finally { picking = null; emit(); }
+    },
+    // Split view's other pane reads its chat's own store, so what the merged state adds for the box is added here: the
+    // chat's machine and the machines, for its chip, and the folder picker only on this page's own machine.
     view(chatId, pick) {
-      return resolveChatStore(chatId).view(chatId, pick);
+      const st = resolveChatStore(chatId), v = st.view(chatId, pick), mId = findChatOwner(chatId) ?? primaryId();
+      const add = (s) => ({ ...s, machines: catalog.list(), chats: s.chats?.map((c) => (c.id === chatId ? { ...c, machineId: mId, folderPick: !!c.folderPick && st === primaryStore } : c)) });
+      return new Proxy(v, { get: (t, k) => (k === 'getState' ? () => add(t.getState()) : k === 'subscribe' ? (fn) => t.subscribe((s) => fn(add(s))) : t[k]) });
     },
     stop() {
       stopped = true;
