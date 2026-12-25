@@ -3819,7 +3819,7 @@ test('/next: words typed with no chat open go along to the new chat, however lat
       if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT words-stay-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
       assert.equal(await box.inputValue(), 'x', `${at}: the words stay when another window's chat comes in`);
       if (!phone) { // the list's refresh button reads everything again
-        await page.getByRole('button', { name: /^(Refresh|Reload|Read)/ }).first().click();
+        await page.getByRole('button', { name: 'Reload chats', exact: true }).click();
         await page.waitForFunction(() => window.calls.filter(([a]) => a === 'list').length > 1);
         await page.waitForTimeout(300);
         assert.equal(await box.inputValue(), 'x', `${at}: the words stay when the list is read again`);
