@@ -416,10 +416,21 @@ body.kbd .next-phone-nav { display: none; }
 }
 /* In the phone's Changes view they sit above its foot: Push is the next press after "Committed". */
 body:has([data-slot="changes"]) [data-slot="toast-viewport"] { bottom: calc(env(safe-area-inset-bottom) + 3.5rem); }
+/* On a phone one fades in and out where it stays, not across the bottom tabs (one swiped away goes with the finger), and
+   one leaving takes no tap. Usage, Files and Bento have them just above the tabs, which go while a keyboard is up. */
+body:has([data-slot="phone-nav"]) [data-slot="toast-viewport"] {
+  [data-slot="toast"]:is([data-starting-style], [data-ending-style]) { opacity: 0; }
+  [data-slot="toast"]:is([data-starting-style], [data-ending-style]:not([data-swipe-direction])) { transform: none; }
+  [data-slot="toast"][data-ending-style] { pointer-events: none; }
+  /* Free to grow, so its height is measured again when a text shortened above a keyboard is whole again. */
+  [data-slot="toast-content"]:not([data-behind]:not([data-expanded])) { height: auto; min-height: 100%; }
+}
+body:not(.kbd):has([data-slot="phone-nav"]):not(:has([data-slot="chat-dock"], [data-slot="dev-terminal"])) [data-slot="toast-viewport"] { bottom: calc(env(safe-area-inset-bottom) + 3.75rem); }
 /* In a phone's chat they are at the top of what is visible, as the phone's own are, and stack downward: the message box
-   grows (a suggested reply, a file) and an Ask's answers are right above it, so no place down there stays clear. One
-   fades in and out where it stays; one leaving, and the strip under one that keeps a stack open for a mouse, take no tap. */
-body:has([data-slot="phone-nav"]):has([data-slot="chat-dock"]) [data-slot="toast-viewport"] {
+   grows (a suggested reply, a file) and an Ask's answers are right above it, so no place down there stays clear. So too on Terminal,
+   whose keys are its last row, and on every page while a keyboard is up: an iPhone's lies over the page's bottom. The strip
+   under one that keeps a stack open for a mouse takes no tap. */
+body:has([data-slot="phone-nav"]):is(.kbd, :has([data-slot="chat-dock"], [data-slot="dev-terminal"])) [data-slot="toast-viewport"] {
   top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) + 0.5rem);
   bottom: auto;
   [data-slot="toast"] { top: 0; bottom: auto; --peek: -0.75rem; --shrink: 0; --offset-y: calc(var(--toast-offset-y) + var(--toast-index) * var(--gap) + var(--toast-swipe-movement-y)); }
@@ -427,9 +438,6 @@ body:has([data-slot="phone-nav"]):has([data-slot="chat-dock"]) [data-slot="toast
   /* Little is visible above a keyboard: a long text waits until it is down. */
   &:is(body.kbd *) [data-slot="toast"] { height: auto; }
   &:is(body.kbd *) [data-slot="toast-description"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  [data-slot="toast"]:is([data-starting-style], [data-ending-style]) { opacity: 0; }
-  [data-slot="toast"]:is([data-starting-style], [data-ending-style]:not([data-swipe-direction])) { transform: none; }
-  [data-slot="toast"][data-ending-style] { pointer-events: none; }
 }
 
 /* The app window draws its own minimize, maximize and close buttons over the top bar's right end (the window-controls

@@ -17,6 +17,7 @@ import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
 import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, listDef, listMark, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 import { readPhoneCache, writePhoneCache } from './phone-cache.mjs';
+import { shownChat } from './phone-chat.mjs';
 const PHONE_TAIL = 30;
 const isRemotePhone = () => !globalThis.window?.p9?.chat && !!globalThis.document?.querySelector?.('meta[name="p9-remote"]');
 
@@ -514,7 +515,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
+    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -1085,8 +1086,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: a turn that ended in the gap leaves no unseen mark, and a message handed back in it does not go back in the box.
   let catching = null;
   const catchUp = () => catching ||= (async () => {
-    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : pick()); }
+    if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : shownChat.typed ? null : pick()); }
   })().finally(() => { catching = null; });
+  // The saved list's chat with its message box, or a field in its thread (a question's), in use is a chat you chose: the fresh
+  // list opens no other. A tap counts too: on an iPhone a button takes no focus.
+  const inBox = e => { if (e.target?.closest?.('[data-slot="chat-dock"], [data-thread-chat] :is(input, textarea)')) userPicked = true; };
   const run = async () => {
     // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.
     if (isRemotePhone()) {
@@ -1102,6 +1106,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           chats.set(c.id, s);
         }
         cachedConvs = cached.conversations;
+        for (const on of ['focusin', 'pointerdown']) globalThis.document?.addEventListener(on, inBox);
         const pick0 = pick();
         if (pick0) active = pick0;
         emit();
@@ -1109,11 +1114,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       loadProjects(); loadAgents(); loadProfiles();
     }
     while (!(await readNow())) await pause(2000);
+    for (const on of ['focusin', 'pointerdown']) globalThis.document?.removeEventListener(on, inBox);
     if (stopped) return;
     error = null; if (!ready) setTimeout(drainAll); ready = true;
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
     readArchived();
-    show(userPicked && chats.has(active) ? active : pick()); flushNew();
+    // A New chat already asked for, with words typed: no other chat is shown first, the words stay in view until it opens.
+    show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : pick()); flushNew();
     setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
@@ -1279,7 +1286,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (stopped) { newBusy = false; return null; }
       // A failed read keeps the last good one (the old screen keeps its read); with none, the chat starts on its agent's own.
       if (d?.status === 200 && d.body && typeof d.body === 'object') starts = d.body;
-      const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null, mode };
+      const op = crypto.randomUUID(), m = making = { op, agent, def: starts?.[agent] ?? null, id: null, mode, quiet };
       return call('create', { op, provider: agent, ...(project && { project }), ...(title && { title }), ...(asFront && { front: true }), ...(typeof folder === 'string' && { folder }) }).then(r => {
         newBusy = false;
         const id = r?.status === 201 && r.body?.conversation;
@@ -1300,6 +1307,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // a pick made in the chat after is never overwritten.
   const claim = (m, id) => {
     const s = chats.get(id); m.id = id; if (making === m) making = null;
+    // Words typed while no chat was open are this chat's (box ''): the page moves them before its row is drawn, as for a replaced chat.
+    if (!m.quiet) swappers.forEach(fn => fn('', id));
     if (s) { s.modePick = m.mode; saved(s, m.def); } // live() drops a mode the agent does not list
   };
   // An empty chat moved to an agent by name takes them too (switch-store.mjs replace).

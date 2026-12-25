@@ -2,7 +2,7 @@
 // are in pr-manage.test.mjs): Update branch, Continue, labels, people, draft, close and reopen.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist, sticksOut, LIST, HISTORY, B } from './next-live-shared.mjs';
+import { openDist, smallButtons, sticksOut, LIST, HISTORY, B } from './next-live-shared.mjs';
 
 const HEAD = 'a'.repeat(40), OLD = { id: B, title: 'Old chat', archived: false };
 const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false, author: 'sam',
@@ -31,7 +31,7 @@ async function openPr(t, { server, browser }, { manage = {}, phone = false } = {
     } };
   }, { list: LIST.map((c) => c.id === B ? { ...c, project: 'p1' } : c), history: HISTORY.map((e) => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Look at #13.' } } } : e), pull: PULL, manage: { ...MANAGE, ...manage } });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first(), slot = (name) => dialog.locator(`[data-slot="${name}"]`);
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: /^#13( \(open\))?$/ }).first(), slot = (name) => dialog.locator(`[data-slot="${name}"]`);
   // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
   for (let left = 6; ; left--) {
     if (!await dialog.count()) await link.click({ timeout: 15000 });
@@ -116,6 +116,7 @@ test('labels, people, draft and close on a phone: one act each, close asks first
   const p = await openPr(t, await openDist(t), { phone: true }), more = p.box('Labels, people and state');
   await p.button('Manage').click();
   await more.getByText('Also asked: shop/crew').waitFor();
+  assert.deepEqual(await smallButtons(more.getByRole('button')), []);
   await more.getByRole('button', { name: /^Labels/ }).click();
   await p.page.getByRole('menuitemcheckbox', { name: 'checkout' }).waitFor();
   await p.shot('pr-manage-labels-phone');
@@ -131,11 +132,32 @@ test('labels, people, draft and close on a phone: one act each, close asks first
   assert.match(await p.box('Confirm close').innerText(), /Close #13 Fix card checkout in example\/shop as sam, without merging it\?/);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-manage-close-phone');
+  assert.deepEqual(await smallButtons(p.box('Confirm close').getByRole('button')), []);
   await p.now({ state: 'CLOSED' });
   await p.button('Close it').click();
   await more.getByRole('button', { name: 'Reopen' }).waitFor();
+  assert.deepEqual(await smallButtons(more.getByRole('button', { name: 'Reopen' })), []);
   assert.equal(await p.button('Continue…').count(), 0);
   const repo = 'example/shop';
   assert.deepEqual(await p.acts(), [{ act: 'label', name: 'checkout', on: true, repo }, { act: 'reviewer', name: 'ann', on: true, repo }, { act: 'draft', repo }, { act: 'close', repo }, { act: 'close', repo, confirm: 'tok' }]);
   assert.deepEqual(p.errors, []);
+});
+
+test('Continue on a phone: its buttons are the small size, with room around them for a finger', { timeout: 90000 }, async (t) => {
+  const dist = await openDist(t), p = await openPr(t, dist, { phone: true });
+  await p.button('Continue…').click();
+  await p.box('Continue').getByRole('button', { name: 'Send' }).waitFor();
+  assert.deepEqual(await smallButtons(p.box('Continue').getByRole('button', { name: /^(Send|Cancel)$/ })), []);
+  assert.deepEqual(await smallButtons(p.box('Continue').getByRole('button', { name: 'Old chat' }), 24), []);
+  await p.shot('pr-continue-phone');
+  const a = await openPr(t, dist, { phone: true, manage: { chat: { ...OLD, archived: true } } }), un = a.box('Continue').getByRole('button', { name: 'Unarchive' });
+  await a.button('Continue…').click();
+  await un.waitFor();
+  assert.deepEqual(await smallButtons(un), []);
+  const q = await openPr(t, dist, { phone: true, manage: { chat: null } });
+  await q.button('Start a chat…').click();
+  const start = q.box('Continue').getByRole('button', { name: 'Start a chat', exact: true });
+  await start.waitFor();
+  assert.deepEqual(await smallButtons(start), []);
+  assert.deepEqual([...p.errors, ...a.errors, ...q.errors], []);
 });

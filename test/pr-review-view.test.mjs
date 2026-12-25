@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { openDist, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
+import { openDist, smallButtons, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
 
 const HEAD = 'a'.repeat(40), MOVED = 'b'.repeat(40);
 const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false, author: 'sam',
@@ -37,7 +37,7 @@ async function openPr(t, { server, browser }, { review = {}, phone = false, pull
     } };
   }, { list: LIST.map(c => c.id === B ? { ...c, project: 'p1' } : c), history, pull: { ...PULL, ...pull }, review: { ...REVIEW, ...review } });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: /^#13( \(open\))?$/ }).first();
   // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
   for (let left = 6; ; left--) {
     if (!await dialog.count()) await link.click({ timeout: 15000 });
@@ -171,20 +171,24 @@ test('auto-merge: off with its reason, on with Turn off, and said when new commi
   assert.deepEqual([...p.errors, ...on.errors], []);
 });
 
-test('on a phone the review fits, with full-size touch targets', { timeout: 90000 }, async (t) => {
+test('on a phone the review fits, its buttons are the small size, with room around them for a finger', { timeout: 90000 }, async (t) => {
   const p = await openPr(t, await openDist(t), { phone: true, review: { ...THEIRS, reviewed: { verdict: 'approve', current: true } }, pull: { author: 'ann' } });
   await p.shot('pr-review-phone');
   await p.slot('pr-verdicts').getByRole('button', { name: 'Approve' }).tap();
-  const small = await p.slot('pr-review-box').getByRole('button').evaluateAll(bs => bs.filter(b => b.offsetHeight < 44).map(b => b.textContent));
-  const radios = await p.slot('pr-review-box').getByRole('radio').evaluateAll(bs => bs.filter(b => b.offsetHeight < 44).map(b => b.textContent));
-  assert.deepEqual([...small, ...radios], []);
+  const box = p.slot('pr-review-box');
+  for (const role of ['button', 'radio']) assert.deepEqual(await smallButtons(box.getByRole(role)), []);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-review-approve-phone');
   await p.replies(confirm({ steps: ['github', 'chat'], chatTitle: 'Old chat' }));
   await p.button('Send…').tap();
   await p.button('Confirm and send').waitFor();
+  assert.deepEqual(await smallButtons(box.getByRole('button')), []);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-review-confirm-phone');
+  await p.replies({ status: 409, body: { error: 'pr-moved' } });
+  await p.button('Confirm and send').tap();
+  await p.button('Refresh').waitFor();
+  assert.deepEqual(await smallButtons(p.button('Refresh')), []);
   assert.deepEqual(p.errors, []);
 });
 
