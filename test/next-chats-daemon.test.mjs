@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const call = (instance, route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
@@ -22,8 +22,7 @@ async function open(t, instance) {
   await mkdir(profile, { recursive: true }); await versionSeen(profile);
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), sleep(15000)]); proc.kill(); });
+  instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });
@@ -279,11 +278,11 @@ test('/next desktop: the terminal is one of P9\'s own tmux shells through the de
 });
 
 test('/next desktop: with no terminal backend the terminal says so with the reason, and Refresh says the same', { timeout: 120000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--terminal-platform', 'darwin'] }));
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--terminal-platform', 'none'] }));
   const { page, shot } = await open(t, instance);
   await page.locator('[data-slot="sidebar-footer"], [data-sidebar="footer"]').getByRole('button', { name: 'Terminal' }).click();
   const dock = page.locator('[data-slot="dev-terminal"]'), state = page.locator('[data-slot="dev-terminal-state"]');
-  const reason = "Terminal isn't available on this computer yet: P9 has no terminal for macOS yet.";
+  const reason = "Terminal isn't available on this computer yet: P9 has no terminal for this system yet.";
   await dock.getByText(reason).waitFor({ timeout: 15000 });
   const seen = async () => [await state.innerText(), (await dock.innerText()).replace(/\u00a0/g, ' ')];
   const first = await seen();
@@ -292,7 +291,7 @@ test('/next desktop: with no terminal backend the terminal says so with the reas
   await shot('next-terminal-unavailable');
   await dock.getByRole('button', { name: 'Refresh', exact: true }).click(); await sleep(500);
   assert.deepEqual(await seen(), first, 'Refresh says the same');
-  assert.deepEqual(await call(instance, '/terminals', 'POST', {}), { error: 'terminal-unavailable', reason: 'P9 has no terminal for macOS yet.' });
+  assert.deepEqual(await call(instance, '/terminals', 'POST', {}), { error: 'terminal-unavailable', reason: 'P9 has no terminal for this system yet.' });
   console.log('PASS /next terminal, no backend: ' + JSON.stringify(first));
 });
 

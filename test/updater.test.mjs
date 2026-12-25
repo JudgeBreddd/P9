@@ -24,12 +24,17 @@ test('updates are off for a source checkout, a build with no feed, another syste
   assert.equal(offReason({ ...on, platform: 'linux', env: { APPIMAGE: '/x/P9.AppImage' } }), null);
   assert.equal(offReason({ ...on, packaged: false }), 'source checkout');
   assert.equal(offReason({ ...on, resources: bare }), 'this build has no update feed');
-  assert.equal(offReason({ ...on, platform: 'darwin' }), 'not built for this system');
+  assert.equal(offReason({ ...on, platform: 'darwin' }), null);
+  assert.equal(offReason({ ...on, platform: 'freebsd' }), 'not built for this system');
   assert.equal(offReason({ ...on, platform: 'linux' }), 'not the AppImage');
   // Off means electron-updater is never loaded.
   let loaded = false;
   const off = await startUpdater({ app: { isPackaged: false }, version: '1.0.0', log() {}, resources, platform: 'win32', env: {}, load: () => { loaded = true; } });
   assert.deepEqual(off.check(), { state: 'off', current: '1.0.0', available: null, reason: 'source checkout', nightly: false, percent: null });
+  // A Mac's app that P9 cannot replace where it is (mac.mjs) is off too, with the reason in words.
+  const placed = await startUpdater({ app: { isPackaged: true }, version: '1.0.0', log() {}, resources, platform: 'darwin', env: {},
+    place: async () => 'P9 is not in Applications', load: () => { loaded = true; } });
+  assert.deepEqual([placed.read().state, placed.read().reason], ['off', 'P9 is not in Applications']);
   assert.equal(loaded, false);
 });
 
@@ -69,6 +74,16 @@ test('states follow electron-updater; install runs only once a download is ready
   fake.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED\n<html>...'));
   assert.deepEqual(updates.read(), { state: 'error', current: '1.0.0', available: '1.0.1', reason: 'net::ERR_INTERNET_DISCONNECTED', nightly: false, percent: null });
   assert.ok(lines.includes('state ready 1.0.1'));
+});
+
+test('a Mac says in words that the newest version has no Mac download; elsewhere a missing feed keeps its own message', async () => {
+  const missing = Object.assign(new Error('Cannot find latest-mac.yml in the latest release artifacts (https://example.invalid): HttpError: 404\n  at x'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' });
+  for (const [platform, reason] of [['darwin', 'the newest version has no Mac download yet'], ['win32', missing.message.split('\n')[0]]]) {
+    const fake = new EventEmitter();
+    const updates = await startUpdater({ app: { isPackaged: true }, version: '1.0.0', log() {}, resources: await feed(), platform, env: {}, place: async () => null, load: async () => fake });
+    fake.emit('error', missing);
+    assert.deepEqual([updates.read().state, updates.read().reason], ['error', reason], platform);
+  }
 });
 
 // The window is told each change of state and each new whole percent, so the sidebar's arrow can fill without asking.
@@ -203,6 +218,13 @@ test('the merged latest.yml lists both Windows installers and keeps the first on
   assert.deepEqual(merged.files.map((file) => file.sha512), ['x64-hash', 'arm64-hash']);
   assert.equal(merged.path, 'p9-event-horizon-0.1.6-windows-x64.exe');
   assert.equal(merged.version, '0.1.6');
+  // A Mac's file names two: the .zip the updater takes, which is the top level's, and the .dmg.
+  const mac = (arch, chip) => yaml.dump({ version: '0.1.6', files: [{ url: `p9-event-horizon-0.1.6-mac-${arch}.zip`, sha512: arch + '-zip', size: 7 }, { url: `p9-event-horizon-0.1.6-mac-${chip}.dmg`, sha512: arch + '-dmg', size: 8 }],
+    path: `p9-event-horizon-0.1.6-mac-${arch}.zip`, sha512: arch + '-zip', releaseDate: '2026-10-24T00:00:00.000Z' }, { lineWidth: 8000, noRefs: true });
+  const both = yaml.load(mergeLatest([mac('x64', 'intel'), mac('arm64', 'apple-chip')]));
+  assert.deepEqual(both.files.map((file) => [file.url, file.sha512, file.size]), [['p9-event-horizon-0.1.6-mac-x64.zip', 'x64-zip', 7], ['p9-event-horizon-0.1.6-mac-intel.dmg', 'x64-dmg', 8],
+    ['p9-event-horizon-0.1.6-mac-arm64.zip', 'arm64-zip', 7], ['p9-event-horizon-0.1.6-mac-apple-chip.dmg', 'arm64-dmg', 8]]);
+  assert.deepEqual([both.path, both.sha512], ['p9-event-horizon-0.1.6-mac-x64.zip', 'x64-zip']);
   assert.throws(() => mergeLatest([latest('x64'), latest('arm64').replace('0.1.6', '0.1.5')]), /latest-yml-versions-differ/);
   assert.throws(() => mergeLatest([latest('x64'), 'version: 0.1.6\n']), /latest-yml-unreadable/);
 });

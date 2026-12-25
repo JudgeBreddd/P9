@@ -215,7 +215,9 @@ test('O267b: an Interrupt held while a start sets its model is handed back when 
 
 test('O267b: a handed-back message another chat sent says who sent it', async (t) => {
   const { chat, dir, id, until, started } = await setup(t, 'o267b-from');
-  const other = (await chat.create({ provider: 'claude' })).conversation;
+  // Its own worker: a chat that neither started this one nor was started by it cannot cut in.
+  const other = (await chat.create({ provider: 'claude' }, undefined, { parent: id })).conversation;
+  assert.ok(other);
   await writeFile(path.join(dir, 'slow-config'), '3000');
   const first = chat.prompt(id, { text: 'on haiku', model: 'haiku' });
   await started();
@@ -292,6 +294,20 @@ test('O267b: another chat\'s message revoked during the start snapshot is handed
 
 // O273: the agent lock is set through the one per-session chain of settings. The three cases below fail without it.
 const said = (text) => (e) => e.type === 'update' && e.data?.content?.text === text;
+
+test('a mode restore refused after a read-only answer is shown in the chat', async (t) => {
+  const { chat, dir, id, seen, until } = await setup(t, 'solo-mode-restore');
+  const refused = path.join(dir, 'fail-mode');
+  await writeFile(refused, 'default');
+  const { promise: reply, resolve: end } = Promise.withResolvers();
+  assert.equal((await chat.prompt(id, { text: 'mode' }, undefined, undefined, { end })).status, 202);
+  assert.deepEqual(await reply, { reply: 'mode:plan' });
+  await until((e) => e.type === 'error' && /could not restore Manual mode/.test(e.data.message), 'the failed mode restore');
+  await writeFile(refused, '');
+  const from = seen.at(-1).cursor;
+  assert.equal((await chat.prompt(id, { text: 'mode' })).status, 202);
+  await until((e) => e.cursor > from && said('mode:default')(e), 'the next turn restored Manual');
+});
 
 // Case 1: two toggles overlap. The older one's set fails (the adapter refuses the writable mode); the newer lock's own
 // set, behind it on the chain, decides. The chat is not stopped, and its next prompt runs in the no-write mode.

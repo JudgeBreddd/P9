@@ -95,6 +95,30 @@ function Asks() {
   </>
 }
 
+// A PR's news wakes its chat (server pr-wake.mjs). Its words stay in this chunk: delegation.mjs loads at startup.
+const WAKE = {
+  title: 'Wake a chat when its PR has news',
+  note: 'News is checks finishing, a merge conflict, or a review or comment from someone with write access. P9 then sends the chat a message and it carries on, idle or stopped for sitting idle. Each wake is a turn on your usage, and costs more when the chat has been quiet for over an hour. At most 6 a day for one pull request without a message from you. A chat\'s menu turns it off for that chat.',
+  none: 'Wake on PR news: the P9 this window is on does not have it yet.',
+  failed: 'Wake on PR news: P9 did not answer. Open Settings again to retry.',
+}
+const wakeCall = (on?: boolean): Promise<any> => ownCall("prWake", on === undefined ? {} : { on })
+function PrWake() {
+  const [on, setOn] = React.useState<boolean | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => {
+    wakeCall().then((r: any) => { if (r?.status === 200) setOn(r.body.on === true); else setNote(r?.status === 404 ? WAKE.none : WAKE.failed) }, () => setNote(WAKE.failed))
+  }, [])
+  const change = async (want: boolean) => {
+    const r = await wakeCall(want).catch(() => null)
+    if (r?.status === 200) { setOn(r.body.on); setNote("") } else setNote(CHATS.notSaved)
+  }
+  return <>
+    <Box title={WAKE.title} note={WAKE.note} on={on === true} busy={on === null} change={change} />
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </>
+}
+
 // The agent's guess at the next message in the empty box. codex: Codex's own switch, hidden on a P9 without it.
 type Guesses = { on: boolean; codex?: boolean }
 const guessCall = (body: Partial<Guesses> = {}): Promise<any> => ownCall("nextMessage", body)
@@ -111,6 +135,29 @@ function NextMessage() {
   return <>
     <Box title="Suggest my next message" note={CHATS.guess} on={set?.on === true} busy={set === null} change={(on) => change({ on })} />
     {typeof set?.codex === "boolean" && <Box title="Suggest my next message in Codex chats" note={CHATS.guessCodex} on={set.codex} busy={false} change={(codex) => change({ codex })} />}
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </>
+}
+
+// Whether chats a usage limit stopped go on by themselves (the daemon's GET and POST /limit-resume).
+const LIMIT = {
+  note: "When a usage limit stops a chat, it carries on by itself after the limit resets. You can still resume or cancel each chat.",
+  none: "Resume chats when usage resets: the P9 this window is on does not have it yet.",
+  failed: "Resume chats when usage resets: P9 did not answer. Open Settings again to retry.",
+}
+const limitCall = (body: { on?: boolean } = {}): Promise<any> => ownCall("limitResume", body)
+function LimitResume() {
+  const [on, setOn] = React.useState<boolean | null>(null)
+  const [note, setNote] = React.useState("")
+  React.useEffect(() => {
+    limitCall().then((r: any) => { if (r?.status === 200) setOn(r.body.on); else setNote(r?.status === 404 ? LIMIT.none : LIMIT.failed) }, () => setNote(LIMIT.failed))
+  }, [])
+  const change = async (want: boolean) => {
+    const r = await limitCall({ on: want }).catch(() => null)
+    if (r?.status === 200) { setOn(r.body.on); setNote("") } else setNote(CHATS.notSaved)
+  }
+  return <>
+    <Box title="Resume chats when usage resets" note={LIMIT.note} on={on === true} busy={on === null} change={change} />
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
 }
@@ -198,16 +245,30 @@ function Front() {
 
 type Archive = { hours: number; choices: number[]; days?: number; dayChoices?: number[]; archived?: number }
 type Idle = { minutes: number; choices: number[]; stopped?: number }
+type Limit = { kind: string; percent: number; max: string | null; automatic: { percent: number; bytes: number }; choices: { percent: number; bytes: number }[] }
+const limitText = (c: { percent: number; bytes: number }) => `${c.percent}% (${(c.bytes / 2 ** 30).toFixed(1)} GB)`
+// The values the row offers. A limit P9 did not set shows as itself, and a percentage between two steps keeps its own line.
+function limitChoices(l: Limit | null): [string, string][] {
+  if (!l) return [["0", "Automatic"]]
+  if (l.kind === "none") return [["0", "Not set"]]
+  if (l.kind === "env" || l.kind === "other") return [["0", l.max === "infinity" || !l.max ? "No limit" : l.max]]
+  const rows = l.choices.some((c) => c.percent === l.percent) || !l.percent ? l.choices
+    : [...l.choices, { percent: l.percent, bytes: (l.automatic.bytes / l.automatic.percent) * l.percent }].sort((a, b) => a.percent - b.percent)
+  return [["0", `Automatic: ${limitText(l.automatic)}`], ...rows.map((c) => [String(c.percent), limitText(c)] as [string, string])]
+}
 function Chats() {
   const [archive, setArchive] = React.useState<Archive | null>(null)
   const [none, setNone] = React.useState("") // "none": this P9 has no such route; "failed": no answer
   const [archiveNote, setArchiveNote] = React.useState("")
   const [idle, setIdle] = React.useState<Idle | null>(null)
   const [idleNote, setIdleNote] = React.useState("")
+  const [limit, setLimit] = React.useState<Limit | null>(null)
+  const [limitNote, setLimitNote] = React.useState("")
   // Read once per opening of Settings: a P9 without the routes, or one that failed, is not asked again in a loop.
   React.useEffect(() => {
     ownCall("autoArchive", {}).then((r: any) => { if (r?.status === 200) setArchive(r.body); else setNone(r?.status === 404 ? "none" : "failed") }, () => setNone("failed"))
     ownCall("idleStop", {}).then((r: any) => { if (r?.status === 200) setIdle(r.body); else setIdleNote(r?.status === 404 ? CHATS.idleNone : CHATS.idleFailed) }, () => setIdleNote(CHATS.idleFailed))
+    ownCall("memoryLimit", {}).then((r: any) => { if (r?.status === 200) setLimit(r.body); else setLimitNote(r?.status === 404 ? CHATS.memoryNone : CHATS.memoryFailed) }, () => setLimitNote(CHATS.memoryFailed))
   }, [])
   const hours = async (h: number) => {
     const r = await ownCall("autoArchive", { hours: h }).catch(() => null)
@@ -221,6 +282,11 @@ function Chats() {
     const r = await ownCall("idleStop", { minutes: m }).catch(() => null)
     if (r?.status === 200) { setIdle(r.body); setIdleNote(r.body.stopped ? CHATS.stopped(r.body.stopped) : "") } else setIdleNote(CHATS.notSaved)
   }
+  const memory = async (percent: number) => {
+    const r = await ownCall("memoryLimit", { percent }).catch(() => null)
+    if (r?.status === 200) { setLimit(r.body); setLimitNote("") } else setLimitNote((CHATS.memoryErrors as Record<string, string>)[r?.body?.error] ?? CHATS.notSaved)
+  }
+  const fixed = limit ? (CHATS.memoryKinds as Record<string, string>)[limit.kind] : ""
   return (
     <div data-slot="settings-chats" className="flex flex-col divide-y divide-border">
       <Heading title="Chats" info={CHATS.info} />
@@ -236,6 +302,12 @@ function Chats() {
         <Pick label="Stop idle chats after" value={String(idle?.minutes ?? 61)} off={!idle}
           choices={(idle?.choices ?? [61]).map((m) => [String(m), minutesText(m)] as [string, string])} change={(v) => minutes(Number(v))} />
       </Row>
+      <PrWake />
+      <Row title="Memory P9 may use" note={limit?.kind === "none" ? fixed : fixed ? `${CHATS.memory} ${fixed}` : CHATS.memory}>
+        <Pick label="Memory P9 may use" value={String(limit && !fixed ? limit.percent : 0)} off={!limit || !!fixed}
+          choices={limitChoices(limit)} change={(v) => memory(Number(v))} />
+      </Row>
+      <LimitResume />
       <NextMessage />
       <Asks />
       <Workers />
@@ -243,6 +315,7 @@ function Chats() {
       {!archive && <Note>{none === "none" ? CHATS.none : none ? CHATS.failed : "Reading from P9…"}</Note>}
       {archiveNote && <Note alert={archiveNote === CHATS.notSaved}>{archiveNote}</Note>}
       {idleNote && <Note alert={idleNote === CHATS.notSaved}>{idleNote}</Note>}
+      {limitNote && <Note alert={limitNote !== CHATS.memoryNone && limitNote !== CHATS.memoryFailed}>{limitNote}</Note>}
     </div>
   )
 }

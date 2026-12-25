@@ -227,6 +227,15 @@ for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.m
   });
 }
 
+test('a worker waiting for its usage limit to reset keeps its lead running, stopped itself or not', async () => {
+  for (const [limit, live, want] of [[{ waiting: true }, false, []], [{ waiting: true }, true, ['worker']], [{ waiting: false }, false, ['lead']], [null, false, ['lead']]]) {
+    const chats = [{ id: 'lead' }, { id: 'worker', parent: 'lead', limit }].map((c) => ({ ...c, provider: 'claude', used: 0, state: 'idle', archived: false }));
+    const chat = { stopAfter: () => 61, idleLive: () => (live ? ['lead', 'worker'] : ['lead']), list: () => chats, isLive: (id) => id === 'lead' || live, info: () => ({ state: 'idle' }), stopIdle: () => true };
+    const db = { prepare: () => ({ get: () => undefined, all: () => [] }) };
+    assert.deepEqual(idleStop({ chat, db, now: Date.now() }), want, JSON.stringify([limit, live]));
+  }
+});
+
 test('workers stop once quiet on their own clock while their lead is in use, and the lead keeps running', async () => {
   const { idleStop } = await import(path.join(root, 'apps/server/idle-stop.mjs'));
   const now = Date.now();

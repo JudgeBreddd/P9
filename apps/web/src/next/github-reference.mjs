@@ -28,7 +28,7 @@ export function linkReferences(html) {
     if (typeof part === 'string') return part;
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'text-primary underline';
+    button.className = 'underline';
     button.dataset.githubReference = String(part);
     button.textContent = '#' + part;
     return button;

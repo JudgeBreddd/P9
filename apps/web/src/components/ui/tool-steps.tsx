@@ -2,6 +2,7 @@ import * as React from "react"
 import { ChevronRight } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { CodeView } from "@/components/ui/code-view"
 import { DiffStats, DiffView, patchStats } from "@/components/ui/diff-view"
 
@@ -18,6 +19,8 @@ export type Step = {
   detail?: string
   /** What `detail` is called when the row is opened. */
   detailLabel?: string
+  /** Drawn when the row is opened, for a row that is not a call. */
+  body?: React.ReactNode
   output?: string
   error?: string
   /** A unified patch: the row then reads as a diff. */
@@ -61,34 +64,30 @@ function OutputBlock({
 function StepRow({ step, labels }: { step: Step; labels?: Partial<StepLabels> }) {
   const [open, setOpen] = React.useState(false)
   const words = { ...defaultLabels, ...labels }
-  const canOpen = Boolean(step.patch || step.detail || step.output || step.error)
+  const canOpen = Boolean(step.patch || step.detail || step.output || step.error || step.body)
 
   return (
-    <div data-slot="step-row" className="flex flex-col gap-1.5">
-      <button
-        type="button"
+    <Collapsible open={open} onOpenChange={setOpen} disabled={!canOpen} data-slot="step-row" className="flex flex-col gap-1.5">
+      <CollapsibleTrigger
         aria-expanded={canOpen ? open : undefined}
-        disabled={!canOpen}
-        onClick={() => setOpen((value) => !value)}
         className={cn(lineClass, step.status === "running" && "animate-pulse")}
       >
         <span className="truncate text-[12.5px]">{step.label}</span>
         {step.patch && <DiffStats {...patchStats(step.patch)} partial={step.partial} />}
         {canOpen && <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />}
-      </button>
+      </CollapsibleTrigger>
 
-      {open && (
-        <div className="flex flex-col gap-1.5">
-          {step.patch && <DiffView patch={step.patch} />}
-          {step.detail && <OutputBlock label={step.detailLabel ?? words.detail} text={step.detail} />}
-          {step.error ? (
-            <OutputBlock label={words.error} text={step.error} tone="error" />
-          ) : (
-            step.output && <OutputBlock label={words.output} text={step.output} />
-          )}
-        </div>
-      )}
-    </div>
+      <CollapsibleContent className="flex flex-col gap-1.5">
+        {step.body}
+        {step.patch && <DiffView patch={step.patch} />}
+        {step.detail && <OutputBlock label={step.detailLabel ?? words.detail} text={step.detail} />}
+        {step.error ? (
+          <OutputBlock label={words.error} text={step.error} tone="error" />
+        ) : (
+          step.output && <OutputBlock label={words.output} text={step.output} />
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -142,16 +141,18 @@ function StepGroup({
   if (steps.length === 1 && !running) return <StepRow step={steps[0]} labels={labels} />
 
   return (
-    <div data-slot="step-group" className="flex flex-col gap-1.5">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className={lineClass}>
+    <Collapsible open={open} onOpenChange={setOpen} data-slot="step-group" className="flex flex-col gap-1.5">
+      <CollapsibleTrigger className={lineClass}>
         <span className="truncate text-[12.5px]">
           {summary ?? `${running ? "Running" : "Ran"} ${steps.length} ${steps.length === 1 ? "step" : "steps"}`}
         </span>
         {stats && <DiffStats {...stats} />}
         <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-      </button>
-      {open && <StepList steps={steps} labels={labels} />}
-    </div>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <StepList steps={steps} labels={labels} />
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

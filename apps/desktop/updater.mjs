@@ -5,7 +5,8 @@
 // asks again at every open, forever, until Update now (or Settings → Maintenance → Updates, window.p9.updates, which
 // installs at once too). Nothing installs when P9 quits either: 0.1.8's install-on-quit ran the installer behind a
 // window opened meanwhile and ended it, and never reopened P9.
-// Off for a source checkout, a build without app-update.yml (its feed), and on Linux anything but the AppImage.
+// Off for a source checkout, a build without app-update.yml (its feed), on Linux anything but the AppImage, and on a Mac an
+// app P9 cannot replace where it is (mac.mjs, which also swaps the .app there).
 // electron-updater is loaded only when on, so a source checkout never runs any of it.
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -15,7 +16,7 @@ const FIRST_CHECK_MS = 10_000, EVERY_MS = 4 * 3600_000;
 // Why updates are off here, or null when they are on.
 export function offReason({ packaged, resources, platform, env }) {
   if (!packaged) return 'source checkout';
-  if (!['win32', 'linux'].includes(platform)) return 'not built for this system';
+  if (!['win32', 'linux', 'darwin'].includes(platform)) return 'not built for this system';
   if (!existsSync(path.join(resources, 'app-update.yml'))) return 'this build has no update feed';
   if (platform === 'linux' && !env.APPIMAGE) return 'not the AppImage';
   return null;
@@ -58,10 +59,12 @@ export function noteLines(notes) {
 // With it off, a pre-release already on its way (a download under way or done, or a check sent while it was on) is
 // dropped and never installed on quit (phase 1 review finding 1).
 export async function startUpdater({ app, version, log, resources = process.resourcesPath, platform = process.platform,
-  env = process.env, load = () => import('electron-updater').then(module => module.default.autoUpdater), skip = { get: () => null, clear() {} },
+  env = process.env, place = () => import('./mac.mjs').then(module => module.placeReason()),
+  load = () => platform === 'darwin' ? import('./mac.mjs').then(module => module.macUpdater({ app })) : import('electron-updater').then(module => module.default.autoUpdater), skip = { get: () => null, clear() {} },
   channel = { get: () => false, set() {} }, ready = async () => 'later', onChange = () => {} }) {
   const status = { state: 'off', current: version, available: null,
     reason: offReason({ packaged: app.isPackaged, resources, platform, env }), nightly: channel.get() === true, percent: null };
+  if (!status.reason && platform === 'darwin') status.reason = await place();
   const read = () => ({ ...status });
   // Kept even while updates are off, so it holds once they are on.
   const pick = on => { channel.set(on); status.nightly = on; };
@@ -121,8 +124,10 @@ export async function startUpdater({ app, version, log, resources = process.reso
     Promise.resolve(ready({ version: info.version, notes: noteLines(info.releaseNotes) }))
       .then(answer => { log('popup ' + info.version + ': ' + answer); if (answer === 'now') install(); }, () => {});
   });
-  // The first line only: electron-updater's messages can run to a whole HTTP response.
-  updater.on('error', error => set('error', { reason: String(error?.message ?? error).split('\n')[0].slice(0, 200) }));
+  // The first line only: electron-updater's messages can run to a whole HTTP response. A nightly can go out without its Mac
+  // files (nightly.yaml), and releases before the Mac app have none: said in words.
+  updater.on('error', error => set('error', { reason: platform === 'darwin' && error?.code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND'
+    ? 'the newest version has no Mac download yet' : String(error?.message ?? error).split('\n')[0].slice(0, 200) }));
   const check = () => {
     // A download under way or done needs no new check; electron-updater would only find the same version.
     if (status.state !== 'downloading' && status.state !== 'ready') {

@@ -63,6 +63,9 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.equal(themeInfo.composerFooterRingCount, 0, 'separate spinner/ring at bottom right of composer must be removed');
 
   // 2. Composer taller than Solid Glass default + AskCard fully visible above dock + Workspace card padding
+  // The goal bar loads late and makes the dock taller, and the thread follows. This checks the settled layout: the bar in, one frame painted.
+  await page.waitForSelector('[data-slot="goal-bar"]');
+  await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => setTimeout(painted))));
   const dockGeometry = await page.evaluate(() => {
     const scroll = document.querySelector('[data-slot="thread-scroll"]')?.getBoundingClientRect();
     const dock = document.querySelector('[data-slot="chat-dock"]')?.getBoundingClientRect();
@@ -220,6 +223,9 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   await page.click('button[aria-label="Toggle side cards"]');
   await page.waitForTimeout(260);
 
+  // The theme's pill shadow hides a ring drawn as a shadow, so a keyboard-focused answer draws an outline.
+  { const answer = page.locator('[data-slot="ask-card"] button').first(); await page.keyboard.press('Shift'); await answer.focus(); assert.equal(await answer.evaluate((e) => getComputedStyle(e).outlineStyle), 'solid', 'a focused Ask answer shows it has the keyboard'); await answer.evaluate((e) => e.blur()); }
+
   // 7b. One Workspace card: macros and usage are sections inside it, not a card of their own; git, Initialize Git, Open in Dev
   const wsBox = await page.locator('[data-slot="workspace-panel"]').boundingBox();
   assert.ok(wsBox, 'Workspace panel must open');
@@ -242,11 +248,36 @@ test('/next v4 chat layout: floating overlay clearance, model menu, project swit
   assert.equal(await page.locator('[data-slot="workspace-task-row"]:visible').count(), 2, 'accordion lists both running tasks');
   // A task's Stop is grey until pointed at. Only the preview has one: no live agent takes a stop for one task.
   const taskStop = page.locator('button[aria-label="Stop Index workspace search"]');
-  const redNow = () => taskStop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
+  const redNow = (stop = taskStop) => stop.evaluate((el) => { const i = el.appendChild(document.createElement('i')); i.style.color = 'var(--destructive)'; const same = getComputedStyle(i).color === getComputedStyle(el).color; i.remove(); return same; });
   assert.equal(await redNow(), false, 'a task\'s Stop is not red at rest');
   await taskStop.hover();
   for (let i = 0; i < 40 && !await redNow(); i++) await page.waitForTimeout(50);
   assert.equal(await redNow(), true, 'and red under the pointer');
+  // A running macro's Stop is the same: grey at rest, red under the pointer.
+  await page.locator('[data-slot="macro-card"] button', { hasText: 'Run Test Suite' }).click();
+  const macroStop = page.locator('button[aria-label="Stop Run Test Suite"]');
+  const cardShots = async (name) => {
+    if (process.env.GITHUB_ACTIONS) return;
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+      await page.waitForTimeout(300);
+      console.log(`P9_SHOT macro-stop-${name}-${theme} ` + (await page.locator('[data-slot="macro-card"]').screenshot()).toString('base64'));
+    }
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+  };
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(300);
+  assert.equal(await redNow(macroStop), false, 'a macro\'s Stop is not red at rest');
+  await cardShots('rest');
+  await macroStop.hover();
+  for (let i = 0; i < 40 && !await redNow(macroStop); i++) await page.waitForTimeout(50);
+  assert.equal(await redNow(macroStop), true, 'and red under the pointer');
+  // Dark mode: the backing under the pointer is the red tint, not the ghost button's grey.
+  const redBacking = () => macroStop.evaluate((el) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(el).backgroundColor; c.fillRect(0, 0, 1, 1); const [r, g, b] = c.getImageData(0, 0, 1, 1).data; return r > g + 40 && r > b + 40; });
+  for (let i = 0; i < 40 && !await redBacking(); i++) await page.waitForTimeout(50);
+  assert.equal(await redBacking(), true, 'with a red backing in dark mode');
+  await cardShots('hover');
+  await macroStop.click();
   await page.click('button[aria-label="Stop Index workspace search"]');
   await page.waitForTimeout(100);
   assert.equal(await tasksRow.count(), 0, 'one running task drops the accordion');
@@ -691,6 +722,24 @@ test('Ctrl or Alt 1-3 switch focus and Ctrl Tab goes back to the chat before; ma
     await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: focus }).waitFor({ timeout: 5000 });
   }
   assert.match(await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Bento' }).getAttribute('title'), /Ctrl 3/, 'Bento says its key');
+  // Its one Tab stop is the mode shown, also when a key switched to it and the switch was never focused.
+  const stops = () => page.locator('[data-slot="focus-switcher"] button').evaluateAll((all) => all.filter((b) => b.tabIndex === 0).map((b) => b.textContent));
+  await page.keyboard.press('Control+Digit2');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Dev' }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await stops(), ['Dev'], 'Tab lands on the mode shown');
+  await page.keyboard.press('Control+Digit1');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Chat' }).waitFor({ timeout: 5000 });
+  assert.deepEqual(await stops(), ['Chat'], 'and follows it back');
+  // The switch is one Tab stop: an arrow only moves the keyboard, so passing over Dev does not open it; Enter switches.
+  await page.locator('[data-slot="focus-switcher"] button', { hasText: 'Chat' }).focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Dev', 'ArrowRight moves the keyboard to Dev');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]').innerText(), 'Chat', 'an arrow alone does not switch');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Dev' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Control+Digit1');
+  await page.locator('[data-slot="focus-switcher"] button[aria-pressed="true"]', { hasText: 'Chat' }).waitFor({ timeout: 5000 });
   // Windows sends AltGr as Ctrl+Alt: AltGr+2 types a character (² on a German layout) and leaves the focus alone.
   await page.keyboard.press('Control+Alt+Digit2');
   await page.waitForTimeout(150);
@@ -1172,5 +1221,42 @@ test('L168: the Updates arrow opens a popover with P9 and the agent programs, ea
     const dlg = page.getByRole('dialog', { name: 'Settings' });
     await dlg.locator('[data-slot="settings-maintenance"]').waitFor();
     assert.equal(await dlg.locator('[data-slot="settings-maintenance"]').getByText('Updates', { exact: true }).count(), 0, 'no Updates row in Settings');
+  }
+});
+
+test('the model menu names each agent as text in its rail, on desktop and on a phone, and a long name stays inside', { timeout: 60000 }, async (t) => {
+  for (const [size, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
+    const { page, context } = await openNext(t, viewport);
+    await page.click('[data-slot="model-menu-trigger"]');
+    const rail = page.locator('[data-slot="model-agent-rail"]');
+    await rail.waitFor();
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+      await page.waitForTimeout(400); // the theme's colour fade
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT rail-${size}-${theme} ` + (await page.screenshot()).toString('base64'));
+    }
+    // Each name is drawn whole, inside the rail, and is the button's exact accessible name.
+    const read = () => rail.evaluate((el) => {
+      const r = el.getBoundingClientRect(), menu = el.closest('[data-slot="model-menu-popover"]').getBoundingClientRect();
+      return {
+        inMenu: r.left >= menu.left - 1 && r.right <= menu.right + 1,
+        agents: [...el.querySelectorAll('button')].slice(1).map((b) => {
+          const s = b.querySelector('span'), q = b.getBoundingClientRect(), n = s?.getBoundingClientRect();
+          return { text: b.innerText.trim(), whole: !!s && s.scrollWidth <= s.clientWidth, inside: q.left >= r.left && q.right <= r.right && q.top >= r.top && q.bottom <= r.bottom && !!n && n.left >= q.left && n.right <= q.right };
+        }),
+      };
+    });
+    const names = ['Primary Agent', 'Review Agent', 'Fast Agent'];
+    assert.deepEqual(await read(), { inMenu: true, agents: names.map((text) => ({ text, whole: true, inside: true })) }, `${size}: the rail names each agent`);
+    for (const name of names) assert.equal(await rail.getByRole('button', { name, exact: true }).count(), 1, `${size}: ${name} by its name`);
+    await rail.getByRole('button', { name: 'Review Agent', exact: true }).click();
+    assert.equal(await rail.getByRole('button', { name: 'Review Agent', exact: true }).getAttribute('aria-pressed'), 'true', `${size}: a name still picks its agent`);
+    // A profile's name can be long: it is cut short inside the rail.
+    await rail.locator('button span').first().evaluate((s) => { s.textContent = 'A very long provider profile name that no rail has the room to show whole'; });
+    const long = await read();
+    assert.deepEqual([long.inMenu, long.agents.every((a) => a.inside), long.agents[0].whole], [true, true, false], `${size}: a long name is cut short inside the rail`);
+    // The rail's names take room from the models: a model name cut short is whole in its tooltip.
+    assert.equal(await page.locator('[data-slot="model-menu-popover"]').getByTitle('Model Review', { exact: true }).count(), 1, `${size}: a model name has its tooltip`);
+    await context.close();
   }
 });

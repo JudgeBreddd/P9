@@ -1,6 +1,6 @@
 // settings-wizard: the /next setup wizard in real Electron on a real daemon, where a stand-in bridge cannot show it: the
 // 10 s refresh while a check fails, Claude's own sign-in through the fake CLI, and the agents read again after a failed read.
-// The old screen's wizard tests are gone. Their covers: next-live-2.test.mjs "the setup wizard opens itself on the first
+// The old screen's wizard tests are gone. Their covers: next-live-3.test.mjs "the setup wizard opens itself on the first
 // start ..." (every step, each failure and fix, Skip into the bell, the usage ping, Settings → Setup, the chunk that does
 // not load and Try again) and agent-setup.test.mjs (the pick on a real daemon, Codex's code, the admin screen). The old
 // wizard's Mission files step, its tour and its petdex link have no /next counterpart (Mission's screen goes at the flip).
@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 // The fake adapter, and a stand-in claude on PATH that answers --version only: the wizard's Continue checks it is installed and new enough.
@@ -18,12 +18,12 @@ async function wizardDaemon(t) {
   const bin = await mkdtemp(path.join(os.tmpdir(), 'p9-bin-'));
   t.after(() => rm(bin, { recursive: true, force: true }));
   await writeFile(path.join(bin, 'claude'), '#!/bin/sh\n[ "$1" = --version ] && { echo 99.0.0; exit 0; }\nexit 9\n', { mode: 0o755 });
-  return daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--terminal-platform', 'darwin'], path: bin + path.delimiter + process.env.PATH }));
+  return daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--terminal-platform', 'none'], path: bin + path.delimiter + process.env.PATH }));
 }
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const call = (instance, route) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method: 'GET', headers: authenticated(instance.credentials) })
   .then((result) => JSON.parse(result.text));
-// darwin: no terminal check, so the agent is the only check left.
+// No terminal backend: no terminal check, so the agent is the only check left.
 const signedIn = (instance) => mkdir(path.join(instance.directory, '.claude'), { recursive: true })
   .then(() => writeFile(path.join(instance.directory, '.claude', '.credentials.json'), '{}'));
 // A /next window with a fresh profile. first: the runner's P9_FIRST_RUN=off dropped, so the wizard opens itself.
@@ -34,8 +34,7 @@ async function launchNext(t, instance, { first = false, env = {} } = {}) {
   await mkdir(profile); await versionSeen(profile);
   const all = { ...process.env, P9_NEXT: '1', ...env }; delete all.ELECTRON_RUN_AS_NODE; if (first) delete all.P9_FIRST_RUN;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env: all, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
+  instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));

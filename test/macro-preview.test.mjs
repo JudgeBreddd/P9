@@ -1,6 +1,6 @@
 // The macro preview's view as the main process keeps it (preview-ipc.mjs; SECURITY.md § Macros S8), asked for by /next's page
 // through window.p9.preview, in real Electron against a real daemon. How /next's Preview panel places, hides and ends the view is
-// next-live-2's Preview panel test; the remote path (pv.sock, the third forward, the relay) is test/remote.test.mjs's "Server mode
+// next-live-3's Preview panel test; the remote path (pv.sock, the third forward, the relay) is test/remote.test.mjs's "Server mode
 // macro preview".
 import test from 'node:test';
 import assert from 'node:assert/strict';

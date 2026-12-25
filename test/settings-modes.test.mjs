@@ -1,16 +1,16 @@
 // settings-modes: the Settings window on /next in real Electron, where a stand-in bridge cannot show it: main's settings
 // handler and file, main's File protection warning, the daemon's lock, the Bento Pick refusals. The old screen's tests
 // went to /next here and in next-live (the mode a new chat starts in; Unrestricted taking a Codex chat out of Plan); the
-// old loosened-mode and New chats start in tests are covered by next-live-2 "the Permission control is the agent's
-// modes" and "Settings → Chat Focus sets each agent's New chats start in", and next-live "the Permission control offers
-// the agent's modes". The old mid-turn queued mode was the old screen's: /next sends the mode with every message.
+// old loosened-mode and New chats start in tests are covered by next-live-3 "Settings → Chat Focus sets each agent's
+// New chats start in" and next-live "the Permission control offers the agent's modes".
+// The old mid-turn queued mode was the old screen's: /next sends the mode with every message.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { AZURE, FIXTURE, OTHERS } from './azure-fixture.mjs';
 // Phase 18 row 2: the Settings page. Threat model row 15 case 4 (the settings IPC refuses any other shape and leaves the
@@ -27,8 +27,8 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: path.
 
 
 // The /next window in real Electron: main's settings handler and the saved file are the same for any screen. Covered
-// elsewhere on /next: every Settings page and its saves (next-live-2 "the Settings window has the old six pages"), Updates
-// (next-live-2 "the Maintenance group"), Pets and petdex (next-live-2 "pets are off by default"), Anymouse (next-live-2
+// elsewhere on /next: every Settings page and its saves (next-live-3 "the Settings window has the old six pages"), Updates
+// (next-live-3 "the Maintenance group"), Pets and petdex (next-live-3 "pets are off by default"), Anymouse (next-live-3
 // "Anymouse in the top bar"). Close on send was the old bell window's: /next's bell opens the chat itself.
 test('Settings on /next: refused shapes leave the file alone; zoom, focus modes and the agent lock survive a restart; saves at once all keep', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
@@ -41,8 +41,7 @@ test('Settings on /next: refused shapes leave the file alone; zoom, focus modes 
   const env = { ...process.env, P9_OPEN_URL: browser, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const launch = async () => {
     const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-    const proc = app.process();
-    t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+    instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
     const page = await app.firstWindow();
     await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 30000 });
     return { app, page };
@@ -139,7 +138,7 @@ test('Settings on /next: refused shapes leave the file alone; zoom, focus modes 
 });
 
 // The /next window in real Electron: File protection goes through main's native warning and both settings live in the
-// daemon, which next-live-2's Security test stands in for with a bridge. Open chats following Unrestricted on and off:
+// daemon, which next-live-3's Security test stands in for with a bridge. Open chats following Unrestricted on and off:
 // next-live "Unrestricted mode moves the open chats to the loosest mode and back".
 test('Security settings on /next: Unrestricted asks once through main\'s File protection warning, Keep changes nothing, Turn off frees all and new chats start loosened; off puts the defaults back; with protection already off it asks itself (threat model row 66)', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
@@ -148,8 +147,7 @@ test('Security settings on /next: Unrestricted asks once through main\'s File pr
   await mkdir(profile); await versionSeen(profile);
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -236,8 +234,7 @@ const missionDaemon = (t, signedIn, args = []) => daemon(t, undefined, false, as
 const launchOn = async (t, instance, profile) => {
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const page = await app.firstWindow();
   await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 30000 });
   return { app, page };

@@ -2,7 +2,8 @@
 // daemon does (pr-review.mjs; its own tests are in pr-review.test.mjs). And the project page's choice for merging.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
+import { readFile } from 'node:fs/promises';
+import { openDist, smallButtons, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
 
 const HEAD = 'a'.repeat(40), MOVED = 'b'.repeat(40);
 const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false, author: 'sam',
@@ -36,7 +37,7 @@ async function openPr(t, { server, browser }, { review = {}, phone = false, pull
     } };
   }, { list: LIST.map(c => c.id === B ? { ...c, project: 'p1' } : c), history, pull: { ...PULL, ...pull }, review: { ...REVIEW, ...review } });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: /^#13( \(open\))?$/ }).first();
   // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
   for (let left = 6; ; left--) {
     if (!await dialog.count()) await link.click({ timeout: 15000 });
@@ -170,21 +171,69 @@ test('auto-merge: off with its reason, on with Turn off, and said when new commi
   assert.deepEqual([...p.errors, ...on.errors], []);
 });
 
-test('on a phone the review fits, with full-size touch targets', { timeout: 90000 }, async (t) => {
+test('on a phone the review fits, its buttons are the small size, with room around them for a finger', { timeout: 90000 }, async (t) => {
   const p = await openPr(t, await openDist(t), { phone: true, review: { ...THEIRS, reviewed: { verdict: 'approve', current: true } }, pull: { author: 'ann' } });
   await p.shot('pr-review-phone');
   await p.slot('pr-verdicts').getByRole('button', { name: 'Approve' }).tap();
-  const small = await p.slot('pr-review-box').getByRole('button').evaluateAll(bs => bs.filter(b => b.offsetHeight < 44).map(b => b.textContent));
-  const radios = await p.slot('pr-review-box').getByRole('radio').evaluateAll(bs => bs.filter(b => b.offsetHeight < 44).map(b => b.textContent));
-  assert.deepEqual([...small, ...radios], []);
+  const box = p.slot('pr-review-box');
+  for (const role of ['button', 'radio']) assert.deepEqual(await smallButtons(box.getByRole(role)), []);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-review-approve-phone');
   await p.replies(confirm({ steps: ['github', 'chat'], chatTitle: 'Old chat' }));
   await p.button('Send…').tap();
   await p.button('Confirm and send').waitFor();
+  assert.deepEqual(await smallButtons(box.getByRole('button')), []);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-review-confirm-phone');
+  await p.replies({ status: 409, body: { error: 'pr-moved' } });
+  await p.button('Confirm and send').tap();
+  await p.button('Refresh').waitFor();
+  assert.deepEqual(await smallButtons(p.button('Refresh')), []);
   assert.deepEqual(p.errors, []);
+});
+
+// Every dropdown and right-click menu takes the popover's own solid colour, whatever data-slot it is given: at 70% the text behind it read through.
+test('menus are solid in every theme: no text shows through "Choose a chat" or a menu with its own slot', { timeout: 90000 }, async (t) => {
+  for (const name of ['dropdown-menu', 'context-menu']) assert.doesNotMatch(await readFile(new URL(`../apps/web/src/components/ui/${name}.tsx`, import.meta.url), 'utf8'), /bg-popover\//, `${name} is painted see-through`);
+  const themes = new Set([...(await readFile(new URL('../apps/web/src/styles/next-themes.css', import.meta.url), 'utf8')).matchAll(/data-theme="([^"]+)"/g)].map(m => m[1]));
+  assert.ok(themes.size > 5);
+  const p = await openPr(t, await openDist(t), { phone: true, review: { chat: null, how: null } });
+  const solid = async (menu, what) => {
+    await menu.waitFor();
+    const seen = await menu.evaluate((el, themes) => {
+      const html = document.documentElement, ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), was = html.dataset.theme;
+      el.style.transition = 'none'; // a theme's colour is read at once, not on its way there
+      const seen = ['', ...themes].map((theme) => {
+        if (theme) html.dataset.theme = theme; else delete html.dataset.theme;
+        const probe = document.body.appendChild(document.createElement('i')); probe.style.backgroundColor = 'var(--popover)';
+        const bg = getComputedStyle(el).backgroundColor, popover = getComputedStyle(probe).backgroundColor; probe.remove();
+        ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = bg; ctx.fillRect(0, 0, 1, 1);
+        return { theme, bg, popover, alpha: ctx.getImageData(0, 0, 1, 1).data[3] };
+      });
+      if (was) html.dataset.theme = was; else delete html.dataset.theme;
+      el.style.transition = '';
+      return seen;
+    }, [...themes]);
+    for (const s of seen) { assert.equal(s.bg, s.popover, `${what}, theme ${s.theme || 'P9'}`); assert.equal(s.alpha, 255, `${what} is see-through in theme ${s.theme || 'P9'}: ${s.bg}`); }
+  };
+  await p.slot('pr-chat').getByRole('button', { name: 'Choose a chat' }).tap();
+  await solid(p.page.locator('[data-slot="dropdown-menu-content"]'), 'Choose a chat');
+  await p.shot('solid-menu-phone');
+  await p.page.evaluate(() => { document.documentElement.dataset.theme = 'aphrodite-charcoal'; });
+  await p.shot('solid-menu-phone-charcoal');
+  await p.page.evaluate(() => { delete document.documentElement.dataset.theme; });
+  assert.deepEqual(p.errors, []);
+
+  const d = await openPr(t, await openDist(t));
+  await d.page.keyboard.press('Escape'); await d.dialog.waitFor({ state: 'hidden' });
+  const row = d.page.locator('[data-slot="sidebar-thread"]').first();
+  await row.hover(); await row.locator('[aria-haspopup="menu"]').click();
+  await solid(d.page.locator('[data-slot="thread-menu"]'), 'a chat row\'s menu');
+  await d.shot('solid-menu-thread-desktop');
+  await d.page.keyboard.press('Escape'); await d.page.locator('[data-slot="thread-menu"]').waitFor({ state: 'hidden' });
+  await d.page.locator('[data-slot="workspace-panel"]').click({ button: 'right', position: { x: 12, y: 12 } });
+  await solid(d.page.locator('[data-slot="card-sections-menu"]'), 'the workspace card\'s right-click menu');
+  assert.deepEqual(d.errors, []);
 });
 
 test('the project page keeps what Approve does about merging', { timeout: 60000 }, async (t) => {

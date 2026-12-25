@@ -24,6 +24,9 @@ const fakeFetch = (answer = () => ({ status: 200, json: async () => ({ ok: true 
   return { calls, fetch: async (url, init) => { calls.push({ url, ...init }); return answer(url, init); } };
 };
 
+// Closes every notice, by its slot: Close is hidden from a role lookup until the stack is opened.
+const closeNotices = async (page) => { const up = page.locator('[data-slot="toast-content"]'); for (const end = Date.now() + 15000; await up.count();) { if (Date.now() > end) assert.fail('still up: ' + (await up.allInnerTexts()).join(' | ')); await page.locator('[data-slot="toast-close"]').evaluateAll((l) => l[0]?.click()); await page.waitForTimeout(600); } };
+
 test('the phone chat names the shared routes, with the CSRF token and operation ID on writes', async () => {
   const f = fakeFetch();
   let logins = 0;
@@ -302,7 +305,7 @@ test('a phone\'s Settings has every page but Dev Focus, with what a phone can us
   await win.getByText('Reload window').waitFor();
   // Every page but Dev Focus, which holds only a computer's own switches.
   const go = (name) => win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
-  assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allTextContents(), ['General', 'Chat Focus', 'Git', 'Bento', 'Remote Connect']);
+  assert.deepEqual(await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button').allTextContents(), ['General', 'Chat Focus', 'Skills', 'Git', 'Bento', 'Alerts', 'Remote Connect']);
   assert.equal(await win.getByText('Nothing to set here in this window.').count(), 0);
   // The docs are a plain link (no window bridge to open them); there is no old screen to go back to.
   const docs = win.getByRole('link', { name: 'P9 docs on GitHub' });
@@ -799,9 +802,8 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await dock.waitFor();
   assert.match(await dock.inputValue(), /^`readme\.md` lines? [\d-]+:\n```markdown\n[^]*\*\*bold\*\*[^]*\n```\n$/);
   await dock.fill('');
-  // The notices of the saves above lie over the bottom tabs until they go or are closed.
-  // One behind another has no Close of its own until it is in front.
-  while (await page.locator('[data-slot="toast-content"]').count()) { await page.getByRole('button', { name: 'Close toast' }).first().click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(600); }
+  // The notices of the saves above lie over the page until they go or are closed.
+  await closeNotices(page);
   await tab('Files').click();
   // An image is shown read-only.
   await view.locator('[data-file="dot.png"]').click();
@@ -1284,6 +1286,7 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   await page.locator('[data-slot="toast-title"]', { hasText: away + ' is outside the workspace; it opens in the P9 desktop app.' }).first().waitFor();
   assert.equal(await editor.count(), 0, 'nothing opened');
   await shot(page, 'phone-next-reply-path-outside');
+  await closeNotices(page); // they lie over the reply's last lines, where the next link is
   // A pdf comes over from the daemon in pieces and opens on the phone itself (this browser shares no files: a new tab).
   await page.evaluate(() => {
     // The page's CSP lets no fetch read a blob: URL, so the file is kept as it is made.
@@ -1714,6 +1717,47 @@ async function phoneWithChat(t, name, contextOptions) {
   return { server, page, errors, session, chat: created.body.conversation };
 }
 
+// A phone opened again shows its saved list first. A chat written in elsewhere since then is the one it opens, but not over
+// a message box already in use: that chat stays open, with its words.
+test('a phone\'s /next stays on the chat being typed in when the fresh list has a newer one, and else opens the newer one', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-saved-list');
+  // Its question has a field in the thread, saved with the list once the page has read it.
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'ask-text' })).status, 202);
+  await page.getByText('Name it').first().waitFor({ timeout: 20000 });
+  await page.reload();
+  await page.waitForFunction((id) => JSON.stringify(JSON.parse(localStorage.getItem('p9-phone-cache-v1') ?? '{}').tails?.[id] ?? '').includes('Name it'), chat, { timeout: 20000 });
+  const newer = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + newer + '/prompt', 'POST', { text: 'written at the desk since' })).status, 202);
+  const saved = await page.evaluate((chat) => { const c = JSON.parse(localStorage.getItem('p9-phone-cache-v1')); c.conversations = c.conversations.filter((x) => x.id === chat); return JSON.stringify(c); }, chat);
+  await page.addInitScript((saved) => { if (location.pathname.startsWith('/next')) localStorage.setItem('p9-phone-cache-v1', saved); }, saved);
+  const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+  const open = (id) => page.locator(`[data-thread-chat="${id}"]`), field = open(chat).locator('input:visible, textarea:visible').first();
+  for (const use of ['tapped', 'a button tapped', 'an answer typed', 'typed', 'typed, the keyboard put away', 'only read']) {
+    // The list as it was before the newer chat came, and the fresh one held until the box is in use.
+    await page.goto('about:blank');
+    let release; const held = new Promise((r) => { release = r; });
+    await page.route((u) => u.pathname === '/chat', async (r) => { if (r.request().method() === 'GET') await held; await r.continue().catch(() => {}); });
+    await page.goto(server.origin + '/next/');
+    await open(chat).getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+    if (use === 'tapped') await box.click();
+    // On an iPhone a tapped button takes no focus.
+    if (use === 'a button tapped') await page.locator('[data-slot="chat-dock"] [aria-label="Attach file"]').first().dispatchEvent('pointerdown');
+    if (use === 'an answer typed') await field.fill('half a name');
+    if (use.startsWith('typed')) await box.fill('half a thought');
+    if (use.endsWith('away')) await box.evaluate((b) => b.blur());
+    release();
+    // The words kept from last time are in its box too, and hold nothing back.
+    if (use === 'only read') { await open(newer).getByText('echo:written at the desk since', { exact: true }).waitFor({ timeout: 30000 }); continue; }
+    await page.waitForFunction((id) => JSON.parse(localStorage.getItem('p9-phone-cache-v1')).conversations.some((c) => c.id === id), newer, { timeout: 30000 });
+    await page.waitForTimeout(500);
+    assert.equal(await open(chat).count(), 1, `the chat whose box is in use stays open: ${use}`);
+    assert.equal(await box.inputValue(), use.startsWith('typed') ? 'half a thought' : '', `its words stay in its box: ${use}`);
+    if (use === 'an answer typed') assert.equal(await field.inputValue(), 'half a name', 'the answer stays in its field');
+    await shot(page, 'phone-next-saved-list-' + use.replace(/\W+/g, '-'));
+  }
+  assert.deepEqual(errors, []);
+});
+
 // The session ends as a message is sent: the 401 goes to the login, and after it the message is back in the box, not
 // sent; sent again, the chat has it once.
 test('a phone\'s /next gives a message back after a 401 on Send and the sign-in, and it is sent once', { timeout: 120000 }, async (t) => {
@@ -1933,9 +1977,12 @@ test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops termi
   await picker.waitFor();
   assert.equal(await picker.getByRole('menuitemradio').count(), 2, 'both terminals are in the picker');
   assert.equal(await picker.getByRole('menuitemradio', { checked: true }).count(), 1);
-  // Two terminals made within the same minute read apart, and the picker's time is the button's, in one format.
+  // Two terminals made within the same minute read apart (two made in the same second share a name: by id they are still two), and
+  // the picker's time is the button's, in one format.
   const names = await picker.getByRole('menuitemradio').allInnerTexts(), open = (await choose.innerText()).replace('Terminal · ', '').trim();
-  assert.equal(new Set(names).size, 2, 'the two terminals read apart: ' + names.join(' | '));
+  const seconds = (await server.desk('/terminals')).body.terminals.filter((x) => x.id === first[0] || x.id === made[0]).map((x) => Math.floor(x.created / 1000));
+  assert.equal(seconds.length, 2);
+  assert.equal(new Set(names).size, new Set(seconds).size, 'the two terminals read apart: ' + names.join(' | '));
   assert.ok((await picker.getByRole('menuitemradio', { checked: true }).innerText()).includes(open), `the button's ${open} is in the open terminal's picker name`);
   for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: 844 });
@@ -1997,6 +2044,26 @@ test('a phone\'s /next part whose code did not load says so in its place with Tr
   await nav.getByRole('button', { name: 'Bento', exact: true }).click();
   await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
   assert.equal(await failed.count(), 0, 'a later visit gets the loaded part');
+});
+
+test('a phone\'s /next whose chat dialogs did not load says nothing until one is asked for', { timeout: 120000 }, async (t) => {
+  const { page } = await phoneWithChat(t, 'next-dialogs-failed', { serviceWorkers: 'block' });
+  await page.route(/\/chat-dialogs[-.][^/]*\.js(\?.*)?$/, (route) => route.abort());
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  const failed = page.locator('[data-slot="part-failed"]');
+  await failed.waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(await failed.isVisible(), false, 'no line nobody asked for');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  await drawer.getByRole('button', { name: /^More for / }).first().click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await failed.waitFor({ state: 'visible', timeout: 5000 });
+  await page.unrouteAll();
+  await page.keyboard.press('Escape'); // the Chats drawer, over the line
+  await drawer.waitFor({ state: 'detached', timeout: 5000 });
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await page.locator('[data-slot="rename-chat"]').waitFor({ timeout: 15000 });
 });
 
 test('a phone\'s /next Terminal: the shell gets the phone\'s width, hostile output stays text, keys typed offline or older than their lease never run, and a locked phone\'s terminal closes', { timeout: 120000 }, async (t) => {
@@ -2280,11 +2347,32 @@ test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s sche
   await dlg.getByRole('button', { name: 'Repeat' }).click();
   await dlg.locator('input[name="every"]').fill('120');
   await shot(page, 'phone-next-schedules-new');
+  // Every frame of its notice, coming, staying and going: how far it lies over the message box, and whether a leaving one takes taps.
+  await page.evaluate(() => {
+    const seen = window.__notice = { over: -Infinity, taps: 0, left: 0 };
+    const look = () => {
+      const dock = document.querySelector('[data-slot="chat-dock"]')?.getBoundingClientRect().top;
+      for (const t of document.querySelectorAll('[data-slot="toast"]')) {
+        seen.over = Math.max(seen.over, t.getBoundingClientRect().bottom - dock);
+        if (t.hasAttribute('data-ending-style')) { seen.left++; if (getComputedStyle(t).pointerEvents !== 'none') seen.taps++; }
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
   await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
   await dlg.waitFor({ state: 'hidden' });
   assert.deepEqual(await kept(), [['Check the nightly and say what broke', false, null], ['Summarise the open PRs', false, 120]], 'the new one reached the daemon');
   await card.locator('[data-slot="schedule-row"]', { hasText: 'Summarise the open PRs' }).waitFor({ timeout: 10000 }); // the card read them again
+  // "Scheduled: every 2 h." is up now.
+  await page.locator('[data-slot="toast"]').waitFor();
   await page.keyboard.press('Escape'); // the card's drawer
+  await bothThemes(page, 'phone-next-schedules-notice');
+  await closeNotices(page);
+  const seen = await page.evaluate(() => window.__notice);
+  assert.ok(seen.over <= 0, `the notice lay ${seen.over}px over the message box`);
+  assert.ok(seen.left > 0, 'it was seen leaving');
+  assert.equal(seen.taps, 0, 'a leaving notice takes no tap');
   // Edit the first one's text; pause it; remove the new one, from the composer's clock.
   await open();
   await row('Check the nightly').getByRole('button', { name: 'Edit' }).click();
@@ -2993,15 +3081,42 @@ test('a phone\'s /next opens the Chats list on a swipe right from the left half,
   assert.deepEqual(errors, []);
 });
 
+// The offer of alerts is a toast that stays until it is answered, so a toast that blocked the swipe blocked it for good.
+test('a phone\'s /next opens the Chats list on a swipe beside a toast, and a swipe on the toast only dismisses it', { timeout: 120000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-swipe-toast', { hasTouch: true });
+  const chats = page.getByRole('dialog', { name: 'Chats' }), toast = page.locator('[data-slot="toast"]');
+  await page.context().addInitScript(pushStandIn);
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  // Another chat waits, so the offer comes up over this one.
+  const other = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + other + '/prompt', 'POST', { text: 'permission' })).status, 202);
+  await toast.filter({ hasText: 'Get an alert when a chat needs you?' }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(700); // its slide in
+  await shot(page, 'phone-next-swipe-toast');
+  await drag(page, { x: 150, y: 300 }, { x: 300, y: 310 });
+  await chats.waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await chats.waitFor({ state: 'detached', timeout: 5000 });
+  const at = await toast.boundingBox(), y = at.y + at.height / 2;
+  // Watched, not looked at after: a list that opened under the finger could be shut again by the same swipe's end.
+  await page.evaluate(() => { window.opened = 0; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches('[role=dialog]:not([data-slot=toast])') || n.querySelector('[role=dialog]:not([data-slot=toast])'))) window.opened += 1; }).observe(document.body, { childList: true, subtree: true }); });
+  await drag(page, { x: 60, y }, { x: 250, y });
+  await toast.waitFor({ state: 'detached', timeout: 5000 });
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.opened), 0, 'the swipe that dismisses a toast does not open the Chats list, not even for a moment');
+  assert.deepEqual(errors, []);
+});
+
 // The bar: nobody is sent to a terminal (ported from phone-no-terminal.test.mjs, the old phone page). tmux missing where P9
 // runs: the phone cannot carry the admin password, so its Terminal says in words that this step is finished in the P9
 // desktop app on a computer: no command, no terminal button, no Copy. The daemon's /terminals answers tmux-not-found (routed).
 test('no terminal backend: a phone\'s /next Terminal says so with the daemon\'s reason, never Not connected, and New does not change it', { timeout: 120000 }, async (t) => {
-  const server = await remoteDaemon(t, { setup, args: ['--terminal-platform', 'darwin'] });
+  const server = await remoteDaemon(t, { setup, args: ['--terminal-platform', 'none'] });
   const { page, errors } = await phonePage(t, server, 'next-no-backend');
   await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
   const note = page.locator('[data-slot="dev-terminal-note"]'), state = page.locator('[data-slot="dev-terminal-state"]');
-  const want = "Terminal isn't available on this computer yet: P9 has no terminal for macOS yet.";
+  const want = "Terminal isn't available on this computer yet: P9 has no terminal for this system yet.";
   await note.filter({ hasText: want }).waitFor({ timeout: 20000 });
   const before = await state.innerText();
   assert.doesNotMatch(before, /Not connected/);
@@ -3058,6 +3173,9 @@ test('the phone\'s /next reads its app files once; a next open, a reload or a ne
   };
   // phonePage loaded /next twice already (sign-in, then the CSRF reload); the worker takes the page over and keeps the files.
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 20000 });
+  // The click-only code loads a little after the page (live-store.mjs run): the worker keeps it too, so it is read once like the rest.
+  const clickCode = () => page.evaluate(async () => { for (const key of await caches.keys()) if ((await (await caches.open(key)).keys()).some((r) => /\/store-clicks[-.]/.test(r.url))) return true; return false; });
+  for (let i = 0; !(await clickCode()); i++) { assert.ok(i < 100, 'the worker keeps the click-only code'); await page.waitForTimeout(200); }
   assert.equal(await load('next-open', () => page.goto(server.origin + '/next/')), 0, 'a next open reads no app file again');
   assert.equal(await load('reload', () => page.reload()), 0, 'a reload reads no app file again');
   assert.equal(await load('new-login', async () => { await page.goto(server.origin + '/login'); await page.goto(server.origin + '/next/'); }), 0, 'a new sign-in reads no app file again');
@@ -3135,5 +3253,356 @@ test('a phone shows the agent\'s guess as a line above the box: a tap puts it in
   await page.getByText('echo:run the tests and tell me what failed', { exact: true }).waitFor({ timeout: 30000 });
   assert.deepEqual(posts, ['run the tests and tell me what failed']);
   assert.equal(await line.count(), 0, 'a newer message is in the chat');
+  assert.deepEqual(errors, []);
+});
+
+// Alerts: the browser's own sign-up with a push company needs the internet and a person's yes, so both are stood in for;
+// the page, the service worker's handlers and the daemon's routes are the real ones.
+const bothThemes = async (page, name) => { for (const theme of ['light', 'dark']) {
+  await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+  await shot(page, name + '-' + theme);
+} };
+const pushStandIn = () => {
+  window.asked = 0;
+  let sub = null, said = localStorage.getItem('t-said') ?? 'default';
+  Object.defineProperty(Notification, 'permission', { get: () => said, configurable: true });
+  Notification.requestPermission = async () => { window.asked += 1; said = localStorage.getItem('t-answer') ?? 'granted'; localStorage.setItem('t-said', said); return said; };
+  const b64 = (n, first) => btoa(String.fromCharCode(...Uint8Array.from({ length: n }, (_, i) => (i ? 7 : first)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const made = (key) => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/stand-in', options: { applicationServerKey: key },
+    toJSON: () => ({ keys: { p256dh: b64(65, 4), auth: b64(16, 1) } }), unsubscribe: async () => { sub = null; return true; } });
+  PushManager.prototype.getSubscription = async () => sub;
+  PushManager.prototype.subscribe = async ({ applicationServerKey }) => (sub = made(applicationServerKey.buffer ?? applicationServerKey));
+};
+
+// At each iPhone size, without a keyboard, with one that shrinks the page (Android) and with one that lies over it (iOS,
+// which scrolls what is visible instead): a notice is on screen and lies over none of these answers, with the
+// thread at its end, and none of the message box's buttons.
+async function noticeClear(page, answers, what) {
+  for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932]]) for (const keyboard of ['', 'shrinks', 'lies over, at the top', 'lies over, scrolled']) {
+    const tall = keyboard === 'shrinks' ? height - 260 : height;
+    await page.setViewportSize({ width, height: tall });
+    // The page's own resize comes a frame later and works the keyboard out anew: past it before one is laid over.
+    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && Math.round(visualViewport.height) === h, [width, tall], { timeout: 5000 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    await page.evaluate(async ([height, keyboard]) => {
+      // As after a turn of the phone, so the page's tallest is this size's; the shrunk page keeps the full size's.
+      if (!keyboard) dispatchEvent(new Event('orientationchange'));
+      if (keyboard.startsWith('lies')) {
+        document.documentElement.style.setProperty('--vvh', height - 260 + 'px');
+        document.documentElement.style.setProperty('--vvtop', (keyboard.endsWith('top') ? 0 : 130) + 'px');
+        document.body.classList.add('kbd');
+      }
+    }, [height, keyboard]);
+    await page.waitForFunction((up) => document.body.classList.contains('kbd') === up, !!keyboard, { timeout: 5000 })
+      .catch((e) => { throw new Error(`the page did not see its keyboard ${keyboard ? 'come' : 'go'}: ${what}, ${width}x${height}, ${keyboard || 'none'}`, { cause: e }); });
+    await page.waitForTimeout(300);
+    const under = await page.evaluate((answers) => {
+      const dock = document.querySelector('[data-slot="chat-dock"]'), notices = [...document.querySelectorAll('[data-slot="toast"]')].map((n) => n.getBoundingClientRect());
+      const root = document.documentElement.style, seen = parseFloat(root.getPropertyValue('--vvtop'));
+      const end = () => { for (const s of document.querySelectorAll('.next-scroll')) s.scrollTop = 1e9; };
+      const shown = (e) => e.getClientRects().length > 0, named = (b) => b.getAttribute('aria-label') || b.textContent.trim() || b.placeholder;
+      const asked = [...document.querySelectorAll('[data-slot="ask-card"] button, [data-ask-open] button')].filter((b) => shown(b) && answers.includes(named(b)));
+      const free = (b) => { const r = b.getBoundingClientRect(); return !notices.some((n) => r.left < n.right && n.left < r.right && r.top < n.bottom && n.top < r.bottom) && !document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[data-slot="toast"]'); };
+      // Above a keyboard the answers may not all fit at once: each is scrolled to, as a finger would.
+      const reach = (b) => { end(); if (document.body.classList.contains('kbd')) b.scrollIntoView({ block: 'end' }); return free(b); };
+      const under = [...asked.filter((b) => !reach(b)), ...[...dock.querySelectorAll('button')].filter((b) => shown(b) && !free(b))];
+      end();
+      return { notices: notices.filter((n) => n.top >= seen && n.bottom <= seen + parseFloat(root.getPropertyValue('--vvh'))).length, asked: asked.map(named), under: under.map(named), at: notices.map((n) => [n.top, n.bottom].map(Math.round)), box: Math.round(dock.getBoundingClientRect().top), answers: asked.map((b) => Math.round(b.getBoundingClientRect().top)) };
+    }, answers);
+    const where = `${what}, ${width}x${height}${keyboard ? ', a keyboard that ' + keyboard : ''}: ${JSON.stringify(under)}`;
+    assert.equal(under.notices, 1, 'one notice on screen: ' + where);
+    assert.deepEqual(under.asked.sort(), [...answers].sort(), 'the answers are there: ' + where);
+    assert.deepEqual(under.under, [], 'nothing is under the notice: ' + where);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => dispatchEvent(new Event('orientationchange')));
+}
+
+test("on a phone, a notice leaves an Ask's answers free", { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  await server.desk('/asks/setting', 'POST', { on: true });
+  const chat = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'mcp' });
+  let entry;
+  for (let after = 0, i = 0; !entry && i < 40; i++) {
+    const { body } = await server.desk(`/chat/events?after=${after}&wait=2000`);
+    after = body.cursor;
+    const hit = body.events.find((e) => e.conversation === chat && e.data?.content?.text?.startsWith('mcp:'));
+    if (hit) [entry] = JSON.parse(hit.data.content.text.slice(4));
+  }
+  const client = new Client({ name: 'p9-test', version: '1' });
+  await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
+  t.after(() => client.close());
+  const { device, session } = await signedIn(t, server, 'next-ask-notice');
+  const { page } = device;
+  await device.context.addInitScript(pushStandIn);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });
+  await client.callTool({ name: 'ask_user', arguments: { question: 'Ship tonight?', recommended: 'Wait', options: ['Ship', 'Wait'], ifNoAnswer: 'wait' } });
+  const ask = page.locator('[data-ask-open]').first();
+  await ask.waitFor({ timeout: 30000 });
+  await page.locator('[data-slot="toast"]:not([data-starting-style])').filter({ hasText: 'Get an alert when a chat needs you?' }).waitFor({ timeout: 30000 });
+  await noticeClear(page, ['Wait', 'Ship', 'None of these'], 'an open Ask');
+  // Answered, with the notice still up: the message box as it grows, by a suggested reply and by a file.
+  await ask.getByRole('button', { name: 'Wait', exact: true }).click();
+  await ask.waitFor({ state: 'detached', timeout: 15000 });
+  await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'guess run the tests and tell me what failed' });
+  await page.locator('[data-slot="chat-dock"] [data-slot="next-guess"]').waitFor({ timeout: 20000 });
+  await noticeClear(page, [], 'a suggested reply');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await page.locator('[data-slot="chat-dock"] [data-slot="attach-chip"]').waitFor({ timeout: 10000 });
+  await noticeClear(page, [], 'a file attached');
+});
+
+// Usage, Files, Terminal and Bento have no message box: a notice there sits above the bottom tabs, on Terminal at the top
+// (its keys are right above the tabs), and no frame of it, coming, staying or going (closed by its button), lies over a tab
+// or takes its tap. While an iPhone's keyboard lies over the page, the notice is in the part still visible.
+test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom tabs and the terminal's keys free, and is not behind a keyboard", { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const { device, session } = await signedIn(t, server, 'next-tabs-notice');
+  const { page } = device;
+  await device.context.addInitScript(pushStandIn);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const tabs = page.locator('[data-slot="phone-nav"]'), tab = (name) => tabs.getByRole('button', { name, exact: true });
+  await page.locator('[data-thread-chat]').first().waitFor({ timeout: 30000 });
+  await tab('Usage').click();
+  await page.locator('[data-slot="chat-dock"]').waitFor({ state: 'detached' });
+  await page.evaluate(() => {
+    const seen = window.__notice = { over: -Infinity, came: 0, left: 0, taps: 0 }, known = new WeakSet();
+    const look = () => {
+      const nav = document.querySelector('[data-slot="phone-nav"]').getBoundingClientRect();
+      for (const n of document.querySelectorAll('[data-slot="toast"]')) {
+        if (nav.height) seen.over = Math.max(seen.over, n.getBoundingClientRect().bottom - nav.top); // hidden while a resize reads as a keyboard
+        if (!known.has(n)) { known.add(n); seen.came++; }
+        if (n.hasAttribute('data-ending-style')) { seen.left++; if (getComputedStyle(n).pointerEvents !== 'none') seen.taps++; }
+      }
+    };
+    const frame = () => { look(); requestAnimationFrame(frame); };
+    frame();
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true }); // from the moment one is there, before its first frame
+  });
+  await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'permission' });
+  const notice = page.locator('[data-slot="toast"]:not([data-starting-style])').filter({ hasText: 'Get an alert when a chat needs you?' });
+  await notice.waitFor({ timeout: 30000 });
+  const bad = [];
+  // As iOS Safari does it: the page keeps its size, and only what is visible shrinks and moves.
+  const keyboard = async (up) => {
+    await page.evaluate((up) => {
+      delete visualViewport.height; delete visualViewport.offsetTop;
+      if (up) for (const [k, v] of [['height', innerHeight - 260], ['offsetTop', 130]]) Object.defineProperty(visualViewport, k, { get: () => v, configurable: true });
+      visualViewport.dispatchEvent(new Event('resize'));
+    }, up);
+    await page.waitForFunction((up) => document.body.classList.contains('kbd') === up, up);
+    await page.waitForTimeout(300);
+  };
+  for (const name of ['Usage', 'Files', 'Terminal', 'Bento']) {
+    await tab(name).evaluate((b) => b.click()); // a tap under the notice would wait for it to go; what is covered is read below
+    await tabs.locator('[aria-current="page"]', { hasText: name }).waitFor();
+    if (name === 'Terminal') await page.locator('[data-slot="terminal-keys"]').waitFor({ timeout: 20000 });
+    if (name !== 'Bento') await bothThemes(page, 'phone-next-notice-' + name.toLowerCase()); else await shot(page, `phone-next-notice-${name.toLowerCase()}-dark`);
+    for (const [width, height] of [[320, 568], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction((h) => innerHeight === h, height);
+      await page.evaluate(() => dispatchEvent(new Event('orientationchange'))); // another size, not a keyboard, which hides the tabs
+      await page.waitForFunction(() => !document.body.classList.contains('kbd'));
+      await page.waitForTimeout(300);
+      const at = await page.evaluate(() => {
+        const nav = document.querySelector('[data-slot="phone-nav"]'), n = document.querySelector('[data-slot="toast"]').getBoundingClientRect();
+        return { gap: Math.round(nav.getBoundingClientRect().top - n.bottom), top: n.top, covered: [...document.querySelectorAll('[data-slot="phone-nav"] button, [data-slot="terminal-keys"] button')].filter((b) => { const r = b.getBoundingClientRect(); return [r.top + 2, r.top + r.height / 2].some((y) => !b.contains(document.elementFromPoint(r.x + r.width / 2, y))); }).map((b) => b.textContent) };
+      });
+      if (at.covered.length || (name === 'Terminal' ? at.top > 16 : at.gap < 4 || at.gap > 16) || at.top <= 0) bad.push(`${name}, ${width}x${height}: ${JSON.stringify(at)}`);
+      await keyboard(true);
+      const typing = await page.evaluate(() => {
+        const n = document.querySelector('[data-slot="toast"]').getBoundingClientRect(), { offsetTop, height } = visualViewport;
+        return { above: n.top - offsetTop, below: offsetTop + height - n.bottom, covered: [...document.querySelectorAll('[data-slot="terminal-keys"] button')].filter((b) => { const r = b.getBoundingClientRect(); return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }).map((b) => b.textContent) };
+      });
+      if (typing.covered.length || typing.above < 0 || typing.below < 0) bad.push(`${name}, ${width}x${height}, a keyboard up: ${JSON.stringify(typing)}`);
+      if (width === 390) await shot(page, `phone-next-notice-${name.toLowerCase()}-keyboard-dark`);
+      await keyboard(false);
+      // Its text is whole again once the keyboard is gone.
+      const cut = await page.evaluate(() => { const n = document.querySelector('[data-slot="toast"]').getBoundingClientRect(); return [...document.querySelectorAll('[data-slot="toast-title"], [data-slot="toast-description"]')].map((e) => e.getBoundingClientRect()).some((r) => r.top < n.top || r.bottom > n.bottom); });
+      if (cut) bad.push(`${name}, ${width}x${height}, a keyboard gone: its text is cut`);
+    }
+  }
+  assert.deepEqual(bad, [], 'the notice sits just above the tabs (on Terminal at the top), over none of them and no key, and above a keyboard');
+  await closeNotices(page);
+  const seen = await page.evaluate(() => window.__notice);
+  assert.ok(seen.came === 1 && seen.left > 0, `it was seen coming and leaving: ${JSON.stringify(seen)}`);
+  assert.ok(seen.over <= 0, `the notice lay ${seen.over}px over the tabs`);
+  assert.equal(seen.taps, 0, 'a leaving notice takes no tap');
+});
+
+test('a phone turns alerts on in Settings, picks what it gets, and turns them off; the first chat that waits offers it once', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const { device, session } = await signedIn(t, server, 'next-alerts');
+  const { page } = device, errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await device.context.addInitScript(pushStandIn);
+  // As an iPhone, whose own Settings hold how alerts look and sound, until the last step.
+  await device.context.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => (localStorage.getItem('t-linux') ? 'Mozilla/5.0 (X11; Linux x86_64)' : 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)') }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(server.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const own = async () => (await server.remote('/push', { session })).body;
+  const until = async (check, what) => { for (let i = 0; i < 100; i++) { if (await check()) return; await page.waitForTimeout(100); } throw new Error('timed out: ' + what); };
+  assert.equal((await server.remote('/push')).status, 401, 'signed in only');
+  assert.equal((await server.desk('/push')).status, 404, 'the desktop has no such route');
+  assert.equal((await server.remote('/push/save', { method: 'POST', session, body: { subscription: { endpoint: 'https://127.0.0.1/x', keys: {} } } })).body.error, 'push-host-refused');
+  assert.equal((await own()).on, false);
+
+  // The offer comes when a chat first waits, and asks the browser only on its tap.
+  const offer = page.locator('[data-slot="toast"]').filter({ hasText: 'Get an alert when a chat needs you?' });
+  await page.locator('[data-thread-chat]').first().waitFor({ timeout: 30000 });
+  assert.equal(await offer.count(), 0);
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'permission' })).status, 202);
+  await offer.waitFor({ timeout: 30000 });
+  assert.equal(await page.evaluate(() => window.asked), 0, 'nothing is asked before the tap');
+  assert.equal((await own()).waiting, 1);
+  // The question it is about can be answered while the offer is up.
+  await noticeClear(page, ['Allow', 'Reject'], 'a permission');
+  await bothThemes(page, 'phone-next-alerts-offer');
+  await page.setViewportSize({ width: 320, height: 308 });
+  await page.waitForFunction(() => document.body.classList.contains('kbd'));
+  await page.evaluate(() => { for (const s of document.querySelectorAll('.next-scroll')) s.scrollTop = 1e9; });
+  await bothThemes(page, 'phone-next-alerts-offer-typing');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(1500);
+  assert.equal(await offer.count(), 0, 'offered once');
+
+  // Turned on from the offer, it says which part is set in P9 and which in the device's own Settings.
+  await page.evaluate(() => localStorage.removeItem('p9-push-offered'));
+  await page.reload();
+  await offer.filter({ hasText: 'in P9, under Settings > Alerts' }).getByRole('button', { name: 'Turn on' }).click({ timeout: 30000 });
+  await page.locator('[data-slot="toast"]').filter({ hasText: 'Alerts are on' }).filter({ hasText: 'in P9, under Settings > Alerts' }).filter({ hasText: "this device's own Settings app, under Notifications, then P9" }).waitFor({ timeout: 15000 });
+  await bothThemes(page, 'phone-next-alerts-turned-on');
+  await page.evaluate(() => { for (const k of ['p9-push', 't-said']) localStorage.removeItem(k); });
+  await server.remote('/push/off', { method: 'POST', session, body: {} });
+  await page.reload();
+  await page.getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 30000 });
+
+  const win = page.locator('[data-slot="settings-window"]'), alerts = win.locator('[data-slot="settings-alerts"]');
+  const openAlerts = async () => {
+    await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await win.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Alerts', exact: true }).click();
+  };
+  await openAlerts();
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).waitFor({ timeout: 15000 });
+  assert.equal(await alerts.getByRole('checkbox').count(), 0, 'no switches while off');
+  await bothThemes(page, 'phone-next-alerts-off');
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
+  const box = (name) => alerts.getByRole('checkbox', { name });
+  await box('A chat needs you').waitFor({ timeout: 15000 });
+  await alerts.getByText("Sound and banners are set in this device's own Settings app, under Notifications, then P9.").waitFor();
+  assert.deepEqual(await Promise.all(['A chat needs you', 'A new Ask', 'A chat finished or failed'].map((n) => box(n).isChecked())), [true, true, false]);
+  assert.equal(await page.evaluate(() => window.asked), 1);
+  await box('A chat finished or failed').click();
+  await until(async () => (await own()).finished === true, 'the switch is saved');
+  await bothThemes(page, 'phone-next-alerts-on');
+  assert.deepEqual(await sticksOut(page, '[data-slot="settings-window"]'), []);
+  // The dev space reaches no push company: the page says so in words.
+  await alerts.getByRole('button', { name: 'Send a test alert' }).click();
+  await alerts.getByRole('alert').filter({ hasText: 'did not take the alert' }).waitFor({ timeout: 20000 });
+  await alerts.getByRole('button', { name: 'Turn off' }).click();
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).waitFor({ timeout: 15000 });
+  assert.equal((await own()).on, false);
+  // A no is not asked again; the page says where to change it.
+  await page.evaluate(() => { localStorage.setItem('t-answer', 'denied'); });
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
+  const blocked = alerts.getByText('Alerts are off for P9 on this device.', { exact: false });
+  await blocked.first().waitFor({ timeout: 15000 });
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).waitFor({ state: 'detached', timeout: 15000 });
+  assert.equal(await blocked.count(), 1, 'said once');
+  await bothThemes(page, 'phone-next-alerts-blocked');
+  // Any other browser: the words name the browser's settings, not an iPhone's.
+  await page.evaluate(() => localStorage.setItem('t-linux', '1'));
+  await page.reload();
+  await openAlerts();
+  await alerts.getByText('This browser blocks alerts from P9.', { exact: false }).waitFor({ timeout: 15000 });
+  await page.evaluate(() => { localStorage.removeItem('t-answer'); localStorage.setItem('t-said', 'granted'); });
+  await page.reload();
+  await openAlerts();
+  await alerts.getByRole('button', { name: 'Turn on alerts' }).click();
+  await alerts.getByText("Sound and banners are set in this device's or browser's own notification settings.").waitFor({ timeout: 15000 });
+  assert.deepEqual(errors, []);
+});
+
+test('an alert shows what the daemon sent; its tap opens that chat in the open page with no reload, or a new page when P9 is closed', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const made = async () => (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const about = await made();
+  await made(); // the newest, open by default
+  const { page, errors } = await phonePage(t, server, 'next-alert-tap');
+  const shown = () => page.locator('[data-thread-chat]').first().getAttribute('data-thread-chat').catch(() => null);
+  const until = async (check, what) => { for (let i = 0; i < 150; i++) { if (await check()) return; await page.waitForTimeout(100); } throw new Error('timed out: ' + what); };
+  await until(async () => ![null, about].includes(await shown()), 'another chat is open');
+  const worker = page.context().serviceWorkers()[0] ?? await page.context().waitForEvent('serviceworker', { timeout: 20000 });
+  // Only what the system would do is recorded: showing the notice, the icon's number, focusing a window, opening one.
+  await worker.evaluate(() => {
+    self.did = [];
+    self.registration.showNotification = async (title, options) => { self.did.push(['shown', title, options.body, options.tag, options.data.chat]); };
+    for (const name of ['setAppBadge', 'clearAppBadge']) self.navigator[name] = async (n) => { self.did.push(['badge', n ?? 0]); };
+    WindowClient.prototype.focus = async function () { self.did.push(['focus', new URL(this.url).pathname]); return this; };
+    self.clients.openWindow = async (url) => { self.did.push(['open', url]); return null; };
+    self.fire = async (type, extra) => { const jobs = [], e = Object.assign(new Event(type), { ...extra, waitUntil: (job) => jobs.push(job) }); self.dispatchEvent(e); await Promise.all(jobs); return self.did.splice(0); };
+  });
+  const push = (text) => worker.evaluate((text) => self.fire('push', { data: { json: () => JSON.parse(text) } }), text);
+  assert.deepEqual(await push(JSON.stringify({ title: 'Fix the login page', body: 'Needs your approval', chat: about, badge: 2 })), [['badge', 2], ['shown', 'Fix the login page', 'Needs your approval', about, about]]);
+  assert.deepEqual((await push('not json')).map((d) => d[0]), ['shown'], 'never a silent push');
+  const tap = (chat) => worker.evaluate((chat) => self.fire('notificationclick', { notification: { close() {}, data: { chat } } }), chat);
+  await page.evaluate(() => { window.sameLoad = true; });
+  // Settings is open over the chat: the tap closes it.
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-slot="settings-window"]').waitFor();
+  assert.deepEqual(await tap(about), [['focus', '/next/']]);
+  await until(async () => (await shown()) === about, 'the tapped chat opens');
+  await page.locator('[data-slot="settings-window"]').waitFor({ state: 'detached', timeout: 10000 });
+  assert.equal(await page.evaluate(() => window.sameLoad), true, 'no reload');
+  assert.deepEqual(errors, []);
+  await page.goto('about:blank');
+  assert.deepEqual(await tap(about), [['open', '/next/#chat=' + about]]);
+});
+
+test('a phone\'s /next shows a chat a usage limit stopped its row with full-width buttons, and the drawer its clock', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'codex', title: 'Long build' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'limit-error Your usage limit is reached, try again in 2 hours.' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-limit');
+  const line = page.locator('[data-slot="limit-line"]'), wait = async () => (await server.desk('/chat/' + id + '/limit')).body.limit;
+  await line.waitFor({ timeout: 30000 });
+  assert.match(await line.locator('p').innerText(), /^Your Codex limit resets (at )?.+ \((in 2 h|in 1 h 59 m)\)$/);
+  const boxes = await line.getByRole('button').evaluateAll((bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return { text: b.textContent, fits: r.height >= 44 && r.width > 300 && r.right <= innerWidth }; }));
+  assert.deepEqual(boxes, [{ text: 'Resume at reset', fits: true }, { text: 'Resume now', fits: true }]);
+  await shot(page, 'phone-limit-off');
+  await line.getByRole('button', { name: 'Resume at reset' }).click();
+  await line.getByRole('button', { name: "Don't resume" }).waitFor({ timeout: 10000 });
+  assert.equal((await wait()).waiting, true);
+  await shot(page, 'phone-limit-waiting');
+  await page.evaluate(() => document.documentElement.classList.toggle('dark'));
+  await shot(page, 'phone-limit-waiting-other');
+  await page.evaluate(() => document.documentElement.classList.toggle('dark'));
+  await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
+  await page.locator('[data-slot="thread-limit"]').waitFor({ timeout: 10000 });
+  await shot(page, 'phone-limit-row');
+  await page.keyboard.press('Escape');
+  await line.getByRole('button', { name: "Don't resume" }).click();
+  await line.getByRole('button', { name: 'Resume at reset' }).waitFor({ timeout: 10000 });
+  assert.equal((await wait()).off, 'cancelled');
+  // Armed from the desktop, it shows here with no reload.
+  assert.equal((await server.desk('/chat/' + id + '/limit', 'POST', { action: 'at-reset' })).status, 200);
+  await line.getByRole('button', { name: "Don't resume" }).waitFor({ timeout: 10000 });
   assert.deepEqual(errors, []);
 });

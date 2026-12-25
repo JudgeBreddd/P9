@@ -10,7 +10,7 @@
   "type": "module",
   "packageManager": "pnpm@12.27.0",
   "engines": {
-    "node": "26.15.0"
+    "node": "26.15.1"
   },
   "scripts": {
     "postinstall": "node -e \"require('electron')\"",
@@ -41,6 +41,7 @@
     "gate:17": "node scripts/with-tmp.mjs node scripts/gate.mjs --phase17",
     "build:dev": "vite build --config apps/dev/vite.config.mjs",
     "package:linux": "node scripts/package-linux.mjs",
+    "package:mac": "node scripts/package-mac.mjs",
     "package:win": "node scripts/package-windows.mjs"
   },
   "dependencies": {
@@ -51,8 +52,9 @@
     "@simplewebauthn/server": "14.1.0",
     "cmdk": "^1.1.1",
     "electron-updater": "6.8.11",
-    "hono": "4.13.23",
+    "hono": "5.0.5",
     "parse5": "8.0.0",
+    "web-push": "4.0.0",
     "ws": "8.23.1"
   },
   "devDependencies": {
@@ -174,10 +176,12 @@
       "packages/protocol/**",
       "scripts/teh.mjs",
       "scripts/doctor.mjs",
+      "apps/server/memory-limit.mjs",
       "apps/server/process-tree.mjs",
       "apps/server/windows.mjs",
       "apps/server/events.cjs",
       "apps/server/heartbeat.mjs",
+      "apps/server/launchd.mjs",
       "apps/server/deps.mjs",
       "apps/server/agents.mjs",
       "apps/server/update.mjs",
@@ -262,6 +266,37 @@
           "to": "tmux/tmux"
         }
       ]
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "13.5.0",
+      "signIgnore": [
+        "/Contents/Resources/daemon/node$"
+      ],
+      "extraResources": [
+        {
+          "from": ".build/node-mac/bin/node",
+          "to": "daemon/node"
+        },
+        {
+          "from": ".build/editor/reh.tar.gz",
+          "to": "editor/reh.tar.gz"
+        },
+        {
+          "from": ".build/tmux/tmux",
+          "to": "tmux/tmux"
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "artifactName": "p9-event-horizon-${version}-mac-${arch}.${ext}",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "P9 connects to the machines you add, which may be on your own network."
+      }
     },
     "nsis": {
       "oneClick": false,

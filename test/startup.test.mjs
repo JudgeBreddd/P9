@@ -81,7 +81,7 @@ test('startup refuses state within workspace, symlink aliases, shared recovery a
     }
     const result = spawnSync(process.execPath, ['--import', './test/home-fixture.mjs', 'apps/server/main.mjs', '--workspace', workspace,
       '--state', state, '--recovery', recovery], { cwd: root,
-      env: { PATH: process.env.PATH, P9_TEST_HOME: kind === 'ownership-inside' ? item.workspace : item.directory, XDG_STATE_HOME: kind === 'ownership-inside' ? item.workspace : item.directory }, timeout: 3000 });
+      env: { PATH: process.env.PATH, P9_TEST_HOME: kind === 'ownership-inside' ? item.workspace : item.directory, XDG_STATE_HOME: kind === 'ownership-inside' ? item.workspace : item.directory }, timeout: REFUSAL_MS });
     assert.equal(result.status, 1, kind);
     assert.deepEqual(await readdir(item.workspace), ['note.txt'], 'no credential or state files enter workspace');
     if (kind === 'nonempty') assert.deepEqual(await readdir(state), ['sentinel']);
@@ -96,7 +96,7 @@ test('canonical workspace has one live daemon across state directories; SIGKILL 
   const secondState = path.join(first.directory, 'second-state');
   const args = ['--import', './test/home-fixture.mjs', 'apps/server/main.mjs', '--workspace', alias, '--state', secondState, '--recovery', first.recovery];
   const environment = { PATH: process.env.PATH, P9_TEST_HOME: first.directory, XDG_STATE_HOME: first.directory };
-  const second = spawnSync(process.execPath, args, { cwd: root, env: environment, encoding: 'utf8', timeout: 3000 });
+  const second = spawnSync(process.execPath, args, { cwd: root, env: environment, encoding: 'utf8', timeout: REFUSAL_MS });
   assert.equal(second.error, undefined);
   assert.equal(second.status, 1, second.stderr);
   assert.match(second.stderr, /daemon-already-running/);
@@ -116,7 +116,7 @@ test('canonical workspace has one live daemon across state directories; SIGKILL 
 // with the folder back, uses the saved folder again.
 test('a saved workspace that is not there at start: this run uses the default folder, the next start the saved one', async (t) => {
   const first = await daemon(t, undefined, false, async (paths) => { paths.workspace = path.join(paths.directory, 'drive', 'work'); return {}; });
-  const fallback = await realpath(path.join(first.directory, process.platform === 'win32' ? 'P9' : 'work'));
+  const fallback = await realpath(path.join(first.directory, process.platform === 'linux' ? 'work' : 'P9'));
   const health = async (instance) => JSON.parse((await http({ socketPath: instance.credentials.socketPath, headers: authenticated(instance.credentials) })).text);
   assert.deepEqual(await health(first).then(({ workspace, savedWorkspace }) => ({ workspace, savedWorkspace })), { workspace: fallback, savedWorkspace: first.workspace });
   first.child.kill('SIGTERM');

@@ -245,7 +245,7 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
   await dev.waitForFunction(bg => getComputedStyle(document.querySelector('.monaco-workbench')).getPropertyValue('--vscode-editor-background').trim() === bg, p9Bg, { timeout: 20000 });
   stage('const config = await dev.evalu'); // The view sits over /next's Dev area, kept clear of the floating cards. (That a
   // dialog hides it and leaving Dev takes it down: next-live-2 '/next in the desktop app reads the real daemon…' and
-  // '/next: Dev Focus lays the editor view over its area, steps aside under a dialog…'.)
+  // next-live-3 '/next: Dev Focus lays the editor view over its area, steps aside under a dialog…'.)
   const devBounds = () => app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0], v = w.contentView.children.find(c => c.webContents?.getURL().startsWith('p9://dev/'));
     return { bounds: v.getBounds(), visible: v.getVisible(), zoom: w.webContents.getZoomFactor() }; });
   await shell.locator('[data-slot="dev-area"]').waitFor();

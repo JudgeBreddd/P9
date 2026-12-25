@@ -68,6 +68,6 @@ test('daemonRequest: the timeout is the caller\'s; main.mjs gives only Fix and t
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
   assert.match(main, /action === 'fix' \? AGENT_START_MS/);
   assert.match(main, /action === 'prompt' \? AGENT_START_MS/);
-  assert.match(main, /\['gitStatus', 'gitPr', 'githubArtifacts'\]\.includes\(action\)[^\n]* \? 60_000/, 'a picture the daemon is still fetching is not given up on');
+  assert.match(main, /\['gitStatus', 'gitPr', 'githubArtifacts', 'githubFiles'\]\.includes\(action\)[^\n]* \? 60_000/, 'a picture the daemon is still fetching is not given up on');
   assert.equal(main.match(/AGENT_START_MS/g).length, 3, 'import plus the two routes; no other call gets the long wait');
 });

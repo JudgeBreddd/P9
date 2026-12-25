@@ -20,7 +20,8 @@ export const openTab = (/** @type {string} */ url) => { if (!/^https?:\/\//i.tes
 export const beforeLogin = new Set();
 // The chat on screen (NextApp sets it): the login page hands it back (#chat=<uuid>), so the sign-in returns to it.
 // call: one daemon call about a chat or a project, answered by the machine it is on (the store's chatCall).
-export const shownChat = /** @type {{ id: string | null, call: ((id: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
+// typed: no chat is open and words were typed, so the store opens none by itself (live-store.mjs catchUp).
+export const shownChat = /** @type {{ id: string | null, typed?: boolean, call: ((id: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
 export function toLogin() {
   const chat = shownChat.id;
   return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {
@@ -74,7 +75,8 @@ export function phoneChat(net = {}) {
     if (!NEXT_ACTIONS.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return refused;
     const { op, ...rest } = payload;
     if (action === 'newChatDefaults' && Object.keys(rest).some(k => k !== 'set')) return refused;
-    const route = (op === undefined || uuid(op)) && routes[action](rest);
+    const make = routes[action] ?? (await import('../../../desktop/move-routes.mjs')).moveRoutes[action];
+    const route = (op === undefined || uuid(op)) && make(rest);
     if (!route) return refused;
     if (DESKTOP_READS[action]) return DESKTOP_READS[action];
     const [method, path, body] = route, r = await phoneRequest(method, path, body, { ...net, op });

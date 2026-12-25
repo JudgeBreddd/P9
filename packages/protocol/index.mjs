@@ -4,7 +4,7 @@ export const MAX_BYTES = 2 * 1024 * 1024;
 export const PINS_BYTES = MAX_BYTES / 2;
 // Remote listener only (phase 10): the login page and passkey ceremonies. Everything else needs a device session.
 export const PUBLIC_ROUTES = Object.freeze(['/login', '/login.js', '/auth']);
-export const ROUTES = Object.freeze(['/health', '/machine', '/files', '/mission', '/scripts', '/runs', '/apps', '/pages', '/terminals', '/chat', '/usage', '/anymouse', '/phone', '/next', '/_astro', '/manifest.webmanifest', '/sw.js', '/rebuild', '/update', '/stop-all', '/agent-lock', '/agents', '/file-protection', '/setup/settings', '/frame', '/projects', '/sprints', '/asks']);
+export const ROUTES = Object.freeze(['/health', '/machine', '/files', '/mission', '/scripts', '/runs', '/apps', '/pages', '/terminals', '/chat', '/usage', '/anymouse', '/phone', '/next', '/_astro', '/manifest.webmanifest', '/sw.js', '/rebuild', '/update', '/stop-all', '/agent-lock', '/agents', '/file-protection', '/setup/settings', '/frame', '/projects', '/sprints', '/asks', '/push']);
 // Item 19 (threat model row 65): the artifact frame page's CSP, desktop (p9://frame/) and phone (/frame/) alike; each adds its
 // frame-ancestors. The page is also framed with sandbox="allow-scripts": an opaque origin, no network, no forms, no top navigation.
 export const FRAME_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
@@ -52,7 +52,7 @@ export const LINK_PREVIEW_ROUTE = '/chat/link-preview';
 // The ledger's partial index events_raise2 is built from this list once per ledger: a change here needs a new index name there.
 export const RAISE = Object.freeze(['turn-end', 'question', 'approval', 'error', 'ask']);
 export const raises = (type, data) => type === 'error' ? data?.ends === true : type === 'ask' ? data?.state === 'open' : RAISE.includes(type);
-export const NOT_USE = Object.freeze('created stopped closed exited interrupted project renamed archived askable pinned repo folder ask tasks lane link warm'.split(' '));
+export const NOT_USE = Object.freeze('created stopped closed exited interrupted project renamed archived askable pinned repo folder ask tasks lane link warm woken pr-wake limited limit-wait'.split(' '));
 // CAT-2: Mission's built-in widgets, the one list the space check (mission-fields.mjs), both pages and the shipped guide read.
 // label: its name on the page and in the guide.
 export const WIDGETS = Object.freeze([

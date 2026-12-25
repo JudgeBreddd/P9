@@ -3,7 +3,7 @@
 // wizard's Continue names the official one when an agent is missing). A chat's "not signed in" error opens the /next
 // wizard's agents step. Stand-in CLIs on a private PATH and a private tmux socket: nothing here installs or signs in anything,
 // and no test presses Enter in a terminal.
-// The old screen's wizard tests are gone: the three /next tests below cover them on a real daemon, and next-live-2.test.mjs
+// The old screen's wizard tests are gone: the three /next tests below cover them on a real daemon, and next-live-3.test.mjs
 // covers the rest with a stand-in bridge ("the setup wizard ..." for every step and Retry, "... terminal screen ..." for the
 // remote's admin screen, and Sign in on a not-signed-in error).
 import test from 'node:test';
@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFi
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const linux = process.platform === 'linux';
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -182,8 +182,7 @@ async function nextWindow(t, instance, env = {}, first = false) {
   await mkdir(profile); await versionSeen(profile);
   const all = { ...process.env, HOME: home, P9_NEXT: '1', ...env }; delete all.ELECTRON_RUN_AS_NODE; if (first) delete all.P9_FIRST_RUN;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env: all, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), wait(15000)]); proc.kill(); });
+  instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -389,7 +388,7 @@ test('/next wizard on a real daemon: Continue checks the agents picked are insta
 // reason, why the password, then the command. The password runs exactly that command through sudo once and is kept
 // nowhere; Run in a terminal types it into a new P9 terminal, never runs it. main refuses anything but a dependency's
 // name and one password line, and the remote's handlers refuse with no remote connected (the remote's screen itself:
-// next-live-2, "the setup wizard's terminal screen ... on a remote asks there").
+// next-live-3, "the setup wizard's terminal screen ... on a remote asks there").
 test('/next wizard on a real daemon: the admin screen runs the shown command with the password through sudo, keeps the password nowhere, and types it into a terminal on request', { skip: !linux, timeout: 120000 }, async (t) => {
   const { instance, tmux, PATH } = await start(t, ['claude'], { without: ['ssh'] });
   await mkdir(path.join(instance.directory, '.claude'), { recursive: true });

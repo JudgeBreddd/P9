@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyEvent, prependPage, answerContent } from '../apps/web/src/chat-events.mjs';
-import { toMessages, apply } from '../apps/web/src/next/live-store.mjs';
+import { toMessages, apply, laneStart } from '../apps/web/src/next/live-store.mjs';
 import { cutText, grow, inputText } from '../apps/web/src/helpers.mjs';
 import { inputKept } from '../apps/server/chat.mjs';
 
@@ -255,6 +255,34 @@ test('chat-events: /next marks a repeat, a command\'s exit and a not-signed-in e
   assert.equal(toMessages(plain)[0].author, undefined, 'a first send names no one: the row says You');
 });
 
+// The reply a working agent may still add to is marked, so the screen keeps its Copy and Quote back until it is whole.
+test('chat-events: the reply still being written is the working agent\'s newest one with nothing of the turn after it', () => {
+  const s = chat(), text = (t, messageId) => applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t }, messageId }));
+  const written = () => toMessages(s).filter((m) => m.writing).map((m) => m.text);
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'hi' }, at: 1 });
+  text('One', 'm1');
+  assert.deepEqual(written(), ['One'], 'the agent\'s output marks the chat working');
+  // An approval a subagent opened leaves the agent writing, and so does a subagent's row: later text joins the reply.
+  s.pending = 'approval';
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 's1', title: 'Run ls', kind: 'execute', status: 'in_progress', _meta: { claudeCode: { parentToolUseId: 'a1' } } }));
+  assert.deepEqual(written(), ['One']);
+  text(' more', 'm1');
+  assert.deepEqual(written(), ['One more']);
+  s.pending = null;
+  // A worker report ends the block: text after it is a new reply, and the report is never the one being written.
+  s.events.push({ t: 'report', text: 'A worker is done.' });
+  assert.deepEqual(written(), [], 'nothing more can join the reply before the report');
+  text('Next', 'm1');
+  assert.deepEqual(written(), ['Next']);
+  assert.equal(toMessages(s).find((m) => m.author === 'Worker report').writing, undefined);
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run ls', kind: 'execute', status: 'in_progress' }));
+  assert.deepEqual(written(), [], 'the agent\'s own tool call after it: that reply is whole');
+  text('Two', 'm2');
+  assert.deepEqual(written(), ['Two']);
+  s.working = false;
+  assert.deepEqual(written(), [], 'the turn ended');
+});
+
 test('chat-events: a whole output text replaces the streamed pieces before it, and an empty one clears the output', () => {
   const s = chat(), piece = (id, text) => up({ sessionUpdate: 'tool_call_update', toolCallId: id, content: [{ type: 'content', content: { type: 'text', text } }], _meta: { 'p9/append': true } });
   const whole = (id, text) => up({ sessionUpdate: 'tool_call_update', toolCallId: id, content: text === null ? [] : [{ type: 'content', content: { type: 'text', text } }] });
@@ -343,7 +371,7 @@ test('chat-events: a visual\'s pictures find their reply on an older page (Show 
 
 const turn = (n) => ({ conversation: 'c1', type: 'lane', data: { events: ['[p9] W' + n + ' ended its turn'], reply: 'told W' + n }, at: n });
 const reply = (s, text, mid) => applyEvent(s, up({ sessionUpdate: 'agent_message_chunk', messageId: mid, content: { type: 'text', text } }));
-const drawnLane = (s) => toMessages(s).map((m) => (m.role === 'lane' ? 'lane' : m.role === 'steps' ? 'steps ' + m.steps?.length : m.text));
+const drawnLane = (s) => toMessages(s).filter((m) => !m.other).map((m) => (m.role === 'lane' ? 'lane' : m.role === 'steps' ? 'steps ' + m.steps?.length : m.text));
 
 test('lane line: every back-lane turn is in one line, directly above the newest front reply', () => {
   const s = chat();
@@ -375,6 +403,72 @@ test('lane line: 12 turns give the newest 10, the newest last; a turn that took 
   assert.deepEqual([line.events[0].label, line.events.at(-1).label], ['W3 ended its turn', 'W12 ended its turn (+1)']);
 });
 
+const other = (more, at) => ({ conversation: 'c1', type: 'user', data: { from: 'c2', fromTitle: 'Beta', ...more }, at });
+const lineOf = (s) => toMessages(s).find((m) => m.role === 'lane');
+
+test('lane line: a message, a note and a question from another chat are entries in the line, each named by kind and sender, never bubbles', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'mine' }, at: 1 });
+  reply(s, 'one', 'm1');
+  applyEvent(s, other({ text: 'please look' }, Date.now()));
+  applyEvent(s, other({ text: 'for your information', info: true }, 3));
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'a note event', from: 'c2' }, at: 4 });
+  applyEvent(s, other({ text: 'which branch?', ask: true }, 5));
+  assert.deepEqual(drawnLane(s), ['mine', 'lane', 'one'], 'none of the four is a bubble');
+  assert.deepEqual(lineOf(s).events.map((e) => [e.label.split(' · ')[0], e.detail, e.other]), [['Message from Beta', 'please look', true], ['Note from Beta', 'for your information', true],
+    ['Note from a deleted chat', 'a note event', true], ['Question from Beta', 'which branch?', true]]);
+  assert.equal(new Set(lineOf(s).events.map((e) => e.id)).size, 4, 'each keeps its own id');
+  assert.equal(lineOf(s).events.some((e) => e.detailLabel), false, 'its words are chat text, under no heading');
+  // Each row says when it came and how it starts, so several from one sender read apart.
+  assert.match(lineOf(s).events[0].label, /^Message from Beta · \d\d:\d\d · please look$/);
+  applyEvent(s, other({ text: 'x'.repeat(200) + '\nsecond line' }, Date.now()));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d · x{80}$/);
+  // One from an earlier day says its day, as a sent message does.
+  applyEvent(s, other({ text: 'old news' }, Date.now() - 3 * 86400000));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \S.* \d\d:\d\d · old news$/);
+});
+
+test('lane line: a turn another chat\'s message started shows only the reply in the thread', () => {
+  const s = chat();
+  applyEvent(s, other({ text: 'do this' }, 1));
+  reply(s, 'done', 'm1');
+  assert.deepEqual(drawnLane(s), ['lane', 'done']);
+});
+
+test('lane line: a message from another chat still marks where its turn starts, with a row that is not drawn', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'mine' }, at: 1 });
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read a', status: 'completed' }));
+  reply(s, 'one', 'm1');
+  applyEvent(s, other({ text: 'do this' }, 2));
+  const rows = toMessages(s), start = rows.findLastIndex((m) => m.role === 'user');
+  assert.deepEqual([rows[start].other, rows[start].text], [true, 'do this'], 'the newest turn starts at the other chat\'s message');
+  assert.equal(rows.slice(start + 1).some((m) => m.role === 'steps'), false, 'the turn before it lends it no step');
+  assert.equal(rows.filter((m) => m.role === 'user').length, 2, 'each turn start counts');
+});
+
+test('lane line: entries from other chats are outside the newest-10 limit, in their place among the turns', () => {
+  const s = chat();
+  applyEvent(s, other({ text: 'early', info: true }, 0));
+  for (let n = 1; n <= 12; n++) applyEvent(s, turn(n));
+  applyEvent(s, other({ text: 'late' }, 13));
+  const line = lineOf(s);
+  assert.equal(line.dropped, true);
+  assert.deepEqual(line.events.map((e) => e.label.split(' · ')[0]), ['Note from Beta', ...[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `W${n} ended its turn`), 'Message from Beta']);
+  // With no turn dropped, nothing says so.
+  const few = chat();
+  for (let n = 0; n < 12; n++) applyEvent(few, other({ text: 'n' + n, info: true }, n));
+  assert.deepEqual([lineOf(few).events.length, lineOf(few).dropped], [12, false]);
+});
+
+test('lane line: the user\'s own message and P9\'s own notes stay in the thread as they were', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'mine' }, at: 1 });
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'from P9', from: 'p9' }, at: 2 });
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'unsigned' }, at: 3 });
+  assert.deepEqual(toMessages(s).map((m) => [m.role, m.text, m.author ?? null]), [['user', 'mine', null], ['user', 'from P9', 'P9'], ['user', 'unsigned', 'another chat']]);
+});
+
 test('lane line: a back-lane turn that lands mid-turn cuts neither the reply nor a group of steps', () => {
   const s = chat();
   applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run', kind: 'execute', status: 'completed' }));
@@ -403,6 +497,14 @@ test('lane line: a thought a back-lane turn lands in stays one', () => {
   assert.deepEqual(s.events.filter((e) => e.t === 'thought').map((e) => e.text), ['half, whole']);
 });
 
+test('chat-events: a move over ssh after a page\'s move does not keep that machine\'s name', () => {
+  const s = chat(), on = (type, data) => applyEvent(s, { conversation: 'c1', type, data, at: 1 });
+  on('moving', { host: 'Studio Rig', machine: 'm1' }); on('move-failed', { host: 'Studio Rig' });
+  assert.equal(s.movedTo, 'Studio Rig');
+  on('moving', null);
+  assert.equal(s.movedTo, '');
+});
+
 test('chat-events: the agent\'s guess at the next message is kept on the chat until anything newer is said', () => {
   const guess = (text, cursor = 5) => ({ ...up({ sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions: text === null ? [] : [{ text }] } } }), cursor });
   const s = chat();
@@ -422,4 +524,98 @@ test('chat-events: the agent\'s guess at the next message is kept on the chat un
     assert.equal(s.guess, null, (e.data.sessionUpdate ?? e.type) + ' is newer than the guess');
   }
   assert.ok(!s.events.some((e) => JSON.stringify(e).includes('again')), 'the guess is no line in the chat');
+});
+
+test('chat-events: a cancelled switch split across Show earlier leaves no divider, and an older page\'s divider names the model switched to', () => {
+  const ev = (type, data, cursor) => ({ conversation: 'c1', type, data, at: cursor, cursor });
+  const dividers = (s) => s.events.filter((e) => e.t === 'switched');
+  // The page break falls between a switch and the switch straight back: the pair meets when the older page joins.
+  const s = chat(), old = chat();
+  applyEvent(s, ev('switched', { from: 'claude', to: 'codex', mode: 'Ask', by: 'user', resumes: true }, 21));
+  applyEvent(s, ev('user', { text: 'carry on' }, 22));
+  for (const e of [ev('user', { text: 'go' }, 5), ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 20)]) applyEvent(old, e, old);
+  prependPage(s, old);
+  assert.deepEqual([dividers(s).length, s.events.map((e) => e.t)], [0, ['user', 'user']]);
+  // A switch that stood is still drawn, and the first model list after it is the new agent's.
+  const t = chat(), before = chat();
+  applyEvent(t, ev('user', { text: 'later' }, 40));
+  for (const e of [ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 30),
+    ev('config', { model: { current: 'deep', options: [{ value: 'deep', name: 'Deep' }] } }, 31)]) applyEvent(before, e, before);
+  prependPage(t, before);
+  assert.deepEqual(dividers(t).map((d) => [d.to, d.toModel]), [['claude', 'Deep']]);
+  // A model picked for the new agent's first message: the agent reports its default first and the pick after it. The
+  // divider names the pick, live and in an older page, and a model picked once the agent has answered leaves it alone.
+  const options = [{ value: 'deep', name: 'Deep' }, { value: 'quick', name: 'Quick' }], lists = (current, cursor) => ev('config', { model: { current, options } }, cursor);
+  const picked = [ev('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'before' } }, 49), ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 50),
+    ev('user', { text: 'go' }, 51), lists('deep', 52), lists('quick', 53), ev('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' } }, 54), ev('turn-end', { stopReason: 'end_turn' }, 55), lists('deep', 56)];
+  const live = chat(), page = chat(), under = chat();
+  for (const e of picked) { applyEvent(live, e); applyEvent(page, e, page); }
+  prependPage(under, page);
+  assert.deepEqual([dividers(live).map((d) => d.toModel), dividers(under).map((d) => d.toModel), live.model], [['Quick'], ['Quick'], 'Deep']);
+});
+
+test('chat-events: the handover the agent a switched chat left wrote goes on that switch\'s divider, on an older page too', () => {
+  const ev = (type, data, cursor) => ({ conversation: 'c1', type, data, at: cursor, cursor });
+  const sw = ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 10);
+  const wrote = (s) => s.events.filter((e) => e.t === 'switched').map((e) => e.wrote);
+  const s = chat();
+  for (const e of [sw, ev('user', { text: 'go' }, 11), ev('handing', {}, 12)]) applyEvent(s, e);
+  assert.deepEqual(wrote(s), [1], 'being written');
+  applyEvent(s, ev('handover', { by: 'agent', text: 'Objective: ship it' }, 13));
+  assert.deepEqual([wrote(s), s.events.map((e) => e.t)], [[{ by: 'agent', text: 'Objective: ship it' }], ['switched', 'user']], 'neither event is a line of its own');
+  // The page break falls between the switch and what was written for it: the older page's divider gets it, and only that page's.
+  const t = chat(), old = chat(), older = chat();
+  for (const e of [ev('handing', {}, 12), ev('handover', { by: 'p9', why: 'timeout' }, 13)]) applyEvent(t, e);
+  for (const e of [ev('user', { text: 'first' }, 5), sw]) applyEvent(old, e, old);
+  applyEvent(older, ev('switched', { from: 'claude', to: 'codex', mode: 'Ask', by: 'user', handover: 'Handover from Claude' }, 2), older);
+  prependPage(t, old); prependPage(t, older);
+  assert.deepEqual(wrote(t), [undefined, { by: 'p9', why: 'timeout' }]);
+});
+
+
+test('lane line: two turns that other chats\' messages start, with nothing said between them, share one group of steps', () => {
+  const s = chat(), tool = (id) => applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: id, title: 'run ' + id, status: 'completed' }));
+  applyEvent(s, other({ text: 'first job' }, 1));
+  tool('t1');
+  applyEvent(s, other({ text: 'second job' }, 2));
+  tool('t2');
+  assert.deepEqual(drawnLane(s), ['steps 2', 'lane'], 'one group, not two with no row between them');
+  const rows = toMessages(s), start = rows.findLastIndex((m) => m.role === 'user');
+  assert.equal(rows[start].text, 'second job');
+  assert.equal(rows.slice(start + 1).findLast((m) => m.role === 'steps').steps.at(-1).label, 'run t2', 'the newest turn still finds its step after its start');
+  // Something said between them keeps two groups.
+  const said = chat();
+  applyEvent(said, other({ text: 'first job' }, 1));
+  applyEvent(said, up({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'run a', status: 'completed' }));
+  reply(said, 'done', 'm1');
+  applyEvent(said, other({ text: 'second job' }, 2));
+  applyEvent(said, up({ sessionUpdate: 'tool_call', toolCallId: 'b', title: 'run b', status: 'completed' }));
+  assert.deepEqual(drawnLane(said), ['steps 1', 'lane', 'done', 'steps 1']);
+});
+
+test('lane line: an entry says when its message was sent again, is cut between characters, and ends in no bare separator', () => {
+  const s = chat();
+  applyEvent(s, other({ text: 'again', repeat: true }, Date.now()));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d · sent again after a restart, may be a repeat · again$/);
+  applyEvent(s, other({ text: 'x'.repeat(79) + '😀😀' }, Date.now()));
+  assert.match(lineOf(s).events.at(-1).label, /· x{79}😀$/u, 'the cut keeps the whole character');
+  applyEvent(s, other({ text: '\n  \nthe real first line \r\nmore' }, Date.now()));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d · the real first line$/);
+  applyEvent(s, other({ text: '' }, Date.now()));
+  assert.match(lineOf(s).events.at(-1).label, /^Message from Beta · \d\d:\d\d$/);
+});
+
+test('lane line: the opened list starts at the entry it started with, whatever is hidden or dropped before it', () => {
+  const list = (ids) => ids.map((id) => ({ id }));
+  const all = list(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l']);
+  assert.equal(laneStart(all, 'c'), 2, 'opened at the newest 10');
+  assert.equal(laneStart(all.filter((e) => e.id !== 'a'), 'c'), 1, 'one before it went: the same first entry');
+  assert.equal(laneStart([...all, { id: 'm' }], 'c'), 2, 'one that comes in joins the list');
+  assert.equal(laneStart(all.slice(0, 6), 'c'), 0, 'never fewer than the newest 10');
+  assert.equal(laneStart(all.filter((e) => e.id !== 'c'), 'c'), 1, 'its own entry gone: the newest 10');
+  assert.equal(laneStart(all, null), 0, 'Show older lists them all');
+  // Opened with fewer than 10, the list starts at its first entry and keeps it as more come in.
+  const few = all.slice(0, 9);
+  assert.equal(few[laneStart(few)].id, 'a');
+  assert.equal(laneStart(all, few[laneStart(few)].id), 0);
 });

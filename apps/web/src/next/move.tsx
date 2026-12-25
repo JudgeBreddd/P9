@@ -12,12 +12,13 @@ import RemoteFolders, { type FolderAsk, type FolderPick } from "./remote-folders
 import "../styles/move-fx.css"
 
 export type MoveEvent = { id: string; phase: string; host: string; percent?: number; bytes?: { sent: number; total: number }; message?: string }
-export type MoveView = { session: string | null; state: string; moves: boolean; movedTo: string; profile: boolean; title: string; folder: string; busy: boolean; leaving: boolean }
+export type MoveView = { session: string | null; state: string; moves: boolean; movedTo: string; carried?: boolean; profile: boolean; title: string; folder: string; busy: boolean; leaving: boolean }
 export type MoveStore = {
   moveOf: (id: string) => MoveView | undefined
   moveNote: (id: string, text: string, on?: boolean) => void
   setLeaving: (id: string, on: boolean) => void
   selectChat: (id: string) => boolean
+  chatCall?: (id: string, action: string, body: object) => Promise<{ status: number; body: { to?: unknown } }>
 }
 // Move events come before this file loads (a window reloaded mid-move): NextApp keeps them here until take is set.
 export type MoveBus = { q: MoveEvent[]; take: ((m: MoveEvent) => void) | null }
@@ -157,7 +158,8 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   const frame = (now: number) => {
     const L = live.current
     L.raf = requestAnimationFrame(frame)
-    if (now - L.drawn < 33 || !L.fx || !sky.current) return
+    // Out of sight behind another chat, nothing is drawn.
+    if (now - L.drawn < 33 || !L.fx || !sky.current || root.current?.hidden !== false) return
     const dt = L.drawn ? Math.min(0.1, (now - L.drawn) / 1000) : 0, k = Math.min(1, (now - L.t0) / 2400), e = 1 - (1 - k) ** 5
     L.drawn = now
     // The hole draws closer as the chat goes in.
@@ -225,6 +227,8 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     const wait = setTimeout(async () => {
       const left = props.current.ids.find((id) => store.moveOf(id)?.state === "moving")
       if (!left || live.current.fx || live.current.asking) return
+      // One a page carries to a linked machine is finished or kept from the strip above its box (carry-ui.tsx).
+      if ((await store.chatCall?.(left, "moveState", { id: left }).catch(() => null))?.body?.to) return
       const r = await moveAsk({ title: "Finish the move?", yes: "Finish the move", no: "Not now",
         text: "\"" + (store.moveOf(left)?.title || "This chat") + "\" was moving to " + (props.current.last || "the remote") + " when the window closed. It stays paused here until the move finishes; its Send to remote button finishes it later." })
       if (r.yes) void leave(left)
@@ -241,9 +245,10 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     const el = pane()
     el?.toggleAttribute("data-pulled", pulled)
     // Another chat shown: the move runs on, out of sight; back on its chat, the hole is drawn again.
-    if (pulled) requestAnimationFrame(() => { place(); root.current?.toggleAttribute("data-on", true) })
+    let raf = 0
+    if (pulled) raf = requestAnimationFrame(() => { place(); root.current?.toggleAttribute("data-on", true) })
     else root.current?.removeAttribute("data-on")
-    return () => el?.removeAttribute("data-pulled")
+    return () => { cancelAnimationFrame(raf); el?.removeAttribute("data-pulled") }
   }, [pulled]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const x = xfer && "p" in xfer ? xfer.p : null, said = xfer && "said" in xfer ? xfer.said : null

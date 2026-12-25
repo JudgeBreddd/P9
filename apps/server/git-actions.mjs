@@ -49,9 +49,10 @@ const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { c
 
 // A URL as the card may show it: any user name, password, query or fragment in it (where a token can sit) left out.
 // scheme://[userinfo@]host[path][?query][#fragment]: the authority ends at the first / ? or #, so userinfo is never
-// looked for past it, and the query and fragment are cut wherever the path ends.
-const URL_PARTS = /([a-z][\w+.-]*:\/\/)(?:[^/?#\s]*@)?([^/?#\s]*)([^?#\s]*)(?:[?#]\S*)?/gi;
-function redact(text) { return text.replace(URL_PARTS, '$1$2$3'); }
+// looked for past it, and the query and fragment are cut wherever the path ends. It starts at the :// and looks
+// back for the scheme, so a long word that is no URL (a minified file, a log line) is read once, not once per letter.
+const URL_PARTS = /:\/\/(?<=[a-z][\w+.-]{0,30}:\/\/)(?:[^/?#\s]*@)?([^/?#\s]*)([^?#\s]*)(?:[?#]\S*)?/gi;
+function redact(text) { return text.replace(URL_PARTS, '://$1$2'); }
 export const urlLabel = (url) => redact(url);
 
 // A PR's hover lines for the side panel (git-state.mjs prMark): title, state, checks, review, merge. Written here, not in
@@ -80,6 +81,7 @@ async function remoteUrl(cwd, remote) {
   return r.code === 0 ? r.stdout.replace(/\n$/, '') : '';
 }
 const sameRepo = (url, repo) => githubRepo(url)?.toLowerCase() === repo.toLowerCase();
+export const isCheckout = async (cwd, repo) => sameRepo(await remoteUrl(cwd, 'origin'), repo);
 
 export async function githubCheckout(folder, cwd) {
   if (!cwd) return { error: 'folder-unavailable' };
@@ -171,7 +173,7 @@ async function assetPicture(asset, fetch) {
 }
 
 // cache: github-cache.mjs's, what the lists, the card and the view are drawn from.
-export function createGit({ link, writer = null, fetch = globalThis.fetch, cache = null }) {
+export function createGit({ link, writer = null, fetch = globalThis.fetch, cache = null, wakeStopped = null, chatOf = null, stopAfter = null }) {
   // Repositories with an action running, one at a time each: keyed by git's common folder, which every worktree of a
   // repository shares with its refs and origin, so two worktrees' fetch and push never race for the same ref lock.
   const busy = new Set();
@@ -892,9 +894,10 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   // base, methods (the repository's allowed merge methods, squash first) }, or null when GitHub did not answer as expected.
   const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
   const DETAIL = 'query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$k){id state isDraft mergeable reviewDecision headRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}}}}';
+  const DETAIL_FULL = 'query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$k){id state isDraft mergeable mergeStateStatus reviewDecision headRefOid baseRefOid baseRefName commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}}}}';
   async function detail(r, allChecks = false) {
     const [o, n] = r.pr.repo.split('/');
-    const x = await r.api(['graphql', '-f', 'query=' + DETAIL, '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`]);
+    const x = await r.api(['graphql', '-f', 'query=' + (allChecks ? DETAIL_FULL : DETAIL), '-f', `o=${o}`, '-f', `n=${n}`, '-F', `k=${r.pr.number}`]);
     if (x.code !== 0) return null;
     try {
       const repo = JSON.parse(x.stdout).data.repository, p = repo.pullRequest, roll = p.commits?.nodes?.[0]?.commit?.statusCheckRollup ?? null;
@@ -912,11 +915,42 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
       }));
       const methods = [repo.squashMergeAllowed && 'squash', repo.mergeCommitAllowed && 'merge', repo.rebaseMergeAllowed && 'rebase'].filter(Boolean);
       return { id: p.id, state: p.state, isDraft: !!p.isDraft, mergeable: word(p.mergeable, /^[A-Z_]+$/), review: word(p.reviewDecision, /^[A-Z_]+$/),
-        checks: word(roll?.state, /^[A-Z_]+$/), ...(allChecks && { checkList }), failing, headOid: p.headRefOid, base: String(p.baseRefName ?? ''), methods };
+        checks: word(roll?.state, /^[A-Z_]+$/), ...(allChecks && { checkList, mergeState: word(p.mergeStateStatus, /^[A-Z_]+$/), baseOid: OID40.test(p.baseRefOid ?? '') ? p.baseRefOid : null }), failing, headOid: p.headRefOid, base: String(p.baseRefName ?? ''), methods };
     } catch { return null; }
   }
 
   const count = (n) => Number.isInteger(n) && n >= 0 ? n : null;
+  // The files a pull request conflicts in: a trial merge (git merge-tree --write-tree --name-only) of its head into the
+  // base commit GitHub names. Never the local base branch, which is behind exactly when a conflict is new. The working tree
+  // and index are untouched; the merged trees and blobs are written as loose objects (the same ones each time for one head
+  // and base), which git's own gc removes. string[] when both commits are in the checkout; false when the head is and the
+  // base commit is not (the base moved on GitHub and nothing has fetched it: the view says so); else null.
+  const OID40 = /^[0-9a-f]{40,64}$/;
+  async function conflictFilesOf(id, baseOid, headOid) {
+    if (!OID40.test(baseOid ?? '') || !OID40.test(headOid ?? '')) return null;
+    const row = UUID.test(id ?? '') ? link.row(id) : null;
+    const github = row ? link.githubOf?.(row) : link.projectGithub?.(id);
+    if (!github?.folder || !link.gitCheckout) return null;
+    let cwd;
+    try { cwd = await link.gitCheckout(github.folder); } catch { return null; }
+    // One git call. It ends with 1 for conflicts and also for a commit that is not here: only a conflict's answer
+    // opens with the merged tree's ID.
+    const r = await look(cwd, ['merge-tree', '--write-tree', '--name-only', baseOid, headOid]);
+    if (r.code === 0) return [];
+    const lines = r.stdout.split('\n'), files = [];
+    if (r.code !== 1 || !OID40.test(lines[0].trim())) {
+      const here = async (oid) => (await look(cwd, ['cat-file', '-e', `${oid}^{commit}`])).code === 0;
+      return await here(headOid) && !await here(baseOid) ? false : null;
+    }
+    for (let i = 1; i < lines.length; i++) {
+      const f = lines[i].trim();
+      if (!f) break;
+      if (!files.includes(f)) files.push(f);
+      if (files.length > 50) break; // one past what is sent, so the answer can say the list is cut
+    }
+    return files;
+  }
+
   // The repository an ID reads: the chat's project's, or a project's own by the project's ID (the GitHub page: a project
   // may have no chat). undefined: no such chat or linked project; null: the chat's project has no link.
   const linkedRepo = (id) => {
@@ -929,23 +963,27 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   // out, as the cache keeps them (age: how long ago GitHub was read; problem: why it could not be since): { repo, age,
   // pulls: [{ number, title, draft, branch, author, checks (the head's rollup or null) }], issues: [{ number, title }] }.
   // wide (the GitHub page): what its rows show too, how many there are in all, the signed-in account (me) and the default
-  // branch's checks (main). A row's chats: the open ones last shown on that PR's branch, in a project linked to the same
-  // repository. fresh (Refresh): GitHub is read first.
-  async function pulls(id, wide = false, fresh = false) {
+  // branch's checks (main), and the minutes a chat may sit idle (stopAfter), past which a PR nobody touches is stalled.
+  // A row's chat: the one the PR belongs to (pr-review.mjs find), an archived one too, or null. fresh (Refresh): GitHub is read first.
+  async function pulls(id, wide = false, fresh = false, refs = false) {
     const repo = linkedRepo(id);
     if (repo === undefined) return refuse(404, 'not-found');
     if (!repo) return refuse(409, 'github-not-linked');
     const k = await cache.list(repo, { wide, fresh });
     if (!linkedTo(id, repo)) return refuse(409, 'github-link-changed');
     if (!k.rows) return refuse(502, 'gh-' + k.error);
-    const chats = wide ? (link.chatsAt?.(id => linkedRepo(id)?.toLowerCase() === repo.toLowerCase()) ?? []).filter(c => c.branch) : [];
+    const chatOn = (p) => { const c = chatOf?.(repo, p.number, p.cross ? null : p.branch, true); return c ? { id: c.id, title: c.title, archived: c.archived } : null; };
     const more = (x) => ({ opened: x.opened, updated: x.updated, bot: x.bot, labels: x.labels, assignees: x.assignees });
     const open = (kind) => k.rows.filter(x => x.state === 'OPEN' && x.kind === kind);
+    const pullOf = (p) => ({ number: p.number, title: p.title, draft: p.draft, branch: p.branch, author: p.author, checks: p.checks,
+      ...(refs && { state: p.state, mergeable: p.mergeable ?? null, opened: p.opened ?? null, updated: p.updated ?? null, ...(p.mergedAt && { mergedAt: p.mergedAt }) }) });
+    const closed = (state) => k.rows.filter(x => x.kind === 'pull' && x.state === state).map(pullOf);
     return { status: 200, body: { repo, age: k.age, ...(k.error && { problem: 'gh-' + k.error }),
-      pulls: open('pull').map(p => ({ number: p.number, title: p.title, draft: p.draft, branch: p.branch, author: p.author, checks: p.checks,
-        ...(wide && { ...more(p), mergeable: p.mergeable, additions: p.additions, deletions: p.deletions, chats: p.cross ? [] : chats.filter(c => c.branch === p.branch).map(c => c.id) }) })),
-      issues: open('issue').map(i => ({ number: i.number, title: i.title, ...(wide && { ...more(i), author: i.author, comments: i.comments }) })),
-      ...(wide && { me: k.me, totals: k.totals, main: k.main }) } };
+      pulls: open('pull').map(p => ({ ...pullOf(p),
+        ...(wide && { ...more(p), mergeable: p.mergeable, additions: p.additions, deletions: p.deletions, quietAt: p.quietAt ?? null, chat: chatOn(p), ...(wakeStopped?.(repo, p.number) && { wakeStopped: true }) }) })),
+      issues: open('issue').map(i => ({ number: i.number, title: i.title, ...(refs && { state: i.state, author: i.author, opened: i.opened ?? null, updated: i.updated ?? null }), ...(wide && { ...more(i), author: i.author, comments: i.comments }) })),
+      ...(refs && { merged: closed('MERGED'), closed: closed('CLOSED') }),
+      ...(wide && { me: k.me, totals: k.totals, main: k.main, stopAfter: stopAfter?.() ?? null }) } };
   }
 
   // A GitHub time as it came (ISO 8601, UTC), or null.
@@ -953,11 +991,16 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   const validNumber = (number) => /^[1-9][0-9]{0,9}$/.test(number) && Number(number) <= 2147483647;
   // kept: as it was last opened, at once and without asking GitHub (age: how long ago), else 404. It names no merge: the
   // fresh read that follows does. A diff is given again without a read while the PR has the head commit and base it is for.
-  async function reference(id, number, diff, kept) {
+  async function reference(id, number, diff, kept, summary) {
     if (!validNumber(number)) return refuse(400, 'bad-pr');
     const repo = linkedRepo(id);
     if (repo === undefined) return refuse(404, 'not-found');
     if (!repo) return refuse(409, 'github-not-linked');
+    if (summary) {
+      const row = cache ? await cache.lookup(repo, Number(number)) : null;
+      if (!linkedTo(id, repo)) return refuse(409, 'github-link-changed');
+      return row ? { status: 200, body: { repo, ...row } } : refuse(404, 'github-reference-unavailable');
+    }
     const byChat = !!link.row(id); // a project's own ID reads; the merge takes a chat's
     const last = cache?.kept(repo, number), diffOf = (v) => v?.head && v.base ? v.head + ' ' + v.base : null;
     if (kept) return last ? { status: 200, body: { ...last, canMerge: false, kept: true } } : refuse(404, 'not-kept');
@@ -1015,12 +1058,15 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
       const commits = Array.isArray(commitList) ? commitList.filter(c => /^[0-9a-f]{40,64}$/.test(c?.sha ?? '')).map(c => ({
         sha: c.sha, title: String(c.commit?.message ?? '').split('\n')[0].slice(0, 300),
         author: String(c.author?.login ?? c.commit?.author?.name ?? '').slice(0, 100), at: when(c.commit?.author?.date) })) : null;
+      // Inside the read's budget (left out once it is spent), and before the link is checked: nothing waits after that check.
+      const conflicting = isPull && (det?.mergeable === 'CONFLICTING' || det?.mergeState === 'DIRTY');
+      const conflictFiles = conflicting && Date.now() < end ? await conflictFilesOf(id, det?.baseOid, det?.headOid) : null;
       if (!current()) return refuse(409, 'github-link-changed');
       const body = {
         repo, number: Number(number), kind, url: `https://github.com/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`,
         title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
         body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
-        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, head: det?.headOid ?? null, base: det?.base ?? null,
+        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, checksState: det?.checks ?? null, mergeable: det?.mergeable ?? null, mergeState: det?.mergeState ?? null, ...(conflictFiles && { conflictFiles: conflictFiles.slice(0, 50), ...(conflictFiles.length > 50 && { conflictFilesCut: true }) }), ...(conflictFiles === false && { conflictBaseMissing: true }), head: det?.headOid ?? null, base: det?.base ?? null,
         // By time, both kinds together: what a later comment says of a finding counts, an earlier one's does not.
         comments: [...(comments ?? []), ...(inline ?? [])].sort((a, b) => (a.at ?? '~') < (b.at ?? '~') ? -1 : (a.at ?? '~') > (b.at ?? '~') ? 1 : 0), commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
         author: String(value.user?.login ?? '').slice(0, 100), opened: when(value.created_at), updated: when(value.updated_at), closed: when(value.closed_at),

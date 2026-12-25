@@ -12,6 +12,7 @@ import { SETTINGS } from './mission-fields.mjs';
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
 import { DELETE_DAYS } from './retention.mjs';
 import { STOP_MINUTES } from './idle-stop.mjs';
+import { describeLimit, setLimit } from './memory-limit.mjs';
 
 export function setupRoutes(outer) {
   // The wizard's own paths, checked as settings.json would be: only the four keys, each workspace-relative.
@@ -271,6 +272,12 @@ export function setupRoutes(outer) {
   // what is named changes. provider null is the chat's own agent.
   outer.api.get('/git-writer', (c) => c.json(outer.chat.gitWriter()));
   outer.api.post('/git-writer', async (c) => { const r = outer.chat.setGitWriter(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
+  // Settings > Git: the words the pull request view marks as personal (chat.mjs prWords). Body { words }.
+  outer.api.get('/pr-words', (c) => c.json(outer.chat.prWords()));
+  outer.api.post('/pr-words', async (c) => { const r = outer.chat.setPrWords(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
+  // What was dismissed in one pull request's view (chat.mjs prDismissed). Body { repo, number, key, on }.
+  outer.api.get('/pr-dismissed', (c) => { const r = outer.chat.prDismissed({ repo: c.req.query('repo'), number: Number(c.req.query('number')) }); return c.json(r.body ?? { error: r.error }, r.status); });
+  outer.api.post('/pr-dismissed', async (c) => { const r = outer.chat.setPrDismissed(await outer.json(c).catch(() => null)); return c.json(r.body ?? { error: r.error }, r.status); });
   // Settings > Notices (O197): how each kind of P9 notice reaches a parent chat, 'note' or 'message'.
   outer.api.get('/notices', (c) => c.json(outer.chat.notices()));
   // Body { set: { <kind>: 'note' | 'message' } }: only the kinds named change.
@@ -309,6 +316,22 @@ export function setupRoutes(outer) {
     let stopped = 0;
     try { stopped = outer.idleStop().length; } catch { /* saved all the same: the next check tries again */ }
     return c.json({ minutes, choices: STOP_MINUTES, stopped });
+  });
+  // Settings > Chats: "Wake a chat when its PR has news" (pr-wake.mjs), on unless turned off.
+  outer.api.get('/pr-wake', (c) => c.json({ on: outer.prWake.on() }));
+  outer.api.post('/pr-wake', async (c) => {
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'on') return c.json({ error: 'bad-request' }, 400);
+    const r = outer.prWake.setOn(body.on);
+    return r.error ? c.json({ error: 'bad-request' }, 400) : c.json(r);
+  });
+  // Settings > Chats, "Memory P9 may use": { percent }, 0 for Automatic. The p9.slice file is the one record.
+  outer.api.get('/memory-limit', async (c) => c.json(await describeLimit(await outer.memoryRoom())));
+  outer.api.post('/memory-limit', async (c) => {
+    const body = await outer.json(c);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'percent')) return c.json({ error: 'bad-request' }, 400);
+    const room = await outer.memoryRoom(), { error } = await setLimit(body.percent, room);
+    return error ? c.json({ error }, error === 'bad-request' ? 400 : error === 'limit-not-applied' ? 500 : 409) : c.json(await describeLimit(room));
   });
   // The sprint routes below are the user's own, on a signed-in phone as on the desktop; no agent tool calls any of them.
   // SECURITY.md § Worker folders, "Who cleans up": one sprint's worker folders, by the store's own rules

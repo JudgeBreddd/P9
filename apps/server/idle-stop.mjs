@@ -7,7 +7,7 @@
 // working, waiting on an answer, compacting, in an unprompted run, with a background task open, or a Claude one with a
 // subagent mid-work: subagentAtWork), was not used within the minutes, is not a running sprint worker (Sprint View's
 // buttons need its place), in a paused sprint or a scheduled prompt (not paused), has no unsettled delegation, and no
-// worker under it is still at work (mid-turn, or running and not quiet by these same rules: its end note and wake
+// worker under it is still at work (mid-turn, or running and not quiet by these same rules, or waiting for its usage limit to reset: its end note and wake
 // must find it running), and has no job its agent left running in its scope (scopeJob: a `nohup` or `setsid` command whose
 // shell exited; stopping the scope would end it). ponytail: only a chat with its own scope is checked; with no user
 // manager (a pool's shared scope, Windows, macOS) such a job is not seen. The rest as before (its end note and wake
@@ -19,7 +19,7 @@
 // each state (acp-v2.mjs). An agent that says neither would look idle with a command still running.
 import { unsettled } from './delegate.mjs';
 import { SUBAGENT_FILES, TASK_MARKS } from './agents.mjs';
-import { scopeJob } from './process-tree.mjs';
+import { hasUserManager, managerDir, scopeJob, SLICE } from './process-tree.mjs';
 import { findCgroup } from './telemetry.mjs';
 import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
@@ -70,9 +70,13 @@ export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Se
 // once nobody has used it for RECENT (Never too, but server.mjs only asks then when the cap is at its limit), and at
 // most that many stop, least recently used first. Every other rule above still holds. list: the chat list the caller already read.
 export const RECENT = 10 * 60_000; // a chat used this recently is one the user is reading: memory pressure never stops it
+// Where the chats' scopes sit: p9.slice under the user manager. A daemon started outside that manager (an ssh or tty login,
+// a CI runner) still has it start them there, so the slice is found from the uid when not from the daemon's own cgroup.
+export const chatSlice = (own = findCgroup(), managed = hasUserManager()) => own.slice ?? (managed ? path.join(managerDir(), SLICE) : null);
 // job(id): a job left running in that chat's scope; a test passes its own.
-export const scopeJobOf = (chat, slice = () => findCgroup().slice, proc = '/proc') => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope'), proc) != null; }; };
-export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job = scopeJobOf(chat), kept = () => false }) {
+export const scopeJobOf = (chat, slice = chatSlice, proc = '/proc') => { let dir; return (id) => { const unit = chat.scopeOf?.(id); if (!unit) return false; dir ??= slice() ?? ''; return !!dir && scopeJob(path.join(dir, unit + '.scope'), proc) != null; }; };
+// except: a chat that stays. stop(id, by): what is done with each; the memory guard also asks only for the names.
+export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job = scopeJobOf(chat), except = null, stop = chat.stopIdle, kept = () => false }) {
   const minutes = oldest ? 0 : chat.stopAfter();
   const ids = chat.idleLive();
   if (!ids.length) return [];
@@ -93,19 +97,20 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job =
   // A worker still at work holds every lead above it (archived or not): mid-turn, or running and not quiet (a background
   // task, an unprompted run, a subagent, used within the minutes). Every note and wake it sends skips a stopped lead.
   const held = new Set();
-  for (const c of all) if (['turn', 'stopping', 'moving'].includes(c.state) || (c.parent && chat.isLive(c.id) && !quiet(c))) for (let p = byId.get(c.parent), n = 0; p && n < 8; p = byId.get(p.parent), n += 1) held.add(p.id);
+  // One whose usage limit's reset P9 waits for counts too, stopped or not: it goes on by itself, and its lead is told.
+  for (const c of all) if (['turn', 'stopping', 'moving'].includes(c.state) || c.limit?.waiting || (c.parent && chat.isLive(c.id) && !quiet(c))) for (let p = byId.get(c.parent), n = 0; p && n < 8; p = byId.get(p.parent), n += 1) held.add(p.id);
   const picked = only == null ? null : new Set([only].flat().filter((id) => byId.has(id)).map((id) => root(byId.get(id))));
   const done = [];
   let left = oldest ?? Infinity;
   for (const id of oldest ? ids.filter((x) => byId.has(x)).sort((a, b) => byId.get(a).used - byId.get(b).used) : ids) {
     if (left <= 0) break;
     const c = byId.get(id);
-    if (!c || (picked && !picked.has(root(c))) || held.has(c.id) || !quiet(c)) continue;
+    if (!c || c.id === except || (picked && !picked.has(root(c))) || held.has(c.id) || !quiet(c)) continue;
     if (!oldest && !c.archived && kept(c.id)) continue;
     // Each stop uses up one of oldest's places; a chat that cannot stop never blocks the rest.
     // Why, for the screens' notice: memory, or the idle minutes; an archived chat is done with, so it says nothing.
     const by = oldest ? { by: 'memory' } : c.archived ? undefined : { by: 'idle', minutes };
-    try { if (chat.stopIdle(c.id, by)) { done.push(c.id); left -= 1; } } catch { /* this chat waits for the next check; the others still stop */ }
+    try { if (stop(c.id, by)) { done.push(c.id); left -= 1; } } catch { /* this chat waits for the next check; the others still stop */ }
   }
   return done;
 }

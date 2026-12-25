@@ -104,9 +104,9 @@ test('an update\'s launcher waits as .next; a rollback puts the kept AppImage ba
   assert.equal(await readFile(image, 'utf8'), '#!/bin/sh\necho 3.1.0\n', 'nothing refused touched the AppImage');
   // Not execFileSync: a blocked event loop never reaps the app below, and kill -0 sees it until the launcher gives up.
   const app = spawn('sleep', ['1']);
-  const begun = Date.now();
+  const begun = performance.now();
   await promisify(execFile)('/bin/sh', [launcher, '--rollback', '3.0.0', '3.1.0', image, String(app.pid)], { env });
-  assert.ok(Date.now() - begun >= 500, 'it waited for the app to quit');
+  assert.ok(performance.now() - begun >= 500, 'it waited for the app to quit');
   assert.match(await readFile(image, 'utf8'), /3\.0\.0/);
   assert.equal((await stat(image)).mode & 0o777, 0o755);
   assert.equal(await readFile(path.join(share, 'daemon', 'current'), 'utf8'), '3.0.0');
@@ -128,7 +128,7 @@ test('a rollback stops the daemon, rolls p9.db back with the older version\'s le
   // The kept copy: real node and the real ledger.mjs, with what it imports.
   const old = path.join(share, 'daemon', '3.0.0'), repo = fileURLToPath(new URL('..', import.meta.url));
   await writeFile(path.join(old, 'node'), `#!/bin/sh\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
-  for (const file of ['apps/server/ledger.mjs', 'apps/server/checkpoint.mjs', 'packages/protocol/index.mjs']) {
+  for (const file of ['apps/server/ledger.mjs', 'apps/server/agents.mjs', 'apps/server/checkpoint.mjs', 'packages/protocol/index.mjs']) {
     await mkdir(path.dirname(path.join(old, file)), { recursive: true });
     await copyFile(path.join(repo, file), path.join(old, file));
   }

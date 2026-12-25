@@ -2,7 +2,7 @@
 // answering as the daemon does (pr-comments.mjs; its own tests are in pr-comments.test.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
+import { openDist, smallButtons, sticksOut, LIST, HISTORY } from './next-live-shared.mjs';
 
 const FINDINGS = 'Verdict: needs a fix.\n\n```json\n{"findings":[{"n":1,"file":"cart.mjs:4","summary":"Rounds twice"}]}\n```';
 const at = (h) => `2026-12-01T${h}:00:00Z`, said = (id, h, author, body, more) => ({ id, body, author, association: 'OWNER', at: at(h), up: { count: 0, mine: false }, ...more });
@@ -42,14 +42,16 @@ async function openTalk(t, { server, browser }, { talk = {}, pull = {}, answer, 
     } };
   }, { list: LIST, history, pull: { ...PULL, ...pull }, talk: { ...structuredClone(TALK), ...talk }, answer });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: /^#13( \(open\))?$/ }).first();
   for (let left = 6; ; left--) {
     if (!await dialog.count()) await link.click({ timeout: 15000 });
     try { await dialog.getByRole('tab', { name: /^Comments/ }).waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
   }
   const tab = (name) => dialog.getByRole('tab', { name: new RegExp('^' + name) }).click();
-  assert.equal(await page.evaluate(() => window.reads), 0, 'read only once the tab is opened');
+  // A pull request's are read at once (the personal info check counts them), an issue's once the tab is opened.
+  if (pull.kind === 'issue') assert.equal(await page.evaluate(() => window.reads), 0); else await page.waitForFunction(() => window.reads === 1);
   await tab('Comments');
+  await page.waitForFunction(() => window.reads === 1);
   const shot = async (name) => { await still(page); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   const at = (id) => dialog.locator(`[data-thread="${id}"]`), up = (id) => dialog.locator(`[data-comment="${id}"]`).getByRole('button', { name: /^Agree with this comment/ });
   return { page, errors, dialog, link, tab, shot, at, up, box: dialog.getByRole('region', { name: 'New comment' }), acts: () => page.evaluate(() => window.acts), replies: (...r) => page.evaluate((r) => window.replies.push(...r), r) };
@@ -184,7 +186,8 @@ test('on a phone the threads and boxes fit, and the buttons are big enough to pr
   await p.dialog.getByRole('button', { name: 'Show 1 resolved thread' }).click(); await p.at('PRRT_2').scrollIntoViewIfNeeded();
   await p.shot('comments-resolved-phone');
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
-  for (const b of [p.at('PRRT_1').getByRole('button', { name: 'Reply' }), p.at('PRRT_1').getByRole('button', { name: 'Resolve' }), p.box.getByRole('button', { name: 'Comment' })]) assert.ok((await b.boundingBox()).height >= 43);
+  await p.box.getByRole('textbox').fill('Ship it.');
+  for (const b of [p.dialog.locator('[data-slot="resolved-threads"]'), p.at('PRRT_1').getByRole('button', { name: /^(Reply|Resolve)$/ }), p.at('PRRT_2').getByRole('button', { name: 'Unresolve' }), p.box.getByRole('button', { name: 'Comment' })]) assert.deepEqual(await smallButtons(b), []);
   assert.ok((await p.up('IC_1').boundingBox()).height >= 35);
   assert.deepEqual(p.errors, []);
 });

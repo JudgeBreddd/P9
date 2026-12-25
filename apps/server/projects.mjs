@@ -59,9 +59,9 @@ async function addNew(folder, name, bytes) {
 // Step 1b (threat model row N1b): the stored folder of a chat that starts in its In P9 project's own files/. Not a path:
 // ':' is refused in every workspace-relative folder, and it is never absolute, so no client can send it as one.
 export const IN_P9 = ':project-files';
-// settled (U11 hooks): called with a chat just archived, for its settle macro; moved, with a chat moved to another project
+// settled (U11 hooks): called with a chat just archived, for its settle macro; restored, with one brought back; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {} }) {
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, restored, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {} }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -357,8 +357,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     skills: skillList,
     async addSkill(id, body) {
       if (!(await scopeOk(id))) return refused(404, 'unknown-project');
-      if (!only(body, ['folder']) || !text(body.folder, 4096) || body.folder.includes('\0') || !path.isAbsolute(body.folder)) return refused(400, 'request-refused');
-      const staged = await stage(body.folder, skillsOf(id));
+      if (!only(body, ['folder']) || !text(body.folder, 4096) || body.folder.includes('\0')) return refused(400, 'request-refused');
+      const staged = await stage(path.resolve(workspace, body.folder), skillsOf(id)); // the folder pickers name one in the workspace relative to it
       if (staged.error) return { status: staged.error === 'skill-not-found' ? 404 : 400, ...staged };
       const done = await publish(staged, skillsOf(id));
       if (done.error) return refused(409, done.error);
@@ -558,7 +558,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       // The flag and its event in one write, so a crash leaves both or neither (never an archive with no history).
       // A failed write leaves neither, and Archive fails (strict), so no window shows an archive the database does not have.
       if (!emit(id, 'archived', { archived: body.archived, ...(auto && { auto }) }, () => { db.prepare('UPDATE conversations SET archived = ? WHERE id = ?').run(body.archived ? 1 : 0, id); if (body.archived) unlinked = dropLinks?.(id); crashAt?.('archive-flag'); }, true)) return refused(500, 'archive-failed');
-      if (body.archived) { unlinked?.(); settled?.(id); }
+      if (body.archived) { unlinked?.(); settled?.(id); } else restored?.(id);
       return { status: 200, archived: body.archived };
     },
     // O302: the owner's message or note, once taken, to a chat the unused-chats check archived (it may still be open in a

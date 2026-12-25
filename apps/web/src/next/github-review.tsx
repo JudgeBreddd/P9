@@ -56,13 +56,20 @@ const reason = (r: ReviewAnswer) => { const e = r.body?.error ?? ""; return e ==
 const titled = (c: { title: string | null }) => c.title || "Untitled chat"
 const DONE: Record<Step, string> = { github: "Your review is posted on GitHub.", auto: "Auto-merge is on.", chat: "The message was sent." }
 
+// On a touch screen the pull request view's buttons keep the desktop's size, so the top stays short. An unseen rim 4px past
+// each button's edge (5px from inside its 1px border) makes it easier to hit; the buttons sit 8px apart, so two rims meet
+// and never overlap. A row that can come first in a scrolling panel needs pt-1, or the panel cuts the rim off.
+// TAPS is TAP for every button of a row.
+export const TAP = "pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-[5px]"
+export const TAPS = "pointer-coarse:[&>button]:relative pointer-coarse:[&>button]:after:absolute pointer-coarse:[&>button]:after:-inset-[5px]"
+
 function Options<T extends string>({ label, value, set, options }: { label: string; value: T; set: (v: T) => void; options: { k: T; name: string; off?: boolean }[] }) {
   return <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
-    {options.map(({ k, name, off }) => <Button key={k} type="button" size="sm" role="radio" aria-checked={value === k} disabled={off} variant={value === k ? "default" : "outline"} className="pointer-coarse:h-11" onClick={() => set(k)}>{name}</Button>)}
+    {options.map(({ k, name, off }) => <Button key={k} type="button" size="sm" role="radio" aria-checked={value === k} disabled={off} variant={value === k ? "default" : "outline"} className={TAP} onClick={() => set(k)}>{name}</Button>)}
   </div>
 }
 
-export function GithubReview({ number, repo, head, open, author, chatId, call, unarchive, openChat, refresh, found }: {
+export function GithubReview({ number, repo, head, open, author, chatId, call, unarchive, openChat, refresh, found, picked }: {
   number: number
   repo: string
   /** The commit the view shows: what an approval covers. */
@@ -79,6 +86,8 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   refresh: () => void
   /** This view's Ask goes to the chat it was opened from. */
   found: (same: boolean) => void
+  /** The user chose its chat. */
+  picked: () => void
 }) {
   const [answer, setAnswer] = React.useState<ReviewAnswer | null>(null)
   const [attempt, setAttempt] = React.useState(0)
@@ -106,7 +115,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   // A P9 too old for this read has no such route.
   if (answer && !v && (answer.body?.error === "daemon-outdated" || (answer.status === 404 && !answer.body?.error))) return null
   if (!v) return <div data-slot="pr-chat" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-    {answer ? <><span role="alert">The chat that pushed this could not be read.</span><Button type="button" variant="outline" size="xs" onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></> : <span role="status">Finding its chat…</span>}
+    {answer ? <><span role="alert">The chat that pushed this could not be read.</span><Button type="button" variant="outline" size="xs" className={TAP} onClick={() => { setAnswer(null); setAttempt((n) => n + 1) }}>Retry</Button></> : <span role="status">Finding its chat…</span>}
   </div>
 
   const chat = v.chat
@@ -134,18 +143,18 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   }
   const pick = async (id: string) => {
     const r = await run({ act: "pick", chat: id || null })
-    if (r.status === 200) { setAnswer(r); setAsk(null) } else setError(reason(r))
+    if (r.status === 200) { setAnswer(r); setAsk(null); picked() } else setError(reason(r))
   }
   const act = async (p: () => Promise<ReviewAnswer>) => { setBusy(true); setError(""); const r = await p().catch(() => ({}) as ReviewAnswer); setBusy(false); if (r.status !== 200) setError(reason(r)); setAttempt((n) => n + 1) }
-  const goto = (c: Chat) => <Button type="button" variant="link" size="xs" data-slot="pr-chat-open" disabled={!openChat} onClick={() => openChat?.(c.id)} className="min-w-0 max-w-full shrink px-0 pointer-coarse:h-9"><span className="truncate">{titled(c)}</span></Button>
+  const goto = (c: Chat) => <Button type="button" variant="link" size="xs" data-slot="pr-chat-open" disabled={!openChat} onClick={() => openChat?.(c.id)} className={`max-w-full min-w-0 shrink px-0 ${TAP}`}><span className="truncate">{titled(c)}</span></Button>
   const locked = done.length > 0
 
   return <section aria-label="Your review" className="flex flex-col gap-2">
-    <div data-slot="pr-chat" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-      {chat ? <><span className="shrink-0">From chat</span>{goto(chat)}{chat.archived && <><span>(archived)</span><Button type="button" variant="outline" size="xs" disabled={busy} className="pointer-coarse:h-9" onClick={() => void act(() => unarchive(chat.id))}>Unarchive</Button></>}</>
+    <div data-slot="pr-chat" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground pointer-coarse:gap-y-2">
+      {chat ? <><span className="shrink-0">{v.how === "fallback" ? "Fallback chat" : "From chat"}</span>{goto(chat)}{v.how === "fallback" && <span data-slot="pr-chat-fallback">(PR chat not found)</span>}{chat.archived && <><span>(archived)</span><Button type="button" variant="outline" size="xs" disabled={busy} className={TAP} onClick={() => void act(() => unarchive(chat.id))}>Unarchive</Button></>}</>
         : <span>{v.mine ? "No chat found" : `Opened by ${v.author ?? author ?? "a deleted account"}`}</span>}
       {(v.choices.length > 0 || chat) && <DropdownMenu>
-        <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" disabled={busy || locked} className="pointer-coarse:h-9" />}>{chat ? "Change chat" : "Choose a chat"}<ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
+        <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="xs" disabled={busy || locked} className={TAP} />}>{chat ? "Change chat" : "Choose a chat"}<ChevronDown aria-hidden="true" /></DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-72 max-w-80 min-w-44 overflow-y-auto">
           <DropdownMenuRadioGroup value={chat?.id ?? (v.how === "you" ? "" : "none yet")} onValueChange={(id) => void pick(id as string)}>
             {[...(chat && !v.choices.some((c) => c.id === chat.id) ? [chat] : []), ...v.choices].map((c) => <DropdownMenuRadioItem key={c.id} value={c.id} closeOnClick><span className="truncate">{titled(c)}</span></DropdownMenuRadioItem>)}
@@ -156,10 +165,10 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
       {v.reviewed && <span data-slot="pr-reviewed" className={v.reviewed.current && v.reviewed.verdict === "approve" ? "text-success" : ""}>
         {v.reviewed.verdict === "approve" ? (v.reviewed.current ? "You approved this" : "You approved an earlier commit") : v.reviewed.current ? "You requested changes" : "You requested changes on an earlier commit"}</span>}
       {v.auto.on && <span data-slot="pr-auto" className="flex items-center gap-1">{v.auto.stale ? "Auto-merge is on for an earlier commit" : "Auto-merge is on"}
-        <Button type="button" variant="outline" size="xs" disabled={busy} className="pointer-coarse:h-9" onClick={() => void act(() => call({ act: "auto-off", repo }))}>Turn off</Button></span>}
+        <Button type="button" variant="outline" size="xs" disabled={busy} className={TAP} onClick={() => void act(() => call({ act: "auto-off", repo }))}>Turn off</Button></span>}
       {v.auto.ended && open && <span data-slot="pr-auto-ended">Auto-merge was turned off: new commits came after your approval.</span>}
     </div>
-    {open && !verdict && <div data-slot="pr-verdicts" className="flex flex-wrap gap-2 pointer-coarse:*:h-11">
+    {open && !verdict && <div data-slot="pr-verdicts" className={`flex flex-wrap gap-2 ${TAPS}`}>
       {(Object.keys(NAME) as Verdict[]).map((k) => <Button key={k} type="button" size="sm" variant={k === "approve" ? "default" : "outline"} onClick={() => start(k)}>{NAME[k]}</Button>)}
     </div>}
     {sent && <p role="status" data-slot="pr-sent" className="flex flex-wrap items-center gap-x-1 text-sm">
@@ -177,7 +186,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
           {ask.verdict === "changes" && v.auto.on && <li>Auto-merge is turned off first.</li>}
           {ask.steps.includes("chat") && <li>The same words go to the chat {ask.chatTitle || "Untitled chat"}.</li>}
         </ul>
-        <div className="flex gap-2 pointer-coarse:*:h-11">
+        <div className={`flex gap-2 ${TAPS}`}>
           <Button type="button" size="sm" disabled={busy} onClick={() => void send(ask)}>{busy ? "Sending…" : "Confirm and send"}</Button>
           <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setAsk(null)}>Back</Button>
         </div>
@@ -199,8 +208,8 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
             {!autoOk && v.auto.why && ` Auto-merge is not offered: ${NO_AUTO[v.auto.why] ?? v.auto.why}.`}</p>
         </div>}
         {moved && <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive"><span>New commits came since you opened this. {locked ? "Nothing more was sent." : "Nothing was sent."}</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => { setMoved(false); setDone([]); refresh() }}>Refresh</Button></div>}
-        <div className="flex flex-wrap items-center gap-2 pointer-coarse:*:h-11">
+          <Button type="button" variant="outline" size="sm" className={TAP} onClick={() => { setMoved(false); setDone([]); refresh() }}>Refresh</Button></div>}
+        <div className={`flex flex-wrap items-center gap-2 ${TAPS}`}>
           <Button type="button" size="sm" disabled={busy || moved || !!missing || !steps.length} onClick={() => void send()}>{busy ? "Sending…" : locked ? "Send the rest" : steps.some((k) => k !== "chat") ? "Send…" : "Send"}</Button>
           <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={reset}>Cancel</Button>
           {missing && <span className="text-xs text-muted-foreground">{missing}</span>}

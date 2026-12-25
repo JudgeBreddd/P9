@@ -9,7 +9,6 @@ import {
   CircleArrowUpIcon,
   CircleIcon,
   Columns2Icon,
-  Loader2Icon,
   SettingsIcon,
   ShieldIcon,
   TerminalIcon,
@@ -18,6 +17,7 @@ import {
 } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
 import { formatDuration, useElapsed } from "@/components/ui/use-now"
 import {
@@ -39,8 +39,8 @@ export type SidebarThread = {
   projectName?: string
   /** The project's picked icon, drawn before its name (the app makes it). */
   projectIcon?: React.ReactNode
-  /** Mono machine icon, drawn when 2+ machines are connected (the app makes it). */
-  machineIcon?: React.ReactNode
+  /** The machine's name, said before the age when 2+ machines are connected (the app picks it). */
+  machineIcon?: string
   updated?: string
   elapsed?: string
   /** When its turn began (ms since the epoch): the row counts up from it; elapsed is a fixed figure instead. */
@@ -55,7 +55,7 @@ export type SidebarThread = {
   /** Steps in under the chat that started it: the row is indented, at most three steps on screen. */
   depth?: number
   /** The branch's open pull request, where the screen knows it: its number, draft, checks and hover lines. */
-  pr?: { number: number; draft: boolean; checks: string | null; title: string } | null
+  pr?: { number: number; draft: boolean; checks: string | null; tone?: string; title: string } | null
   /** Its agent's open Asks, waiting on the user's answer while it works: a count beside the age. */
   asks?: number
   /** What a pointer resting on the row shows in a card beside it (the app fills it); read only while the card is open. */
@@ -114,22 +114,25 @@ function ThreadCard({
         "h-auto w-full flex-col items-stretch gap-1 rounded-xl border px-2.5 py-2 text-left transition-colors",
         active
           ? "border-ring/45 bg-accent/85 text-foreground hover:bg-accent"
-          : "border-border/60 bg-card/45 text-foreground hover:border-border hover:bg-accent/45"
+          : "border-border/60 bg-card/[var(--thread-card,45%)] text-foreground hover:border-border hover:bg-accent/45"
       )}
     >
-      {/* Line 1: muted project name + age on right. Without a mouse the ⋯ button always shows in the top-right
-          corner, so the line leaves the button's width free and the age sits beside it, not under it. */}
-      <div className={cn("flex w-full items-center justify-between gap-2 text-[11px] leading-none text-muted-foreground", menu && "[@media(hover:none)]:pr-6")}>
-        <span data-slot="thread-project" className="min-w-0 truncate">{thread.projectIcon}{thread.projectName ?? "Workspace"}</span>
-        <span className="inline-flex shrink-0 items-center gap-1.5">
-          {thread.machineIcon && <span data-slot="thread-machine" className="inline-flex shrink-0 text-muted-foreground/80 [&_svg]:size-3">{thread.machineIcon}</span>}
-          {!!thread.asks && (
-            <span data-slot="thread-asks" className="rounded-full border border-(--status-amber)/50 px-1.5 py-0.5 font-medium text-(--status-amber) tabular-nums">
-              {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
-            </span>
-          )}
-          {thread.updated && <span data-slot="thread-updated" className="tabular-nums text-muted-foreground/80">{thread.updated}</span>}
-        </span>
+      {/* Line 1: muted project name + Asks, machine name and age on right. Without a mouse the ⋯ button always shows in the
+          top-right corner, so the line leaves the button's width free and the age sits beside it, not under it. The full names
+          are the whole line's hover text: under a mouse the row's buttons cover the machine name. */}
+      <div title={thread.machineIcon && `${thread.projectName ?? "Workspace"} · ${thread.machineIcon}`}
+        className={cn("flex w-full items-center gap-1 text-[11px] leading-none text-muted-foreground", menu && "[@media(hover:none)]:pr-6")}>
+        <span data-slot="thread-project" className="mr-auto min-w-0 shrink truncate pr-1">{thread.projectIcon}{thread.projectName ?? "Workspace"}</span>
+        {!!thread.asks && (
+          <span data-slot="thread-asks" className="mr-0.5 shrink-0 whitespace-nowrap rounded-full border border-(--status-amber)/50 px-1.5 py-0.5 font-medium text-(--status-amber) tabular-nums">
+            {thread.asks === 1 ? "1 Ask" : `${thread.asks} Asks`}
+          </span>
+        )}
+        {thread.machineIcon && (
+          <span data-slot="thread-machine" className="min-w-0 shrink truncate text-muted-foreground/[var(--thread-time,80%)]">{thread.machineIcon}</span>
+        )}
+        {thread.machineIcon && thread.updated && <span aria-hidden="true" className="shrink-0 text-muted-foreground/[var(--thread-time,80%)]">·</span>}
+        {thread.updated && <span data-slot="thread-updated" className="shrink-0 whitespace-nowrap tabular-nums text-muted-foreground/[var(--thread-time,80%)]">{thread.updated}</span>}
       </div>
 
       {/* Line 2: normal-weight chat title + agent icon or running status */}
@@ -140,7 +143,7 @@ function ThreadCard({
         </span>
         {running ? (
           <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-ring tabular-nums">
-            <Loader2Icon className="size-3 animate-spin" aria-hidden="true" />
+            <Spinner className="size-3" aria-hidden="true" />
             <WorkingFor since={thread.since} fixed={thread.elapsed} />
           </span>
         ) : thread.state === "needs-review" ? (
@@ -148,9 +151,9 @@ function ThreadCard({
         ) : (
           <span className="inline-flex shrink-0 items-center gap-1">
             {thread.pr && (
-              <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} title={thread.pr.title}
-                onClick={onPr && ((e) => { e.stopPropagation(); onPr(thread) })}
-                className={cn("text-[11px] tabular-nums", onPr && "hover:underline", thread.pr.checks === "FAILURE" || thread.pr.checks === "ERROR" ? "text-destructive" : "text-muted-foreground", thread.pr.draft && "opacity-70")}>
+              <span data-slot="thread-pr" data-draft={thread.pr.draft || undefined} data-checks={thread.pr.checks ?? undefined} data-pr-tone={thread.pr.tone ?? "blue"}
+                title={thread.pr.title} onClick={onPr && ((e) => { e.stopPropagation(); onPr(thread) })}
+                className={cn("text-[11px] tabular-nums", onPr && "hover:underline")}>
                 #{thread.pr.number}
               </span>
             )}
@@ -244,7 +247,7 @@ export function SidebarNav({
     >
       {/* The chats, one list (first 10, the rest of a group they cut, and any running or waiting on you, then Show N more) */}
       <section data-slot="sidebar-chats" aria-label="Chats" className="flex flex-col gap-1.5">
-        {!threads.length && <div className="px-1 text-[11.5px] text-muted-foreground/70">No chats</div>}
+        {!threads.length && <div className="px-1 text-[11.5px] text-muted-foreground/[var(--thread-time,70%)]">No chats</div>}
         {shown.map((t) => (
           <ThreadCard
             key={t.id}

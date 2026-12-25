@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { openLedger } from '../apps/server/ledger.mjs';
+import { recordWait } from '../apps/server/limit-resume.mjs';
 import { createChat } from '../apps/server/chat.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
 
@@ -121,7 +122,7 @@ test('GET /chat on 36 chats over 200 MB: waiting and preview by the phone\'s rul
 
 // A caller that needs a few chats (the archived check before a send, a sprint's workers, idle-stop) reads only those rows,
 // and idle-stop's set is the running chats with every chat above them, never the whole ledger.
-test('list(plans, only) reads just those chats; liveFamily is the busy chats and their leads', async (t) => {
+test('list(plans, only) reads just those chats; liveFamily is the busy chats, those waiting for a usage reset, and their leads', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-chat-only-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const ledger = openLedger(path.join(dir, 'ledger.db'));
@@ -138,4 +139,10 @@ test('list(plans, only) reads just those chats; liveFamily is the busy chats and
   assert.deepEqual(chat.list(undefined, ['lead', 'worker']).map((c) => c.id).sort(), ['lead', 'worker']);
   assert.deepEqual(chat.list(undefined, []), []);
   assert.deepEqual([...chat.liveFamily()].sort(), ['lead', 'worker']);
+  add.run('lead2', 'claude', 'Lead 2', 'idle', 4, null, 0);
+  add.run('waits', 'claude', 'Waits', 'stopped', 5, 'lead2', 0);
+  recordWait(ledger.db, 'waits', { provider: 'claude', window: 'five_hour', resetsAt: Date.now() + 3600_000, busy: false }, 'claude');
+  assert.deepEqual([...chat.liveFamily()].sort(), ['lead', 'worker'], 'the setting is off: nothing waits');
+  ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('limit-resume', 'on')").run();
+  assert.deepEqual([...chat.liveFamily()].sort(), ['lead', 'lead2', 'waits', 'worker']);
 });

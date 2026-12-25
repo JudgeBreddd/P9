@@ -1,0 +1,83 @@
+# The Mac app, built and used on GitHub's own Macs, one of each chip: installed from its .dmg, connected over ssh, updated.
+name: Mac app
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['packages/files/**', 'apps/server/main.mjs', 'apps/server/process-tree.mjs', 'apps/server/own-programs.mjs', 'apps/server/terminals.mjs', 'apps/desktop/mac*.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/start.cjs', 'apps/desktop/editor-host.mjs', 'apps/server/launchd.mjs', 'apps/web/src/next/mac-welcome.tsx',
+      'scripts/package-mac.mjs', 'scripts/mac-check.mjs', '.github/workflows/mac-app.yaml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    if: ${{ !github.event.pull_request.draft }} # a draft runs only `quick`
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+          cache: pnpm
+      - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
+      - run: pnpm package:mac
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/mac/*.dmg
+          archive: false
+          retention-days: 30
+      - name: Install it, connect, close and reopen, update
+        run: node scripts/mac-check.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-check-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/mac-check
+            !${{ runner.temp }}/mac-check/keys
+          retention-days: 30
+
+  files:
+    if: ${{ !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      P9_FIRST_RUN: 'off' # as scripts/with-tmp.mjs sets it: no setup wizard over the page a test clicks
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26.14.0
+          cache: pnpm
+      - run: for i in 1 2 3; do pnpm install --frozen-lockfile && exit 0; echo "install failed ($i of 3), retrying in 30 s"; sleep 30; done; exit 1
+      - run: pnpm build
+      - run: pnpm exec playwright install --only-shell chromium
+      # The tmux the app carries. Homebrew builds its own from source on an Intel Mac, 25 minutes and more.
+      - run: pnpm package:mac --tmux && echo "$PWD/.build/tmux" >> "$GITHUB_PATH"
+      # The file guard opens a workspace by its real path, and /tmp is a link on a Mac.
+      - run: mkdir -p /private/tmp/p9 && echo "TMPDIR=/private/tmp/p9" >> "$GITHUB_ENV"
+      - name: The Mac's own file calls
+        run: node --test test/files-mac.test.mjs
+      - name: Every file safety test
+        if: ${{ !cancelled() }}
+        run: node --test test/files.test.mjs test/save-faults.test.mjs test/file-protection.test.mjs test/file-edit.test.mjs test/folder-copy.test.mjs test/xfer.test.mjs test/path-links.test.mjs
+      - name: The daemon - its lock, terminals, macros, Dev Focus's editor, and the processes a Stop ends
+        if: ${{ !cancelled() }}
+        run: node --test --test-timeout=180000 test/startup.test.mjs test/events-escape.test.mjs test/o653-uncapped.test.mjs test/terminals-recovery.test.mjs test/terminal-unavailable.test.mjs test/macros.test.mjs test/editor-mac.test.mjs test/own-programs.test.mjs
