@@ -112,11 +112,11 @@ const answerPolls = () => {
   const p9 = window.p9, chat = p9?.chat, viaBridge = relay();
   if (chat) p9.chat = (action, body, ...rest) => action !== 'events' || !body?.wait || body.only ? chat.call(p9, action, body, ...rest)
     : viaBridge(() => chat.call(p9, action, body, ...rest), body.wait, body.after, r => r, body => ({ status: 200, body }));
-  const real = window.fetch, viaFetch = relay();
+  const real = window.fetch, viaFetch = {}; // one per machine, by its address
   window.fetch = (url, init) => {
-    const { pathname, searchParams: q } = new URL(url?.url ?? url, location.href), wait = Number(q.get('wait'));
+    const { origin, pathname, searchParams: q } = new URL(url?.url ?? url, location.href), wait = Number(q.get('wait'));
     return pathname !== '/chat/events' || !wait || q.has('only') ? real.call(window, url, init)
-      : viaFetch(() => real.call(window, url, init), wait, Number(q.get('after')), async r => ({ status: r.status, body: r.ok ? await r.clone().json() : null }), body => Response.json(body));
+      : (viaFetch[origin] ??= relay())(() => real.call(window, url, init), wait, Number(q.get('after')), async r => ({ status: r.status, body: r.ok ? await r.clone().json() : null }), body => Response.json(body));
   };
 };
 // A static server for apps/web/dist and a browser, both closed when the test ends.

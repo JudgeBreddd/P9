@@ -56,3 +56,27 @@ test('the same for a stand-in that replaces fetch, as a phone\'s page is tested'
   await page.clock.runFor(2000);
   await page.getByText('Late words.').waitFor({ timeout: 15000 });
 });
+
+test('polls to two machines through fetch are kept apart: each open one is taken up again by its own machine', async t => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage();
+  await page.clock.install();
+  await page.addInitScript(() => {
+    window.push = {}; window.asked = []; window.got = [];
+    window.fetch = url => {
+      const { host, pathname } = new URL(url, location.href);
+      if (pathname !== '/chat/events' || host === location.host) return new Promise(() => {});
+      window.asked.push(host); return new Promise(r => { window.push[host] = () => r(Response.json({ events: [host], cursor: 1 })); });
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.evaluate(() => {
+    for (const host of ['a.test', 'b.test']) (async () => {
+      for (;;) { const { events } = await (await fetch(`https://${host}/chat/events?after=0&wait=8000`)).json(); if (events.length) return window.got.push([host, events[0]]); }
+    })();
+  });
+  await page.clock.runFor(11000);
+  await page.evaluate(() => { window.push['b.test'](); window.push['a.test'](); });
+  await page.waitForFunction(() => window.got.length === 2, null, { timeout: 15000 });
+  assert.deepEqual(await page.evaluate(() => [window.asked, window.got.toSorted()]), [['a.test', 'b.test'], [['a.test', 'a.test'], ['b.test', 'b.test']]]);
+});
