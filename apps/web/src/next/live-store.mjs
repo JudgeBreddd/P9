@@ -1088,6 +1088,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const catchUp = () => catching ||= (async () => {
     if (await readNow() && !stopped) { error = null; card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : shownChat.typed ? null : pick()); }
   })().finally(() => { catching = null; });
+  // The saved list's chat with its message box in use (a tap in it, typing) is a chat you chose: the fresh list opens no other.
+  const inBox = e => { if (e.target?.closest?.('[data-slot="chat-dock"]')) userPicked = true; };
   const run = async () => {
     // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.
     if (isRemotePhone()) {
@@ -1103,6 +1105,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           chats.set(c.id, s);
         }
         cachedConvs = cached.conversations;
+        globalThis.document?.addEventListener('focusin', inBox);
         const pick0 = pick();
         if (pick0) active = pick0;
         emit();
@@ -1110,6 +1113,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       loadProjects(); loadAgents(); loadProfiles();
     }
     while (!(await readNow())) await pause(2000);
+    globalThis.document?.removeEventListener('focusin', inBox);
     if (stopped) return;
     error = null; if (!ready) setTimeout(drainAll); ready = true;
     if (!isRemotePhone()) { loadProjects(); loadAgents(); loadProfiles(); }
