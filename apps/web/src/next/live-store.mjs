@@ -430,7 +430,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const mark = (id, kind) => { const all = storedUnseen(); for (const m of [unseen, all]) { if (kind) m[id] = kind; else delete m[id]; } try { localStorage.setItem('p9-unseen', JSON.stringify(all)); } catch {} };
   // isDrawn: whether this store's open chat is the one drawn (multi-store.mjs draws one machine's at a time).
   let isDrawn = () => true;
-  let clearing = false; // dismissUnseen's one draw is on its way
+  let clearing = false; // one draw for all the marks cleared together is on its way
+  // Another window saved the marks: this one takes them over as stored. Its Dismiss all saves once for each chat, hence the wait.
+  globalThis.addEventListener?.('storage', e => {
+    if (e.key !== 'p9-unseen') return;
+    const now = storedUnseen();
+    for (const id in unseen) if (!now[id]) delete unseen[id];
+    Object.assign(unseen, now);
+    if (!clearing) { clearing = true; setTimeout(() => { clearing = false; emit(); }, 50); }
+  });
   const onScreen = id => (id === active && isDrawn() || panes.has(id)) && base.getState().focus === 'chat' && !globalThis.document?.hidden && (globalThis.document?.hasFocus?.() ?? true);
   const seen = id => { if (id && unseen[id] && onScreen(id)) mark(id); };
   // A turn that ends with no held message that starts the next one, off screen, leaves its mark; with the window in the
