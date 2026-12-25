@@ -1473,6 +1473,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   /** Text for the open chat's message box, after what is typed there; nothing is sent. */
   const toComposer = (t: string) => { addText(t); typeIn(composerBox) }
+  /** Start a chat on an issue: its number in the new chat's box. */
+  const issueChat = (id: string, n: number) => { handleSelectThread(id); addText(`#${n} `, id); typeIn(composerBox) }
   // From an open file: what hides or covers the message box goes (a page, Bento, Dev without its chat, the cards' drawer).
   const askFromFile = activeId ? (t: string) => { setPage(null); setProjectPage(null); showChat(); if (!floatStack) closeCards(); toComposer(t) } : undefined
   const readPr = () => (store as unknown as { gitPr: () => void }).gitPr()
@@ -1745,12 +1747,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const view = threadScrollRef.current
       if (view?.dataset.threadChat !== h.chat) continue
       let el: HTMLElement | null = null, best = -1
-      // What another chat sent is an entry of the lane's line: the line, its older entries, then the entry are opened, one a frame.
+      // What another chat sent is an entry of the lane's line: the line, its older entries when it is one of them, then the
+      // entry are opened, one a frame.
       const line = view.querySelector<HTMLElement>('[data-slot="lane-line"]'), at = line?.dataset.curs?.split(" ").indexOf(String(cursor)) ?? -1
       if (line && at >= 0) {
         el = line.querySelector<HTMLElement>(`[data-cur="${cursor}"]`)
-        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), count = line.dataset.curs!.split(" ").length
-        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : rows.length < count ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : rows[at].ariaExpanded === "true" ? null : rows[at])?.click()
+        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), row = rows[at - line.dataset.curs!.split(" ").length + rows.length] // the entry's row, when the list reaches back to it
+        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : !row ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : row.ariaExpanded === "true" ? null : row)?.click()
       } else for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
       if (!el) continue
       el.scrollIntoView({ block: "center" })
@@ -3494,7 +3497,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             ) : page === "usage" ? (
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "github" ? (
-              <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onClose={() => setPage(null)} /></React.Suspense>
+              <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onIssue={issueChat} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
               <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile}
                 changes={isLive && snap.activeChatId && activeChat ? { chatId: snap.activeChatId, title: activeChat.title, st: gitSnap?.st ?? null, refresh: () => (store as unknown as { gitRead: () => void }).gitRead(),
@@ -3593,7 +3596,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   </div>
                 )
               })()}
-              {(shortDraw ? activeChat!.messages.slice(-FIRST_ROWS) : activeChat?.messages ?? []).map((msg) => keepRow(msg, () => {
+              {(shortDraw ? activeChat!.messages.filter((m) => !m.other).slice(-FIRST_ROWS) : activeChat?.messages ?? []).map((msg) => keepRow(msg, () => {
                 if (msg.userAsk) {
                   const ask = msg.userAsk
                   return (
@@ -4187,7 +4190,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The PR view and its list. What its buttons send goes to this chat, queued behind a turn or an open ask; Ask a question
   // adds #N to what the box holds and sends nothing.
   const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
-    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} pane={!!pane}
+    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onIssue={issueChat} pane={!!pane}
       say={async (text) => {
         const sent = store.sendMessage(activeId, text, "user", { when: "queue", ...(isPhone && { phone: true }) }) as Promise<string | null> | null
         if (!sent) return "Not sent: this chat takes no messages now."

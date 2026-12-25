@@ -195,6 +195,10 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   store.toggleMacro('m4'); await waitFor(() => sends() === 1, 'the first click sends'); await new Promise(r => setTimeout(r, 30));
   store.toggleMacro('m4'); await new Promise(r => setTimeout(r, 50));
   assert.equal(sends(), 1, 'the double click\'s second half sends nothing');
+  // The computer's clock set back since the last click (a time sync does that): a new click still runs.
+  await new Promise(r => setTimeout(r, 550));
+  const now = Date.now; Date.now = () => now() - 60_000;
+  try { store.toggleMacro('m4'); await waitFor(() => sends() === 2, 'a click after the clock was set back sends'); } finally { Date.now = now; }
   assert.equal(reads, 0, 'no usage read while no card shows it');
   const unwatch = store.watchUsage();
   await waitFor(() => reads === 1, 'showing the usage reads it');
