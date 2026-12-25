@@ -3776,10 +3776,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // on in, and still do after another restart. A mode picked since is not changed.
       if (refusedMode) {
         const from = modeName(conversation.provider, refusedMode), to = modeName(conversation.provider, REFUSED[conversation.provider][refusedMode]);
-        const waited = (item) => item.was?.length > 0 && item.body.mode === from;
-        const held = [...session.held, ...session.queued].filter(waited), ids = held.map((item) => item.id);
-        for (const item of held) item.body.mode = to;
-        setResuming(id, resumingOf(id).map((i) => (waited(i) || ids.includes(i.queued) ? { ...i, body: { ...i.body, mode: to } } : i)));
+        setResuming(id, resumingOf(id).map((i) => (i.was?.length && i.body.mode === from ? { ...i, body: { ...i.body, mode: to } } : i)));
       }
       // #540 review 11 and 12: every way this start can end before its turn (a Stop, a refused or timed-out setting, a device
       // revoked meanwhile, a throw) leaves through this one exit (finally, below): the chat is back to running, and an Interrupt
