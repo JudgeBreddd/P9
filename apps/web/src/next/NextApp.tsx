@@ -132,6 +132,10 @@ import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
 import { daemonLabel } from "../daemon-label.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
+// A switch to another agent: its divider, the handover line above the box and the question before it (switch-ui.tsx).
+const SwitchLazy = lazy(() => import("./switch-ui"))
+const SwitchPart = (p: React.ComponentProps<typeof SwitchLazy>) => <React.Suspense fallback={null}><SwitchLazy {...p} /></React.Suspense>
+let switchAsked = false
 const AgentGoal = lazy(() => import("./goal-line"), "AgentGoal")
 const GoalLine = lazy(() => import("./goal-line"), "GoalLine")
 const QuickNote = lazy(() => import("./quick-note"), "QuickNote")
@@ -250,6 +254,9 @@ type ChatMessage = {
   time?: string
   timeFull?: string // the full date and time, on hover
   divider?: string
+  // live: the chat went on with another agent here (live-store toMessages): who to whom, who asked, the mode line when
+  // the mode had to narrow, and the handover the new agent is given
+  switched?: { from: string; to: string; fromModel?: string; toModel?: string; by: string; mode?: string; handover?: string }
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
@@ -589,6 +596,8 @@ type ChatThread = {
   halting?: boolean
   commands?: { name: string; desc: string }[]
   pickNote?: string | null
+  handoverBack?: boolean // live: the x on that line can still take the switch back whole
+  handoverTo?: string | { writing: string; to: string } | null // live: a switched chat's new agent, still owed its handover: it goes with the next message; both agents while the old one writes its own
   folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
 }
 
@@ -1436,10 +1445,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
   const addText = (t: string, id?: string) => patchDraft((d) => ({ ...d, text: d.text ? d.text + "\n" + t : t }), id)
   // A closing dialog holds the cursor until it has faded, then gives it back to what opened it: the box takes it after that,
-  // behind its text (one drawn just now starts in front).
+  // behind its text (one drawn just now starts in front). A toast is a dialog too, but not a modal one: it holds no cursor.
   const typeIn = (box: () => HTMLTextAreaElement | null, frames = 60) => {
     requestAnimationFrame(() => {
-      if (frames && document.querySelector('[role="dialog"]')) return typeIn(box, frames - 1)
+      if (frames && document.querySelector('[role="dialog"]:not([aria-modal="false"])')) return typeIn(box, frames - 1)
       const b = box()
       b?.focus()
       b?.setSelectionRange(b.value.length, b.value.length)
@@ -3553,6 +3562,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null
                   return (
                     <div key={msg.id} className="flex flex-col gap-3">
+                      {msg.switched && <SwitchPart sw={msg.switched} time={msg.time} timeFull={msg.timeFull} />}
                       {msg.divider && (
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
@@ -3840,6 +3850,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {(() => { const held = activeChat?.messages.flatMap((m) => (m.held ? [m.held] : [])) ?? []; return held.length > 0 && <QueuedLine held={held} /> })()}
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
+              {activeChat?.handoverTo && <SwitchPart to={activeChat.handoverTo} cancel={activeChat.handoverBack ? () => (store as { cancelSwitch?: (id: string) => void }).cancelSwitch?.(activeChat.id) : undefined} />}
               {activeChat?.goal && (
                 <div className="group/goal flex flex-wrap items-start justify-end gap-1">
                   {/* Open, the bar takes the whole line on a phone, and the agent's goal buttons move into its Open plan row, small. */}
@@ -4294,6 +4305,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               </DialogContent>
             </Dialog>
           ) })()}
+        {/* The question before a switch (the live store's switchAsk): loaded at the first one, then kept, so it closes as it opened. */}
+        {(switchAsked ||= !!(snap as { switchAsk?: unknown }).switchAsk) && <SwitchPart ask={(snap as { switchAsk?: { title: string; text: string } | null }).switchAsk ?? null} answer={(a) => (store as { answerSwitch?: (a: string) => void }).answerSwitch?.(a)} />}
         {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">

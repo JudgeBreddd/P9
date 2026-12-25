@@ -298,7 +298,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   let auth = null; // made with the phone listener: at the start with the remote flags, or later by openRemote below
   links = createMachineLinks({ db: ledger.db, machine });
-  // Server mode's Dev Focus (threat model row 50): Linux daemons only, the editor's socket beside the daemon's own.
+  // Server mode's Dev Focus (threat model row 50): Linux and Mac daemons only, the editor's socket beside the daemon's own.
   const editor = transport === 'unix' && state ? daemonEditor({ socket: path.join(state, 'editor.sock'), unit: 'p9-editor-server-' + instance }) : null;
   // U11 macro preview on a remote P9 (SECURITY.md § Macros S9): pv.sock (0600) beside it, the tunnel's third forward.
   const preview = transport === 'unix' && state ? previewSock(path.join(state, 'pv.sock'), macros.previewAllowed) : null;
@@ -895,6 +895,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/stop', async (c) => reply(c, await chat.stop(c.req.param('id'), c.req.header('content-type') ? await json(c) : {})));
   // Switch the chat to another agent (chat.mjs switch): its plan's room is read here, as a worker's start reads it.
   api.post('/chat/:id/switch', async (c) => reply(c, await chat.switch(c.req.param('id'), await json(c), { limits: (await usageNow()).limits })));
+  api.post('/chat/:id/handover/skip', (c) => reply(c, chat.skipHandover(c.req.param('id'))));
   // Hand off (PH5): the chat stops; a new P9 terminal opens in its folder with the claude command typed in. The user
   // presses Enter, so nothing reaches claude.ai before they do.
   api.post('/chat/:id/handoff', async (c) => {

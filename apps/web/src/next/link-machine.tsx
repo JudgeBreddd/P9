@@ -12,7 +12,7 @@ export type Tailnet = { suffix: string | null; machines?: Machine[]; error?: str
 export type Job = {
   phase: string; host: string; name?: string; error?: string; ago?: number; line?: string; turns?: number; where?: "here" | "there"; link?: string; command?: string
   need?: string[]; why?: string; tail?: string; server?: string; version?: string; by?: string; temporary?: boolean; knownHosts?: { file: string; line: number }
-  unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string
+  failedAt?: string; code?: string; unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string
 }
 type Start = { ssh: string; password?: string; update?: true }
 
@@ -29,22 +29,31 @@ export const nameOf = (job: Job) => job.name ?? hostOf(job).split(".")[0]
 // ssh itself could not do it, so the 6-digit code still can. A changed host key is not one: that stops the link.
 const NO_SSH = /^(ssh-(refused|jump-password|key-needed|failed|missing)|server-.+|no-p9-there)$/
 export const codeCan = (job: Job) => job.phase === "failed" && NO_SSH.test(job.error ?? "")
-// Why it failed, in words with no full stop where the code's own line follows (codeCan).
-export const linkWhy = (job: Job) => {
+export const requestFailed = (name: string, reasonOnly = false) =>
+  `P9 could not request a link from ${name}.` + (reasonOnly ? "" : " Check that P9 is running there and that the address and port match Private HTTPS address in Settings, then try again.")
+
+// A code can carry the reason while its approval instructions tell the user what to do next.
+export const linkWhy = (job: Job, reasonOnly = false) => {
   const name = nameOf(job)
+  const closing = job.failedAt === "approving" ? "approving the request" : job.failedAt === "completing" ? "finishing the link" : ""
+  const prefix = closing ? `P9 stopped while ${closing} with ${name}. ` : ""
+  const advice = (reason: string, action: string) => reasonOnly ? reason : reason + " " + action
   const said: Record<string, string> = {
+    "link-request-failed": requestFailed(name),
+    "invalid-peer-response": closing ? `P9 could not verify the reply from ${name}. Update P9 there, then try again.` : requestFailed(name),
+    "ssh-failed": `P9 could not open an SSH connection to ${name}`,
     "ssh-host-key-changed": keyChanged(hostOf(job), job.knownHosts), // the name ssh keeps the key under
     "ssh-refused": `${name} did not let P9 log in over SSH`,
     "ssh-jump-password": `Another machine on the way to ${name} asked for a password, and P9 gives yours only to ${name}`,
-    "ssh-missing": "The machine P9 runs on has no ssh program",
+    "ssh-missing": `P9 needs an SSH client on this machine to connect to ${name}`,
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
     "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
-    "windows-not-running": `P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user. Check both, then press Try again.`,
-    "address-failed": `P9 could not turn on the private https address of ${job.where === "here" ? "this machine" : name}. Press Try again in a moment.`,
+    "windows-not-running": advice(`P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user.`, "Check both, then press Try again."),
+    "address-failed": advice(`P9 could not turn on private HTTPS on ${job.where === "here" ? "this machine" : name} while linking ${name}.`, "Check Tailscale there, then try again."),
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
     "already-there": installWhy(name, { phase: "already-there" }),
-    "update-failed": `Updating P9 on ${name} stopped${job.why ? ` (${job.why})` : ""}. Update it there, then press Try again.`,
+    "update-failed": advice(`Updating P9 on ${name} stopped.${job.why === "timed-out" ? " The update may still be running there." : job.why === "rolled-back" ? " P9 could not keep the new version." : ""}`, "Check the update there, then try again."),
     "self-link": `${name} is this machine.`,
     "other-machine": `Another machine answered at ${name}'s address, so P9 did not link it.`,
     "linked-elsewhere": `${name} says it is a machine you have linked already${job.address ? `, at ${job.address}` : ""}. If it is, unlink that one under Your machines, then press Try again.`,
@@ -53,7 +62,14 @@ export const linkWhy = (job: Job) => {
     "too-many-pending": `Too many link requests are waiting on ${name}. Approve or refuse them there, or try again in 10 minutes.`,
     "rate-limited": `${name} has had too many link requests. Try again in 5 minutes.`,
   }
-  return said[job.error ?? ""] ?? (NO_SSH.test(job.error ?? "") ? `P9 on ${name} did not answer over SSH` : `P9 could not link ${name} (${job.error}).`)
+  if (Object.hasOwn(said, job.error ?? "")) return prefix + said[job.error ?? ""]
+  if (closing) return advice(prefix.trim(), "Check that P9 and Tailscale are running on both machines, then try again.")
+  if (NO_SSH.test(job.error ?? "")) return `P9 on ${name} did not answer over SSH`
+  if (job.failedAt === "linking") return requestFailed(name, reasonOnly)
+  if (job.failedAt === "address") return said["address-failed"]
+  if (job.failedAt === "updating") return said["update-failed"]
+  if (job.failedAt === "installing") return advice(`P9 stopped while installing on ${name}.`, "Check that the machine is online and has room to install P9, then try again.")
+  return advice(`P9 stopped while connecting to ${name} over SSH.`, "Check that SSH can reach it, then try again.")
 }
 
 // The one job P9 runs. ended: it stopped or finished while this page was open; mine: it was started from here.
@@ -121,7 +137,6 @@ export function MachineList({ tailnet, linked, busy, where, pick, again }: {
         </Row>
       ))}
       {old.length > 0 && <Button size="sm" variant="ghost" className="self-start" aria-expanded={older} onClick={() => setOlder(!older)}>{older ? "Hide older" : `Show older (${old.length})`}</Button>}
-      <p className="py-1.5 text-xs text-muted-foreground">Also turns on each machine's private https address.</p>
     </div>
   )
 }
@@ -175,7 +190,7 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
   }
   if (job.phase === "step") {
     const text = job.error === "needs-admin" ? `${name} needs ${needNames(job.need) || "a few tools"} before P9 can run there, and only an admin can add ${job.need?.length === 1 ? "it" : "them"}.` + (job.command ? ` Run this once in a terminal on ${name}:` : "")
-      : STEPS[job.error ?? ""] ? undefined : `P9 could not turn on the private https address of ${job.where === "there" ? name : "this machine"} (${job.error}).`
+      : STEPS[job.error ?? ""] ? undefined : `P9 could not turn on the private HTTPS address needed to link ${name}. Check Tailscale on ${job.where === "there" ? name : "this machine"}, then try again.`
     return <StepCard step={job.error ?? ""} text={text} link={job.link} command={job.command} where={job.where === "there" ? name : where} again={again}>{close}</StepCard>
   }
   if (job.phase === "old") {
@@ -188,9 +203,10 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
   }
   return (
     <div data-slot="machine-link-failed" data-error={job.error} role="alert" className={card}>
-      <p className="text-destructive">{job.error === "stopped" ? `P9 started again before ${name} was linked.` : linkWhy(job).replace(/[.]?$/, ".")}{job.unlinked && ` The link ${name} had with this machine was ended first, so they are not linked now.`}</p>
+      <p className="text-destructive">{job.error === "stopped" ? `P9 restarted while linking ${name}. Start a new link request.` : linkWhy(job).replace(/[.]?$/, ".")}{job.unlinked && ` The link ${name} had with this machine was ended first, so they are not linked now.`}</p>
       {job.tail && <pre className="max-h-32 overflow-auto font-mono whitespace-pre-wrap text-muted-foreground">{job.tail}</pre>}
-      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={again}>Try again</Button>{(codeCan(job) || job.error === "windows-not-running") && byCode}{close}</div>
+      {job.code && <p data-slot="machine-link-failed-code" className="text-muted-foreground">Error code: {job.code}{job.failedAt ? ` (step: ${job.failedAt})` : ""}</p>}
+      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={again}>Try again</Button>{(codeCan(job) || job.error === "windows-not-running" || job.error === "link-failed") && byCode}{close}</div>
     </div>
   )
 }

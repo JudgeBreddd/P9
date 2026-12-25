@@ -124,8 +124,10 @@ export async function startUpdater({ app, version, log, resources = process.reso
     Promise.resolve(ready({ version: info.version, notes: noteLines(info.releaseNotes) }))
       .then(answer => { log('popup ' + info.version + ': ' + answer); if (answer === 'now') install(); }, () => {});
   });
-  // The first line only: electron-updater's messages can run to a whole HTTP response.
-  updater.on('error', error => set('error', { reason: String(error?.message ?? error).split('\n')[0].slice(0, 200) }));
+  // The first line only: electron-updater's messages can run to a whole HTTP response. A nightly can go out without its Mac
+  // files (nightly.yaml), and releases before the Mac app have none: said in words.
+  updater.on('error', error => set('error', { reason: platform === 'darwin' && error?.code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND'
+    ? 'the newest version has no Mac download yet' : String(error?.message ?? error).split('\n')[0].slice(0, 200) }));
   const check = () => {
     // A download under way or done needs no new check; electron-updater would only find the same version.
     if (status.state !== 'downloading' && status.state !== 'ready') {

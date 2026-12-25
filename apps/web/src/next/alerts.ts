@@ -18,6 +18,10 @@ export const NOT_HERE = onIOS() ? "Add P9 to your Home Screen first: tap Share, 
   : "This browser cannot show alerts."
 export const SAID_NO = onIOS() ? "Alerts are off for P9 on this device. Open the Settings app, then Notifications, then P9, and turn on Allow Notifications."
   : "This browser blocks alerts from P9. Allow notifications for this address in the browser's site settings."
+// Which alerts come is P9's to change; how the device shows them is not.
+export const PICKED_HERE = "Choose which alerts you get in P9, under Settings > Alerts."
+export const SHOWN_BY = onIOS() ? "Sound and banners are set in this device's own Settings app, under Notifications, then P9."
+  : "Sound and banners are set in this device's or browser's own notification settings."
 const WHY: Record<string, string> = { "push-host-refused": "This browser uses a push company P9 does not send to. Apple's, Google's and Mozilla's work.",
   "push-gone": "The push company no longer knows this device. Turn alerts on again.", "push-off": "Alerts are off on this device.",
   "too-many": "That is enough tests for now. Try again in a minute.", "push-failed": "The push company did not take the alert. Check this machine's internet connection and try again." }
@@ -93,8 +97,8 @@ export function Alerts({ chats, open }: { chats: { state: string; asks?: number 
   React.useEffect(() => {
     if (!s?.waiting || s.on || !able() || Notification.permission !== "default" || kept(OFFERED)) return
     keep(OFFERED, "1")
-    const id = toast.add({ title: "Get an alert when a chat needs you?", description: "Even with P9 closed. You can change it in Settings > Alerts.", timeout: 0,
-      actionProps: { children: "Turn on", onClick: () => { void turnOn().then((bad) => toast.update(id, { title: bad ?? "Alerts are on", description: undefined, timeout: 6000, actionProps: undefined })) } } })
+    const id = toast.add({ title: "Get an alert when a chat needs you?", description: "This device shows a notification, even with P9 closed. " + PICKED_HERE, timeout: 0,
+      actionProps: { children: "Turn on", onClick: () => { void turnOn().then((bad) => toast.update(id, { title: bad ?? "Alerts are on", description: bad ? undefined : `${PICKED_HERE} ${SHOWN_BY}`, timeout: bad ? 6000 : 15000, actionProps: undefined })) } } })
   }, [s])
   return null
 }
