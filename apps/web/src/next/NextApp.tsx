@@ -4443,11 +4443,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {late && <div className={workerNotes || renaming || deleting ? "fixed right-4 bottom-4 z-50" : "hidden"}><React.Suspense fallback={null}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></React.Suspense></div>}
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
-        {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button).
-            It fades in with no zoom: a zoom moves its buttons from under a press made as it opens. */}
+        {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
         <Dialog open={!!artifact?.open && !artifact.pinned} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
           <DialogContent data-slot="artifact-view" data-full={artifact?.full || undefined} initialFocus={artifactTitle}
-            className={cn("flex flex-col gap-3 data-open:zoom-in-100! data-closed:zoom-out-100!", artifact?.full ? "h-svh w-screen max-w-none rounded-none sm:max-w-none" : "h-[85svh] w-[96vw] max-w-5xl sm:max-w-5xl")}>
+            className={cn("flex flex-col gap-3", artifact?.full ? "h-svh w-screen max-w-none rounded-none sm:max-w-none" : "h-[85svh] w-[96vw] max-w-5xl sm:max-w-5xl")}>
             <div className="flex min-w-0 items-center gap-2 pr-8">
               <DialogTitle ref={artifactTitle} tabIndex={-1} className="min-w-0 truncate leading-normal outline-none">{artifact?.a.title}{versionAt >= 0 ? ` · version ${versionAt + 1} of ${versions.length}` : ""}</DialogTitle>
               {versionAt > 0 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt - 1])}>Older version</Button>}
