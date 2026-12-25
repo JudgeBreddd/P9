@@ -117,7 +117,7 @@ test('Switch: to Claude in Auto on a model without it, the chat starts in Accept
   assert.equal(await turn(await restart(t, instance, 'state-no-auto'), id, 'mode'), 'mode:acceptEdits');
 });
 
-// O649: the switch found a mode for the new agent; the agent must name it, or the chat's start stops with nothing sent.
+// The switch found a mode for the new agent; the agent must name it, or the chat's start stops with nothing sent.
 for (const { from, left, to, name, asked, run, pick, picked } of [
   { from: 'codex', left: 'Read-only', to: 'claude', name: 'Plan', asked: 'plan', run: 'acceptEdits', pick: 'Manual', picked: 'default' },
   { from: 'claude', left: 'Accept edits', to: 'codex', name: 'Workspace access', asked: 'workspace-write', run: 'agent-full-access', pick: 'Read-only', picked: 'read-only' },

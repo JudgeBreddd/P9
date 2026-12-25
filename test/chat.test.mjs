@@ -2026,7 +2026,7 @@ for (const { how, saved, pick, off } of [{ how: 'the agent ends instead of answe
   });
 }
 
-// O649: a start goes on only when the agent names the mode asked for. A new chat asks for the agent's start mode, and a resume
+// A start goes on only when the agent names the mode asked for. A new chat asks for the agent's start mode, and a resume
 // asks for it first too. Another picked mode, once the agent confirms it, starts the chat. agy is not proven to name a mode
 // it was set to (UNPROVEN, agents.mjs), so an answer of its that names none has its own test below.
 const START_MODES = [
