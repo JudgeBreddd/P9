@@ -529,7 +529,7 @@ test('a daemon keeps the wait over a restart, sends it once when due, and Stop e
   assert.equal((await events(instance, stopped)).filter((e) => e.type === 'user').length, 1);
 });
 
-test('a resume whose chat cannot get its mode back sends nothing to the agent', { timeout: 180000 }, async (t) => {
+test('a resume whose chat cannot get its mode back sends nothing to the agent, and goes on in that mode once it can', { timeout: 180000 }, async (t) => {
   let instance = await start(t, { P9_LIMIT_CHECK_MS: '200' });
   await call(instance, '/limit-resume', 'POST', { on: true });
   const chat = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
@@ -542,11 +542,25 @@ test('a resume whose chat cannot get its mode back sends nothing to the agent', 
   await writeFile(file('calls.log'), '');
   instance = await restart(t, instance, 'state-2');
   const db = new DatabaseSync(ledgerPath(instance)); t.after(() => db.close());
-  db.prepare("UPDATE prefs SET value = json_set(value, '$.due', ?) WHERE key = ?").run(Date.now() - 1000, 'limit-wait:' + chat);
+  const due = () => db.prepare("UPDATE prefs SET value = json_set(value, '$.due', ?) WHERE key = ?").run(Date.now() - 1000, 'limit-wait:' + chat);
+  const waits = () => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('limit-wait:' + chat).value);
+  due();
   const refused = await until(instance, (e) => e.conversation === chat && e.type === 'error', cursor);
   assert.match(refused.hit.data.message, /could not restore Read-only mode/);
   await pause(1000); // five more checks
   assert.equal(await prompts(), 0, 'the agent was sent the message outside its mode');
+  assert.equal((await call(instance, `/chat/${chat}/limit`)).body.limit.waiting, true, 'a refused mode ended the wait');
+  assert.equal(waits().tries, 1);
+  assert.ok(waits().due > Date.now(), 'tried again at once');
+
+  await writeFile(file('fail-mode'), '');
+  await writeFile(file('sets.log'), '');
+  due();
+  await until(instance, (e) => e.conversation === chat && e.type === 'turn-end', refused.cursor);
+  assert.equal(await prompts(), 1);
+  assert.match(await readFile(file('sets.log'), 'utf8'), /^resume mode=read-only$/m);
+  const modes = (await events(instance, chat)).filter((e) => e.type === 'mode');
+  assert.equal(modes.at(-1).data.name, 'Read-only');
 });
 
 test('a Stop while the resume is still starting sends nothing', { timeout: 120000 }, async (t) => {

@@ -2792,7 +2792,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(conversation.id, 'error', { message: missing ? SHORT[conversation.provider] + ' is not installed on this computer, and it does not come with P9. Install it, sign in to it once in a terminal, then send again.'
         : PROFILE_ERRORS[error?.message] ?? profileError(error, session), stderr: stderr().slice(-1000) });
       settle(conversation.id, proc, result);
-      emit(conversation.id, 'stopped', { result, failed: true }); // failed: nobody stopped it, so a PR's news still wakes it
+      emit(conversation.id, 'stopped', { result, failed: true }); // failed: the start did, nobody stopped it, so a limit's resume and a PR's news still go on
       throw Object.assign(new Error('adapter-start-failed'), { status: 502 });
     } finally {
       clearTimeout(timer);

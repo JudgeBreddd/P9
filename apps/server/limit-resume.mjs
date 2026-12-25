@@ -22,9 +22,9 @@ const kept = (db, id) => parsed(db.prepare('SELECT value FROM prefs WHERE key = 
 const write = (db, id, wait) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(KEY + id, JSON.stringify(wait));
 const newest = (db) => db.prepare('SELECT coalesce(max(cursor), 0) AS at FROM events').get().at;
 const words = (db, id, after) => db.prepare(`SELECT count(*) AS n FROM events WHERE conversation = ? AND cursor > ? AND ${WORD}`).get(id, after).n;
-// Archived, handed to a terminal, or stopped (not by P9 itself, idle or closing) after the event at cursor.
+// Archived, handed to a terminal, or stopped (not by P9 itself, idle or closing, nor by a start that failed) after the event at cursor.
 const closed = (db, id, after) => Boolean(db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND (type IN ('archived', 'handed-off')
-  OR (type = 'stopped' AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL)) LIMIT 1`).get(id, after));
+  OR (type = 'stopped' AND json_valid(data) AND data ->> '$.by' IS NULL AND data ->> '$.quit' IS NULL AND data ->> '$.failed' IS NULL)) LIMIT 1`).get(id, after));
 const profileOf = (db, id) => parsed(db.prepare('SELECT value FROM prefs WHERE key = ?').get('profile:' + id)?.value)?.id ?? null;
 export const resumeOn = (db) => db.prepare("SELECT value FROM prefs WHERE key = 'limit-resume'").get()?.value === 'on';
 
