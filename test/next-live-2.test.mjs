@@ -3774,6 +3774,115 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
   assert.deepEqual(errors, []);
 });
 
+// Words typed while no chat is picked, when a chat opens by itself or the page is loaded again: they are always in the box
+// shown, after a draft that chat already had, and nothing is sent. The daemon here is a fake one kept over a reload.
+async function noChatPicked(browser, server) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } }), page = await context.newPage();
+  await page.addInitScript(() => {
+    window.sent = []; window.asked = 0; let cursor = 0, poll = null, ready; const out = [];
+    const kept = (k, d) => JSON.parse(sessionStorage.getItem(k) ?? d);
+    const flush = () => { if (poll && out.length) { poll({ status: 200, body: { events: out.splice(0), cursor } }); poll = null; } };
+    window.say = (conversation, title) => { out.push({ cursor: ++cursor, conversation, type: 'created', data: { provider: 'claude', title }, at: Date.now() }); flush(); };
+    window.give = () => ready(); // the held chat list is answered
+    const held = kept('hold', 'false') ? new Promise((r) => { ready = r; }) : null;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+      if (action === 'list') { window.asked++; await held; return { status: 200, body: { conversations: kept('chats', '[]'), lists: {} } }; }
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'create') { window.made = body; return { status: 201, body: { conversation: 'new-1' } }; }
+      if (action === 'prompt') { window.sent.push(body); return { status: 202, body: {} }; }
+      if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor } };
+      if (action === 'events') return new Promise((r) => { poll = r; flush(); });
+      return new Promise(() => {});
+    } };
+  });
+  const box = page.getByRole('textbox', { name: 'Message composer' });
+  const has = async (want, why) => {
+    await page.waitForFunction((w) => document.querySelector('textarea[aria-label="Message composer"]')?.value === w, want, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300); // and it stays
+    assert.equal(await box.inputValue(), want, why);
+    assert.deepEqual(await page.evaluate(() => window.sent), [], `${why}: nothing is sent`);
+  };
+  return { context, page, box, has,
+    // The next load's chats, and whether its list waits for give().
+    set: (chats, hold = false) => page.evaluate(([c, h]) => { sessionStorage.setItem('chats', JSON.stringify(c)); sessionStorage.setItem('hold', String(h)); }, [chats, hold]),
+    load: () => page.goto(`http://127.0.0.1:${server.address().port}/next/`) };
+}
+const LAST = { id: 'last-1', provider: 'claude', title: 'Last chat', created: 1 };
+
+test('/next: words typed with no chats in the list are back after a reload', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const { page, box, has, set, load } = await noChatPicked(browser, server);
+  await load();
+  await page.getByText('Chat live').waitFor();
+  await box.fill('Typed with no chat.');
+  await page.waitForTimeout(900); // kept a moment after the last key
+  await page.reload();
+  await has('Typed with no chat.', 'no chats after the reload');
+  await page.reload();
+  await has('Typed with no chat.', 'and after a second one');
+  await set([LAST]);
+  await page.reload();
+  await has('Typed with no chat.', 'a chat opens by itself: they are in its box');
+  assert.equal(await page.getByText('Last chat', { exact: true }).count() > 0, true);
+  await page.waitForTimeout(600);
+  await page.reload();
+  await has('Typed with no chat.', 'they are that chat\'s now, once');
+});
+
+test('/next: words typed while the first chat list loads are in the box of the chat that opens', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const { page, box, has, set, load } = await noChatPicked(browser, server);
+  await load();
+  await set([LAST], true);
+  const loadHeld = async () => { await page.reload(); await page.waitForFunction(() => window.asked > 0); await box.click(); };
+  await loadHeld();
+  await box.pressSequentially('While it loads');
+  await page.evaluate(() => window.give());
+  await page.getByText('Chat live').waitFor();
+  await box.pressSequentially(', and on.'); // the cursor stayed behind them
+  await has('While it loads, and on.', 'the chat opened with an empty box');
+  await page.waitForTimeout(600);
+  // That chat has a draft now: the next words come after it.
+  await loadHeld();
+  await box.pressSequentially('More words');
+  await page.evaluate(() => window.give());
+  await page.getByText('Chat live').waitFor();
+  await box.pressSequentially('.');
+  await has('While it loads, and on.\nMore words.', 'the chat had a draft: both are kept, the draft first');
+  await box.fill('');
+  await page.waitForTimeout(600);
+  // New chat pressed before the list came: the words are the new chat's, not the one's shown until it opens.
+  await loadHeld();
+  await box.pressSequentially('For the new one');
+  await page.getByRole('button', { name: /^New chat/ }).first().click();
+  await page.evaluate(() => window.give());
+  await page.waitForFunction(() => window.made);
+  await has('For the new one', 'New chat takes them');
+  await page.getByText('Last chat', { exact: true }).first().click();
+  await has('', 'and the other chat\'s box stays empty');
+});
+
+test('/next: a chat that came in by itself stays open, with the words typed in its box, when another comes in', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const { page, box, has, load } = await noChatPicked(browser, server);
+  await load();
+  await page.getByText('Chat live').waitFor();
+  await page.evaluate(() => window.say('other-1', 'First one'));
+  await page.getByText('First one', { exact: true }).first().waitFor();
+  await page.waitForTimeout(200);
+  await box.fill('Typed in the first one');
+  await page.evaluate(() => window.say('other-2', 'Second one'));
+  await page.getByText('Second one', { exact: true }).first().waitFor();
+  await has('Typed in the first one', 'the page stays on it');
+  await page.getByText('Second one', { exact: true }).first().click();
+  await has('', 'the second one has its own box');
+  await page.getByText('First one', { exact: true }).first().click();
+  await has('Typed in the first one', 'and they are the first one\'s');
+});
+
 // The box with no chat open is the new chat's once it opens: words typed before or after New chat is pressed stay in it.
 test('/next: words typed with no chat open go along to the new chat, however late it opens, and stay when it cannot start', { timeout: 120000 }, async (t) => {
   const { server, browser } = await openDist(t);
