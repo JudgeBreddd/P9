@@ -643,7 +643,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const emit = () => {
     if (want && ready && chats.has(want)) { const id = want; dropLink(); return show(id); }
     const main = lent ?? active;
-    seen(main); for (const id of panes.keys()) seen(id); for (const c of chats.values()) settle(c); const snap = under(main, getState); for (const fn of listeners) fn(snap);
+    seen(main); for (const id of panes.keys()) seen(id); for (const c of chats.values()) settle(c);
+    // A listener may read the state again itself (multi-store.mjs), so in a pane's call it runs with the open chat back too.
+    const say = () => { const snap = getState(); for (const fn of listeners) fn(snap); };
+    if (lent) under(lent, say); else say();
   };
 
   // One live event: a new chat comes in as loaded (it has no history); an event for a chat being read is also kept to
