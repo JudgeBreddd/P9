@@ -1992,7 +1992,7 @@ for (const { again, says = '' } of [{ again: {} }, { again: {}, says: 'Invalid M
     const told = NO_AUTO.told(id, back.seen);
     assert.deepEqual([told.mode, told.name], ['default', 'Manual']);
     assert.equal(back.seen.some((e) => e.type === 'mode' && e.data.name === 'Manual' && e.data.asked === 'Auto'), again.mode === 'Auto', 'the window keeps its pick of Auto');
-    assert.ok(back.seen.find((e) => e.type === 'resumed').data.restoreNotice.includes('Mode: Manual'), 'the chat does not say Auto was not restored');
+    assert.ok(back.seen.find((e) => e.type === 'resumed').data.restoreNotice.includes('Mode: Auto (now Manual)'), 'the chat does not say Auto was not restored');
     const pick = await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
     assert.equal(pick.status, 500, 'a new pick of Auto is refused, not run in another mode');
     const third = await NO_AUTO.restartIn(t, second, 'state-auto-off-2');
@@ -2000,7 +2000,17 @@ for (const { again, says = '' } of [{ again: {} }, { again: {}, says: 'Invalid M
   });
 }
 
-for (const { how, saved, pick, off } of [{ how: 'the agent ends instead of answering', saved: 'Auto', pick: {}, off: 'exit' }, { how: 'Auto is only picked now', saved: 'Accept edits', pick: { mode: 'Auto' }, off: '' }]) {
+test('Auto turned off: a resuming message that was not sent leaves nothing behind for the next pick of Auto', async (t) => {
+  const first = await start(t);
+  const id = await create(first);
+  await NO_AUTO.send(first, id, { mode: 'Auto' }, 0);
+  await writeFile(path.join(first.workspace, 'auto-off'), '');
+  const second = await NO_AUTO.restartIn(t, first, 'state-auto-off-unsent');
+  assert.equal((await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto', model: 'gone' })).status, 400);
+  assert.equal((await call(second, `/chat/${id}/prompt`, 'POST', { text: 'mode', mode: 'Auto' })).status, 500, 'a new pick of Auto is refused, not run in another mode');
+});
+
+for (const { how, saved, pick, off } of [{ how: 'the agent ends instead of answering', saved: 'Auto', pick: {}, off: 'exit' }, { how: 'the Claude session behind the agent has ended', saved: 'Auto', pick: {}, off: 'ended' }, { how: 'Auto is only picked now', saved: 'Accept edits', pick: { mode: 'Auto' }, off: '' }]) {
   test(`resume with Auto turned off still stops before sending when ${how}`, async (t) => {
     const first = await start(t);
     const id = await create(first);
