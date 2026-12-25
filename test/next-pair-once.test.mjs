@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { createPeerChat, isPeerActionAllowed, isPeerRequestAllowed, sendChat } from '../apps/desktop/peer-chat.mjs';
@@ -89,7 +90,7 @@ async function noSsh() {
   return { PATH: bin + path.delimiter + process.env.PATH };
 }
 
-async function startPeer(t, label) {
+async function startPeer(t, label, more = []) {
   const env = await noSsh();
   let port, origin, host, instance;
   for (let attempt = 0; ; attempt++) {
@@ -99,7 +100,7 @@ async function startPeer(t, label) {
     const tmux = 'p9t-' + randomUUID().slice(0, 8);
     try {
       instance = await daemon(t, undefined, false, async () => ({
-        args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux],
+        args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux, ...more],
         env,
       }));
       break;
@@ -446,4 +447,67 @@ test("the desktop window's p9:chat sends a peer action to that machine only, and
   calls.length = 0;
   await sendChat(peerChat, { state: 's', action: 'machineLink', route: ['POST', '/machines/links/x/unlink'], rest: { unlink: peer } }, local(200));
   assert.deepEqual(calls, [['local'], ['clear', peer]]);
+});
+
+test('a signed-in phone\'s /next has the machine chip above its bottom tabs, and its menu starts the chat on a linked machine', { timeout: 120000 }, async (t) => {
+  const agent = ['--acp-override', fileURLToPath(new URL('./fake-acp-agent.mjs', import.meta.url))];
+  const a = await startPeer(t, 'pocket-a', agent), b = await startPeer(t, 'pocket-b', agent);
+  const long = 'Basement Rack Server Number Two';
+  await a.desk('/machine', 'POST', { name: long, kind: 'server' });
+  await b.desk('/machine', 'POST', { name: 'Work Laptop', kind: 'laptop' });
+  const req = await a.desk('/machines/links/request', 'POST', { origin: b.origin });
+  assert.equal(req.status, 201);
+  assert.equal((await b.desk('/machines/links/requests/' + req.body.requestId + '/approve', 'POST')).status, 200);
+  assert.equal((await a.desk('/machines/links/complete', 'POST', { requestId: req.body.requestId })).status, 200);
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const phone = await passkeyDevice(browser, a, 'pocket-phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const session = await enrollDevice(a, phone);
+  await a.desk('/machines/links/sync', 'POST');
+  await phone.context.addCookies([{ name: 'p9s', value: session.token, url: a.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  // The test browser says it is offline, and an offline phone's New chat waits.
+  await phone.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  const { page } = phone, errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(a.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const nav = page.locator('[data-slot="phone-nav"]'), chip = page.locator('[data-slot="chat-dock"] [data-slot="machine-chip"]');
+  await nav.waitFor({ timeout: 30000 });
+  const list = chatRoutes([]).list({});
+  const chatsOn = async (peer) => (await peer.desk(list[1], list[0])).body.conversations.length;
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 20000 });
+  await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+  await page.waitForFunction((long) => { const c = document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]'); return c?.tagName === 'BUTTON' && c.textContent.trim() === long; }, long, { timeout: 30000 });
+  // The long name is cut short, the icon stays, the row stays on the phone, and the chip is above the bottom tabs.
+  assert.deepEqual(await page.locator('[data-slot="chat-dock"]').evaluate((el) => {
+    const c = el.querySelector('[data-slot="machine-chip"]'), name = c.querySelector('span.truncate'), model = el.querySelector('[data-slot="model-menu-trigger"]');
+    const at = (x) => x.getBoundingClientRect(), cr = at(c), mr = at(model), ir = at(c.querySelector('svg'));
+    return { name: name.scrollWidth > name.clientWidth, icon: ir.width > 0 && ir.right <= at(name).left, apart: cr.right <= mr.left || cr.bottom <= mr.top,
+      on: cr.left >= 0 && mr.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1, overTabs: cr.bottom <= at(document.querySelector('[data-slot="phone-nav"]')).top };
+  }), { name: true, icon: true, apart: true, on: true, overTabs: true });
+  const shots = async (name) => {
+    for (const dark of [false, true]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+      await page.waitForTimeout(500);
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+      // The empty chat's folder line holds the test's temp folder: a stand-in for the shots, which must carry no test path.
+      await page.locator('[data-slot="chat-folder"] span.truncate').evaluateAll((els) => { for (const el of els) if (el.firstChild) el.firstChild.data = '~/workspace'; });
+      assert.equal(await page.getByText(/P9_MCP_TOKEN|\/tmp\/|\/run\/user\/|p9-(test|file)-/).count(), 0, 'no test path on screen before the shots');
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+    }
+  };
+  await shots('machine-chip-real-phone-new-chat');
+  // The linked machine answers this phone, so it can be picked, and the pick starts the chat there.
+  await chip.tap();
+  const rows = page.getByRole('menuitemradio');
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="menuitemradio"]')].some((el) => el.textContent.trim() === 'Work Laptop' && !el.hasAttribute('data-disabled')), null, { timeout: 30000 });
+  assert.deepEqual(await rows.evaluateAll((els) => els.map((el) => [el.innerText.replace(/\s+/g, ' ').trim(), el.hasAttribute('data-disabled')])), [[long, false], ['Work Laptop', false]]);
+  await shots('machine-chip-real-phone-menu');
+  assert.equal(await chatsOn(b), 0);
+  await page.getByRole('menuitemradio', { name: 'Work Laptop' }).tap();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] [data-slot="machine-chip"]')?.textContent?.trim() === 'Work Laptop', null, { timeout: 30000 });
+  assert.equal(await chatsOn(b), 1, 'the phone\'s pick made the chat on the linked machine');
+  assert.deepEqual(errors, []);
 });
