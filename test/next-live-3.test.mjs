@@ -892,6 +892,7 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
   // the cards, so a stack scrolled down to its last macro comes up to show it.
   await page.setViewportSize({ width: 1440, height: 420 });
   const scrolled = () => page.evaluate(() => Math.round(document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop));
+  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
   await page.evaluate(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; box.scrollTop += document.querySelector('[data-macro-id="m-serve"]').getBoundingClientRect().top - box.getBoundingClientRect().top - 40; });
   await page.waitForTimeout(200);
   assert.ok(await scrolled() > 40, 'the cards are scrolled: ' + await scrolled());
