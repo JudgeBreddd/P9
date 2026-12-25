@@ -54,6 +54,7 @@ const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
 const ID = /^[0-9a-f-]{36}$/;
 const MAX_TEXT = 100_000, MAX_EVENT = 64 * 1024;
+export const STOP_AFTER = 61; // minutes a chat may sit idle, unless the user set others
 const HANDOVER_ROWS = 4000; // the newest events a switch reads for its handover (handover.mjs)
 const CHUNK_MS = 250; // how long streamed text may wait to be stored; live windows see it within this
 // O197: each P9 notice kind and how it reaches a parent by default (Settings > Notices changes it).
@@ -493,8 +494,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const listBaseAll = db.prepare(`SELECT ${listBaseCols} FROM conversations c`);
   const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
   const allPrefsStmt = db.prepare("SELECT key, value FROM prefs WHERE key NOT LIKE 'quick-note:%'"); // a note is long and the list never reads it
+  const USE = `type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type IN ('update', 'usage') AND data LIKE '%"p9/ledger"%')`;
+  const workedStmt = db.prepare(`SELECT at FROM events WHERE conversation = ? AND ${USE} AND type <> 'note' ORDER BY cursor DESC LIMIT 1`);
   const listMetaStmt = db.prepare(`SELECT
-    COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type NOT IN (${NOT_USE.map((t) => `'${t}'`).join(', ')}) AND NOT (type IN ('update', 'usage') AND data LIKE '%"p9/ledger"%') ORDER BY cursor DESC LIMIT 1), ?2) AS used,
+    COALESCE((SELECT at FROM events WHERE conversation = ?1 AND ${USE} ORDER BY cursor DESC LIMIT 1), ?2) AS used,
     EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'user') AS sent,
     NULLIF(MAX(COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND COALESCE(json_array_length(data, '$.held'), 0) = 0 ORDER BY cursor DESC LIMIT 1), 0),
       COALESCE((SELECT at FROM events WHERE conversation = ?1 AND type = 'held' AND json_valid(data) AND data ->> '$.from' IS NULL AND data ->> '$.info' IS NULL AND data ->> '$.command' IS NULL AND data ->> '$.again' IS NULL ORDER BY cursor DESC LIMIT 1), 0)), 0) AS said,
@@ -4237,6 +4240,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     macroHooks: (h) => { macroHook = h; }, // server.mjs: createMacros().hooks (settle)
     githubCache: (c) => { githubRefs = c; }, // server.mjs: createGithubCache (user message #N facts)
     lastMode,
+    workedAt: (id) => workedStmt.get(id)?.at ?? null, // used, less the notes it was only handed
     // The chat's last run was ended on purpose (a Stop, its tab closed) and nothing ran since: P9's own timers leave it
     // stopped. Not when P9 stopped it itself (idle, memory: by) or was closing (quit).
     halted: (id) => { if (live.get(id)?.turn) return false;
@@ -4591,7 +4595,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // #646: Settings > Chats, "Stop idle chats after": the minutes a running chat sits unused before idle-stop.mjs stops
     // it quietly (its next prompt resumes it); 0 never. Unset is the default, 61 (past the 1 h prompt cache). Kept in
     // prefs under 'stop-after'.
-    stopAfter: () => { const v = db.prepare("SELECT value FROM prefs WHERE key = 'stop-after'").get()?.value, n = Number(v ?? 61); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : 61; },
+    stopAfter: () => { const v = db.prepare("SELECT value FROM prefs WHERE key = 'stop-after'").get()?.value, n = Number(v ?? STOP_AFTER); return Number.isInteger(n) && n >= 0 && n <= 10080 ? n : STOP_AFTER; },
     setStopAfter(minutes) { db.prepare("INSERT INTO prefs (key, value) VALUES ('stop-after', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(minutes)); return this.stopAfter(); },
     // #646: the chats with an agent process running and nothing in flight P9 can see (no turn, prompt held, compaction,
     // unprompted run, background task or stop); idle-stop.mjs applies the rest of its rules.
