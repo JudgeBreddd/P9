@@ -1086,6 +1086,17 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   agent signed out or with none of its plan left is refused. The message runs no wider than its sender. In a sprint
   the agent must be one a roles.json row other than the lead's starts, and the worker lands on a row's model and
   effort. A model or effort the agent does not list, or a message too long to send, is refused before the switch.
+- **A switched chat's handover.** The agent a switched chat left is asked once to write a handover for the new one. It
+  is asked at the first message the new agent gets, not at the switch, so a switch taken back spends none of its plan.
+  Its kept session is resumed in the hidden one-answer session the Git writer uses (chat.mjs `writeOnce`): the agent's
+  no-write mode, refused if the agent does not confirm it; no MCP server; every permission refused and every question
+  cancelled; ended after its one answer or 2 minutes. What it writes is cut at 8,000 characters, quoted as any history
+  P9 hands an agent is, and goes to the new agent under a P9 line that names who wrote it, in front of P9's own record
+  of the chat, which always goes. It is not asked while the agent lock is on, when it is signed out or has none of its
+  plan left, or when it kept no session; then, and when it gives no answer, P9's record goes alone and the chat's
+  divider says why. The message that waits on it shows who is writing, and `POST /chat/:id/handover/skip` (the desktop
+  and a signed-in phone, as Stop is) only ends that wait: 409 `not-writing` when nothing is being written. A Stop
+  during the wait hands the message back to the box; the next message goes with P9's record alone.
 - **Notes (`send_chat` with `when: note`).** A note passes information on and asks for nothing: a
   result, a branch that is ready, something found. It is the one message that is not held to the
   sender's mode, and the one that reaches a worker's parent when the two share no project. What
@@ -2123,6 +2134,38 @@ Any other body than `{}` or `{ "empty": true }` is refused 400. The route is on 
 routes, so the desktop and a paired phone (with its passkey session) can call it. It gives no more than the plain
 delete from the chat's menu already does: at most, one chat that was never sent to is gone, and the new chat is in the
 same folder or project.
+
+Switching a started chat's agent (the Model menu; `POST /chat/:id/switch`, on both listeners like the other chat routes)
+keeps the chat, its folder and its rules and changes only the agent it runs on. Nothing starts at the switch: the new
+agent starts with the chat's next message.
+- **No wider mode.** The chat lands on a mode of the new agent no wider than the one it had. When that agent has none
+  as narrow, the switch is refused 409 `mode-refused`. Codex's Plan is not one of its modes but a switch of its own:
+  a chat with it on counts as the narrowest tier, whatever mode is under it, so the agent it goes to only plans too.
+  The mode the chat had is the one the window's Mode menu shows: the window sends it with the switch (`mode`), so a
+  mode picked there and not sent yet counts, as it would with the next message. It is the user's own pick, the same
+  one a message would carry, and it is taken only when it names a mode of the chat's agent (or Plan). A switch an
+  agent asks for carries none: the chat's own last report decides there. One switch does not go by the menu alone: a
+  switch straight back to the agent the chat just left, with nothing sent between, gives the chat the mode it had
+  there, which can be wider than the one the agent between could offer. A mode the user picked on the agent between
+  and has not sent holds when it is narrower than that; a wider one is dropped.
+- **Refused with nothing written** while the agent lock is on, during a turn, while the agent waits on your answer or
+  has background tasks, for a chat that is archived, was sent to another machine or is handed off to Remote Control,
+  and for an agent that is signed out or has none of its plan left. A model is taken only with a provider profile, and only one that profile lists.
+- **What the new agent is given.** P9's own record of the chat, built from its ledger and quoted as history under a P9
+  line that says none of it is a message to act on. Pictures and the old agent's reasoning are not copied. Tool
+  calls go as one line each (the command or tool name, its exit code, the paths it named), and two of them also
+  carry what they printed: the end of the latest command's output and of the latest file change's, up to 2,000
+  characters each. So a secret the agent's last command printed is in the record. The agent the chat left may write
+  a handover of its own first (Delegate, "A switched chat's handover"). The chat's divider shows both. A message
+  sent after the switch that no turn answered goes again with the next one, marked as history, and is not on the
+  divider. A switch to a provider profile sends all of it to the profile's address with the next message, as any
+  message to that profile goes there.
+- **Sessions.** The session of the agent the chat left stays on your computer; a switch back resumes it and gives it
+  only what happened since. A profile's address and key go only to that profile's own sessions: its chats, and the
+  hidden sessions it writes in (a handover when the chat leaves it; Git text when it is the writer picked in
+  Settings). Another agent's handover session never gets them.
+- **Only when asked.** You switch from the menu, after a confirm; an agent that started the chat can switch it with
+  `send_chat` (Delegate, "A worker's provider"). P9 never switches a chat by itself.
 
 While a chat is in a project, its agent reads that project's added files without asking you (threat model row N1d:
 putting the chat in the project is the permission): only Claude's read and search tools (Read, Glob, Grep), only paths

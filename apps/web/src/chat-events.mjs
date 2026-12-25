@@ -46,6 +46,9 @@ export function prependPage(s, old) {
   // A switch at the page's end and the switch straight back that starts the drawn part are a cancelled switch: no divider.
   const out = old.events.at(-1), home = s.events[0];
   if (out?.t === 'switched' && home?.t === 'switched' && agentKey(out.from, out.fromProfile) === agentKey(home.to, home.profile)) { old.events.pop(); s.events.shift(); }
+  // What was written for a switch at this page's end goes on its divider (case 'handing'), and on no older page's.
+  if (s.wrote) { const sw = old.events.findLast(e => e.t === 'switched'); if (sw) sw.wrote = s.wrote; }
+  s.wrote = old.wrote;
   // One plan, the newest: a page's older plan goes when the drawn part has one (a cleared one too).
   if (s.events.some(e => e.t === 'plan')) old.events = old.events.filter(e => e.t !== 'plan');
   s.events = [...old.events, ...s.events];
@@ -194,6 +197,9 @@ export function applyEvent(s, ev, into, on = {}) {
       s.agent = d.to; s.profile = d.profile ? { ...d.profile } : null; if (typeof d.mode === 'string') s.mode = d.mode;
       break;
     }
+    // What the agent the chat left wrote for the new one (1 while it writes), kept on that switch's event for its
+    // divider. With the switch on an older page it waits for that page (prependPage).
+    case 'handing': case 'handover': { const w = ev.type === 'handing' ? 1 : d, sw = s.events.findLast(e => e.t === 'switched'); if (sw) sw.wrote = w; else s.wrote = w; break; }
     // machine: a page carries it to a linked machine (next/carry.mjs); none: the desktop, to its remote.
     case 'moving': settle(); s.state = 'moving'; s.carried = !!d?.machine; s.movedTo = d?.host ?? ''; notice('Moving to ' + (d?.host || 'the remote') + ': this chat is paused here.'); break;
     case 'moved': s.state = 'moved'; s.movedTo = d.host; notice('Moved to ' + d.host + '. It carries on there: ' + (d.machine ? 'open it from the chats list.' : 'switch to Remote mode (the title-bar badge) and open it.')); break;

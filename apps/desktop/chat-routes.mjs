@@ -28,7 +28,7 @@ export const NEXT_ACTIONS = [
   'machinePeer',
   'moveState', 'moveAway', 'movePart', 'moveDone', 'movePut', 'moveCancel', 'moveLand',
   'handoff',
-  'switch',
+  'switch', 'skipHandover',
   'asks',
   'answerAsk',
   'withdrawAsk',
@@ -221,9 +221,13 @@ export const chatRoutes = (AGENT_IDS) => {
     stop: ({ id: chat, close, ...rest }) => uuid(chat) && (close === undefined || close === true) && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop`, ...(close ? [{ close }] : [])],
     handoff: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/handoff`],
     // The chat goes on with another agent, or with a provider profile's model (named only with a profile). The daemon checks the rest.
-    switch: ({ id: chat, provider, profile, model, ...rest }) => uuid(chat) && typeof provider === 'string' && provider.length <= 100 && !Object.keys(rest).length
+    // mode: the mode the window's Mode menu shows, so one picked and not sent yet counts.
+    switch: ({ id: chat, provider, profile, model, mode, ...rest }) => uuid(chat) && typeof provider === 'string' && provider.length <= 100 && !Object.keys(rest).length
       && (profile === undefined ? model === undefined : typeof profile === 'string' && profile.length <= 100 && typeof model === 'string' && model.length <= 200)
-      && ['POST', `/chat/${chat}/switch`, { provider, ...(profile !== undefined && { profile, model }) }],
+      && (mode === undefined || (typeof mode === 'string' && mode.length <= 100))
+      && ['POST', `/chat/${chat}/switch`, { provider, ...(profile !== undefined && { profile, model }), ...(mode !== undefined && { mode }) }],
+    // Skip, while the agent a switched chat left writes its handover: the message goes on with P9's own record.
+    skipHandover: ({ id: chat, ...rest }) => uuid(chat) && !Object.keys(rest).length && ['POST', `/chat/${chat}/handover/skip`],
     // Provider profiles (threat model "Provider profiles"): the daemon checks the body and never sends a key back.
     profiles: () => ['GET', '/profiles'],
     profileSave: body => ['POST', '/profiles', body],

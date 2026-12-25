@@ -5,7 +5,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 
 // What a switch to another agent draws: the divider where it happened, the line above the box while the new agent is
 // still owed its handover, and the question before a switch. Loaded when a chat first shows one of them.
-export type Switched = { from: string; to: string; fromModel?: string; toModel?: string; by: string; mode?: string; handover?: string }
+// wrote: what the agent the chat left wrote for the new one (by, text), or why it wrote nothing (why).
+export type Switched = { from: string; to: string; fromModel?: string; toModel?: string; by: string; mode?: string; handover?: string; wrote?: { by?: string; text?: string; why?: string } }
+const PART = "next-scroll mt-1 max-h-72 overflow-auto rounded-lg border border-border bg-panel p-3 text-left text-xs whitespace-pre-wrap text-foreground/90"
 
 // One mono line where the chat changed agents; the fold shows exactly what the new agent is given.
 function SwitchDivider({ sw, time, timeFull }: { sw: Switched; time?: string; timeFull?: string }) {
@@ -22,7 +24,15 @@ function SwitchDivider({ sw, time, timeFull }: { sw: Switched; time?: string; ti
             <ChevronRightIcon className="size-3 group-data-[panel-open]/ho:rotate-90" />Handover
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <pre className="next-scroll mt-1 max-h-72 overflow-auto rounded-lg border border-border bg-panel p-3 text-left text-xs whitespace-pre-wrap text-foreground/90">{sw.handover}</pre>
+            {sw.wrote?.why && <div data-slot="switch-wrote" className="mt-1 text-left">{sw.wrote.why}</div>}
+            {sw.wrote?.text && (
+              <>
+                <div className="mt-1 text-left">Written by {sw.wrote.by}</div>
+                <pre data-slot="switch-wrote" className={PART}>{sw.wrote.text}</pre>
+                <div className="mt-2 text-left">Recorded by P9</div>
+              </>
+            )}
+            <pre className={PART}>{sw.handover}</pre>
           </CollapsibleContent>
         </Collapsible>
       )}
@@ -31,12 +41,16 @@ function SwitchDivider({ sw, time, timeFull }: { sw: Switched; time?: string; ti
 }
 
 // The new agent starts with the next message, which carries the handover; the x switches back, while that still
-// leaves nothing of the switch behind.
-function HandoverDue({ to, cancel }: { to: string; cancel?: () => void }) {
+// leaves nothing of the switch behind. That message first waits while the agent the chat left writes a handover of
+// its own (to names both then): Skip sends it with P9's record alone.
+function HandoverDue({ to, cancel }: { to: string | { writing: string; to: string }; cancel?: () => void }) {
+  const writing = typeof to !== "string"
   return (
     <div data-slot="handover-due" role="status" className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
-      Handover to {to} when you send
-      {cancel && <Button type="button" variant="ghost" size="icon-xs" aria-label="Cancel the switch" title="Cancel the switch" className="size-5" onClick={cancel}><XIcon /></Button>}
+      {writing ? `${to.writing} is writing the handover for ${to.to}` : `Handover to ${to} when you send`}
+      {cancel && (writing
+        ? <Button type="button" variant="ghost" size="xs" title="Send now, with P9’s own record of the chat" className="h-5 px-1.5 text-xs" onClick={cancel}>Skip</Button>
+        : <Button type="button" variant="ghost" size="icon-xs" aria-label="Cancel the switch" title="Cancel the switch" className="size-5" onClick={cancel}><XIcon /></Button>)}
     </div>
   )
 }

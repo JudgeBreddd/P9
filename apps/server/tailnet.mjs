@@ -51,7 +51,7 @@ export const tailnet = async ({ hosts = [], now = Date.now() } = {}) => {
 
 // Where tailscale says a machine on this tailnet is, or null. A machine shared in from another tailnet has another suffix.
 const tailnetAddress = async (host) => {
-  const { error, stdout } = await tailscale(['status', '--json']);
+  const { error, stdout } = await tailscale(['status', '--json'], 1500);
   let status;
   try { status = error ? {} : JSON.parse(stdout) ?? {}; } catch { status = {}; }
   const suffix = suffixOf(status);
@@ -60,14 +60,18 @@ const tailnetAddress = async (host) => {
   return peer?.TailscaleIPs?.find((ip) => isIP(ip)) ?? null;
 };
 
-// host -> { until, ip }: calls to one machine ask tailscale once in 30 s. Not found, or no connection there: asked again next time.
+// Cache misses briefly so hosts outside this tailnet do not start a status process for every call.
 const known = new Map();
 const addressOf = (host) => {
   let kept = known.get(host);
   if (!kept || kept.until < Date.now()) {
     kept = { until: Date.now() + 30_000, ip: tailnetAddress(host) };
     known.set(host, kept);
-    kept.ip.then((ip) => { if (!ip) known.delete(host); }, () => known.delete(host));
+    kept.ip.then((ip) => {
+      if (!ip) setTimeout(() => {
+        if (known.get(host) === kept) known.delete(host);
+      }, 5000).unref();
+    }, () => known.delete(host));
   }
   return kept.ip;
 };
@@ -91,14 +95,18 @@ const fetchAt = (address, url, { method, headers, body, signal }) => new Promise
   req.end(body);
 });
 
-// fetch for calls to another P9 (redirect: 'error', headers as an object, a text body or none). A system whose DNS does not
-// know the tailnet's names (one locked to its own DNS server) still gets there: tailscale is asked where the machine is.
+// A known peer can also have a public Funnel address in DNS. Use its tailnet address for P9's private HTTPS calls.
 export const tailnetFetch = async (address, init) => {
+  const url = new URL(address);
+  const host = lower(url.hostname);
+  if (url.protocol === 'https:' && DNS_NAME.test(host) && !isIP(host)) {
+    const ip = await addressOf(host);
+    if (ip) return fetchAt(ip, url, init).catch((error) => { known.delete(host); throw error; });
+  }
   try { return await fetch(address, init); } catch (error) {
-    const url = new URL(address);
-    if (url.protocol !== 'https:' || !['ENOTFOUND', 'EAI_AGAIN'].includes(error?.cause?.code)) throw error;
-    const ip = await addressOf(url.hostname);
-    if (!ip) throw new Error('name-not-found', { cause: error });
-    return fetchAt(ip, url, init).catch((error) => { known.delete(url.hostname); throw error; });
+    if (url.protocol === 'https:' && ['ENOTFOUND', 'EAI_AGAIN'].includes(error?.cause?.code)) {
+      throw new Error('name-not-found', { cause: error });
+    }
+    throw error;
   }
 };

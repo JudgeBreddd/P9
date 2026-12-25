@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import net from 'node:net';
+import dns from 'node:dns';
 import tls from 'node:tls';
 import { createServer } from 'node:https';
 import { execFileSync } from 'node:child_process';
@@ -720,7 +721,7 @@ test('a phone signed out while its link request waits: no page finishes it, and 
   assert.deepEqual(posts, []);
 });
 
-test("a name this system's DNS does not know: P9 asks tailscale for the address, and still checks the certificate against the name", { skip: process.platform === 'win32' && 'the stand-in tailscale is a shell script' }, async (t) => {
+test("linking prefers the tailnet address over a public DNS answer and checks the certificate against the name", { skip: process.platform === 'win32' && 'the stand-in tailscale is a shell script' }, async (t) => {
   const fake = await fakeTailscale(), { workspace: dir } = await fixture(), before = process.env.PATH, trusted = tls.getCACertificates();
   const name = 'server.tail1234.ts.net', pem = (file) => path.join(dir, file);
   execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', '/CN=' + name, '-addext', 'subjectAltName=DNS:' + name, '-keyout', pem('key.pem'), '-out', pem('cert.pem')], { stdio: 'ignore' });
@@ -731,6 +732,7 @@ test("a name this system's DNS does not know: P9 asks tailscale for the address,
       // The first link waits for its approval, and P9 checks on it every 2 s by itself: not a call this test makes.
       if (!req.url.endsWith('/complete')) seen.push([req.method, req.url, req.headers.host, body.length > 0]);
       const answer = (status, value, headers = {}) => res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(value));
+      if (req.url.endsWith('/complete')) return answer(200, { machineId: peer, name: 'Server', tokenForPeer: 'p'.repeat(32) });
       if (req.url === '/machines/link') return answer(201, { requestId: randomUUID(), code: '123456', name: 'Server', machineId: peer });
       if (req.url === '/auth/pass') return answer(200, { csrf: 'c' }, { 'set-cookie': ['other=1', 'p9s=token; HttpOnly'] });
       if (req.url === '/odd') return answer(999, {});
@@ -747,8 +749,20 @@ test("a name this system's DNS does not know: P9 asks tailscale for the address,
   const ask = async (origin) => { const r = await links.askToLink(origin, 'desktop'); return [r.status, r.error]; };
 
   await peers(name, 'impostor.tail1234.ts.net', 'shared.tail9999.ts.net');
-  assert.deepEqual(await ask(at(name)), [201, undefined]);
+  // Stand in for system DNS giving a public address with no listener in the test network.
+  const lookup = dns.lookup;
+  const publicLookups = t.mock.method(dns, 'lookup', (host, options, callback) => {
+    if (host !== name) return lookup(host, options, callback);
+    const address = '203.0.113.42';
+    queueMicrotask(() => options.all ? callback(null, [{ address, family: 4 }]) : callback(null, address, 4));
+  });
+  const requested = await links.askToLink(at(name), 'desktop');
+  assert.equal(requested.status, 201, requested.error);
   assert.deepEqual(seen, [['POST', '/machines/link', name + ':' + port, true]]);
+  const completed = await links.finishRequest(requested.requestId, 'desktop');
+  assert.equal(completed.status, 200, completed.error);
+  assert.equal(completed.link.machineId, peer);
+  assert.ok(publicLookups.mock.calls.every(({ arguments: [host] }) => host !== name), 'system DNS is bypassed for the known peer');
 
   // The desktop window's own calls to a linked machine get there too, with its cookie, and follow no redirect.
   const chat = createPeerChat({ daemonRequest: async () => ({ status: 200, body: { pass: 'p', origin: at(name) } }) });
@@ -759,8 +773,11 @@ test("a name this system's DNS does not know: P9 asks tailscale for the address,
   seen.length = 0;
   assert.deepEqual(await ask(at('impostor.tail1234.ts.net')), [503, 'peer-unreachable'], 'the certificate is for another name');
   assert.deepEqual(await ask(at('shared.tail9999.ts.net')), [503, 'name-not-found'], 'a machine of another tailnet');
+  const calls = () => readFileSync(path.join(fake.env.PATH.split(path.delimiter)[0], 'args'), 'utf8').split('\n').filter((call) => call.startsWith('status')).length;
+  const beforeMiss = calls();
   assert.deepEqual(await ask(at('nobody.tail1234.ts.net')), [503, 'name-not-found']);
   assert.deepEqual(await ask('https://nobody.tail1234.ts.net'), [503, 'name-not-found'], 'said the same with no port typed');
+  assert.equal(calls() - beforeMiss, 1, 'repeated calls to an unlisted peer share one Tailscale lookup');
   assert.deepEqual(seen, []);
   await new Promise((resolve) => { site.closeAllConnections(); site.close(resolve); });
   assert.deepEqual(await ask(at(name)), [503, 'peer-unreachable'], 'a known name with nothing there did not answer');

@@ -1,13 +1,11 @@
 import * as React from "react"
 import {
-  BotIcon,
   CheckIcon,
   ChevronDownIcon,
   EyeIcon,
   FlameIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
-  ShieldIcon,
   StarIcon,
   ZapIcon,
 } from "lucide-react"
@@ -37,7 +35,6 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 export type ModelAgent = {
   id: string
   name: string
-  icon: "bot" | "shield" | "zap"
   // Why its rows cannot be picked now: its rail button is dimmed, and its list says this in one line.
   off?: string
 }
@@ -92,12 +89,6 @@ const PERMISSIONS: PermissionChoice[] = [
   { value: "full", label: "Full access", hint: "Run edits and shell commands freely without pausing.", tier: 4 },
 ]
 
-function AgentGlyph({ icon, className }: { icon: ModelAgent["icon"]; className?: string }) {
-  if (icon === "shield") return <ShieldIcon className={cn("size-4", className)} />
-  if (icon === "zap") return <ZapIcon className={cn("size-4", className)} />
-  return <BotIcon className={cn("size-4", className)} />
-}
-
 export function ModelMenu({
   agents,
   models,
@@ -109,6 +100,7 @@ export function ModelMenu({
   permission = true,
   permissions = PERMISSIONS,
   note,
+  byName = false,
   className,
 }: {
   agents: ModelAgent[]
@@ -125,6 +117,8 @@ export function ModelMenu({
   permissions?: PermissionChoice[]
   // One line over the lists: a list still loading or failed, or a pick that takes effect with the next message.
   note?: string
+  // An empty chat: the click on an agent's name moves the chat there when it, or the chat's own agent, lists no model to pick.
+  byName?: boolean
   className?: string
 }) {
   const [open, setOpen] = React.useState(false)
@@ -139,12 +133,16 @@ export function ModelMenu({
   const PermIcon = TIER_ICON[currentPerm.tier] ?? ShieldAlertIcon
 
   // A rail with nothing in it (no stars yet, or an agent this chat's menu does not list) opens on the chat's own agent.
-  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : models.some((m) => m.agentId === railFilter)
+  // An agent whose name is the pick (byName) looks selected only once the chat is on it.
+  const lists = (id: string) => models.some((m) => m.agentId === id)
+  const picksByName = (id: string) => byName && id !== config.agentId && !(lists(id) && lists(config.agentId))
+  const railHas = railFilter === "favorites" ? models.some((m) => m.favorite) : lists(railFilter) && !picksByName(railFilter)
   const rail = !railHas && config.agentId ? config.agentId : railFilter
   const filteredByRail = models.filter((m) => {
     if (rail === "favorites") return m.favorite
     return m.agentId === rail
   })
+  const railAgent = agents.find((a) => a.id === rail)
   const baseModels = filteredByRail.filter((m) => !m.extra)
   const extraModels = filteredByRail.filter((m) => m.extra)
   const visibleModels = showMore ? filteredByRail : baseModels.length > 0 ? baseModels : filteredByRail
@@ -190,11 +188,11 @@ export function ModelMenu({
             {note}
           </div>
         )}
-        <div className={cn("grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto", efforts.length ? "sm:grid-cols-[44px_minmax(0,1fr)_148px]" : "sm:grid-cols-[44px_minmax(0,1fr)]")}>
-          {/* Left rail: Favorites star + one icon per agent */}
+        <div className={cn("grid max-h-[min(62vh,380px)] grid-cols-1 overflow-y-auto", efforts.length ? "sm:grid-cols-[7.5rem_minmax(0,1fr)_148px]" : "sm:grid-cols-[7.5rem_minmax(0,1fr)]")}>
+          {/* Left rail: Favorites star + each agent by name; on a phone the names wrap */}
           <div
             data-slot="model-agent-rail"
-            className="flex flex-row items-center gap-1 border-b border-border bg-panel/70 p-1.5 sm:flex-col sm:border-r sm:border-b-0"
+            className="flex min-w-0 flex-row flex-wrap items-center gap-1 border-b border-border bg-panel/70 p-1.5 sm:flex-col sm:flex-nowrap sm:items-start sm:border-r sm:border-b-0"
           >
             <Button
               type="button"
@@ -219,19 +217,24 @@ export function ModelMenu({
                   key={ag.id}
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
-                  aria-label={ag.name}
+                  size="xs"
+                  title={ag.name}
                   aria-pressed={selected}
-                  onClick={() => setRailFilter(ag.id)}
+                  onClick={() => {
+                    if (!picksByName(ag.id)) return setRailFilter(ag.id)
+                    // The rail then follows the chat: a click the store does not take must not move it later.
+                    setRailFilter("")
+                    onChange({ modelId: "", agentId: ag.id })
+                  }}
                   className={cn(
-                    "size-8 rounded-lg",
+                    "h-8 max-w-full rounded-lg sm:w-full sm:justify-start",
                     selected
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:text-foreground",
                     ag.off && ag.id !== config.agentId && "opacity-50"
                   )}
                 >
-                  <AgentGlyph icon={ag.icon} className="size-3.5" />
+                  <span className="truncate">{ag.name}</span>
                 </Button>
               )
             })}
@@ -247,8 +250,10 @@ export function ModelMenu({
             <Command className="rounded-none! bg-transparent p-1">
               <CommandInput placeholder="Search models..." aria-label="Search models" />
               <CommandList className="next-scroll max-h-[220px]">
-                <CommandEmpty className="py-4 text-xs text-muted-foreground">
-                  No matching models.
+                <CommandEmpty className="px-3 py-4 text-xs text-muted-foreground">
+                  {railAgent && !filteredByRail.length
+                    ? `${railAgent.name}'s models are not listed yet.`
+                    : "No matching models."}
                 </CommandEmpty>
                 <CommandGroup>
                   {visibleModels.map((m) => {
@@ -289,7 +294,7 @@ export function ModelMenu({
                         >
                           <StarIcon className={cn("size-3", m.favorite && "fill-current")} />
                         </button>
-                        <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                        <span title={m.name} className="min-w-0 flex-1 truncate">{m.name}</span>
                         <CommandShortcut className="font-mono text-[10.5px] text-muted-foreground">
                           {m.shortcut}
                         </CommandShortcut>

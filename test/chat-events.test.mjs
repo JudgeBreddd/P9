@@ -553,3 +553,22 @@ test('chat-events: a cancelled switch split across Show earlier leaves no divide
   prependPage(under, page);
   assert.deepEqual([dividers(live).map((d) => d.toModel), dividers(under).map((d) => d.toModel), live.model], [['Quick'], ['Quick'], 'Deep']);
 });
+
+test('chat-events: the handover the agent a switched chat left wrote goes on that switch\'s divider, on an older page too', () => {
+  const ev = (type, data, cursor) => ({ conversation: 'c1', type, data, at: cursor, cursor });
+  const sw = ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 10);
+  const wrote = (s) => s.events.filter((e) => e.t === 'switched').map((e) => e.wrote);
+  const s = chat();
+  for (const e of [sw, ev('user', { text: 'go' }, 11), ev('handing', {}, 12)]) applyEvent(s, e);
+  assert.deepEqual(wrote(s), [1], 'being written');
+  applyEvent(s, ev('handover', { by: 'agent', text: 'Objective: ship it' }, 13));
+  assert.deepEqual([wrote(s), s.events.map((e) => e.t)], [[{ by: 'agent', text: 'Objective: ship it' }], ['switched', 'user']], 'neither event is a line of its own');
+  // The page break falls between the switch and what was written for it: the older page's divider gets it, and only that page's.
+  const t = chat(), old = chat(), older = chat();
+  for (const e of [ev('handing', {}, 12), ev('handover', { by: 'p9', why: 'timeout' }, 13)]) applyEvent(t, e);
+  for (const e of [ev('user', { text: 'first' }, 5), sw]) applyEvent(old, e, old);
+  applyEvent(older, ev('switched', { from: 'claude', to: 'codex', mode: 'Ask', by: 'user', handover: 'Handover from Claude' }, 2), older);
+  prependPage(t, old); prependPage(t, older);
+  assert.deepEqual(wrote(t), [undefined, { by: 'p9', why: 'timeout' }]);
+});
+

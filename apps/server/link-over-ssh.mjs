@@ -17,6 +17,7 @@ import { daemonRequest } from './daemon-client.mjs';
 
 const START_MS = 30_000, REACH_MS = 60_000, RETRY_MS = 2000, ADDRESS_MS = 60_000, WINDOWS_MS = 30_000, WINDOWS_START_MS = 90_000;
 // What address.mjs answers when the person has something to do, on either machine.
+const CODE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 const STEPS = new Set(['no-certificates', 'no-operator', 'serve-denied', 'no-tailscale', 'tailscale-off', 'no-port', 'serve-failed', 'set-by-flags']);
 // P9's own ssh key, which the desktop app makes in its data folder after a yes in Remote Connect.
 const ownKey = () => desktopFolders().filter((at) => path.basename(at) === 'ssh').map((at) => path.join(at, 'p9_ed25519')).find((file) => existsSync(file)) ?? null;
@@ -211,7 +212,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
         await sleep(RETRY_MS);
       }
       // already-linked: that side's link has just been ended, so the machine at the address is another one.
-      if (asked.status !== 201) throw stop('failed', asked.error === 'already-linked' ? 'other-machine' : asked.error ?? 'link-failed');
+      if (asked.status !== 201) throw stop('failed', asked.error === 'already-linked' ? 'other-machine' : asked.error ?? 'link-failed', asked.error ? {} : { code: 'status-' + asked.status });
       // Whoever answered at that address chose the id, and has seen the request. So what is approved is read through ssh, and
       // must be the request sent from here in full: this machine, its address and the hash of its secret. Anything else there
       // is another machine's: neither approved nor refused.
@@ -220,9 +221,9 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       if (here()) { unlinked = true; await links.removeLink(peer.id); }
       const request = '/machines/links/requests/' + asked.requestId;
       try {
-        if ((await there('POST', request + '/approve')).status !== 200) throw stop('failed', 'approve-failed');
+        if ((await there('POST', request + '/approve')).status !== 200) throw stop('failed', 'approve-failed', { failedAt: 'approving' });
         const finished = await links.finishRequest(asked.requestId);
-        if (finished.status !== 200) throw stop('failed', finished.error ?? 'link-failed');
+        if (finished.status !== 200) throw stop('failed', finished.error ?? 'link-failed', { failedAt: 'completing', code: finished.error ? undefined : 'status-' + finished.status });
       } catch (error) {
         // Both sides hold a link or neither does. A request that was used is not there to refuse, and nothing to unlink is fine.
         await there('POST', request + '/refuse').catch(() => {});
@@ -255,11 +256,13 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       // The end is said once everything is closed, in the same step that lets the next job start.
       running = run(host, password, update === true).catch((error) => {
         const unlinked = error.unlinked || undefined;
-        if (error.stop) return { ...error.stop, unlinked };
+        if (error.stop) return { failedAt: state.phase, ...error.stop, unlinked };
         if (job.signal.aborted) return { phase: 'cancelled' };
         const known = /^(ssh|server)-[a-z0-9-]+$/.test(error.message);
-        if (!known) console.error(JSON.stringify({ event: 'P9_LINK_FAILED', phase: state.phase, code: String(error.code ?? error.message).slice(0, 80) }));
-        return { phase: 'failed', error: known ? error.message : 'link-failed', knownHosts: error.knownHosts ?? undefined, unlinked };
+        const code = String(error.code ?? error.message);
+        if (!known) console.error(JSON.stringify({ event: 'P9_LINK_FAILED', phase: state.phase, code: code.slice(0, 80) }));
+        // The card shows the code only when it is one short word (ENOENT, timeout): raw text can hold a path, a name or an address.
+        return { phase: 'failed', failedAt: state.phase, error: known ? error.message : 'link-failed', code: known ? undefined : CODE.test(code) ? code : 'unknown', knownHosts: error.knownHosts ?? undefined, unlinked };
       }).then((end) => { set(end); ended = Date.now(); running = null; forgetPassword(host); });
       return { status: 202, ...state };
     },
