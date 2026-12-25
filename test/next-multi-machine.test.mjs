@@ -133,7 +133,7 @@ test('a connected machine going offline updates without Recheck', async (t) => {
   }
 });
 
-// O693: past its failed checks the machine's own store is dropped. The chats must still say their machine, or the chip goes.
+// Past its failed checks the machine's own store is dropped. The chats must still say their machine, or the chip goes.
 test('a linked machine that stops answering stays listed as offline, takes no new chat, keeps the kept boxes, and comes back by itself', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const advance = async (ms) => { t.mock.timers.tick(ms); await new Promise((resolve) => setImmediate(resolve)); };
