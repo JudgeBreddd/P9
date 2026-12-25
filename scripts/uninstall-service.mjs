@@ -37,9 +37,10 @@ if (mac) { if (stopped || values.force) stopped = await unload({ force: values.f
 else try { execFileSync('systemctl', ['--user', 'disable', '--now', values.unit], { stdio: 'ignore' }); } catch { stopped = false; }
 // Without the unit file (a Mac: the plist) nothing can stop what is still running, so a failed stop keeps it.
 if (!stopped && !values.force) {
-  console.log('P9_SERVICE_KEPT ' + named + ': stop failed; check ' + check + ', then run again (--force removes it anyway)');
+  console.log('P9_SERVICE_KEPT ' + named + ': stop failed; check ' + check + ', then run again with --force to remove it anyway');
   process.exit(1);
 }
+if (!stopped) console.log('P9_SERVICE_STOP_FAILED ' + named + ': it may still be running; check ' + check);
 if (!mac) {
   rmSync(path.join(directory, values.unit), { force: true });
   rmSync(path.join(directory, values.unit + '.d'), { recursive: true, force: true });
