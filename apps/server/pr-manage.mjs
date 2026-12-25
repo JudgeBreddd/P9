@@ -13,7 +13,7 @@ const METHODS = { MERGE: 'merge', REBASE: 'rebase' };
 // repository offers; more needs a search box.
 const QUERY = `query($o:String!,$n:String!,$k:Int!,$h:String!){viewer{login} repository(owner:$o,name:$n){viewerPermission labels(first:100,orderBy:{field:NAME,direction:ASC}){nodes{name color}} assignableUsers(first:100){nodes{login}}
   pullRequest(number:$k){id title state isDraft headRefOid headRefName baseRefName isCrossRepository mergeable author{login} viewerCanUpdate viewerCanClose viewerCanReopen viewerCanUpdateBranch statusCheckRollup{state}
-  baseRef{compare(headRef:$h){behindBy}} labels(first:100){nodes{name color}} assignees(first:100){nodes{login}} reviewRequests(first:100){nodes{requestedReviewer{... on User{login} ... on Team{name}}}}
+  baseRef{compare(headRef:$h){aheadBy behindBy}} labels(first:100){nodes{name color}} assignees(first:100){nodes{login}} reviewRequests(first:100){nodes{requestedReviewer{... on User{login} ... on Team{name}}}}
   comments(last:20){nodes{createdAt author{login}}} reviews(last:20){nodes{submittedAt author{login}}}}}}`;
 const UPDATE = 'mutation($i:ID!,$h:GitObjectID!,$m:PullRequestBranchUpdateMethod!){updatePullRequestBranch(input:{pullRequestId:$i,expectedHeadOid:$h,updateMethod:$m}){pullRequest{headRefOid}}}';
 const DRAFT = 'mutation($i:ID!){convertPullRequestToDraft(input:{pullRequestId:$i}){pullRequest{id}}}';
@@ -27,8 +27,9 @@ const lc = (s) => String(s).toLowerCase();
 // A branch by its name, unless the name could read as anything else in a message.
 const branchWord = (name) => /^[\w./-]{1,100}$/.test(name) ? name : 'its base branch';
 
-// Continue's words, which the user sees and can change before they go: what changed since the chat was last used.
-export function continueText({ repo, number, base, behind, conflicts, checks, voices, since }) {
+// Continue's words, which the user sees and can change before they go: what changed since the chat was last used. fresh:
+// the chat is a stand-in that never worked on the pull request, so it is told where things stand, not what is new.
+export function continueText({ repo, number, base, behind, conflicts, checks, voices, since, fresh = false }) {
   const from = voices.filter((v) => Date.parse(v.at) > since), who = [...new Set(from.map((v) => v.login).filter((l) => LOGIN.test(l)))].slice(0, 5);
   const facts = [
     { SUCCESS: 'Its checks passed.', FAILURE: 'Its checks are failing.', ERROR: 'Its checks are failing.', PENDING: 'Its checks are running.' }[checks],
@@ -36,7 +37,7 @@ export function continueText({ repo, number, base, behind, conflicts, checks, vo
     behind ? `It is ${behind} commit${behind === 1 ? '' : 's'} behind ${branchWord(base)}.` : null,
     conflicts ? `It has conflicts with ${branchWord(base)}.` : null,
   ].filter(Boolean);
-  return `Carry on with pull request #${number} in ${repo}: https://github.com/${repo}/pull/${number}${facts.length ? `\n\nSince you last worked on it:\n${facts.map((f) => '- ' + f).join('\n')}` : ''}\n\nLook at where it stands on GitHub, then finish what is left.`;
+  return `${fresh ? 'Take over' : 'Carry on with'} pull request #${number} in ${repo}${fresh ? ', whose own chat was not found' : ''}: https://github.com/${repo}/pull/${number}${facts.length ? `\n\n${fresh ? 'Where it stands' : 'Since you last worked on it'}:\n${facts.map((f) => '- ' + f).join('\n')}` : ''}\n\nLook at where it stands on GitHub, then finish what is left.`;
 }
 // What the chats on the branch are told after Update branch.
 export const movedText = ({ repo, number, method, base, head }) => `The branch of pull request #${number} in ${repo} was updated on GitHub: ${method === 'REBASE' ? `it was rebased onto ${branchWord(base)}, so its commits have new IDs` : `${branchWord(base)} was merged into it`}${head ? `. It is now at commit ${head}` : ''}. Fetch it and bring your local branch up to it before you commit or push again.`;
@@ -56,10 +57,10 @@ export function createPrManage({ chat, linkedRepo, find, allOn, wrote = () => {}
     const r = data?.repository, p = r?.pullRequest;
     if (!p) return /Could not resolve to a (PullRequest|Repository)/i.test(x.out) ? refuse(404, 'github-reference-unavailable') : refuse(502, 'gh-' + ghWhy(x));
     if (!data.viewer?.login || !p.id || !OID.test(p.headRefOid)) return refuse(502, 'gh-error');
-    const behind = p.baseRef?.compare?.behindBy, asked = nodes(p.reviewRequests).map((q) => q.requestedReviewer).filter(Boolean);
+    const cmp = p.baseRef?.compare, ahead = cmp?.aheadBy, behind = cmp?.behindBy, asked = nodes(p.reviewRequests).map((q) => q.requestedReviewer).filter(Boolean);
     const triage = ['ADMIN', 'MAINTAIN', 'WRITE', 'TRIAGE'].includes(r.viewerPermission), author = p.author?.login ?? null;
     return { id: p.id, account: data.viewer.login, title: String(p.title ?? '').slice(0, 500), state: p.state, draft: !!p.isDraft, head: p.headRefOid, author,
-      branch: p.isCrossRepository ? null : p.headRefName, base: String(p.baseRefName ?? '').slice(0, 255), behind: Number.isInteger(behind) ? behind : null, conflicts: p.mergeable === 'CONFLICTING', checks: p.statusCheckRollup?.state ?? null,
+      branch: p.isCrossRepository ? null : p.headRefName, base: String(p.baseRefName ?? '').slice(0, 255), ahead: Number.isInteger(ahead) ? ahead : null, behind: Number.isInteger(behind) ? behind : null, conflicts: p.mergeable === 'CONFLICTING', checks: p.statusCheckRollup?.state ?? null,
       labels: labelsOf(p.labels), assignees: logins(p.assignees), reviewers: asked.map((q) => q.login).filter((l) => LOGIN.test(l)), teams: asked.map((q) => q.name).filter((t) => typeof t === 'string').map((t) => t.slice(0, 100)),
       choices: { labels: labelsOf(r.labels), people: logins(r.assignableUsers) },
       can: { triage, edit: !!p.viewerCanUpdate, close: !!p.viewerCanClose, reopen: !!p.viewerCanReopen, branch: !!p.viewerCanUpdateBranch },
@@ -73,19 +74,21 @@ export function createPrManage({ chat, linkedRepo, find, allOn, wrote = () => {}
     if (!repo) return refuse(409, 'github-not-linked');
     const p = await pull(repo, n);
     if (linkedRepo(id) !== repo) return refuse(409, 'github-link-changed');
-    return p.error ? p : { repo, n, p, owner: find(repo, n, p.branch).chat };
+    if (p.error) return p;
+    const f = find(repo, n, p.branch);
+    return { repo, n, p, owner: f.chat, standIn: f.how === 'fallback' };
   }
   async function read(id, number) {
     const s = await look(id, number); if (s.error) return s;
     const { id: _, voices, title, branch, checks, ...p } = s.p;
     return { status: 200, repo: s.repo, number: s.n, ...p, chat: s.owner ? brief(s.owner) : null,
-      text: continueText({ ...s.p, repo: s.repo, number: s.n, since: s.owner ? chat.workedAt(s.owner.id) ?? s.owner.used : Infinity }) };
+      text: continueText({ ...s.p, repo: s.repo, number: s.n, since: s.owner && !s.standIn ? chat.workedAt(s.owner.id) ?? s.owner.used : Infinity, fresh: s.standIn }) };
   }
 
   // A chat whose work a rewritten branch would break: anything P9 sees in flight (a turn, a background task, a message
   // waiting), or handed off to a terminal, where P9 cannot see. ponytail: a job left running by a finished shell is not seen.
   const working = (c) => !c.archived && (['turn', 'stopping', 'moving'].includes(c.state) || (chat.isLive(c.id) && !chat.idleLive().includes(c.id)) || chat.handedOff(c.id));
-  const chatsOn = async (repo, n, branch) => { const on = branch ? await allOn(repo, branch) : [], own = find(repo, n, branch).chat; return [...(own && !own.archived && !on.some((c) => c.id === own.id) ? [own] : []), ...on]; };
+  const chatsOn = async (repo, n, branch) => { const on = branch ? await allOn(repo, branch) : [], f = find(repo, n, branch), own = f.how === 'fallback' ? null : f.chat; return [...(own && !own.archived && !on.some((c) => c.id === own.id) ? [own] : []), ...on]; };
 
   const ACTS = {
     // A label must be one the repository has: GitHub would make an unknown one.
