@@ -1456,6 +1456,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [news, setNews] = React.useState<import("./updates-popover").News | null>(null)
   // The list is loaded only when there is news: a kilobyte or more of sentences, out of what every start parses.
   React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then(async (w: any) => { if (!w) return; const { WHATS_NEW } = await import("../whats-new.mjs"); setNews({ ...w, changes: WHATS_NEW.version === w.version ? WHATS_NEW.changes : [] }) }).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => {
+    if (pane) return
+    const follow = (e: Event) => void import("./fleet-window").then((m) => m.follow((e as CustomEvent<number>).detail), () => {})
+    addEventListener("p9-fleet", follow)
+    return () => removeEventListener("p9-fleet", follow)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
   // Split view's pane leaves these to the main pane's: one listener per window, or a click would copy or ask twice.
   React.useEffect(() => {

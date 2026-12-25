@@ -1,0 +1,130 @@
+// Same settings on all my machines: which change wins, what never travels, and three linked daemons following each other.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { createFleetSettings } from '../apps/server/fleet-settings.mjs';
+import { createProfiles } from '../apps/server/profiles.mjs';
+import { startPeer, restartPeer, linkPeers } from './link-peers.mjs';
+import { stopChild } from './helpers.mjs';
+
+// One machine with a few settings in an object, and a clock the test moves. refuse: settings it can't take.
+function machine(id, values, { at = 1000, refuse = [] } = {}) {
+  const m = { values, refuse, clock: at };
+  m.fleet = createFleetSettings({ db: new DatabaseSync(':memory:'), self: () => id, now: () => m.clock, keys: () => Object.keys(values),
+    find: (key) => (Object.hasOwn(values, key) ? { get: () => values[key], set: (v) => { if (!m.refuse.includes(key)) values[key] = v; } } : null) });
+  return m;
+}
+const sync = (from, to) => { const rows = from.fleet.send(); if (rows) to.fleet.receive(rows); const back = to.fleet.send(); if (back) from.fleet.receive(back); };
+
+test('off until pressed: nothing is sent, and a change stays where it was made', () => {
+  const a = machine('a', { idle: 1 }), b = machine('b', { idle: 2 });
+  assert.equal(a.fleet.send(), null);
+  a.values.idle = 5; sync(a, b);
+  assert.deepEqual([a.values.idle, b.values.idle, b.fleet.on()], [5, 2, false]);
+});
+
+test("on: every machine takes this one's settings, then follows a change made on either", () => {
+  const a = machine('a', { idle: 1, lock: true }), b = machine('b', { idle: 2, lock: false }, { at: 900 });
+  a.fleet.turn(true); sync(a, b);
+  assert.deepEqual(b.values, { idle: 1, lock: true }); assert.equal(b.fleet.on(), true);
+  b.values.idle = 7; sync(b, a); // b's clock is behind a's, and its later change still wins
+  assert.equal(a.values.idle, 7);
+});
+
+test('changed on two machines while apart: the newest wins on both, and other settings keep their own change', () => {
+  const a = machine('a', { idle: 1, model: 'x' }), b = machine('b', { idle: 1, model: 'x' });
+  a.fleet.turn(true); sync(a, b);
+  a.clock = 2000; a.values.idle = 10; a.fleet.scan();
+  b.clock = 3000; b.values.idle = 20; b.fleet.scan(); b.values.model = 'y';
+  sync(a, b);
+  assert.deepEqual([a.values, b.values], [{ idle: 20, model: 'y' }, { idle: 20, model: 'y' }]);
+});
+
+test('off reaches the others, and each keeps what it has; on again takes the machine it was pressed on', () => {
+  const a = machine('a', { idle: 1 }), b = machine('b', { idle: 1 });
+  a.fleet.turn(true); sync(a, b); b.fleet.turn(false); sync(b, a);
+  assert.deepEqual([a.fleet.on(), b.fleet.on()], [false, false]);
+  a.values.idle = 5; sync(a, b); assert.equal(b.values.idle, 1);
+  b.values.idle = 9; b.fleet.turn(true); sync(b, a);
+  assert.deepEqual([a.values.idle, b.values.idle], [9, 9]);
+});
+
+test('a value this machine cannot take is kept, passed on unchanged, and used once it can', () => {
+  const a = machine('a', { model: 'new' }), b = machine('b', { model: 'old' }, { refuse: ['model'] }), c = machine('c', { model: 'old' });
+  a.fleet.turn(true); sync(a, b); sync(b, c);
+  assert.deepEqual([b.values.model, c.values.model], ['old', 'new']);
+  b.refuse = []; b.fleet.send();
+  assert.equal(b.values.model, 'new');
+});
+
+test('a setting an older P9 does not know is kept and passed on', () => {
+  const a = machine('a', { later: 3 }), b = machine('b', {}), c = machine('c', { later: 1 });
+  a.fleet.turn(true); sync(a, b); sync(b, c);
+  assert.equal(c.values.later, 3);
+});
+
+test('a malformed or far-future row changes nothing', () => {
+  const a = machine('a', { idle: 1 }), b = machine('b', { idle: 1 });
+  a.fleet.turn(true); sync(a, b);
+  const DAY = 86_400_000;
+  assert.equal(b.fleet.receive([{ key: 'idle', value: 9, at: 1000 + 2 * DAY, by: 'x' }, { key: 'idle', value: 9, at: -1, by: 'x' }, { key: '../x', value: 1, at: 2000, by: 'x' },
+    { key: 'idle', at: 2000, by: 'x' }, { key: 'switch', value: 'no', at: 2000, by: 'x' }, null, 4]), 0);
+  assert.equal(b.fleet.receive({}), 0);
+  assert.deepEqual([b.values.idle, b.fleet.on()], [1, true]);
+});
+
+test('the last link gone: the switch is off, and nothing is sent', () => {
+  const a = machine('a', { idle: 1 });
+  a.fleet.turn(true); a.fleet.reset();
+  assert.deepEqual([a.fleet.on(), a.fleet.send()], [false, null]);
+});
+
+test("a shared provider profile has no key, and one sent with another address drops the key saved here", () => {
+  const here = createProfiles(null), there = createProfiles(null);
+  const { id } = here.save({ name: 'Mine', baseUrl: 'https://one.example', models: ['m'], key: 'sk-secret' });
+  assert.deepEqual(here.shared(id), { name: 'Mine', baseUrl: 'https://one.example', models: ['m'] });
+  assert.equal(there.adopt(id, here.shared(id)).secret, 'none');
+  there.save({ ...there.get(id), secret: undefined, key: 'sk-other' });
+  assert.equal(there.adopt(id, { ...here.shared(id), name: 'Renamed' }).secret, 'key');
+  assert.equal(there.adopt(id, { ...here.shared(id), baseUrl: 'https://elsewhere.example' }).secret, 'none');
+  assert.equal(there.adopt('00000000-0000-4000-8000-000000000000', { name: '', baseUrl: 'nope', models: [] }), null);
+  assert.equal(there.ids().length, 1);
+});
+
+const until = async (what, ready, ms = 15000) => {
+  for (const end = Date.now() + ms; ;) { if (await ready()) return; if (Date.now() > end) assert.fail('never: ' + what); await new Promise((r) => setTimeout(r, 100)); }
+};
+
+test('three daemons: on, a change shows on both others; one that was off follows when it returns; off, it stays', { timeout: 120000 }, async (t) => {
+  const [a, b, c] = await Promise.all([startPeer(t, 'one'), startPeer(t, 'two'), startPeer(t, 'three')]);
+  assert.equal((await a.desk('/machines/links/settings', 'POST', { on: true })).status, 409, 'nothing to share with yet');
+  for (const other of [b, c]) assert.equal((await linkPeers(a, other)).status, 200);
+  const idle = async (m) => (await m.desk('/idle-stop')).body.minutes, choices = (await a.desk('/idle-stop')).body.choices;
+  const [first, second, third] = choices.filter((n) => n !== 61);
+  const lock = async (m) => (await m.desk('/agent-lock')).body.on, shield = async (m) => (await m.desk('/file-protection')).body.on;
+
+  await a.desk('/idle-stop', 'POST', { minutes: first });
+  await a.desk('/machines/links/sync', 'POST', {});
+  assert.notEqual(await idle(b), first, 'off: a change stays');
+
+  await a.desk('/machines/links/settings', 'POST', { window: { name: 'Ada', nightly: true } });
+  assert.equal((await a.desk('/machines/links/settings', 'POST', { on: true })).body.on, true);
+  for (const m of [b, c]) {
+    await until('the settings arrive', async () => await idle(m) === first);
+    assert.deepEqual((await m.desk('/machines/links/settings')).body, { on: true, window: { name: 'Ada', nightly: true } });
+  }
+  // From one of the others, through the first machine, to the one it has no link with.
+  await b.desk('/agent-lock', 'POST', { on: true }); await b.desk('/file-protection', 'POST', { on: false });
+  await until('Security on the third', async () => await lock(c) && !await shield(c) && await lock(a));
+
+  await stopChild(c.child);
+  await a.desk('/idle-stop', 'POST', { minutes: second });
+  const back = await restartPeer(t, c, 'state-again');
+  await until('the one that was off follows', async () => await idle(back) === second);
+
+  await b.desk('/machines/links/settings', 'POST', { on: false });
+  await until('off everywhere', async () => !(await a.desk('/machines/links/settings')).body.on && !(await back.desk('/machines/links/settings')).body.on);
+  await a.desk('/idle-stop', 'POST', { minutes: third });
+  await a.desk('/machines/links/sync', 'POST', {});
+  assert.deepEqual([await idle(a), await idle(b), await idle(back)], [third, second, second]);
+});

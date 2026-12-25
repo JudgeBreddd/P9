@@ -105,18 +105,18 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
         </Row>
       )}
       {s && (
-        <Row title="Zoom" note="Makes everything in this window bigger or smaller.">
+        <Row title="Zoom" note="Makes everything in this window bigger or smaller. This screen only.">
           <Button variant="outline" size="icon-sm" title="Zoom out" onClick={() => zoomTo(zoomNow() - 0.1)}>−</Button>
           <span className="w-12 text-center font-mono text-xs" data-slot="zoom-value">{Math.round(s.zoom * 100)}%</span>
           <Button variant="outline" size="icon-sm" title="Zoom in" onClick={() => zoomTo(zoomNow() + 0.1)}>+</Button>
           <Button variant="ghost" size="sm" onClick={() => zoomTo(1)}>Reset</Button>
         </Row>
       )}
-      {themes && <><Row title="Theme" note="The colours of P9 on this device. The Dev Focus editor takes them too.">
+      {themes && <><Row title="Theme" note="The colours of P9. The Dev Focus editor takes them too. This screen only.">
         <Pick label="Theme" value={theme} choices={themes} off={false} change={(id) => { applyTheme(id); setTheme(id) }} />
       </Row>
       <Box title="Space art in the left bar" on={art} busy={!!theme} change={spaceArt.set}
-        note={theme ? "Works with the P9 theme." : "A dim picture of space behind your chats, on this device."} /></>}
+        note={theme ? "Works with the P9 theme." : "A dim picture of space behind your chats. This screen only."} /></>}
       {s && (
         <Row title="Your name" note={'Items waiting on you put this name after "needs". Empty: no name.'}>
           <Input key={s.name} data-slot="settings-name" aria-label="Your name" className="w-44" maxLength={40} autoComplete="off" spellCheck={false}

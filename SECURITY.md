@@ -439,6 +439,20 @@ enrollment mutation; a missing or different Origin is 403.
   against the name, so the address alone proves nothing.
   A linked machine says its own https address at each sync. A new one replaces the old only for a link that already had an
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
+- **Settings (threat model row O711).** With **Same settings on all my machines** on (off by default), linked machines
+  send each other their settings over the link's own sync, and each applies what the others changed. That includes the
+  Security switches: the agent lock, File protection, the warnings, the link question and the mode new chats start in.
+  So a linked machine can loosen these here. That is inside the trust zone above (code running as you on one machine can
+  already get a session on the other), but it now happens with no session here, so link only machines you trust alike.
+  - The switch travels too: a linked machine can turn it on or off here. In P9's screens only this machine's own window
+    or a phone signed in to it can press it; a window signed in through a linked machine is refused.
+  - What crosses is a fixed list of keys in `apps/server/fleet-settings.mjs`. Each value goes through the same checks as
+    a press in Settings. One that fails, or a key this P9 does not know, is stored and passed on but never used here.
+  - No secret and no code crosses: a provider profile goes without its key or key command, and a profile that arrives
+    with another address drops the key saved here, so a kept key is never sent to a new address. Skills, scripts, Bento
+    files, folders and the usage ping stay on their machine.
+  - The newest change wins, by each machine's clock. A change dated more than a day ahead is refused.
+  - Unlinking the last machine turns it off.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
   let Remote Connect make one), and reaches the P9 there on its owner-only socket (on Windows its named

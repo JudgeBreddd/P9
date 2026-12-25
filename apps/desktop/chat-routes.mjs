@@ -199,6 +199,10 @@ export const chatRoutes = (AGENT_IDS) => {
       if (b.tailnet === true) return ['GET', '/machines/tailnet'];
       if (b.address === null) return ['GET', '/machines/address'];
       if (typeof b.address === 'boolean') return ['POST', '/machines/address', { on: b.address }];
+      // Same settings on all my machines: null reads the switch, true and false turn it; window: what this window keeps itself.
+      if (b.settings === null) return ['GET', '/machines/links/settings'];
+      if (typeof b.settings === 'boolean') return ['POST', '/machines/links/settings', { on: b.settings }];
+      if (b.window && typeof b.window === 'object') return ['POST', '/machines/links/settings', { window: b.window }];
       return b.sync === true && ['POST', '/machines/links/sync', {}];
     },
     // Linked peer discovery and one-time pass relay for phone sessions.

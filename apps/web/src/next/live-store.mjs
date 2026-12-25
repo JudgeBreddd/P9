@@ -1161,6 +1161,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         githubSeen = r.body.github;
         if (githubSeen) { card.githubMoved(); globalThis.dispatchEvent?.(new Event('p9-github-seen')); }
       }
+      // Same settings on all my machines (fleet-window.ts): this page follows the daemon's settings, and sends an edit made here.
+      if (!peer && r.body.fleet !== undefined) globalThis.dispatchEvent?.(new CustomEvent('p9-fleet', { detail: r.body.fleet }));
       // Some note was saved, here or on another device (or the daemon restarted): an open note box reads again.
       if (r.body.quickNotes !== notesSeen || again) { notesSeen = r.body.quickNotes; noteStamp++; emit(); }
       // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,

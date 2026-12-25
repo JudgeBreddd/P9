@@ -4888,7 +4888,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (!profiles.remove(id)) return refused(404, 'not-found');
         await Promise.all([...live].filter(([, session]) => session.profile?.id === id).map(([conversation]) => stopConversation(conversation)));
         return { status: 200 };
-      } },
+      },
+      // fleet-settings.mjs only: no route calls these.
+      ids: profiles.ids, shared: profiles.shared,
+      adopt: (id, value) => (value === null ? api.profiles.remove(id) : profiles.adopt(id, value)) },
     // Events after a cursor; waits up to waitMs for the first new one so a client can long-poll.
     // only (up to 100 conversation IDs) and until: just those chats' events, up to that cursor, never waiting. The
     // desktop replays only the chats that are not stopped, then loads a stopped one's history when it is opened (E2).
