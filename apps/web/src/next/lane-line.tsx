@@ -2,6 +2,7 @@ import * as React from "react"
 import { ChevronRight } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { StepList, type Step } from "@/components/ui/tool-steps"
 
@@ -10,7 +11,8 @@ import { StepList, type Step } from "@/components/ui/tool-steps"
  * so it never reads as a group of steps. Opened, its entries, oldest first. The whole line is the button.
  */
 export function LaneLine({ events, dropped, phone, onToggle }: { events: Step[]; dropped?: boolean; phone?: boolean; onToggle: () => void }) {
-  const [open, setOpen] = React.useState(false)
+  // Opened, the newest 10 are listed; Show older lists them all.
+  const [open, setOpen] = React.useState(false), [all, setAll] = React.useState(false), shown = all ? events : events.slice(-10)
   return (
     <Collapsible data-slot="lane-line" open={open} onOpenChange={(next) => { setOpen(next); onToggle() }} className="flex flex-col gap-1.5">
       {/* The look of shadcn's marker, separator variant: a rule on each side, drawn by the button itself. */}
@@ -21,7 +23,8 @@ export function LaneLine({ events, dropped, phone, onToggle }: { events: Step[];
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <StepList steps={events} />
+        {shown.length < events.length && <Button type="button" variant="ghost" size="xs" className="mb-1 text-muted-foreground" onClick={() => setAll(true)}>Show older</Button>}
+        <StepList steps={shown} />
       </CollapsibleContent>
     </Collapsible>
   )

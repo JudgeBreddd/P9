@@ -3557,7 +3557,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   )
                 }
                 // Hide steps takes the back lane's line with the steps.
-                if (msg.role === "lane") { const shown = hideSteps ? msg.events!.filter((e) => e.other) : msg.events!; return shown.length ? <LaneLine key={msg.id} events={shown} dropped={!hideSteps && msg.dropped} phone={isPhone} onToggle={laneToggled} /> : null }
+                // The line's entries; one from another chat opens to its words as chat text, as a sent message is drawn.
+                if (msg.role === "lane") {
+                  const shown = (hideSteps ? msg.events!.filter((e) => e.other) : msg.events!).map((e) => e.other ? { ...e, detail: undefined, body: (
+                    <div data-slot="lane-said" className="whitespace-pre-wrap font-sans text-[13.5px] leading-relaxed text-foreground">
+                      {sentBody(e.detail ?? "", (t) => named(t, activeChat?.names ?? NO_NAMES, false, !!githubRepo))}
+                      <div data-slot="msg-controls">{copyOf(e.detail ?? "")}</div>
+                    </div>) } : e)
+                  return shown.length ? <LaneLine key={msg.id} events={shown} dropped={!hideSteps && msg.dropped} phone={isPhone} onToggle={laneToggled} /> : null
+                }
                 if (msg.role === "steps") {
                   // Hide steps: the tool calls and thinking go; a notice and a tool's pictures stay.
                   if (hideSteps && msg.steps && !msg.divider && !msg.images?.length) return null
