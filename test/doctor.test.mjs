@@ -63,7 +63,7 @@ test('doctor lines: a server on a Node with the CVE-2026-143945 flaw is named, w
   const flawed = (lines) => lines.find((l) => l.key === 'node');
   const line = flawed(await at('26.14.0'));
   assert.equal(line.ok, false); assert.match(line.text, /runs on Node 26\.14\.0, .*CVE-2026-143945/);
-  assert.match(line.fix, /^In \/opt\/p9 run: node scripts\/service-node\.mjs --restart\. If it names a Node of your own, update that Node first\. Confirm: /);
+  assert.match(line.fix, /^In \/opt\/p9 run: node scripts\/service-node\.mjs --restart \(if it names a Node of your own, update that Node first\)\. Confirm: /);
   assert.match(flawed(await at('26.14.0', { files: {} })).fix, /^Update P9/, 'a packaged P9 has no such script');
   for (const fine of ['26.15.1', '27.0.0', undefined]) assert.equal(flawed(await at(fine)), undefined, String(fine));
   assert.ok((await at('26.15.1')).some((l) => l.ok && l.text.endsWith('It runs on Node 26.15.1.')));

@@ -222,6 +222,6 @@ test('service Node: the command an update by hand ends with moves the unit, rest
   for (const [marker, ends] of [[false, 'install.sh'], [true, 'install.sh --headless --background']]) {
     if (marker) { await mkdir(path.join(p9.share, 'run'), { recursive: true }); await writeFile(path.join(p9.share, 'run/background'), ''); }
     const none = await run();
-    assert.equal(none.status, 1); assert.match(none.out, /nothing was restarted\. Run: bash /); assert.ok(none.out.trim().endsWith(ends), none.out);
+    assert.equal(none.status, 1); assert.match(none.out, /nothing was restarted\. Run this, with your workspace folder at the end if it is not ~\/work: bash /); assert.ok(none.out.trim().endsWith(ends), none.out);
   }
 });

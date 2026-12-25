@@ -156,7 +156,7 @@ if (import.meta.main) {
     console.log(`P9's service now names Node ${result.pinned} (${result.node}). Changed: ${result.moved.join(', ')}. P9 uses it from its next restart.`);
   }
   if (process.argv.includes('--restart') && !result.units.length) {
-    console.log(`No service of yours runs the P9 in ${here}, so nothing was restarted. Run: bash ${path.join(here, 'scripts', 'install.sh')}`
+    console.log(`No service of yours runs the P9 in ${here}, so nothing was restarted. Run this, with your workspace folder at the end if it is not ~/work: bash ${path.join(here, 'scripts', 'install.sh')}`
       + (existsSync(path.join(os.homedir(), '.local', 'share', 'p9', 'run', 'background')) ? ' --headless --background' : ''));
     process.exit(1);
   }

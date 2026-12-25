@@ -477,7 +477,7 @@ export async function diagnose(c) {
   if (answer.node && older(answer.node, NODE_FIXED)) {
     const from = answer.from ?? c.root, mover = c.platform === 'linux' && from && await c.exists(path.join(from, 'scripts', 'service-node.mjs'));
     lines.push({ ok: false, key: 'node', text: `The server runs on Node ${answer.node}, which has a critical security flaw (CVE-2026-143945), fixed in ${NODE_FIXED}.`,
-      fix: (mover ? `In ${from} run: node scripts/service-node.mjs --restart. If it names a Node of your own, update that Node first.` : 'Update P9: its newest version brings the fixed Node.') + ` Confirm: p9 doctor shows a server on Node ${NODE_FIXED} or newer.` });
+      fix: (mover ? `In ${from} run: node scripts/service-node.mjs --restart (if it names a Node of your own, update that Node first).` : 'Update P9: its newest version brings the fixed Node.') + ` Confirm: p9 doctor shows a server on Node ${NODE_FIXED} or newer.` });
   }
   // Which copy of P9 is which: the issue reader needs both folders, and the node, to tell a stale copy from a stale service.
   if (c.root && !lines.some((l) => l.key === 'copies')) lines.push({ ok: true, mark: '', text: answer.from
