@@ -6,7 +6,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: ['packages/files/**', 'apps/server/main.mjs', 'apps/server/process-tree.mjs', 'apps/server/own-programs.mjs', 'apps/server/terminals.mjs', 'apps/desktop/mac*.mjs', 'apps/desktop/updater.mjs', 'apps/desktop/start.cjs', 'apps/desktop/editor-host.mjs', 'apps/server/launchd.mjs', 'apps/web/src/next/mac-welcome.tsx',
-      'scripts/package-mac.mjs', 'scripts/mac-pack.mjs', 'scripts/mac-check.mjs', '.github/workflows/mac-app.yaml']
+      'scripts/package-mac.mjs', 'scripts/carry-editor.mjs', 'scripts/mac-pack.mjs', 'scripts/mac-check.mjs', '.github/workflows/mac-app.yaml']
 
 permissions:
   contents: read
