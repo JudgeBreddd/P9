@@ -3766,6 +3766,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // A question to the user that the agent raised on its own stays open: another chat's question does not decline it.
         if (solo && session.pending.size) return unsent(409, 'waiting-on-user');
         if (solo) session.back ??= session.mode;
+        // The model first: whether Auto can run depends on the model this message goes to, not the one it leaves.
+        if (body.model && (body.model !== session.models?.current || session.setWaits)) {
+          if (!session.models?.options.some((o) => o.value === body.model)) {
+            emit(id, 'error', { message: 'This agent does not offer that model; nothing was sent.', ends: true }); return unsent(400, 'model-unknown');
+          }
+          try {
+            const model = body.model;
+            await setOption(session, 'model', model, (result) => { if (!models(session, id, result?.configOptions)) { session.models.current = model; emit(id, 'config', configOf(session)); } modeAfterModel(session, conversation.provider, result); }, 5000);
+          } catch { emit(id, 'error', { message: 'The model could not be set; nothing was sent.', ends: true }); return unsent(500, 'model-failed'); }
+        }
         want = locked || solo ? NARROW[conversation.provider] : (body.mode && MODES[conversation.provider][body.mode]) || session.back;
         if (want && (want !== session.mode || session.setWaits)) {
           // A solo's set is quiet: the window's pill and a later resume keep the chat's own mode.
@@ -3775,15 +3785,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (!solo) session.back = undefined;
         // MC-3: a prompt with no mode, or with the one the session is already in, set none; the pill learns it here once.
         if (!solo && !session.told && session.mode) tellMode(session, conversation.provider);
-        if (body.model && (body.model !== session.models?.current || session.setWaits)) {
-          if (!session.models?.options.some((o) => o.value === body.model)) {
-            emit(id, 'error', { message: 'This agent does not offer that model; nothing was sent.', ends: true }); return unsent(400, 'model-unknown');
-          }
-          try {
-            const model = body.model;
-            await setOption(session, 'model', model, (result) => { modeAfterModel(session, conversation.provider, result); if (!models(session, id, result?.configOptions)) { session.models.current = model; emit(id, 'config', configOf(session)); } }, 5000);
-          } catch { emit(id, 'error', { message: 'The model could not be set; nothing was sent.', ends: true }); return unsent(500, 'model-failed'); }
-        }
         const setPicker = (picker, value) => setOption(session, picker.id, value, (result) => {
           if (!models(session, id, result?.configOptions)) { picker.current = value; emit(id, 'config', configOf(session)); }
         }, 5000);

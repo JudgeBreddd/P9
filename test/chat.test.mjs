@@ -1935,6 +1935,18 @@ for (const { how, turns } of [
   });
 }
 
+test('prompt: Auto picked together with a model that can run it runs in Auto, from a model that cannot', async (t) => {
+  const instance = await start(t);
+  await writeFile(path.join(instance.workspace, 'no-auto-on'), 'plain');
+  await writeFile(path.join(instance.workspace, 'models.json'), JSON.stringify([{ value: 'default', name: 'Default' }, { value: 'plain', name: 'Plain' }]));
+  const id = await create(instance);
+  const on = await NO_AUTO.send(instance, id, { model: 'plain', mode: 'Auto' }, 0);
+  assert.equal(NO_AUTO.ran(id, on.seen), 'mode:acceptEdits');
+  const back = await NO_AUTO.send(instance, id, { model: 'default', mode: 'Auto' }, on.end);
+  assert.equal(NO_AUTO.ran(id, back.seen), 'mode:auto');
+  assert.equal(NO_AUTO.told(id, back.seen).name, 'Auto');
+});
+
 test('resume: a chat with Auto saved though its model cannot run it goes on in Accept edits, and that is saved', async (t) => {
   const first = await start(t);
   const id = await create(first);

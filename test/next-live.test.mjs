@@ -5300,6 +5300,29 @@ test('live store: a picked mode the agent runs another for ends there, and is no
   assert.equal(sends(b).at(-1).mode, 'Edit');
 });
 
+// The fallback is about the model the chat is on: a mode picked for the next message, on another model, stays.
+test('live store: a mode picked to go with another model stays when the agent runs another for it on this one', async (t) => {
+  const A = 'chat-m14', options = [{ value: 'one', name: 'One' }, { value: 'two', name: 'Two' }];
+  const list = [{ id: A, provider: 'twelfth', title: 'Twelfth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const agents = [{ id: 'twelfth', name: 'Twelfth', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Edit', tier: 2 }] }];
+  const config = current => ({ model: { current, options } });
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'look', name: 'Look' }), ev(2, A, 'config', config('one'))], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  store.setModelConfig({ permission: 'Edit' });
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  store.setModelConfig({ modelId: 'two' });
+  b.push(ev(20, A, 'mode', { mode: 'ask', name: 'Ask', asked: 'Edit' }), ev(21, A, 'session-title', {}));
+  await b.polled(21);
+  assert.equal(await store.sendMessage(A, 'Next'), null);
+  assert.deepEqual([sends(b).at(-1).model, sends(b).at(-1).mode], ['two', 'Edit']);
+  b.push(ev(30, A, 'config', config('two')), ev(31, A, 'mode', { mode: 'ask', name: 'Ask', asked: 'Edit' }));
+  await until(store, s => !/pending/.test(s.modelMenu.note));
+  assert.equal(await store.sendMessage(A, 'Last'), null);
+  assert.equal(sends(b).at(-1).mode, 'Ask');
+});
+
 // The mode a new chat starts in (startMode), from the old screen's tests of it: the last mode picked, but a loosened one
 // only after "Turn on, don't show again" (a plain Turn on was for that chat); Settings' New chats start in wins over the
 // last pick, and a chat's own pick does not change it; back to Last mode picked, the last pick wins again.
