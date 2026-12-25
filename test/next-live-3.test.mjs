@@ -702,6 +702,87 @@ test('/next: a page left open across an update still archives a chat, its click 
   assert.deepEqual(errors, []);
 });
 
+// Why a restart failed is in wiz-err.mjs, which loads in the background once the page is up, or at a click before that. The
+// restart itself never waits for it; without it the toast has the error's own code. onWords: what a request for it meets.
+const WORDS = /\/wiz-err[-.][^/]*\.js(\?.*)?$/, WHY = 'P9\'s background service is not installed. Run P9\'s installer again (P9\'s guide, under Install), then Retry.';
+async function restartPage(t, onWords, bridge = true) {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  let asked = 0;
+  await page.addInitScript(({ LIST, HISTORY, bridge }) => {
+    window.restarts = 0;
+    window.p9 = { ...(bridge && { restartService: async () => { window.restarts++; return { error: 'service-missing' }; } }), chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY: [...HISTORY, ev(9, A, 'restart-request', { reason: 'a new MCP tool' })], bridge });
+  await page.route(WORDS, (route) => { asked++; return onWords(route); });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const notice = page.locator('[data-slot="chat-notice"]', { hasText: 'The agent asks you to restart P9' });
+  await notice.waitFor({ timeout: 15000 });
+  const until = async (ok, why, ms = 10000) => { for (const end = Date.now() + ms; !await ok();) { assert.ok(Date.now() < end, why); await page.waitForTimeout(50); } };
+  return { page, errors, until, asked: () => asked, restarts: () => page.evaluate(() => window.restarts),
+    press: () => notice.getByRole('button', { name: 'Restart P9' }).click(), toast: (text) => page.locator('[data-slot="toast"]').filter({ hasText: text }) };
+}
+
+test('/next: a page left open across an update still says why a restart failed, its words loaded after the first paint', { timeout: 60000 }, async (t) => {
+  const { page, errors, until, press, toast } = await restartPage(t, (route) => route.continue());
+  const words = () => page.evaluate(() => performance.getEntriesByType('resource').find(e => /\/wiz-err[-.]/.test(e.name) && e.responseEnd)?.startTime ?? null);
+  await until(async () => await words() != null, 'it loads with no click');
+  const at = await words(), paint = await page.evaluate(() => performance.getEntriesByName('first-contentful-paint')[0].startTime);
+  assert.ok(at > paint, `asked for at ${at} ms, after the first paint at ${paint} ms`);
+  await page.unrouteAll();
+  await page.route('**/_astro/**', (route) => route.fulfill({ status: 404, body: 'not found' })); // the update took the old build's files
+  await press();
+  await toast(WHY).waitFor({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT restart-why ' + (await page.screenshot()).toString('base64')); }
+  assert.deepEqual(errors, []);
+});
+
+test('/next: Restart P9 pressed before its words load restarts at once and says why it failed when they come', { timeout: 60000 }, async (t) => {
+  let go; const held = new Promise((r) => { go = r; });
+  const { page, errors, until, press, toast, restarts, asked } = await restartPage(t, async (route) => { await held; return route.continue(); });
+  await press();
+  await until(async () => await restarts() === 1, 'the restart does not wait for the words', 1500);
+  assert.ok(asked() > 0, 'the press asks for them');
+  assert.equal(await toast('service').count(), 0, 'nothing is said yet');
+  go();
+  await toast(WHY).waitFor({ timeout: 5000 });
+  assert.equal(await toast('service-missing').count(), 0);
+  assert.equal(await restarts(), 1);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a failed restart says its error\'s code when its words hang or do not load, and the words at the next try', { timeout: 60000 }, async (t) => {
+  let hang = true; const stuck = [];
+  const { page, errors, until, press, toast, restarts, asked } = await restartPage(t, (route) => hang ? void stuck.push(route) : route.abort());
+  await press();
+  await toast('Could not restart P9 (service-missing)').waitFor({ timeout: 8000 });
+  assert.equal(await restarts(), 1);
+  await until(() => asked() > 0, 'it was asked for');
+  hang = false;
+  await Promise.all(stuck.map((route) => route.abort()));
+  await toast('Could not restart P9 (service-missing)').waitFor({ state: 'detached', timeout: 20000 });
+  await press();
+  await toast('Could not restart P9 (service-missing)').waitFor({ timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT restart-code ' + (await page.screenshot()).toString('base64')); }
+  await page.unrouteAll();
+  await press();
+  await toast(WHY).waitFor({ timeout: 5000 });
+  assert.equal(await restarts(), 3);
+  assert.deepEqual(errors, []);
+});
+
+test('/next: a page that cannot restart P9, such as a phone\'s, never asks for the restart\'s words', { timeout: 60000 }, async (t) => {
+  const { page, errors, asked } = await restartPage(t, (route) => route.continue(), false);
+  await page.waitForTimeout(3500);
+  assert.equal(asked(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('/next: a macro\'s Stop that fails says so when its code did not load, and one that works clears the words', { timeout: 60000 }, async (t) => {
   const { page, errors, sent } = await clickPage(t, (route) => route.abort(), [{ id: 'r1', macro: 'm-lint', state: 'running', started: Date.now() }]);
   await page.locator('[data-macro-id="m-lint"][data-running="true"]').waitFor({ timeout: 5000 });
