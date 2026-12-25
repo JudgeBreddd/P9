@@ -3201,9 +3201,9 @@ test("on a phone, a notice leaves an Ask's answers free", { timeout: 120000 }, a
   await noticeClear(page, [], 'a file attached');
 });
 
-// Usage, Files and Terminal have no message box: a notice there sits above the bottom tabs, and no frame of it, coming,
-// staying or going, lies over one or takes its tap.
-test("on a phone's Usage, Files and Terminal, a notice leaves the bottom tabs free", { timeout: 120000 }, async (t) => {
+// Usage, Files, Terminal and Bento have no message box: a notice there sits above the bottom tabs, and no frame of it,
+// coming, staying or going (closed by its button), lies over one or takes its tap.
+test("on a phone's Usage, Files, Terminal and Bento, a notice leaves the bottom tabs free", { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
   const { device, session } = await signedIn(t, server, 'next-tabs-notice');
@@ -3235,10 +3235,10 @@ test("on a phone's Usage, Files and Terminal, a notice leaves the bottom tabs fr
   const notice = page.locator('[data-slot="toast"]:not([data-starting-style])').filter({ hasText: 'Get an alert when a chat needs you?' });
   await notice.waitFor({ timeout: 30000 });
   const bad = [];
-  for (const name of ['Usage', 'Files', 'Terminal']) {
+  for (const name of ['Usage', 'Files', 'Terminal', 'Bento']) {
     await tab(name).evaluate((b) => b.click()); // a tap under the notice would wait for it to go; what is covered is read below
     await tabs.locator('[aria-current="page"]', { hasText: name }).waitFor();
-    if (name !== 'Terminal') await bothThemes(page, 'phone-next-notice-' + name.toLowerCase()); else await shot(page, 'phone-next-notice-terminal-dark');
+    if (name === 'Usage' || name === 'Files') await bothThemes(page, 'phone-next-notice-' + name.toLowerCase()); else await shot(page, `phone-next-notice-${name.toLowerCase()}-dark`);
     for (const [width, height] of [[320, 568], [390, 844]]) {
       await page.setViewportSize({ width, height });
       await page.waitForFunction((h) => innerHeight === h, height);
