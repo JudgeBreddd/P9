@@ -3,6 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createLimitResume, dropWait, recordWait, waiting, MARGIN, NO_READING, OVERDUE } from '../apps/server/limit-resume.mjs';
 import { start, call, pause, until, events } from './delegate-helpers.mjs';
@@ -416,6 +418,26 @@ test('a daemon keeps the wait over a restart, sends it once when due, and Stop e
   assert.equal(sent.length, 1);
   assert.match(sent[0].data.text, /^\[p9\] Your Codex usage limit has reset\. The last message got no answer\. It was from the user:\n\nlimit-error /);
   assert.equal((await events(instance, stopped)).filter((e) => e.type === 'user').length, 1);
+});
+
+test('a resume whose chat cannot get its mode back sends nothing to the agent', { timeout: 180000 }, async (t) => {
+  let instance = await start(t, { P9_LIMIT_CHECK_MS: '200' });
+  await call(instance, '/limit-resume', 'POST', { on: true });
+  const chat = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
+  await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'limit-error Your usage limit is reached, try again in 2 hours.', mode: 'Read-only' });
+  const { cursor } = await until(instance, (e) => e.conversation === chat && e.type === 'limited');
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  const file = (name) => path.join(instance.workspace, name), prompts = async () => (await readFile(file('calls.log'), 'utf8')).match(/ prompt$/gm)?.length ?? 0;
+  await writeFile(file('fail-mode'), 'read-only');
+  await writeFile(file('calls.log'), '');
+  instance = await restart(t, instance, 'state-2');
+  const db = new DatabaseSync(ledgerPath(instance)); t.after(() => db.close());
+  db.prepare("UPDATE prefs SET value = json_set(value, '$.due', ?) WHERE key = ?").run(Date.now() - 1000, 'limit-wait:' + chat);
+  const refused = await until(instance, (e) => e.conversation === chat && e.type === 'error', cursor);
+  assert.match(refused.hit.data.message, /could not restore Read-only mode/);
+  await pause(1000); // five more checks
+  assert.equal(await prompts(), 0, 'the agent was sent the message outside its mode');
 });
 
 test('a Stop while the resume is still starting sends nothing', { timeout: 120000 }, async (t) => {
