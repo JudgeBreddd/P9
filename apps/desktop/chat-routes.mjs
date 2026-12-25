@@ -28,6 +28,7 @@ export const NEXT_ACTIONS = [
   'machinePeer',
   'moveState', 'moveAway', 'movePart', 'moveDone', 'movePut', 'moveCancel', 'moveLand',
   'handoff',
+  'switch',
   'asks',
   'answerAsk',
   'withdrawAsk',
@@ -110,6 +111,8 @@ export const NEXT_ACTIONS = [
   'memoryLimit',
   'stopCommand',
   'gitWriter',
+  'prWords',
+  'prDismissed',
   'profileSave',
   'profileRemove',
   'devices',
@@ -217,6 +220,10 @@ export const chatRoutes = (AGENT_IDS) => {
     heldText: ({ id: chat, held, text, was }) => uuid(chat) && uuid(held) && typeof text === 'string' && text.length <= 100000 && typeof was === 'string' && was.length <= 100000 && ['POST', `/chat/${chat}/held-text`, { held, text, was }], // A2 step 3: edit a queued one
     stop: ({ id: chat, close, ...rest }) => uuid(chat) && (close === undefined || close === true) && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop`, ...(close ? [{ close }] : [])],
     handoff: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/handoff`],
+    // The chat goes on with another agent, or with a provider profile's model (named only with a profile). The daemon checks the rest.
+    switch: ({ id: chat, provider, profile, model, ...rest }) => uuid(chat) && typeof provider === 'string' && provider.length <= 100 && !Object.keys(rest).length
+      && (profile === undefined ? model === undefined : typeof profile === 'string' && profile.length <= 100 && typeof model === 'string' && model.length <= 200)
+      && ['POST', `/chat/${chat}/switch`, { provider, ...(profile !== undefined && { profile, model }) }],
     // Provider profiles (threat model "Provider profiles"): the daemon checks the body and never sends a key back.
     profiles: () => ['GET', '/profiles'],
     profileSave: body => ['POST', '/profiles', body],
@@ -260,6 +267,11 @@ export const chatRoutes = (AGENT_IDS) => {
     delegation: body => !Object.keys(body).length ? ['GET', '/delegation'] : ['POST', '/delegation', body],
     // Settings > New chats start in: {} reads them, anything else saves them (the daemon checks the shape).
     newChatDefaults: body => !Object.keys(body).length ? ['GET', '/start-defaults'] : ['POST', '/start-defaults', body],
+    // Settings > Git: {} reads the words marked as personal in a pull request, { words } saves them.
+    prWords: body => !Object.keys(body).length ? ['GET', '/pr-words'] : typeof body.words === 'string' && Object.keys(body).length === 1 && ['POST', '/pr-words', body],
+    // A pull request's view: what was dismissed in it, or with key and on, one more or one less (the daemon checks the shape).
+    prDismissed: ({ repo, number, key, on, ...rest }) => typeof repo === 'string' && Number.isSafeInteger(number) && !Object.keys(rest).length
+      && (key === undefined && on === undefined ? ['GET', `/pr-dismissed?repo=${encodeURIComponent(repo)}&number=${number}`] : ['POST', '/pr-dismissed', { repo, number, key, on }]),
     // Settings > Git: {} reads who writes commit and PR text, anything else saves it (the daemon checks the shape).
     gitWriter: body => !Object.keys(body).length ? ['GET', '/git-writer'] : ['POST', '/git-writer', body],
     // Settings > Notices: {} reads them, anything else saves them (the daemon checks the shape).

@@ -46,8 +46,8 @@ import { git } from './folder-copy.mjs';
 import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
-import { FRONT_NAME, PROVIDER_RULE, modeUnder } from './agents.mjs';
-import { HANDOVER, HANDOVER_END, HANDOVER_MAX, agentKey, agentLabel, handover } from './handover.mjs';
+import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
+import { HANDOVER, HANDOVER_END, HANDOVER_MAX, agentLabel, handover } from './handover.mjs';
 import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -1245,10 +1245,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Read on resume (lastOf, below) and by list_chats' model (gauge), so neither shows a helper's model.
   const gauge = (id) => {
     if (!gauges.has(id)) {
-      const newest = (type, has) => { try { return JSON.parse(db.prepare(`SELECT data FROM events WHERE conversation = ? AND type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, type, has)?.data ?? 'null'); } catch { return null; } };
-      const config = newest('config', '"model"');
+      const newest = (type, has, after = 0) => { try { return JSON.parse(db.prepare(`SELECT data FROM events WHERE conversation = ? AND cursor > ? AND type = ? AND instr(data, ?) > 0${type === 'config' ? helperConfig : ''} ORDER BY cursor DESC LIMIT 1`).get(id, after, type, has)?.data ?? 'null'); } catch { return null; } };
+      // Of the agent it is on now: a switch starts the model, the effort and the context meter again.
+      const since = switchedAt(id), config = newest('config', '"model"', since);
       gauges.set(id, { model: config?.model?.current ?? null, effort: config?.pickers?.find?.((o) => o.category === 'thought_level')?.current ?? null,
-        context: contextOf(newest('update', '"usage_update"')), fold: undefined });
+        context: contextOf(newest('update', '"usage_update"', since)), fold: undefined });
     }
     // Row 716: spent is what the chat has used so far (its turns' tokens, its reported cost), topped up from the ledger on each read.
     const kept = gauges.get(id), { into, usage } = ledger.spent(id, kept.fold);
@@ -4008,9 +4009,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (session?.tasks?.size) return refused(409, 'tasks-running');
         const no = profile ? null : noRoom(limits, to);
         if (no) return { ...refused(409, 'provider-refused'), ...no };
-        const tier = TIER[c.provider][api.info(id).mode ?? lastOf(id, 'mode')?.name] ?? TIER[c.provider][Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === START[c.provider])];
-        const mode = modeUnder(to, tier, offered);
-        return mode === undefined ? refused(409, 'mode-refused') : { c, was, mode, narrowed: TIER[to][mode] < tier };
+        const said = api.info(id).mode ?? lastOf(id, 'mode')?.name;
+        const fromMode = TIER[c.provider][said] === undefined ? Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === START[c.provider]) : said, tier = TIER[c.provider][fromMode];
+        // A switch straight back to the agent the chat just left, with nothing sent to the one between (a cancelled
+        // switch): the chat gets the mode it had there, not the narrower one the agent between could offer.
+        let back; try { back = JSON.parse(db.prepare("SELECT json_set(json_remove(data, '$.handover'), '$.cursor', cursor) AS data FROM events WHERE conversation = ? AND type = 'switched' AND json_valid(data) ORDER BY cursor DESC LIMIT 1").get(id)?.data ?? 'null'); } catch { back = null; }
+        const undo = back && agentKey(back.from, back.fromProfile) === toKey && modesIn(to, offered).includes(back.fromMode)
+          && !db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? LIMIT 1").get(id, back.cursor);
+        const mode = undo ? back.fromMode : modeUnder(to, tier, offered);
+        return mode === undefined ? refused(409, 'mode-refused') : { c, was, mode, fromMode, narrowed: TIER[to][mode] < tier };
       };
       let plan = check();
       if (plan.status) return plan;
@@ -4022,7 +4029,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           plan = check();
           if (plan.status) return plan;
         }
-        const { c, was, mode, narrowed } = plan;
+        const { c, was, mode, fromMode, narrowed } = plan;
         flushChunks(id);
         // Each agent the chat ran on keeps its session for a switch back, with how far into the chat it has seen. The
         // agent it leaves has seen up to here once it took its handover in. One that did not has seen no more than
@@ -4047,7 +4054,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
         const model = lastOf(id, 'config')?.model, fromModel = model?.options?.find?.((o) => o.value === model.current)?.name ?? model?.current;
         const data = { from: c.provider, to, ...(was && { fromProfile: { id: was.id, name: was.name, model: was.model } }), ...(typeof fromModel === 'string' && fromModel && { fromModel }), ...(profile && { profile }),
-          mode, ...(narrowed && { narrowed: true }), by, ...(session && { resumes: true }), ...(text && { handover: text }) };
+          mode, ...(fromMode && { fromMode }), ...(narrowed && { narrowed: true }), by, ...(session && { resumes: true }), ...(text && { handover: text }) };
         const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'), drop = db.prepare('DELETE FROM prefs WHERE key = ?');
         // One write: the chat's agent, its session, its profile, the sessions kept and the handover owed change together or not at all.
         const written = emit(id, 'switched', data, () => {
@@ -4449,6 +4456,30 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const v = { provider: p, model: p === null ? null : body.model !== undefined ? body.model : kept.model ?? null, effort: p === null ? null : body.effort !== undefined ? body.effort : kept.effort ?? null, style: body.style ?? was.style };
       db.prepare("INSERT INTO prefs (key, value) VALUES ('git-writer', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v));
       return { status: 200, body: api.gitWriter() };
+    },
+    // Settings > Git: the person's own words the pull request view marks as personal, one a line. Only that view and that
+    // page read them: no agent tool, no log and nothing sent to GitHub has them (SECURITY.md § Pull request marks).
+    prWords: () => ({ words: db.prepare("SELECT value FROM prefs WHERE key = 'pr-words'").get()?.value ?? '' }),
+    setPrWords(body) {
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join() !== 'words' || typeof body.words !== 'string' || body.words.length > 5000) return refused(400, 'request-refused');
+      db.prepare("INSERT INTO prefs (key, value) VALUES ('pr-words', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(body.words);
+      return { status: 200, body: { ok: true } }; // not the words: the ledger keeps an answer for a week
+    },
+    // What the person dismissed in one pull request's view (github-marks.tsx): the page's hashes of a find and its line,
+    // never the text. As with the words, no agent tool reads or sets them.
+    // ponytail: the newest 2,000 for a pull request; one dropped past that is flagged again, never hidden.
+    prDismissed({ repo, number }) {
+      if (typeof repo !== 'string' || !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo) || !Number.isSafeInteger(number) || number < 1) return refused(400, 'request-refused');
+      return { status: 200, body: { keys: JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(`pr-dismissed:${repo.toLowerCase()}#${number}`)?.value ?? '[]') } };
+    },
+    setPrDismissed(body) {
+      const { repo, number, key, on, ...rest } = Object(body), was = api.prDismissed({ repo, number });
+      if (was.status !== 200 || typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key) || typeof on !== 'boolean' || Object.keys(rest).length) return refused(400, 'request-refused');
+      const keys = was.body.keys.filter((k) => k !== key), at = `pr-dismissed:${repo.toLowerCase()}#${number}`;
+      if (on) keys.push(key);
+      if (keys.length) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(at, JSON.stringify(keys.slice(-2000)));
+      else db.prepare('DELETE FROM prefs WHERE key = ?').run(at);
+      return { status: 200, body: { ok: true } };
     },
     // git-actions.mjs write: the writer for chat id now (Settings > Git, else the chat's own), with the style.
     gitWriterFor: (id) => { const g = api.gitWriter(); return g.provider ? g : ownWriter(id) && { ...ownWriter(id), style: g.style }; },

@@ -48,8 +48,10 @@ async function openTalk(t, { server, browser }, { talk = {}, pull = {}, answer, 
     try { await dialog.getByRole('tab', { name: /^Comments/ }).waitFor({ timeout: 3000 }); break; } catch (e) { if (!left) throw e; }
   }
   const tab = (name) => dialog.getByRole('tab', { name: new RegExp('^' + name) }).click();
-  assert.equal(await page.evaluate(() => window.reads), 0, 'read only once the tab is opened');
+  // A pull request's are read at once (the personal info check counts them), an issue's once the tab is opened.
+  if (pull.kind === 'issue') assert.equal(await page.evaluate(() => window.reads), 0); else await page.waitForFunction(() => window.reads === 1);
   await tab('Comments');
+  await page.waitForFunction(() => window.reads === 1);
   const shot = async (name) => { await still(page); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   const at = (id) => dialog.locator(`[data-thread="${id}"]`), up = (id) => dialog.locator(`[data-comment="${id}"]`).getByRole('button', { name: /^Agree with this comment/ });
   return { page, errors, dialog, link, tab, shot, at, up, box: dialog.getByRole('region', { name: 'New comment' }), acts: () => page.evaluate(() => window.acts), replies: (...r) => page.evaluate((r) => window.replies.push(...r), r) };

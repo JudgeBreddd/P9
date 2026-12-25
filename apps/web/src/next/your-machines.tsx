@@ -1,5 +1,5 @@
 // Settings > Your machines: shows every machine on this client with its mono icon, status, version check,
-// Hold switch, unlinking, and linking a machine: over ssh or with a 6-digit code in the window (link-machine.tsx), with the code on a signed-in phone.
+// Hold (coming soon), unlinking, and linking a machine: over ssh or with a 6-digit code in the window (link-machine.tsx), with the code on a signed-in phone.
 // Lazy-loaded inside Settings so startup JS carries none of it.
 import * as React from "react"
 import { CircleHelpIcon } from "lucide-react"
@@ -24,6 +24,7 @@ type PendingOutbound = { requestId: string; code: string; peerName: string; peer
 const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openDocs?: (section: string) => Promise<unknown>; server?: () => Promise<{ host?: string } | null> } }).p9
 const GUIDE = "https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md#your-machines"
 const HELP = "How to link a machine"
+const HOLD_SOON = "Keeps this machine out of new-chat choices."
 const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 
 // Said in place of the buttons in a window that another machine opened here through a link: this machine refuses it those.
@@ -33,6 +34,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const [cat, setCat] = React.useState<MachineCatalog | null>(null)
   const [list, setList] = React.useState<MachineEntry[]>([])
   const [busy, setBusy] = React.useState<Record<string, boolean>>({})
+  const [soon, setSoon] = React.useState("") // the machine whose Hold was clicked
   const [note, setNote] = React.useState("")
   const [links, setLinks] = React.useState<LinkRecord[]>([])
   const [requests, setRequests] = React.useState<LinkRequest[]>([])
@@ -173,14 +175,6 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const busyLinking = linking || running(ssh.job)
   const cut = list.filter((m) => linkedIds.has(m.id) && lost.includes(m.address))
 
-  const toggleHold = async (m: MachineEntry, hold: boolean) => {
-    setBusy((b) => ({ ...b, [m.id]: true }))
-    setNote("")
-    const r = await cat.setHold(m.id, hold)
-    setBusy((b) => ({ ...b, [m.id]: false }))
-    if (!r.ok) setNote(`Could not update Hold on ${m.name}: ${r.error || "no answer from P9"}.`)
-  }
-
   const recheck = async (m: MachineEntry) => {
     setBusy((b) => ({ ...b, [m.id]: true }))
     setNote("")
@@ -304,27 +298,27 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         const statusClass = m.status === "connected" ? "text-success"
           : m.status === "outdated" || m.status === "offline" ? "text-destructive"
           : "text-muted-foreground"
-        const linked = linkedIds.has(m.id)
+        const linked = linkedIds.has(m.id), removable = !m.local && !(reads && linked)
         return (
           <Row key={m.id} title={m.name} note={m.local ? noLocal() ? "The machine this window works on" : "This computer" : m.address}>
-            <div data-slot="machine-row" data-machine={m.id} data-status={m.status} className="flex flex-wrap items-center gap-3">
+            <div data-slot="machine-row" data-machine={m.id} data-status={m.status} className={"flex flex-wrap items-center gap-3" + (soon === m.id && !removable ? " max-md:pb-2" : "")}>
               <MachineIcon icon={m.icon} kind={m.kind} className="size-4" />
               <span data-slot="machine-status" className={"text-xs font-medium " + statusClass}>{statusText}</span>
               {m.status === "connected" && (
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Checkbox
-                    aria-label={"Hold " + m.name}
-                    checked={m.hold}
-                    disabled={!!busy[m.id]}
-                    onCheckedChange={(v) => void toggleHold(m, !!v)}
-                  />
-                  <span>Hold</span>
-                </label>
+                // The message hangs under the box, so a click moves no control.
+                <div className="relative">
+                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    {/* Nothing reads Hold yet, so a click says so: the box stays unticked and a saved value stays as it is. */}
+                    <Checkbox aria-label={"Hold " + m.name} checked={false} onCheckedChange={() => setSoon(m.id)} />
+                    <span>Hold</span>
+                  </label>
+                  {soon === m.id && <span data-slot="machine-hold-soon" role="status" title={HOLD_SOON} className="absolute top-full right-0 text-xs whitespace-nowrap text-muted-foreground">Coming soon<span className="sr-only">. {HOLD_SOON}</span></span>}
+                </div>
               )}
               {(m.status === "outdated" || m.status === "offline") && (
                 <Button variant="outline" size="sm" disabled={!!busy[m.id]} onClick={() => void recheck(m)}>Recheck</Button>
               )}
-              {!m.local && !(reads && linked) && (
+              {removable && (
                 <Button variant="ghost" size="sm" disabled={!!busy[m.id]} aria-label={(linked ? "Unlink machine " : "Remove machine ") + m.name} onClick={() => void removeOrUnlink(m)}>
                   {linked ? "Unlink" : "Remove"}
                 </Button>
