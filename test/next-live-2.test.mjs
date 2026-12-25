@@ -3791,7 +3791,7 @@ async function noChatPicked(browser, server) {
       if (action === 'list') { window.asked++; await held; return { status: 200, body: { conversations: kept('chats', '[]'), lists: {} } }; }
       if (action === 'projects') return { status: 200, body: { projects: [] } };
       if (action === 'newChatDefaults') return { status: 200, body: {} };
-      if (action === 'create') { window.made = body; return { status: 201, body: { conversation: 'new-1' } }; }
+      if (action === 'create') { window.made = body; await new Promise((r) => { window.answer = r; }); return { status: 201, body: { conversation: 'new-1' } }; }
       if (action === 'prompt') { window.sent.push(body); return { status: 202, body: {} }; }
       if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor } };
       if (action === 'events') return new Promise((r) => { poll = r; flush(); });
@@ -3862,8 +3862,11 @@ test('/next: words typed while the first chat list loads are in the box of the c
   await box.pressSequentially('For the new one');
   await page.getByRole('button', { name: /^New chat/ }).first().click();
   await page.evaluate(() => window.give());
-  await page.waitForFunction(() => window.made);
-  await has('For the new one', 'New chat takes them');
+  await page.waitForFunction(() => window.answer);
+  await has('For the new one', 'they stay in view while it is made');
+  await box.pressSequentially(', and on');
+  await page.evaluate(() => window.answer());
+  await has('For the new one, and on', 'New chat takes them');
   await page.getByText('Last chat', { exact: true }).first().click();
   await has('', 'and the other chat\'s box stays empty');
 });
@@ -3885,6 +3888,38 @@ test('/next: a chat that came in by itself stays open, with the words typed in i
   await has('', 'the second one has its own box');
   await page.getByText('First one', { exact: true }).first().click();
   await has('Typed in the first one', 'and they are the first one\'s');
+});
+
+test('/next: with a linked machine off, words typed with no chat open wait for New chat, and a chat shown by itself stays', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const { page, box, has, load } = await noChatPicked(browser, server);
+  await page.addInitScript(() => {
+    localStorage.setItem('p9-machines', JSON.stringify([{ id: 'laptop', address: 'https://laptop.tailnet.ts.net', name: 'Work Laptop', kind: 'laptop', icon: 'laptop' }]));
+    window.p9.machineChat = async () => ({ status: 503, body: { error: 'unreachable' } });
+  });
+  await load();
+  await page.getByText('Chat live').waitFor();
+  await page.evaluate(() => window.say('other-1', 'First one'));
+  await page.getByText('First one', { exact: true }).first().waitFor();
+  await page.waitForTimeout(200);
+  await box.fill('Typed in the first one');
+  await page.evaluate(() => window.say('other-2', 'Second one'));
+  await page.getByText('Second one', { exact: true }).first().waitFor();
+  await has('Typed in the first one', 'the page stays on it');
+  await page.evaluate(() => sessionStorage.setItem('chats', '[]'));
+  await box.fill('');
+  await page.waitForTimeout(600);
+  await page.reload();
+  await page.getByText('Chat live').waitFor();
+  await box.fill('For a new chat');
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.say('other-1', 'First one'));
+  await page.getByText('First one', { exact: true }).first().click();
+  await has('', 'a chat picked keeps its own box');
+  await page.getByRole('button', { name: /^New chat/ }).first().click();
+  await page.waitForFunction(() => window.answer);
+  await page.evaluate(() => window.answer());
+  await has('For a new chat', 'New chat takes them');
 });
 
 // The box with no chat open is the new chat's once it opens: words typed before or after New chat is pressed stay in it.

@@ -1345,26 +1345,27 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
   // Words typed (or kept) with no chat open go to the chat the first list opens, after its own draft, in the draw that
-  // shows it. With no chats they stay, kept as "". A New chat being made takes them itself (onReplaced).
-  const makingChat = !!(snap as { live?: { making?: boolean } }).live?.making
+  // shows it. Once: with none opened (no chats, or a New chat waits for them) they stay in the box of no chat.
+  const listDrawn = React.useRef(false)
   React.useLayoutEffect(() => {
-    const w = drafts[""], id = snap.activeChatId ?? (chatsIn === false ? undefined : chats[0]?.id)
-    if (!keptIds || !liveReady || makingChat || !w || !id) return
-    typedRef.current = false
-    setDrafts(({ "": _, ...all }) => {
+    if (listDrawn.current || !keptIds || !liveReady) return
+    listDrawn.current = true
+    const w = drafts[""], id = snap.activeChatId
+    if (w && id) setDrafts(({ "": _, ...all }) => {
       const was = all[id]
       return { ...all, [id]: !was || empty(was) ? { ...was, ...w } : { ...was, text: [was.text, w.text].filter(Boolean).join("\n"), names: [...(was.names ?? []), ...(w.names ?? [])] } }
     })
   })
   // The chat shown because it is the only one, or the first, is opened, so the next one to come in does not take its place.
-  const showsUnopened = !pane && isLive && liveReady && chatsIn !== false && !snap.activeChatId && !makingChat && activeChat?.id
+  // Not under a project's page, which opening a chat closes.
+  const showsUnopened = !pane && isLive && liveReady && !snap.activeChatId && !projectPage && activeChat?.id
   React.useEffect(() => { if (showsUnopened) store.selectChat(showsUnopened) }, [showsUnopened, store])
   React.useEffect(() => {
-    if (!keptIds || !liveReady || liveError || chatsIn === false || makingChat) return
+    if (!keptIds || !liveReady || liveError || chatsIn === false) return
     setKeptIds(null)
     const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => id && !have.has(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
-  }, [keptIds, liveReady, liveError, chatsIn, makingChat, chats])
+  }, [keptIds, liveReady, liveError, chatsIn, chats])
   const keptWas = React.useRef<Record<string, Draft>>({})
   React.useEffect(() => {
     if (!keepDrafts) return
