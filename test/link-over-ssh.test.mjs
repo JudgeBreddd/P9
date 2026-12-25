@@ -6,13 +6,13 @@ import path from 'node:path';
 import os from 'node:os';
 import { connect } from 'node:net';
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { remoteDeps, remoteMode, sshCall } from '../apps/desktop/remote.mjs';
+import { CONTROL_DIR, remoteDeps, remoteMode, sshCall } from '../apps/desktop/remote.mjs';
 import { connectWindows, powershell, START } from '../apps/desktop/remote-windows.mjs';
 import { asksPassword, createLinkOverSsh } from '../apps/server/link-over-ssh.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
@@ -306,8 +306,14 @@ test('Link over ssh that stops for a reason P9 has no words for gives a short co
   };
   const stops = (error) => createLinkOverSsh({ root, ssh: program, machine: { read: () => { throw error; } } });
   // A system error: its code. The path in its message stays out.
-  assert.deepEqual(await end(stops(Object.assign(new Error("ENOENT: no such file or directory, open '/srv/someone/secret'"), { code: 'ENOENT' }))),
+  const logged = [], say = console.error;
+  console.error = (line) => logged.push(String(line));
+  t.after(() => { console.error = say; });
+  assert.deepEqual(await end(stops(Object.assign(new Error("ENOENT: no such file or directory, open '/srv/someone/secret'"), { code: 'ENOENT', syscall: 'spawn /srv/someone/secret', path: '/srv/someone/secret' }))),
     { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' });
+  // The log says which system call it was, and no path or file name.
+  assert.deepEqual(logged.map((line) => JSON.parse(line)), [{ event: 'P9_LINK_FAILED', phase: 'connecting', code: 'ENOENT', call: 'spawn' }]);
+  console.error = say;
   assert.deepEqual(await end(stops(new Error('timeout'))), { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'timeout' });
   // Anything longer than one word is not shown at all.
   assert.deepEqual(await end(stops(new Error('could not read /srv/someone/file from box.example.net at 100.64.0.9'))),
@@ -316,6 +322,17 @@ test('Link over ssh that stops for a reason P9 has no words for gives a short co
   const refused = createLinkOverSsh({ root, ssh: program, machine: { read: () => ({ id: randomUUID() }) }, address: { state: async () => ({ on: true, origin: 'https://a.example.net' }) },
     links: { list: () => ({ links: [] }), startRequest: async () => ({ status: 500 }), forgetRequest: () => {} } });
   assert.deepEqual(await end(refused), { phase: 'failed', error: 'link-failed', failedAt: 'linking', code: 'status-500' });
+  // The connection ends after it opened: P9 removes the tunnel's folder then, and the next request finds no file. That is a
+  // lost connection, not a file this machine lacks, so it must not come out as ENOENT.
+  const mine = () => readdirSync(CONTROL_DIR).filter((name) => name.startsWith('link-' + process.pid + '-'));
+  const drops = createLinkOverSsh({ root, ssh: program, machine: { read: () => ({ id: randomUUID() }) }, links: { list: () => ({ links: [] }) }, address: { state: async () => {
+    process.kill((await ssh.calls()).findLast((call) => call.argv.includes('exec cat >/dev/null')).pid);
+    for (const until = Date.now() + 10_000; mine().length && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(mine(), [], 'the tunnel\'s folder goes with its ssh');
+    await new Promise((resolve) => setTimeout(resolve, 100)); // the kept connection through it has closed by now
+    return { on: true, origin: 'https://a.example.net' };
+  } } });
+  assert.deepEqual(await end(drops), { phase: 'failed', error: 'link-failed', failedAt: 'linking', code: 'dropped' });
   // A failure P9 has words for carries no code.
   assert.equal((await end(createLinkOverSsh({ root, ssh: program + '-none' }))).code, undefined);
 });
@@ -762,8 +779,32 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
 
     await button('Link studio').click();
     await progress.waitFor();
-    job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' };
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ETIMEDOUT' };
     await failed.getByText('connecting to studio over SSH. Check that SSH can reach it').waitFor();
+    assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ETIMEDOUT (step: connecting)');
+    await failed.getByRole('button', { name: 'Dismiss' }).click();
+
+    // ENOENT is this machine's own missing file or program: at no step may the card send the user to the other machine.
+    // Any other code keeps the step's own advice; dropped is a connection that ended after it opened.
+    const HERE = 'P9 could not find a file or program it needs on this machine. Try again.';
+    for (const [failedAt, code, says] of [
+      ['installing', 'ENOENT', 'P9 stopped while installing on studio. ' + HERE],
+      ['installing', 'ETIMEDOUT', 'P9 stopped while installing on studio. Check that the machine is online and has room to install P9, then try again.'],
+      ['linking', 'ENOENT', 'P9 could not request a link from studio. ' + HERE],
+      ['connecting', 'dropped', 'P9 stopped while connecting to studio over SSH. Check that SSH can reach it, then try again.'],
+    ]) {
+      await button('Link studio').click();
+      await progress.waitFor();
+      job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt, code };
+      await failed.getByText(says, { exact: true }).waitFor();
+      assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ' + code + ' (step: ' + failedAt + ')');
+      await failed.getByRole('button', { name: 'Dismiss' }).click();
+    }
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' };
+    await failed.getByText('connecting to studio over SSH. ' + HERE).waitFor();
+    assert.doesNotMatch(await failed.innerText(), /SSH can reach/);
     assert.equal(await failed.locator('[data-slot="machine-link-failed-code"]').innerText(), 'Error code: ENOENT (step: connecting)');
     assert.equal(codes.length, sent, 'a catch-all failure waits for the user to choose the code');
     await shots('machine-link-ssh-fallback');

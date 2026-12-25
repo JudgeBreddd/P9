@@ -400,15 +400,16 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await rowServer.waitFor({ timeout: 20000 });
   await rowLaptop.waitFor({ timeout: 20000 });
 
-  // Both rows show their mono machine icons.
-  const serverIcon = rowServer.locator('[data-slot="thread-machine"] [data-slot="machine-icon"]');
-  const laptopIcon = rowLaptop.locator('[data-slot="thread-machine"] [data-slot="machine-icon"]');
-  await serverIcon.waitFor({ timeout: 10000 });
-  await laptopIcon.waitFor({ timeout: 10000 });
-  assert.equal(await serverIcon.getAttribute('data-icon'), 'server');
-  assert.equal(await laptopIcon.getAttribute('data-icon'), 'laptop');
-  assert.match(await serverIcon.locator('svg').getAttribute('class'), /text-muted-foreground/);
-  assert.doesNotMatch(await serverIcon.locator('svg').getAttribute('class'), /text-(red|orange|green|teal|sky|violet|pink)-/);
+  // Both rows show their muted machine names instead of symbols.
+  const serverName = rowServer.locator('[data-slot="thread-machine"]');
+  const laptopName = rowLaptop.locator('[data-slot="thread-machine"]');
+  await serverName.waitFor({ timeout: 10000 });
+  await laptopName.waitFor({ timeout: 10000 });
+  assert.equal((await serverName.textContent())?.trim(), 'Home Server');
+  assert.equal((await laptopName.textContent())?.trim(), 'Work Laptop');
+  assert.equal(await serverName.locator('svg').count(), 0);
+  assert.match(await serverName.getAttribute('class') ?? '', /text-muted-foreground/);
+  assert.doesNotMatch(await serverName.getAttribute('class') ?? '', /text-(red|orange|green|teal|sky|violet|pink)-/);
 
   // Asks from both machines show in the Asks panel; answering the laptop Ask delivers to Daemon B.
   // A harmless chat behind the panel: the other chats' transcripts hold the MCP env, which must stay out of the shots.
