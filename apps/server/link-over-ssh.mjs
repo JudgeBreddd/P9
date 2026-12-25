@@ -261,8 +261,8 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
         if (job.signal.aborted) return { phase: 'cancelled' };
         const known = /^(ssh|server)-[a-z0-9-]+$/.test(error.message);
         const code = String(error.code ?? error.message);
-        // call and file say what a system error was about (open desktop.json, spawn ssh): in this machine's log only, never on the card.
-        if (!known) console.error(JSON.stringify({ event: 'P9_LINK_FAILED', phase: state.phase, code: code.slice(0, 80), call: text(error.syscall, 40)?.split(' ')[0], file: text(error.path) && path.basename(error.path).slice(0, 80) }));
+        // call: which system call a system error came from (open, spawn, connect), its first word only: the rest can be a path or a name.
+        if (!known) console.error(JSON.stringify({ event: 'P9_LINK_FAILED', phase: state.phase, code: code.slice(0, 80), call: text(error.syscall, 40)?.split(' ')[0] }));
         // The card shows the code only when it is one short word (ENOENT, timeout): raw text can hold a path, a name or an address.
         return { phase: 'failed', failedAt: state.phase, error: known ? error.message : 'link-failed', code: known ? undefined : CODE.test(code) ? code : 'unknown', knownHosts: error.knownHosts ?? undefined, unlinked };
       }).then((end) => { set(end); ended = Date.now(); running = null; forgetPassword(host); });

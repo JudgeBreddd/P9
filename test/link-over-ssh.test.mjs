@@ -309,10 +309,10 @@ test('Link over ssh that stops for a reason P9 has no words for gives a short co
   const logged = [], say = console.error;
   console.error = (line) => logged.push(String(line));
   t.after(() => { console.error = say; });
-  assert.deepEqual(await end(stops(Object.assign(new Error("ENOENT: no such file or directory, open '/srv/someone/secret'"), { code: 'ENOENT', syscall: 'open', path: '/srv/someone/secret' }))),
+  assert.deepEqual(await end(stops(Object.assign(new Error("ENOENT: no such file or directory, open '/srv/someone/secret'"), { code: 'ENOENT', syscall: 'spawn /srv/someone/secret', path: '/srv/someone/secret' }))),
     { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'ENOENT' });
-  // This machine's own log says which call and which file, without the folder it is in.
-  assert.deepEqual(logged.map((line) => JSON.parse(line)), [{ event: 'P9_LINK_FAILED', phase: 'connecting', code: 'ENOENT', call: 'open', file: 'secret' }]);
+  // The log says which system call it was, and no path or file name.
+  assert.deepEqual(logged.map((line) => JSON.parse(line)), [{ event: 'P9_LINK_FAILED', phase: 'connecting', code: 'ENOENT', call: 'spawn' }]);
   console.error = say;
   assert.deepEqual(await end(stops(new Error('timeout'))), { phase: 'failed', error: 'link-failed', failedAt: 'connecting', code: 'timeout' });
   // Anything longer than one word is not shown at all.
