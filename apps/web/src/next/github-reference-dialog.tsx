@@ -36,6 +36,7 @@ export type ReferenceResult = {
   mergeState?: string | null
   conflictFiles?: string[] | null
   conflictFilesCut?: boolean
+  conflictBaseMissing?: boolean
   comments: { id: number; body: string; author: string; path?: string; at?: string | null; association?: string | null }[]
   commentsIncomplete: boolean
   author?: string
@@ -501,7 +502,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
         branchText = `${ahead} ahead of ${base}`
       }
     }
-    return { checksText, checksTone, readyText, readyTone, branchText, branchTone, conflicting, conflicts: item.conflictFiles ?? null }
+    return { checksText, checksTone, readyText, readyTone, branchText, branchTone, conflicting, conflicts: item.conflictFiles ?? null, base }
   }, [item, pull, branchInfo])
   // A P9 too old for this read has no such route: a linked machine's, or a phone's, answers a 404 with no word for it.
   const tooOld = art?.body?.error === "daemon-outdated" || (art?.status === 404 && !art.body?.error)
@@ -517,8 +518,9 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
   </div>
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col gap-3 max-sm:h-dvh max-sm:gap-2 max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
-        {/* With the whole conflict list open the tab's content keeps 120px: the list shrinks first, then the header scrolls. */}
+      <DialogContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col gap-3 has-[[data-all]]:overflow-y-auto max-sm:h-dvh max-sm:gap-2 max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl">
+        {/* With the whole conflict list open the tab's content keeps 120px: the list shrinks first, then the header scrolls, and in
+            a window too short for both the view itself scrolls, so nothing ends below its edge. */}
         <DialogHeader className="-mx-1 px-1 has-[[data-all]]:min-h-24 has-[[data-all]]:overflow-y-auto">
           <DialogTitle className="pr-8 break-words">{item ? <><span className="text-link">#{number}</span> {item.title}</> : `GitHub reference #${number}`}</DialogTitle>
           <DialogDescription render={<div />} data-slot="pr-header" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -541,6 +543,8 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, comments
             {frontStatus.branchText && <span data-slot="pr-status-branch" className={frontStatus.branchTone}>{frontStatus.branchText}</span>}
           </div>}
           {frontStatus?.conflicting && !!frontStatus.conflicts?.length && <Conflicts files={frontStatus.conflicts} cut={!!item?.conflictFilesCut} github={() => openLink(item!.url)} />}
+          {/* No list, and the server knows why: the base commit GitHub names is not in this folder yet. P9 does not fetch it. */}
+          {frontStatus?.conflicting && item?.conflictBaseMissing && <p data-slot="pr-conflicts-unlisted" className="pt-0.5 text-xs text-muted-foreground">The conflicting files can’t be listed until the latest {frontStatus.base} is fetched.</p>}
         </DialogHeader>
         {!answer && <p role="status">Reading GitHub…</p>}
         {answer && !item && <div>

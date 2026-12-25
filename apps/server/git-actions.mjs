@@ -923,7 +923,8 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   // The files a pull request conflicts in: a trial merge (git merge-tree --write-tree --name-only) of its head into the
   // base commit GitHub names. Never the local base branch, which is behind exactly when a conflict is new. The working tree
   // and index are untouched; the merged trees and blobs are written as loose objects (the same ones each time for one head
-  // and base), which git's own gc removes. string[] when both commits are in the checkout, else null.
+  // and base), which git's own gc removes. string[] when both commits are in the checkout; false when the head is and the
+  // base commit is not (the base moved on GitHub and nothing has fetched it: the view says so); else null.
   const OID40 = /^[0-9a-f]{40,64}$/;
   async function conflictFilesOf(id, baseOid, headOid) {
     if (!OID40.test(baseOid ?? '') || !OID40.test(headOid ?? '')) return null;
@@ -937,7 +938,10 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
     const r = await look(cwd, ['merge-tree', '--write-tree', '--name-only', baseOid, headOid]);
     if (r.code === 0) return [];
     const lines = r.stdout.split('\n'), files = [];
-    if (r.code !== 1 || !OID40.test(lines[0].trim())) return null;
+    if (r.code !== 1 || !OID40.test(lines[0].trim())) {
+      const here = async (oid) => (await look(cwd, ['cat-file', '-e', `${oid}^{commit}`])).code === 0;
+      return await here(headOid) && !await here(baseOid) ? false : null;
+    }
     for (let i = 1; i < lines.length; i++) {
       const f = lines[i].trim();
       if (!f) break;
@@ -1062,7 +1066,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
         repo, number: Number(number), kind, url: `https://github.com/${repo}/${kind === 'pull' ? 'pull' : 'issues'}/${number}`,
         title: value.title.slice(0, 500), state: det?.state ?? (value.state === 'open' ? 'OPEN' : 'CLOSED'),
         body: String(value.body ?? '').slice(0, 60_000), draft: det?.isDraft ?? value.draft === true,
-        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, checksState: det?.checks ?? null, mergeable: det?.mergeable ?? null, mergeState: det?.mergeState ?? null, ...(conflictFiles !== null && { conflictFiles: conflictFiles.slice(0, 50), ...(conflictFiles.length > 50 && { conflictFilesCut: true }) }), head: det?.headOid ?? null, base: det?.base ?? null,
+        canMerge: byChat && !!det?.methods.length && det.state === 'OPEN' && !det.isDraft, checks: det?.checkList ?? null, checksState: det?.checks ?? null, mergeable: det?.mergeable ?? null, mergeState: det?.mergeState ?? null, ...(conflictFiles && { conflictFiles: conflictFiles.slice(0, 50), ...(conflictFiles.length > 50 && { conflictFilesCut: true }) }), ...(conflictFiles === false && { conflictBaseMissing: true }), head: det?.headOid ?? null, base: det?.base ?? null,
         // By time, both kinds together: what a later comment says of a finding counts, an earlier one's does not.
         comments: [...(comments ?? []), ...(inline ?? [])].sort((a, b) => (a.at ?? '~') < (b.at ?? '~') ? -1 : (a.at ?? '~') > (b.at ?? '~') ? 1 : 0), commentsIncomplete: comments === null || inline === null || pages > 1 || inline.length === 30,
         author: String(value.user?.login ?? '').slice(0, 100), opened: when(value.created_at), updated: when(value.updated_at), closed: when(value.closed_at),
