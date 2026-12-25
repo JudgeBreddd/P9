@@ -38,5 +38,6 @@ export const WHATS_NEW = {
     "With machines linked, a chip in the message box picks where a new chat runs. Hold in Settings keeps a machine out.",
     "GitHub page: make an issue there. An issue's view edits, labels, assigns, closes and reopens it, or starts a chat on it.",
     "With P9 open in two windows, a chat you clear or open in one leaves the bell in the other too.",
+    "Pull and Switch to main no longer replace an ignored file such as .env: they stop and name it.",
   ],
 };
