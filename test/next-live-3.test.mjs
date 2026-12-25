@@ -5692,8 +5692,9 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   const { server, browser } = await openDist(t);
   const W = [1, 2, 3].map(n => `7777777${n}-7777-4777-8777-777777777777`), MINE = '66666666-6666-4666-8666-666666666666';
   const SCHEDS = [{ id: MINE, text: 'Summarise the day', by: 'you', paused: false, chat: A, nextRun: new Date(Date.now() + 7200000).toISOString() }];
-  const open = async (list, { sprints = [{ lead: list[0].id, title: 'Sprint 1', workers: [], files: [] }], refuse = [], hidden = [] } = {}) => {
+  const open = async (list, { sprints = [{ lead: list[0].id, title: 'Sprint 1', workers: [], files: [] }], refuse = [], hidden = [], onCode } = {}) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    if (onCode) await page.route(CLICK_CODE, onCode);
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(({ LIST, HISTORY, SCHEDS, sprints, refuse, hidden }) => {
       localStorage.setItem('p9-next-workspace-card', JSON.stringify(hidden));
@@ -5793,16 +5794,39 @@ test('/next: the macro card says why command macros cannot run and a damaged mac
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT macro-library ' + (await d.page.screenshot()).toString('base64'));
   assert.deepEqual(d.errors, []);
   // Every worker stopped: the label says the lead goes too, and it does, after the workers.
+  // Pressed twice while the code that archives is still loading: the first press does it all once the code comes, the second sends nothing.
+  let letGo, askedCode = 0; const loaded = new Promise(r => { letGo = r; });
   const all = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
-    ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))]);
+    ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))],
+  { onCode: async route => { askedCode++; await loaded; await route.continue(); } });
   const clear4 = all.page.locator('[data-slot="workspace-workers-clear"]');
   await clear4.waitFor({ timeout: 15000 });
   assert.equal(await clear4.innerText(), 'Clear 2 stopped and this chat');
   assert.match(await clear4.getAttribute('title'), /then this lead chat/);
-  await clear4.click();
-  await waitFor(async () => (await all.calls('archiveChat')).length === 3, 'the workers and the lead were archived');
+  await clear4.click(); await clear4.click();
+  await waitFor(() => askedCode === 1, 'the press asks for the code');
+  await all.page.waitForTimeout(300);
+  assert.deepEqual(await all.calls('archiveChat'), [], 'held: nothing sent yet');
+  letGo();
+  await all.page.getByText('Archived 3 chats').waitFor({ timeout: 10000 });
+  await all.page.waitForTimeout(300);
   assert.deepEqual((await all.calls('archiveChat')).map(b => b.id), [V[0], V[1], A]);
   assert.deepEqual(all.errors, []);
+  // That code does not load: the note says so and nothing is sent; pressed again once it can load, it clears them.
+  const lost = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
+    ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))],
+  { onCode: route => route.abort() });
+  const clear6 = lost.page.locator('[data-slot="workspace-workers-clear"]');
+  await clear6.click({ timeout: 15000 });
+  await lost.page.getByText(`That did not work: 2 chats were not archived (${NOT_LOADED}). This lead chat stays while a worker is left.`, { exact: true }).waitFor({ timeout: 10000 });
+  assert.deepEqual(await lost.calls('archiveChat'), [], 'nothing sent');
+  assert.equal(await clear6.innerText(), 'Clear 2 stopped and this chat', 'the button is still there');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT clear-not-loaded ' + (await lost.page.screenshot()).toString('base64'));
+  await lost.page.unrouteAll();
+  await clear6.click();
+  await lost.page.getByText('Archived 3 chats').waitFor({ timeout: 10000 });
+  assert.deepEqual((await lost.calls('archiveChat')).map(b => b.id), [V[0], V[1], A]);
+  assert.deepEqual(lost.errors, []);
   // Every worker stopped but one refuses its archive: the lead is not tried, and the note says it stays.
   const kept = await open([...LIST.map(x => (x.id === A ? { ...x, sprintClosed: true } : x)),
     ...V.slice(0, 2).map((id, i) => ({ id, provider: 'codex', title: `Helper ${i + 1}`, folder: '/w', project: 'p1', created: T0, used: T0 - i, state: 'stopped', parent: A }))], { refuse: [V[0]] });
