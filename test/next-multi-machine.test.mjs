@@ -553,9 +553,9 @@ test('a new chat for a named project starts on the machine that project is on an
   assert.equal(await multi.addChat({}), 'far4'); // no project: the machine showing
 });
 
-test('skills: a project\'s go to its machine, the ones for all projects to this P9 or the machine named, and Browse fits only this P9\'s', async () => {
-  const sent = [], store = (name, project) => ({ start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true,
-    getState: () => ({ chats: [{ id: 'c-' + name }], activeChatId: null, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: {} }), addSkill: (...a) => { sent.push([name, ...a]); } });
+test('skills and the bell\'s x: a project\'s go to its machine, the ones for all projects to this P9 or the machine named, and Browse fits only this P9\'s', async () => {
+  const sent = [], cleared = [], store = (name, project) => ({ start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true,
+    getState: () => ({ chats: [{ id: 'c-' + name }], activeChatId: null, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: {} }), addSkill: (...a) => { sent.push([name, ...a]); }, dismissUnseen: (id) => { cleared.push([name, id]); } });
   const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
   const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {} },
     { createStore: () => store('far', 'p-far') });
@@ -565,6 +565,8 @@ test('skills: a project\'s go to its machine, the ones for all projects to this 
   for (const id of ids) multi.addSkill(id, '/s');
   assert.deepEqual(sent, [['here', null, '/s'], ['far', null, '/s'], ['here', 'p-here', '/s'], ['far', 'p-far', '/s']]);
   assert.deepEqual(ids.map((id) => multi.skillsHere(id)), [true, false, true, false]);
+  for (const id of ['c-here', 'c-far']) multi.dismissUnseen(id); // the bell's x: each on its own machine
+  assert.deepEqual(cleared, [['here', 'c-here'], ['far', 'c-far']]);
 });
 
 test('expandAddress: a bare MagicDNS name or a scheme-less ts.net name becomes an https address; nothing else gets looser', () => {

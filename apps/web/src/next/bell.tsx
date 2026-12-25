@@ -1,8 +1,9 @@
 // The bell and the Notification Center: chats that need
 // you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
 // opens and shuts it, as the old palette's key. A finished or failed chat's x clears its unseen mark, so the side bar's
-// too; Dismiss all does that for each of them and for the kept notices, and leaves what is still true. A finished worker
-// under a front chat has no row, since that chat reports it; a failed one has. A chat row opens that chat in Chat focus; a notice row opens its
+// too; Dismiss all does that for each of them and for the kept notices, and leaves what is still true (a remote's missing
+// setup too, which has its own x). A finished worker under a front chat has no row, since that chat reports it; a failed one
+// has, and one under an archived chat, which is told nothing. A chat row opens that chat in Chat focus; a notice row opens its
 // one-notice window (the old kind 'alert'), whose Back and Dismiss return here. A notice says how long ago it happened
 // (its clock time on hover); one that asks for a restart of P9 has a Restart P9 button where this window can restart it.
 import * as React from "react"
@@ -18,7 +19,7 @@ import { ago } from "./live-store.mjs"
 import { serviceNote } from "../wiz-err.mjs"
 import { keyText } from "./keys.mjs"
 
-type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null; front?: boolean; parentId?: string | null }
+type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null; front?: boolean; archived?: boolean; parentId?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
 const when = (a: Notice) => { const t = ago(a.at); return t === "now" ? "just now" : t + " ago" }
 // A remote's setup notice dismissed stays dismissed for those commands (helpers.mjs setupStep), as on the old screen.
@@ -50,12 +51,15 @@ export function Bell({ chats, open: openChat, clear, cmds }: { chats: Chat[]; op
     ...(old ? [{ key: "waiting", title: (old === 1 ? "1 item" : old + " items") + " in " + folder, sub: "waiting", at: null }] : []),
   ]
   const byId = new Map(chats.map((c) => [c.id, c]))
-  const reported = (c?: Chat, seen = new Set<string>()): boolean => !!c?.parentId && !seen.has(c.id) && (!!byId.get(c.parentId)?.front || reported(byId.get(c.parentId), seen.add(c.id)))
+  const reported = (c: Chat, seen = new Set<string>()): boolean => {
+    const up = seen.has(c.id) ? undefined : byId.get(c.parentId ?? "")
+    return !!up && !up.archived && (!!up.front || reported(up, seen.add(c.id)))
+  }
   const ended = [
     ...chats.filter((c) => c.unseen === "failed" && c.state !== "needs-review").map((c) => ({ c, title: `${c.agent} failed` })),
     ...chats.filter((c) => c.unseen === "done" && c.state !== "needs-review" && !reported(c)).map((c) => ({ c, title: `${c.agent} finished` })),
   ]
-  const rows = [...needs, ...ended]
+  const rows = [...needs, ...ended], clearable = kept.filter((a: Notice) => a.kind !== "remote setup")
   const setup = useSetupRow() // the Set up row, while a setup check fails (setup-open.tsx)
   const n = rows.length + items.length + (setup ? 1 : 0) + kept.length
   React.useEffect(() => { if (shown) waiting.reload() }, [shown]) // the center reads the folder fresh when it opens
@@ -150,8 +154,8 @@ export function Bell({ chats, open: openChat, clear, cmds }: { chats: Chat[]; op
               ))}
             </ul>
           )}
-          {ended.length + kept.length > 0 && (
-            <Button variant="outline" size="sm" className="justify-self-end" onClick={() => { ended.forEach(({ c }) => clear(c.id)); kept.forEach(drop) }}>Dismiss all</Button>
+          {ended.length + clearable.length > 0 && (
+            <Button variant="outline" size="sm" className="justify-self-end" onClick={() => { ended.forEach(({ c }) => clear(c.id)); clearable.forEach(drop) }}>Dismiss all</Button>
           )}
         </DialogContent>
       </Dialog>
