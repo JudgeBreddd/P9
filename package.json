@@ -59,7 +59,7 @@
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
-    "@astrojs/react": "7.1.9",
+    "@astrojs/react": "7.1.11",
     "@base-ui/react": "1.9.0",
     "@codemirror/autocomplete": "6.20.3",
     "@codemirror/commands": "6.11.1",
@@ -127,7 +127,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@xterm/xterm": "6.1.0-beta.340",
-    "astro": "7.4.14",
+    "astro": "7.5.3",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "electron": "45.6.1",
