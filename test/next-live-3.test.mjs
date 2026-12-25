@@ -2262,6 +2262,65 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   assert.deepEqual(errors, []);
 });
 
+test('/next: the project switcher, model menu and command list by keyboard: the arrows, Home and End move the row a screen reader hears, Enter picks, Escape hands focus back', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    const lists = { claude: { state: 'ok', at: 1, def: { model: 'm1', pickers: {} }, model: { current: 'm1', options: [1, 2, 3, 4].map((n) => ({ value: 'm' + n, name: 'Model ' + n })) }, pickers: [] } };
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', short: 'Claude', first: 'Manual', modes: [] }] } };
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'projects') return { status: 200, body: { projects: [1, 2, 3].map((n) => ({ id: 'p' + n, name: 'Project ' + n, folder: '/w' + n })) } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
+  // The row the search box names to a screen reader, which is also the one drawn as selected; focus stays in the box.
+  const on = async (key, box, row) => {
+    await page.keyboard.press(key);
+    await page.waitForFunction(({ box, row }) => { const a = document.activeElement, r = document.getElementById(a?.getAttribute('aria-activedescendant'));
+      return a.getAttribute('aria-label') === box && a.getAttribute('role') === 'combobox' && r?.getAttribute('role') === 'option' && r.getAttribute('aria-selected') === 'true' && r.innerText.trim().startsWith(row); }, { box, row }, { timeout: 5000 })
+      .catch(async () => assert.fail(`${box}: ${key} should land on ${row}, not ` + await page.evaluate(() => document.activeElement.outerHTML.slice(0, 300))));
+  };
+  const focused = (l) => l.evaluate((el) => new Promise((ok) => { const end = Date.now() + 5000, look = () => (document.activeElement === el || Date.now() > end ? ok(document.activeElement === el) : setTimeout(look, 30)); look(); }));
+  const box = (name) => page.getByRole('combobox', { name });
+
+  const projects = page.getByRole('button', { name: 'Switch project' });
+  await projects.click();
+  await box('Search projects').waitFor();
+  assert.equal(await focused(box('Search projects')), true, 'the project switcher opens with its search box ready');
+  for (const [key, row] of [['ArrowDown', 'All projects'], ['ArrowDown', 'Project 1'], ['ArrowUp', 'All projects'], ['End', 'Project 3'], ['Home', 'Add project']]) await on(key, 'Search projects', row);
+  await page.keyboard.press('Escape');
+  await box('Search projects').waitFor({ state: 'detached' });
+  assert.equal(await focused(projects), true, 'Escape closes the switcher and hands focus back to its button');
+
+  const models = page.locator('[data-slot="model-menu-trigger"]').first();
+  await models.click();
+  await page.locator('[data-slot="model-agent-rail"]').getByRole('button', { name: 'Claude', exact: true }).click();
+  await box('Search models').focus();
+  for (const [key, row] of [['ArrowDown', 'Model 2'], ['End', 'Model 4'], ['Home', 'Model 1'], ['ArrowDown', 'Model 2']]) await on(key, 'Search models', row);
+  await page.keyboard.press('Enter');
+  await models.filter({ hasText: 'Model 2' }).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await box('Search models').waitFor({ state: 'detached' });
+  assert.equal(await focused(models), true, 'Escape closes the model menu and hands focus back to its button');
+
+  await page.keyboard.press('Control+KeyK');
+  await box('Search commands and chats').waitFor();
+  assert.equal(await focused(box('Search commands and chats')), true, 'the command list opens with its search box ready');
+  await on('ArrowDown', 'Search commands and chats', 'Chats sidebar');
+  await on('Home', 'Search commands and chats', 'Notification Center');
+  await page.keyboard.press('Escape');
+  await box('Search commands and chats').waitFor({ state: 'detached' });
+  assert.equal(await focused(models), true, 'Escape closes the command list and hands focus back to where it was');
+  assert.deepEqual(errors, []);
+});
+
 test('/next: Ctrl+K starts a chat on each agent, runs this chat\'s macros and the Maintenance fixes; Stop all sessions opens Settings at Sessions, whose Stop all asks once, stops every session and keeps Persistent', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
