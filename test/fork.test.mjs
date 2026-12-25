@@ -5,9 +5,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { NOT_COPIED } from '../apps/server/checkpoint.mjs';
 import { boot, call, events, until } from './delegate-helpers.mjs';
+import { ledgerPath } from './helpers.mjs';
 
 const text = (event) => event.data?.content?.text;
 // Sends one message and waits for its turn to end; answers the reply's last event.
@@ -169,4 +171,31 @@ test('a fork\'s copied events: marked, with nothing spent, and passed by where t
     ['turn-end', { stopReason: 'end_turn', _meta: { 'p9/fork': true } }]]);
   assert.equal(of('b', NOT_COPIED).length, 0, 'no copy is counted');
   assert.equal(of('a', NOT_COPIED).length, 8, 'and every event of the original still is, a typed marker included');
+});
+
+test('fork in a chat last started by an older P9, which kept no word on Fork: offered on its newest reply before the agent starts again, for an agent known to fork', { timeout: 180000 }, async (t) => {
+  const { instance, id, second } = await chat(t, ['no-points']);
+  const row = async (of) => (await call(instance, '/chat')).body.conversations.find((c) => c.id === of);
+  const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 });
+  t.after(() => db.close());
+  const older = (of) => {
+    db.prepare('DELETE FROM prefs WHERE key = ?').run('forks:' + of);
+    db.prepare("UPDATE events SET data = json_remove(data, '$.fork') WHERE conversation = ? AND type IN ('connected', 'resumed')").run(of);
+  };
+  older(id);
+  assert.equal((await row(id)).forks, true, 'offered with no start since');
+  assert.equal((await row(id)).started, undefined, 'the list says no more than it did');
+  const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: second.cursor });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.equal(text(await turn(instance, made.body.conversation, 'recall')), 'recall:plum,kite');
+  const unsent = (await call(instance, '/chat', 'POST', { provider: 'claude', title: 'New' })).body.conversation;
+  assert.equal((await row(unsent)).forks, undefined, 'a chat with no session yet has nothing to fork');
+  db.prepare("UPDATE conversations SET provider = 'agy' WHERE id = ?").run(id);
+  assert.equal((await row(id)).forks, undefined, 'an agent not known to fork waits for its own word');
+  // The agent's own word wins once it has started: this one says it cannot.
+  fs.rmSync(path.join(instance.workspace, 'forks'), { recursive: true });
+  const plain = (await call(instance, '/chat', 'POST', { provider: 'claude', title: 'Plain' })).body.conversation;
+  await turn(instance, plain, 'plum');
+  assert.equal((await row(plain)).forks, undefined, 'a kept no is not taken for no word');
+  assert.equal((await events(instance, plain)).find((e) => e.type === 'connected').data.fork, false, 'and the window is told');
 });

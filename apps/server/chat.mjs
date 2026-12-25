@@ -49,7 +49,7 @@ import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, agentLabel, handover, unanswered } from './handover.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS, FORKS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -492,7 +492,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const listMetaCache = new Map();
   const dataVersionStmt = db.prepare('PRAGMA data_version');
   let lastDataVersion = 0;
-  const listBaseCols = 'id, provider, title, state, created, folder, project, archived, parent, key, COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = c.id), 0) AS maxCur, COALESCE((SELECT at FROM events WHERE cursor = (SELECT MAX(cursor) FROM events WHERE conversation = c.id)), 0) AS maxAt';
+  const listBaseCols = 'id, provider, title, state, created, folder, project, archived, parent, key, session IS NOT NULL AS started, COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = c.id), 0) AS maxCur, COALESCE((SELECT at FROM events WHERE cursor = (SELECT MAX(cursor) FROM events WHERE conversation = c.id)), 0) AS maxAt';
   const listBaseAll = db.prepare(`SELECT ${listBaseCols} FROM conversations c`);
   const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
   const allPrefsStmt = db.prepare("SELECT key, value FROM prefs WHERE key NOT LIKE 'quick-note:%'"); // a note is long and the list never reads it
@@ -2074,11 +2074,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Whether Fork is offered in this chat: its agent says it can, and the chat is one a fork can stand beside (fork, below).
   const forkable = (conversation, init) => !!init?.agentCapabilities?.sessionCapabilities?.fork && conversation.folder !== WORKER && !api.laneOf(conversation.id);
   // The same, kept for the chat list (forks:<chat>): a window reads it there, since a long chat's page of events no
-  // longer holds the start that said so.
+  // longer holds the start that said so. 'off' is the agent's own no; nothing kept is a chat last started by a P9 that
+  // did not ask, and the list goes by the agent (FORKS).
   const keepForkable = (conversation, init) => {
     const yes = forkable(conversation, init);
-    if (yes) db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'on') ON CONFLICT(key) DO NOTHING").run('forks:' + conversation.id);
-    else db.prepare('DELETE FROM prefs WHERE key = ?').run('forks:' + conversation.id);
+    db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('forks:' + conversation.id, yes ? 'on' : 'off');
     return yes;
   };
   // Whether a chat got a message, a reply or a tool call after event `through`.
@@ -2821,7 +2821,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (!locked && (!selection?.mode || session.refused) && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (session.refused ? modeName(conversation.provider, session.refused) + ' (now ' + modeName(conversation.provider, session.mode) + ')' : modeName(conversation.provider, session.mode) ?? 'unknown'));
           // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
           if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
-          emit(conversation.id, 'resumed', { session: conversation.session, ...(keepForkable(conversation, init) && { fork: true }), ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
+          emit(conversation.id, 'resumed', { session: conversation.session, fork: keepForkable(conversation, init), ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
           if (session.models) emit(conversation.id, 'config', configOf(session));
         } else {
           // A fork's first start: the agent makes this chat's session out of the original's, cut at the kept point, where any
@@ -2870,7 +2870,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           db.exec('BEGIN');
           try { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); db.exec('COMMIT'); }
           catch (error) { db.exec('ROLLBACK'); throw error; }
-          emit(conversation.id, 'connected', { session: session.sessionId, ...(keepForkable(conversation, init) && { fork: true }) });
+          emit(conversation.id, 'connected', { session: session.sessionId, fork: keepForkable(conversation, init) });
           if (session.models) emit(conversation.id, 'config', configOf(session));
         }
       }
@@ -3429,7 +3429,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (dv !== lastDataVersion) { listMetaCache.clear(); lastDataVersion = dv; }
       const base = only ? listBaseOnly.all(JSON.stringify([...only])) : listBaseAll.all();
       const prefMap = new Map(allPrefsStmt.all().map((r) => [r.key, r.value])), linkMap = links.all(prefMap);
-      const rows = base.map(({ key, maxCur, maxAt, ...c }) => {
+      const rows = base.map(({ key, started, maxCur, maxAt, ...c }) => {
         let meta = listMetaCache.get(c.id);
         if (!meta || meta.maxCur !== maxCur || meta.maxAt !== maxAt) {
           const m = listMetaStmt.get(c.id, c.created);
@@ -3450,6 +3450,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const turnAt = running ? (turnAtStmt.get(c.id)?.turnAt ?? null) : null;
         const session = live.get(c.id);
         const repo = prefMap.get('repo:' + c.id) ?? null;
+        const forks = prefMap.get('forks:' + c.id) ?? (started && FORKS[c.provider] && c.folder !== WORKER && !prefMap.has('lane:' + c.id) ? 'on' : 'off');
         const paused = prefMap.has('paused:' + c.id) || (c.parent && prefMap.has('paused:' + c.parent));
         return {
           ...c, ...s, ...(queue && { queue }),
@@ -3465,7 +3466,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(prefMap.has('pr-wake-off:' + c.id) && { prWake: false }),
           ...(linkMap.has(c.id) && { links: linkMap.get(c.id) }),
           ...(prefMap.get('prime:' + c.id) === 'on' && { front: true }),
-          ...(prefMap.get('forks:' + c.id) === 'on' && !['moving', 'moved'].includes(c.state) && { forks: true }),
+          ...(forks === 'on' && !['moving', 'moved'].includes(c.state) && { forks: true }),
           ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
           ...(repo !== null && { repo }),
           ...(paused && { paused: true }),

@@ -267,6 +267,7 @@ type ChatMessage = {
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
   origin?: { id: string; working: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
   fork?: boolean // live: a new chat can be forked at this reply (live-store toMessages)
+  forkAt?: number // live: where in it, when the agent added to it after its turn ended (chat-events.mjs turn-end); else cur
   text?: string
   writing?: boolean // live: the agent may still be adding to this reply (live-store toMessages)
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
@@ -3754,7 +3755,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     {msg.text && !msg.ask && (
                       <div data-slot="msg-controls" className={cn("-mt-1", msg.writing && "invisible")}>
                         {copyOf(msg.text)}
-                        {msg.fork && activeChat && <React.Suspense fallback={<span className="size-6" />}><MsgFork store={store} chat={activeChat.id} at={msg.cur} /></React.Suspense>}
+                        {msg.fork && activeChat && <React.Suspense fallback={<span className="size-6" />}><MsgFork store={store} chat={activeChat.id} at={msg.forkAt ?? msg.cur} /></React.Suspense>}
                         <QuoteBox box={composerBox}
                           onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
                           trigger={
