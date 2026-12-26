@@ -1789,8 +1789,9 @@ Every chat has one notes file that its own agent keeps, so a compaction or a new
   P9 does not say so. The machine the chat left keeps its own copy, with the chat it keeps there. The reply that carries the
   notes is stored like the rest of that move, so a retry gets the same answer, and goes when that record expires.
 - **Settings.** The switch and the text are saved by the same signed-in listeners as the other chat settings. A text without
-  `{file}` or over 8,000 characters is refused. Turned off, P9 makes no new file and sends no reminder; files already made
-  stay, and a chat already told may go on with its own.
+  `{file}` or over 8,000 characters is refused. Turned off, P9 makes no new file and sends none of these reminders (a
+  sprint's worker still gets its one line after a compaction, § Sprint files); files already made stay, and a chat already
+  told may go on with its own.
 
 ## Start sprint
 
