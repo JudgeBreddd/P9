@@ -209,9 +209,8 @@ test('/next side panel: a narrow window and a phone keep the windows, and wideni
   assert.deepEqual(errors, []);
 });
 
-test('/next side panel: a busy pull request’s header scrolls away for its diff, and nothing in the panel is a box in a box', { timeout: 90000 }, async (t) => {
-  const { page, errors, panel, dark, pr, file, artifact, shot } = await open(t);
-  await page.evaluate(() => {
+// A pull request with findings and a long diff, and an issue.
+const busy = (page) => page.evaluate(() => {
     const found = [{ n: 1, file: 'src/price.js:4', summary: 'A price of 0 is shown as empty.' }, { n: 2, file: 'src/list.js:9', summary: 'The list sorts by name, not by price.' }];
     const diff = ['src/price.js', 'src/list.js'].map((f) => `diff --git a/${f} b/${f}\n--- a/${f}\n+++ b/${f}\n@@ -1,3 +1,43 @@\n const a = 1\n${Array.from({ length: 40 }, (_, i) => `+const line${i} = price(${i})`).join('\n')}\n const b = 2\n`).join('');
     window.busy = (body) => {
@@ -221,6 +220,10 @@ test('/next side panel: a busy pull request’s header scrolls away for its diff
       return { ...both, title: 'Update every price on the list, and say where each one came from', kind: 'pull', state: 'OPEN', canMerge: true, methods: ['squash'], head: 'a'.repeat(40), branch: 'prices', base: 'main', files: 2, additions: 80, deletions: 0, body: 'New prices.', checks: [], ...(body.diff && { diff }) };
     };
   });
+
+test('/next side panel: a busy pull request’s header scrolls away for its diff, and nothing in the panel is a box in a box', { timeout: 90000 }, async (t) => {
+  const { page, errors, panel, dark, pr, file, artifact, shot } = await open(t);
+  await busy(page);
   await page.setViewportSize({ width: 1440, height: 700 });
   await pr();
   const view = panel.locator('[data-slot="pr-scroll"]'), tab = (name) => panel.getByRole('tablist', { name: /Pull request|Issue/ }).getByRole('tab', { name });
@@ -258,6 +261,33 @@ test('/next side panel: a busy pull request’s header scrolls away for its diff
   await dark(false); await shot('side-issue-light');
   await panel.locator('[data-tab="ref:13"]').click(); await tab('Comments').click(); await page.setViewportSize({ width: 1920, height: 1000 }); await shot('side-busy-comments-light');
   await dark(true); await shot('side-busy-comments-wide');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: on a phone a pull request’s title and buttons scroll away, and its tabs and the close button stay', { timeout: 90000 }, async (t) => {
+  const { page, errors, pr, shot } = await open(t);
+  await busy(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).waitFor();
+  const dialog = page.locator('[data-slot="github-reference"]'), view = dialog.locator('[data-slot="pr-scroll"]');
+  const tab = (name) => dialog.getByRole('tablist', { name: /Pull request|Issue/ }).getByRole('tab', { name });
+  // The row is at the top, its tabs and the X are what a finger hits there, and no tab is under the X.
+  const stays = async (what) => {
+    const seen = await dialog.evaluate((d) => {
+      const list = d.querySelector('[role="tablist"]'), x = d.querySelector('[data-slot="dialog-close"]'), r = list.getBoundingClientRect(), c = x.getBoundingClientRect();
+      const hit = (e) => { const b = e.getBoundingClientRect(), at = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); return e === at || e.contains(at); };
+      return { row: Math.round(r.top), x: [Math.round(c.top), Math.round(innerWidth - c.right)], clear: r.right <= c.left, tab: hit(list.querySelector('[role="tab"]')), close: hit(x), title: d.querySelector('[data-slot="dialog-title"]').getBoundingClientRect().bottom, sideways: document.querySelector('[data-slot="pr-scroll"]').scrollWidth - innerWidth };
+    });
+    assert.ok(seen.row <= 12 && seen.title <= 0, `${what}: the title is gone and the tabs are at the top: ${JSON.stringify(seen)}`);
+    assert.deepEqual([seen.x, seen.clear, seen.tab, seen.close, seen.sideways <= 0], [[8, 8], true, true, true, true], `${what}: ${JSON.stringify(seen)}`);
+  };
+  await pr(); await tab('Diff').click(); await dialog.locator('[data-file="src/list.js"]').waitFor(); await shot('phone-pr-top');
+  await view.evaluate((e) => { e.scrollTop = 600; }); await stays('the diff'); await shot('phone-pr-scrolled');
+  // A finding goes to its line, clear of the tabs.
+  await tab('Comments').click(); await shot('phone-pr-comments'); await dialog.getByRole('button', { name: 'src/list.js:9' }).last().click();
+  await page.waitForFunction(() => { const r = document.querySelector('[data-file="src/list.js"] [data-line="9"]')?.getBoundingClientRect(); return r && r.top > 60 && r.bottom < innerHeight; });
+  await stays('a finding');
+  await dialog.locator('[data-slot="dialog-close"]').click(); await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 });
 

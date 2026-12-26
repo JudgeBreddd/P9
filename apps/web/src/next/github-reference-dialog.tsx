@@ -13,7 +13,7 @@ import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
 import { refStateWord, refTone } from "./github-ref-state.mjs"
 import { RefSymbol } from "./github-refs-store"
-import { FLAT, TOP, useInTab, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
+import { FLAT, TOP, useFlow, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DialogHeader } from "@/components/ui/dialog"
@@ -369,7 +369,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   const [sameChat, setSameChat] = React.useState(false) // the review's Ask goes to this chat too: one Ask is enough
   const [picks, setPicks] = React.useState(0) // the review's chat was chosen by hand: Continue goes there
   const [branchInfo, setBranchInfo] = React.useState<{ ahead: number | null; behind: number | null; base: string } | null>(null)
-  const inTab = useInTab()
+  const flow = useFlow()
   const [tab, setTab] = useKept<Tab>("github-tab", "overview")
   const [talk, setTalk] = useKept("github-talk", false) // an issue's Comments tab was opened: read then (a pull request's at once, for PersonalMarks), and kept
   const [said, setSaid] = React.useState<{ comments: { id: string | number; body: string; author: string }[]; cut: boolean; old: boolean } | null>()
@@ -560,9 +560,10 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
       <ViewContent data-slot="github-reference" data-github-pane={pane} className="group/pr flex max-h-dvh flex-col max-sm:h-dvh max-sm:max-w-none max-sm:rounded-none sm:h-5/6 sm:max-w-5xl has-[[data-all]]:[&>[data-slot=dialog-close]:not(:hover)]:bg-popover">
         {/* With the whole conflict list open the tab's content keeps 120px: the list shrinks first, then the header scrolls. In a
             short window the header keeps its height and this box scrolls. The close button is outside it, so it stays in view. */}
-        {/* In a tab the header scrolls away with the rest and the tabs stay at the top, so a diff gets nearly the full height. */}
-        <div data-slot="pr-scroll" data-keep-scroll={inTab ? tab : undefined} className={cn("-m-4 flex min-h-0 flex-1 flex-col gap-3 p-4 has-[[data-all]]:overflow-y-auto max-sm:gap-2", inTab && "overflow-y-auto pt-0 *:shrink-0")}>
-        <DialogHeader className={cn("-mx-1 px-1", inTab ? "pt-2" : "[@media(min-height:48rem)]:has-[[data-all]]:min-h-24 [@media(min-height:48rem)]:has-[[data-all]]:overflow-y-auto")}>
+        {/* In a tab and on a phone the header scrolls away with the rest and the tabs stay at the top, so a diff gets nearly the
+            full height. isolate: the row of tabs stays under the close button. */}
+        <div data-slot="pr-scroll" data-flow={flow || undefined} data-keep-scroll={flow ? tab : undefined} className={cn("isolate -m-4 flex min-h-0 flex-1 flex-col gap-3 p-4 has-[[data-all]]:overflow-y-auto max-sm:gap-2", flow && "overflow-y-auto pt-0 *:shrink-0")}>
+        <DialogHeader className={cn("-mx-1 px-1", flow ? "pt-2 max-sm:pt-4" : "[@media(min-height:48rem)]:has-[[data-all]]:min-h-24 [@media(min-height:48rem)]:has-[[data-all]]:overflow-y-auto")}>
           <ViewTitle className="pr-8 break-words">{item ? <><span className="text-link">#{number}</span> {item.title}</> : `GitHub reference #${number}`}</ViewTitle>
           <ViewDescription data-slot="pr-header" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             {item && <>
@@ -656,7 +657,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           {workNote && <p role="status" data-slot="pr-work-note" className="text-sm text-link">{workNote}</p>}
           {pull ? <PersonalMarks key={`${item.repo}#${number}`} repo={item.repo} number={number} body={item.body ?? ""} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || (item.body ?? "").length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
             retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { aim(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }}>{tabRow}</PersonalMarks> : tabRow}
-          <div ref={panel} data-keep-scroll={inTab ? undefined : tab} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className={cn("-mx-1 px-1 text-sm", inTab ? "min-h-30" : "min-h-0 flex-1 overflow-y-auto group-has-[[data-all]]/pr:min-h-30")}>
+          <div ref={panel} data-keep-scroll={flow ? undefined : tab} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className={cn("-mx-1 px-1 text-sm", flow ? "min-h-30" : "min-h-0 flex-1 overflow-y-auto group-has-[[data-all]]/pr:min-h-30")}>
             {tab === "overview" && (item.body ? <div data-pr-text="overview"><Markdown text={item.body} github /></div> : <p className="text-muted-foreground">No description.</p>)}
             {pull && ran && <div hidden={tab !== "checks"} className="group/checks"><CodeqlNotes call={viewed} head={item.head ?? ""} stamp={attempt} showing={tab === "checks"} jump={jump} openLink={openLink} /><GithubChecks head={item.head ?? ""} checks={item.checks} call={checks} stamp={attempt} showing={tab === "checks"} refresh={() => setAttempt((n) => n + 1)} openLink={openLink} /></div>}
             {(talk || pull) && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} pull={pull} call={comments} onRead={setSaid} stamp={attempt} jump={pull ? jump : undefined}

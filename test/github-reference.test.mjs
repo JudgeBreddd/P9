@@ -1354,10 +1354,13 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await page.getByRole('button', { name: linkName(48) }).first().click();
     dialog = refView(page, '#48 PR with many conflict files');
     const list = dialog.locator('[data-slot="pr-conflicts"]'), roomy = async (say) => {
-      const panel = await dialog.getByRole('tabpanel').first().boundingBox(), box = await dialog.boundingBox();
-      // Inside the dialog, not only the window: on desktop the dialog ends above the window's edge.
-      // The side panel's tab scrolls as one instead, its header with it.
-      assert.ok(panel.height >= 120 && (label === 'desktop' || panel.y + panel.height <= box.y + box.height + 1), `${label}, ${say}: the tab's content is ${panel.height}px high at ${panel.y}, in a dialog that ends at ${box.y + box.height}`);
+      // The view scrolls as one, its header with it: at its end the tab's content is inside it.
+      const [panel, end] = await dialog.evaluate((d) => {
+        const v = d.querySelector('[data-slot="pr-scroll"]'), was = v.scrollTop; v.scrollTop = v.scrollHeight;
+        const p = d.querySelector('[role="tabpanel"]').getBoundingClientRect(); v.scrollTop = was;
+        return [{ height: p.height, bottom: p.bottom }, d.getBoundingClientRect().bottom];
+      });
+      assert.ok(panel.height >= 120 && panel.bottom <= end + 1, `${label}, ${say}: the tab's content is ${panel.height}px high and ends at ${panel.bottom}, in a view that ends at ${end}`);
     };
     await list.getByRole('button', { name: 'and 37 more' }).waitFor();
     await dialog.getByText('PR overview details.').waitFor();
