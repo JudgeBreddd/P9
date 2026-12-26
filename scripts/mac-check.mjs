@@ -40,7 +40,7 @@ if (next.status !== 0) throw new Error('the next version did not build');
 const dmg = (await readdir(path.join(root, 'dist', 'mac'))).find((name) => name.endsWith('.dmg')), app = '/Applications/P9 Event Horizon.app';
 const volume = /(\/Volumes\/.*)$/m.exec(run('hdiutil', 'attach', '-nobrowse', '-readonly', path.join('dist', 'mac', dmg)))[1];
 run('ditto', path.join(volume, 'P9 Event Horizon.app'), app);
-run('hdiutil', 'detach', '-quiet', volume);
+run('hdiutil', 'detach', '-force', '-quiet', volume); // read-only and already copied: a busy volume is no reason to fail
 run('codesign', '--verify', '--deep', '--strict', app);
 console.log('ok   ' + dmg + ' installed, its signature whole');
 const inside = (bundle, ...parts) => path.join(bundle, 'Contents', 'Resources', ...parts), node = inside(app, 'daemon', 'node');
