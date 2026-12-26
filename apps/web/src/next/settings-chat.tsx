@@ -309,7 +309,7 @@ const KEEP = {
 }
 type Keep = Prompt & { on: boolean; lines: string[]; max: number; machine?: string; machineId?: string }
 const keepCall = (body: { on?: boolean; text?: string | null } = {}): Promise<any> => ownCall("chatNotes", body)
-function KeepNotes() {
+function KeepNotes({ changed }: { changed?: () => void }) {
   const [keep, setKeep] = React.useState<Keep | null>(null), [note, setNote] = React.useState("")
   // A read that a save overtook is dropped: its answer may be from before the save.
   const saves = React.useRef(0)
@@ -326,7 +326,7 @@ function KeepNotes() {
     if (r?.status === 200) { setKeep(r.body); setNote("") }
     return r?.status === 200
   }
-  const turn = async (on: boolean) => { if (!await change({ on })) setNote(CHATS.notSaved) } // the popover says its own failed save
+  const turn = async (on: boolean) => { if (await change({ on })) changed?.(); else setNote(CHATS.notSaved) } // the popover says its own failed save
   return <div data-slot="settings-notes">
     <Box title="Keep notes for every chat" note={KEEP.on} on={keep?.on === true} busy={keep === null} change={turn} />
     {keep?.on && <div className="pb-2">
@@ -404,7 +404,7 @@ function Chats({ lib }: { lib?: Lib }) {
       </Row>
       <LimitResume />
       <NextMessage />
-      <KeepNotes />
+      <KeepNotes changed={lib?.bump} />
       {lib && <LearnHow lib={lib} />}
       <Asks />
       <Workers />

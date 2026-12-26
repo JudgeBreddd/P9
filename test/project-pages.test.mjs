@@ -74,6 +74,7 @@ test('A full page keeps its limit and the newest lines, and names the file with 
   assert.ok(text.trimEnd().length <= PAGES.page, String(text.length));
   assert.ok(text.includes('- Topic 119 ') && !text.includes('- Topic 3 ') && text.includes(`more in ${path.join(s.home, P, 'AGENTS.md')}`));
   assert.ok(s.file(P, 'AGENTS.md').includes('- Topic 3 '));
+  for (const line of text.split('\n').filter((l) => l.startsWith('- Topic'))) assert.ok(s.file(P, 'AGENTS.md').split('\n').includes(line), 'cut inside a line: ' + line);
   for (let n = 200; n < 260; n += 1) s.all.push({ id: uuid(n), name: 'Project ' + n, about: 'words '.repeat(40), work: { kind: 'p9', folder: null }, created: T0 + n });
   const router = await s.next(C);
   assert.ok(router.startsWith(FRAMES.router) && router.trimEnd().length <= PAGES.router && router.includes('- Project 259'), String(router.length));
@@ -193,6 +194,14 @@ test('Only what I write: habits are not read from the notes, and what was learne
   assert.ok(!s.file('learned.md').includes('run the tests'));
 });
 
+test('With the notes off nothing is learned, kept or sent, and it goes on once they are on again', async (t) => {
+  const s = setup(t); s.chat(A, 'A'); s.switches.notes = false;
+  s.say(A, 'always run the tests first'); await s.turn(A, decided('Host: "always run the tests first"') + '## How the user works\n- Tests (2026-01-05): "always run the tests first"\n');
+  assert.deepEqual([s.memory.rules(), s.memory.list(null, 'decision'), await s.next(A)], [[], [], null]);
+  s.switches.notes = true; await s.turn(A);
+  assert.deepEqual(s.memory.rules().map((r) => r.key), ['tests']);
+});
+
 test('An idea the user typed is listed with its project, on its page, and stays gone once deleted', async (t) => {
   const s = setup(t); s.project(P, 'Shop', s.work); s.chat(A, 'A', P);
   assert.deepEqual(s.pages.addIdea(P, ' ... '), { error: 'request-refused' }); assert.deepEqual(s.pages.addIdea(P, 'x'.repeat(601)), { error: 'request-refused' });
@@ -221,7 +230,7 @@ test('The routes: rules for every chat, learning, a learned rule edited, made th
   assert.equal((await post('/memory', { rule: 'tests', words: 'yes, merge it' })).status, 400, 'an edit can not make it leave to do something');
   assert.ok((await post('/memory', { rule: 'tests', words: 'run the quick tests first' })).body.rules.some((r) => r.key === 'tests' && r.edited && r.words === 'run the quick tests first'));
   assert.ok(!(await post('/memory', { rule: 'commits', mine: true })).body.rules.some((r) => r.key === 'commits'));
-  assert.equal((await call(s, `/projects/${project}`)).body.project.instructions, 'Be brief.\nalways write short commits\n');
+  assert.equal((await call(s, `/projects/${project}`)).body.project.instructions, 'Be brief.\nalways write short commits\n'); assert.equal((await call(s, '/memory')).body.text, 'Write plainly.', 'a project’s rule went to every chat');
   assert.deepEqual((await post('/memory', { rule: 'tabs', words: null })).body.rules.map((r) => r.key), ['tests']);
   const page = async () => (await call(s, `/projects/${project}/memory`)).body;
   const line = (await page()).decisions[0]; assert.deepEqual([line.words, line.checked, line.from.id], ['Use Postgres', true, chat]);

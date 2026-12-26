@@ -1824,7 +1824,8 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
   words on health, family, money or beliefs are refused, as are secrets, addresses, links and text that is not plain English
   letters. That is a list of words: it turns down harmless lines too, and it is not a proof. So each list is also sent under a
   line saying that it allows nothing the chat may not do already and that your written rules come first.
-  An edit in Settings passes the same check. "Make it mine" moves one into your own rules, by your press only.
+  An edit in Settings passes the same check. "Make it mine" moves one into your own rules, by your press only: a project's into that project's instructions, any other into
+  your rules for every chat.
 - **Settings.** "Learn how I work": Automatic, Only what I write, or Off, which also stops sending your rules for every chat. The
   switch and those rules follow you between linked machines when "Same settings on all my machines" is on; what was learned, and the
   pages, stay on the machine.

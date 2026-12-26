@@ -68,7 +68,7 @@ function Panel({ tab, lib, project, q }: { tab: Tab; lib: Lib; project: string; 
   const [slow, setSlow] = React.useState(false)
   React.useEffect(() => { const t = setTimeout(() => setSlow(true), 1000); return () => clearTimeout(t) }, [])
   return (<>
-    {say.map((s) => <p key={s} role="status" data-slot="library-say" className="py-1 text-xs text-muted-foreground wrap-anywhere">{s}</p>)}
+    {[...say, w.did].filter(Boolean).map((s) => <p key={s} role="status" data-slot="library-say" className="py-1 text-xs text-muted-foreground wrap-anywhere">{s}</p>)}
     {!!reading.length && (slow || !items.length) && <p role="status" className="py-1 text-xs text-muted-foreground">{slow ? `Still reading ${reading.length > 2 ? `${reading.length} lists` : reading.join(" and ")}.` : "Reading…"}</p>}
     {hits.length ? <Rows items={hits} lib={lib} w={w} label={TABS.find(([id]) => id === tab)![1]} />
       : items.length ? <p data-slot="library-empty" className="py-3 text-sm text-muted-foreground">Nothing here matches “{want}”.</p>

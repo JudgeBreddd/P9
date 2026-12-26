@@ -49,9 +49,10 @@ async function answer(w, method, url, body) {
     if (body?.learn && !['on', 'mine', 'off'].includes(body.learn)) return no(400, 'request-refused');
     if (body?.learn) memory.learn = body.learn; else if (body?.text !== undefined) memory.text = body.text;
     else if (body?.words) Object.assign(rule, { words: body.words, edited: true });
-    else if (rule) { if (body.mine) memory.text = [memory.text, rule.words].filter(Boolean).join('\n'); memory.rules = memory.rules.filter((x) => x !== rule); }
+    else if (rule) { if (body.mine) { const p = w.projects.find((x) => x.id === rule.project); if (p) p.instructions = rule.words; else memory.text = [memory.text, rule.words].filter(Boolean).join('\n'); } memory.rules = memory.rules.filter((x) => x !== rule); }
     return ok(structuredClone(memory));
   }
+  if (at === '/chat-notes') { if (body) w.memory.notes = body.on; return ok({ on: w.memory.notes, text: 'Keep {file}', shipped: 'Keep {file}', changed: false, lines: ['[P9: notes]'], max: 8000 }); }
   if (at === '/memory/ideas') return ok({ on: true, ideas: w.lines.filter((x) => x.kind === 'idea') });
   if (at === '/memory/lines') {
     if (body.idea) w.lines.push({ id: 'i' + w.lines.length, kind: 'idea', project: body.project, words: body.idea, topic: body.idea, checked: true, said: T0, from: null });
@@ -324,7 +325,7 @@ for (const phone of [false, true]) test(`/next Library: ideas and rules are list
   await press(save); await win.getByRole('alert').getByText("It can't give permission", { exact: false }).or(win.getByText("Not saved: a rule says how you like things done.", { exact: false })).first().waitFor();
   w.refuse = undefined; await box.fill('Give planting dates by month'); await press(save); await row('Give planting dates by month').getByText('edited by you').waitFor();
   w.memory.text = ''; await act('Show me a picture', /^Make it mine/); await row('Show me a picture').waitFor({ state: 'detached' });
-  assert.equal(w.memory.text, 'Show me a picture before you say it is done');
+  assert.equal(w.memory.text, 'Show me a picture before you say it is done'); await lib.getByText('Moved to your rules for every chat.', { exact: true }).waitFor(); await o.shot('rule-moved');
   await act('Give planting dates', /^Delete/); await row('Give planting dates').waitFor({ state: 'detached' });
 
   // Ideas: one typed here, one deleted, one that becomes a chat with its words in the box, not sent.
@@ -348,7 +349,7 @@ test("/next: a project's page shows its decisions and ideas, whose wording is wh
   await there('decisions').scrollIntoViewIfNeeded(); await o.shot('project-memory');
   await water.getByRole('button', { name: /^Edit/ }).click(); await win.getByRole('textbox').fill('Water comes from the tap'); await win.getByRole('button', { name: 'Save', exact: true }).click();
   await there('decisions').getByText('Water comes from the tap').waitFor();
-  await there('decisions').getByRole('button', { name: 'Remove: Tomatoes go on the south wall', exact: true }).click(); await there('decisions').getByText('south wall').waitFor({ state: 'detached' });
+  await there('decisions').getByRole('button', { name: 'Delete: Tomatoes go on the south wall', exact: true }).click(); await there('decisions').getByText('south wall').waitFor({ state: 'detached' });
   await there('pageIdeas').getByText('A frost alarm on the phone').waitFor();
   assert.equal(await there('pageIdeas').getByText('Sell spare seedlings').count(), 0);
 
@@ -360,6 +361,13 @@ test("/next: a project's page shows its decisions and ideas, whose wording is wh
   await rule.getByText('not sent: you chose Only what I write', { exact: false }).waitFor(); assert.equal(w.memory.learn, 'mine');
   await learn.getByRole('button', { name: 'Learn how I work', exact: true }).click(); await page.getByRole('menuitemradio', { name: 'Automatic' }).click();
   await rule.getByText('not sent', { exact: false }).waitFor({ state: 'detached' }); assert.equal(w.memory.learn, 'on');
+  // With the notes off nothing can be learned: the row says so at once, and no longer when they are on again.
+  const paused = learn.getByText('Learned rules are paused: they need Keep notes for every chat.', { exact: true }), keep = page.locator('[data-slot="settings-notes"]').getByRole('checkbox').or(page.locator('[data-slot="settings-notes"]').getByRole('switch'));
+  assert.equal(await paused.count(), 0); await keep.click(); await paused.waitFor(); await learn.scrollIntoViewIfNeeded(); await o.shot('settings-learn-paused');
+  await keep.click(); await paused.waitFor({ state: 'detached' });
+  // A project's rule made the user's own stays with that project.
+  await learn.getByRole('button', { name: 'Make it mine: Give planting dates by week, not by day', exact: true }).click(); await learn.getByText("Moved to Garden's instructions.", { exact: true }).waitFor();
+  assert.deepEqual([w.memory.text, w.projects.find((p) => p.id === GARDEN).instructions], ['', 'Give planting dates by week, not by day']);
   await rule.getByRole('button').first().click(); await rule.getByRole('button', { name: 'Plant the beds', exact: true }).click(); // where it was said
   await page.locator('[data-slot="settings-window"]').waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);

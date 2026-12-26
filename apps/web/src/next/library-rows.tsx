@@ -103,7 +103,7 @@ function sources(lib: Lib, tab: Tab, only: string | null): Source[] {
   if (tab === "ideas" || tab === "rules" || tab === "decisions" || tab === "pageIdeas") return machines.map((m) => ({ key: "m:" + m.id, what: tab === "rules" ? "the rules" : tab === "decisions" ? "the decisions" : "the ideas", machine: m, read: async () => {
     const { rows, bad } = await readMemory(m.store!, tab, tab === "ideas" || tab === "rules" ? null : only)
     return { bad, items: rows?.map(({ raw, project, line }) => item({ kind: "memo", raw, key: m.id + raw.id, project, line, machine: m, name: raw.what === "own" ? "Your rules for every chat" : one(raw.words),
-      where: raw.what === "own" ? "" : project ? tab === "ideas" || tab === "rules" ? projectOf(lib, project)?.name ?? "A project no longer here" : "" : tab === "rules" ? "Every chat" : "No project" }, raw.words + "\n" + (raw.topic ?? ""))) }
+      where: raw.what === "own" ? "" : project ? tab === "ideas" || tab === "rules" ? projectOf(lib, project)?.name ?? "A project no longer here" : "" : raw.every ? "Every chat" : "No project" }, raw.words + "\n" + (raw.topic ?? ""))) }
   } }))
   if (tab === "skills" && lib.skills) {
     const api = lib.skills
@@ -161,6 +161,7 @@ export function useWindows(lib: Lib) {
   const [at, setAt] = React.useState<{ job: Job | null; project: string | null; machine?: Machine } | { run: Macro; project: string } | { add: string | null; scope: string } | null>(null)
   const [memo, setMemo] = React.useState<Parameters<typeof WordsWindow>[0]["at"] | null>(null)
   const [skill, setSkill] = React.useState<{ id: string | null; skill: Skill; scope: string } | null>(null)
+  const [did, setDid] = React.useState("") // what the last press did, where its row cannot show it
   const close = () => setAt(null)
   const run = (project: string, m: Macro) => setAt({ run: m, project })
   const chats = at && "run" in at ? lib.chats.filter((c) => c.projectId === at.project && !c.archived) : []
@@ -198,7 +199,7 @@ export function useWindows(lib: Lib) {
     {memo && <WordsWindow at={memo} lib={lib} close={(saved) => { setMemo(null); if (saved) lib.bump() }} />}
   </>)
   return {
-    node, run,
+    node, run, did, setDid,
     job: (job: Job | null, project: string | null, machine?: Machine) => setAt({ job, project, machine }),
     macro: (project: MacroProject, macro: Macro | null, ask?: boolean) => lib.macroForm({ project, macro, ask, run: (m) => run(project.id, m) }),
     skill: (id: string | null, s: Skill, scope: string) => setSkill({ id, skill: s, scope }),
@@ -209,7 +210,7 @@ export function useWindows(lib: Lib) {
 type Windows = ReturnType<typeof useWindows>
 
 // main: always on the row; the rest are on it where it is wide enough, else in the opened row. gone: its row goes with it.
-type Act = { label: string; go: () => void | Promise<Answer>; main?: boolean; fail?: string; gone?: boolean }
+type Act = { label: string; go: () => void | Promise<Answer>; main?: boolean; fail?: string; gone?: boolean; done?: string }
 function acts(x: Item, lib: Lib, w: Windows): Act[] {
   const st = x.machine.store!
   if (x.kind === "project") return [{ label: "Open page", main: true, go: () => lib.openProject(x.key) }, { label: "New chat", go: () => lib.newChat(x.key) }, { label: "Archive", go: () => lib.archive(x.raw) }]
@@ -242,15 +243,16 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
   const [err, setErr] = React.useState("")
   const li = React.useRef<HTMLLIElement>(null)
   const act = async (a: Act) => {
-    setErr("")
+    setErr(""); at.current!.w.setDid("")
     const p = a.go()
     if (!p) return
     setBusy(true)
     const r = await p.catch((): Answer => ({}))
     setBusy(false)
     if (r.status !== 200) setErr(r.body?.error === "outcome-unknown" ? "No answer yet: it may still go through." : `${a.fail}: ${words(r)}.`)
+    else at.current!.w.setDid(a.done ?? "")
     // The row is about to go: the keyboard goes on from the one after it.
-    else if (a.gone) ((li.current?.nextElementSibling ?? li.current?.previousElementSibling)?.querySelector("button"))?.focus()
+    if (r.status === 200 && a.gone) ((li.current?.nextElementSibling ?? li.current?.previousElementSibling)?.querySelector("button"))?.focus()
     at.current!.lib.bump()
   }
   const all = acts(x, at.current!.lib, at.current!.w), off = busy || down

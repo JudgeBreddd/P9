@@ -9,7 +9,7 @@ import { Rows, machineOf, useItems, useWindows, type Lib, type LibStore, type Ma
 
 type Chat = { id: string; title: string }
 // what: own is the user's text for every chat.
-export type Memo = { id: string; what: "own" | "rule" | "idea" | "decision"; words: string; topic?: string; checked?: boolean; edited?: boolean; said?: number; chats?: number; max?: number; from: Chat[]; learn?: Learn }
+export type Memo = { id: string; what: "own" | "rule" | "idea" | "decision"; words: string; topic?: string; checked?: boolean; edited?: boolean; said?: number; chats?: number; max?: number; from: Chat[]; learn?: Learn; every?: boolean }
 export type Learn = "on" | "mine" | "off" // as the daemon says it (project-pages.mjs learn)
 type Answer = { status?: number; body?: any }
 type Words = { title: string; note: string; start: string; max: number; own?: boolean; keep: string; project?: string; save: (words: string, project: string) => Promise<Answer> }
@@ -34,9 +34,9 @@ export async function readMemory(store: LibStore, tab: "ideas" | "rules" | "deci
   const b = r.body
   if (tab === "rules") {
     const learn: Learn = b.learn, off = learn === "off" ? "not sent: Learn how I work is off" : ""
-    return { bad: b.notes ? undefined : "Keep notes for every chat is off, so P9 learns nothing new.", rows: [
+    return { bad: b.notes || learn !== "on" ? undefined : "Learned rules are paused: they need Keep notes for every chat.", rows: [
       { project: null, raw: { id: "own", what: "own", words: b.text, max: b.max, from: [], learn }, line: [b.text.trim() ? count(b.text.length) : "nothing written yet", b.text.length > HEAVY && "every chat pays to read all of it", off].filter(Boolean).join(" · ") },
-      ...b.rules.map((x: any): Shown => ({ project: x.project === "every" ? null : x.project, raw: { id: x.key, what: "rule", words: x.words, topic: x.topic, edited: x.edited, said: x.said, chats: x.chats, from: x.from ?? [], learn },
+      ...b.rules.map((x: any): Shown => ({ project: x.project === "every" ? null : x.project, raw: { id: x.key, what: "rule", words: x.words, topic: x.topic, edited: x.edited, said: x.said, chats: x.chats, from: x.from ?? [], learn, every: x.project === "every" },
         line: ["learned", x.chats === 1 ? "from 1 chat" : `from ${x.chats} chats`, x.edited && "edited by you", learn === "mine" ? "not sent: you chose Only what I write" : off].filter(Boolean).join(" · ") })),
     ] }
   }
@@ -50,13 +50,14 @@ const LONG = { rule: 300, line: 600 } // as the daemon takes them (project-memor
 export function memoActs(m: Memo, project: string | null, machine: Machine, lib: Lib, ask: (w: Words) => void) {
   const st = machine.store!, line = (words: string | null) => told(st.memoryLines({ line: m.id, words })), rule = (words: string | null) => told(st.memory({ rule: m.id, words }))
   const edit = (title: string, note: string, max: number, save: Words["save"]) => ({ label: "Edit", main: true, go: () => ask({ title, note, start: m.words, max, keep: machine.id + ":" + m.id, own: m.what === "own", save }) })
-  const drop = (label: string, p: () => Promise<Answer>) => ({ label, fail: "Not removed", gone: true, go: p })
+  const drop = (p: () => Promise<Answer>) => ({ label: "Delete", fail: "Not deleted", gone: true, go: p })
   if (m.what === "own") return [edit("Your rules for every chat", "How you want every agent to work. Sent to each chat as you write it; what you write for one project, on its page, comes on top.", m.max ?? 32000, (text) => told(st.memory({ text })))]
-  if (m.what === "rule") return [edit("Edit a learned rule", project ? "Sent to every chat in its project." : "Sent to every chat.", LONG.rule, rule),
-    { label: "Make it mine", fail: "Not moved", gone: true, go: () => told(st.memory({ rule: m.id, mine: true })) }, drop("Delete", () => rule(null))]
+  if (m.what === "rule") return [edit("Edit a learned rule", project ? "Sent to every chat in its project." : m.every ? "Sent to every chat." : "Sent to every chat outside a project.", LONG.rule, rule),
+    { label: "Make it mine", fail: "Not moved", gone: true, go: () => told(st.memory({ rule: m.id, mine: true })),
+      done: project ? `Moved to ${[...lib.projects, ...lib.archived].find((p) => p.id === project)?.name ?? "its project"}'s instructions.` : "Moved to your rules for every chat." }, drop(() => rule(null))]
   const words = edit(m.what === "decision" ? "Edit a decision" : "Edit an idea", "Your words replace what the chats' notes say about it.", LONG.line, line)
-  if (m.what === "decision") return [words, drop("Remove", () => line(null))]
-  return [{ label: "Start a chat", main: true, go: () => lib.startChat(project, m.words) }, { ...words, main: false }, drop("Delete", () => line(null))]
+  if (m.what === "decision") return [words, drop(() => line(null))]
+  return [{ label: "Start a chat", main: true, go: () => lib.startChat(project, m.words) }, { ...words, main: false }, drop(() => line(null))]
 }
 export const newIdea = (lib: Lib, project: string): Words => ({ title: "Add an idea", note: "It waits here until you start a chat with it or delete it.", start: "", max: LONG.line, keep: "idea", project,
   save: (idea, id) => told(machineOf(lib, id || null).store!.memoryLines({ idea, project: id || null })) })
@@ -106,7 +107,7 @@ export function WordsWindow({ at, lib, close }: { at: Words; lib: Lib; close: (s
 }
 
 const LEARN: [Learn, string][] = [["on", "Automatic"], ["mine", "Only what I write"], ["off", "Off"]]
-const HOW = "Automatic: P9 also learns from what you say. Something you said in 3 chats on 2 days, or said is lasting, becomes a rule in your own words. A rule never gives permission. Only what I write: your own rules are sent and nothing is learned. Off: neither is sent; nothing is deleted."
+const HOW = "Automatic: P9 also learns from what you say. If you say the same thing in 3 chats over 2 days, or say it always applies, it becomes a rule in your own words. A rule never gives permission. Only what I write: your own rules are sent and nothing is learned. Off: neither is sent; nothing is deleted."
 export function LearnHow({ lib: all }: { lib: Lib }) {
   // This page's own P9, as every other switch here.
   const lib = React.useMemo(() => ({ ...all, machines: all.machines.filter((m) => m.local) }), [all])
@@ -122,7 +123,7 @@ export function LearnHow({ lib: all }: { lib: Lib }) {
     <div data-slot="settings-learn" className="pb-2">
       <Row title="Learn how I work" note={HOW}><Pick label="Learn how I work" value={now?.learn ?? "on"} choices={LEARN} off={!now} change={(v) => void pick(v)} /></Row>
       {err && <p role="alert" className="py-1 text-xs text-destructive">{err}</p>}
-      {say.map((s) => <p key={s} role="status" className="py-1 text-xs text-muted-foreground">{s}</p>)}
+      {[...say, w.did].filter(Boolean).map((s) => <p key={s} role="status" className="py-1 text-xs text-muted-foreground">{s}</p>)}
       <Rows items={items} lib={lib} w={w} label="Your rules" />
       {!!now?.lines?.length && (
         <details data-slot="memory-lines" className="pt-1 text-xs text-muted-foreground">
