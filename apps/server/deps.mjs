@@ -87,10 +87,11 @@ export async function versionOf(file, { platform = process.platform, run = execF
   if (at && version) versions.set(file, { at, version });
   return version;
 }
-// HOME and PATH only: a version check needs no more (deps.mjs cannot import child-env.mjs, which imports this file).
-const childEnvLite = () => Object.fromEntries(['HOME', 'PATH', 'Path', 'USERPROFILE', 'SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
+// HOME and PATH, and the person's own off switch for agy's background updater: a version check needs no more (deps.mjs cannot import child-env.mjs, which imports this file).
+const childEnvLite = () => Object.fromEntries(['HOME', 'PATH', 'Path', 'USERPROFILE', 'SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP',
+  'AGY_CLI_DISABLE_AUTO_UPDATE'].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 
-// The program a Claude or Codex chat runs: the user's own, at the catalog's oldest working version or newer.
+// The program an agent's chat runs: the user's own, at the catalog's oldest working version (if it names one) or newer.
 // { path, version } when it can run; else { error, message }, the message naming the official install or update command.
 export async function agentCli(agent, options = {}) {
   const cli = CLI[agent], platform = options.platform ?? process.platform;
@@ -100,54 +101,48 @@ export async function agentCli(agent, options = {}) {
   const version = await versionOf(file, { platform, run: options.run });
   if (!version) return { error: 'no-version', path: file, message: `${NAME[agent]} at ${file} did not say its version. Check that it runs (${BINARY[agent]} --version in a terminal), or reinstall it: ${platform === 'win32' ? cli.installWindows : cli.install}` };
   // Not kept when too old: npm extracts with a fixed mtime, so an update can keep the file's mtime and size.
-  // short: for the Updates popover, whose row has an Update button.
+  // short: for the app, which draws an Update button beside it (updates-popover.tsx). message, with the command: p9 doctor and the log.
   const tooOld = (where) => `${NAME[agent]} ${version}${where} is too old for P9, which needs ${cli.min} or newer.`;
-  if (older(version, cli.min)) { versions.delete(file); return { error: 'too-old', version, path: file, short: tooOld(''), message: `${tooOld(` at ${file}`)} Update it in a terminal: ${cli.update} Then try again.` }; }
+  if (cli.min && older(version, cli.min)) { versions.delete(file); return { error: 'too-old', version, path: file, short: tooOld(''), message: `${tooOld(` at ${file}`)} Update it in a terminal: ${cli.update} Then try again.` }; }
   return { path: file, version };
 }
 
-// The newest release of an agent's program on npm (Claude Code and Codex both publish there), kept 30 minutes; null when
-// the registry does not answer. P9_NPM_REGISTRY: the tests' stand-in registry.
+// The newest release of an agent's program, kept 30 minutes; null when its source does not answer. Claude Code and Codex
+// publish on npm; Antigravity's own installer reads one file per system (cli.releases). P9_NPM_REGISTRY and
+// P9_AGENT_RELEASES: the tests' stand-ins.
 // ponytail: npm's latest, not Claude Code's own release channel; a "stable" install can sit a few versions behind it.
 // Only the Updates popover shows this comparison; the sidebar arrow colors only for a too-old program.
 const latestSeen = new Map();
+const SYSTEM = { win32: 'windows', x64: 'amd64' }; // the names Antigravity's installer gives them; the rest are Node's own
+const latestUrl = (cli) => cli?.npm ? `${process.env.P9_NPM_REGISTRY || 'https://registry.npmjs.org'}/${cli.npm}/latest`
+  : cli?.releases ? `${process.env.P9_AGENT_RELEASES || cli.releases}/${SYSTEM[process.platform] ?? process.platform}_${SYSTEM[process.arch] ?? process.arch}.json` : null;
 export async function latestCli(agent) {
-  const pkg = CLI[agent]?.npm, kept = latestSeen.get(pkg);
-  if (!pkg) return null;
+  const url = latestUrl(CLI[agent]), kept = latestSeen.get(url);
+  if (!url) return null;
   if (kept && Date.now() - kept.at < 30 * 60_000) return kept.version;
-  const registry = process.env.P9_NPM_REGISTRY || 'https://registry.npmjs.org';
-  const version = await fetch(`${registry}/${pkg}/latest`, { signal: AbortSignal.timeout(8000) })
+  const version = await fetch(url, { signal: AbortSignal.timeout(8000) })
     .then((r) => (r.ok ? r.json() : null)).then((b) => (/^\d+\.\d+\.\d+$/.test(b?.version ?? '') ? b.version : null), () => null);
-  if (version) latestSeen.set(pkg, { version, at: Date.now() });
+  if (version) latestSeen.set(url, { version, at: Date.now() });
   return version;
 }
 
 // The updaters download, so they get the proxy settings --version never needs. 9 minutes: under the desktop's 10 for this route.
 const updateEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(https?_proxy|no_proxy|all_proxy)$/i.test(k)));
 
-// An agent's program as it is here: agentCli's answer, or for one P9 has no oldest version of (agy) only where it is and its version.
-export async function programHere(agent, options = {}) {
-  if (CLI[agent]) return agentCli(agent, options);
-  const file = await locate(BINARY[agent], options);
-  if (!file) return { error: 'not-installed' };
-  const version = await versionOf(file, options);
-  return version ? { path: file, version } : { path: file, error: 'no-version' };
-}
-
 // The program's own update command (claude update, codex update, agy update), run here with its output kept; then its version is read
 // again, since an update that exits 0 may have changed nothing. A missing program is not installed by P9.
 export async function updateCli(agent, { run = execFile, platform = process.platform } = {}) {
-  const before = await programHere(agent, { platform, run });
+  const before = await agentCli(agent, { platform, run });
   if (before.error === 'not-installed' || before.error === 'no-version') return before;
   const shell = platform === 'win32' && /\.cmd$/i.test(before.path);
   const output = await new Promise((resolve) => run(shell ? `"${before.path}"` : before.path, ['update'], { timeout: 9 * 60_000, windowsHide: true, shell, env: { ...childEnvLite(), ...updateEnv() }, maxBuffer: 4 * 1024 * 1024 },
     (error, stdout, stderr) => resolve({ failed: !!error, text: (String(stdout) + String(stderr)).trim().slice(-2000) })));
-  const after = await programHere(agent, { platform, run });
+  const after = await agentCli(agent, { platform, run });
   return { before: before.version, after: after.version ?? null, failed: output.failed, output: output.text, error: after.error, path: after.path, message: after.message };
 }
 // agentCli's message without the program's path, for what can reach a phone (a chat's error, the phone's sign-in):
-// the phone gets no file paths. The desktop's chat errors show the path.
-export const pathless = (cli) => (cli.path && cli.message ? cli.message.replaceAll(` at ${cli.path}`, '') : cli.message ?? null);
+// the phone gets no file paths. A too-old program's is its short one.
+export const pathless = (cli) => cli.short ?? (cli.path && cli.message ? cli.message.replaceAll(` at ${cli.path}`, '') : cli.message ?? null);
 
 // The system packages P9 uses, by what each package manager calls them. ssh: Server mode and Send to server only.
 const LINUX = [

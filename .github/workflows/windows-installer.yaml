@@ -418,6 +418,28 @@ jobs:
           if (Get-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction SilentlyContinue) { throw 'the uninstaller left the task' }
           foreach ($d in 'daemon', 'launcher') { if (Test-Path "$env:LOCALAPPDATA\P9\$d") { throw ('the uninstaller left %LOCALAPPDATA%\P9\' + $d) } }
           Write-Output 'uninstall: no daemon, no task, no daemon copies'
+      # A fresh install has no editor server. Its first start puts the one the installer carries in place, with the
+      # app's network blocked, and Dev Focus opens and runs a command (scripts/windows-editor-check.mjs). On arm64 that is
+      # the same x64 server, under Windows' emulation.
+      - name: Dev Focus on a fresh install, with no network
+        if: env.TAG == '' && inputs.only != 'rollback'
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\P9 Event Horizon'
+          $editor = Join-Path $env:LOCALAPPDATA 'P9\codium-server'
+          $setup = Start-Process -FilePath (Get-ChildItem dist/windows/*.exe | Select-Object -First 1).FullName -ArgumentList '/S' -PassThru
+          $null = $setup.Handle
+          if (-not $setup.WaitForExit(900000) -or $setup.ExitCode -ne 0) { throw "the installer failed: $($setup.ExitCode)" }
+          $want = node --input-type=module -e "import('./apps/desktop/editor-host.mjs').then(m => console.log(m.EDITOR_DOWNLOADS['win32-' + process.env.P9_ARCH][1]))"
+          if (-not $want -or (Get-FileHash (Join-Path $app 'resources\editor\reh.tar.gz') -Algorithm SHA256).Hash -ne $want) { throw 'the installed editor server is not the pinned file' }
+          if (-not (Test-Path (Join-Path $app 'resources\licenses\editor-server-NOTICE.md'))) { throw 'the installer left out editor-server-NOTICE.md' }
+          node scripts/windows-editor-check.mjs fresh
+          if ($LASTEXITCODE -ne 0) { throw 'Dev Focus did not work on a fresh install (above)' }
+          $un = Start-Process -FilePath (Get-ChildItem $app -Filter 'Uninstall*.exe' | Select-Object -First 1).FullName -ArgumentList '/S', ('_?=' + $app) -PassThru
+          if (-not $un.WaitForExit(600000)) { throw 'the uninstaller did not finish in 10 min' }
+          # The uninstaller leaves P9's own folder; aside, so the update step below starts with no editor server.
+          Rename-Item $editor 'codium-server.fresh'
       # BL12: an update over the newest published release, which is what a tester's laptop has. v0.1.4 review finding 2
       # (v0.1.3's 26,028-file daemon node_modules; one open handle there aborts the update) passed over v0.1.3 here, and
       # every later release ships the bundled daemon. Install that release, wait for its daemon, install this build over
@@ -472,12 +494,24 @@ jobs:
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           if (@(Get-Daemon | Where-Object { $_.ExecutablePath -like "$env:LOCALAPPDATA\P9\daemon\$version\node.exe" }).Count -ne 1) { throw ('after the update the daemon is not daemon\' + $version + '\node.exe') }
           Write-Output "update over ${tag}: one daemon up"
+          # An install from before the installer carried the editor server gets it at its first start on this build.
+          node scripts/windows-editor-check.mjs updated
+          if ($LASTEXITCODE -ne 0) { throw "Dev Focus did not work after the update over $tag (above)" }
           $uninstaller = (Get-ChildItem $app -Filter 'Uninstall*.exe' | Select-Object -First 1).FullName
           $un = Start-Process -FilePath $uninstaller -ArgumentList '/S', ('_?=' + $app) -PassThru
           if (-not $un.WaitForExit(600000)) { throw 'the uninstaller did not finish in 10 min' }
           Start-Sleep 3
           if ((Get-Daemon).Count -gt 0 -or (Get-ScheduledTask -TaskName 'P9 Foundation' -ErrorAction SilentlyContinue)) { throw 'the uninstaller left the daemon or the task' }
           Write-Output 'uninstall after the update: no daemon, no task'
+      - uses: actions/upload-artifact@v7
+        if: always() && env.TAG == '' && inputs.only != 'rollback'
+        with:
+          name: editor-check-windows-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/editor-check/*.png
+            ${{ runner.temp }}/editor-check/*.txt
+          if-no-files-found: ignore
+          retention-days: 14
       # GitHub issue #6 B5: the runner is an admin, and a tester is not. A standard local user, p9user, installs over v0.1.1's
       # task, runs v0.1.2's install-windows.ps1 over that install (B1's case, recorded, not required), installs this build
       # again, then runs teh doctor. p9user's files are owner-only, so every check runs as p9user, through a Scheduled Task

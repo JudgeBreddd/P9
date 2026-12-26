@@ -1,7 +1,7 @@
 // Dev Focus editor host: VSCodium's remote extension host (REH), started by the desktop on loopback only.
 // It runs extensions, terminals and language servers as you; their direct disk writes are "runs as you, not guarded" (SECURITY.md surface 5).
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFile, chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
@@ -18,17 +18,23 @@ const home = os.homedir(), win = process.platform === 'win32', mac = process.pla
 export const EDITOR_DIR = win ? path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'P9') : path.join(home, '.local', 'share', 'p9');
 // The one VSCodium REH P9 is tested with (1.121.03429, docs/guide.md has the download and its SHA-256).
 export const EDITOR_COMMIT = '824c4c46a288b839f13b24022655329c2aeb9f81';
-// D5 (threat model row 52): the REH download for each Linux and Mac processor, with the SHA-256 VSCodium publishes beside it
+// D5 (threat model row 52): the REH download for each system and processor, with the SHA-256 VSCodium publishes beside it
 // (the guide has x64's). P9_EDITOR_SERVER_URL/_SHA256 are for tests only; they give no more than P9_EDITOR_HOST already does.
 const REH = 'https://github.com/VSCodium/vscodium/releases/download/1.121.03429/vscodium-reh-';
+// VSCodium builds no server for Windows on Arm: Windows 11 there runs the x64 one, node.exe included, under its own emulation.
+const WINDOWS_REH = [REH + 'win32-x64-1.121.03429.tar.gz', 'a51e6290115ac813ea547d406162db56737de575ebe64a6ebd37c08b6b98ae6b'];
 export const EDITOR_DOWNLOADS = {
   x64: [REH + 'linux-x64-1.121.03429.tar.gz', '9b27e6957f7cca9b52686eb9866db131e75d37d180ea5ba0f6cdf44b799f75d9'],
   arm64: [REH + 'linux-arm64-1.121.03429.tar.gz', '30713cc768ac2727731484d6fcc93b56a1cc0a102dc4c9bc92eff1d7c4d37282'],
   'darwin-x64': [REH + 'darwin-x64-1.121.03429.tar.gz', '3d1c8fe48cfa968a8bf36216da46904e04fb15942c6a3dc9823426c8e2ed267e'],
   'darwin-arm64': [REH + 'darwin-arm64-1.121.03429.tar.gz', 'e0b41d232c072fa6ed33c3a965838eead015fa02a6a8eede2c734aaa45398c1b'],
+  'win32-x64': WINDOWS_REH,
+  'win32-arm64': WINDOWS_REH,
 };
 export const OPEN_LOG = win ? path.join(EDITOR_DIR, 'state', 'open-in-vscode.jsonl') : path.join(home, '.local', 'state', 'p9', 'open-in-vscode.jsonl');
 const LOOPBACK = '127.0.0.1';
+// Windows 11's own tar by its full path: Git's tar, when it is first on PATH, reads C:\ as the name of a remote machine.
+const TAR = win ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 
 // O250, O258: the editor keeps its open files and file tree under its address, 127.0.0.1:<port>, so an editor's port is the
 // same at each start. Listens on the first free of: kept (the ports it had before, the last one first), one picked from its
@@ -262,6 +268,17 @@ export function daemonEditor({ socket, unit, host, data = path.join(EDITOR_DIR, 
   };
 }
 
+// Windows refuses to move a folder while a program holds a file in it, and an antivirus reads each file just written: tried
+// again for up to 30 s there, then the refusal stands.
+async function moved(from, to) {
+  for (let tries = 1; ; tries++) {
+    try { return await rename(from, to); } catch (error) {
+      if (!win || tries >= 60 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+}
+
 // Installs the pinned REH into dir/codium-server: download to a temp folder inside dir, check the SHA-256 while writing,
 // unpack with tar (no shell), check product.json's commit, then move any old folder aside (kept) and rename the new one in.
 // Any failure leaves the existing install as it was and no temp folder behind.
@@ -269,10 +286,18 @@ export async function installEditorHost({ dir = EDITOR_DIR, download = editorDow
   if (!download) throw new Error('editor-download-unavailable');
   const [url, sha256] = download;
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const temp = await mkdtemp(path.join(dir, '.editor-download-'));
+  // P9 quit during an install leaves its temp folder: the name carries the process id, and one whose process is gone is removed.
+  for (const name of await readdir(dir)) {
+    const pid = Number(/^\.editor-download-(\d+)-/.exec(name)?.[1]);
+    if (!pid) continue;
+    try { process.kill(pid, 0); } catch (error) {
+      if (error.code === 'ESRCH') await rm(path.join(dir, name), { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  const temp = await mkdtemp(path.join(dir, '.editor-download-' + process.pid + '-'));
   try {
     const file = path.join(temp, 'reh.tar.gz'), hash = createHash('sha256');
-    // An absolute path is the copy the AppImage or the Mac app carries (item 16): read from disk, checked the same way as a download.
+    // An absolute path is the copy the installed app carries (item 16, all but a source checkout): read from disk, checked the same way as a download.
     const source = path.isAbsolute(url) ? createReadStream(url)
       : await fetch(url, { signal: AbortSignal.timeout(timeout) }).then(response => response.ok && response.body ? Readable.fromWeb(response.body) : null, () => null);
     if (!source) throw new Error('editor-download-failed');
@@ -287,17 +312,17 @@ export async function installEditorHost({ dir = EDITOR_DIR, download = editorDow
     if (hash.digest('hex') !== sha256) throw new Error('editor-download-mismatch');
     const target = path.join(temp, 'codium-server');
     await mkdir(target);
-    const code = await new Promise(resolve => spawn('tar', ['-xzf', file, '-C', target], { shell: false, stdio: 'ignore', windowsHide: true })
+    const code = await new Promise(resolve => spawn(TAR, ['-xzf', file, '-C', target], { shell: false, stdio: 'ignore', windowsHide: true })
       .once('error', () => resolve(-1)).once('exit', resolve));
     if (code !== 0) throw new Error('editor-unpack-failed');
     const commit = await readFile(path.join(target, 'product.json'), 'utf8').then(text => JSON.parse(text).commit, () => null);
     if (commit !== EDITOR_COMMIT) throw new Error('editor-host-commit-mismatch');
     const final = path.join(dir, 'codium-server');
-    if (existsSync(final)) await rename(final, final + '.replaced-' + Date.now());
-    await rename(target, final);
+    if (existsSync(final)) await moved(final, final + '.replaced-' + Date.now());
+    await moved(target, final);
     return { installed: final };
   } finally {
-    await rm(temp, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // retries: Windows, as moved()
   }
 }
 

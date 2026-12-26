@@ -28,6 +28,7 @@ export const NEXT_ACTIONS = [
   'machinePeer',
   'moveState', 'moveAway', 'movePart', 'moveDone', 'movePut', 'moveCancel', 'moveLand',
   'handoff',
+  'fork',
   'switch', 'skipHandover',
   'asks',
   'answerAsk',
@@ -233,6 +234,7 @@ export const chatRoutes = (AGENT_IDS) => {
     heldText: ({ id: chat, held, text, was }) => uuid(chat) && uuid(held) && typeof text === 'string' && text.length <= 100000 && typeof was === 'string' && was.length <= 100000 && ['POST', `/chat/${chat}/held-text`, { held, text, was }], // A2 step 3: edit a queued one
     stop: ({ id: chat, close, ...rest }) => uuid(chat) && (close === undefined || close === true) && !Object.keys(rest).length && ['POST', `/chat/${chat}/stop`, ...(close ? [{ close }] : [])],
     handoff: ({ id: chat }) => uuid(chat) && ['POST', `/chat/${chat}/handoff`],
+    fork: ({ id: chat, at }) => uuid(chat) && Number.isSafeInteger(at) && ['POST', `/chat/${chat}/fork`, { at }], // a new chat up to the reply holding event at
     // The chat goes on with another agent, or with a provider profile's model (named only with a profile). The daemon checks the rest.
     // mode: the mode the window's Mode menu shows, so one picked and not sent yet counts.
     switch: ({ id: chat, provider, profile, model, mode, ...rest }) => uuid(chat) && typeof provider === 'string' && provider.length <= 100 && !Object.keys(rest).length

@@ -22,7 +22,7 @@ const STATES = new Set([...BUSY, ...ENDED_BADLY, 'current', 'behind', 'later', '
 // on that machine, { status, body }. spread(): sync with every machine. version: this P9's. nightly(): this machine's channel.
 // newest(): { stable, nightly }, the newest published releases. published(version): whether it is one.
 // engine: { quiet(): it can start with nobody's answer, refresh(), start(version, pressed, at), state(version, at): { state, error, turns } or null }.
-// programs: { ids, read(id): { version, error }, update(id): { version, error }, newest(id), unnumbered(id): it has no newest to name }.
+// programs: { ids, read(id): { version, error }, update(id): { version, error }, newest(id) }.
 export function createFleetUpdate({ db, self, links, ask, spread, version, nightly, newest, published, engine, programs, changed = () => {}, now = Date.now }) {
   db.exec(`CREATE TABLE IF NOT EXISTS fleet_updates (product TEXT PRIMARY KEY, stable TEXT, nightly TEXT, at INTEGER NOT NULL, by TEXT NOT NULL,
       held INTEGER NOT NULL, result TEXT);
@@ -55,7 +55,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     if (mine.error === 'not-installed') return { version: null, state: 'not-installed' };
     const base = { version: mine.version ?? null };
     if (running.has(id)) return { ...base, state: 'downloading' };
-    if (!r || (r.stable && mine.version && !newer(r.stable, mine.version))) return { ...base, state: 'current' };
+    if (!r || (mine.version && !newer(r.stable, mine.version))) return { ...base, state: 'current' };
     return { ...base, ...(resultOf(r) ?? { state: 'waiting' }), to: r.stable, at: r.at };
   }
   const here = () => Object.fromEntries(PRODUCTS.map((p) => [p, p === 'p9' ? ownP9() : ownProgram(p)]));
@@ -82,7 +82,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   // An approval from another machine. held: this machine is the first, so it passes the approval to nobody.
   function take(r, held) {
     if (!r || typeof r !== 'object' || !PRODUCTS.includes(r.product) || !Number.isSafeInteger(r.at) || r.at < 0 || r.at > now() + DAY
-      || typeof r.by !== 'string' || !BY.test(r.by) || ![r.stable, r.nightly].every((v) => v === null || (typeof v === 'string' && VERSION.test(v)))) return false;
+      || typeof r.by !== 'string' || !BY.test(r.by) || ![r.stable, r.nightly].every((v) => v === null || (typeof v === 'string' && VERSION.test(v))) || !(r.stable || r.nightly)) return false;
     const was = rowOf(r.product);
     if (was && was.at === r.at && was.by === r.by) {
       // Let go by the machine that was pressed: the first may pass it on now.
@@ -194,12 +194,12 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       const mine = await programs.read(id);
       has.set(id, mine);
       if (mine.error === 'not-installed') return settle(r, { state: 'not-installed' });
-      if (r.stable && mine.version && !newer(r.stable, mine.version)) return settle(r, { state: 'current' });
+      if (mine.version && !newer(r.stable, mine.version)) return settle(r, { state: 'current' });
       changed();
       const done = await programs.update(id);
       has.set(id, done);
       // The version read again decides: an update command can end well and change nothing.
-      settle(r, (r.stable ? done.version && !newer(r.stable, done.version) : done.version && !done.error) ? { state: 'current' } : { state: 'failed', error: done.error ?? 'nothing-changed' });
+      settle(r, done.version && !newer(r.stable, done.version) ? { state: 'current' } : { state: 'failed', error: done.error ?? 'nothing-changed' });
     } catch { settle(r, { state: 'failed', error: 'update-failed' }); } finally { running.delete(id); changed(); }
   }
 
@@ -210,7 +210,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   }
 
   return {
-    programs: programs.ids.map((id) => ({ id, name: programs.name?.(id) ?? id, own: !!programs.unnumbered?.(id) })),
+    programs: programs.ids.map((id) => ({ id, name: programs.name?.(id) ?? id })),
     send, receive, answer, tick,
     async refresh() {
       const stale = now() - readAt > 30_000 ? programs.ids : [];
@@ -224,7 +224,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       const missed = [];
       for (const id of wanted) {
         const found = id === 'p9' ? await newest().catch(() => null) : await programs.newest(id).then((v) => (v ? { stable: v } : null), () => null);
-        if (!found?.stable && !found?.nightly && !programs.unnumbered?.(id)) { missed.push(id); continue; }
+        if (!found?.stable && !found?.nightly) { missed.push(id); continue; }
         const at = Math.max(now(), (rowOf(id)?.at ?? 0) + 1);
         put({ product: id, stable: found?.stable ?? null, nightly: found?.nightly ?? null, at, by: self() }, id === 'p9');
         if (id === 'p9') keep({ at, phase: 'first', first: null, passed: [], since: now() });

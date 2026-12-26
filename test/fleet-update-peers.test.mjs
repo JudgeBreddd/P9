@@ -32,7 +32,7 @@ async function gitHub(t) {
   const release = { tag_name: 'v' + NEXT, draft: false, prerelease: false }, archive = await readFile(path.join(folder, 'p9.tar.gz')), downloads = [];
   const server = createServer((req, res) => {
     if (req.url.startsWith('/archive/')) { downloads.push(req.url); return res.end(archive); }
-    const body = req.url === '/releases/latest' || req.url === '/releases/tags/v' + NEXT ? release : req.url.startsWith('/releases?') ? [release] : null;
+    const body = req.url === '/releases/latest' || req.url === '/releases/tags/v' + NEXT ? release : req.url.startsWith('/releases?') ? [release] : req.url.startsWith('/agy/') ? { version: '1.6.5' } : null;
     res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' }); res.end(JSON.stringify(body ?? {}));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -44,8 +44,8 @@ async function machine(t, label, base) {
   await tree(source, VERSION); await mkdir(bin);
   const log = path.join(folder, 'agents.log');
   await sh(path.join(bin, 'pnpm'), 'exit 0\n'); await sh(path.join(bin, 'systemd-run'), 'exit 0\n');
-  await sh(path.join(bin, 'agy'), `[ "$1" = update ] && { echo '${label}' >> '${log}'; exit 0; }\necho 1.6.4\n`);
-  const peer = await startPeer(t, label, null, { path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test' },
+  await sh(path.join(bin, 'agy'), `[ "$1" = update ] && { echo '${label}' >> '${log}'; sed -i 's/^echo .*/echo 1.6.5/' "$0"; exit 0; }\necho 1.6.4\n`);
+  const peer = await startPeer(t, label, null, { path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test', P9_AGENT_RELEASES: base + '/agy' },
     args: ['--update-root', source, '--update-archive', base + '/archive/', '--update-releases', base + '/releases'] });
   return { peer, log };
 }
@@ -78,7 +78,7 @@ test('real daemons: one press updates another machine first, then this one, and 
 
   // An agent program: each machine runs its own command once, whichever machine was pressed.
   assert.equal((await b.desk('/machines/updates', 'POST', { product: 'agy' })).status, 202);
-  await until(async () => (await updates(b)).machines.every((m) => m.products.agy?.state === 'current' && m.products.agy.at), 'agy on every machine');
+  await until(async () => (await updates(b)).machines.every((m) => m.products.agy?.state === 'current' && m.products.agy.version === '1.6.5'), 'agy on every machine');
   assert.equal((await readFile(log, 'utf8')), 'beta\n');
 });
 

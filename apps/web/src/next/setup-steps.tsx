@@ -7,7 +7,7 @@ import { lazy } from "./lazy"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { WIZ_ERR } from "../wiz-err.mjs"
+import { WIZ_ERR, TOO_OLD, TOO_OLD_FIX } from "../wiz-err.mjs"
 import { Box, cleanName, save, settings } from "./settings"
 import { PING_NOTE } from "../helpers.mjs"
 import { clearExpired, loadSetup, rowsOf, setupDone, setupStore, skipSetup, type Setup } from "./setup-open"
@@ -16,6 +16,7 @@ import { AgentSignIn, Row, Yes, type Login, type SignInAgent } from "./agent-sig
 import type { MacroOut } from "./macro-form"
 import { noLocal } from "./keys.mjs"
 
+const TooOld = lazy(() => import("./updates-popover"), "TooOld")
 const MacroOutput = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
 
 const p9 = () => (window as any).p9
@@ -92,7 +93,8 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
       <div role="alert" data-slot="wiz-fail" className="flex flex-col gap-1 rounded-md border border-status-interrupted/40 p-3">
         <strong className="text-sm">{cause}</strong>
         {detail && <span className="font-mono text-xs">{detail}</span>}
-        <span className="text-xs text-muted-foreground">{fix}</span>
+        {TOO_OLD.test(detail) && <React.Suspense fallback={null}><TooOld text={detail} /></React.Suspense>}
+        <span className="text-xs text-muted-foreground">{TOO_OLD.test(detail) ? TOO_OLD_FIX(detail) + "Retry." : fix}</span>
         {retry && <Button variant="outline" size="sm" className="self-start" disabled={busy} onClick={() => { setNotes({}); void refresh() }}>Retry</Button>}
       </div>
     )
@@ -107,8 +109,8 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const all = agents || []
   const on = picked ?? all.filter(({ id }) => s?.[id + "Cli"] || s?.[id]).map(({ id }) => id)
   const short = (a: string) => all.find((x) => x.id === a)?.short
-  // Continue: the daemon checks that each picked agent's own program is installed and new enough; a missing or old one
-  // is named with the command that installs or updates it.
+  // Continue: the daemon checks that each picked agent's own program is installed and new enough; a missing one is named
+  // with the command that installs it, a too-old one has Update.
   const install = async () => {
     if (notes.pick?.error) { note("pick", null); return go(i + 1) }
     setBusy(true)

@@ -197,8 +197,8 @@ export async function createDesktop({ state, open } = {}) {
   // Item 16 (threat model row 52): the AppImage carries the pinned editor server (package-linux.mjs) and installs it from that
   // copy, checked against the same SHA-256 as the download, when ~/.local/share/p9's is missing or another release (a first
   // start, or an update that moved the pin). Dev Focus's Install uses the copy too, so no network is needed. Logs, never throws.
-  // The Mac app carries its chip's own (package-mac.mjs).
-  const editorKey = appImage ? 'x64' : process.platform === 'darwin' && app.isPackaged ? 'darwin-' + process.arch : null;
+  // The Mac app carries its chip's own (package-mac.mjs), the Windows app the x64 one, on Arm too (package-windows.mjs).
+  const editorKey = appImage ? 'x64' : process.platform !== 'linux' && app.isPackaged ? process.platform + '-' + process.arch : null;
   const editorCopy = editorKey ? [path.join(process.resourcesPath, 'editor', 'reh.tar.gz'), EDITOR_DOWNLOADS[editorKey][1]] : undefined;
   let editorInstall = null;
   const installEditor = () => editorInstall ??= installEditorHost({ download: editorCopy }).finally(() => { editorInstall = null; });
@@ -1107,7 +1107,7 @@ export async function createDesktop({ state, open } = {}) {
     const quit = new AbortController();
     let unit = null;
     hostQuit = () => { if (unit) stopEditorHost(unit); quit.abort(); };
-    // An install in progress (the AppImage's first start) finishes first, so Dev Focus opens instead of saying missing.
+    // An install in progress (an installed app's first start) finishes first, so Dev Focus opens instead of saying missing.
     await editorInstall?.catch(() => {});
     // O258: on a port that stays the same (stablePort, kept under '' in devPorts), as the remote editor's relay below. One taken
     // between the pick and the host's own listen (a second P9 starting its editor at the same time) is passed over by the next pick.

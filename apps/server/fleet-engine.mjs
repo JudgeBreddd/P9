@@ -7,8 +7,8 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { latestCli, programHere, updateCli } from './deps.mjs';
-import { CATALOG, CLI } from './agents.mjs';
+import { agentCli, latestCli, updateCli } from './deps.mjs';
+import { CATALOG } from './agents.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
 import { toolPath } from './update.mjs';
 
@@ -118,14 +118,13 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
   return engine;
 }
 
-// The agents' programs, for fleet-update.mjs. One that names no newest release (agents.mjs selfUpdate) runs its own
-// update command once a press on each machine and shows the version it reads afterwards.
+// The agents' programs, for fleet-update.mjs.
 export const updatingPrograms = new Set(); // one update a program at a time, the popover's own row's too (setup-routes.mjs)
 export function fleetPrograms() {
-  const read = async (id) => { const { version, error } = await programHere(id); return { version, error }; };
+  const read = async (id) => { const { version, error } = await agentCli(id); return { version, error }; };
   return {
-    ids: CATALOG.filter((a) => a.cli || a.selfUpdate).map((a) => a.id),
-    name: (id) => CATALOG.find((a) => a.id === id).name, newest: latestCli, unnumbered: (id) => !CLI[id], read,
+    ids: CATALOG.filter((a) => a.cli).map((a) => a.id),
+    name: (id) => CATALOG.find((a) => a.id === id).name, newest: latestCli, read,
     async update(id) {
       if (updatingPrograms.has(id)) return { ...await read(id), error: 'update-running' };
       updatingPrograms.add(id);

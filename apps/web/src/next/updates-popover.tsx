@@ -1,4 +1,4 @@
-// The sidebar's Updates popover: P9 and each agent program P9 runs (Claude Code, Codex), one row each. A row offers its
+// The sidebar's Updates popover: P9 and each agent program P9 runs (Claude Code, Codex, Antigravity), one row each. A row offers its
 // update, or a green check when it is up to date; a program that is missing shows its official install command to copy.
 // With linked machines the rows are for all of them (FleetList): one press updates a product everywhere.
 import * as React from "react"
@@ -23,7 +23,8 @@ function Copy({ text }: { text: string }) {
   )
 }
 
-function ProgramRow({ p, reload }: { p: Program; reload: (p: Program) => void }) {
+// The program's own update, run by P9: said is what came of it.
+function useUpdate(p: Program, reload: (p: Program) => void) {
   const [busy, setBusy] = React.useState(false), [said, setSaid] = React.useState<{ text: string; bad: boolean } | null>(null)
   const update = async () => {
     setBusy(true); setSaid(null)
@@ -35,8 +36,15 @@ function ProgramRow({ p, reload }: { p: Program; reload: (p: Program) => void })
     // The version read again decides: an update command can exit 0 and change nothing, or stop short of what P9 needs.
     const moved = r.body.after && r.body.after !== r.body.before, old = r.body.program.error === "too-old"
     setSaid(moved && !old ? { text: `Updated from ${r.body.before} to ${r.body.after}.`, bad: false }
+      // Updated elsewhere (another button, a terminal) since this one was drawn.
+      : p.error === "too-old" && !old ? { text: `${p.name} is ${r.body.after} now.`, bad: false }
       : { text: `${p.name} ${moved ? `is now ${r.body.after}, still too old for P9` : `is still ${r.body.after ?? r.body.before}`}.${r.body.output ? " It said: " + r.body.output.split("\n").slice(-2).join(" ") : ""} In a terminal: ${p.update}`, bad: true })
   }
+  return { busy, said, update }
+}
+
+function ProgramRow({ p, reload }: { p: Program; reload: (p: Program) => void }) {
+  const { busy, said, update } = useUpdate(p, reload)
   if (p.error === "not-installed" || p.error === "no-version")
     return <Row title={p.name} note={p.message ?? undefined} bad><code className="max-w-full break-all rounded bg-muted px-1.5 py-0.5 text-xs">{p.install}</code><Copy text={p.install} /></Row>
   const waits = behind(p)
@@ -46,6 +54,28 @@ function ProgramRow({ p, reload }: { p: Program; reload: (p: Program) => void })
     <Row title={p.name} note={note} bad={said?.bad || p.error === "too-old"}>
       {waits ? <Button size="sm" disabled={busy} onClick={update}>{busy ? "Updating…" : "Update"}</Button> : p.latest ? <UpToDate /> : null}
     </Row>
+  )
+}
+
+// Beside a message that says a program is too old for P9 (a chat's error, the wizard, a sign-in): Update for each one it
+// names. Nothing for one updated since.
+export function TooOld({ text }: { text: string }) {
+  const [programs, setPrograms] = React.useState<Program[] | null>([])
+  React.useEffect(() => {
+    void chat("programs", { latest: false }).then((r) => setPrograms(r.status === 200 ? r.body.programs.filter((p: Program) => p.error === "too-old" && text.includes(p.name + " ")) : null))
+  }, [text])
+  if (!programs) return <span className="text-xs text-muted-foreground">Open Updates in the sidebar to update it.</span>
+  return <>{programs.map((p) => <TooOldButton key={p.id} was={p} />)}</>
+}
+function TooOldButton({ was }: { was: Program }) {
+  const [p, setP] = React.useState(was)
+  // The sidebar's arrow reads the programs again (NextApp).
+  const { busy, said, update } = useUpdate(p, (now) => { setP(now); dispatchEvent(new Event("p9:programs")) })
+  return (
+    <span data-slot="too-old" className="inline-flex flex-wrap items-center gap-2">
+      {p.error === "too-old" && <Button type="button" variant="outline" size="xs" disabled={busy} onClick={update}>{busy ? "Updating…" : "Update " + p.name}</Button>}
+      {said && <span role={said.bad ? "alert" : "status"} className={said.bad ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>{said.text}</span>}
+    </span>
   )
 }
 

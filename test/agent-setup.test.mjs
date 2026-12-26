@@ -26,7 +26,7 @@ const COMMANDS = { 'claude:login': 'claude auth login', 'codex:login': 'codex lo
 
 // A daemon whose PATH holds node, tmux and the given stand-in CLIs only, on its own tmux socket and TMUX_TMPDIR.
 // without: a machine lacking those programs instead (item 15): every program in /usr/bin but them, plus node and tmux.
-async function start(t, clis, { without, env: more } = {}) {
+async function start(t, clis, { without, env: more, real } = {}) { // real: the shipped adapters, not the fake agent
   const tmpdir = await mkdtemp(path.join(os.tmpdir(), 'p9-tmux-')), bin = await mkdtemp(path.join(os.tmpdir(), 'p9-bin-')), socket = 'p9a-' + randomUUID().slice(0, 8);
   t.after(() => rm(bin, { recursive: true, force: true }));
   // Each answers --version with a version above any floor (the wizard's Continue checks it), and says it ran otherwise.
@@ -41,7 +41,7 @@ async function start(t, clis, { without, env: more } = {}) {
     PATH = [bin, programs].join(':');
   }
   const env = { ...process.env, TMUX_TMPDIR: tmpdir };
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--tmux-socket', socket], path: PATH, env: { TMUX_TMPDIR: tmpdir, ...more } }));
+  const instance = await daemon(t, undefined, false, async () => ({ args: [...(real ? [] : ['--acp-override', fake]), '--tmux-socket', socket], path: PATH, env: { TMUX_TMPDIR: tmpdir, ...more } }));
   t.after(() => { try { execFileSync('tmux', ['-L', socket, 'kill-server'], { env, stdio: 'ignore' }); } catch {} });
   const tmux = (...args) => execFileSync('tmux', ['-L', socket, ...args], { env }).toString();
   return { instance, tmux, PATH };
@@ -128,7 +128,7 @@ test('O536: /setup/agents checks each agent picked is installed and new enough, 
   await standIn(instance, 'codex', 'codex-cli 0.150.0');
   r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.error], [409, 'agents-not-installed']);
-  assert.match(r.detail, /^Codex 0\.150\.0 at \/\S+\/\.local\/bin\/codex is too old for P9, which needs 0\.177\.4 or newer\. Update it in a terminal: codex update /);
+  assert.match(r.detail, /^Codex 0\.150\.0 is too old for P9, which needs 0\.178\.0 or newer\.$/, 'the wizard draws Update beside it, so no command and no path');
   await standIn(instance, 'codex', 'codex-cli 0.180.0');
   r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.installed], [200, ['codex']]);
@@ -286,30 +286,33 @@ test('/next: a chat\'s Sign in opens the agents step as Sign-in expired; Sign in
 // agents picked are installed (P9 ships none); one missing says why with its install command, and Retry checks again. Codex
 // signs in with its one-time code (codex login --device-auth): the code shows, OpenAI's page opens only
 // when asked, and a codex without code sign-in is named. The page sends two booleans and nothing else.
-// The Updates popover's routes: each agent program's version here and npm's newest (a stand-in registry), and Update runs
+// The Updates popover's routes: each agent program's version here and the newest (a stand-in registry and release address), and Update runs
 // the program's own update command, then reads the version again rather than trusting its exit code.
 test('/setup/programs names each agent program with its version, the newest and its commands; Update runs its own update and reads the version again', { skip: !linux, timeout: 60000 }, async (t) => {
   const { createServer } = await import('node:http');
   let asked = 0;
   const registry = createServer((q, s) => {
     asked++;
-    const version = { '/@openai/codex/latest': '0.180.0', '/@anthropic-ai/claude-code/latest': '2.1.400' }[q.url];
+    const agy = `/agy/linux_${process.arch === 'x64' ? 'amd64' : process.arch}.json`; // the file Antigravity's installer reads here
+    const version = { '/@openai/codex/latest': '0.180.0', '/@anthropic-ai/claude-code/latest': '2.1.400', [agy]: '1.6.4' }[q.url];
     s.writeHead(version ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(version ? { version } : {}));
   });
   await new Promise((r) => registry.listen(0, '127.0.0.1', r));
   t.after(() => registry.close());
-  const { instance } = await start(t, [], { env: { P9_NPM_REGISTRY: `http://127.0.0.1:${registry.address().port}`, https_proxy: 'http://proxy.test:3128', NO_PROXY: '127.0.0.1' } });
-  for (const body of [{}, { agent: 'agy' }, { agent: 'constructor' }, { agent: 'codex', x: 1 }, { agent: 1 }, []]) {
+  const at = `http://127.0.0.1:${registry.address().port}`;
+  const { instance } = await start(t, [], { env: { P9_NPM_REGISTRY: at, P9_AGENT_RELEASES: at + '/agy', https_proxy: 'http://proxy.test:3128', NO_PROXY: '127.0.0.1' } });
+  for (const body of [{}, { agent: 'gemini' }, { agent: 'constructor' }, { agent: 'codex', x: 1 }, { agent: 1 }, []]) {
     const r = await call(instance, '/setup/programs/update', 'POST', body);
     assert.deepEqual([r.status, r.error], [400, 'request-refused'], JSON.stringify(body));
   }
-  // The sidebar arrow's read (?latest=0) does not ask npm.
+  // The sidebar arrow's read (?latest=0) asks for no newest version.
   let r = await call(instance, '/setup/programs?latest=0');
-  assert.deepEqual([r.programs.map((p) => p.latest), asked], [[null, null], 0], 'npm is not asked');
+  assert.deepEqual([r.programs.map((p) => p.latest), asked], [[null, null, null], 0], 'npm and the release address are not asked');
   r = await call(instance, '/setup/programs');
   assert.deepEqual(r.programs.map((p) => [p.id, p.name, p.version, p.latest, p.error, p.install, p.update]), [
     ['claude', 'Claude Code', null, '2.1.400', 'not-installed', 'curl -fsSL https://claude.ai/install.sh | bash', 'claude update'],
-    ['codex', 'Codex', null, '0.180.0', 'not-installed', 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', 'codex update']]);
+    ['codex', 'Codex', null, '0.180.0', 'not-installed', 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', 'codex update'],
+    ['agy', 'Antigravity', null, '1.6.4', 'not-installed', 'curl -fsSL https://antigravity.google/cli/install.sh | bash', 'agy update']]);
   r = await call(instance, '/setup/programs/update', 'POST', { agent: 'codex' });
   assert.deepEqual([r.status, r.error], [409, 'agent-not-installed'], 'P9 installs nothing');
   assert.match(r.detail, /^Codex is not installed on this computer\./);
@@ -318,8 +321,11 @@ test('/setup/programs names each agent program with its version, the newest and 
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'codex'), `#!/bin/sh\nif [ "$1" = update ]; then printf '#!/bin/sh\\necho "codex-cli 0.180.0"\\n' > "$0"; echo "updated via $https_proxy"; exit 0; fi\necho "codex-cli 0.170.0"\n`, { mode: 0o755 });
   await writeFile(path.join(dir, 'claude'), '#!/bin/sh\nif [ "$1" = update ]; then sleep 2; echo "Successfully updated"; exit 0; fi\necho "2.1.357 (Claude Code)"\n', { mode: 0o755 });
+  await writeFile(path.join(dir, 'agy'), `#!/bin/sh\nif [ "$1" = update ]; then printf '#!/bin/sh\\necho 1.6.4\\n' > "$0"; echo "Update successful"; exit 0; fi\necho 1.5.0\n`, { mode: 0o755 });
   r = await call(instance, '/setup/programs');
-  assert.deepEqual(r.programs.map((p) => [p.id, p.version, p.error]), [['claude', '2.1.357', null], ['codex', '0.170.0', 'too-old']]);
+  assert.deepEqual(r.programs.map((p) => [p.id, p.version, p.error]), [['claude', '2.1.357', null], ['codex', '0.170.0', 'too-old'], ['agy', '1.5.0', null]], 'Antigravity has no oldest version, so it is never too old');
+  r = await call(instance, '/setup/programs/update', 'POST', { agent: 'agy' });
+  assert.deepEqual([r.status, r.before, r.after, r.failed, r.output, r.program.version, r.program.latest], [200, '1.5.0', '1.6.4', false, 'Update successful', '1.6.4', '1.6.4']);
   r = await call(instance, '/setup/programs/update', 'POST', { agent: 'codex' });
   assert.deepEqual([r.status, r.before, r.after, r.failed, r.output, r.program.version, r.program.error], [200, '0.170.0', '0.180.0', false, 'updated via http://proxy.test:3128', '0.180.0', null], 'the updater gets the proxy settings');
   // One update per agent at a time: a second press while the first runs is told so.
@@ -381,6 +387,71 @@ test('/next wizard on a real daemon: Continue checks the agents picked are insta
   await codex.getByText(/This Codex has no sign-in with a code \(P9 was built with Codex 0\.172\.0/).waitFor({ timeout: 15000 });
   await codex.getByRole('button', { name: "Run Codex's sign-in in a terminal" }).waitFor();
   await shot('next-d8-codex-unsupported');
+  assert.deepEqual(errors, []);
+});
+
+// Every screen that says a program is too old has the Updates popover's Update, and no terminal command: the wizard's
+// Continue, a sign-in and a chat that cannot start. The shipped adapters, so the daemon's own check refuses.
+test('/next: a too-old Codex has Update in the wizard, at a sign-in and in a chat that cannot start', { skip: !linux, timeout: 120000 }, async (t) => {
+  const { instance } = await start(t, [], { real: true, env: { P9_NPM_REGISTRY: 'http://127.0.0.1:9' } });
+  const file = path.join(instance.directory, '.local', 'bin', 'codex');
+  // update: replaces it with a new enough one, or fails while the file "stuck" is there.
+  const old = `#!/bin/sh\nif [ "$1" = update ]; then [ -e "$0.stuck" ] && { echo "no network"; exit 1; }; printf '#!/bin/sh\\necho "codex-cli 0.180.0"\\n' > "$0"; exit 0; fi\necho "codex-cli 0.150.0"\n`;
+  await mkdir(path.dirname(file), { recursive: true });
+  const reset = () => writeFile(file, old, { mode: 0o755 });
+  const { page, errors, shot, wiz } = await nextWindow(t, instance, {}, true);
+  const both = async (name) => { await shot(name + '-dark'); await page.evaluate(() => document.documentElement.classList.remove('dark')); await shot(name + '-light'); await page.evaluate(() => document.documentElement.classList.add('dark')); };
+  const SAYS = 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.';
+  const update = (at) => at.getByRole('button', { name: 'Update Codex', exact: true });
+  await wiz.and(page.locator('[data-step="pick"]')).waitFor({ timeout: 30000 });
+  await wiz.getByRole('button', { name: 'Pick Codex' }).click();
+  await reset(); await writeFile(file + '.stuck', ''); // after the pick: the wizard skips that step when a program is there
+  await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
+  const failed = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: SAYS });
+  await update(failed).waitFor({ timeout: 15000 });
+  assert.doesNotMatch(await failed.innerText(), /terminal|codex update/i);
+  await failed.getByText('Press Update, then Retry.').waitFor();
+  await both('too-old-wizard');
+  // An update that fails gives the command, as the popover does, and the button stays.
+  await update(failed).click();
+  await failed.getByText('Codex is still 0.150.0. It said: no network In a terminal: codex update').waitFor({ timeout: 15000 });
+  await update(failed).waitFor();
+  await both('too-old-wizard-failed');
+  await rm(file + '.stuck');
+  await update(failed).click();
+  await failed.getByText('Updated from 0.150.0 to 0.180.0.').waitFor({ timeout: 15000 });
+  assert.equal(await update(failed).count(), 0);
+  await failed.getByRole('button', { name: 'Retry' }).click();
+  await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
+  await wiz.and(page.locator('[data-step="agents"]')).waitFor({ timeout: 10000 });
+  // Too old at the sign-in.
+  await reset();
+  const codex = wiz.locator('[data-agent="codex"]');
+  await codex.getByRole('button', { name: 'Sign in to Codex' }).click();
+  await codex.getByText(SAYS).waitFor({ timeout: 15000 });
+  await update(codex).waitFor({ timeout: 15000 });
+  assert.doesNotMatch(await codex.locator('[data-slot="wiz-fail"]').innerText(), /terminal|codex update/i);
+  await both('too-old-sign-in');
+  // The chat that could not start.
+  await page.keyboard.press('Escape');
+  await wiz.waitFor({ state: 'hidden' });
+  const id = (await call(instance, '/chat', 'POST', { provider: 'codex' })).conversation;
+  const sent = await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
+  assert.equal(sent.status, 409, JSON.stringify(sent));
+  await page.reload();
+  const notice = page.locator('[data-slot="chat-notice"]', { hasText: SAYS });
+  await update(notice).waitFor({ timeout: 15000 });
+  assert.doesNotMatch(await notice.innerText(), /terminal|codex update/i);
+  await both('too-old-chat');
+  const arrow = page.locator('[data-slot="sidebar-footer-updates"]');
+  await arrow.and(page.getByLabel('Codex needs an update')).waitFor();
+  // Updated somewhere else meanwhile: the button says the version, not a failure.
+  await standIn(instance, 'codex', 'codex-cli 0.180.0');
+  await update(notice).click();
+  await notice.getByText('Codex is 0.180.0 now.').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => !/Codex/.test(document.querySelector('[data-slot="sidebar-footer-updates"]').getAttribute('aria-label') ?? ''));
+  assert.equal(await update(notice).count(), 0);
+  await both('too-old-chat-updated');
   assert.deepEqual(errors, []);
 });
 
@@ -456,12 +527,12 @@ test('/next wizard on a real daemon: the admin screen runs the shown command wit
   assert.deepEqual(errors, []);
 });
 
-// D8: the flag is hidden in codex's help, so the oldest codex P9 runs is pinned: 0.177.4's login takes it (this test ran its help
-// while P9 shipped that version). A new floor: check its login still has --device-auth, then move this pin.
-test('D8: the oldest codex P9 runs is 0.177.4 and P9 signs in with --device-auth', async () => {
+// D8: the flag is hidden in codex's help, so the oldest codex P9 runs is pinned: 0.178.0's login takes it (read in its binary
+// before the floor moved). A new floor: check its login still has --device-auth, then move this pin.
+test('D8: the oldest codex P9 runs is 0.178.0 and P9 signs in with --device-auth', async () => {
   const { CATALOG } = await import('../apps/server/agents.mjs');
   const codex = CATALOG.find((agent) => agent.id === 'codex');
-  assert.equal(codex.cli.min, '0.177.4');
+  assert.equal(codex.cli.min, '0.178.0');
   assert.ok(codex.login.args.includes('--device-auth'));
 });
 

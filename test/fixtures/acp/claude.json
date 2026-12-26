@@ -1,7 +1,7 @@
 {
  "provider": "claude",
  "package": "@agentclientprotocol/claude-agent-acp",
- "version": "0.118.0",
+ "version": "0.119.0",
  "lines": [
   {
    "dir": "in",
@@ -73,7 +73,7 @@
      "agentInfo": {
       "name": "@agentclientprotocol/claude-agent-acp",
       "title": "Claude Agent",
-      "version": "0.118.0"
+      "version": "0.119.0"
      },
      "authMethods": []
     }
@@ -91,25 +91,25 @@
       {
        "type": "http",
        "name": "p9",
-       "url": "http://127.0.0.1:35155/mcp",
+       "url": "http://127.0.0.1:36215/mcp",
        "headers": [
         {
          "name": "x-p9-mcp",
-         "value": "3a9276a82899b4831cea8f06e6e3b8d5fa496c0b861a1a81a258e77a5feebf4d"
+         "value": "12fa10df6d01471859ba389a752adfaa71aaac1a6d27dd0bf9e549d9b91bf498"
         }
        ]
       }
      ],
      "additionalDirectories": [
-      "/scratch/.local/state/p9-foundation/attachments/f7eaf9b7-3602-40d9-9767-311e0fccb1ea",
-      "/scratch/.local/state/p9-foundation/tmp/f7eaf9b73602"
+      "/scratch/.local/state/p9-foundation/attachments/2034c631-0c80-465a-926c-2f446cc59d7c",
+      "/scratch/.local/state/p9-foundation/tmp/2034c6310c80"
      ],
      "systemPrompt": {
       "mode": "append",
       "content": [
        {
         "type": "text",
-        "text": "P9 gives this chat its own temporary folder: /scratch/.local/state/p9-foundation/tmp/f7eaf9b73602\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.\nWhen you name a file or folder, write its full path or its path from this chat's folder, never shortened with ..., so P9 shows it as a link the user can open.\nIf P9's ask_user tool is available: for a question the user can answer later while you keep working (a preference, a choice that can wait, something to check), use ask_user; the answer comes back as their message. Permission prompts, and questions you need answered before you can go on, still go the normal way."
+        "text": "P9 gives this chat its own temporary folder: /scratch/.local/state/p9-foundation/tmp/2034c6310c80\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.\nWhen you name a file or folder, write its full path or its path from this chat's folder, never shortened with ..., so P9 shows it as a link the user can open.\nIf P9's ask_user tool is available: for a question the user can answer later while you keep working (a preference, a choice that can wait, something to check), use ask_user; the answer comes back as their message. ifNoAnswer says what you go with if none comes (wait for what cannot be undone); going on sooner, record it with chose_ask. Permission prompts, and questions you need answered before you can go on, still go the normal way."
        }
       ]
      }
@@ -122,7 +122,7 @@
     "jsonrpc": "2.0",
     "id": 1,
     "result": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "modes": {
       "currentModeId": "auto",
       "availableModes": [
@@ -165,11 +165,11 @@
         {
          "value": "default",
          "name": "Default (recommended)",
-         "description": "Opus 5.5"
+         "description": "Opus 5.6"
         },
         {
          "value": "opus",
-         "name": "Opus 5.5",
+         "name": "Opus 5.6",
          "description": "For complex work and everyday tasks"
         },
         {
@@ -179,13 +179,23 @@
         },
         {
          "value": "sonnet",
-         "name": "Sonnet 5.5",
+         "name": "Sonnet 5.6",
          "description": "Most efficient for simpler tasks"
         },
         {
          "value": "haiku",
          "name": "Haiku 5.5",
          "description": "Fastest for quick answers"
+        },
+        {
+         "value": "claude-opus-5-5",
+         "name": "Opus 5.5",
+         "description": "For complex work and everyday tasks"
+        },
+        {
+         "value": "claude-sonnet-5-5",
+         "name": "Sonnet 5.5",
+         "description": "Most efficient for simpler tasks"
         },
         {
          "value": "claude-fable-5-1",
@@ -260,24 +270,6 @@
         {
          "value": "max",
          "name": "Max"
-        }
-       ]
-      },
-      {
-       "id": "fast",
-       "name": "Fast mode",
-       "description": "Faster responses on supported models",
-       "category": "speed",
-       "type": "select",
-       "currentValue": "off",
-       "options": [
-        {
-         "value": "off",
-         "name": "Off"
-        },
-        {
-         "value": "on",
-         "name": "On"
         }
        ]
       },
@@ -345,7 +337,7 @@
     "id": 2,
     "method": "session/set_config_option",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "configId": "mode",
      "value": "default"
     }
@@ -357,7 +349,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
       "sessionUpdate": "available_commands_update",
       "availableCommands": [
@@ -377,7 +369,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
       "sessionUpdate": "current_mode_update",
       "currentModeId": "default"
@@ -403,11 +395,11 @@
         {
          "value": "default",
          "name": "Default (recommended)",
-         "description": "Opus 5.5"
+         "description": "Opus 5.6"
         },
         {
          "value": "opus",
-         "name": "Opus 5.5",
+         "name": "Opus 5.6",
          "description": "For complex work and everyday tasks"
         },
         {
@@ -417,13 +409,23 @@
         },
         {
          "value": "sonnet",
-         "name": "Sonnet 5.5",
+         "name": "Sonnet 5.6",
          "description": "Most efficient for simpler tasks"
         },
         {
          "value": "haiku",
          "name": "Haiku 5.5",
          "description": "Fastest for quick answers"
+        },
+        {
+         "value": "claude-opus-5-5",
+         "name": "Opus 5.5",
+         "description": "For complex work and everyday tasks"
+        },
+        {
+         "value": "claude-sonnet-5-5",
+         "name": "Sonnet 5.5",
+         "description": "Most efficient for simpler tasks"
         },
         {
          "value": "claude-fable-5-1",
@@ -502,24 +504,6 @@
        ]
       },
       {
-       "id": "fast",
-       "name": "Fast mode",
-       "description": "Faster responses on supported models",
-       "category": "speed",
-       "type": "select",
-       "currentValue": "off",
-       "options": [
-        {
-         "value": "off",
-         "name": "Off"
-        },
-        {
-         "value": "on",
-         "name": "On"
-        }
-       ]
-      },
-      {
        "id": "ultracode",
        "name": "Ultracode",
        "description": "Dynamic workflows on every task, at any effort level",
@@ -583,7 +567,7 @@
     "id": 3,
     "method": "session/prompt",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "prompt": [
       {
        "type": "text",
@@ -599,7 +583,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
       "sessionUpdate": "available_commands_update",
       "availableCommands": [
@@ -619,11 +603,16 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
-      "sessionUpdate": "session_info_update",
-      "title": "Hello.txt file creation",
-      "updatedAt": "2026-12-20T20:40:23.238Z"
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [
+       {
+        "name": "example",
+        "description": "Placeholder for the recorded command list",
+        "input": null
+       }
+      ]
      }
     }
    }
@@ -634,10 +623,25 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "session_info_update",
+      "title": "Hello.txt file creation",
+      "updatedAt": "2026-12-25T10:12:02.316Z"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 36854,
+      "used": 37464,
       "size": 200000
      }
     }
@@ -649,9 +653,9 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
-      "toolCallId": "toolu_018vtUw1eJoMgdGhBGpRuymq",
+      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
       "sessionUpdate": "tool_call",
       "name": "Write",
       "status": "pending",
@@ -669,29 +673,9 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
-      "sessionUpdate": "available_commands_update",
-      "availableCommands": [
-       {
-        "name": "example",
-        "description": "Placeholder for the recorded command list",
-        "input": null
-       }
-      ]
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
-     "update": {
-      "toolCallId": "toolu_018vtUw1eJoMgdGhBGpRuymq",
+      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
       "sessionUpdate": "tool_call_update",
       "title": "Write hello.txt",
       "locations": [
@@ -709,9 +693,9 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
-      "toolCallId": "toolu_018vtUw1eJoMgdGhBGpRuymq",
+      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
       "sessionUpdate": "tool_call_update",
       "rawInput": {
        "file_path": "/workspace/hello.txt"
@@ -734,10 +718,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 36973,
+      "used": 37576,
       "size": 200000
      }
     }
@@ -749,10 +733,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 36973,
+      "used": 37576,
       "size": 200000
      }
     }
@@ -766,11 +750,19 @@
     "method": "session/request_permission",
     "params": {
      "toolCall": {
-      "toolCallId": "toolu_018vtUw1eJoMgdGhBGpRuymq",
+      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
       "title": "Write hello.txt",
       "rawInput": {
        "file_path": "/workspace/hello.txt"
-      }
+      },
+      "content": [
+       {
+        "type": "diff",
+        "path": "/workspace/hello.txt",
+        "oldText": null,
+        "newText": "hello from P9\n"
+       }
+      ]
      },
      "options": [
       {
@@ -789,7 +781,7 @@
        "kind": "reject_once"
       }
      ],
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a"
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2"
     }
    }
   },
@@ -812,9 +804,9 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
-      "toolCallId": "toolu_018vtUw1eJoMgdGhBGpRuymq",
+      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
       "sessionUpdate": "tool_call_update",
       "status": "completed",
       "rawOutput": "File created successfully at: /workspace/hello.txt (file state is current in your context — no need to Read it back)"
@@ -828,10 +820,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 37143,
+      "used": 37734,
       "size": 200000
      }
     }
@@ -843,14 +835,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
-       "text": "I created `/workspace/hello.txt` with the one line \"hello from P9\"."
+       "text": "I created `"
       },
-      "messageId": "msg_011CiDdBXysPsbXwYGpZigjA"
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
      }
     }
    }
@@ -861,10 +853,172 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a",
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "/workspace/he"
+      },
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "llo.txt` with the si"
+      },
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "ngle line \"hell"
+      },
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "o from P9\"."
+      },
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": ""
+      },
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": ""
+      },
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": ""
+      },
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": ""
+      },
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": ""
+      },
+      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 37143,
+      "used": 37734,
       "size": 1000000
      }
     }
@@ -887,7 +1041,7 @@
     "id": 4,
     "method": "session/close",
     "params": {
-     "sessionId": "7ea32fa1-c910-4daa-9a7c-4635996bcd2a"
+     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2"
     }
    }
   },

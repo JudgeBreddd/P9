@@ -19,7 +19,7 @@ export const ARCHIVE_HOURS = [0, 24, 48, 72, 168, 720, 2160]; // 0: never. The c
 export function autoArchive({ chat, db, now = Date.now() }) {
   const hours = chat.archiveAfter();
   if (!hours) return [];
-  const before = now - hours * 3600_000, all = new Map(chat.list().filter((c) => !chat.laneOf?.(c.id)).map((c) => [c.id, c])) /* a back lane lives as long as its front chat */, open = [...all.values()].filter((c) => !c.archived);
+  const before = now - hours * 3600_000, all = new Map(chat.list().filter((c) => !chat.hidden?.(c.id)).map((c) => [c.id, c])) /* a back lane lives as long as its front chat, a hidden copy as long as its chat's turn */, open = [...all.values()].filter((c) => !c.archived);
   const parents = new Set(open.map((c) => c.parent).filter(Boolean));
   // The chat at the top of c's line of parents, and the newest use of any open chat under each.
   const top = (c) => { for (let i = 0; i < 20 && all.has(c.parent); i += 1) c = all.get(c.parent); return c.id; };

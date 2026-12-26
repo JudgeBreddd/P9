@@ -60,7 +60,7 @@ async function setup(t, prs) {
   const row = (id) => db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) ?? null;
   const chat = {
     list: () => { w.lists++; return db.prepare('SELECT * FROM conversations').all().sort((a, b) => b.used - a.used).map((r) => ({ id: r.id, title: r.title, project: r.project, archived: !!r.archived })); },
-    laneOf: (id) => w.lanes[id] ?? null, front: (id) => w.fronts.has(id), handedOff: (id) => w.handed.has(id),
+    hidden: (id) => w.lanes[id] ?? null, front: (id) => w.fronts.has(id), handedOff: (id) => w.handed.has(id),
     projects: { mergeOf: (id) => w.merge[id] ?? 'me', chats: { used() {} } },
     prompt: async (id, body) => { if (w.answer.status < 300) w.sent.push({ to: id, ...body }); return w.answer; },
     note: async (id, text, from, title) => { if (w.answer.status < 300) w.sent.push({ to: id, note: text, from, title }); return w.answer; },

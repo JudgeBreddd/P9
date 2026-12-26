@@ -16,7 +16,7 @@ const NAMES = ['Home Server', 'Studio Rig', 'Living Room Mac Mini', 'Old Laptop'
 function view(p9, { press = null, approved = press ? { p9: { stable: NEW, nightly: null, at: 1 } } : {}, claude = '2.1.400', offline = {} } = {}) {
   const programs = { claude: at('current', { version: '2.1.400', behind: claude !== '2.1.400' }), codex: at('current', { version: '0.180.0' }), agy: at('current', { version: '1.6.4' }) };
   return { newest: { stable: NEW, nightly: null }, approved, press,
-    programs: [{ id: 'claude', name: 'Claude Code', newest: claude, own: false }, { id: 'codex', name: 'Codex', newest: '0.180.0', own: false }, { id: 'agy', name: 'Antigravity', newest: null, own: true }],
+    programs: [{ id: 'claude', name: 'Claude Code', newest: claude }, { id: 'codex', name: 'Codex', newest: '0.180.0' }, { id: 'agy', name: 'Antigravity', newest: '1.6.4' }],
     machines: p9.map((s, i) => ({ id: 'm' + i, ...(i ? { name: NAMES[i - 1] } : { here: true }), on: !!s && !offline[i], ...(s === 'old' ? { old: true } : {}), products: s && s !== 'old' ? { p9: s, ...programs } : {} })) };
 }
 const line = (v, id = 'p9') => fleetLines(v).find((l) => l.id === id), texts = (v) => line(v).rows.map((r) => r.text);
@@ -51,7 +51,7 @@ test('a first machine that failed says so, and the others say they were not star
 test('nothing to do shows no machines; a machine that was off when Update was pressed stays shown', () => {
   const v = view([at('current'), at('current')]);
   assert.deepEqual(fleetLines(v).map((l) => [l.id, l.note, l.action, l.done, l.rows.length]), [['p9', `P9 ${NEW} is the newest.`, null, true, 0], ['claude', 'Claude Code 2.1.400 is the newest.', null, true, 0],
-    ['codex', 'Codex 0.180.0 is the newest.', null, true, 0], ['agy', 'Antigravity finds its own newest version on each machine.', 'Update', false, 0]]);
+    ['codex', 'Codex 0.180.0 is the newest.', null, true, 0], ['agy', 'Antigravity 1.6.4 is the newest.', null, true, 0]]);
   assert.deepEqual(texts(view([at('current'), null], { press: { phase: 'done', first: null } })), ['Up to date', "Offline. Updates when it's back."]);
   assert.equal(line({ ...v, newest: null }).note, 'Could not check for a newer P9.');
   // On Nightly the version named is Nightly's.

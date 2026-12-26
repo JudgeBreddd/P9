@@ -2,7 +2,7 @@
 // answers 1, or refuses the ask, runs on v1. The fake here speaks recorded v2 shapes as raw JSON-RPC.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { acpAsk, askReason, askText, helloCapabilities, formSpec } from '../apps/server/chat.mjs';
@@ -55,7 +55,8 @@ test('an agent that answers ACP 2 reaches the ledger in ACP 1 shapes: turn end, 
   assert.ok(says(seen).includes('Warning: A setting was ignored.\n\n'), 'O221: the warning line shape');
   // Nothing v2-only is stored, and the sign-in notices' email reaches neither the ledger nor the event stream.
   const kinds = new Set(seen.filter((event) => event.type === 'update').map((event) => event.data.sessionUpdate));
-  for (const kind of ['state_update', 'user_message_chunk', 'terminal_update', 'plan_update', 'notice', 'cursor_update']) assert.ok(!kinds.has(kind), kind);
+  for (const kind of ['state_update', 'user_message_chunk', 'terminal_update', 'plan_update', 'notice']) assert.ok(!kinds.has(kind), kind);
+  assert.ok(kinds.has('cursor_update'), 'a fork point is kept');
   assert.equal(updates(seen, 'session_info_update').length, 1, 'status-only session_info_update is dropped, the title kept');
   const all = JSON.stringify(seen);
   for (const leak of ['person@example.com', 'configId', 'git_patch']) assert.ok(!all.includes(leak), leak);
@@ -376,14 +377,14 @@ test('O578: Codex is asked for guesses only with its switch on; no other agent\'
     await p9.writable.getWriter().write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities } });
     return (await got).value.params.capabilities;
   };
-  const elicitation = { form: {} };
-  assert.deepEqual(await declared(helloCapabilities('codex', false, 2)), { elicitation });
-  assert.deepEqual(await declared(helloCapabilities('codex', true, 2)), { elicitation, _meta: { jetbrains: { air: { version: 1, capabilities: [] } } } });
+  const elicitation = { form: {} }, session = { cursors: {} };
+  assert.deepEqual(await declared(helloCapabilities('codex', false, 2)), { elicitation, session });
+  assert.deepEqual(await declared(helloCapabilities('codex', true, 2)), { elicitation, session, _meta: { jetbrains: { air: { version: 1, capabilities: [] } } } });
   assert.equal(helloCapabilities('codex', false, 1)._meta, undefined, 'nor on ACP 1');
   assert.equal(helloCapabilities('codex', true, 1)._meta, undefined, 'on ACP 1 nothing puts back what guesses change, so none are asked for');
   for (const id of ['claude', 'agy']) {
     assert.deepEqual(helloCapabilities(id, true, 2), helloCapabilities(id, false, 2));
-    assert.deepEqual(await declared(helloCapabilities(id, true, 2)), { elicitation }, id + ' on ACP 2 is told nothing more');
+    assert.deepEqual(await declared(helloCapabilities(id, true, 2)), { elicitation, session }, id + ' on ACP 2 is told nothing more');
   }
 });
 
@@ -421,4 +422,41 @@ test('O578: a Codex question that takes another answer keeps its None of the abo
   assert.deepEqual(form.fields.map((f) => [f.key, f.kind, f.options?.map(([v]) => v)]), [['q', 'choice', ['A', 'B', 'None of the above']], ['q_note', 'text', undefined]], 'P9 draws it');
   assert.deepEqual((await asked(field(true, choice('A'), other))).properties.q.oneOf, [choice('A'), other], 'not twice when Codex adds it');
   assert.deepEqual((await asked(field(false, choice('A')))).properties.q.oneOf, [choice('A')], 'not on a question that takes no other answer');
+});
+
+test('fork: an ACP 2 agent is asked for its fork points, its fork capability is passed on, and session/fork names each MCP server\'s transport', async () => {
+  const toAgent = new TransformStream(), fromAgent = new TransformStream();
+  const p9 = v1Stream({ readable: fromAgent.readable, writable: toAgent.writable });
+  const write = p9.writable.getWriter(), agent = fromAgent.writable.getWriter(), read = p9.readable.getReader(), sent = toAgent.readable.getReader();
+  await write.write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities: helloCapabilities('claude', false, 2) } });
+  assert.deepEqual((await sent.read()).value.params.capabilities.session, { cursors: {} });
+  agent.write({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 2, info: { name: 'x' }, capabilities: { session: { fork: {} } } } });
+  assert.deepEqual((await read.read()).value.result.agentCapabilities.sessionCapabilities.fork, {});
+  await write.write({ jsonrpc: '2.0', id: 2, method: 'session/fork', params: { sessionId: 's', cursorId: 'c', cwd: '/w', mcpServers: [{ name: 'p9', command: 'node', args: [], env: [] }] } });
+  assert.equal((await sent.read()).value.params.mcpServers[0].type, 'stdio');
+});
+
+test('a Codex command reaches P9 without the shell around it: tool row and approval card show it once', async () => {
+  const toAgent = new TransformStream(), fromAgent = new TransformStream();
+  const p9 = v1Stream({ readable: fromAgent.readable, writable: toAgent.writable });
+  const write = p9.writable.getWriter(), agent = fromAgent.writable.getWriter(), read = p9.readable.getReader();
+  await write.write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities: {} } });
+  await (await toAgent.readable.getReader()).read();
+  agent.write({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 2, info: { name: 'x' }, capabilities: {} } });
+  await read.read();
+  const ask = JSON.parse(await readFile(path.join(root, 'test/fixtures/acp/codex.json'), 'utf8'));
+  const recorded = (Array.isArray(ask) ? ask : ask.lines ?? ask.messages).map((line) => line.msg).find((msg) => msg?.method === 'session/request_permission');
+  assert.match(recorded.params.subject.toolCall.rawInput.command, /^\/bin\/bash -lc '/, 'the recording still has the wrapped command');
+  agent.write(recorded);
+  const { toolCall } = (await read.read()).value.params;
+  assert.equal(toolCall.rawInput.command, 'curl -sI https://example.com');
+  assert.equal(askText(toolCall).input, undefined, 'the card does not repeat its title');
+  let id = 0;
+  for (const [command, want] of [
+    ["/bin/bash -lc 'cat a.md'", 'cat a.md'], ['/usr/bin/zsh -lc pwd', 'pwd'], ['bash -c "echo \\"\\$HOME\\" it\'s"', 'echo "$HOME" it\'s'],
+    ['bash deploy.sh', 'bash deploy.sh'], ['git status', 'git status'], ["ssh host bash -lc 'ls'", "ssh host bash -lc 'ls'"],
+  ]) {
+    agent.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'tool_call_update', toolCallId: 't' + (id += 1), title: "Read file 'a.md'", rawInput: { command, cwd: '/w' } } } });
+    assert.deepEqual((await read.read()).value.params.update.rawInput, { command: want, cwd: '/w' });
+  }
 });

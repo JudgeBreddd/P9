@@ -36,7 +36,7 @@ function machineRow(m, id, view, going) {
 // -> [{ id, name, note, bad, need, busy, action, rows }]. action: the button's word, or null.
 export function fleetLines(view) {
   const products = [{ id: 'p9', name: 'P9', newest: view.newest?.stable ?? null }, ...view.programs];
-  return products.flatMap(({ id, name, newest, own }) => {
+  return products.flatMap(({ id, name, newest }) => {
     const all = view.machines, have = all.filter((m) => m.products[id] && m.products[id].state !== 'not-installed');
     if (id !== 'p9' && !have.length) return [];
     const going = id === 'p9' && !!view.press && !['stopped', 'done'].includes(view.press.phase);
@@ -49,10 +49,9 @@ export function fleetLines(view) {
     const note = stopped ? `P9 ${to ?? ''} stopped after the first machine. No other machine was touched.`
       : behind.length ? `${name} ${to} is out. ${behind.length} of ${machines} need${behind.length === 1 ? 's' : ''} it.`
       : busy ? `${name} is updating.`
-      : !own && !to ? `Could not check for a newer ${name}.`
-      : own ? `${name} finds its own newest version on each machine.`
+      : !to ? `Could not check for a newer ${name}.`
       : `${name} ${to} is the newest.`;
     const quiet = !behind.length && !busy && !bad && !rows.some((r, i) => (!all[i].on && view.approved[id] && !r.text.endsWith('up to date')) || ['later', 'waiting-open'].includes(all[i].products[id]?.state));
-    return [{ id, name, note, bad: !!stopped, need: behind.length, busy, action: busy ? 'Updating…' : behind.length || own ? 'Update' : null, done: !busy && !behind.length && !bad && !!newest, rows: quiet ? [] : rows }];
+    return [{ id, name, note, bad: !!stopped, need: behind.length, busy, action: busy ? 'Updating…' : behind.length ? 'Update' : null, done: !busy && !behind.length && !bad && !!newest, rows: quiet ? [] : rows }];
   });
 }

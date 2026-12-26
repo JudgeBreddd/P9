@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import { agentCli, pathless, dependencies, placeTmux, profileText, sandboxDependency, PROFILE, TMUX_SHA256 } from '../apps/server/deps.mjs';
+import { agentCli, updateCli, pathless, dependencies, placeTmux, profileText, sandboxDependency, PROFILE, TMUX_SHA256 } from '../apps/server/deps.mjs';
 import { root } from './helpers.mjs';
 
 const linux = process.platform === 'linux';
@@ -185,7 +185,8 @@ test('agentCli: a too-old answer is asked again, a message for the phone has no 
   assert.equal(old.error, 'too-old');
   // What reaches a phone (a chat's error, the phone's sign-in) drops the path; the desktop's message keeps it.
   assert.ok(old.message.includes(' at ' + codex), old.message);
-  assert.equal(pathless(old), old.message.replace(' at ' + codex, ''));
+  assert.equal(pathless(old), old.short, 'the app draws Update beside it: no command');
+  assert.match(old.message, /Update it in a terminal: codex update /, 'p9 doctor and the log keep it');
   assert.ok(!pathless(old).includes(bin), pathless(old));
   await says('0.180.0'); await utimes(codex, mtime, mtime);
   assert.deepEqual(await agentCli('codex', options), { path: codex, version: '0.180.0' }, 'the same mtime and size, a new version');
@@ -205,4 +206,16 @@ test('agentCli: a too-old answer is asked again, a message for the phone has no 
   assert.equal(cmdOnly.error, 'not-installed', JSON.stringify(cmdOnly));
   assert.match(cmdOnly.message, /claude\.exe/);
   assert.match(cmdOnly.message, /irm https:\/\/claude\.ai\/install\.ps1 \| iex/);
+});
+
+test('updateCli: agy keeps the setting that turns its background updater off, for --version and for update, and gets no token', { skip: !linux, timeout: 30000 }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-agy-env-')), was = { ...process.env };
+  t.after(async () => { for (const k of ['PATH', 'AGY_CLI_DISABLE_AUTO_UPDATE', 'P9_MCP_TOKEN']) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; await rm(dir, { recursive: true, force: true }); });
+  const agy = path.join(dir, 'agy'), ran = [];
+  await writeFile(agy, '#!/bin/sh\n', { mode: 0o755 });
+  Object.assign(process.env, { PATH: dir + ':' + was.PATH, AGY_CLI_DISABLE_AUTO_UPDATE: 'true', P9_MCP_TOKEN: 'planted' });
+  // Nothing is run: run is a stand-in, which answers as agy would.
+  const run = (file, args, { env }, done) => { ran.push([file, args[0], env.AGY_CLI_DISABLE_AUTO_UPDATE, env.P9_MCP_TOKEN]); done(null, '1.6.4', ''); };
+  assert.equal((await updateCli('agy', { run })).before, '1.6.4');
+  assert.deepEqual(ran, [[agy, '--version', 'true', undefined], [agy, 'update', 'true', undefined]]);
 });
