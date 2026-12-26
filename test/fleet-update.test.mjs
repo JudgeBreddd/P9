@@ -137,5 +137,5 @@ test('a link can approve a published release and nothing more', async () => {
   assert.equal(b.starts, 0); assert.equal(stateOf(b, 'b'), 'failed', 'a tag with no release is not fetched');
   b.update.receive({ rows: [row({ stable: '0.1.0', at: 6 })] }, 'a'); await settle(); assert.equal(b.starts, 0, 'never an older one');
   b.update.receive({ here: { p9: { state: '<img>', version: 'x' }, claude: { state: 'failed', error: 'No Such/Code', version: '2.0.0', extra: 1 } } }, 'a');
-  assert.deepEqual(b.update.view().machines[1].products, { claude: { state: 'failed', version: '2.0.0' } });
+  assert.deepEqual(b.update.view().machines[1].products, { claude: { state: 'failed', version: '2.0.0', behind: false } });
 });

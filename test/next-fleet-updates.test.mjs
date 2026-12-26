@@ -1,0 +1,151 @@
+// The Updates popover with linked machines: the words of each machine's state (fleet-rows.mjs), and the list on a desktop
+// and on a signed-in phone. The daemon's half runs for real in fleet-update-peers.test.mjs; here its answers are stood in for.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fleetLines } from '../apps/web/src/next/fleet-rows.mjs';
+import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
+import { passkeyDevice, enrollDevice } from './helpers.mjs';
+import { startPeer, linkPeers } from './link-peers.mjs';
+import { openDist } from './next-live-shared.mjs';
+
+const OLD = '0.2.0', NEW = '0.2.1';
+const at = (state, more = {}) => ({ state, version: state === 'current' ? NEW : OLD, behind: state !== 'current', ...more });
+const waits = { state: 'current', version: OLD, behind: true };
+const NAMES = ['Home Server', 'Studio Rig', 'Living Room Mac Mini', 'Old Laptop'];
+// p9: this machine's state, then each other's; null: off and never heard, 'old': its P9 has no such route.
+function view(p9, { press = null, approved = press ? { p9: { stable: NEW, nightly: null, at: 1 } } : {}, claude = '2.1.400', offline = {} } = {}) {
+  const programs = { claude: at('current', { version: '2.1.400', behind: claude !== '2.1.400' }), codex: at('current', { version: '0.180.0' }), agy: at('current', { version: '1.6.4' }) };
+  return { newest: { stable: NEW, nightly: null }, approved, press,
+    programs: [{ id: 'claude', name: 'Claude Code', newest: claude, own: false }, { id: 'codex', name: 'Codex', newest: '0.180.0', own: false }, { id: 'agy', name: 'Antigravity', newest: null, own: true }],
+    machines: p9.map((s, i) => ({ id: 'm' + i, ...(i ? { name: NAMES[i - 1] } : { here: true }), on: !!s && !offline[i], ...(s === 'old' ? { old: true } : {}), products: s && s !== 'old' ? { p9: s, ...programs } : {} })) };
+}
+const line = (v, id = 'p9') => fleetLines(v).find((l) => l.id === id), texts = (v) => line(v).rows.map((r) => r.text);
+const going = { phase: 'rest', first: 'm1' };
+
+test('each product is one line with how many machines need it, and each machine says how it is', () => {
+  const out = view([waits, waits, at('current'), null, 'old']);
+  assert.deepEqual([line(out).note, line(out).action, line(out).need], [`P9 ${NEW} is out. 2 of 3 machines need it.`, 'Update', 2]);
+  assert.deepEqual(texts(out), [`Has ${OLD}`, `Has ${OLD}`, 'Up to date', 'Offline', 'Too old for this. Update P9 on it once.']);
+  const one = view([at('current'), waits]);
+  assert.equal(line(one).note, `P9 ${NEW} is out. 1 of 2 machines needs it.`);
+
+  const under = view([at('waiting'), at('waiting-turns', { turns: 1 }), at('building'), null, at('restarting')], { press: going });
+  assert.deepEqual(texts(under), ['Updates last', 'Waiting for 1 chat', 'Updating…', "Offline. Updates when it's back.", 'Restarting…']);
+  assert.deepEqual([line(under).action, line(under).busy], ['Updating…', true]);
+  assert.deepEqual(texts(view([at('waiting'), at('downloading'), waits], { press: { phase: 'first', first: 'm1' } })), ['Updates last', 'Updating…', 'Waiting its turn']);
+  assert.deepEqual(texts(view([at('current'), at('asking'), at('later'), at('waiting-open')], { press: going })),
+    ['Up to date', 'Asking on that machine', 'Put off there. Asks again within the hour.', 'Updates when P9 is opened there']);
+
+  const failed = view([at('current'), at('failed', { error: 'build-failed' }), at('rolled-back', { error: 'swap-failed' }), at('skipped', { error: 'local-changes' })], { press: { phase: 'done', first: 'm1' } });
+  assert.deepEqual(texts(failed), ['Up to date', 'Did not update: build failed', `Went back to ${OLD}: swap failed`, 'Skipped: its source folder has changes of its own']);
+  assert.deepEqual(line(failed).rows.map((r) => !!r.retry), [false, true, true, true]);
+});
+
+test('a first machine that failed says so, and the others say they were not started', () => {
+  const v = view([waits, waits, waits, null], { press: { phase: 'stopped', first: 'm1', error: 'no-answer' } });
+  assert.equal(line(v).note, `P9 ${NEW} stopped after the first machine. No other machine was touched.`);
+  assert.deepEqual(texts(v), [`Not started (has ${OLD})`, 'Did not update: it stopped answering', `Not started (has ${OLD})`, 'Offline']);
+  assert.equal(line(v).action, 'Update', 'a press starts it again');
+});
+
+test('nothing to do shows no machines; a machine that was off when Update was pressed stays shown', () => {
+  const v = view([at('current'), at('current')]);
+  assert.deepEqual(fleetLines(v).map((l) => [l.id, l.note, l.action, l.done, l.rows.length]), [['p9', `P9 ${NEW} is the newest.`, null, true, 0], ['claude', 'Claude Code 2.1.400 is the newest.', null, true, 0],
+    ['codex', 'Codex 0.180.0 is the newest.', null, true, 0], ['agy', 'Antigravity finds its own newest version on each machine.', 'Update', false, 0]]);
+  assert.deepEqual(texts(view([at('current'), null], { press: { phase: 'done', first: null } })), ['Up to date', "Offline. Updates when it's back."]);
+  assert.equal(line({ ...v, newest: null }).note, 'Could not check for a newer P9.');
+  // On Nightly the version named is Nightly's.
+  const beta = view([at('current', { nightly: true, version: OLD, behind: true }), at('current')]);
+  assert.equal(line({ ...beta, newest: { stable: NEW, nightly: '0.2.2-beta.1' } }).note, 'P9 0.2.2-beta.1 is out. 1 of 2 machines needs it.');
+});
+
+test('a page may ask how the machines are, or name a product, and nothing more', () => {
+  const { fleetUpdates } = chatRoutes(['claude']);
+  assert.deepEqual(fleetUpdates({}), ['GET', '/machines/updates']);
+  assert.deepEqual(fleetUpdates({ product: 'all' }), ['POST', '/machines/updates', { product: 'all' }]);
+  for (const no of [{ product: 'p9', version: NEW }, { product: '../x' }, { product: null }, { version: NEW }]) assert.ok(!fleetUpdates(no), JSON.stringify(no));
+});
+
+const PICTURES = [
+  ['out', view([waits, waits, at('current'), null, 'old'], { claude: '2.1.410' })],
+  ['going', view([at('waiting'), at('waiting-turns', { turns: 2 }), at('building'), null, at('restarting')], { press: going })],
+  ['asking', view([at('current'), at('asking'), at('later'), at('waiting-open')], { press: going })],
+  ['failed', view([at('current'), at('failed', { error: 'build-failed' }), at('rolled-back', { error: 'swap-failed' }), at('skipped', { error: 'local-changes' })], { press: { phase: 'done', first: 'm1' } })],
+  ['stopped', view([waits, waits, waits, null], { press: { phase: 'stopped', first: 'm1', error: 'no-answer' } })],
+  ['current', view([at('current'), at('current'), at('current')])],
+];
+async function pictures(page, pop, name, set) {
+  for (const [what, v] of PICTURES) {
+    await set(v);
+    await pop.getByText(line(v).note).waitFor({ timeout: 15000 });
+    const wide = await pop.evaluate((e) => [e, ...e.querySelectorAll('li, button')].filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent));
+    assert.deepEqual(wide, [], what + ' fits its width');
+    for (const dark of [true, false]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+      await page.waitForTimeout(250);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT fleet-${name}-${what}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+    }
+  }
+}
+
+test('the desktop\'s Updates popover: one press for all machines, Try again, and a machine on its own keeps its own rows', { timeout: 120000 }, async (t) => {
+  const { server, browser } = await openDist(t), page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  let now = PICTURES[0][1], answer = { status: 202, body: { missed: [] } };
+  const pressed = [];
+  await page.exposeFunction('__fleet', (product) => { if (!product) return { status: 200, body: now }; pressed.push(product); return answer; });
+  await page.addInitScript(() => {
+    window.p9 = { version: '0.2.0', updates: async () => ({ state: 'idle' }), server: async () => ({ host: null, connected: false, hosts: [], remotes: [], keep: {}, noKey: [], self: 'here', names: {} }),
+      chat: async (action, body) => (action === 'fleetUpdates' ? window.__fleet(body?.product) : action === 'programs' ? { status: 200, body: { programs: [] } } : { status: 503, body: { error: 'daemon-unavailable' } }) };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const button = page.locator('[data-slot="sidebar-footer-updates"]'), pop = page.locator('[data-slot="updates"]');
+  const reopen = async () => { await button.click(); await pop.waitFor({ state: 'detached' }); await button.click(); };
+  await button.click();
+  await pop.getByRole('button', { name: 'Update P9', exact: true }).waitFor();
+  await pop.getByRole('button', { name: 'Update all', exact: true }).click();
+  await pop.getByRole('button', { name: 'Update Claude Code', exact: true }).click();
+  assert.deepEqual(pressed, ['all', 'claude']);
+  answer = { status: 202, body: { missed: ['codex'] } };
+  await pop.getByRole('button', { name: 'Update all', exact: true }).click();
+  await pop.getByText('Could not check for the newest Codex, so that was not started.').waitFor();
+  answer = { status: 502, body: { error: 'check-failed' } };
+  await pop.getByRole('button', { name: 'Update P9', exact: true }).click();
+  await pop.getByText('Could not check for the newest version. Try again in a minute.').waitFor();
+  now = PICTURES[3][1]; answer = { status: 202, body: { missed: [] } }; pressed.length = 0;
+  await reopen();
+  await pop.getByRole('button', { name: 'Try again', exact: true }).first().click();
+  assert.deepEqual(pressed, ['p9']);
+  await pictures(page, pop, 'desktop', async (v) => { now = v; await reopen(); });
+  now = { ...view([waits]) };
+  await reopen();
+  await pop.getByRole('button', { name: 'Check now', exact: true }).waitFor();
+  assert.equal(await pop.locator('[data-slot="fleet-product"]').count(), 0, 'one machine: its own rows');
+  assert.deepEqual(errors, []);
+});
+
+test('a signed-in phone has the same list, from its real daemon, and loads again once that runs the new version', { timeout: 180000 }, async (t) => {
+  const [a, b] = await Promise.all([startPeer(t, 'home'), startPeer(t, 'studio')]);
+  await b.desk('/machine', 'POST', { name: 'Studio Rig', kind: 'desktop' });
+  const { browser } = await openDist(t), phone = await passkeyDevice(browser, a, 'pocket', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const session = await enrollDevice(a, phone), { page } = phone;
+  await phone.context.addCookies([{ name: 'p9s', value: session.token, url: a.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  assert.equal((await linkPeers(a, b)).status, 200);
+  let now = null;
+  await page.route('**/machines/updates', (r) => (now ? r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(now) }) : r.continue()));
+  await page.goto(a.origin + '/next/');
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.reload();
+  const pop = page.locator('[data-slot="updates"]');
+  const open = async () => { await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click({ timeout: 30000 }); await page.locator('[data-slot="sidebar-footer-updates"]').click(); };
+  const said = page.waitForResponse('**/machines/updates');
+  await open();
+  await pop.getByText('Update works on all your linked machines.', { exact: false }).waitFor({ timeout: 20000 });
+  assert.deepEqual((await (await said).json()).machines.map((m) => m.name ?? null), [null, 'Studio Rig']);
+  await pictures(page, pop, 'phone', async (v) => { now = v; await page.reload(); await open(); });
+  now = view([waits, at('current')]);
+  await page.reload(); await open(); await pop.getByText('1 of 2 machines needs it', { exact: false }).waitFor();
+  const loads = page.waitForEvent('load', { timeout: 20000 });
+  now = view([at('current'), at('current')]);
+  await loads;
+});

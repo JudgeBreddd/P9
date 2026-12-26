@@ -1,5 +1,6 @@
 // The sidebar's Updates popover: P9 and each agent program P9 runs (Claude Code, Codex), one row each. A row offers its
 // update, or a green check when it is up to date; a program that is missing shows its official install command to copy.
+// With linked machines the rows are for all of them (FleetList): one press updates a product everywhere.
 import * as React from "react"
 import { CopyIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -10,6 +11,7 @@ import { Box, onPhone } from "./settings-core"
 import { PING_NOTE } from "../helpers.mjs"
 
 import { behind, chat, type Program } from "./programs"
+import { fleetLines } from "./fleet-rows.mjs"
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = React.useState(false)
@@ -47,7 +49,75 @@ function ProgramRow({ p, reload }: { p: Program; reload: (p: Program) => void })
   )
 }
 
+type Fleet = Parameters<typeof fleetLines>[0]
+const TONE = { good: "text-(--status-green)", bad: "text-destructive", busy: "text-foreground", plain: "text-muted-foreground" } as Record<string, string>
+
+function FleetList({ first }: { first: Fleet }) {
+  const [view, setView] = React.useState(first), [lost, setLost] = React.useState(false)
+  const [sent, setSent] = React.useState<string | null>(null), [said, setSaid] = React.useState<string | null>(null)
+  // This window's own app, when it shows another computer's P9: that app is on no row here.
+  const [away, setAway] = React.useState(false)
+  React.useEffect(() => { void (window as any).p9?.server?.().then((s: any) => setAway(!!s?.host), () => {}) }, [])
+  const lines = fleetLines(view), busy = lines.some((l) => l.busy)
+  const look = React.useCallback(async () => {
+    const r = await chat("fleetUpdates")
+    setLost(r.status !== 200)
+    if (r.status !== 200) return
+    // A phone loads the new version's page once the P9 it is signed in to runs it.
+    if (onPhone() && r.body.machines[0].products.p9.version !== first.machines[0].products.p9.version) return location.reload()
+    setView(r.body)
+  }, [first])
+  React.useEffect(() => {
+    let over = false, t: ReturnType<typeof setTimeout>
+    const next = () => { t = setTimeout(async () => { if (!document.hidden) await look(); if (!over) next() }, busy || lost ? 3000 : 10_000) }
+    next()
+    return () => { over = true; clearTimeout(t) }
+  }, [busy, lost, look])
+  const press = async (product: string) => {
+    setSent(product); setSaid(null)
+    const r = await chat("fleetUpdates", { product })
+    if (r.status !== 202) setSaid(r.body?.error === "check-failed" ? "Could not check for the newest version. Try again in a minute." : `Could not start the update (${r.body?.error ?? "HTTP " + r.status}).`)
+    else if (r.body.missed?.length) setSaid(`Could not check for the newest ${lines.filter((l) => r.body.missed.includes(l.id)).map((l) => l.name).join(" or ")}, so that was not started.`)
+    await look()
+    setSent(null)
+  }
+  return (
+    <div data-slot="updates-list" className="flex flex-col divide-y divide-border">
+      <div className="flex items-center gap-3 pb-2">
+        <span className="min-w-0 flex-1 text-xs text-muted-foreground">Update works on all your linked machines. Running chats finish their turn first.</span>
+        {lines.some((l) => l.need) && <Button size="sm" disabled={busy || !!sent} onClick={() => press("all")}>Update all</Button>}
+      </div>
+      {(said || lost) && <p role="alert" className="py-2 text-xs text-destructive">{said ?? "No answer from P9 right now. It may be restarting; this keeps checking."}</p>}
+      {away && <DesktopUpdate title="P9 on this computer" />}
+      {lines.map((l) => (
+        <div key={l.id} data-slot="fleet-product" data-product={l.id}>
+          <Row title={l.name} note={l.note} bad={l.bad}>
+            {l.done ? <UpToDate /> : l.action && <Button variant="outline" size="sm" aria-label={`${l.action} ${l.name}`} disabled={l.busy || !!sent} onClick={() => press(l.id)}>{l.action}</Button>}
+          </Row>
+          {l.rows.length > 0 && <ul className="mb-2 flex flex-col gap-1 rounded-md bg-muted/50 px-2 py-1.5 text-xs">
+            {l.rows.map((r) => (
+              <li key={r.id} data-slot="fleet-machine" className="flex min-h-6 items-center gap-2">
+                <span className="w-2/5 shrink-0 truncate" title={r.name}>{r.name}</span>
+                <span className={"min-w-0 flex-1 " + TONE[r.tone]}>{r.text}</span>
+                {r.retry && <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={l.busy || !!sent} onClick={() => press(l.id)}>Try again</Button>}
+              </li>
+            ))}
+          </ul>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Linked machines have one list for all of them; a machine on its own, or a P9 too old to know, keeps its own rows.
 export function UpdatesList() {
+  const [fleet, setFleet] = React.useState<Fleet | null | undefined>(undefined)
+  React.useEffect(() => { void chat("fleetUpdates").then((r) => setFleet(r.status === 200 && r.body?.machines?.length > 1 ? r.body : null)) }, [])
+  if (fleet) return <FleetList first={fleet} />
+  return fleet === null ? <OwnList /> : <Row title="Updates" note="Checking for updates…">{null}</Row>
+}
+
+function OwnList() {
   const [programs, setPrograms] = React.useState<Program[] | null>(null), [lost, setLost] = React.useState<string | null>(null)
   React.useEffect(() => {
     void chat("programs").then((r) => (r.status === 200 ? setPrograms(r.body.programs) : setLost(r.body?.error ?? "HTTP " + r.status)))

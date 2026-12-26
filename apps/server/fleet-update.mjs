@@ -37,6 +37,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   const heard = new Map(); // machine id -> { at, here } or { at, old: true }: what it last said of itself
   const has = new Map(); // program id -> { version, error }, read at start, on a look and after an update
   const running = new Set();
+  let readAt = 0; // when a look last read every program; each read starts it
 
   // The version an approval means on this machine: Nightly's only when it follows Nightly and that one is the newer.
   const target = (r) => (nightly() && r.nightly && (!r.stable || newer(r.nightly, r.stable)) ? r.nightly : r.stable);
@@ -209,9 +210,13 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   }
 
   return {
-    programs: programs.ids.map((id) => ({ id, name: programs.name?.(id) ?? id })),
+    programs: programs.ids.map((id) => ({ id, name: programs.name?.(id) ?? id, own: !!programs.unnumbered?.(id) })),
     send, receive, answer, tick,
-    async refresh() { await Promise.all([engine.refresh?.(), look(), ...programs.ids.map(async (id) => { if (!running.has(id)) has.set(id, await programs.read(id)); })]); },
+    async refresh() {
+      const stale = now() - readAt > 30_000 ? programs.ids : [];
+      if (stale.length) readAt = now();
+      await Promise.all([engine.refresh?.(), look(), ...stale.map(async (id) => { if (!running.has(id)) has.set(id, await programs.read(id)); })]);
+    },
     // The user's press: one product, or all of them.
     async start(product) {
       const wanted = product === 'all' ? PRODUCTS : PRODUCTS.includes(product) ? [product] : null;
@@ -230,11 +235,18 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       void tick();
       return { status: 202, missed };
     },
-    // For the page: every machine, this one first, and where the press is.
-    view() {
-      const p = press();
-      return { machines: [{ id: self(), here: true, on: true, products: here() },
-        ...links().map((l) => { const h = heard.get(l.machineId); return { id: l.machineId, name: l.name, on: !!lately(l.machineId, l.origin ? FRESH_MS : 6 * 60_000), ...(h?.old ? { old: true } : {}), products: h?.here ?? {} }; })],
+    // For the page: every machine, this one first, and where the press is. found: the newest release of each product now,
+    // { stable, nightly }; behind marks what is older than its own channel's.
+    view(found = {}) {
+      const p = press(), mark = (products) => Object.fromEntries(Object.entries(products).map(([id, s]) => {
+        const f = found[id] ?? {}, to = s.nightly && f.nightly && (!f.stable || newer(f.nightly, f.stable)) ? f.nightly : f.stable;
+        return [id, { ...s, behind: !!to && !!s.version && newer(to, s.version) }];
+      }));
+      return { machines: [{ id: self(), here: true, on: true, products: mark(here()) },
+        ...links().map((l) => {
+          const h = heard.get(l.machineId), restarts = h?.here?.p9?.state === 'restarting';
+          return { id: l.machineId, name: l.name, on: !!lately(l.machineId, restarts ? GONE_MS : l.origin ? FRESH_MS : 6 * 60_000), ...(h?.old ? { old: true } : {}), products: mark(h?.here ?? {}) };
+        })],
       approved: Object.fromEntries(rows().map((r) => [r.product, { stable: r.stable, nightly: r.nightly, at: r.at }])),
       press: p && { phase: p.phase, first: p.first, ...(p.error ? { error: p.error, state: p.state } : {}) } };
     },
