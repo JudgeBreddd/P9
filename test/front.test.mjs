@@ -16,9 +16,9 @@ const HIDDEN = (name) => name.includes('sprint') || ['ready', 'verdict', 'set_ru
 test('Capcom: set only at create; its prompt rides the system prompt; its tool list has no sprint tools and refuses them; a plain chat\'s list is unchanged', { timeout: 180000 }, async (t) => {
   const instance = await boot(t);
   // The switch: off on a new install, and while it is off no front chat is made.
-  const { prompts, machine, ...rest } = (await call(instance, '/front')).body;
+  const { prompts, machine, machineId, ...rest } = (await call(instance, '/front')).body;
   assert.deepEqual(rest, { on: false, wake: true, name: FRONT_NAME, open: null, has: null, max: 20000 });
-  assert.ok(machine, 'the machine its prompts are saved on');
+  assert.ok(machine && machineId, 'the machine its prompts are saved on');
   assert.deepEqual(Object.keys(prompts), ['front', 'lane'], 'its two prompts, for Settings');
   const off = await call(instance, '/chat', 'POST', { provider: 'claude', front: true });
   assert.deepEqual([off.status, off.body.error], [409, 'front-off'], JSON.stringify(off.body));

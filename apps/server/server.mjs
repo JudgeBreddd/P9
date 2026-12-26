@@ -787,7 +787,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
   // The front chat's switch and name, and the one open now (chat.mjs frontSetting). The phone reads and sets it as the desktop does.
   // machine: whose P9 this is, since a window with linked machines shows chats that read their own machine's prompts.
-  const frontNow = () => ({ ...chat.frontSetting(), machine: machine.read().name }), frontJob = scopeJobOf(chat);
+  const frontNow = () => ({ ...chat.frontSetting(), machine: machine.read().name, machineId: machine.read().id }), frontJob = scopeJobOf(chat);
   api.get('/front', (c) => c.json(frontNow()));
   // The open front chat goes on with the saved prompt, once it is idle (chat.mjs reloadFront).
   api.post('/front/reload', async (c) => { const r = await chat.reloadFront((id) => { const row = ledger.db.prepare('SELECT id, provider, session FROM conversations WHERE id = ?').get(id); return ownWork(row, row.session, frontJob); });

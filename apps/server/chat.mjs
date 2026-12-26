@@ -49,7 +49,7 @@ import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, agentLabel, handover, unanswered } from './handover.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, FORK_STEPS, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS, RECORDS_PROMPT } from './agents.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, FORK_STEPS, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS, RECORDS_PROMPT, TASK_MARKS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1573,6 +1573,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // next prompt. The fallback drops the mark, so a late end mark ends nothing a second time.
   // O252's test widens the turn start snapshot's window (test homes only).
   const NOTE_MS = process.env.P9_TEST_HOME && Number(process.env.P9_NOTE_MS) > 0 ? Number(process.env.P9_NOTE_MS) : 0; // tests: widen the note read
+  const RELOAD_MS = process.env.P9_TEST_HOME && Number(process.env.P9_RELOAD_MS) > 0 ? Number(process.env.P9_RELOAD_MS) : 0; // tests: widen a reload's start
   const SHELL_START_MS = process.env.P9_TEST_HOME && Number(process.env.P9_SHELL_START_MS) > 0 ? Number(process.env.P9_SHELL_START_MS) : 0;
   // A P9 tool's ask waits 45 s: agents' MCP clients cut a call at 60 s with a bare "timed out" (Claude Code, Codex).
   const ASK_MS = process.env.P9_TEST_HOME && Number(process.env.P9_ASK_MS) > 0 ? Number(process.env.P9_ASK_MS) : 45000;
@@ -2588,7 +2589,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
 
   // held: a manifest entry with its reattached holder (reattach above): the agent's session is already open, so it is
   // taken back as the last daemon left it instead of resumed or started.
-  async function connect(conversation, held = null, selection) {
+  // wanted (a reload): false once a Stop, a hand off or a delete came meanwhile, so nothing starts.
+  async function connect(conversation, held = null, selection, wanted) {
     if (live.has(conversation.id)) return live.get(conversation.id);
     const profile = profileOf(conversation.id);
     // PD-1 (d): the user event put the page on Running; 'stopped' takes it off, as after a failed start below.
@@ -2604,9 +2606,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped', failed: true });
       throw Object.assign(new Error(error.message), { status: 409, reason: error.message });
     }
+    if (wanted && RELOAD_MS) await wait(RELOAD_MS);
     // The check above is the one wait before this start registers itself: a start or Stop that came meanwhile wins.
     if (live.has(conversation.id)) return live.get(conversation.id);
-    if (stops.has(conversation.id)) throw Object.assign(new Error('stopping'), { status: 409 });
+    if (stops.has(conversation.id) || wanted?.() === false) throw Object.assign(new Error('stopping'), { status: 409 });
     // O311: ENV, the catalog's start environment per agent. An SDK run of Claude Code gets its checklist tools (TaskCreate,
     // TaskUpdate, TaskList, TaskGet) only when CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show;
     // claude-agent-acp turns that checklist into the plan update the strip above the composer draws (pinned.mjs).
@@ -3070,12 +3073,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const asked = reload, id = asked?.id, drop = () => { if (reload === asked) reload = null; };
     if (!asked || asked.work) return;
     if (closing || api.openFront() !== id || !live.has(id) || frontTold(id) === promptHash(api.capcomPrompt('front'))) return drop();
-    const release = row(id).state === 'running' && !handedOff(id) && api.idleLive().includes(id) && !asked.busy(id) && lifecycle.begin();
-    if (!release) { setTimeout(reloadWhenIdle, 500).unref(); return; }
+    const idle = row(id).state === 'running' && !handedOff(id) && api.idleLive().includes(id), busy = idle && asked.busy(id);
+    const release = idle && !busy && lifecycle.begin();
+    if (!release) { setTimeout(reloadWhenIdle, busy ? 5000 : 500).unref(); return; } // busy reads files
+    const wanted = () => reload === asked && !closing && row(id)?.state === 'stopped' && !row(id).archived && !handedOff(id);
     // Only this chat stops, as in the idle stop: its workers and back lane run on.
     asked.work = (async () => {
       const result = await api.stopIdle(id, { by: 'prompt' });
-      if (result === 'stopped' && reload === asked && !closing && row(id)?.state === 'stopped' && !row(id).archived) await connect(row(id));
+      if (result === 'stopped' && wanted()) await connect(row(id), null, undefined, wanted);
     })().catch(() => {}).finally(() => { release(); drop(); }); // a start that failed says so in the chat; its next message tries again
   }
   // One Stop per conversation: a second Stop (or shutdown) waits for the same cleanup, and the row stays 'stopping'
@@ -3086,6 +3091,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // stopped event carries it, so every screen can say which chat P9 stopped and why.
   const idling = new Set(), idleFailed = new Set(); // #646: chats the idle stop is stopping (idle-stop.mjs), and those it left cleanup-failed
   function stopConversation(id, { quiet = false, by } = {}) {
+    if (reload?.id === id && by?.by !== 'prompt') reload = null; // any other stop (Stop, hand off, delete, a move) ends a reload: the chat stays stopped
     if (stops.has(id)) return stops.get(id);
     bump(id, 'stop'); // a hook run still in preflight is refused at its claim
     const session = live.get(id), proc = session?.proc ?? failed.get(id), wasFailed = row(id)?.state === 'cleanup-failed';
@@ -3822,6 +3828,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         for (const n of wantRefs) { const r = githubRefs.one(refRepo, n); if (r) hit.set(n, r); else miss.push(n); }
         if (miss.length) {
           const got = await Promise.race([Promise.all(miss.map((n) => githubRefs.lookup(refRepo, n).catch(() => null))), wait(4000).then(() => [])]);
+          await restarted(id); // a reload that began meanwhile
           for (const r of got) if (r?.number) hit.set(r.number, r);
           conversation = row(id);
           if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
@@ -4324,7 +4331,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       await recovered;
       if (!ID.test(id) || !row(id)) return refused(404, 'unknown-conversation');
       if (body?.close !== undefined && body.close !== true) return refused(400, 'request-refused');
-      if (reload?.id === id) reload = null; // a Stop during a reload stays a Stop
+      if (reload?.id === id) reload = null; // now, not once the chats it started have stopped
       // Send to server (move.mjs): a frozen or moved chat is already stopped, and a Stop would make it runnable here again.
       if (['moving', 'moved'].includes(row(id).state)) { if (body?.close) emit(id, 'closed'); return { status: 200, result: 'stopped' }; }
       // A7: the chats it started go first, deepest first, so none works on with nobody to report to.
@@ -4857,6 +4864,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { status: 200, ...api.frontSetting() };
     },
     frontSetting() { return { on: api.frontOn(), wake: api.frontWakes(), name: FRONT_NAME, open: api.openFront(), has: api.frontPrompt(), max: PROMPT_MAX,
+      // Its agent does not say which commands it left running, so a reload cannot wait for them: Settings says so first.
+      ...(api.openFront() && !TASK_MARKS[row(api.openFront()).provider] && { unseen: true }),
       prompts: Object.fromEntries(Object.keys(PROMPTS).map((k) => [k, { text: api.capcomPrompt(k), shipped: PROMPTS[k], changed: api.capcomPrompt(k) !== PROMPTS[k] }])) }; },
     handedOff,
     // The back lane: laneOf(lane) is its front chat, backLane(front) its lane; both null when there is none.

@@ -10,6 +10,9 @@ import os from 'node:os';
 import { start, call, agent, connect, until, events, rows } from './delegate-helpers.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { ledgerPath } from './helpers.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
+import { createChat } from '../apps/server/chat.mjs';
+import { createLifecycle } from '../apps/server/lifecycle.mjs';
 
 const said = (instance, chat, words, after) => until(instance, (e) => e.conversation === chat && e.data?.content?.text?.includes(words), after);
 const laneRow = (instance, front, after) => until(instance, (e) => e.conversation === front && e.type === 'lane', after);
@@ -297,6 +300,118 @@ test('Capcom prompt reload: a message sent as it restarts is answered on the new
   console.log('PASS Capcom prompt reload: message meanwhile, Stop, next message');
 });
 
+// A reload has stopped the chat and is about to start it again: P9_RELOAD_MS holds it there.
+const restarting = async (instance, id, text) => {
+  await prompts(instance, { prompt: 'front', text });
+  const from = await cursor(instance);
+  assert.equal((await call(instance, '/front/reload', 'POST', {})).body.has, 'waiting');
+  const { cursor: at } = await until(instance, (e) => e.conversation === id && e.type === 'stopped' && e.data.by === 'prompt', from);
+  return at;
+};
+
+test('Capcom prompt reload: a Stop, a delete or a hand off while the chat restarts wins, and nothing starts again', { timeout: 180000 }, async (t) => {
+  const instance = await start(t, { P9_RELOAD_MS: '1500' });
+  fs.writeFileSync(path.join(instance.workspace, 'uuid-sessions'), ''); // Hand off takes only Claude-shaped session IDs
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const undone = [];
+  const quiet = async (id, at, what) => {
+    await new Promise((r) => setTimeout(r, 4000));
+    if ((await call(instance, '/chat/events?after=' + at)).body.events.some((e) => e.conversation === id && ['resumed', 'connected', 'error'].includes(e.type))) undone.push(what);
+  };
+  const one = (await agent(t, instance, { front: true })).conversation;
+  let at = await restarting(instance, one, 'ONE prompt.');
+  assert.equal((await call(instance, `/chat/${one}/stop`, 'POST', {})).status, 200);
+  await quiet(one, at, 'a Stop');
+  await call(instance, `/chat/${one}/prompt`, 'POST', { text: 'tmp' });
+  assert.match((await said(instance, one, 'tmp:', at)).hit.data.content.text, /\[fresh\]ONE prompt\./);
+  await hasNow(instance, 'current');
+  await until(instance, (e) => e.conversation === one && e.type === 'turn-end', at);
+
+  at = await restarting(instance, one, 'TWO prompt.');
+  const handed = await call(instance, `/chat/${one}/handoff`, 'POST');
+  assert.equal(handed.status, 200, JSON.stringify(handed.body));
+  await quiet(one, at, 'a hand off');
+  assert.equal((await call(instance, `/chat/${one}/delete`, 'POST', {})).status, 200);
+
+  const two = (await agent(t, instance, { front: true })).conversation;
+  at = await restarting(instance, two, 'THREE prompt.');
+  assert.equal((await call(instance, `/chat/${two}/delete`, 'POST', {})).status, 200);
+  await quiet(two, at, 'a delete');
+  assert.deepEqual(undone, [], 'undone by the reload');
+  console.log('PASS Capcom prompt reload: Stop, hand off and delete win');
+});
+
+test('Capcom prompt reload: a message whose GitHub lookup is still running when the reload starts waits for it and is answered on the new prompt', { timeout: 180000 }, async (t) => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *issueOrPullRequest*num*) touch '${bin}/asked'; sleep 1;; esac\necho '{"data":{"rateLimit":{"remaining":5000,"resetAt":"2099-01-01T00:00:00Z"},"repository":{}}}'\n`, { mode: 0o755 });
+  const instance = await start(t, { PATH: bin + path.delimiter + process.env.PATH, P9_RELOAD_MS: '1000' });
+  await call(instance, '/front/setting', 'POST', { on: true });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Shop', work: { kind: 'new', parent: '', name: 'shop' } })).body.project.id;
+  const db = new DatabaseSync(ledgerPath(instance)); t.after(() => db.close()); db.exec('PRAGMA busy_timeout = 5000');
+  db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('project-github:' + project, JSON.stringify({ repo: 'example/shop', folder: 'checkout' }));
+  const id = (await agent(t, instance, { front: true, project })).conversation;
+  await prompts(instance, { prompt: 'front', text: 'LOOKED prompt.' });
+  // The agent's close takes 2 seconds, so the lookup ends while the reload is still stopping it.
+  for (const dir of [instance.workspace, path.join(instance.workspace, 'shop')]) if (fs.existsSync(dir)) fs.writeFileSync(path.join(dir, 'slow-close'), '');
+  const from = await cursor(instance);
+  fs.rmSync(path.join(bin, 'asked'), { force: true });
+  const sending = call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp', refs: [21] });
+  for (let i = 0; i < 100 && !fs.existsSync(path.join(bin, 'asked')); i += 1) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(fs.existsSync(path.join(bin, 'asked')), 'GitHub was not asked');
+  assert.equal((await call(instance, '/front/reload', 'POST', {})).body.has, 'waiting');
+  const sent = await sending;
+  assert.equal(sent.status, 202, JSON.stringify(sent.body));
+  assert.match((await said(instance, id, 'tmp:', from)).hit.data.content.text, /\[fresh\]LOOKED prompt\./);
+  console.log('PASS Capcom prompt reload: a message with a GitHub lookup');
+});
+
+test('Capcom prompt reload: P9 says when the open chat\'s agent does not show the commands it left running', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/front/setting', 'POST', { on: true });
+  const seen = async () => { const { has, unseen } = (await call(instance, '/front')).body; return { has, unseen }; };
+  const open = async (provider) => {
+    const made = await call(instance, '/chat', 'POST', { provider, front: true });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const id = made.body.conversation, from = await cursor(instance);
+    await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
+    await until(instance, (e) => e.conversation === id && e.type === 'turn-end', from);
+    return id;
+  };
+  const claude = await open('claude');
+  await prompts(instance, { prompt: 'front', text: 'A prompt.' });
+  assert.deepEqual(await seen(), { has: 'old', unseen: undefined });
+  await call(instance, `/chat/${claude}/delete`, 'POST', {});
+  await open('agy');
+  await prompts(instance, { prompt: 'front', text: 'B prompt.' });
+  assert.deepEqual(await seen(), { has: 'old', unseen: true });
+  await call(instance, '/front/reload', 'POST', {});
+  await hasNow(instance, 'current');
+  console.log('PASS Capcom prompt reload: an agent without task marks is said');
+});
+
+test('Capcom prompt reload: work that can last hours is looked at every few seconds, not twice a second', { timeout: 60000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-reload-')), ledger = openLedger(path.join(dir, 'p9.db'));
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), instance: 'reload-' + process.pid, lifecycle: createLifecycle() });
+  t.after(async () => { await chat.shutdown(); ledger.db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  chat.setFrontOn(true);
+  const made = await chat.create({ provider: 'claude', front: true });
+  assert.equal(made.status, 201, JSON.stringify(made));
+  const turnEnd = async () => { for (let i = 0; i < 200; i += 1) { if (ledger.db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'turn-end'").get(made.conversation)) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('no turn-end'); };
+  assert.equal((await chat.prompt(made.conversation, { text: 'hello' })).status, 202);
+  await turnEnd();
+  assert.ok(!chat.setPrompt('front', 'NEW prompt.').error);
+  let looks = 0, busy = true;
+  assert.equal((await chat.reloadFront(() => { looks += 1; return busy; })).has, 'waiting');
+  await new Promise((r) => setTimeout(r, 9000));
+  assert.ok(looks >= 1 && looks <= 3, looks + ' looks in 9 seconds');
+  assert.equal(chat.frontPrompt(), 'waiting');
+  busy = false;
+  for (let i = 0; i < 150 && chat.frontPrompt() !== 'current'; i += 1) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(chat.frontPrompt(), 'current');
+  console.log('PASS Capcom prompt reload: looks', looks);
+});
+
 test('Capcom screens: the Status bar with a line that needs the user and its PR, the Asks panel with the worker\'s Ask, the prompt popover', { timeout: 240000 }, async (t) => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
   t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
@@ -381,12 +496,58 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await win.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
   await btn.getByText('(not saved)').waitFor();
+  // The machine renamed: the text is still there.
+  const machine = (await call(instance, '/front')).body.machine;
+  assert.equal((await call(instance, '/machine', 'POST', { name: 'Renamed desk' })).status, 200);
+  await btn.click();
+  await pop.locator('[data-slot="front-prompt-machine"]').getByText('Renamed desk').waitFor();
+  await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await win.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  await btn.getByText('(not saved)').waitFor();
+  await call(instance, '/machine', 'POST', { name: machine });
   await btn.click();
   assert.equal(await pop.locator('textarea').inputValue(), 'You are my own Capcom. Be brief.');
+  // A read that began before the save and answers after it does not put the old prompt back.
+  await pop.getByText('Not saved yet').waitFor();
+  await page.keyboard.press('Escape');
+  await pop.waitFor({ state: 'hidden' });
+  await app.evaluate(({ ipcMain }) => {
+    const real = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat');
+    global.__held = new Promise((r) => { global.__late = r; });
+    ipcMain.handle('p9:chat', async (event, action, body) => {
+      const got = await real(event, action, body);
+      if (action === 'front' && global.__held) { const held = global.__held; global.__held = null; global.__reading = true; await held; }
+      return action === 'front' && global.__unseen ? { ...got, body: { ...got.body, unseen: true } } : got;
+    });
+  });
+  await btn.click();
+  for (let i = 0; i < 100 && !(await app.evaluate(() => global.__reading)); i += 1) await page.waitForTimeout(50);
+  assert.equal(await app.evaluate(() => global.__reading), true, 'opening the popover read nothing');
   await pop.locator('[data-slot="front-prompt-save"]').click();
+  await pop.locator('[data-has="old"]').waitFor();
+  await app.evaluate(() => { global.__late(); });
+  await page.waitForTimeout(500);
+  assert.equal(await pop.locator('textarea').inputValue(), 'You are my own Capcom. Be brief.');
   await pop.locator('[data-has="old"]').waitFor();
   await btn.getByText('(edited)').waitFor();
   await shot('capcom-prompt-saved-reload');
+  // An agent that does not show the commands it left running: said before the press.
+  assert.equal(await pop.getByText('P9 cannot see those for this agent').count(), 0);
+  await pop.getByRole('button', { name: 'Close', exact: true }).click();
+  await pop.waitFor({ state: 'hidden' });
+  await app.evaluate(() => { global.__unseen = true; });
+  await btn.click();
+  await pop.getByText('P9 cannot see those for this agent').waitFor();
+  await shot('capcom-prompt-unseen');
+  await pop.getByRole('button', { name: 'Close', exact: true }).click();
+  await pop.waitFor({ state: 'hidden' });
+  await app.evaluate(() => { global.__unseen = false; });
+  await btn.click();
+  await pop.getByText('P9 cannot see those for this agent').waitFor({ state: 'hidden' });
   await call(instance, `/chat/${p.conversation}/prompt`, 'POST', { text: 'gate' });
   await said(instance, p.conversation, 'gating');
   await pop.locator('[data-slot="front-prompt-reload"]').click();

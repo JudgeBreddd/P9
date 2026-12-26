@@ -199,15 +199,18 @@ const FRONT = {
     current: (name) => `The open ${name} chat has this prompt.`,
     old: (name) => `The open ${name} chat does not have the saved prompt yet. Reload keeps its conversation and its workers running. Its next message reads the whole conversation again.`,
     waiting: (name) => `Reloading. This waits until ${name} and anything it runs itself is done.`,
+    // Its agent does not tell P9 which commands it left running (unseen).
+    oldUnseen: (name) => `The open ${name} chat does not have the saved prompt yet. Reload keeps its conversation and its workers running, but ends any command ${name} itself still runs in the background: P9 cannot see those for this agent. Its next message reads the whole conversation again.`,
+    waitingUnseen: (name) => `Reloading. This waits until ${name}'s turn is done.`,
     next: (name) => `The open ${name} chat is stopped. It takes the saved prompt with your next message.`,
   } as Record<string, (name: string) => string>,
   notReloaded: 'P9 did not reload the chat. Try again.',
   changed: 'Differs from the shipped prompt.',
 }
 type Prompt = { text: string; shipped: string; changed: boolean }
-type FrontNow = { on: boolean; wake?: boolean; name: string; prompts?: Record<string, Prompt>; has?: string | null; max?: number; machine?: string }
-// Text typed and not saved, kept on this device per machine and prompt, so closing the popover or P9 loses none of it.
-const draftKey = (front: FrontNow, kind: string) => `p9-prompt-draft:${front.machine ?? ""}:${kind}`
+type FrontNow = { on: boolean; wake?: boolean; name: string; prompts?: Record<string, Prompt>; has?: string | null; max?: number; machine?: string; machineId?: string; unseen?: boolean }
+// Text typed and not saved, kept on this device per machine (its id: a rename keeps it) and prompt, so closing the popover or P9 loses none of it.
+const draftKey = (front: FrontNow, kind: string) => `p9-prompt-draft:${front.machineId ?? ""}:${kind}`
 const draftOf = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
 const keepDraft = (key: string, text: string | null) => { try { if (text === null) localStorage.removeItem(key); else localStorage.setItem(key, text) } catch { /* storage off: the text lasts as long as this page */ } }
 // One prompt's button and its popover: the text to edit, Save, Reset to the shipped one, and the open chat's Reload.
@@ -247,7 +250,7 @@ function PromptEdit({ kind, front, save, reload, read }: { kind: string; front: 
           <Button type="button" size="xs" disabled={busy || !text.trim() || !dirty || over} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
         </div>
         {has && FRONT.has[has] && <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
-          <p role="status" data-slot="front-prompt-has" data-has={has} className="text-xs text-muted-foreground">{FRONT.has[has](name)}</p>
+          <p role="status" data-slot="front-prompt-has" data-has={has} className="text-xs text-muted-foreground">{(front.unseen && FRONT.has[has + "Unseen"] || FRONT.has[has])(name)}</p>
           {(has === "old" || has === "waiting") && <Button type="button" variant="outline" size="xs" disabled={busy || has === "waiting"} data-slot="front-prompt-reload" onClick={() => act(reload, FRONT.notReloaded)}>{has === "waiting" ? "Waiting…" : `Reload ${name}`}</Button>}
         </div>}
       </PopoverContent>
@@ -263,21 +266,25 @@ function Front() {
   React.useEffect(() => {
     frontCall().then((r: any) => { if (r?.status === 200) setFront(r.body); else setNote(r?.status === 404 ? FRONT.none : FRONT.failed) }, () => setNote(FRONT.failed))
   }, [])
-  const turn = async (change: { on: boolean } | { wake: boolean }) => {
-    const r = await frontCall(change).catch(() => null)
+  // A read that a change overtook is dropped: its answer may be from before the change.
+  const changes = React.useRef(0)
+  const change = async (r: Promise<any>) => { changes.current++; const got = await r.catch(() => null); changes.current++; return got }
+  const turn = async (to: { on: boolean } | { wake: boolean }) => {
+    const r = await change(frontCall(to))
     if (r?.status === 200) { setFront(r.body); setNote(""); dispatchEvent(new Event("p9:front")) } else setNote(CHATS.notSaved)
   }
   const savePrompt = async (prompt: string, text: string | null) => {
-    const r = await frontCall({ prompt, text }).catch(() => null)
+    const r = await change(frontCall({ prompt, text }))
     if (r?.status === 200) { setFront(r.body); setNote("") }
     return r?.status === 200 // the popover says a save that failed
   }
-  const now = async (r: Promise<any>) => { const got = await r.catch(() => null); if (got?.status === 200) setFront(got.body); return got?.status === 200 }
+  const reload = async () => { const r = await change(ownCall("frontReload")); if (r?.status === 200) setFront(r.body); return r?.status === 200 }
+  const read = async () => { const at = changes.current, r = await frontCall().catch(() => null); if (r?.status === 200 && at === changes.current) setFront(r.body) }
   if (!front && !note) return null // its name comes from P9, so nothing is drawn before it answers
   return <>
     {front && <div data-slot="settings-front"><Box title={front.name} note={FRONT.front(front.name)} on={front.on} busy={false} change={(on) => turn({ on })} />
       {front.wake !== undefined && <Box title={`Let ${front.name} wake stopped chats`} note={FRONT.wake(front.name)} on={front.wake} busy={false} change={(wake) => turn({ wake })} />}
-      {front.prompts && <div className="flex flex-wrap gap-1.5 px-3 pb-2">{Object.keys(front.prompts).map((k) => <PromptEdit key={k} kind={k} front={front} save={savePrompt} reload={() => now(ownCall("frontReload"))} read={() => void now(frontCall())} />)}</div>}
+      {front.prompts && <div className="flex flex-wrap gap-1.5 px-3 pb-2">{Object.keys(front.prompts).map((k) => <PromptEdit key={k} kind={k} front={front} save={savePrompt} reload={reload} read={() => void read()} />)}</div>}
     </div>}
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
