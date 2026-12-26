@@ -19,11 +19,12 @@ async function turn(instance, id, message, mode) {
   await until(instance, (event) => event.conversation === id && event.type === 'turn-end', after);
   return (await events(instance, id)).findLast((event) => event.data?.sessionUpdate === 'agent_message_chunk');
 }
-async function chat(t, extra) {
+async function chat(t, extra, agy) { // agy: the version of an Antigravity stand-in, which forks at a reply's step
   const instance = await boot(t);
   fs.mkdirSync(path.join(instance.workspace, 'forks'));
   for (const flag of extra ?? []) fs.writeFileSync(path.join(instance.workspace, 'forks', flag), '');
-  const id = (await call(instance, '/chat', 'POST', { provider: 'claude', title: 'Plans' })).body.conversation;
+  if (agy) fs.writeFileSync(path.join(instance.workspace, 'forks/steps'), agy);
+  const id = (await call(instance, '/chat', 'POST', { provider: agy ? 'agy' : 'claude', title: 'Plans' })).body.conversation;
   return { instance, id, first: await turn(instance, id, 'plum'), second: await turn(instance, id, 'kite') };
 }
 // Every prompt the stand-in got from here on, as one string each.
@@ -239,4 +240,73 @@ test('fork in a chat last started by an older P9, which kept no word on Fork: of
   const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: second.cursor });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   assert.equal(text(await turn(instance, made.body.conversation, 'recall')), 'recall:plum,kite');
+});
+
+// Every fork the stand-in was asked for from here on: the step it was to cut at, or null for the whole session.
+const asked = (instance) => { const file = path.join(instance.workspace, 'forks/asked');
+  return () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)._meta?.jetbrains?.air?.fork?.messageId ?? null) : []); };
+const forkAt = async (instance, id, at) => { const made = await call(instance, `/chat/${id}/fork`, 'POST', { at }); assert.equal(made.status, 201, JSON.stringify(made.body)); return made.body.conversation; };
+
+test('Antigravity forks at the step of an older reply; a step it refuses, a copied reply and a reply its turn went on from with a tool call start from the history', { timeout: 180000 }, async (t) => {
+  const { instance, id, first } = await chat(t, [], '1.6.4'), sent = prompts(instance), forks = asked(instance);
+  const fork = await forkAt(instance, id, first.cursor);
+  assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum', 'its agent holds the turn of the reply and nothing after it');
+  assert.deepEqual(forks(), ['step-1']);
+  assert.ok(!(await events(instance, fork)).some((e) => e.type === 'from-history' || e.type === 'error'));
+  assert.equal(text(await turn(instance, id, 'recall')), 'recall:plum,kite', 'the original goes on in its own session');
+
+  // The fork's own session numbers its steps itself: the ids copied with the history are not its own.
+  const copied = (await events(instance, fork)).find((e) => e.data?.sessionUpdate === 'agent_message_chunk');
+  assert.equal(copied.data.messageId, 'step-1');
+  await fromHistory(instance, await forkAt(instance, fork, copied.cursor), sent, { has: ['plum'], not: ['recall:plum'] });
+
+  // The words before a tool call: the agent would keep the tool call and all after it.
+  await turn(instance, id, 'stream 2');
+  const before = (await events(instance, id)).find((e, i, all) => e.data?.sessionUpdate === 'agent_message_chunk' && all.slice(i + 1).find((x) => x.type !== 'update' || x.data.sessionUpdate !== 'tool_call_update')?.data?.sessionUpdate === 'tool_call');
+  assert.ok(before, 'no reply with a tool call after it');
+  await fromHistory(instance, await forkAt(instance, id, before.cursor), sent, { has: ['plum', 'kite', 'stream 2'], not: [] });
+  assert.deepEqual(forks(), ['step-1'], 'neither was asked of the agent');
+
+  const refused = await forkAt(instance, id, first.cursor), db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 });
+  t.after(() => db.close());
+  db.prepare("UPDATE prefs SET value = json_set(value, '$.step', 'step-99') WHERE key = ?").run('fork:' + refused);
+  await fromHistory(instance, refused, sent, { has: ['plum'], not: ['kite'], late: true });
+  assert.deepEqual(forks(), ['step-1', 'step-99']);
+});
+
+test('Antigravity, a steered turn: the fork is cut at the step of the reply to the steer', { timeout: 180000 }, async (t) => {
+  const { instance, id } = await chat(t, [], '1.6.4'), forks = asked(instance), after = (await events(instance, id)).at(-1).cursor;
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tools 1' })).status, 202);
+  const { cursor } = await until(instance, (event) => event.conversation === id && event.data?.sessionUpdate === 'tool_call', after);
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'pear', when: 'steer' })).status, 202);
+  await until(instance, (event) => event.conversation === id && event.type === 'turn-end', cursor);
+  const reply = (await events(instance, id)).findLast((e) => e.data?.sessionUpdate === 'agent_message_chunk');
+  assert.match(text(reply), /got:pear/);
+  await turn(instance, id, 'fig');
+  assert.equal(text(await turn(instance, await forkAt(instance, id, reply.cursor), 'recall')), 'recall:plum,kite,tools 1,pear');
+  assert.deepEqual(forks(), ['step-7']);
+});
+
+test('Antigravity, the original at work or waiting for an answer: its session is not forked, the new chat starts from the history; at rest again it forks', { timeout: 180000 }, async (t) => {
+  const { instance, id, first } = await chat(t, [], '1.6.4'), sent = prompts(instance), forks = asked(instance), after = (await events(instance, id)).at(-1).cursor;
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'ask' })).status, 202);
+  const { hit, cursor } = await until(instance, (event) => event.conversation === id && event.type === 'question', after);
+  const early = await forkAt(instance, id, first.cursor), later = await forkAt(instance, id, first.cursor);
+  await fromHistory(instance, early, sent, { has: ['plum'], not: ['kite'], late: true });
+  assert.deepEqual(forks(), [], 'a fork now would cancel the running step of the original');
+  assert.equal((await call(instance, `/chat/${id}/answer`, 'POST', { request: hit.data.request, answer: { action: 'accept', content: { colour: 'red' } } })).status, 200);
+  await until(instance, (event) => event.conversation === id && event.type === 'turn-end', cursor);
+  assert.match(text((await events(instance, id)).findLast((e) => e.data?.sessionUpdate === 'agent_message_chunk')), /^ask:.*red/, 'the original went on');
+  assert.equal(text(await turn(instance, later, 'recall')), 'recall:plum');
+  assert.deepEqual(forks(), ['step-1']);
+});
+
+test('an Antigravity that forks only whole sessions, or names no version: an older reply starts from the history, the newest one forks', { timeout: 180000 }, async (t) => {
+  for (const version of ['1.5.23', 'next']) {
+    const { instance, id, first, second } = await chat(t, [], version), sent = prompts(instance), forks = asked(instance);
+    await fromHistory(instance, await forkAt(instance, id, first.cursor), sent, { has: ['plum'], not: ['kite'], late: true });
+    assert.deepEqual(forks(), [], version);
+    assert.equal(text(await turn(instance, await forkAt(instance, id, second.cursor), 'recall')), 'recall:plum,kite', version);
+    assert.deepEqual(forks(), [null], 'the whole session, with no step named');
+  }
 });
