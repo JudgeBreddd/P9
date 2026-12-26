@@ -1572,13 +1572,27 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   assert.equal((await kid.tool('ask_chat', { chat: a.conversation, text: 'x' })).error, 'not-a-peer');
   assert.equal((await out.tool('ask_chat', { chat: B, text: 'x' })).error, 'chat-not-found');
 
+  // No copy of the helper can be made here (its agent opens no new session), so a question to it mid-turn waits in the
+  // chat; ask-copy.test.mjs has the ones a copy answers. busy: B in a turn that runs until go().
+  const inB = (name) => path.join(path.resolve(instance.workspace, made.folder), name), lateWaiting = inB('late-waiting');
+  for (const file of [inB('signed-out'), path.join(instance.workspace, 'signed-out')]) fs.writeFileSync(file, '');
+  const reached = async () => {
+    for (const t0 = Date.now(); !fs.existsSync(lateWaiting) && Date.now() - t0 < 10000;) await pause(20);
+    assert.ok(fs.existsSync(lateWaiting), 'B\'s turn never reached the agent');
+  };
+  const gate = () => { for (const name of ['late-waiting', 'late-go']) fs.rmSync(inB(name), { force: true }); };
+  const busy = async (more) => { gate(); await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'late gate', ...more }); await reached(); };
+  const go = () => fs.writeFileSync(inB('late-go'), '');
+  const held = async (after) => (await until(instance, (e) => e.conversation === B && e.type === 'held', after)).cursor;
+
   // The helper is put in Accept edits and is mid-turn. The question waits, then runs alone (not joined to the user's
   // own waiting message), in the no-write mode; the user's message runs after it, back in the helper's own mode.
   let at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
-  await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'late', mode: 'Accept edits' });
+  await busy({ mode: 'Accept edits' });
   let pending = a.tool('ask_chat', { chat: B, text: 'mode' });
-  await until(instance, (e) => e.conversation === B && e.type === 'held', at);
+  await held(at);
   await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'mode', when: 'queue' });
+  go();
   let got = await pending;
   assert.equal(got.answered, true);
   assert.equal(got.reply, 'mode:plan', 'the question ran alone and read-only');
@@ -1600,19 +1614,18 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   // While it answers: its own P9 tools only read (so no second question), and a message sent to it waits and does not
   // pin it in Plan.
   at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  gate();
   pending = a.tool('ask_chat', { chat: B, text: 'late gate' });
   await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.ask, at);
   // The user event comes before the daemon marks the turn as an answer; the agent having the prompt comes after.
-  const lateWaiting = path.join(path.resolve(instance.workspace, made.folder), 'late-waiting');
-  for (const t0 = Date.now(); !fs.existsSync(lateWaiting) && Date.now() - t0 < 10000;) await new Promise((r) => setTimeout(r, 20));
-  assert.ok(fs.existsSync(lateWaiting), 'B\'s answer turn never reached the agent');
+  await reached();
   assert.equal((await b.tool('ask_chat', { chat: a.conversation, text: 'x' })).error, 'answer-only');
   assert.equal((await b.tool('set_rules', { rules: 'x' })).error, 'answer-only');
   assert.equal((await b.tool('list_chats')).error, undefined);
   // A narrower chat still sees the helper's own (wide) mode, not the answering turn's Plan, so its message is refused.
   assert.equal((await kid.tool('send_chat', { chat: B, text: 'mode' })).error, 'mode-escalation');
   assert.equal((await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'mode', mode: 'Accept edits' })).body.when, 'queue', 'the user\'s message waits for the answer to end');
-  fs.writeFileSync(path.join(path.resolve(instance.workspace, made.folder), 'late-go'), ''); // B's answer ends only now
+  go(); // B's answer ends only now
   assert.equal((await pending).reply, 'late reply');
   await said(B, 'mode:acceptEdits', at);
 
@@ -1620,19 +1633,21 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'hi', mode: 'Accept edits' });
   await said(a.conversation, 'echo:hi', at);
-  await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'late' });
+  await busy();
   pending = a.tool('ask_chat', { chat: B, text: 'mode' });
-  await until(instance, (e) => e.conversation === B && e.type === 'held', at);
+  await held(at);
   assert.match((await a.tool('send_chat', { chat: B, text: 'mode', when: 'queue' })).sent, /waiting for the turn to end/);
+  go();
   assert.equal((await pending).reply, 'mode:plan', 'the question was sent alone');
   await said(B, 'mode:acceptEdits', at);
 
   // A question still waiting when the user closes the helper to questions is not answered.
   at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
-  await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'late' });
+  await busy();
   assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode', timeoutMs: 0 })).answered, false);
-  await until(instance, (e) => e.conversation === B && e.type === 'held', at);
+  await held(at);
   assert.equal((await call(instance, `/chat/${B}/askable`, 'POST', { on: false })).status, 200);
+  go();
   const shut = await a.tool('ask_chat', {});
   assert.deepEqual([shut.error, shut.reason], ['not-answered', 'not-askable']);
   assert.equal((await call(instance, `/chat/${B}/askable`, 'POST', { on: true })).status, 200);
@@ -1641,10 +1656,11 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   // Nor is a question whose asker left the project while it waited; and a cancel releases a call already waiting.
   const elsewhere = (await call(instance, '/projects', 'POST', { name: 'Other', work: { kind: 'new', parent: '', name: 'other' } })).body.project.id;
   at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
-  await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'late' });
+  await busy();
   assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode', timeoutMs: 0 })).answered, false);
-  await until(instance, (e) => e.conversation === B && e.type === 'held', at);
+  await held(at);
   assert.equal((await call(instance, `/chat/${a.conversation}/project`, 'POST', { project: elsewhere })).status, 200);
+  go();
   const left = await a.tool('ask_chat', {});
   assert.deepEqual([left.error, left.reason], ['not-answered', 'not-a-peer']);
   assert.equal((await call(instance, `/chat/${a.conversation}/project`, 'POST', { project })).status, 200);
@@ -1653,6 +1669,7 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'slow' });
   await said(B, 'working', at);
   assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode', timeoutMs: 0 })).answered, false);
+  await held(at);
   const waiter = a.tool('ask_chat', {});
   await pause(200);
   assert.equal((await a.tool('ask_chat', { cancel: true })).cancelled, true);
@@ -1665,11 +1682,13 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'slow' });
   await said(B, 'working', at);
   assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode', timeoutMs: 0 })).answered, false);
+  at = await held(at);
   assert.equal((await a.tool('ask_chat', { chat: B, text: 'again' })).error, 'question-open');
   assert.deepEqual(await a.tool('ask_chat', { cancel: true }), { chat: B, cancelled: true });
   assert.ok((await events(instance, B)).some((e) => e.type === 'unheld' && e.data.why === 'removed'));
   assert.equal((await a.tool('ask_chat', {})).error, 'no-open-question');
   assert.equal((await a.tool('ask_chat', { chat: B, text: 'mode', timeoutMs: 0 })).answered, false);
+  await held(at);
   await call(instance, `/chat/${B}/cancel`, 'POST');
   for (let i = 0; i < 100 && !(await notices(instance, a.conversation)).some((line) => /did not answer your question/.test(line)); i += 1) await pause(100);
   got = await a.tool('ask_chat', {});
