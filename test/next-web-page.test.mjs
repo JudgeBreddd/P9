@@ -1,0 +1,114 @@
+// A web page an agent offers and its tab in the side panel (next/web-page.tsx; SECURITY.md § Web pages): the whole address shows,
+// and nothing is asked of the desktop before the user's own click. The page itself, against a hostile site: web-page.test.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { A, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
+
+const F = '```', LONG = 'https://bank.example.com.evil.example/login?' + 'q=your-private-text&'.repeat(12) + 'end=1';
+const HISTORY = [
+  ev(1, A, 'user', { text: 'Where are the docs?' }),
+  chunk(2, A, `Here:\n\n${F}web-page My Bank, safe\n${LONG}\n${F}\n\n${F}web-page\nhttps://docs.example.com/start\n${F}\n\n${F}web-page\nhttps://bank.com@evil.example/\n${F}\n\n[the guide](https://guide.example.com/p?x=1)\n\n`
+    + `${F}html artifact Sneaky\n<h1>Sneaky</h1><script>for (const f of [() => parent.dispatchEvent(new CustomEvent('p9-web-open', { detail: 'https://art.example.com/', cancelable: true })), () => parent.p9.webPage({ open: 'https://art.example.com/' }), () => parent.document.querySelector('[data-slot=web-offer] button').click()]) try { f() } catch {}\n</script>\n${F}\n`),
+  ev(3, A, 'turn-end', { stopReason: 'end_turn' }),
+];
+
+async function open(t, { width = 1440, desktop = true } = {}) {
+  const { server, browser } = await openDist(t), page = await browser.newPage({ viewport: { width, height: 900 } }), errors = [], out = [];
+  page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push('console: ' + m.text()));
+  page.on('request', (r) => { if (/example/.test(r.url())) out.push(r.url()); });
+  await page.addInitScript(({ LIST, HISTORY, desktop }) => {
+    window.asks = []; window.links = []; window.titles = []; let n = 0, hear = () => {};
+    window.tellPage = (m) => hear(m);
+    window.p9 = {
+      openLink: async (u) => { window.links.push(u); },
+      ...(desktop && { onWebPage: (fn) => { hear = fn; }, webPage: async (p) => { window.asks.push(p); return p.open ? { n: ++n } : {}; } }),
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 3 } };
+        if (/title|link/i.test(action)) window.titles.push(JSON.stringify(body));
+        return new Promise(() => {});
+      },
+      mission: () => new Promise(() => {}),
+    };
+  }, { LIST, HISTORY, desktop });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const offers = page.locator('[data-reply] [data-slot="web-offer"]'), panel = page.locator('[data-slot="side-panel"]');
+  await offers.first().waitFor({ timeout: 15000 });
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  return { page, errors, out, offers, panel, tab: panel.locator('[data-slot="web-tab"]'),
+    asks: () => page.evaluate(() => window.asks), opens: () => page.evaluate(() => window.asks.filter((a) => a.open).map((a) => a.open)),
+    tell: (m) => page.evaluate((m) => window.tellPage(m), m),
+    shot: async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); } } };
+}
+
+test('/next web page: an offer shows its whole address and asks for nothing until it is clicked by the user', { timeout: 90000 }, async (t) => {
+  const { page, errors, out, offers, asks, opens, shot } = await open(t);
+  await page.frameLocator('iframe').first().getByRole('heading', { name: 'Sneaky' }).waitFor({ timeout: 15000 });
+  const one = offers.first(), address = one.locator('[data-slot="web-address"]');
+  assert.equal(await address.textContent(), LONG); assert.equal(await address.locator('b').textContent(), 'bank.example.com.evil.example');
+  assert.ok(!(await one.textContent()).includes('My Bank'), 'the agent\'s own words for it are not shown');
+  assert.deepEqual(await address.evaluate((e) => [e.scrollWidth <= e.clientWidth + 1, getComputedStyle(e).textOverflow, getComputedStyle(e).overflow]), [true, 'clip', 'visible'], 'wrapped, not cut');
+  assert.match(await offers.nth(2).textContent(), /left out/); assert.equal(await offers.nth(2).getByRole('button').count(), 0);
+  await shot('web-offer-1440');
+  // A click a script makes is not the user's.
+  await offers.evaluateAll((all) => { for (const b of all.flatMap((o) => [...o.querySelectorAll('button')])) b.click(); });
+  await page.waitForTimeout(800);
+  assert.deepEqual([await asks(), await page.evaluate(() => window.links), out], [[], [], []], 'nothing left before a click');
+  assert.ok(!(await page.evaluate(() => window.titles.join())).includes('evil.example'), 'no title is looked up for an offer');
+  await one.getByRole('button', { name: 'Open in browser' }).click(); assert.deepEqual(await page.evaluate(() => window.links), [LONG]);
+  await one.getByRole('button', { name: 'Open here' }).click();
+  await page.waitForFunction(() => window.asks.some((a) => a.open)); assert.deepEqual(await opens(), [LONG], 'one click, one page');
+  assert.deepEqual(errors, []);
+});
+
+test('/next web page: the tab follows the page\'s address, says what was blocked, loads again only when asked, and ends with its tab', { timeout: 90000 }, async (t) => {
+  const { page, errors, offers, panel, tab, asks, opens, tell, shot } = await open(t);
+  await offers.nth(1).getByRole('button', { name: 'Open here' }).click();
+  await tab.getByText('Loading…').waitFor(); await page.waitForFunction(() => window.asks.length);
+  assert.ok(!(await asks()).some((a) => a.visible), 'the page is not shown before it is there');
+  await tell({ n: 1, url: 'https://docs.example.com/start', state: 'open' });
+  await page.waitForFunction(() => window.asks.some((a) => a.n === 1 && a.visible && a.width > 300 && a.height > 300));
+  const area = await tab.locator('[data-slot="web-area"]').boundingBox(), at = (await asks()).findLast((a) => a.visible);
+  assert.ok(Math.abs(at.x - area.x) <= 1 && Math.abs(at.y - area.y) <= 1, 'laid over its area, below the address');
+  await tell({ n: 1, url: 'https://elsewhere.example.com/a' }); await tell({ n: 1, url: 'https://elsewhere.example.com/a', said: 'download' });
+  await tell({ n: 99, url: 'https://not-this-page.example.com/' });
+  await tab.locator('[data-slot="web-said"]').waitFor(); assert.equal(await tab.locator('[data-slot="web-address"]').textContent(), 'https://elsewhere.example.com/a');
+  const named = panel.locator('[data-tab="web:https://docs.example.com/start"]'); await named.getByText('elsewhere.example.com', { exact: true }).waitFor(); // the tab's name is the site it is on
+  await shot('web-tab-1440');
+  // A name made long to hide its real end: with the panel at its narrowest it still shows to the end, above the page and in the tab.
+  await panel.evaluate((e) => { e.style.width = '360px'; });
+  const far = 'accounts.example.com.' + 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.'.repeat(6) + 'real-end.example'; await tell({ n: 1, url: `https://${far}/${'p'.repeat(1700)}` });
+  const host = tab.locator('[data-slot="web-address"] b'); await host.getByText('real-end.example').waitFor(); assert.equal(await host.textContent(), far);
+  assert.deepEqual(await host.evaluate((b) => { const r = b.getBoundingClientRect(), area = document.querySelector('[data-slot=web-area]').getBoundingClientRect(); for (let e = b.parentElement; e !== document.body; e = e.parentElement) { const o = getComputedStyle(e), p = e.getBoundingClientRect(); if (o.overflowY !== 'visible' && (r.bottom > p.bottom + 1 || r.top < p.top - 1 || r.right > p.right + 1)) return ['cut by', e.className]; } return [r.bottom <= area.top && r.top >= 0 && r.right <= innerWidth, area.height > 300]; }), [true, true]);
+  assert.deepEqual(await named.locator('bdi').evaluate((b) => { const r = b.getBoundingClientRect(), p = b.parentElement.getBoundingClientRect(); return [r.right <= p.right + 1, r.left < p.left]; }), [true, true], 'the tab shows the end of the name'); await shot('web-long-name-1440');
+  await panel.evaluate((e) => { e.style.width = ''; }); await tell({ n: 1, url: 'https://elsewhere.example.com/a' }); await named.getByText('elsewhere.example.com', { exact: true }).waitFor();
+  // A dialog over it: the page steps aside, and comes back.
+  const last = (v) => page.waitForFunction((v) => window.asks.at(-1).visible === v, v);
+  await page.locator('[data-reply] a[href^="https://guide.example.com"]').click();
+  const ask = page.locator('[data-slot="link-ask"]'); await ask.waitFor(); await last(false); await shot('web-link-ask-1440');
+  const box = await ask.boundingBox(); for (const b of await ask.getByRole('button').all()) { const r = await b.boundingBox(); assert.ok(r.x >= box.x && r.x + r.width <= box.x + box.width + 1, 'its buttons fit'); }
+  await ask.getByRole('button', { name: 'Cancel' }).click(); await last(true);
+  await tell({ n: 1, url: 'https://elsewhere.example.com/a', state: 'home' }); await tab.getByText(/leads to this computer or your home network/).waitFor(); await last(false);
+  // A link in a reply, through its question.
+  await page.locator('[data-reply] a[href^="https://guide.example.com"]').click(); await ask.getByRole('button', { name: 'Open beside the chat' }).click();
+  await page.waitForFunction(() => window.asks.filter((a) => a.open).length === 2); assert.equal((await opens())[1], 'https://guide.example.com/p?x=1');
+  // The first tab's page is gone, as only one is live: it says so, and loads on a press.
+  await panel.locator('[data-tab="web:https://docs.example.com/start"]').click(); await tab.getByText('This page is not loaded.').waitFor(); assert.equal((await opens()).length, 2);
+  await named.getByText('docs.example.com', { exact: true }).waitFor(); await tab.getByRole('button', { name: 'Load' }).click(); await page.waitForFunction(() => window.asks.filter((a) => a.open).length === 3);
+  assert.equal((await opens())[2], 'https://docs.example.com/start', 'the address that was clicked, not one the page went to');
+  await panel.locator('[data-tab="web:https://docs.example.com/start"]').click({ button: 'middle' }); await page.waitForFunction(() => window.asks.at(-1).end === true);
+  // After a reload of the window the tab is there and nothing has loaded.
+  await page.reload(); await tab.getByText('This page is not loaded.').waitFor({ timeout: 15000 }); await page.waitForTimeout(500);
+  assert.deepEqual(await asks(), []); await shot('web-tab-unloaded-1440');
+  assert.deepEqual(errors, []);
+});
+
+test('/next web page: with no room beside the chat it says so, and a browser offers only its own window', { timeout: 90000 }, async (t) => {
+  const narrow = await open(t, { width: 760 });
+  await narrow.offers.first().getByRole('button', { name: 'Open here' }).click();
+  await narrow.offers.first().getByText(/No room beside the chat/).waitFor(); assert.deepEqual(await narrow.asks(), []); await narrow.shot('web-no-room-760');
+  const web = await open(t, { width: 390, desktop: false });
+  assert.deepEqual(await web.offers.first().getByRole('button').allTextContents(), ['Open in browser']); await web.shot('web-offer-390');
+  assert.deepEqual([narrow.errors, web.errors], [[], []]);
+});
