@@ -112,6 +112,14 @@ test('two groups that each share already are linked: the longest delete time win
   }
 });
 
+test('a machine asleep while the switch went off and on again keeps its longer delete time, and so do the others', () => {
+  const a = machine('a', { 'delete-after': 0 }), b = machine('b', { 'delete-after': 0 });
+  a.fleet.turn(true); sync(a, b);
+  a.clock = 2000; a.fleet.turn(false); a.values['delete-after'] = 30; a.clock = 3000; a.fleet.turn(true);
+  sync(a, b); assert.equal(b.values['delete-after'], 0);
+  sync(a, b); assert.equal(a.values['delete-after'], 0);
+});
+
 test('a time Settings does not offer is refused', () => {
   const set = [], keep = (v) => set.push(v);
   const list = fleetList({ db: null, chat: { notices: () => ({}), newChatDefaults: () => ({}), setArchiveAfter: keep, setDeleteAfter: keep, setStopAfter: keep } });

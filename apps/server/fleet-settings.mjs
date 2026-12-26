@@ -92,7 +92,8 @@ export function createFleetSettings({ db, self, keys, find, changed = () => {}, 
       let news = rows.filter((r) => r?.key === SWITCH).filter(take).length;
       if (news && !on()) clear();
       if (on()) {
-        const joins = fresh.delete(from) || !was, own = joins ? read(DELETE) : undefined;
+        // news: a switch turned on since, so this machine joins, also when it never heard of an off before it.
+        const joins = fresh.delete(from) || news > 0, own = joins ? read(DELETE) : undefined;
         const taken = rows.filter((r) => r?.key !== SWITCH).filter(take);
         const sent = row(DELETE);
         if (own !== undefined && sent && longer(own, sent.value)) put(DELETE, own, sent.at, self(), own);
