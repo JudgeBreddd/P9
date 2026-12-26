@@ -1,0 +1,38 @@
+name: Scratch cancelled, called
+on:
+  workflow_call:
+    inputs:
+      mac: { type: string, required: true }
+      build: { type: string, default: success }
+    outputs:
+      attached:
+        value: ${{ jobs.feed.outputs.attached }}
+permissions: {}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps: [{ run: "test '${{ inputs.build }}' = success" }]
+  mac:
+    strategy:
+      fail-fast: false
+      matrix: { arch: [x64, arm64] }
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.mac == 'tolerated' }}
+    timeout-minutes: 1
+    steps:
+      - run: |
+          if [ '${{ matrix.arch }}' = arm64 ]; then
+            test '${{ inputs.mac }}' = failure && exit 1
+            sleep 300
+          fi
+  feed:
+    needs: [build, mac]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      attached: ${{ steps.attach.outputs.attached }}
+    steps:
+      - id: attach
+        run: |
+          echo "mac: ${{ needs.mac.result }}"
+          echo "attached=true" >> "$GITHUB_OUTPUT"

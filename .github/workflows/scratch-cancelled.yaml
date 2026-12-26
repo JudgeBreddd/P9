@@ -1,0 +1,46 @@
+# Throwaway: what a called workflow whose Mac job is cancelled hands back. Reads and writes nothing in the repo.
+name: Scratch cancelled
+on:
+  push:
+    branches: [fix/nightly-publish]
+permissions: {}
+jobs:
+  timeout:
+    uses: ./.github/workflows/scratch-cancelled-called.yaml
+    with: { mac: timeout }
+  failure:
+    uses: ./.github/workflows/scratch-cancelled-called.yaml
+    with: { mac: failure }
+  tolerated:
+    uses: ./.github/workflows/scratch-cancelled-called.yaml
+    with: { mac: tolerated }
+  broken:
+    uses: ./.github/workflows/scratch-cancelled-called.yaml
+    with: { mac: timeout, build: failure }
+  report:
+    needs: [timeout, failure, tolerated, broken]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - env: { NEEDS: "${{ toJSON(needs) }}" }
+        run: echo "$NEEDS"
+  old-timeout:
+    needs: timeout
+    if: ${{ !cancelled() && needs.timeout.outputs.attached == 'true' }}
+    runs-on: ubuntu-latest
+    steps: [{ run: echo published }]
+  old-failure:
+    needs: failure
+    if: ${{ !cancelled() && needs.failure.outputs.attached == 'true' }}
+    runs-on: ubuntu-latest
+    steps: [{ run: echo published }]
+  new-timeout:
+    needs: timeout
+    if: ${{ !cancelled() && (needs.timeout.outputs.attached == 'true' || needs.timeout.result == 'cancelled') }}
+    runs-on: ubuntu-latest
+    steps: [{ run: echo published }]
+  new-broken:
+    needs: broken
+    if: ${{ !cancelled() && (needs.broken.outputs.attached == 'true' || needs.broken.result == 'cancelled') }}
+    runs-on: ubuntu-latest
+    steps: [{ run: echo "the draft check runs next and refuses" }]
