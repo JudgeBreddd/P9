@@ -1,4 +1,4 @@
-// A desktop view laid over part of /next (the Preview panel's page, Dev Focus's editor) draws above the page, so it steps
+// A desktop view laid over part of /next (a preview's tab or card, Dev Focus's editor) draws above the page, so it steps
 // aside for what this page opens over it: a dialog anywhere, or a menu, popover, tooltip or toast reaching over its place.
 // role$=dialog is dialog and alertdialog. A toast has one of them too, and says it is not modal.
 export const MODAL = '[data-slot=dialog-content],[role$=dialog]:not([aria-modal=false])'

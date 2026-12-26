@@ -1,6 +1,6 @@
 // The macro preview's view as the main process keeps it (preview-ipc.mjs; SECURITY.md § Macros S8), asked for by /next's page
-// through window.p9.preview, in real Electron against a real daemon. How /next's Preview panel places, hides and ends the view is
-// next-live-3's Preview panel test; the remote path (pv.sock, the third forward, the relay) is test/remote.test.mjs's "Server mode
+// through window.p9.preview, in real Electron against a real daemon. How /next's preview tab and card place, hide and end the view is
+// next-live-3's live preview test; the remote path (pv.sock, the third forward, the relay) is test/remote.test.mjs's "Server mode
 // macro preview".
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,6 +66,21 @@ test('the preview view denies permissions, popups and other origins, opens only 
     await until(async () => (await view())?.url === origin + '/other', 'a same-origin link did not open');
     await inView('history.back(); 1');
     await until(async () => (await view())?.url === origin + '/', 'back did not go back');
+  });
+
+  await t.test('a page that loads by itself leaves the keyboard in the window; Ctrl+3 in it still switches focus', async () => {
+    const focused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.isFocused());
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.focus(); w.webContents.focus(); });
+    await until(focused, 'the window did not take the keyboard');
+    await ask({ ...at, reload: true });
+    await until(async () => (await view())?.url === origin + '/', 'the page did not load');
+    await page.waitForTimeout(500);
+    assert.equal(await focused(), true, 'the page took the keyboard');
+    await page.evaluate(() => { window.__focus = []; window.p9.onFocus(f => window.__focus.push(f)); });
+    await app.evaluate(({ webContents }, o) => { const c = webContents.getAllWebContents().find(w => w.getURL().startsWith(o)); c.focus(); c.sendInputEvent({ type: 'keyDown', keyCode: '3', modifiers: ['control'] }); }, origin);
+    await until(() => page.evaluate(() => window.__focus.includes('mission')), 'Ctrl+3 stayed in the page');
+    assert.equal(await focused(), true, 'the window has the keyboard again');
+    await ask(at);
   });
 
   await t.test('only http(s) on this machine is opened, and only a well-formed ask', async () => {

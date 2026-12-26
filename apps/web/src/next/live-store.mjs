@@ -1022,7 +1022,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const NO_CODE = 'this part of P9 did not load; if P9 was updated, reload the page';
   let clickCode = null;
   const clicks = () => { clickCode ??= import('./store-clicks.mjs').then(m => m.storeClicks({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote,
-    emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: m => previewOpen?.(m) })); clickCode.catch(() => { clickCode = null; }); return clickCode; };
+    emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: (m, chat) => previewOpen?.(m, chat) })); clickCode.catch(() => { clickCode = null; }); return clickCode; };
   // Why a macro did not start or stop, in the chat's note line; no text: its own words go, not a newer or another message.
   const macroSaid = (id, macro, text) => {
     const [m, was] = failedMacro.get(id) ?? [];
@@ -1698,7 +1698,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The page's server folder picker, for pickFolder when the window says the agent is on the server: a folder, or undefined.
     // The page's inputs ask for a macro with inputs (next/macro-form.tsx MacroInputs): the values in order, or null.
     onAskInputs(fn) { inputsAsk = fn; return () => { if (inputsAsk === fn) inputsAsk = null; }; },
-    // The page's Preview panel (next/preview.tsx), for a macro with Open preview on run once its run has started.
+    // The page's preview tab or card (next/preview.tsx), for a macro with Open preview on run once its run has started.
     onOpenPreview(fn) { previewOpen = fn; return () => { if (previewOpen === fn) previewOpen = null; }; },
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
     // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the

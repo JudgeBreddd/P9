@@ -2404,13 +2404,16 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   terminals are already its own). A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
-- **The preview (S8).** A macro's Preview panel is a separate view (`p9:preview`, sender checked as the window's own page). It loads
+- **The preview (S8).** A macro's preview (a tab of the side panel, or a card) is a separate view (`p9:preview`, sender checked as the window's own page). It loads
   only http(s) on localhost, 127.0.0.1 or [::1] (the store's own check, `previewUrl`), runs with the sandbox on and no
   preload in a non-persist partition of its own open (`p9-preview-<n>`: each new address or Reload gets a fresh one, its
   storage cleared on close and never reused), and denies every permission, `window.open`, downloads and `<webview>`. The
   main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. Other loads
-  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu. It
-  closes with its panel, a reload or crash of the window's page, and a machine switch; an open still waiting on the tunnel
+  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu. A tab is
+  kept with its chat, so its page also loads by itself, without taking the keyboard, when the tab is shown after a window
+  reload or after another preview took its place. One page is live at a time. Behind another tab, chat or page of P9 it is
+  hidden and still runs. It
+  closes with its tab or card, when another preview opens, on a reload or crash of the window's page, and on a machine switch; an open still waiting on the tunnel
   when one of those lands is dropped. An address with port 0, which saves took before `previewUrl` refused it, still lists
   and can be corrected or deleted (other macros in the file save as before), but a save refuses it and no preview opens it.
 - **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `pv.sock` (mode 0600, its state

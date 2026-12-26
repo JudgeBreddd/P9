@@ -2468,7 +2468,7 @@ test('/next in the desktop app reads the real daemon when started with P9_NEXT=1
   assert.deepEqual(await said(() => window.p9.sshAnswer(null)), { error: 'nothing-asked' });
   assert.deepEqual(await said(() => window.p9.remoteKeep(true, false)), { error: 'not-connected' });
   assert.deepEqual(await said(() => window.p9.remoteKeepSetting('box', null)), { keep: {} }, 'the keep pick reaches main from /next');
-  assert.deepEqual(await said(() => window.p9.preview({ url: null })), { ok: true }, 'the Preview panel reaches main from /next (row 176c)');
+  assert.deepEqual(await said(() => window.p9.preview({ url: null })), { ok: true }, 'the preview reaches main from /next (row 176c)');
   assert.equal(typeof (await said(() => window.p9.chat('devices', {}).then(r => r.status))), 'number', 'Remote Connect\'s Devices list reaches the daemon from /next');
   // The server folder picker's walk reaches main from /next, and so do the waiting folder's queue and answers;
   // the rest of mission and Setup's picks do not.

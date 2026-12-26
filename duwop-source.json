@@ -234,7 +234,7 @@
       "source": "_engine/registry/ui/macro-card.tsx",
       "target": "src/components/ui/macro-card.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "8e1ee14c72b10559dd4e7fe1a1111047fb6de55bb10af2a9102c5bc4b196a68c",
+      "sha256": "ab2c31ca19c0183c6bb8ad0ef930f85ae2058806c9b7873f738129c32c75f14d",
       "origin": "p9/composed/macro-card"
     },
     {
