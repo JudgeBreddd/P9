@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
-import { FLAT } from "./view-frame"
+import { FLAT, UNDER } from "./view-frame"
 import { TAP, TAPS } from "./github-review"
 
 /** job: a GitHub Actions check, whose log opens here and which can run again. */
@@ -162,7 +162,7 @@ export function GithubChecks({ head, checks, call, stamp, showing, refresh, open
   if (open) {
     const c = { ...open.check, state: state ?? open.check.state }, l = log?.status === 200 ? log.body as Log : null
     return <div data-slot="github-check" className="flex flex-col gap-2">
-      <div className={cn("sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg bg-popover p-1.5", TAPS)}>
+      <div className={cn("sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-lg bg-popover p-1.5", UNDER, TAPS)}>
         <Button type="button" variant="ghost" size="xs" onClick={() => { setOpen(null); setAsking(null) }}>All checks</Button>
         <span className="flex min-w-0 items-center gap-2"><CheckIcon state={c.state} /><b className="font-medium wrap-anywhere">{c.name}</b></span>
         {!!l?.errors.length && <Button type="button" variant="outline" size="xs" onClick={() => setPresses((n) => n + 1)}>{l.errors.length === 1 ? "To the error" : `Next error (${presses % l.errors.length + 1} of ${l.errors.length < 500 ? "" : "the first "}${l.errors.length})`}</Button>}

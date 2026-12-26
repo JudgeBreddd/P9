@@ -1,4 +1,5 @@
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { ChevronDown, Database, WrapText } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -7,7 +8,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { useHighlightedCode } from "@/hooks/use-highlighted-code"
 import { codeLanguage, codeLanguages } from "@/lib/code-languages"
 
-// ponytail: a block longer than this many lines starts folded to max-h-64 with Show more.
+// A block that takes more rows than this starts folded to this many, with Show more. One number for both, so a block that
+// is still streaming in grows to the fold and stops there.
 const FOLD = 16
 
 /** Copies the drawn lines with each colour written in, so a paste into rich text keeps the highlighting. */
@@ -34,10 +36,10 @@ function CodeLogo({ lang }: { lang: string }) {
 
 /**
  * A block of code (MIGRATION-PLAN Phase 8): the shadcn Code Block with the language picked from a preset list, a wrap
- * toggle, Copy that keeps the colours, and Show more past FOLD lines. closed=false (a fence still streaming in) draws
+ * toggle, Copy that keeps the colours, and Show more on a long one. closed=false (a fence still streaming in) draws
  * it plain, so it is highlighted once, when it is whole. Highlighting loads Shiki with the first block shown.
  */
-export function CodeView({ code, language, closed = true, title, size, tone, wrap: wrapFirst = false, fold = true, className }: {
+export function CodeView({ code, language, closed = true, title, size, tone, fold = true, className }: {
   code: string
   /** A name before the language, as a tool step's Input or Output. */
   title?: string
@@ -45,18 +47,35 @@ export function CodeView({ code, language, closed = true, title, size, tone, wra
   closed?: boolean
   size?: "default" | "sm"
   tone?: "error"
-  wrap?: boolean
   fold?: boolean
   className?: string
 }) {
   const [picked, setPicked] = React.useState<string | null>(null)
   const lang = picked ?? codeLanguage(language)
-  const [wrap, setWrap] = React.useState(wrapFirst)
+  const [wrap, setWrap] = React.useState(true)
   const [open, setOpen] = React.useState(false)
   const lines = useHighlightedCode(code, closed ? lang : "text")
   const pre = React.useRef<HTMLPreElement>(null)
   const id = React.useId()
-  const folds = fold && lines.length > FOLD
+  // More lines than FOLD always fold. Fewer may still wrap to more rows, which only the drawn block tells: tall, null until
+  // it is measured. The first draw has to be right already, since the thread places its scroll by it: until then a block is
+  // held to the fold's height, and one line this long counts as tall.
+  const [tall, setTall] = React.useState<boolean | null>(null)
+  const folds = fold && (lines.length > FOLD || (tall ?? code.length > 1500))
+  const folded = fold && !open && (folds || tall === null)
+  // The <code> keeps its full height inside a folded block, so this reads the same open or folded. Both run before the
+  // paint: new text (the effect) and a new width (the observer) never show unfolded.
+  React.useLayoutEffect(() => {
+    const el = fold ? pre.current?.querySelector("code") : null
+    if (!el) return
+    const count = () => {
+      if (el.offsetHeight) setTall(el.offsetHeight > FOLD * parseFloat(getComputedStyle(el).lineHeight) + 1) // 0: not on screen
+    }
+    count()
+    const seen = new ResizeObserver(() => flushSync(count))
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [fold, lines, wrap])
   const label = codeLanguages.find(([k]) => k === lang)?.[1] ?? "Plain text"
 
   return (
@@ -80,7 +99,8 @@ export function CodeView({ code, language, closed = true, title, size, tone, wra
           <CodeBlockCopyButton value={code.replace(/\n$/, "")} html={() => richCopy(pre.current)} />
         </CodeBlockActions>
       </CodeBlockHeader>
-      <CodeBlockContent ref={pre} id={id} wrap={wrap} className={folds && !open ? "max-h-64 scroll-fade-y overflow-y-hidden" : undefined}>
+      <CodeBlockContent ref={pre} id={id} wrap={wrap} className={folded ? "scroll-fade-y overflow-y-hidden" : undefined}
+        style={folded ? { maxHeight: `calc(${FOLD}lh + 1.25rem)` } : undefined /* the rows and the padding of a block with no footer */}>
         {lines.map((line, i) => <CodeBlockLine key={i}>{line}</CodeBlockLine>)}
       </CodeBlockContent>
       {folds && (

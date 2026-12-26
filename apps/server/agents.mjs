@@ -37,7 +37,7 @@ export const CATALOG = Object.freeze([
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
-    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
+    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, recordsPrompt: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
     // fallback: on a model that cannot run Auto, claude-agent-acp runs Accept edits instead, and says so.
     fallback: Object.freeze({ auto: 'acceptEdits' }),
     // refused: Auto can be turned off in Claude's own settings, and is then refused; a chat saved in it resumes in Manual.
@@ -133,6 +133,8 @@ export const BYPASS_ASKS = each((a) => a.bypassAsks === true);
 export const TASK_MARKS = each((a) => a.taskMarks === true);
 // Its subagents are not tasks P9 sees; each writes its own transcript, which says whether it is still at work (idle-stop.mjs).
 export const SUBAGENT_FILES = each((a) => a.subagentFiles === true);
+// Agents that record a session's system prompt at its first turn and send that record on every resume, whatever a later start passes.
+export const RECORDS_PROMPT = each((a) => a.recordsPrompt === true);
 export const ENV = each((a) => a.env);
 // One adapter process holds every chat of this agent (chat.mjs pools): its sessions are told apart by sessionId.
 export const SHARED = each((a) => a.shared === true);

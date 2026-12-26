@@ -408,11 +408,17 @@ export const onDrafts = (fn: () => void) => { draftsHeard.add(fn); return () => 
 /** Drops what was typed in a file and not saved. */
 export const dropDraft = (place: string, name: string) => { docs.delete(place + "\0" + name) }
 export const drafted = (place: string, name: string) => { const d = docs.get(place + "\0" + name); return !!d && d.text !== d.saved }
-const keepDrafts = (others: [string, Doc][] = []) => {
-  const drafts = [...others, ...[...docs].filter(([, d]) => d.text !== d.saved)]
-  if (drafts.length) localStorage.setItem(KEPT, JSON.stringify({ drafts, shown }))
+const DESKTOP = typeof window !== "undefined" && !!(window as { p9?: { mission?: unknown } }).p9?.mission
+const wrote = new Set<string>() // the drafts this window kept: one saved or dropped since is not another window's
+const keepDrafts = () => {
+  const mine = [...docs].filter(([, d]) => d.text !== d.saved)
+  let others: [string, Doc][] = [] // what another window kept as it closed; this one took its own as it loaded
+  if (DESKTOP) try { others = (JSON.parse(localStorage.getItem(KEPT) ?? "null")?.drafts ?? []).filter(([k]: [string]) => !docs.has(k) && !wrote.has(k)) } catch {}
+  for (const [k] of mine) wrote.add(k)
+  if (mine.length || others.length) localStorage.setItem(KEPT, JSON.stringify({ drafts: [...others, ...mine], shown }))
+  else if (DESKTOP) localStorage.removeItem(KEPT) // a phone's may still wait for its Files tab
 }
-beforeLogin.add(() => keepDrafts())
+beforeLogin.add(keepDrafts)
 function takeKept(): string | null {
   let kept: { drafts?: unknown; shown?: unknown } | null = null
   try { kept = JSON.parse(localStorage.getItem(KEPT) ?? "null") } catch {}
@@ -434,15 +440,9 @@ function takeKept(): string | null {
   return typeof kept.shown === "string" ? kept.shown : null
 }
 
-// The desktop window reloading or closing keeps its drafts the same way: its file tabs come back, and so does their text.
-if (typeof window !== "undefined" && (window as { p9?: { mission?: unknown } }).p9?.mission) {
-  takeKept()
-  window.addEventListener("pagehide", () => {
-    let others: [string, Doc][] = [] // what another window kept as it closed; this one took its own as it loaded
-    try { others = (JSON.parse(localStorage.getItem(KEPT) ?? "null")?.drafts ?? []).filter(([k]: [string]) => !docs.has(k)) } catch {}
-    keepDrafts(others)
-  })
-}
+// The desktop window reloading, closing or restarting for an update keeps its drafts the same way: its file tabs come back,
+// and so does their text; one with no tab is marked in the Files list.
+if (DESKTOP) { takeKept(); window.addEventListener("pagehide", keepDrafts) }
 
 // The editor for name, in a window or as a tab of the side panel: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
 // read-only, and so is a project's own file or one files.readOnly names. Preview draws a Markdown file rendered and a code file as a Code Block, Edit goes back; readMd: a Markdown file opens in Preview (the phone's).

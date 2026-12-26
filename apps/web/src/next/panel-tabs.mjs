@@ -1,7 +1,7 @@
 // The side panel's tabs (side-panel.tsx draws them): each chat keeps its own, the one in front, and whether the panel is
 // open, on this device. No React here: it is in the first bundle, and node tests it.
 // A tab: { id, kind, name?, path?, n? } is kept; at (what it was last asked to show) and fresh (its dot) live in memory only.
-const KEY = 'p9-next-tabs', MOST = 30, KINDS = ['ref', 'refs', 'file', 'tree', 'artifact', 'change', 'preview'];
+const KEY = 'p9-next-tabs', MOST = 30, KINDS = ['ref', 'refs', 'file', 'tree', 'artifact', 'change', 'preview', 'web'];
 const NONE = Object.freeze({ tabs: Object.freeze([]), front: null, open: false });
 const chats = new Map(), heard = new Set(), kept = new Map();
 let read = false, wantsFocus = null;
@@ -48,6 +48,8 @@ export const panelTabs = {
   moveChat(from, to) { const was = this.of(from); if (was === NONE) return; this.forget(from); put(to, was); },
   /** What a tab's view keeps while another is in front (view-frame.tsx useKept): for as long as the tab is open. */
   keep(chat, id) { const k = chat + '\0' + id; if (!kept.has(k)) kept.set(k, new Map()); return kept.get(k); },
+  /** What is typed in any open tab and gone with the window, in words (cant-keep.ts useCantKeep). */
+  unsaved() { return [...kept.values()].flatMap((store) => [...store]).filter(([name, what]) => name.startsWith('cant-keep:') && what).map(([, what]) => what); },
   /** A renamed or moved file, or folder, in the workspace: its tabs follow. */
   fileMoved(from, to) {
     load();
@@ -79,4 +81,6 @@ export const treeTab = (dir) => ({ id: 'tree', kind: 'tree', ...(dir !== undefin
 export const artifactTab = (a) => ({ id: 'artifact:' + a.title, kind: 'artifact', name: a.title, at: at({ a }) });
 /** A macro's preview (id: the macro's); opened again, its page loads again. */
 export const previewTab = (id, url, name) => ({ id: 'preview:' + id, kind: 'preview', path: url, name, at: at({}) });
+/** A web page: at is there only from the click that opened it, so a tab kept over a window reload loads nothing by itself. */
+export const webTab = (url) => ({ id: 'web:' + url, kind: 'web', path: url, name: new URL(url).hostname, at: at({}) });
 export const changeTab = (path) => ({ id: 'change:' + path, kind: 'change', path });

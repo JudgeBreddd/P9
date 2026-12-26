@@ -12,7 +12,8 @@ const freePort = () => new Promise((resolve, reject) => {
 });
 
 // agents: its chats run the stand-in agent, and a chat may start workers without asking first (as delegate-helpers' start).
-export async function startPeer(t, label, fixed = null, { agents = false, env = {} } = {}) {
+// more: a setup's own answer beside it, { args, env, path } (helpers.mjs daemon).
+export async function startPeer(t, label, fixed = null, { agents = false, ...more } = {}) {
   let port, origin, host, instance;
   for (let attempt = 0; ; attempt++) {
     port = fixed ?? await freePort();
@@ -26,8 +27,9 @@ export async function startPeer(t, label, fixed = null, { agents = false, env = 
           fs.mkdirSync(codex, { recursive: true }); fs.writeFileSync(path.join(codex, 'auth.json'), '{}');
           fs.writeFileSync(path.join(workspace, 'profile.log'), '');
         }
-        return { args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux, ...(agents ? ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] : [])],
-          env: { P9_LINK_SYNC_MS: '1000', ...env } };
+        return { ...more,
+          args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux, ...(agents ? ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] : []), ...(more.args ?? [])],
+          env: { P9_LINK_SYNC_MS: '1000', ...more.env } };
       });
       break;
     } catch (error) {

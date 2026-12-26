@@ -226,8 +226,11 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
 
   // Same settings on all my machines (fleet-settings.mjs) goes along with the device lists; a P9 from before it skips the field.
   let fleet = null;
-  const sharing = () => { const settings = fleet?.send(); return settings ? { settings } : {}; };
-  const received = (body, from) => (fleet && body?.settings !== undefined ? fleet.receive(body.settings, from) : 0);
+  // So do the updates approved on any of them (fleet-update.mjs).
+  let updates = null;
+  const sharing = () => { const settings = fleet?.send(); return { ...(settings ? { settings } : {}), ...(updates ? { updates: updates.send() } : {}) }; };
+  const received = (body, from) => (fleet && body?.settings !== undefined ? fleet.receive(body.settings, from) : 0)
+    + (updates && body?.updates !== undefined ? updates.receive(body.updates, from) : 0);
 
   async function syncPeer(row) {
     if (!row?.origin || !row?.outbound_token) return { ok: false, status: 400 };
@@ -257,6 +260,12 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     // The phone listener opened (or closed) while this daemon runs: its address and device logins from here on.
     bind(next) { remote = next.remote; auth = next.auth; },
     shareSettings(settings) { fleet = settings; },
+    shareUpdates(module) { updates = module; },
+    // Another machine's own answer on updates (fleet-update.mjs answer).
+    async askUpdate(machineId, body) {
+      const row = db.prepare("SELECT * FROM machine_links WHERE machine_id = ? AND state = 'active'").get(machineId);
+      return row?.origin && row.outbound_token ? peerPost(row.origin, '/machines/update', body, row.outbound_token) : { status: 503, body: { error: 'peer-unreachable' } };
+    },
     activeOrigins,
     isLinkActive,
     authenticatePeer,

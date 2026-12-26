@@ -10,7 +10,7 @@ import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
 import { canonKey } from '../packages/protocol/index.mjs';
 import { modes } from '../apps/web/src/helpers.mjs';
-import { A, B, C, HISTORY, LIST, LONG, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, putAway, root, sends, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, putAway, root, sends, until, updateAskInit, updateNames, waitFor } from './next-live-shared.mjs';
 import { fileReadOnly, fileText, fileTextIs } from './file-text.mjs';
 // An idle chat whose PR checks are running: the 30 s re-read of the PR changes nothing on screen while GitHub answers
 // the same thing. The row stays, the cards under it do not move, and the thread is not touched and keeps its place.
@@ -120,6 +120,7 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
+  await page.addInitScript(updateAskInit);
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const row = page.locator('[data-slot="git-pr"]'), prGo = row.locator('[data-slot="git-pr-go"]'), said = page.locator('[data-slot="toast-title"]');
   const sent = () => page.evaluate(() => window.sent);
@@ -180,6 +181,7 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
   await dlg.locator('input[name="title"]').fill('The new PR');
   await dlg.locator('[data-slot="git-open-pr-ok"]').click();
   await said.filter({ hasText: 'Opened pull request #8 on o/r as a draft. View PR opens it.' }).waitFor();
+  assert.deepEqual(await updateNames(page), [], 'an opened pull request holds up no update');
   assert.deepEqual((await sent()).slice(3), [{ action: 'open-pr', root: '/w', branch: 'feat/x', head: 'abc1234' },
     { action: 'open-pr', root: '/w', branch: 'feat/x', head: 'abc1234', confirm: 'p1', title: 'The new PR', body: 'Its body', draft: true }]);
   // A commit subject past GitHub's 256 is said in the dialog (the field's limit holds only typing), not sent.
@@ -194,6 +196,7 @@ test('/next: the PR row readies, fixes into the box, merges after its ask, views
   await dlg.getByRole('checkbox').click();
   await dlg.locator('[data-slot="git-open-pr-ok"]').click();
   await said.filter({ hasText: 'Git action failed (gh-down).' }).waitFor();
+  assert.deepEqual(await updateNames(page), ['the pull request you are writing'], 'a refused one is kept with its dialog closed, so an update names it');
   await openPr();
   assert.equal(await dlg.locator('input[name="title"]').inputValue(), 'Kept title', 'the same branch reopens with what was typed');
   assert.equal(await dlg.getByRole('checkbox').getAttribute('aria-checked'), 'false', 'and with the draft box as it was left');
@@ -835,11 +838,12 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
       if (action === 'macroRuns') return { status: 200, body: { runs: [], goal: 'Ship 0.2' } };
       if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
       if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
-      if (action === 'goalLine') { window.goals.push(body.text); window.goalIds.push(body.id); return body.text.includes('\t') ? { status: 400, body: { error: 'goal-refused' } } : { status: 200, body: { goal: body.text } }; }
+      if (action === 'goalLine') { window.goals.push(body.text); window.goalIds.push(body.id); if (window.goalHold) await window.goalHold; return body.text.includes('\t') ? { status: 400, body: { error: 'goal-refused' } } : { status: 200, body: { goal: body.text } }; }
       if (action === 'runMacro') { const { op, ...b } = body; window.sent.push(b); return { status: 201, body: { run: { id: 'r1', macro: b.macro, state: 'running', started: Date.now() } } }; }
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
+  await page.addInitScript(updateAskInit);
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const row = page.locator('[data-macro-id="m-lint"]');
   await row.waitFor({ timeout: 15000 });
@@ -940,6 +944,20 @@ test('/next: a macro\'s key runs it on the open chat; the goal line saves on Ent
   await page.waitForFunction(() => window.goals.at(-1) === 'Ship\t0.5');
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click();
   await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Ship\t0.5', null, { timeout: 5000 });
+  assert.deepEqual(await updateNames(page), ['a chat\'s goal, not saved yet'], 'a refused goal is named');
+  // A space after the saved goal is no draft, and a goal saved after another chat was opened is none either.
+  await goal.press('Escape');
+  await goal.fill('Ship 0.2 '); await goal.press('Enter');
+  assert.equal(await goal.inputValue(), 'Ship 0.2');
+  assert.deepEqual(await updateNames(page), [], 'only a space more: nothing to save');
+  await page.evaluate(() => { window.goalHold = new Promise(r => { window.goalGo = r; }); });
+  await goal.fill('Ship 0.6'); await goal.press('Enter');
+  await page.waitForFunction(() => window.goals.at(-1) === 'Ship 0.6');
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="goal-line"] input')?.value === 'Draft for this chat');
+  assert.deepEqual(await updateNames(page), ['a chat\'s goal, not saved yet'], 'its save has no answer yet');
+  await page.evaluate(() => { window.goalGo(); }); await page.waitForTimeout(200);
+  assert.deepEqual(await updateNames(page), [], 'saved with another chat open');
   assert.deepEqual(errors, []);
 });
 
@@ -2745,6 +2763,7 @@ test('/next: the Git rows in Ctrl+K: only the ones the branch allows; a row open
     let cur = ST, n = 0;
     window.sent = []; window.reads = 0;
     const ANSWERS = [
+      () => new Promise(r => { window.refuse = () => r({ status: 422, body: { error: 'commit-failed' } }); }),
       () => ({ status: 200, body: { git: (cur = { ...ST, files: [], ahead: 1, head: 'def5678' }) } }),
       () => ({ status: 409, body: { error: 'confirm-push', ref: 'main', remote: 'origin', label: 'git@example.com:o/r.git', isDefault: true, token: 't1' } }),
     ];
@@ -2761,6 +2780,7 @@ test('/next: the Git rows in Ctrl+K: only the ones the branch allows; a row open
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY });
+  await page.addInitScript(updateAskInit);
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
   await page.waitForFunction(() => window.reads > 0, null, { timeout: 15000 });
@@ -2782,12 +2802,27 @@ test('/next: the Git rows in Ctrl+K: only the ones the branch allows; a row open
   await dlg.locator('[data-slot="git-commit-ok"]').click();
   await dlg.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal((await page.evaluate(() => window.sent))[0].message, 'From the list', 'the commit the card sends');
+  // Refused with its dialog closed: an update names the message, until a commit lands. One still on its way is not named.
+  await page.waitForFunction(() => window.refuse);
+  assert.deepEqual(await updateNames(page), []);
+  await page.evaluate(() => window.refuse());
+  await page.locator('[data-slot="toast-title"]').first().waitFor();
+  assert.deepEqual(await updateNames(page), ['the commit message you are writing']);
+  await gitRows(); await box.fill('git: commit'); await page.keyboard.press('Enter');
+  await dlg.waitFor({ timeout: 5000 });
+  assert.equal(await dlg.locator('textarea').inputValue(), 'From the list', 'the refused message is still there');
+  await dlg.locator('[data-slot="git-commit-ok"]').click();
+  await dlg.waitFor({ state: 'detached', timeout: 5000 });
+  await page.waitForFunction(() => window.sent.length === 2);
   const after = await gitRows();
   assert.ok(after.includes('Git: Push') && !after.includes('Git: Commit…'), 'Push once a commit waits, no Commit with nothing changed: ' + JSON.stringify(after));
+  await page.keyboard.press('Escape'); await box.waitFor({ state: 'detached' });
+  assert.deepEqual(await updateNames(page), [], 'committed: nothing left to name');
+  await gitRows();
   await box.fill('git: push');
   await page.keyboard.press('Enter');
   await page.locator('[data-slot="git-push-ask"]').waitFor({ timeout: 5000 });
-  assert.equal((await page.evaluate(() => window.sent))[1].action, 'push', 'the push asks first, as from the card');
+  assert.equal((await page.evaluate(() => window.sent))[2].action, 'push', 'the push asks first, as from the card');
   assert.deepEqual(errors, []);
 });
 
@@ -3242,6 +3277,7 @@ test('/next: the Updates popover checks and installs P9 through the updater; Set
         chat: async (action, body) => {
           if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
           if (action === 'projects') return { status: 200, body: { projects: [] } };
+          if (action === 'fleetUpdates') return { status: 200, body: { machines: [] } };
           if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
           return new Promise(() => {});
         },
@@ -4530,7 +4566,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
   await page.addInitScript(({ list, history, P3 }) => {
     window.__saves = []; window.__answers = [];
-    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'proj/src/b.py': { content: 'x = 1\n'.repeat(20), hash: 'b1' }, 'top.md': { content: 'top', hash: 't1' } };
+    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'proj/src/b.py': { content: 'x = 1\n'.repeat(20) + `y = "${'word '.repeat(60)}"\n`, hash: 'b1' }, 'top.md': { content: 'top', hash: 't1' } };
     const L = { 'list:proj': [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }, { name: 'fake.png', dir: false }],
       'list:proj/src': [{ name: 'a.txt', dir: false }, { name: 'b.py', dir: false }], 'list:': [{ name: 'proj', dir: true }, { name: 'top.md', dir: false }], 'projectList:': [{ name: 'plan.md', dir: false }] };
     window.p9 = {
@@ -4570,12 +4606,13 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   // A code file opens in the editor and has Preview: a Code Block in the file's language, coloured; Edit goes back to the text.
   await panel.locator('[data-file="proj/src/b.py"]').click();
   await ed.waitFor();
-  await fileTextIs(page, 'x = 1\n'.repeat(20));
+  await fileTextIs(page, 'x = 1\n'.repeat(20) + `y = "${'word '.repeat(60)}"\n`);
   await foot.getByRole('button', { name: 'Preview' }).click();
   const view = ed.locator('[data-slot="file-rendered"] [data-slot="code-block"]');
   await view.getByRole('button', { name: 'Language: Python' }).waitFor();
   await view.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 10000 });
   assert.equal(await view.getByRole('button', { name: 'Show more' }).count(), 0, 'the Preview of a file shows all of it, unfolded');
+  assert.ok(await view.locator('[data-slot="code-block-content"]').evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth), 'a long line wraps in the Preview');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-code ' + (await page.screenshot()).toString('base64'));
   await foot.getByRole('button', { name: 'Edit' }).click();
   await text.waitFor();

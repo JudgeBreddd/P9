@@ -24,7 +24,7 @@ import { createCommunity } from './community.mjs';
 import { createChat, STOP_AFTER } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
-import { chatSlice, idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
+import { chatSlice, idleStop as stopUnused, ownWork, scopeJobOf, subagentAtWork } from './idle-stop.mjs';
 import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
 import { biggestCommand, stopCommand } from './chat-command.mjs';
 import { ownMachine, ownPrograms } from './own-programs.mjs';
@@ -62,7 +62,7 @@ import { authority, stillAuthorized } from './authority.mjs';
 import { createPhoneErrors } from './phone-errors.mjs';
 import { createPush } from './push.mjs';
 import { daemonEditor, editorProblem, editorDownload, EDITOR_DIR } from '../desktop/editor-host.mjs';
-import { AGENTS, adminCommand, wizardDependencies, found as onPath } from './deps.mjs';
+import { AGENTS, adminCommand, latestCli, wizardDependencies, found as onPath } from './deps.mjs';
 import pkg from '../../package.json' with { type: 'json' };
 import { setupRoutes } from './setup-routes.mjs';
 import { fileRunRoutes } from './file-runs.mjs';
@@ -71,6 +71,9 @@ import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
 import { createMachineLinks } from './machine-links.mjs';
 import { createFleetSettings, fleetList } from './fleet-settings.mjs';
+import { createFleetUpdate } from './fleet-update.mjs';
+import { createWindowsUpdate, installedDaemon } from './windows-update.mjs';
+import { createFleetEngine, fleetPrograms } from './fleet-engine.mjs';
 import { createLinkOverSsh } from './link-over-ssh.mjs';
 import { tailnet } from './tailnet.mjs';
 import { sshHosts } from '../desktop/remote.mjs';
@@ -186,7 +189,7 @@ export async function pruneDeleted(recovery, now = Date.now()) {
   }
 }
 
-export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateReleases, updateTurnMs, polls = {}, accountApi = {} }) {
+export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateReleases, updateDownloads, updateTurnMs, updateVersion = VERSION, polls = {}, accountApi = {} }) {
   // outer: createListener's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const outer = { get AGENT_COMMANDS() { return AGENT_COMMANDS; },
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
@@ -252,7 +255,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     setImmediate(() => { const ids = archivedNow; archivedNow = null; try { idleStop(ids); } catch { /* the 5-minute check tries again */ } });
   });
   const xfer = createXfer({ workspace, ownership, recovery, loose });
-  const update = createUpdate({ ownership, state, chat, lifecycle, version: VERSION, root: updateRoot, archive: updateArchive, releases: updateReleases, turnLimit: updateTurnMs });
+  const update = createUpdate({ ownership, state, chat, lifecycle, version: updateVersion, root: updateRoot, archive: updateArchive, releases: updateReleases, turnLimit: updateTurnMs, nightly: () => nightlyHere() });
   // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no
   // lockfile or web sources; P9_PACKAGED=1 lets a test see what one answers (under the test home only, as P9_BUILD). Fixed argv, no shell, 10 minutes, one at a
   // time; the error carries only the last 3 lines of stderr, at most 300 characters. P9_BUILD is the tests' stand-in.
@@ -422,6 +425,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const fleetHas = fleetList({ db: ledger.db, chat, asks: () => mcp.ownerAsks, limitResume: () => mcp.limitResume, prWake, protection: () => protection(), protect: (on) => protect(on) });
   const fleet = createFleetSettings({ db: ledger.db, self: () => machine.read().id, keys: fleetHas.keys, find: fleetHas.find, changed: () => { fleetTurn++; chat.wakeAll(); } });
   links.shareSettings(fleet);
+  // Stable or Nightly on this machine: the shared setting, which is also where a window keeps its own; with neither, the kind it runs.
+  const nightlyHere = () => fleetHas.window().nightly ?? updateVersion.includes('-');
+  // One press updates every linked machine (fleet-update.mjs).
+  const fleetEngine = createFleetEngine({ db: ledger.db, update, root: updateRoot,
+    installer: ownership && installedDaemon({ state }) ? createWindowsUpdate({ ownership, update, downloads: updateDownloads }) : null });
+  const fleetUpdate = createFleetUpdate({ db: ledger.db, self: () => machine.read().id, version: updateVersion, nightly: nightlyHere, engine: fleetEngine, programs: fleetPrograms(),
+    links: () => links.list().links, ask: links.askUpdate, spread: () => links.broadcastSync(), newest: update.channels, published: update.released, changed: () => chat.wakeAll() });
+  links.shareUpdates(fleetUpdate);
   // Alerts on paired devices (SECURITY.md § Alerts): sent only while a device can reach this P9.
   const push = createPush({ db: ledger.db, chat, asks: mcp.ownerAsks, on: () => Boolean(auth) });
   // Dev Focus's second root (threat model row 41): a folder outside the workspace, set only by the desktop (POST /dev/root),
@@ -786,11 +797,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
   api.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
   // The front chat's switch and name, and the one open now (chat.mjs frontSetting). The phone reads and sets it as the desktop does.
-  api.get('/front', (c) => c.json(chat.frontSetting()));
+  // machine: whose P9 this is, since a window with linked machines shows chats that read their own machine's prompts.
+  const frontNow = () => ({ ...chat.frontSetting(), machine: machine.read().name, machineId: machine.read().id }), frontJob = scopeJobOf(chat);
+  api.get('/front', (c) => c.json(frontNow()));
+  // The open front chat goes on with the saved prompt, once it is idle (chat.mjs reloadFront).
+  api.post('/front/reload', async (c) => { const r = await chat.reloadFront((id) => { const row = ledger.db.prepare('SELECT id, provider, session FROM conversations WHERE id = ?').get(id); return ownWork(row, row.session, frontJob); });
+    return reply(c, r.status === 200 ? { status: 200, ...frontNow() } : r); });
   // Or one of its two prompts: { prompt: 'front' | 'lane', text } (text null: back to the shipped one).
   // Or whether it may wake stopped chats: { wake }.
   api.post('/front/setting', async (c) => { const b = await json(c).catch(() => null);
-    return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
+    const r = b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on);
+    return reply(c, r.error ? r : { status: 200, ...frontNow() }); });
   // Suggest my next message (chat.mjs nextMessage): { on }, or { codex } for Codex chats.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
   api.post('/next-message', async (c) => { const b = await json(c).catch(() => null);
@@ -1150,6 +1167,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.post('/update/:id/commit', async (c) => reply(c, await update.commit(c.req.param('id'), await json(c))));
   app.post('/update/fetch', async (c) => reply(c, await update.fetch(await json(c))));
   app.get('/update/status', async (c) => reply(c, await update.status()));
+  // The open window, every 5 s: whether an update approved on another machine waits for its answer (fleet-engine.mjs).
+  app.post('/update/window', async (c) => reply(c, await fleetEngine.window(await json(c))));
   // p9 doctor's check: the newest release for this server (update.mjs check); doctor then updates through /update/fetch.
   app.get('/update/latest', async (c) => reply(c, await update.check()));
   // Dev Focus's Open Folder outside the workspace (threat model row 41): main sends it after the native picker and confirm;
@@ -1400,6 +1419,21 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     } else if (key !== 'window' || !fleetHas.setWindow(body.window)) return c.json({ error: 'request-refused' }, 400);
     return c.json(fleetNow());
   });
+  // One press updates every linked machine (fleet-update.mjs): how each one is, and the press, from a window or a phone.
+  let lookedAt = 0;
+  api.get('/machines/updates', async (c) => {
+    c.header('cache-control', 'no-store');
+    if (!links.list().links.length) return c.json(fleetUpdate.view()); // no linked machine: the popover shows this one's own list, without waiting for GitHub
+    if (Date.now() - lookedAt > 4000) { lookedAt = Date.now(); await Promise.race([fleetUpdate.refresh(), new Promise((r) => setTimeout(r, 3000))]); } // a machine slow to answer shows at the next look
+    const newest = await update.channels().catch(() => null);
+    const programs = await Promise.all(fleetUpdate.programs.map(async (p) => ({ ...p, newest: await latestCli(p.id) })));
+    return c.json({ newest, programs, ...fleetUpdate.view({ p9: newest, ...Object.fromEntries(programs.map((p) => [p.id, { stable: p.newest }])) }) });
+  });
+  api.post('/machines/updates', ownDevice, async (c) => {
+    const body = await json(c);
+    if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'product') return c.json({ error: 'request-refused' }, 400);
+    return reply(c, await fleetUpdate.start(body.product));
+  });
   api.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   app.route('/', api);
 
@@ -1455,6 +1489,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // News of workers on linked machines: each 10 s while one is at work there (link-chats.mjs tick).
   archiveTimers.push(setInterval(() => mcp.linkChats?.tick(), Math.min(10_000, P9_LINK_SYNC_MS)));
   archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
+  // While an update of all machines has something to do here. A machine with no address of its own hears of one at its sync.
+  archiveTimers.push(setInterval(() => { if (fleetUpdate.busy()) void fleetUpdate.tick(); }, Math.min(3000, P9_LINK_SYNC_MS)));
+  let heardAt = 0;
+  archiveTimers.push(setInterval(() => { if (!remote?.origin && !fleet.on() && Date.now() - heardAt > 30_000 && links.list().links.length) { heardAt = Date.now(); linkSync(); } }, Math.min(10_000, P9_LINK_SYNC_MS)));
   // While settings are shared, sooner: a machine that was asleep follows within 30 s, and one no other can call (it has no
   // address of its own) asks every 10. A change some other way than a request (POST below) is found here too.
   let fleetTick = 0, fleetBusy = false;
@@ -1552,7 +1590,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.res = new Response(gz, { status: res.status, headers });
     });
     const LINK_COMPLETE_RE = /^\/machines\/link\/([^/]+)\/complete$/;
-    const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/pass', '/machines/unlink', '/machines/chats']);
+    const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/update', '/machines/pass', '/machines/unlink', '/machines/chats']);
     const isLinkDaemonPath = (p) => LINK_DAEMON_PATHS.has(p) || LINK_COMPLETE_RE.test(p);
     const setCors = (c, origin) => {
       c.header('Access-Control-Allow-Origin', origin);
@@ -1581,6 +1619,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       return reply(c, links.completeRequest(id, await json(c)));
     });
     linkDaemonApp.post('/machines/sync', requirePeer, linkLimit, async (c) => reply(c, links.receiveSync(c.get('peer'), await json(c))));
+    linkDaemonApp.post('/machines/update', requirePeer, linkLimit, async (c) => reply(c, fleetUpdate.answer(await json(c))));
     linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, async (c) => reply(c, links.receivePass(c.get('peer'), await json(c))));
     linkDaemonApp.post('/machines/unlink', requirePeer, linkLimit, async (c) => reply(c, links.receiveUnlink(c.get('peer'))));
     linkDaemonApp.post('/machines/chats', requirePeer, linkLimit, async (c) => reply(c, { status: 200, ...await mcp.linkChats.serve(c.get('peer'), await json(c)) }));

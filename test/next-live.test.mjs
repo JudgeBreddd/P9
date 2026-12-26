@@ -15,7 +15,7 @@ import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, updateAskInit, updateNames, waitFor } from './next-live-shared.mjs';
 import { fileReadOnly, fileText } from './file-text.mjs';
 
 test('live store: the list comes in newest first, the newest open chat loads, its events become /next messages', async (t) => {
@@ -1877,6 +1877,48 @@ test('/next: Show earlier puts the older page above and the message being read s
   assert.deepEqual(errors, []);
 });
 
+test('/next: long code blocks above are folded as they are drawn, so Show earlier and Usage keep the message being read in place', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  // The older page ends in three blocks of many lines and one of a single long line.
+  const code = { 238: 'const a = 1;\n'.repeat(100), 241: 'const b = 2;\n'.repeat(100), 244: 'const c = 3;\n'.repeat(100), 247: '"mug",'.repeat(600) + '\n' };
+  const HISTORY = Array.from({ length: 450 }, (_, i) => code[i + 1] ? ev(i + 1, A, 'update', { sessionUpdate: 'agent_message_chunk', messageId: 'r' + i, content: { type: 'text', text: '```js\n' + code[i + 1] + '```' } })
+    : ev(i + 1, A, 'user', { text: 'm' + (i + 1) }));
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    // An iPhone's browser keeps no place by itself.
+    addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: '* { overflow-anchor: none !important }' })));
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
+      if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 450 } };
+      if (action === 'events' && body.only) {
+        const all = HISTORY.filter(e => body.only.includes(e.conversation) && e.cursor <= (body.until ?? Infinity)), events = all.slice(-body.tail);
+        return { status: 200, body: { events, cursor: 450, ...(events.length < all.length && { more: { [body.only[0]]: events[0].cursor } }) } };
+      }
+      return new Promise(() => {});
+    } };
+  }, { LIST, HISTORY });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const msg = text => page.getByText(text, { exact: true }), y = async () => (await msg('m251').boundingBox()).y;
+  const settled = async () => { await page.locator('[data-slot="code-block"] span[style*="--shiki-token"]').first().waitFor({ state: 'attached', timeout: 15000 }); await page.waitForTimeout(300); };
+  await msg('m450').waitFor({ timeout: 15000 });
+  const earlier = page.locator('[data-slot="show-earlier"]');
+  await earlier.scrollIntoViewIfNeeded();
+  const before = await y();
+  await earlier.click();
+  await msg('m250').waitFor({ state: 'attached' }); await settled();
+  assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 4, 'the four blocks are folded');
+  const moved = [await y() - before];
+  const usage = page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true });
+  await usage.click(); await msg('m251').waitFor({ state: 'detached' });
+  const kept = moved[0] + before;
+  await usage.click(); await msg('m251').waitFor({ state: 'attached' }); await settled();
+  moved.push(await y() - kept);
+  assert.ok(moved.every(d => Math.abs(d) < 3), `the message being read stays put after Show earlier and after Usage (moved ${moved} px)`);
+  assert.deepEqual(errors, []);
+});
+
 // A dark page on a chat whose newest page is too short to scroll, a short older page above it and a long one above that.
 async function shortChat(t) {
   const { server, browser } = await openDist(t);
@@ -2381,6 +2423,7 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
     } };
   }, { LIST: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], HISTORY, A, T0 });
   const shot = async name => { const png = await page.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+  await page.addInitScript(updateAskInit);
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('then fix the docs', { exact: true }).first().waitFor({ timeout: 15000 });
   const box = page.getByRole('textbox', { name: 'Message composer' });
@@ -2420,6 +2463,11 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   // An edit open when its message is taken back: the box gets the edited words, not the old ones.
   await editBtn.first().click();
   await editor.fill('then fix the docs now');
+  // Changed and left open: an update names it, also with another chat shown.
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click(); await editor.waitFor({ state: 'detached' });
+  assert.deepEqual(await updateNames(page), ['your edit of a queued message']);
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).click(); await editor.waitFor();
+  assert.equal(await editor.inputValue(), 'then fix the docs now');
   await page.getByRole('button', { name: 'Take it back into the box' }).first().click();
   await page.waitForFunction(() => window.unholds.length === 1);
   await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value === 'then fix the docs now');
@@ -2428,6 +2476,7 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   await page.waitForFunction(() => window.unholds.length === 2);
   await page.getByText('and the e2e tests', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
+  assert.deepEqual(await updateNames(page), [], 'no edit is left');
   assert.equal(await box.inputValue(), 'then fix the docs now', 'the dropped one did not go in the box');
   await page.getByRole('button', { name: 'Send this now' }).click();
   await page.getByText('from a worker', { exact: true }).waitFor({ state: 'detached' });

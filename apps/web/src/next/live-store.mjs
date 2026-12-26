@@ -471,7 +471,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); for (const e of edits.values()) if (e.chat === s.id) closeEdit(e); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -1600,12 +1600,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The open chat's goal line: one save at a time per chat, and the newest text always goes; a
     // refused save says why in the chat's note line and keeps the text in the box (goal-line.tsx holds the draft until the saved text comes back).
+    // Answers whether the newest text was saved.
     saveGoal(id, text) {
-      const s = chats.get(id); if (!s?.loaded) return;
+      const s = chats.get(id); if (!s?.loaded) return Promise.resolve(false);
       const g = goals.get(s.id) ?? { busy: false }; g.want = text.trim(); goals.set(s.id, g);
-      if (g.busy) return;
+      if (g.busy) return g.done;
       g.busy = true;
-      clicks().then(c => c.saveGoal(s.id, g), () => { g.busy = false; refused.set(s.id, `${GOAL_FAIL} (${NO_CODE}).`); emit(); });
+      return g.done = clicks().then(c => c.saveGoal(s.id, g), () => { g.busy = false; refused.set(s.id, `${GOAL_FAIL} (${NO_CODE}).`); emit(); return false; });
     },
     // The agent's goal line's buttons (the old screen's data-goal, server chat.mjs setGoal): set sends the stored goal to the
     // agent again, clear clears it here and in the agent. The line follows the agent's report; a refusal goes in the chat's
@@ -1664,6 +1665,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The open edit of a queued message (null: none), its opening (text: the words it starts from) or closing (null), what
     // was typed (no redraw: the box keeps its own), and Enter's save.
     heldEdit(held) { return edits.get(held) ?? null; },
+    // Whether an open edit, in any chat, has changed words.
+    editsLeft: () => [...edits.values()].some(e => e.text !== e.was),
     editHeld(chatId, held, text) {
       if (text != null) edits.set(held, { chat: chatId, held, text, was: text, base: text, saving: null, op: null, lost: null });
       else { const e = edits.get(held); if (e?.saving == null) { if (e) closeEdit(e); editNote(chatId, null); } }

@@ -29,6 +29,7 @@ import { WebSocket } from 'ws';
 import { windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, openInCode, hostWritable, installEditorHost, editorDownload, editorProblem, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
 import { offReason, startUpdater, updateAction } from './updater.mjs';
+import { fleetAsk } from './fleet-ask.mjs';
 import { dropFailed, isMac, keepRunning, menuTemplate, previousVersion } from './mac.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
@@ -41,6 +42,7 @@ import { PET_NAME, addPet } from './pet-files.mjs';
 import { devErrorPage, inlineHashes, assets, fileOf } from './served-pages.mjs';
 import { sendIpc } from './send-ipc.mjs';
 import { previewIpc } from './preview-ipc.mjs';
+import { webPages } from './web-page.mjs';
 import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
@@ -1371,6 +1373,7 @@ export async function createDesktop({ state, open } = {}) {
     }
   });
   previewIpc(outer);
+  webPages(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
   ipcMain.handle('p9:settings', async (event, ...args) => {
     // The loaded page: /next's Settings (which sends the whole object back).
@@ -1491,6 +1494,8 @@ export async function createDesktop({ state, open } = {}) {
   // reads it now, and it must never install anything, so it goes at each start.
   const channelFile = path.join(app.getPath('userData'), 'update-channel.json');
   rm(path.join(app.getPath('userData'), 'update-pending.json'), { force: true }).catch(() => {});
+  let fleet = null;
+  let ownAsk = null; // closes P9's own update question while it is open
   const updater = startUpdater({ app, version, log: updateLog,
     // The sidebar's Updates arrow fills as a download runs: the status p9:updates reads, pushed, with no reply.
     onChange: state => { if (!window.isDestroyed()) window.webContents.send('p9:update-state', state); }, skip: {
@@ -1501,10 +1506,13 @@ export async function createDesktop({ state, open } = {}) {
     // O24: the update-ready popup (the release's own list of changes), a native dialog, as the rollback notice above.
     // O24b: only Update now installs; Later, or closing the box without an answer, installs nothing, and the next open
     // asks again.
+    // One being asked about for all machines (fleetAsk) has its own question, and closes this one.
     ready: async ({ version: next, notes }) => {
+      if (fleet?.busy()) return 'later';
       // A Mac's window may be closed while P9 runs: the question waits until it is opened again.
       if (mac && !window.isVisible()) await new Promise(resolve => window.once('show', resolve));
-      return (await dialog.showMessageBox(window, { type: 'info', title: 'P9 is ready to update',
+      ownAsk = new AbortController();
+      return (await dialog.showMessageBox(window, { type: 'info', title: 'P9 is ready to update', signal: ownAsk.signal,
       message: `P9 ${next} is ready to install.`,
       detail: (notes.length ? 'What changes:\n' + notes.map(line => '• ' + line).join('\n') + '\n\n' : '')
         + 'Update now closes P9, installs the update and opens P9 again by itself. Later asks again the next time you open P9.'
@@ -1515,6 +1523,19 @@ export async function createDesktop({ state, open } = {}) {
     const action = updateAction(args);
     if (!fromPage(event) || !action) throw new Error('ipc-sender-refused');
     return (await updater)[action](args[0]);
+  });
+  // An update started on another machine: this computer's own daemon says when it waits for this window (fleet-ask.mjs), also
+  // while the window shows a remote.
+  if (localState) {
+    fleet = fleetAsk({ updater: () => updater,
+      post: body => daemonRequest(localState, 'POST', '/update/window', body).then(r => r.status === 200 ? r.body : null, () => null),
+      show: question => { if (question) ownAsk?.abort(); if (!window.isDestroyed()) window.webContents.send('p9:update-ask', question); } });
+    const every = setInterval(fleet.round, 5000);
+    window.on('closed', () => clearInterval(every));
+  }
+  ipcMain.handle('p9:update-answer', async (event, ...args) => {
+    if (!fromPage(event) || args.length !== 2 || !args.every(a => typeof a === 'string')) throw new Error('ipc-sender-refused');
+    return fleet?.answer(...args) ?? false;
   });
   // A link in an agent reply (threat model row 18): one plain http(s) address, checked again here, opens in the browser.
   ipcMain.handle('p9:open-link', async (event, ...args) => {

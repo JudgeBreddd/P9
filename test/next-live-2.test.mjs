@@ -33,6 +33,22 @@ test('live store: during an agent change the old chat stays open and the new one
   assert.deepEqual(s.chats.map(c => [c.id, c.title]), [[N0, 'Its title']], 'the old chat is gone; the new has the daemon\'s title');
 });
 
+test('live store: deleting a chat ends its open queued-message edits, so an update no longer names them', async (t) => {
+  const E = 'chat-s8', F = 'chat-s9', chat = id => ({ id, provider: 'codex', title: id, folder: '/w', created: T0, used: T0, state: 'idle' });
+  const b = swapBridge({ list: [chat(E), chat(F)] });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  const { activeChatId: open } = await until(store, s => s.chats.length === 2 && s.chats.find(c => c.id === s.activeChatId)?.loading === false);
+  const other = open === E ? F : E;
+  b.push(ev(40, open, 'held', { id: 'h1', text: 'old words', when: 'queue' }), ev(41, other, 'held', { id: 'h2', text: 'old words', when: 'queue' })); await b.polled(41);
+  for (const [id, held] of [[open, 'h1'], [other, 'h2']]) { store.editHeld(id, held, 'old words'); store.editText(held, 'new words'); }
+  b.push(ev(42, other, 'deleted', {})); await b.polled(42);
+  assert.equal(store.heldEdit('h1')?.text, 'new words', 'the open chat\'s edit stays');
+  assert.equal(store.heldEdit('h2'), null, 'the deleted chat\'s edit is gone');
+  store.editHeld(open, 'h1', null);
+  assert.equal(store.editsLeft(), false, 'nothing left to name');
+});
+
 test('live store: an agent change whose delete answer never came still moves the box; the old chat stays listed until its delete is seen', async (t) => {
   const E = 'chat-s7';
   const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }], deleted: () => ({ status: 503, body: { error: 'daemon-unavailable' } }) });
@@ -1094,13 +1110,6 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   await cb.getByRole('button', { name: 'Language: Plain text' }).click();
   await page.getByRole('menuitemradio', { name: 'JavaScript' }).click();
   await cb.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 5000 });
-  // Wrap: a wide line scrolls sideways until Wrap lines is on, then wraps.
-  const content = cb.locator('[data-slot="code-block-content"]');
-  await content.evaluate((pre) => pre.querySelector('[data-slot="code-block-line-content"]').append(' ' + 'x'.repeat(600)));
-  assert.ok(await content.evaluate((pre) => pre.scrollWidth > pre.clientWidth), 'a wide line scrolls');
-  await cb.getByRole('button', { name: 'Wrap lines' }).click();
-  assert.equal(await cb.getByRole('button', { name: 'Wrap lines' }).getAttribute('aria-pressed'), 'true');
-  await page.waitForFunction(() => { const pre = document.querySelector('[data-reply] [data-slot="code-block-content"]'); return pre.scrollWidth <= pre.clientWidth; });
   // A long block starts folded with Show more; the short one has none.
   const long = blocks.nth(1), more = long.getByRole('button', { name: 'Show more' });
   assert.equal(await cb.getByRole('button', { name: 'Show more' }).count(), 0);
@@ -1162,6 +1171,155 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.match(said, /n0 = 0\n(> )?n1 = 1/, 'the code lines stay two lines: ' + said);
   assert.equal(await page.evaluate(() => window.__pwned), undefined);
   assert.deepEqual(errors, []);
+});
+
+// A long line in a reply's code wraps from the start; the button turns it off and on again, and Copy gives the text as
+// written, with no line breaks from the wrapping. One huge line starts folded, so it does not fill the thread.
+// Code under a numbered step, drawn without the button, wraps too.
+test('/next live: a long code line wraps by default on desktop and phone, Wrap lines turns it off, and Copy adds no line breaks', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const code = `curl -X POST https://example.com/api/orders -H "Content-Type: application/json" -d '{"items":[{"sku":"mug-blue","count":2},{"sku":"plate-white","count":4}]}'\n  echo ${'x'.repeat(200)}`;
+  const mugs = JSON.stringify(Array(900).fill('mug')), step = 'pnpm exec tool --name ' + 'long-value '.repeat(20) + 'y'.repeat(150);
+  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Send the order:\n\n```sh\n' + code + '\n```\n\n```json\n' + mugs + '\n```\n\n1. Run this:\n\n   ```sh\n   ' + step + '\n   ```'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  for (const [say, viewport] of [['desktop', { width: 1100, height: 700 }], ['phone', { width: 390, height: 844 }]]) {
+    const page = await browser.newPage({ viewport });
+    const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(({ LIST, history }) => {
+      Object.defineProperty(navigator, 'clipboard', { value: { write: async ([it]) => { window.__copied = await (await it.getType('text/plain')).text(); } } });
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter((e) => body.only.includes(e.conversation)), cursor: 3 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST, history });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const md = page.locator('[data-reply] [data-md]'), fits = (pre) => pre.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth);
+    const block = md.locator('[data-slot="code-block"]').first(), huge = md.locator('[data-slot="code-block"]').nth(1), pre = block.locator('[data-slot="code-block-content"]'), wrap = block.getByRole('button', { name: 'Wrap lines' });
+    await block.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 15000 });
+    assert.equal(await wrap.getAttribute('aria-pressed'), 'true');
+    assert.ok(await fits(pre), `${say}: a long line wraps`);
+    if (!process.env.GITHUB_ACTIONS) for (const look of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), look === 'dark');
+      await page.waitForTimeout(500); // the colours fade over
+      console.log(`P9_SHOT code-wrap-${say}-${look} ` + (await page.screenshot()).toString('base64'));
+    }
+    await block.locator('[data-slot="code-block-copy-button"]').click();
+    await block.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
+    assert.equal(await page.evaluate(() => window.__copied), code, `${say}: Copy gives the text as written`);
+    await wrap.click();
+    assert.equal(await wrap.getAttribute('aria-pressed'), 'false');
+    assert.ok(!await fits(pre), `${say}: with the button off, the line scrolls sideways`);
+    await wrap.click();
+    assert.ok(await fits(pre), `${say}: and wraps again`);
+    assert.equal(await block.getByRole('button', { name: 'Show more' }).count(), 0, `${say}: a short block has no Show more`);
+    const more = huge.getByRole('button', { name: 'Show more' }), tall = () => huge.locator('[data-slot="code-block-content"]').evaluate((el) => el.clientHeight);
+    await more.waitFor();
+    assert.ok(await tall() <= 400, `${say}: one huge line starts folded`);
+    await huge.locator('[data-slot="code-block-copy-button"]').click();
+    await huge.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
+    assert.equal(await page.evaluate(() => window.__copied), mugs, `${say}: Copy on a folded block takes all of it`);
+    const listed = md.locator('li pre'), copy = md.locator('li [data-copycode]');
+    assert.ok(await fits(listed), `${say}: code under a numbered step wraps`);
+    const [button, words] = [await copy.boundingBox(), await listed.locator('code').boundingBox()];
+    assert.ok(button.y + button.height <= words.y + 1, `${say}: its Copy button covers no text`);
+    if (!process.env.GITHUB_ACTIONS) for (const look of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), look === 'dark');
+      await listed.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+      console.log(`P9_SHOT code-list-${say}-${look} ` + (await page.screenshot()).toString('base64'));
+    }
+    await more.click();
+    assert.ok(await tall() > 600, `${say}: Show more opens it`);
+    await huge.getByRole('button', { name: 'Wrap lines' }).click();
+    assert.equal(await huge.getByRole('button', { name: /^Show/ }).count(), 0, `${say}: unwrapped it is one row, with nothing to fold`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
+// A block that grows past the fold while its reply streams in stops at the folded height: it never gets shorter. Opened,
+// it stays open as more arrives. A finished one is drawn folded from the start, and a new width counts its rows again.
+test('/next live: a streaming code block never gets shorter as it folds, stays open once opened, and a finished one does not flash', { timeout: 150000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const [say, viewport] of [['desktop', { width: 1100, height: 700 }], ['phone', { width: 390, height: 844 }]]) for (const kind of ['one long line', 'many short lines']) {
+    const is = `${say}, ${kind}`, piece = kind === 'one long line' ? '"mug",'.repeat(10) : 'const a = 1;\n', count = 40;
+    const page = await browser.newPage({ viewport });
+    const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(({ LIST, A, piece, count, close, first }) => {
+      Object.defineProperty(navigator, 'clipboard', { value: { write: async ([it]) => { window.__copied = await (await it.getType('text/plain')).text(); } } });
+      // Every height the first block has on screen, one per change; the second load gets the same reply, finished.
+      window.heights = [];
+      const watch = () => { const b = document.querySelector('[data-reply] [data-slot="code-block"]'), h = b && Math.round(b.getBoundingClientRect().height); if (h && h !== window.heights.at(-1)) window.heights.push(h); requestAnimationFrame(watch); };
+      requestAnimationFrame(watch);
+      const whole = location.search.includes('whole'), id = first[1].data.messageId;
+      const ev = (cursor, data, type = 'update') => ({ cursor, conversation: A, type, at: Date.now(), data });
+      const part = (cursor, text) => ev(cursor, { ...first[1].data, content: { type: 'text', text } });
+      const history = whole ? [first[0], part(2, first[1].data.content.text + piece.repeat(count) + close), ev(3, { stopReason: 'end_turn' }, 'turn-end')] : first;
+      let sent = 0; window.upTo = 30;
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter((e) => body.only.includes(e.conversation)), cursor: 999 } };
+        if (action === 'events' && !whole) {
+          await new Promise((r) => setTimeout(r, 60));
+          if (sent >= window.upTo) { window.sent = sent; return { status: 200, body: { events: [], cursor: body.after } }; }
+          sent++;
+          const events = [part(999 + sent, piece)];
+          if (sent === count) events.push(part(1000 + sent, close), ev(1001 + sent, { stopReason: 'end_turn' }, 'turn-end'));
+          return { status: 200, body: { events, cursor: events.at(-1).cursor } };
+        }
+        return new Promise(() => {});
+      } };
+    }, { LIST, A, piece, count, close: piece.endsWith('\n') ? '```' : '\n```', first: [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Here it is:\n\n```js\n')] });
+    const url = `http://127.0.0.1:${server.address().port}/next/`;
+    await page.goto(url);
+    const block = page.locator('[data-reply] [data-slot="code-block"]').first(), tall = () => block.evaluate((el) => Math.round(el.getBoundingClientRect().height));
+    const drops = async () => (await page.evaluate(() => window.heights)).filter((h, i, all) => i && h < all[i - 1] - 1);
+    await page.waitForFunction(() => window.sent === 30, null, { timeout: 20000 });
+    console.log(`P9_HEIGHTS ${is}: ` + JSON.stringify(await page.evaluate(() => window.heights)));
+    assert.deepEqual(await drops(), [], `${is}: the block never gets shorter while it streams`);
+    const folded = await tall(), more = block.getByRole('button', { name: 'Show more' });
+    // On the desktop the long line is still short of the fold here; the finished one below is past it.
+    const folds = await more.count() > 0;
+    if (folds) { await more.click(); assert.ok(await tall() > folded, `${is}: Show more opens it mid-stream`); }
+    await page.evaluate(() => { window.upTo = 40; });
+    await page.waitForFunction(() => window.sent === 40, null, { timeout: 20000 });
+    await block.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 15000 });
+    assert.deepEqual(await drops(), [], `${is}: nor when the reply ends`);
+    if (folds) assert.equal(await block.getByRole('button', { name: 'Show less' }).count(), 1, `${is}: opened, it stays open while text arrives and when the reply ends`);
+
+    await page.goto(url + '?whole');
+    await more.waitFor({ timeout: 15000 });
+    await block.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 15000 });
+    const seen = await page.evaluate(() => window.heights);
+    assert.equal(seen.length, 1, `${is}: a finished block is drawn folded at once (${seen})`);
+    const shots = async (name) => {
+      if (!process.env.GITHUB_ACTIONS) for (const theme of ['dark', 'light']) {
+        await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+        await page.waitForTimeout(500);
+        console.log(`P9_SHOT ${name}-${theme} ` + (await page.screenshot()).toString('base64'));
+      }
+    };
+    if (say === 'desktop') await shots(`fold-desktop-${kind.split(' ')[0]}`); // before the Copy click, which scrolls up to the button
+    await block.locator('[data-slot="code-block-copy-button"]').click();
+    await block.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
+    assert.equal(await page.evaluate(() => window.__copied), piece.repeat(count).replace(/\n$/, ''), `${is}: Copy on the folded block takes all of it`);
+    if (say === 'phone' && kind === 'one long line') {
+      for (const [name, height] of [['fold-phone', 844], ['fold-phone-keyboard', 508]]) {
+        await page.setViewportSize({ width: 390, height });
+        await shots(name);
+      }
+      await page.setViewportSize({ width: 1900, height: 900 });
+      await more.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+      const rows = await block.locator('code').evaluate((el) => Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight)));
+      assert.equal(await more.count() > 0, rows > 16, `a wider window counts the rows again (${rows})`);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await more.waitFor({ timeout: 5000 });
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });
 
 test('/next quotes a reply or the part selected, with a comment, and sends it as quoted lines', { timeout: 60000 }, async (t) => {

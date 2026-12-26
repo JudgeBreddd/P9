@@ -455,6 +455,21 @@ enrollment mutation; a missing or different Origin is 403.
     files, folders and the usage ping stay on their machine.
   - The newest change wins, by each machine's clock. A change dated more than a day ahead is refused.
   - Unlinking the last machine turns it off.
+- **Updates (threat model row O712).** **Update** in the Updates popover updates every linked machine, not only this one.
+  - **What crosses.** Which product (P9, or an agent's program), the version numbers that were newest at the press, when,
+    and which machine it was pressed on. Never a command, an address or a file. Machines also tell each other their versions
+    and how their update is going.
+  - **What a linked machine can do with it.** Make this one update to a published P9 release newer than its own, or run an
+    installed agent program's own update command. This machine asks GitHub whether that release exists and downloads it from
+    there itself, checked as its own updates are ([Auto-update](#auto-update)). An older or equal version, a draft and a version
+    that is no release are refused; a program that is not installed is never installed.
+  - **Your work.** An open P9 window asks first, for a minute, and updates when nobody answers. It keeps unsent messages and
+    unsaved file edits, and waits when something cannot be kept. Running chats finish their turn first. A source checkout with
+    changes or commits of its own is skipped.
+  - **A bad release.** One other machine updates first, and the rest start only when it answers on the new version. If it fails
+    or goes back, no other machine is touched. The first machine only shows that P9 starts and answers there.
+  - Only a machine's own window or a phone signed in to it can press Update; a window signed in through a linked machine is
+    refused. The request itself needs the link's token, and one that carries `Origin` (a web page) is refused.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
   let Remote Connect make one), and reaches the P9 there on its owner-only socket (on Windows its named
@@ -2529,6 +2544,32 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
   entry holds then.
 
+## Web pages
+
+A web page can open in a tab beside the chat (`p9:web-page`, sender checked as the window's own page). The page is not trusted.
+
+- **Its box.** Its own view: sandbox on, no preload, a session of its own that starts empty at each open and is cleared when it ends.
+  One page is live at a time. It ends with its tab, when another opens, and on a reload or crash of the window's page. The page
+  cannot reach P9's window, its bridge, its cookies or its files.
+- **Who opens it.** Only your click loads a page: Open here on an agent's offer, Open beside the chat in the question about a link,
+  Load or Reload in the tab. An agent offers a page with a `web-page` block in its reply. The offer shows the whole address, never a title
+  in its place, and P9 fetches and looks up nothing for it. No agent tool, macro or artifact opens, reads or pictures a page. A tab kept over a
+  window reload comes back unloaded.
+- **What an offer can carry.** An agent can write private text into an address, and opening it sends that to the site. The
+  whole address shows so you can see it first; nothing else stops it.
+- **The address.** `https` only, no user or password in it, 2048 characters at most, nothing invisible. P9 draws it above the page, whole, with
+  the site's name in bold and never cut or scrolled away (the rest of a long address scrolls), and it follows every move of the page. A name in another alphabet reads `xn--`. A certificate error stops the page, with no way past it here.
+- **Your home network.** All the page's connections go through a proxy inside P9 (`web-proxy.mjs`, 127.0.0.1, a random port). It looks each name
+  up itself, refuses it if any answer is not a public address, and connects to the address it checked, so a name that changes where it
+  leads gets nowhere. Refused: this computer, private, link-local and Tailscale addresses, every network this computer is on now, and
+  names such as `nas`, `.local` and `.lan`. Calls (WebRTC) cannot send past the proxy.
+- **Refused without a question.** Every permission, full screen, popups, downloads, a page's own message boxes, client certificates, and anything that is not https.
+- **Not covered.** Your router's own public address is not known here, so it is not refused. A page can make this computer look up a name
+  (DNS prefetch, or the setup of a call) without connecting to it. It can open the print dialog and, after a click in it, the file picker:
+  as in any browser it gets only what you choose there. Another program on this computer can use the proxy while a page is open; it
+  reaches only public addresses there.
+- **Where it loads.** Always from the computer you sit at, also on a remote P9. A phone or a browser opens the link in its own browser.
+
 ## Quick note
 - One plain-text note per chat, at most 20,000 characters, in the daemon's own database (`prefs`, key
   `quick-note:<chat>`), deleted with the chat. It is not an event in the chat's history: search, memory and the chat's
@@ -3072,7 +3113,10 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
   in the background, then a box "P9 is ready to update" lists what it changes. Update now (or Settings >
   Maintenance > Updates) closes P9, installs it and opens P9 again. Later, or closing the box without an
   answer, installs nothing: a declined update is only offered again, never applied, and P9 asks at every
-  open until Update now. Quitting P9 never
+  open until Update now. The exception is an update you started on a linked machine, or for all machines here: that press
+  is the yes, and the open window counts down a minute with a Later (Linked machines, Updates).
+  On Windows with no P9 window open, the background service then downloads that release's installer from GitHub itself, runs
+  it only when its sha512 matches that release's `latest.yml`, and opens no window. Quitting P9 never
   installs anything: an installer running on the way out could end a window opened meanwhile. Installing restarts the background service on the new version, which ends a chat turn in
   progress; on Linux the restart happens the next time the AppImage starts.
 - **What the window is told.** So the sidebar's arrow can fill as a download runs, the app sends its window the status
