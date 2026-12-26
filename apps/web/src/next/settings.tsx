@@ -403,7 +403,7 @@ function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; project
   )
 }
 
-export function SettingsWindow({ open, close, closed, follow, runners, at, reloadProfiles, stop, skills, projects, machines }: { open: boolean; close: () => void; closed: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
+export function SettingsWindow({ open, close, closed, follow, runners, at, reloadProfiles, stop, skills, projects, machines, lib }: { lib?: import("./library-rows").Lib; open: boolean; close: () => void; closed: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; the window has its own notices, so
@@ -423,7 +423,7 @@ export function SettingsWindow({ open, close, closed, follow, runners, at, reloa
           </nav>}
           <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
             {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
-              : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} /></React.Suspense>
+              : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage lib={lib} /><Profiles reload={reloadProfiles} /></React.Suspense>
               : page === "Skills" ? <SkillsPage api={skills} projects={projects} machines={machines} />
               : page === "Dev Focus" ? <FocusBox f="dev" />
               : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>

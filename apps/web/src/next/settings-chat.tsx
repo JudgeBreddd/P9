@@ -11,6 +11,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
+import type { Lib } from "./library-rows"
+import { LearnHow } from "./memory"
 import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
 
 const Heading = ({ title, info }: { title: string; info: string }) => <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={info}>{title}</span>
@@ -349,7 +351,7 @@ function limitChoices(l: Limit | null): [string, string][] {
     : [...l.choices, { percent: l.percent, bytes: (l.automatic.bytes / l.automatic.percent) * l.percent }].sort((a, b) => a.percent - b.percent)
   return [["0", `Automatic: ${limitText(l.automatic)}`], ...rows.map((c) => [String(c.percent), limitText(c)] as [string, string])]
 }
-function Chats() {
+function Chats({ lib }: { lib?: Lib }) {
   const [archive, setArchive] = React.useState<Archive | null>(null)
   const [none, setNone] = React.useState("") // "none": this P9 has no such route; "failed": no answer
   const [archiveNote, setArchiveNote] = React.useState("")
@@ -403,6 +405,7 @@ function Chats() {
       <LimitResume />
       <NextMessage />
       <KeepNotes />
+      {lib && <LearnHow lib={lib} />}
       <Asks />
       <Workers />
       <Front />
@@ -511,7 +514,7 @@ function StartsIn() {
 }
 const STARTS_INFO = "The mode a new chat started on this device starts in, per agent; the model and effort are the same on all of them. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."
 
-export default function ChatFocusPage() {
+export default function ChatFocusPage({ lib }: { lib?: Lib }) {
   if (!ownChat()) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
-  return <div className="flex flex-col"><StartsIn /><Chats /><Notices /></div>
+  return <div className="flex flex-col"><StartsIn /><Chats lib={lib} /><Notices /></div>
 }

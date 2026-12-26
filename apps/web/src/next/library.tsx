@@ -7,15 +7,18 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { LIBRARY } from "@/components/ui/sidebar-nav"
 import { Pick } from "./settings"
 import { Rows, machineOf, useItems, useWindows, type Lib, type Tab } from "./library-rows"
+import { newIdea } from "./memory"
 
-const TABS: [Tab, string][] = [["projects", "Projects"], ["schedules", "Schedules"], ["macros", "Macros"], ["skills", "Skills"]]
-const EMPTY: Record<Tab, string> = {
+const TABS: [Tab, string][] = [["projects", "Projects"], ["schedules", "Schedules"], ["macros", "Macros"], ["skills", "Skills"], ["ideas", "Ideas"], ["rules", "Rules"]]
+const EMPTY: Partial<Record<Tab, string>> = {
   projects: "No projects yet. A project keeps the chats, files, macros and skills of one piece of work together.",
   schedules: "Nothing scheduled. A job sends a prompt to a new chat at the times you set.",
   macros: "No macros yet. A macro runs a command or sends a prompt with one press, in any chat of its project.",
   skills: "No skills yet. A skill is a folder holding SKILL.md, or one .md file, that agents read once you switch it on.",
+  ideas: "No ideas yet. One you raise in a chat is kept here, or add one yourself.",
+  rules: "P9 has learned nothing for it yet. What you write for one project is the Instructions on its page.",
 }
-const NEW: Record<Tab, string> = { projects: "New project", schedules: "New job", macros: "New macro", skills: "Add skill" }
+const NEW: Partial<Record<Tab, string>> = { projects: "New project", schedules: "New job", macros: "New macro", skills: "Add skill", ideas: "Add idea" }
 const KEY = "p9-library-tab"
 
 export default function Library({ lib, onClose }: { lib: Lib | null; onClose: () => void }) {
@@ -37,7 +40,7 @@ export default function Library({ lib, onClose }: { lib: Lib | null; onClose: ()
         <Button type="button" variant="ghost" size="xs" onClick={onClose}>Done</Button>
       </div>
       {!lib ? <p className="mt-2 text-xs text-muted-foreground">This page is read from P9: open it in the app or on a signed-in phone.</p> : (<>
-        <div role="tablist" aria-label={LIBRARY} className="mt-3 flex gap-1" onKeyDown={onTabKey}>
+        <div role="tablist" aria-label={LIBRARY} className="mt-3 flex gap-1 max-sm:grid max-sm:grid-cols-3" onKeyDown={onTabKey}>
           {TABS.map(([id, label]) => (
             <Button key={id} id={"ltab-" + id} type="button" role="tab" size="xs" variant={tab === id ? "secondary" : "ghost"} className="max-sm:h-9"
               aria-selected={tab === id} aria-controls="lpanel" tabIndex={tab === id ? 0 : -1} onClick={() => pick(id)}>{label}</Button>
@@ -88,9 +91,9 @@ function NewButton({ tab, lib, project }: { tab: Tab; lib: Lib; project: string 
     if (r?.status !== 200 || !Array.isArray(r.body?.macros)) return setNote(`${p.name}'s macros could not be read, so none can be added now.`)
     w.macro({ id, name: p.name, macros: r.body.macros }, null)
   }
-  const plain = tab === "projects" ? lib.newProject : tab === "schedules" ? () => w.job(null, project || null) : project ? () => void start(project) : null
+  const plain = tab === "ideas" ? () => w.words(newIdea(lib, project)) : tab === "projects" ? lib.newProject : tab === "schedules" ? () => w.job(null, project || null) : project ? () => void start(project) : null
   const here = lib.projects.filter((p) => !machineOf(lib, p.id).down), many = lib.machines.length > 1
-  if (tab === "skills" && !lib.skills?.add) return null
+  if (tab === "rules" || (tab === "skills" && !lib.skills?.add)) return null
   return (<>
     {plain ? <Button type="button" size="sm" data-slot="library-new" onClick={plain}>{NEW[tab]}</Button> : (
       <DropdownMenu>

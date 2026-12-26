@@ -161,6 +161,7 @@ let toChatNow: (x: ToChat) => void = () => {}, toChatWired = false, focusWired =
 // A project's page loads the first time one opens (never on screen at startup; pays for the hover card's bytes).
 const ProjectPage = lazy(() => import("./project-page"), "ProjectPage")
 import { agentColour, nameParts, namesIn } from "./at-names.mjs"
+import { respan, typedInput, typedOf } from "./typed-text.mjs"
 import type { PreviewStore } from "./link-preview"
 const LinkPreview = lazy(() => import("./link-preview"))
 const ThreadPeek = lazy(() => import("./thread-peek"), "ThreadPeek")
@@ -422,7 +423,7 @@ const DRAFTS = "p9-drafts"
 const asSaved = (d: Draft): Saved => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2), text: d.text, at: Date.now(), ...(d.quotes?.length ? { quotes: d.quotes.map(({ text, comment, file }) => ({ text, comment, ...(file ? { file } : {}) })) } : {}) })
 // names: the chats picked from the @ list in this box; a send links the ones its text still names. They go with
 // it and come back with it (kept): the same name typed by hand links nothing.
-type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[]; names?: AtName[] }
+type Draft = { text: string; chips: string[]; back?: string; files?: Att[]; quotes?: Quote[]; waiting?: Back[]; names?: AtName[]; mine?: import("./typed-text.mjs").Mine }
 type AtName = { id: string; title: string; agent?: string }
 
 // A hand-back put in a box: its words at the top, after the ones handed back before; files and quote chips likewise.
@@ -1585,6 +1586,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setDrafts((all) => ({ ...all, [id]: fn(all[id] ?? { text: "", chips: [] }) }))
   }
   const setDraft = (text: string) => patchDraft((d) => ({ ...d, text }))
+  // mine: which of the box's words the user typed. What the app put there since the last key is not.
+  const typedKey = React.useRef(false)
+  const typeDraft = (text: string) => {
+    const typed = typedKey.current
+    typedKey.current = false
+    patchDraft((d) => ({ ...d, text, mine: respan(respan(d.mine, d.text), text, typed) }))
+  }
   const addText = (t: string, id?: string) => patchDraft((d) => ({ ...d, text: d.text ? d.text + "\n" + t : t }), id)
   // A closing dialog holds the cursor until it has faded, then gives it back to what opened it: the box takes it after that,
   // behind its text (one drawn just now starts in front). A toast is a dialog too, but not a modal one: it holds no cursor.
@@ -2683,7 +2691,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (isLive && addingRef.current.has(activeChat.id)) return setAttachSay("Still adding a file or folder. Send again in a moment.")
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const linking = namesIn(trimmed, names)
-    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), ...(isPhone && { phone: true }) })
+    const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), typed: typedOf(drafts[activeId]?.mine, text, body), ...(isPhone && { phone: true }) })
     if (!sent) return
     followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
     sentAt.current = stamp()
@@ -2749,9 +2757,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // A project's page from the picker, the command list or the Library, with no chat of it open; over its sprint's page too.
   const openProjectPage = (id: string) => { store.setFocus("chat"); setPage(null); setSprintOpen(null); setProjectPage(id); setMobileDrawer(null) }
-  const newChatFor = async (projectId: string) => {
+  const newChatFor = async (projectId: string | null) => {
     store.setFocus("chat"); setPage(null); setProjectPage(null)
-    return (await (store.addChat({ projectId }) as unknown as Promise<string | null> | string | null)) || null
+    return (await (store.addChat(projectId ? { projectId } : {}) as unknown as Promise<string | null> | string | null)) || null
   }
   // A macro run from the Library: its chat opens, and once that chat has read its macros the macro runs there as its card's
   // Run does, with the same questions. Another chat opened first drops it.
@@ -2770,13 +2778,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const t = setTimeout(() => { setMacroWait(null); setRowNote({ text: `${macroWait.macro.name} did not run: this chat did not open in time. Run it from the chat's Macros card.` }) }, 20000)
     return () => clearTimeout(t)
   }, [macroWait])
-  // What the Library and a project's page read and open. Undefined in sample data, which keeps none of it.
-  const lib: import("./library-rows").Lib | undefined = !isLive || pane || !(page === "library" || projectPage) ? undefined : {
+  // What the Library, a project's page and Settings read and open. Undefined in sample data, which keeps none of it.
+  const lib: import("./library-rows").Lib | undefined = !isLive || pane || !(page === "library" || projectPage || settingsUp) ? undefined : {
     machines: (store as any).machineStores?.() ?? [{ id: null, name: "This computer", local: true, store, down: liveOffline }],
     projects: (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived), archived: archivedProjects,
     chats: chats as any, skills: skillsApi, stamp: schedStamp, bump: () => setSchedStamp((n) => n + 1),
-    openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) },
-    newChat: (id) => void newChatFor(id), newProject: () => { projectFor.current = null; setNewProject(true) }, archive: (p) => void archiveProject(p, true),
+    openProject: openProjectPage, openChat: (id) => { setSettingsOpen(false); setSettingsAt(null); store.setFocus("chat"); handleSelectThread(id) },
+    newChat: (id) => void newChatFor(id), startChat: (id, text) => void newChatFor(id).then((chat) => { if (chat) addText(text, chat) }), newProject: () => { projectFor.current = null; setNewProject(true) }, archive: (p) => void archiveProject(p, true),
     macroForm: setMacroEdit, schedForm: (id, editing) => setSched({ id, start: "", editing }), runMacro: (p, m, chat) => void runMacroIn(p, m, chat),
   }
   // Bento's Omakase: a New chat on that agent (the saved New chats defaults), its prompt sent as the chat box
@@ -3984,6 +3992,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             ref={dockRef}
             data-slot="chat-dock"
             onPaste={onPasteFiles}
+            onInputCapture={(e) => { typedKey.current = typedInput(e.nativeEvent as InputEvent) }}
             onKeyDown={onDockKey}
             onKeyDownCapture={onBoxKeyCapture}
             onKeyUp={onDockKey}
@@ -4139,7 +4148,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 value={draft}
                 ghost={guess && !tapGuess ? <><span className="truncate">{guess}</span><Kbd className="shrink-0">Tab</Kbd></> : undefined}
                 // Typing clears what the box said (a refused add or send), as the old screen's box did.
-                onValueChange={(t) => { setAttachSay(null); setDraft(t) }}
+                onValueChange={(t) => { setAttachSay(null); typeDraft(t) }}
                 onSubmit={(text) => handleSend(text, midTurn ? "steer" : undefined)}
                 canSubmit={draft.trim().length > 0 || quotes.length > 0 || (isLive && files.length > 0)}
                 running={isLive ? !!activeChat?.canStop && !activeChat?.stopping : activeChat?.state === "running"}
@@ -4420,7 +4429,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
-        {settingsUp && <React.Suspense fallback={null}><SettingsWindow closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
+        {settingsUp && <React.Suspense fallback={null}><SettingsWindow lib={lib} closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
