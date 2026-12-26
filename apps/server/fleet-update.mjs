@@ -83,6 +83,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   function take(r, held) {
     if (!r || typeof r !== 'object' || !PRODUCTS.includes(r.product) || !Number.isSafeInteger(r.at) || r.at < 0 || r.at > now() + DAY
       || typeof r.by !== 'string' || !BY.test(r.by) || ![r.stable, r.nightly].every((v) => v === null || (typeof v === 'string' && VERSION.test(v))) || !(r.stable || r.nightly)) return false;
+    if (r.product === 'p9' && r.stable?.includes('-')) return false; // a pre-release named as Stable's would reach machines that follow Stable
     const was = rowOf(r.product);
     if (was && was.at === r.at && was.by === r.by) {
       // Let go by the machine that was pressed: the first may pass it on now.

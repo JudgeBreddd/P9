@@ -132,7 +132,7 @@ test('a link can approve a published release and nothing more', async () => {
   const { all: { b }, settle } = fleet({ a: {}, b: {} });
   const row = (more) => ({ product: 'p9', stable: '0.3.0', nightly: null, at: 5, by: 'a', ...more });
   for (const body of [{ command: 'x' }, { first: row(), url: 'x' }, { first: row({ product: 'claude' }) }, [], null, 'x']) assert.equal(b.update.answer(body).status, 400);
-  for (const bad of [{ stable: '../../x' }, { stable: 'https://x' }, { stable: null }, { product: '__proto__' }, { at: 9e15 }, { by: '<b>' }]) assert.equal(b.update.receive({ rows: [row(bad)] }, 'a'), 0);
+  for (const bad of [{ stable: '../../x' }, { stable: 'https://x' }, { stable: null }, { stable: '0.4.0-beta.1' }, { product: '__proto__' }, { at: 9e15 }, { by: '<b>' }]) assert.equal(b.update.receive({ rows: [row(bad)] }, 'a'), 0);
   b.update.receive({ rows: [row({ stable: '9.9.9' })] }, 'a'); await settle();
   assert.equal(b.starts, 0); assert.equal(stateOf(b, 'b'), 'failed', 'a tag with no release is not fetched');
   b.update.receive({ rows: [row({ stable: '0.1.0', at: 6 })] }, 'a'); await settle(); assert.equal(b.starts, 0, 'never an older one');
