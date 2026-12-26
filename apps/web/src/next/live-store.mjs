@@ -372,6 +372,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // making: the create out, { op, agent, def: its saved defaults, id once claimed }, until its chat took them; starts: the last
   // good read of the saved New chats defaults.
   // userName: Settings' "Your name", off the chat list (a phone's greeting); null until the first list is in or fails.
+  // ponytail: read at load and at a full catch-up only, so a page left open keeps the old name until it is opened again.
   let userName = null;
   let newSay = null, newWhy = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
   // The front chat's switch and name (GET /front), read once the daemon answers and again when Settings saves the switch
