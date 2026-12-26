@@ -325,7 +325,7 @@ export function createLinkChats({ db, chat, links, d }) {
   // Who asks, as the other machine is told: filled in here, never from the tool's arguments.
   const asking = (caller) => ({ parent: caller, parentTitle: clean(chat.info(caller)?.title) });
 
-  async function open(caller, machine, args, signal) {
+  async function openThere(caller, machine, args, signal) {
     const name = nameOf(machine);
     const no = ['worktree', 'skills', 'rules', 'budget', 'goal'].find((k) => args[k] !== undefined);
     if (no) return { error: 'request-refused', detail: `${no} is not for a worker on another machine. Leave it out${no === 'worktree' ? ' and name a folder there' : ''}.` };
@@ -420,7 +420,7 @@ export function createLinkChats({ db, chat, links, d }) {
     } else return undefined;
     const { machine: _, ...rest } = args;
     switch (tool) {
-      case 'open_chat': return open(caller, machine, rest, signal);
+      case 'open_chat': return openThere(caller, machine, rest, signal);
       case 'list_chats': return links.chats(machine, { op: 'list' }).then((r) => (r.error ? said(machine, r) : { machine: nameOf(machine), chats: r.chats.map(({ startedHere, ...c }) => ({ ...c, yours: workerOf(c.id)?.parent === caller })) }));
       case 'read_chat': return links.chats(machine, { ...rest, op: 'read' }).then((r) => (r.error ? said(machine, r) : { ...r, machine: nameOf(machine) }));
       case 'wait_chat': return wait(caller, machine, rest, signal);
