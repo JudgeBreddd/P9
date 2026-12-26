@@ -394,11 +394,14 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
 
   const saves = []; // every change a page sends to a machine's own record
   const record = (action, payload) => { if (action === 'machine' && Object.keys(payload ?? {}).length) saves.push(payload); };
+  // One of the laptop's messages arrives as the error of a chat whose Codex is too old (the fake agent needs no Codex).
+  const TOO_OLD = 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.';
+  const tooOld = (r) => ({ ...r, body: { ...r.body, ...(Array.isArray(r.body?.events) && { events: r.body.events.map((e) => e.type === 'user' && e.data?.text === TOO_OLD ? { ...e, type: 'error', data: { message: TOO_OLD } } : e) }) } });
   const wire = async (page) => {
   await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, payload); });
   await page.exposeFunction('__p9Peer', (address, action, payload) => {
     record(action, payload);
-    if (address === 'https://laptop.tailnet.ts.net') return wire.laptopGone ? { status: 503, body: { error: 'daemon-unavailable' } } : tB(action, payload);
+    if (address === 'https://laptop.tailnet.ts.net') return wire.laptopGone ? { status: 503, body: { error: 'daemon-unavailable' } } : tB(action, payload).then(tooOld);
     if (address === 'https://old.tailnet.ts.net' && action === 'machine') return { status: 404, body: { error: 'not-found' } };
     return { status: 503, body: { error: 'daemon-unavailable' } };
   });
@@ -497,6 +500,16 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   await rowServer.click();
   await page.keyboard.press('Control+Tab');
   await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent?.includes('Laptop UI polish'));
+
+  // A chat on the laptop whose Codex is too old: Update here would update this computer's, so it names the laptop instead.
+  const { body: { conversation: stale } } = await daemonCall(dB, '/chat', 'POST', { provider: 'claude' });
+  await daemonCall(dB, `/chat/${stale}/prompt`, 'POST', { text: TOO_OLD });
+  assert.equal((await tB('renameChat', { id: stale, title: 'Old Codex' })).status, 200);
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old Codex' }).click();
+  await page.locator('[data-slot="chat-notice"]', { hasText: TOO_OLD + ' Update it from P9 on Work Laptop.' }).waitFor({ timeout: 15000 });
+  assert.equal(await page.getByRole('button', { name: /^Update/ }).filter({ hasText: 'Codex' }).count(), 0);
+  assert.equal((await tB('archiveChat', { id: stale, archived: true })).status, 200);
+  await rowLaptop.click();
 
   // Settings, Skills, with the laptop's chat open: All projects is still this P9's, and the laptop's are picked by its name.
   // Browse shows this P9's folders, so it is not offered for the laptop; a typed path goes to the laptop.

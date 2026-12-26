@@ -98,7 +98,7 @@ export function Remote() {
           {remotes.includes(h) && h !== host && <Button variant="ghost" size="sm" aria-label={"Remove " + h} onClick={() => remotesNow("remove", h)}>Remove</Button>}
         </Row>
       ))}
-      {"openOn" in s && <Row title="Open P9 on" note="Applies the next time P9 starts.">
+      {"openOn" in s && <Row title="Open P9 on" note="Applies the next time P9 starts. This machine only.">
         <Pick label="Open P9 on" value={at} choices={[["last", "Where it was last"], ...(noLocal() ? [] : [["local", "This computer"] as [string, string]]), ...places.map(h => [h, named(h)] as [string, string])]} off={false} change={openOnNow} />
       </Row>}
       <form className="flex items-center gap-2 py-2" onSubmit={add}>

@@ -105,18 +105,18 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
         </Row>
       )}
       {s && (
-        <Row title="Zoom" note="Makes everything in this window bigger or smaller.">
+        <Row title="Zoom" note="Makes everything in this window bigger or smaller. This screen only.">
           <Button variant="outline" size="icon-sm" title="Zoom out" onClick={() => zoomTo(zoomNow() - 0.1)}>−</Button>
           <span className="w-12 text-center font-mono text-xs" data-slot="zoom-value">{Math.round(s.zoom * 100)}%</span>
           <Button variant="outline" size="icon-sm" title="Zoom in" onClick={() => zoomTo(zoomNow() + 0.1)}>+</Button>
           <Button variant="ghost" size="sm" onClick={() => zoomTo(1)}>Reset</Button>
         </Row>
       )}
-      {themes && <><Row title="Theme" note="The colours of P9 on this device. The Dev Focus editor takes them too.">
+      {themes && <><Row title="Theme" note="The colours of P9. The Dev Focus editor takes them too. This screen only.">
         <Pick label="Theme" value={theme} choices={themes} off={false} change={(id) => { applyTheme(id); setTheme(id) }} />
       </Row>
       <Box title="Space art in the left bar" on={art} busy={!!theme} change={spaceArt.set}
-        note={theme ? "Works with the P9 theme." : "A dim picture of space behind your chats, on this device."} /></>}
+        note={theme ? "Works with the P9 theme." : "A dim picture of space behind your chats. This screen only."} /></>}
       {s && (
         <Row title="Your name" note={'Items waiting on you put this name after "needs". Empty: no name.'}>
           <Input key={s.name} data-slot="settings-name" aria-label="Your name" className="w-44" maxLength={40} autoComplete="off" spellCheck={false}
@@ -182,15 +182,23 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
   const [busy, setBusy] = React.useState(false)
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const phone = onPhone(), hasLock = phone || !!p9()?.chat, hasProtect = phone || !!p9()?.fileProtection
+  const writes = React.useRef(0) // a read that was out during a press shows nothing: the press's answer is newer
   React.useEffect(() => {
-    if (hasLock) read("lock").then((b) => setState((s) => ({ ...s, lock: onOf(b) })))
-    if (hasProtect) read("protect").then((b) => setState((s) => ({ ...s, protect: onOf(b) })))
+    const load = () => {
+      const n = writes.current, show = (key: Key) => read(key).then((b) => { if (n === writes.current) setState((s) => ({ ...s, [key]: onOf(b) ?? s[key] ?? null })) })
+      if (hasLock) void show("lock")
+      if (hasProtect) void show("protect")
+      redraw()
+    }
+    load()
+    addEventListener("p9:shared", load) // another machine changed a shared setting (fleet-window.ts)
+    return () => removeEventListener("p9:shared", load)
   }, [hasLock, hasProtect])
   // One switch: what the daemon answers is shown; a refusal or no answer keeps what was there (the old screen's rule).
   // A phone asks before protection goes off, in the desktop's warning words (on the desktop, main's own warning asks).
   const one = async (key: Key, on: boolean) => {
     if (phone && key === "protect" && !on && !confirm("Turn off file protection?\n\n" + FILE_PROTECTION_RISK)) return redraw()
-    setBusy(true)
+    setBusy(true); writes.current++
     const b = await write(key, on)
     setBusy(false)
     setState((s) => ({ ...s, [key]: onOf(b) ?? s[key] }))
@@ -200,7 +208,7 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
     if (on && freeLocked(lock ?? null, protect ?? null)) return redraw()
     // With protection already off, main's own warning never shows, so this asks once itself.
     if (on && (protect === false || phone) && !confirm("Turn on Unrestricted mode?\n\n" + SECURITY.unrestricted[1] + (phone ? OPEN_TOO_PHONE + "\n\n" + FILE_PROTECTION_RISK : OPEN_TOO))) return redraw()
-    setBusy(true)
+    setBusy(true); writes.current++
     const r = await changeFree(on, { lock, protect }, write, read)
     setState({ lock: r.state.lock, protect: r.state.protect })
     setBusy(false)

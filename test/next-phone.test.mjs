@@ -1489,8 +1489,11 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
   assert.equal(await page.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '');
   // The old screen's welcome: its question, the folder and the hint; the header says the chat is idle.
   const welcome = page.locator('[data-slot="chat-welcome"]');
-  // L167: one of a few greetings, held while the chat is open.
-  assert.match(await welcome.locator('h2').innerText(), /^(What are we working on today\?|What are we building today\?|Where should we start\?|What's on the list today\?|What should we tackle first\?)$/);
+  // A built-in greeting, with no name on a phone and no gap where one would go; the message box stays at the bottom.
+  const words = await welcome.locator('h2').innerText();
+  assert.match(words, /^[A-Z][A-Za-z ]+\??$/);
+  const under = await page.locator('[data-slot="chat-dock"]').evaluate((d) => d.parentElement.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom);
+  assert.ok(Math.abs(under) < 2, `a phone keeps its message box at the bottom (${under}px under it)`);
   assert.equal(await welcome.locator('[data-slot="start-hint"]').innerText(), 'Type your first message below to start.');
   assert.equal(await page.locator('[data-slot="chat-state"]').count(), 0, 'a phone leaves Idle out of its narrow header');
   let made;
@@ -1530,6 +1533,7 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
   assert.equal(joined.folder, (await list()).find((c) => c.id === inCards).folder, 'it starts in the project\'s work folder');
   assert.ok(!(await list()).some((c) => c.id === made.id), 'the empty chat it replaced is gone');
   assert.equal(await page.locator('[data-slot="chat-welcome"]').count(), 1, 'the new chat stays open, not the project page');
+  assert.equal(await welcome.locator('h2').innerText(), words, 'made again in a project, it keeps its greeting');
   await proj.click();
   await page.getByRole('menuitem', { name: 'Cards' }).waitFor({ timeout: 5000 }); // the menu lists the projects to pick from
   await shot(page, 'phone-next-new-chat-project');
@@ -1540,6 +1544,13 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
   for (let i = 0; !out && i < 50; i++) { out = (await list()).find((c) => !c.project && ![made.id, created.body.conversation].includes(c.id)); if (!out) await page.waitForTimeout(200); }
   assert.ok(out && !(await list()).some((c) => c.id === joined.id), 'No project makes the chat again outside the project');
   assert.equal(out.folder ?? '', '', 'outside a project it starts in the workspace');
+  const dark = (on) => page.evaluate((d) => document.documentElement.classList.toggle('dark', d), on);
+  await dark(false); await shot(page, 'welcome-phone-light-empty'); await dark(true); await shot(page, 'welcome-phone-dark-empty');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('hello there'); await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('[data-slot="thread-messages"]', { hasText: 'echo:hello there' }).waitFor({ timeout: 20000 });
+  assert.equal(await welcome.count(), 0, 'the greeting goes with the first message');
+  await shot(page, 'welcome-phone-dark-sent'); await dark(false); await shot(page, 'welcome-phone-light-sent');
   assert.deepEqual(errors, []);
 });
 

@@ -35,13 +35,17 @@ async function serve(t, bytes) {
   return { url: 'http://127.0.0.1:' + server.address().port + '/reh.tar.gz', hits };
 }
 
-test('D5: the pinned downloads are the guide\'s, for Linux and a Mac', { timeout: 60000 }, () => {
+test('D5: the pinned downloads are the guide\'s, for Linux, a Mac and Windows', { timeout: 60000 }, () => {
   const readme = readFileSync(path.join(root, 'docs', 'guide.md'), 'utf8');
   assert.ok(readme.includes(EDITOR_DOWNLOADS.x64[0]), 'x64 URL as in the guide');
   assert.ok(readme.includes(EDITOR_DOWNLOADS.x64[1]), 'x64 SHA-256 as in the guide');
   assert.deepEqual(editorDownload('linux', 'x64'), EDITOR_DOWNLOADS.x64);
   assert.equal(editorDownload('linux', 'ia32'), null);
-  assert.equal(editorDownload('win32', 'x64'), null);
+  assert.match(editorDownload('win32', 'x64')[0], /\/vscodium-reh-win32-x64-1\.121\.03429\.tar\.gz$/);
+  assert.match(editorDownload('win32', 'x64')[1], /^[0-9a-f]{64}$/);
+  // VSCodium has no Arm server for Windows; Windows on Arm runs the x64 one.
+  assert.deepEqual(editorDownload('win32', 'arm64'), editorDownload('win32', 'x64'));
+  assert.equal(editorDownload('win32', 'ia32'), null);
   for (const arch of ['x64', 'arm64']) {
     const [url, sha256] = editorDownload('darwin', arch);
     assert.match(url, new RegExp('/vscodium-reh-darwin-' + arch + '-1\\.121\\.03429\\.tar\\.gz$'));
@@ -72,11 +76,14 @@ test('D5: install checks the SHA-256 and the commit, keeps an old install, and l
   await assert.rejects(installEditorHost({ dir, download: [otherServed.url, other.sha256] }), /editor-host-commit-mismatch/);
   assert.deepEqual(await readdir(dir), []);
 
-  // The good one installs.
+  // The good one installs, and clears what a P9 that quit during an install left; one still running keeps its folder.
+  const gone = '.editor-download-' + spawnSync('true').pid + '-abcdef', running = '.editor-download-' + process.pid + '-abcdef';
+  for (const name of [gone, running]) { await mkdir(path.join(dir, name)); await writeFile(path.join(dir, name, 'reh.tar.gz'), 'cut short'); }
   assert.deepEqual(await installEditorHost({ dir, download: [url, good.sha256] }), { installed: path.join(dir, 'codium-server') });
   assert.equal(JSON.parse(await readFile(path.join(dir, 'codium-server', 'product.json'), 'utf8')).commit, EDITOR_COMMIT);
   assert.ok(existsSync(path.join(dir, 'codium-server', 'bin', 'codium-server')));
-  assert.deepEqual(await readdir(dir), ['codium-server']);
+  assert.deepEqual((await readdir(dir)).sort(), [running, 'codium-server']);
+  await rm(path.join(dir, running), { recursive: true });
 
   // Installing again keeps the old folder beside the new one, never deleted.
   await writeFile(path.join(dir, 'codium-server', 'mine.txt'), 'kept');
@@ -103,11 +110,9 @@ test('Item 16: the AppImage\'s own copy installs through the same SHA-256 and co
   assert.deepEqual(await readdir(target), []);
   assert.deepEqual(await installEditorHost({ dir: target, download: [copy, good.sha256] }), { installed: path.join(target, 'codium-server') });
   assert.equal(JSON.parse(await readFile(path.join(target, 'codium-server', 'product.json'), 'utf8')).commit, EDITOR_COMMIT);
-  // The AppImage build ships it under that name, beside the daemon's node.
-  const linuxBuild = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).build.linux.extraResources;
-  assert.ok(linuxBuild.some(each => each.from === '.build/editor/reh.tar.gz' && each.to === 'editor/reh.tar.gz'));
-  const macBuild = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).build.mac.extraResources;
-  assert.ok(macBuild.some(each => each.from === '.build/editor/reh.tar.gz' && each.to === 'editor/reh.tar.gz'));
+  // Every installer ships it under that name, beside the daemon's node.
+  const { build } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  for (const system of ['linux', 'mac', 'win']) assert.ok(build[system].extraResources.some(each => each.from === '.build/editor/reh.tar.gz' && each.to === 'editor/reh.tar.gz'), system);
 });
 
 // The desktop on a fresh Linux install: no editor server. Dev Focus names it and offers Install; Install downloads the

@@ -439,6 +439,22 @@ enrollment mutation; a missing or different Origin is 403.
   against the name, so the address alone proves nothing.
   A linked machine says its own https address at each sync. A new one replaces the old only for a link that already had an
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
+- **Settings (threat model row O711).** With **Same settings on all my machines** on (off by default), linked machines
+  send each other their settings over the link's own sync, and each applies what the others changed. That includes the
+  Security switches: the agent lock, File protection, the warnings, the link question and the mode new chats start in.
+  So a linked machine can loosen these here. That is inside the trust zone above (code running as you on one machine can
+  already get a session on the other), but it now happens with no session here, so link only machines you trust alike.
+  - The time to delete archived chats is shared too. Turning the switch on or linking a machine never shortens it: the longest
+    time wins. A later change on any of them, shorter ones too, applies to all.
+  - The switch travels too: a linked machine can turn it on or off here. In P9's screens only this machine's own window
+    or a phone signed in to it can press it; a window signed in through a linked machine is refused.
+  - What crosses is a fixed list of keys in `apps/server/fleet-settings.mjs`. Each value goes through the same checks as
+    a press in Settings. One that fails, or a key this P9 does not know, is stored and passed on but never used here.
+  - No secret and no code crosses: a provider profile goes without its key or key command, and a profile that arrives
+    with another address drops the key saved here, so a kept key is never sent to a new address. Skills, scripts, Bento
+    files, folders and the usage ping stay on their machine.
+  - The newest change wins, by each machine's clock. A change dated more than a day ahead is refused.
+  - Unlinking the last machine turns it off.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
   let Remote Connect make one), and reaches the P9 there on its owner-only socket (on Windows its named
@@ -1356,6 +1372,21 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     leads to a second one. The helper's own mode is not changed in the window, and comes back
     before its next message is sent: that message sets the mode itself, and is not sent if the
     set fails.
+  - **A working helper is not stopped for it.** While the helper works, P9 makes a copy of the
+    helper from its last finished turn. Its agent forks its own session there; where it cannot,
+    gave no point there or refuses, the copy gets a new session and the chat's history up to that
+    turn as text, quoted and shortened, and its answer starts by saying so. The copy is
+    in no chat list and reachable by no agent, and it answers in the same
+    no-write turn: its approvals are rejected whatever mode the helper is in, and it has seen
+    nothing of the turn still running, which the question tells it. One copy serves every
+    question of that turn. For as long as it lives the copy stays in the no-write mode, P9's
+    changing tools refuse it, and a question its agent asks the user is cancelled. What the
+    helper's agent reads of it later is P9's line with the asker's words quoted. It is removed
+    with its agent process when the helper's turn ends or its agent stops (once it has answered
+    what it holds), at once when the helper is deleted, and at P9's next start. Where no
+    copy can be made, or the copy fails, the question waits for the turn's end as above: an
+    answer only ever comes from the helper or its copy. What the copy used is counted on the
+    helper. A sprint worker's chat is never copied.
   - **What it costs.** A helper that is stopped or has sat unused, and holds a large context,
     reads all of it again to answer. A stopped one is woken only as "Stopped chats" below says;
     one that is only idle answers without asking you, and closing it to questions stops that cost.
@@ -1366,6 +1397,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     every chat of its project.
   - **You can read it.** The question is in the helper's chat, marked as a question from the
     asking chat, and the answer is the helper's reply there; the asker's tool call holds both.
+    A copy's question and answer are one entry in the helper's back-lane line instead, and the
+    helper's agent reads the same words with its next message.
   Not covered: a question the helper's agent raises to you during that turn stays open, and a
   background task the helper starts and that outlives the turn runs in the helper's own mode.
 - **Linked chats.** You can link two chats, in any two projects, by naming one with `@` in a message to the other. Their
@@ -2659,7 +2692,7 @@ answers whichever screen the window loaded (https or http only).
 - **Pull request marks.** The pull request view marks likely personal info (home folders, email addresses, private network
   addresses, phone numbers, keys and your own words) in its description, comments and the diff's added lines. It is a
   hint, never a promise: it blocks nothing and says "It can miss things", and what was cut or not read is named as not
-  checked. The check runs in the page. Your words are kept on this machine (prefs `pr-words`, `GET`/`POST /pr-words`,
+  checked. The check runs in the page. Your words are kept on this machine, and on your linked machines while they share settings (prefs `pr-words`, `GET`/`POST /pr-words`,
   desktop and phone, at most 5,000 characters): no agent tool reads them, no log has them and GitHub is never sent them.
   Dismiss stops one mark counting in that pull request, on every device that opens this P9. P9 keeps only a SHA-256 of the mark and
   its whole line (prefs `pr-dismissed:<repo>#<number>`, `GET`/`POST /pr-dismissed`, the newest 2,000), so a changed line

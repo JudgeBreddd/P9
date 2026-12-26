@@ -1,6 +1,6 @@
---- a/dist/v1/acp-agent.js	2026-12-18 18:14:08.795672429 -0600
-+++ b/dist/v1/acp-agent.js	2026-12-18 18:14:08.808676938 -0600
-@@ -7462,7 +7462,7 @@
+--- a/dist/v1/acp-agent.js	2026-12-25 03:37:43.409163087 -0600
++++ b/dist/v1/acp-agent.js	2026-12-25 03:37:43.413963129 -0600
+@@ -7457,7 +7457,7 @@
          };
      }
      canUseTool(sessionId) {
@@ -9,7 +9,7 @@
              const session = this.sessions[sessionId];
              if (!session) {
                  return {
-@@ -7573,6 +7573,8 @@
+@@ -7572,6 +7572,8 @@
              });
              const response = await this.requestPermissionFromClient({
                  ...presentation,

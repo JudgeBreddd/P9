@@ -314,6 +314,9 @@ jobs:
       - name: Windows host and process-tree tests
         if: ${{ !cancelled() && !inputs.files }}
         run: node scripts/retry-once.mjs node --test test/windows-process-tree.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
+      - name: Windows rollback test
+        if: ${{ !cancelled() && !inputs.files }}
+        run: node scripts/retry-once.mjs node --test test/windows-rollback.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE
       - name: Windows memory guard test
         if: ${{ !cancelled() && !inputs.files }}
         run: node scripts/retry-once.mjs node --test test/own-programs.test.mjs *>&1 | Tee-Object -Append "$env:RUNNER_TEMP\evidence\tests.log"; exit $LASTEXITCODE

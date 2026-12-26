@@ -123,8 +123,10 @@ export const laneStart = (events, from) => from === null ? 0 : Math.min(events.f
 export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   const out = [], lane = [];
   // A reply is named by the agent that wrote it: in a switched chat, the ones above a divider by the agent it left.
+  // A fork's copied reply says its agent itself (by).
   const first = s.events.find(e => e.t === 'switched')?.from ?? s.agent;
   let author = NAMES[first] ?? first;
+  let ending = null; // the newest reply since the last message: where any reply can be forked (s.forks 'any'), the last one before each message is offered
   let front = null; // the chat agent's newest reply, where the back lane's line goes
   let newest = null; // the newest reply with no tool call or message after it: the one a fork can be cut at with no point from the agent
   let last = null; // that reply while later text would still join it (chat-events sameReply): a working agent may still add to it
@@ -132,6 +134,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   // copy of it in front).
   const asks = new Map(), open = [];
   for (const e of s.events) if (e.t === 'userAsk') asks.set(e.ask.id, e.ask);
+  const tooOld = s.events.findLast((e) => e.t === 'error' && / is too old for P9, which needs /.test(e.text));
   let steps = null;
   // A reply's visual pictures (s.pics, by the cursor of its turn's user message). ponytail: a reply whose user message is
   // not loaded yet takes the newest turn with pictures before it, so a turn of its own with none could show an older copy.
@@ -142,6 +145,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     if (!eventIds.has(e)) eventIds.set(e, `${s.id}:${++eventNo}`);
     const id = eventIds.get(e);
     if (!(e.t === 'tool' && e.sub) && e.t !== 'lane') last = null;
+    if (e.woken || e.t === 'user' && !(e.info && e.cur == null)) { if (ending?.cur != null && s.forks === 'any') ending.fork = true; ending = null; }
     if (e.t === 'tool' || e.woken || e.t === 'user' && !(e.info && e.cur == null)) newest = null; // a note (told, with no place in the chat's order) starts no turn
     if (e.t === 'tool') {
       // A failed or killed command's exit (helpers.mjs exitTag) leads its line, as the old screen's red tag, so a long command cut short still shows it.
@@ -189,16 +193,17 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
       const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && REPEAT].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = newest = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(e.fork && s.forks && e.cur > (s.switchedAt ?? 0) && !s.owed && { fork: true }), ...(e.forkAt != null && { forkAt: e.forkAt }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = newest = ending = { id, role: 'assistant', author: e.by ? NAMES[e.by] ?? e.by : author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(e.fork && s.forks && e.cur > (s.switchedAt ?? 0) && !s.owed && { fork: true }), ...(e.forkAt != null && { forkAt: e.forkAt }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
     else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && stamp(e.at)) });
     // An agent not signed in here: its error has the old screen's Sign in, which opens the setup wizard.
+    // tooOld: the agent's program is too old here; the newest such error has Update (updates-popover.tsx TooOld).
     // level colours it (an error red, a warning amber); restart: an agent asked for a restart of P9 (request_restart).
     // A switch to another agent: one line where it happened. div: its words (switch-store.mjs divider), once that has loaded.
     else if (e.t === 'switched') { author = NAMES[e.to] ?? e.to; if (div) out.push({ id, role: 'steps', switched: div(e), ...(e.at && stamp(e.at)) }); }
-    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.origin && { origin: e.origin }), ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
+    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.origin && { origin: e.origin }), ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e === tooOld && { tooOld: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
@@ -212,6 +217,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.filter(x => !old.includes(x)), dropped: !!old.length });
   // Fork is offered on the newest reply of a chat at rest whose agent can fork, and on each older reply its agent gave a point for.
   if (newest?.cur != null && newest.cur > (s.switchedAt ?? 0) && !s.owed && s.forks && !s.working && !s.pending) newest.fork = true;
+  if (ending?.cur != null && s.forks === 'any' && !s.working && !s.pending) ending.fork = true;
   // The reply still being written has no controls (NextApp's row under a message).
   if (s.working && last) last.writing = true;
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
@@ -235,7 +241,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
 // quiet: stopped or moved before anything was sent (the daemon's sent: false; a row without it is shown), so the list leaves it out until it is opened (the old panel's rule).
 const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && ['stopped', 'moved'].includes(c.state), agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, prWake: c.prWake, links: c.links ?? [], front: !!c.front, forks: !!c.forks, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, prWake: c.prWake, links: c.links ?? [], front: !!c.front, forks: c.forks ?? false, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
@@ -990,6 +996,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const loadProfiles = async () => { for (;;) { const r = await call('profiles', {}); if (stopped) return;
     if (r?.status === 200 && Array.isArray(r.body?.profiles)) { profiles = r.body.profiles; emit(); return; }
     if (r?.status && r.status < 500 && r.body?.error !== 'outcome-unknown') return; await pause(3000); } };
+  const onShared = () => void loadProfiles(); // another machine may have changed them (fleet-window.ts)
+  if (!peer) globalThis.addEventListener?.('p9:shared', onShared);
   // An empty chat's change to another agent, profile, folder or project: a new chat is made where it was and the empty
   // one goes (switch-store.mjs replace, which says how). Its start is here, in the click's own tick, so a message sent
   // meanwhile waits in the box and a second pick starts nothing; the rest loads with the switch. created: a create
@@ -1165,6 +1173,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         githubSeen = r.body.github;
         if (githubSeen) { card.githubMoved(); globalThis.dispatchEvent?.(new Event('p9-github-seen')); }
       }
+      // Same settings on all my machines (fleet-window.ts): this page follows the daemon's settings, and sends an edit made here.
+      if (!peer && r.body.fleet !== undefined) globalThis.dispatchEvent?.(new CustomEvent('p9-fleet', { detail: r.body.fleet }));
       // Some note was saved, here or on another device (or the daemon restarted): an open note box reads again.
       if (r.body.quickNotes !== notesSeen || again) { notesSeen = r.body.quickNotes; noteStamp++; emit(); }
       // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,
@@ -1793,7 +1803,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").
     start() { run(); call('newChatDefaults', {}).then(d => { if (!stopped && !starts && d?.status === 200 && d.body && typeof d.body === 'object') { starts = d.body; emit(); } }, () => {}); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('storage', onMarks); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('storage', onMarks); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('p9:shared', onShared); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

@@ -29,7 +29,7 @@ export default function AlertsPage() {
   const on = s.on && able() && !denied
   return (
     <div data-slot="settings-alerts" className="flex flex-col divide-y divide-border">
-      <Row title="Alerts on this device" note={!able() ? NOT_HERE : denied ? SAID_NO : on ? "On, even with P9 closed. Choose below which ones you get." : "Off. Turned on, this device shows a notification when a chat needs you, even with P9 closed."}>
+      <Row title="Alerts on this device" note={!able() ? NOT_HERE : denied ? SAID_NO : on ? "On, even with P9 closed. Choose below which ones you get. This screen only." : "Off. Turned on, this device shows a notification when a chat needs you, even with P9 closed. This screen only."}>
         {able() && !denied && <Button variant={on ? "outline" : "default"} size="sm" disabled={busy} onClick={() => run(on ? turnOff() : turnOn())}>{on ? "Turn off" : "Turn on alerts"}</Button>}
       </Row>
       {on && SWITCHES.map(([k, title, note]) => (

@@ -173,6 +173,32 @@ test('/next Fork: under the replies a fork can be cut at, opens the new chat wit
   assert.equal(await none.page.getByRole('button', { name: 'Fork from this reply' }).count(), 0);
   assert.deepEqual(none.errors, []);
 
+  // A daemon that starts a fork from the history where the agent cannot cut: on every turn's last reply, and the new
+  // chat's line says plainly what its agent got.
+  const any = await open(false, LIST.map(c => (c.id === A ? { ...c, forks: 'any' } : c)), history(false).filter(e => e.data?.sessionUpdate !== 'cursor_update'));
+  await forkIn(any.page, 'It is 4b33af2a.').waitFor();
+  assert.deepEqual([await forkIn(any.page, 'Let me look.').count(), await forkIn(any.page, 'Before it: 91c0de17.').count()], [0, 1]);
+  const text = made(F, 30, false);
+  text.events.at(-1).data.history = true;
+  await any.page.evaluate((a) => window.__answers.push(a), text);
+  await forkIn(any.page, 'It is 4b33af2a.').click();
+  const label = any.page.locator('[data-slot="chat-notice"]').filter({ hasText: 'Forked from' });
+  await label.waitFor();
+  assert.equal((await label.textContent()).replace('Open the original', ''), 'Forked from "Deploy check". The agent could not fork its own session here, so it gets the history above as text, shortened if it is long, not its full memory. The files are not copied: both chats work in the same folder.');
+  assert.ok(await inView(any.page));
+  await shot(any.page, 'msg-fork-history');
+  assert.deepEqual(any.errors, []);
+  // An agent that refused only at the first message: the fork's line made no such promise, so a line under the message says it.
+  const late = await open(false, LIST, history(true));
+  await late.page.evaluate((a) => window.__answers.push(a), made(F, 30, false));
+  await forkIn(late.page, 'It is 4b33af2a.').click();
+  await late.page.getByText('Forked from "Deploy check".', { exact: false }).waitFor();
+  await late.page.evaluate((e) => window.push(...e), [ev(40, F, 'user', { text: 'And who made it?' }), ev(41, F, 'from-history', { handover: 'x', late: true }), chunk(42, F, 'The release run did.'), ev(43, F, 'turn-end', { stopReason: 'end_turn' })]);
+  await late.page.getByText('The release run did.').waitFor();
+  assert.equal(await late.page.getByText('The agent could not fork its own session', { exact: false }).count(), 1);
+  await shot(late.page, 'msg-fork-history-late');
+  assert.deepEqual(late.errors, []);
+
   // Phone width: the button is big enough for a finger, and the line wraps inside the screen.
   const phone = await open(true, LIST, history(true));
   await forkIn(phone.page, 'Before it: 91c0de17.').waitFor();

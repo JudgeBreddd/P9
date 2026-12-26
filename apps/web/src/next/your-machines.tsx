@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Row } from "./settings"
+import { Box } from "./settings-core"
 import { MachineIcon } from "./machine-icon"
 import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type MachineEntry, type MachineCatalog } from "./machines.mjs"
 import { addLinkedPeers } from "./peer-auth.mjs"
@@ -28,6 +29,44 @@ const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric"
 
 // Said in place of the buttons in a window that another machine opened here through a link: this machine refuses it those.
 export const LINKED_WINDOW = "This page is signed in from a linked machine, so it can only look. To change devices or links, use this machine or a phone signed in to it."
+
+// One switch for every setting that follows the user (server fleet-settings.mjs). A P9 without it, or one this page can't
+// read, shows none. Read again with the links, as another machine can turn it too.
+function SameSettings({ chat, links }: { chat: NonNullable<ReturnType<typeof ownChat>>; links: LinkRecord[] }) {
+  const [on, setOn] = React.useState<boolean | null>(null)
+  const [ask, setAsk] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+  const [note, setNote] = React.useState("")
+  const working = React.useRef(false)
+  React.useEffect(() => {
+    let over = false
+    if (!working.current) chat("machineLink", { settings: null }).then((r: any) => { if (!over && !working.current) setOn(r?.status === 200 ? r.body.on === true : null) }, () => {})
+    return () => { over = true }
+  }, [chat, links])
+  if (on === null) return null
+  const turn = async (want: boolean) => {
+    working.current = true; setBusy(true); setNote("")
+    const r: any = await import("./fleet-window").then((m) => m.turnSettings(want)).catch(() => null)
+    working.current = false; setBusy(false); setAsk(false)
+    if (r?.status === 200) setOn(r.body.on === true); else setNote("P9 did not change that; try again in a moment.")
+  }
+  return (
+    <div data-slot="same-settings" className="flex flex-col">
+      <Box title="Same settings on all my machines" on={on} busy={busy} change={() => (on ? void turn(false) : setAsk(!ask))}
+        note={on ? "A setting changed on one linked machine changes on all of them. Off: each machine keeps what it has." : "Off: each machine keeps its own settings."} />
+      {ask && !on && (
+        <div role="group" aria-label="Same settings on all my machines" className="flex flex-wrap items-center gap-2 pb-2 text-sm">
+          <span className="min-w-0 flex-1 basis-48">Your other machines will use this machine's settings.</span>
+          <span className="ml-auto flex gap-2">
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setAsk(false)}>Cancel</Button>
+            <Button size="sm" disabled={busy} onClick={() => void turn(true)}>{busy ? "Turning on…" : "Turn on"}</Button>
+          </span>
+        </div>
+      )}
+      {note && <p role="alert" className="pb-2 text-xs text-destructive">{note}</p>}
+    </div>
+  )
+}
 
 export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const [cat, setCat] = React.useState<MachineCatalog | null>(null)
@@ -316,7 +355,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
               <MachineIcon icon={m.icon} kind={m.kind} className="size-4" />
               <span data-slot="machine-status" className={"text-xs font-medium " + statusClass}>{statusText}</span>
               {m.status === "connected" && (
-                <label title="Keeps this machine out of new-chat choices" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <label title="Keeps this machine out of new-chat choices, on this machine only" className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Checkbox
                     aria-label={"Hold " + m.name}
                     checked={m.hold}
@@ -339,6 +378,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         )
       })}
       {reads && <p className="py-1.5 text-xs text-muted-foreground">{LINKED_WINDOW}</p>}
+      {canLink && chat && links.length > 0 && <SameSettings chat={chat} links={links} />}
       {chat && requests.length > 0 && (
         <div data-slot="machine-link-requests" className="flex flex-col py-2">
           <p className="pb-1 text-xs font-medium">Waiting to link</p>
