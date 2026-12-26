@@ -256,7 +256,7 @@ test('cmdk\'s own dialog, left out of the build, is used by nothing', async () =
   // In that one file: one import from cmdk, and only the parts named here, so no other way to its dialog.
   const menu = await readFile(path.join(web, 'components/ui/command.tsx'), 'utf8');
   assert.equal(menu.match(/["']cmdk["']/g).length, 1, 'command.tsx imports cmdk once');
-  const left = menu.replace(/(import \{ Command as |<\/?|typeof )CommandPrimitive(\.(Input|List|Empty|Group|Separator|Item))?(?=[\s>])/g, '');
+  const left = menu.replace(/(import \{ useCommandState, Command as |<\/?|typeof )CommandPrimitive(\.(Input|List|Empty|Group|Separator|Item))?(?=[\s>])/g, '');
   assert.ok(!left.includes('CommandPrimitive'), 'command.tsx uses a part of cmdk not in this list; for a dialog use CommandDialog');
   // Each package's block in the lockfile's snapshots, and whether it lists Radix's dialog.
   const lock = (await readFile(path.join(root, 'pnpm-lock.yaml'), 'utf8')).replaceAll('\r\n', '\n');

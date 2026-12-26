@@ -1,5 +1,4 @@
 import * as React from "react"
-import { useCommandState } from "cmdk"
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -19,6 +18,7 @@ import {
   CommandItem,
   CommandList,
   CommandSeparator,
+  useCommandState,
 } from "@/components/ui/command"
 import {
   Popover,

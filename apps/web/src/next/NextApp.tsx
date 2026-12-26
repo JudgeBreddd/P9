@@ -2059,8 +2059,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The scroller shows the chat: Chat Focus, or Dev with the chat beside the editor. Mission (and a phone's Dev) draw their
   // page in it, and Dev without the chat hides it; either way the reader's place waits for the chat to show again.
   const chatShown = snap.focus === "dev" && !isPhone ? devChat : snap.focus === "chat"
-  // The project whose page is shown with no chat of it open: the header names it, not the chat behind the page.
-  const pageOnly = projectPage && isLive && !page && projectPage !== activeChat?.projectId ? snap.projects.find((x: { id: string }) => x.id === projectPage) : undefined
+  // The project whose page is shown with no chat open: the header names it. An open chat keeps its header, the way back to it.
+  const pageOnly = projectPage && isLive && !page && !snap.activeChatId ? snap.projects.find((x: { id: string }) => x.id === projectPage) : undefined
   const threadShown = chatShown && !page && !projectPage // a page drawn in the scroller keeps its own place
   // An empty chat greets; on a desktop its message box waits in the middle, under the greeting.
   const { empty: emptyChat, middle: boxMiddle, greeting, dock: dockRef } = useWelcome(activeChat?.id ?? "", messageCount,
