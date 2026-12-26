@@ -342,6 +342,7 @@ case "$*" in
   "release edit"*) [ -z "$EDIT_FAILS" ] || exit 1 ;;
   "release list"*) echo "$RELEASES" ;;
   api*releases?per_page*) [ -z "$API_DOWN" ] || exit 1; echo "$STATE" ;;
+  api*matching-refs*) [ "$TAG_REF" != unreadable ] || exit 1; echo "$TAG_REF" ;;
   api*...main*) echo "$ON_MAIN" ;;
   api*compare*) echo "$COMPARE" ;;
   api*/commits/*) echo "$BASE" ;;
@@ -413,13 +414,14 @@ test('publish: an already public release is only checked; a draft goes out only 
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
   const [block] = runBlocks(yaml, 'publish-check');
   const releases = list => JSON.stringify(list.map(([tagName, isDraft]) => ({ tagName, isDraft })));
-  const go = async ({ tagged, ...env }) => {
+  const go = async ({ tagged, keepsTags, ...env }) => {
     // The step commits and pushes, so it runs in a scratch repo with a bare origin.
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-publish-')), work = path.join(dir, 'work'), origin = path.join(dir, 'origin.git');
     const git = (...args) => run('git', args, { cwd: work }).then(r => r.stdout.trim());
     try {
       await fakeGh(dir);
       await run('git', ['init', '-q', '--bare', origin]);
+      if (keepsTags) await writeFile(path.join(origin, 'hooks/update'), '#!/bin/bash\n[[ $3 != 000000* ]]\n', { mode: 0o755 }); // refuses a delete
       await run('git', ['init', '-q', work]);
       await mkdir(path.join(work, 'scripts')); await mkdir(path.join(work, 'apps/web/src'), { recursive: true });
       for (const file of ['nightly.mjs', 'candidate-version.mjs']) await copyFile(path.join(root, 'scripts', file), path.join(work, 'scripts', file));
@@ -465,6 +467,8 @@ test('publish: an already public release is only checked; a draft goes out only 
   // Publishing failed: the tag comes off a release that is still a draft, and stays on one that went public or can't be read.
   const refused = await go({ ...draft, EDIT_FAILS: '1', AFTER: 'true' });
   assert.deepEqual([refused.code, refused.after], [1, '']); assert.match(refused.stdout, /its tag was taken off again/);
+  const stuck = await go({ ...draft, keepsTags: true, EDIT_FAILS: '1', AFTER: 'true' });
+  assert.equal(stuck.code, 1); assert.ok(stuck.after); assert.match(stuck.stdout, /its tag could not be taken off/);
   const lost = await go({ ...draft, EDIT_FAILS: '1', AFTER: 'false' });
   assert.equal(lost.code, 0); assert.ok(lost.after);
   const unknown = await go({ ...draft, EDIT_FAILS: '1', AFTER: 'unreadable' });
@@ -505,6 +509,10 @@ test('a failed run reports each job\'s result and the release state it read, nev
   const down = await go({ API_DOWN: '1' }), draft = await go({ STATE: 'true https://example.invalid/r' });
   assert.match(down.out, new RegExp(`${results}Release v0\\.1\\.9-beta\\.23's state could not be read; look before deleting anything`));
   for (const { calls } of [down, draft]) assert.ok(!calls.some(call => call.includes('git/refs')), 'a failed nightly gets no tag');
+  // Publish was cut off after its tag push: the tag is named, and nobody is told that deleting the draft frees the number.
+  const left = await go({ STATE: 'true https://example.invalid/r', TAG_REF: 'refs/tags/v0.1.9-beta.23' });
+  assert.match(left.out, /its tag exists, so installed nightlies get an update error: rerun the failed jobs\./); assert.doesNotMatch(left.out, /used again/);
+  assert.match((await go({ STATE: 'true https://example.invalid/r', TAG_REF: 'unreadable' })).out, /Whether its tag exists could not be read\./);
   // An installer retry refused on a public release: the results say installers failed, the state says public; no feed blame.
   const pub = await go({ STATE: 'false https://example.invalid/r' });
   assert.match(pub.out, new RegExp(`${results}Release v0\\.1\\.9-beta\\.23 \\(https://example\\.invalid/r\\) is public\\. `));

@@ -295,7 +295,14 @@ jobs:
             case "$state" in
               '') left="No release $TAG exists" ;;
               false*) left="Release $TAG (${state#false }) is public" ;;
-              *) left="Draft $TAG (${state#true }) stays unpublished and holds its number; deleted by hand, its number is used again" ;;
+              *) left="Draft $TAG (${state#true }) stays unpublished and holds its number; deleted by hand, its number is used again"
+                # Publish pushes the tag seconds before the release; cut off in between, the tag is still there.
+                tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" -q ".[] | select(.ref == \"refs/tags/$TAG\") | .ref") || tag=unknown
+                case "$tag" in
+                  '') ;;
+                  unknown) left="$left. Whether its tag exists could not be read" ;;
+                  *) left="Draft $TAG (${state#true }) stays unpublished but its tag exists, so installed nightlies get an update error: rerun the failed jobs" ;;
+                esac ;;
             esac
           fi
           echo "::error::Nightly ${TAG:-(no version)} failed: $RESULTS. $left. The next run takes the next free number."
