@@ -1713,16 +1713,22 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
     if (d.text !== line || d.wide > 0 || d.tall > 0) cut.push({ width, label: 'the description', ...d });
   }
   assert.deepEqual(cut, [], 'nothing is cut off at 360 or 390');
-  // A refused save says so under the description, on the screen, and puts the saved text back.
+  // A refused save says so under the description, on the screen, and keeps the text in the box; Escape puts the saved text back.
   await page.setViewportSize({ width: 360, height: 844 });
   await page.route('**/projects/' + id, (r) => r.request().method() === 'GET' ? r.fallback() : r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"request-refused"}' }));
-  await about.fill('Not kept');
+  await about.fill('Beds, pots and the greenhouse by the shed');
   await about.press('Enter');
-  const note = page.locator('[data-slot="project-page"] [role="status"]').filter({ hasText: 'Not saved' });
+  const note = page.locator('[data-slot="project-page"] [role="status"]').filter({ hasText: /^Not saved/ });
   await note.waitFor({ timeout: 10000 });
   const at = await note.boundingBox(), box = await about.boundingBox();
   assert.ok(at.x >= 0 && at.x + at.width <= 360 && at.y >= box.y + box.height, 'the note is under the description, on the screen: ' + JSON.stringify({ at, box }));
+  assert.equal(await about.inputValue(), 'Beds, pots and the greenhouse by the shed', 'the refused text is still in the box');
+  const kept = page.locator('[data-slot="project-kept"]'), keptAt = await kept.boundingBox();
+  assert.ok(keptAt && keptAt.x >= 0 && keptAt.x + keptAt.width <= 360, 'it says the text is not saved yet, on the screen: ' + JSON.stringify(keptAt));
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `project-kept-phone-${dark ? 'dark' : 'light'}`); }
+  await about.press('Escape');
   assert.equal(await about.inputValue(), line, 'the saved text is back');
+  await kept.waitFor({ state: 'detached' });
   await page.unroute('**/projects/' + id);
   await page.setViewportSize({ width: 390, height: 844 });
   const pj = page.locator('[data-slot="project-page"] section[aria-labelledby="pj-instr"]');

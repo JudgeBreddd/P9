@@ -692,6 +692,22 @@ test('/next: a macro, the goal line and a chat row whose code did not load say s
   assert.deepEqual(errors, []);
 });
 
+test('/next: the Goal box waits for a composing keyboard: Enter and Escape are its own until the word is taken', { timeout: 60000 }, async (t) => {
+  const { page, errors, sent } = await clickPage(t, (route) => route.continue());
+  const goal = page.getByRole('textbox', { name: 'Goal' });
+  const bad = [];
+  for (const key of ['Enter', 'Escape']) for (const how of [{ isComposing: true }, { keyCode: 229 }]) { // Safari marks it only by keyCode 229
+    await goal.fill('Ship 0.3');
+    await goal.evaluate((n, init) => n.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })), { key, ...how });
+    if (!(await goal.evaluate((n) => document.activeElement === n)) || await goal.inputValue() !== 'Ship 0.3') bad.push({ key, ...how, value: await goal.inputValue() });
+  }
+  assert.deepEqual(bad, [], 'a composing key left the box or dropped its text');
+  assert.deepEqual(await sent(), [], 'nothing was saved');
+  await goal.press('Enter');
+  await page.waitForFunction(() => window.sent.includes('goalLine'), null, { timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
 test('/next: a page left open across an update still archives a chat, its click code loaded after the first paint', { timeout: 60000 }, async (t) => {
   const { page, errors, archive } = await clickPage(t, (route) => route.continue());
   const code = () => page.evaluate(() => performance.getEntriesByType('resource').find(e => /\/store-clicks[-.]/.test(e.name) && e.responseEnd)?.startTime ?? null);

@@ -28,6 +28,7 @@ export function GoalLine({ chatId, goal, onSave, className }: { chatId: string; 
         value={draft ?? goal}
         onChange={(e) => setDraft(e.target.value === goal ? null : e.target.value)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return // the keyboard's own key: it takes or drops the word (229: Safari)
           if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur() }
           if (e.key === "Escape") { e.stopPropagation(); skip.current = true; setDraft(null); e.currentTarget.blur() }
         }}

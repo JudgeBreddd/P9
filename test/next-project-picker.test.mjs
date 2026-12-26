@@ -238,3 +238,102 @@ test('/next: a project\'s description keeps its line breaks, takes 4,000 charact
   }
   assert.deepEqual(bad, []);
 });
+
+test('/next: a project\'s name and description keep what was typed while a save is out and when it is refused, and Shift+Enter adds a line', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const bad = []; // every fault, so one run shows them all
+  const check = (ok, what) => { if (!ok) bad.push(what); };
+  const open = async (options = { viewport: { width: 1440, height: 900 } }) => {
+    const page = await (await browser.newContext(options)).newPage();
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', (e) => bad.push('page error: ' + e.message));
+    await page.addInitScript(() => {
+      const project = { id: 'p1', name: 'Garden', about: 'Beds', archived: false, work: { kind: 'p9', folder: null }, found: true, agentFiles: [], instructions: '', files: [], sprints: [] };
+      window.saves = []; window.held = []; // hold: each answer waits in held; refuse: P9 cannot save
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [project] } };
+        if (action === 'project') return { status: 200, body: { project: { ...project } } };
+        if (action === 'updateProject') {
+          const { id, op, ...fields } = body; window.saves.push(fields);
+          if (window.refuse) return { status: 500, body: { error: 'busy' } };
+          Object.assign(project, fields);
+          const answer = { status: 200, body: { project: { ...project } } };
+          return window.hold ? new Promise((r) => window.held.push(() => r(answer))) : answer;
+        }
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const show = async () => {
+      await page.getByRole('button', { name: 'Switch project' }).click({ timeout: 15000 });
+      await page.getByRole('button', { name: "Open Garden's page", exact: true }).click();
+      await page.getByLabel('What it is about').waitFor();
+    };
+    return { page, show, about: page.getByLabel('What it is about'), name: page.getByLabel('Project name'), saves: () => page.evaluate(() => window.saves),
+      sent: (n) => page.waitForFunction((n) => window.saves.length === n, n), answer: async (i) => { await page.evaluate((i) => window.held[i](), i); await page.waitForTimeout(200); } };
+  };
+  const here = (el) => el.evaluate((n) => document.activeElement === n);
+  const kept = (page) => page.locator('[data-slot="project-kept"]');
+
+  // Typed while the save before it is out: still there when that save is answered, and saved in its turn.
+  {
+    const { page, show, about, name, saves, sent, answer } = await open();
+    await show(); await page.evaluate(() => { window.hold = true; });
+    await about.fill('Beds and pots'); await about.press('Enter'); await sent(1);
+    await about.press('ControlOrMeta+End'); await about.pressSequentially(' and more');
+    await answer(0);
+    check(await about.inputValue() === 'Beds and pots and more', 'the answer to an earlier save left ' + JSON.stringify(await about.inputValue()));
+    check(await here(about), 'the answer took the cursor');
+    await about.fill('Beds and pots and more'); await about.press('Enter'); await sent(2); await answer(1);
+    check((await saves()).at(-1).about === 'Beds and pots and more', 'then saved ' + JSON.stringify((await saves()).at(-1)));
+    // Two saves out, the older one answered last: the newer text stays.
+    await name.fill('Garden 1'); await name.press('Enter'); await sent(3);
+    await name.fill('Garden 2'); await name.press('Enter'); await sent(4);
+    await answer(3); await answer(2);
+    check(await name.inputValue() === 'Garden 2', 'an older answer that came last left ' + JSON.stringify(await name.inputValue()));
+    check(!(await kept(page).count()), 'nothing is said to be unsaved once all is saved');
+    await page.close();
+  }
+  // Refused: the text stays, says so, is there after the page was closed, and is sent again.
+  {
+    const { page, show, about, name, saves, sent } = await open();
+    await show(); await page.evaluate(() => { window.refuse = true; });
+    const text = 'Beds by the fence\n' + 'and what to plant after the last frost. '.repeat(20).trim();
+    await about.fill(text); await about.press('Enter'); await sent(1); await page.waitForTimeout(300);
+    check(await about.inputValue() === text, 'a refused save left ' + JSON.stringify(await about.inputValue()));
+    check(/^The description is kept here, not saved yet\./.test(await kept(page).innerText({ timeout: 500 }).catch(() => '')), 'a kept description is not said');
+    await page.locator('[data-slot="project-page"]').getByRole('button', { name: 'Done', exact: true }).click();
+    await about.waitFor({ state: 'detached' }); await show();
+    check(await about.inputValue() === text, 'after the page was closed the box held ' + JSON.stringify(await about.inputValue()));
+    check(await kept(page).count() === 1, 'the next visit does not say it is unsaved');
+    await page.evaluate(() => { window.refuse = false; });
+    await about.focus(); await about.press('Enter'); await page.waitForTimeout(300);
+    check((await saves()).length === 2 && (await saves())[1].about === text, 'Enter sent again ' + JSON.stringify((await saves()).slice(1)));
+    check(!(await kept(page).count()), 'still said to be unsaved after it was saved');
+    // Escape lets a refused name go; an emptied one goes back by itself.
+    await page.evaluate(() => { window.refuse = true; });
+    await name.fill('Orchard'); await name.press('Enter'); await page.waitForTimeout(300);
+    check(await name.inputValue() === 'Orchard', 'a refused name left ' + JSON.stringify(await name.inputValue()));
+    await name.focus(); await name.press('Escape'); await page.waitForTimeout(100);
+    check(await name.inputValue() === 'Garden' && !(await kept(page).count()) && !(await page.getByText('Not saved', { exact: false }).count()), 'Escape did not put the saved name back and clear its words');
+    await name.fill(''); await name.press('Enter');
+    check(await name.inputValue() === 'Garden', 'an emptied name did not go back');
+    await page.close();
+  }
+  // Shift+Enter: a new line in the description, not in the name, and not on a touch screen, where a capital at the start
+  // of a sentence can hold Shift down by itself.
+  for (const touch of [false, true]) {
+    const { page, show, about, name, saves } = await open(touch ? { viewport: { width: 1024, height: 900 }, hasTouch: true, isMobile: true } : undefined);
+    await show(); await about.focus(); await about.press('ControlOrMeta+End'); await about.press('Shift+Enter'); await page.waitForTimeout(100);
+    if (touch) { check(!(await here(about)) && await about.inputValue() === 'Beds', 'Shift+Enter on a touch screen did not leave the box'); await page.close(); continue; }
+    check(await here(about) && await about.inputValue() === 'Beds\n', 'Shift+Enter in the description left ' + JSON.stringify(await about.inputValue()));
+    await about.focus(); await about.pressSequentially('Pots'); await about.press('Enter'); await page.waitForTimeout(200);
+    check(!(await here(about)) && (await saves()).at(-1)?.about === 'Beds\nPots', 'then Enter saved ' + JSON.stringify(await saves()));
+    await name.focus(); await name.press('Shift+Enter');
+    check(!(await here(name)), 'Shift+Enter did not leave the name');
+    await page.close();
+  }
+  assert.deepEqual(bad, []);
+});
