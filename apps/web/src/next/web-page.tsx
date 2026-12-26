@@ -98,7 +98,7 @@ export function WebTab({ tab, openLink }: { tab: Tab; openLink: (url: string) =>
 export function WebOffer({ text }: { text: string }) {
   const [room, setRoom] = React.useState(true)
   const url = (pageUrl(text.trim()) ?? previewUrl(text.trim())?.url)?.href, local = !!url && LOCAL.test(url)
-  if (!url) return <p data-slot="web-offer" className="my-2 text-xs text-muted-foreground">An offered web page was left out: its address is not a plain https one.</p>
+  if (!url) return <p data-slot="web-offer" className="my-2 text-xs text-muted-foreground">An offered web page was left out: its address is neither a plain https one nor on localhost.</p>
   const here = (e: React.MouseEvent) => { if (e.isTrusted) setRoom(!dispatchEvent(new CustomEvent("p9-web-open", { detail: url, cancelable: true }))) }
   const out = (e: React.MouseEvent) => { if (e.isTrusted) void Promise.resolve().then(() => (p9()?.openLink ?? openTab)(url)).catch(() => {}) }
   return (

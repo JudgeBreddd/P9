@@ -1243,7 +1243,7 @@ test('/next: a live preview is a full-height tab with the desktop view over its 
   await cards();
   await page.locator('[data-macro-id="m-docs"] [data-slot="macro-preview"]').click();
   await side.getByRole('tab', { name: 'Docs', selected: true }).waitFor();
-  await area.getByText("The server only opens a saved macro's preview address. Save the macro's preview URL, then Reload.").waitFor();
+  await area.getByText(/^The P9 there does not open this address\. Either the port is one of P9's own, or that P9 is older/).waitFor();
   assert.ok(await page.evaluate(() => window.asks.some(a => a.url === 'http://localhost:9000/' && a.reload)), 'the new address is loaded');
   assert.equal((await last()).visible, false, 'a refused page leaves no view over the panel');
   await side.getByRole('tab', { name: 'Docs' }).press('Delete');
