@@ -379,6 +379,7 @@
   "whats-new.test.mjs": 1,
   "window-devices.test.mjs": 45,
   "windows-process-tree.test.mjs": 1,
+  "windows-rollback.test.mjs": 1,
   "windows-terminal.test.mjs": 1,
   "work-queue-next.test.mjs": 1,
   "work-queue.test.mjs": 1,

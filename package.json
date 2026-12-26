@@ -237,6 +237,10 @@
         {
           "from": ".build/node-win/node.exe",
           "to": "daemon/node.exe"
+        },
+        {
+          "from": ".build/editor/reh.tar.gz",
+          "to": "editor/reh.tar.gz"
         }
       ]
     },
