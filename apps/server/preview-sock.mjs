@@ -6,7 +6,8 @@
 //     carries it. connect is joinHere (a test points it elsewhere, as here the page and the proxy share one machine).
 //   previewProxy(socket, host, port): the desktop's end, a SOCKS5 listener on 127.0.0.1 at a random port, set as the proxy
 //     of the preview's own session only (preview-ipc.mjs). It carries a connection to exactly that host and port, and only
-//     from this OS user (Linux). close() ends the listener and every connection it carried.
+//     from this OS user (Linux). out(client, ask, hold) takes a connection to anywhere else; without it that is refused.
+//     close() ends the listener and every connection it carried.
 //   askPreview(socket, host, port, signal): one connection that only asks: 'ok', 'down', 'refused', or null when nothing
 //     answered or signal was aborted.
 import net from 'node:net';
@@ -123,7 +124,7 @@ export function socksRequest(client) {
   });
 }
 
-export function previewProxy(socket, host, port, uid = process.getuid?.()) {
+export function previewProxy(socket, host, port, uid = process.getuid?.(), out = null) {
   const open = new Set();
   const hold = (s) => { open.add(s); s.on('close', () => open.delete(s)); return s; };
   const listener = net.createServer(async (client) => {
@@ -132,7 +133,7 @@ export function previewProxy(socket, host, port, uid = process.getuid?.()) {
     const ask = await socksRequest(client);
     if (!ask) return client.destroy();
     if (!ask.connect) return client.end(reply(7));
-    if (ask.host !== host || ask.port !== port) return client.end(reply(2));
+    if (ask.host !== host || ask.port !== port) return out ? out(client, ask, hold) : client.end(reply(2));
     const far = hold(net.connect(socket));
     far.on('error', () => client.destroy());
     far.write(host + ' ' + port + '\n');

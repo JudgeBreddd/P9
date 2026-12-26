@@ -419,7 +419,9 @@ test('Server mode preview in the window: a typed address opens; its page reaches
     return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
   }), s = await stage(remote), call = macroCall(remote), mcp = await mcpPort(remote);
   const hits = [], other = createServer((req, res) => { hits.push(req.headers.host + req.url); res.setHeader('access-control-allow-origin', '*'); res.end('secret'); });
-  await new Promise(resolve => other.listen(0, '127.0.0.1', resolve));
+  await new Promise(resolve => other.listen(0, '0.0.0.0', resolve)); // on this computer's network too
+  const lan = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal)?.address;
+  assert.ok(lan, 'no network address here to try');
   const secret = other.address().port, page0 = createServer((req, res) => {
     if (req.url === '/away') { res.writeHead(302, { location: `http://localhost:${secret}/redirect` }); return res.end(); }
     if (req.url === '/frame') { res.writeHead(302, { location: `http://127.0.0.1:${secret}/frame-redirect` }); return res.end(); }
@@ -458,7 +460,7 @@ test('Server mode preview in the window: a typed address opens; its page reaches
   if (process.env.CI !== 'true') { await page.waitForTimeout(400); console.log('P9_SHOT local-page-remote ' + (await page.screenshot()).toString('base64')); }
   // Its own port answers; no other does, by any name, nor P9's two.
   assert.equal(await inView(`fetch('/x').then(r => r.status)`), 200);
-  const tries = [secret, mcp, remote.phone].flatMap(p => ['localhost', '127.0.0.1', '[::1]', 'foo.localhost', '127.0.0.2'].map(h => `http://${h}:${p}/`));
+  const tries = [secret, mcp, remote.phone].flatMap(p => ['localhost', '127.0.0.1', '[::1]', 'foo.localhost', '127.0.0.2', '0.0.0.0', lan, os.hostname()].map(h => `http://${h}:${p}/`));
   const got = await inView(`Promise.all(${JSON.stringify(tries)}.flatMap(u => [
     fetch(u + 'fetch', { mode: 'no-cors', signal: AbortSignal.timeout(4000) }).then(() => 'reached ' + u, () => null),
     fetch(u + 'post', { method: 'POST', mode: 'no-cors', body: '{}', signal: AbortSignal.timeout(4000) }).then(() => 'posted ' + u, () => null),
@@ -471,6 +473,11 @@ test('Server mode preview in the window: a typed address opens; its page reaches
   await inView(`location.href = 'http://localhost:${secret}/moved'; 1`); await page.waitForTimeout(1500);
   assert.ok(await at(url), 'the page left its address');
   assert.deepEqual(hits, [], 'another service there was asked');
+  // A macro's page, whose address the user saved, still loads this computer's network (a dev page's own API there).
+  await page.evaluate(u => window.p9.preview({ visible: true, url: u, macro: true, x: 700, y: 100, width: 300, height: 300 }), url);
+  await until(async () => (await inView('document.body.innerText').catch(() => '')) === 'Dev page', 'the macro\'s page did not open');
+  assert.equal(await inView(`fetch('http://${lan}:${secret}/api').then(r => r.text(), () => 'nothing')`), 'secret');
+  assert.deepEqual(hits, [lan + ':' + secret + '/api']);
   // P9's own port, typed: refused in words, no view.
   await type('127.0.0.1:' + mcp + '/mcp');
   await page.locator('[data-slot="preview-note"]', { hasText: 'one of P9\'s own' }).waitFor({ timeout: 15000 });

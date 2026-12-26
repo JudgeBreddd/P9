@@ -98,6 +98,15 @@ test('the preview view denies permissions, popups and other origins, opens only 
     assert.equal(await inView('localStorage.getItem("k")'), null, 'the last open\'s storage was kept');
   });
 
+  await t.test('a page that comes back by itself loads only on the machine it was opened on; the user\'s Reload opens it here', async () => {
+    await ask({ url: null }); await until(async () => !(await view()), 'the view outlived its close');
+    for (const on of ['test-host', null]) assert.deepEqual(await ask({ ...at, on }), { error: 'preview-moved' }, String(on));
+    await page.waitForTimeout(500); assert.equal(await view(), null, 'it loaded');
+    assert.equal((await ask({ ...at, on: 'test-host', reload: true })).on, ''); await until(view, 'Reload did not open it');
+    await ask({ url: null }); await until(async () => !(await view()), 'the view outlived its close');
+    assert.equal((await ask({ ...at, on: '' })).ok, true); await until(view, 'opened here before: it comes back');
+  });
+
   await t.test('a reload of the window ends the view', async () => {
     await page.reload(); await ready();
     await until(async () => !(await view()), 'the view outlived a reload of the window');

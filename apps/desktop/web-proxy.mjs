@@ -35,36 +35,41 @@ export function publicAddress(address) {
 /** A name only a home or office network answers: refused before any lookup. */
 export const homeName = (host) => { const h = host.toLowerCase().replace(/\.$/, ''); return !h.includes('.') || /\.(local|localhost|localdomain|lan|home|internal|intranet|private|corp|arpa|ts\.net)$/.test(h); };
 
-// refused(host): a connection was refused because it leads home.
-export function webProxy(refused = () => {}) {
+// One connection a page asked for (ask, from socksRequest), joined to a public address or refused. hold(socket) keeps count
+// of what is open; refused(host): it was refused because it leads home. Also a remote preview's other hosts (preview-ipc.mjs).
+export async function goOut(client, ask, hold, refused = () => {}) {
+  if (!ask.connect) return client.end(reply(7));
+  const no = () => { refused(ask.host); client.end(reply(2)); };
+  let to;
+  if (net.isIP(ask.host)) to = [{ address: ask.host, family: net.isIP(ask.host) }];
+  else if (homeName(ask.host)) return no();
+  else to = await new Promise((resolve) => dns.lookup(ask.host, { all: true }, (error, list) => resolve(error ? [] : list)));
+  if (client.destroyed) return;
+  if (!to.length) return client.end(reply(4));
+  if (!to.every((a) => publicAddress(a.address))) return no(); // one private answer among them is enough
+  // host is only a word here: the addresses are the checked ones, and nothing is looked up again.
+  const far = hold(net.connect({ host: 'checked.invalid', port: ask.port, autoSelectFamily: true, lookup: (_host, _options, done) => done(null, to) }));
+  const cut = () => far.destroy();
+  client.once('close', cut);
+  const failed = () => client.end(reply(5));
+  far.once('error', failed);
+  far.once('connect', () => {
+    far.off('error', failed); // from here on the bytes are the page's own
+    client.off('close', cut);
+    client.write(reply(0));
+    if (ask.rest.length) far.write(ask.rest);
+    client.pipe(far).pipe(client); tie(client, far); tie(far, client);
+  });
+}
+
+export function webProxy(refused) {
   const open = new Set();
   const hold = (s) => { open.add(s); s.on('close', () => open.delete(s)); return s; };
   const listener = net.createServer(async (client) => {
     hold(client).on('error', () => {});
     const ask = await socksRequest(client);
     if (!ask) return client.destroy();
-    if (!ask.connect) return client.end(reply(7));
-    const no = () => { refused(ask.host); client.end(reply(2)); };
-    let to;
-    if (net.isIP(ask.host)) to = [{ address: ask.host, family: net.isIP(ask.host) }];
-    else if (homeName(ask.host)) return no();
-    else to = await new Promise((resolve) => dns.lookup(ask.host, { all: true }, (error, list) => resolve(error ? [] : list)));
-    if (client.destroyed) return;
-    if (!to.length) return client.end(reply(4));
-    if (!to.every((a) => publicAddress(a.address))) return no(); // one private answer among them is enough
-    // host is only a word here: the addresses are the checked ones, and nothing is looked up again.
-    const far = hold(net.connect({ host: 'checked.invalid', port: ask.port, autoSelectFamily: true, lookup: (_host, _options, done) => done(null, to) }));
-    const cut = () => far.destroy();
-    client.once('close', cut);
-    const failed = () => client.end(reply(5));
-    far.once('error', failed);
-    far.once('connect', () => {
-      far.off('error', failed); // from here on the bytes are the page's own
-      client.off('close', cut);
-      client.write(reply(0));
-      if (ask.rest.length) far.write(ask.rest);
-      client.pipe(far).pipe(client); tie(client, far); tie(far, client);
-    });
+    await goOut(client, ask, hold, refused);
   });
   const close = () => { listener.close(); for (const s of open) s.destroy(); };
   return new Promise((resolve, reject) => {

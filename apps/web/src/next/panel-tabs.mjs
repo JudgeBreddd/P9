@@ -32,6 +32,8 @@ export const panelTabs = {
     const next = { ...old, ...tab, at: (quiet && old ? old.at : tab.at) ?? old?.at, fresh: behind };
     put(chat, { tabs: old ? was.tabs.map((t) => (t === old ? next : t)) : [...was.tabs, next], front: behind ? was.front : tab.id, open: true });
   },
+  /** The machine a preview's page was opened on (the remote's name, '' for this computer): the tab loads by itself only there. */
+  openedOn(chat, id, on) { const was = this.of(chat); if (was.tabs.some((t) => t.id === id && t.on !== on)) put(chat, { ...was, tabs: was.tabs.map((t) => (t.id === id ? { ...t, on } : t)) }); },
   front(chat, id) { const was = this.of(chat); if (was.tabs.some((t) => t.id === id)) put(chat, { tabs: was.tabs.map((t) => (t.id === id && t.fresh ? { ...t, fresh: false } : t)), front: id, open: true }); },
   /** Closes a tab; the one after it comes to the front, and with the last one the panel closes. */
   close(chat, id) {
@@ -74,6 +76,9 @@ globalThis.window?.addEventListener?.('p9-file-moved', (e) => panelTabs.fileMove
 
 // The addresses previewUrl takes, told from a web page's without loading it.
 export const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|$)/;
+/** The machine a chat is on when that is not the one this window's P9 runs on, whose localhost a preview is; else ''. A chat's
+ * machine that is not in the list is taken as another one. */
+export const farMachine = (chat, machines) => (chat?.machineId && !machines?.some((m) => m.id === chat.machineId && m.local) ? chat.machineName || 'another machine' : '');
 let asked = Date.now();
 /** What a tab is asked to show; n tells one asking from the last, so the same line or folder is gone to again. */
 const at = (what) => ({ ...what, n: ++asked });

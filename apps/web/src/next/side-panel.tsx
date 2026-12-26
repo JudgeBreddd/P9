@@ -17,7 +17,7 @@ import { changeDiff } from "./live-card.mjs"
 import { fileTab, localTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
 import { InTab } from "./view-frame"
 
-export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change" | "preview" | "web"; name?: string; path?: string; n?: number; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
+export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change" | "preview" | "web"; name?: string; path?: string; n?: number; on?: string; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
 export type SideTabs = { tabs: SideTab[]; front: string | null; open: boolean }
 
 const GithubOne = lazy(() => import("./github-reference-dialog"), "GithubOne")
@@ -109,9 +109,9 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
     if (url) {
       // On a remote P9, or in another machine's browser, the address is not this computer's: here it would be another page, or none.
       const here = !p.files.host && ("p9" in window || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname))
-      return <PreviewTab key={tab.at?.n} url={url} tab={{ chat, id: tab.id, n: tab.at?.n }} browse={here ? () => p.openLink(url) : undefined} />
+      return <PreviewTab key={tab.at?.n} url={url} tab={{ chat, id: tab.id, n: tab.at?.n, on: tab.on }} host={p.files.host} browse={here ? () => p.openLink(url) : undefined} />
     }
-    if (tab.kind === "preview") return <LocalAddress host={p.files.host} open={(to) => { panelTabs.show(chat, localTab(to) as SideTab); panelTabs.close(chat, tab.id) }} />
+    if (tab.kind === "preview") return <LocalAddress host={p.files.host} pick={(to) => { panelTabs.show(chat, localTab(to) as SideTab); panelTabs.close(chat, tab.id) }} />
     if (tab.kind === "web") return <WebTab tab={{ chat, id: tab.id, url: tab.path!, name: tab.name, n: tab.at?.n }} openLink={p.openLink} />
     const change = tab.kind === "change" ? p.changes.find((c) => c.path === tab.path) : null
     if (tab.kind === "change" && !change) return gone("This chat has no changes to this file now.")

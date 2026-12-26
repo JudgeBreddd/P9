@@ -50,3 +50,15 @@ test('side panel tabs: what the device holds is checked: broken text, unknown ki
   const rows = JSON.parse(box.get('p9-next-tabs'));
   assert.deepEqual([rows.length, rows[0][0], rows.at(-1)[0]], [30, 'c10', 'c39']);
 });
+
+test('side panel tabs: a preview tab keeps the machine it was opened on, and a chat on another machine is told by its machine', async () => {
+  const { panelTabs: p, localTab, farMachine } = await load(20);
+  p.show('m', localTab('http://localhost:3000/')); p.show('m', localTab('http://localhost:4000/')); const id = 'preview:http://localhost:3000/';
+  p.openedOn('m', id, 'nas');
+  assert.equal(p.of('m').front, 'preview:http://localhost:4000/', 'it takes no front');
+  assert.deepEqual((await load(21)).panelTabs.of('m').tabs.map((t) => t.on), ['nas', undefined]);
+  p.openedOn('m', 'preview:gone', 'nas'); assert.equal(p.of('m').tabs.length, 2);
+  const list = [{ id: 'a', local: true }, { id: 'b', local: false }];
+  assert.deepEqual([farMachine({}, undefined), farMachine({ machineId: 'a' }, list), farMachine({ machineId: 'b', machineName: 'NAS' }, list)], ['', '', 'NAS']);
+  assert.deepEqual([farMachine({ machineId: 'c', machineName: 'Laptop' }, list), farMachine({ machineId: 'a' }, undefined)], ['Laptop', 'another machine'], 'not in the list: not taken as this one');
+});

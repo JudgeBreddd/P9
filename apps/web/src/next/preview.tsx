@@ -14,10 +14,11 @@ import { placeOf, watchPlace } from "./over-view"
 import { panelTabs } from "./panel-tabs.mjs"
 
 export type PreviewAt = { url: string; name: string }
-type Ask = { url: string | null } | { visible: boolean; url?: string; x?: number; y?: number; width?: number; height?: number; reload?: boolean }
-const bridge = () => (window as unknown as { p9?: { preview?: (p: Ask) => Promise<{ error?: string } | undefined> } }).p9?.preview
+type Ask = { url: string | null } | { visible: boolean; url?: string; x?: number; y?: number; width?: number; height?: number; reload?: boolean; macro?: boolean; on?: string | null }
+const bridge = () => (window as unknown as { p9?: { preview?: (p: Ask) => Promise<{ error?: string; on?: string } | undefined> } }).p9?.preview
 
-type Tab = { chat: string; id: string; n?: number }
+// on: the machine its page was last opened on (panelTabs.openedOn).
+type Tab = { chat: string; id: string; n?: number; on?: string }
 const end = () => void bridge()?.({ url: null }).catch(() => {})
 // held: the tab whose page is live, shown or hidden. opened: the newest opening that has loaded; a tab only shown again
 // carries an older one (or none, after a window reload), and its page is not loaded over.
@@ -34,15 +35,18 @@ function usePreview(at: { url: string }, tab?: Tab) {
     const el = area.current
     if (!ask || !el || error) return
     // The first ask after opening, or after Reload, loads the page; any other loads it only if it is not the live one.
+    // macro: the page is a macro's, not an address typed or offered. on: only for a page that comes back by itself.
+    const macro = !tab || !/^preview:https?:/.test(tab.id)
     let sent = "", live = true, reload = !tab || reloads > 0 || (tab.n ?? 0) > opened
+    const back = !reload && { on: tab!.on ?? null }
     const stop = watchPlace(el, () => {
       const { visible, ...where } = placeOf(el)
-      const p: Ask = visible ? { visible, url: at.url, ...where, ...(reload && { reload }) } : { visible }
+      const p: Ask = visible ? { visible, url: at.url, macro, ...where, ...back, ...(reload && { reload }) } : { visible }
       const key = JSON.stringify(p)
       if (key === sent) return // a redraw that moved nothing asks nothing
       sent = reload ? "" : key
       if (visible) { reload = false; held = tab ?? null; opened = Math.max(opened, tab?.n ?? 0) }
-      ask(p).then((a) => a, () => ({ error: "preview-url-refused" })).then((a) => { if (live && a?.error) setError(a.error) })
+      ask(p).then((a) => a, () => ({ error: "preview-url-refused" })).then((a: { error?: string; on?: string } | undefined) => { if (tab && a?.on !== undefined) panelTabs.openedOn(tab.chat, tab.id, a.on); if (live && a?.error) setError(a.error) })
     })
     return () => {
       live = false; stop()
@@ -59,13 +63,13 @@ function usePreview(at: { url: string }, tab?: Tab) {
   return { area, note, again: () => { setError(null); setReloads((n) => n + 1) } }
 }
 
-/** The page at full height, in the side panel. browse: opens it in the browser; left out where the address is another machine's. */
-export function PreviewTab({ url, tab, browse }: { url: string; tab: Tab; browse?: () => void }) {
+/** The page at full height, in the side panel. host: the remote P9 the address is on. browse: opens it in the browser; left out where the address is another machine's. */
+export function PreviewTab({ url, tab, host, browse }: { url: string; tab: Tab; host?: string | null; browse?: () => void }) {
   const { area, note, again } = usePreview({ url }, tab)
   return (
     <div data-slot="preview-tab" className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center gap-1 px-3 py-1.5">
-        <code className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={url}>{url}</code>
+        <code className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={url}>{url}{host && <span data-slot="preview-host" className="font-sans"> on {host}</span>}</code>
         {bridge() && <Button variant="ghost" size="xs" data-slot="preview-reload" onClick={again}>Reload</Button>}
         {browse && <Button variant="ghost" size="xs" onClick={browse}>Open in browser</Button>}
       </div>
@@ -81,10 +85,10 @@ function typed(text: string): string | null {
 }
 
 /** The tab where the user types an address on localhost. host: the remote P9's name; its localhost is the one meant. */
-export function LocalAddress({ host, open }: { host?: string | null; open: (url: string) => void }) {
+export function LocalAddress({ host, pick }: { host?: string | null; pick: (url: string) => void }) {
   const [text, setText] = React.useState(""), [bad, setBad] = React.useState(false)
   return (
-    <form data-slot="local-address" className="grid gap-2 p-3" onSubmit={(e) => { e.preventDefault(); const url = typed(text); if (url) open(url); else setBad(true) }}>
+    <form data-slot="local-address" className="grid gap-2 p-3" onSubmit={(e) => { e.preventDefault(); const url = typed(text); if (url) pick(url); else setBad(true) }}>
       <label htmlFor="local-address" className="text-xs text-muted-foreground">Port or address on {host || "this computer"}</label>
       <div className="flex items-center gap-2">
         <Input id="local-address" autoFocus autoComplete="off" spellCheck={false} placeholder="localhost:5173" value={text} aria-invalid={bad || undefined} aria-describedby={bad ? "local-address-why" : undefined} onChange={(e) => { setText(e.target.value); setBad(false) }} />

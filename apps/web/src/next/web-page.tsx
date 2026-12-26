@@ -94,22 +94,28 @@ export function WebTab({ tab, openLink }: { tab: Tab; openLink: (url: string) =>
   )
 }
 
-/** A page an agent offers (a ```web-page block), on the web or on the localhost of the machine P9 runs on: its whole address and what opens it. Nothing is fetched or looked up for it. */
-export function WebOffer({ text }: { text: string }) {
+/** Whose localhost an offer in this chat is: host, the machine P9 runs on ('' for this computer, null not known yet); far, the
+ * machine the chat is on when that is another one, whose localhost P9 here does not reach. */
+export type LocalAt = { host: string | null; far: string }
+
+/** A page an agent offers (a ```web-page block), on the web or on the localhost of the machine P9 runs on: its whole address and what opens it. Nothing is fetched or looked up for it.
+ * local: left out in text that is not this chat's (GitHub's), where no page on localhost is offered. */
+export function WebOffer({ text, local: at }: { text: string; local?: LocalAt }) {
   const [room, setRoom] = React.useState(true)
   const url = (pageUrl(text.trim()) ?? previewUrl(text.trim())?.url)?.href, local = !!url && LOCAL.test(url)
-  if (!url) return <p data-slot="web-offer" className="my-2 text-xs text-muted-foreground">An offered web page was left out: its address is neither a plain https one nor on localhost.</p>
+  if (!url || (local && !at)) return <p data-slot="web-offer" className="my-2 text-xs text-muted-foreground">An offered web page was left out: its address is neither a plain https one nor on this chat’s localhost.</p>
   const here = (e: React.MouseEvent) => { if (e.isTrusted) setRoom(!dispatchEvent(new CustomEvent("p9-web-open", { detail: url, cancelable: true }))) }
   const out = (e: React.MouseEvent) => { if (e.isTrusted) void Promise.resolve().then(() => (p9()?.openLink ?? openTab)(url)).catch(() => {}) }
   return (
     <div data-slot="web-offer" data-no-quote className="my-2 grid gap-2 rounded-lg bg-muted/40 p-3">
       <Address url={url} />
+      {local && (at!.far || at!.host !== null) && <p data-slot="web-offer-host" className="text-xs text-muted-foreground">On {at!.far || at!.host || "this computer"}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        {!!(local ? p9()?.preview : p9()?.webPage) && <Button size="sm" variant="secondary" onClick={here}>Open here</Button>}
+        {!!(local ? p9()?.preview && !at!.far : p9()?.webPage) && <Button size="sm" variant="secondary" onClick={here}>Open here</Button>}
         {/* This computer's browser would open its own localhost, not the one of the machine P9 runs on. */}
         {!local && <Button size="sm" variant="ghost" onClick={out}>Open in browser</Button>}
-        {local && !p9()?.preview && <span className="text-xs text-muted-foreground">Opens in the P9 desktop app.</span>}
-        <span role="status" className="text-xs text-muted-foreground">{room ? "" : local ? "Not opened: there is no room beside the chat, or this chat is on another machine." : "No room beside the chat. Make the window wider or leave split view."}</span>
+        {local && (at!.far || !p9()?.preview) && <span className="text-xs text-muted-foreground">{at!.far ? `Opens in the P9 desktop app on ${at!.far}.` : "Opens in the P9 desktop app."}</span>}
+        <span role="status" className="text-xs text-muted-foreground">{room ? "" : "No room beside the chat. Make the window wider or leave split view."}</span>
       </div>
     </div>
   )
