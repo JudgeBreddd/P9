@@ -1396,6 +1396,19 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await list.getByRole('button', { name: 'and 37 more' }).waitFor();
     await putAway(page, dialog);
 
+    if (label === 'desktop') {
+      // Too narrow for the panel and wider than a phone: a window, whose header gives way so the tab's content keeps its room.
+      await page.setViewportSize({ width: 760, height: 800 });
+      await page.getByRole('button', { name: linkName(48) }).first().click();
+      dialog = page.getByRole('dialog', { name: '#48 PR with many conflict files' });
+      await dialog.getByRole('button', { name: 'Manage' }).waitFor();
+      await dialog.getByRole('button', { name: 'and 37 more' }).click(); await dialog.getByRole('button', { name: 'Show fewer' }).waitFor();
+      const seen = await dialog.evaluate((d) => { const p = d.querySelector('[role="tabpanel"]').getBoundingClientRect(); return { flow: !!d.querySelector('[data-flow]'), height: p.height, under: d.getBoundingClientRect().bottom - p.bottom }; });
+      assert.ok(!seen.flow && seen.height >= 120 && seen.under >= -1, `a window with the list open: ${JSON.stringify(seen)}`);
+      if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT pr-view-many-conflicts-window-dark ' + (await page.screenshot()).toString('base64')); }
+      await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' }); await page.setViewportSize(viewport);
+    }
+
     // #51: the read has the first 50 names only; the line says so and points at GitHub.
     await page.getByRole('button', { name: linkName(51) }).first().click();
     dialog = refView(page, '#51 PR with more conflict files than are listed');

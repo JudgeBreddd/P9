@@ -42,6 +42,8 @@ async function open(t, { width = 1440, height = 900 } = {}) {
         if (action === 'githubReference' && body.merge) return new Promise((done) => { window.mergeAnswer = done; });
         if (action === 'githubReference' && window.busy) return { status: 200, body: window.busy(body) };
         if (action === 'githubReference') return { status: 200, body: { repo, number: Number(body.number), title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, methods: ['squash'], head: 'a'.repeat(40), url: `https://github.com/${repo}/pull/13`, comments: [], checks: [] } };
+        if (action === 'githubFiles' && window.viewed) return { status: 200, body: window.viewed };
+        if (action === 'prompt' && window.refuse) return { status: 503, body: {} };
         return new Promise(() => {});
       },
       mission: async (action, body) => {
@@ -211,15 +213,15 @@ test('/next side panel: a narrow window and a phone keep the windows, and wideni
 
 // A pull request with findings and a long diff, and an issue.
 const busy = (page) => page.evaluate(() => {
-    const found = [{ n: 1, file: 'src/price.js:4', summary: 'A price of 0 is shown as empty.' }, { n: 2, file: 'src/list.js:9', summary: 'The list sorts by name, not by price.' }];
-    const diff = ['src/price.js', 'src/list.js'].map((f) => `diff --git a/${f} b/${f}\n--- a/${f}\n+++ b/${f}\n@@ -1,3 +1,43 @@\n const a = 1\n${Array.from({ length: 40 }, (_, i) => `+const line${i} = price(${i})`).join('\n')}\n const b = 2\n`).join('');
-    window.busy = (body) => {
-      const said = [{ id: 1, author: 'reviewer', at: '2026-12-02T10:00:00Z', body: 'Two things to change.\n\n```json\n' + JSON.stringify({ findings: found }) + '\n```' }, { id: 2, author: 'builder', at: '2026-12-02T11:00:00Z', body: 'On it, both today.' }];
-      const both = { repo: 'example/shop', number: Number(body.number), url: 'https://github.com/example/shop/pull/13', author: 'builder', opened: '2026-12-01T10:00:00Z', comments: said };
-      if (Number(body.number) === 14) return { ...both, title: 'Prices are wrong on the list', kind: 'issue', state: 'OPEN', body: 'The list shows **0** for a card with no price.' };
-      return { ...both, title: 'Update every price on the list, and say where each one came from', kind: 'pull', state: 'OPEN', canMerge: true, methods: ['squash'], head: 'a'.repeat(40), branch: 'prices', base: 'main', files: 2, additions: 80, deletions: 0, body: 'New prices.', checks: [], ...(body.diff && { diff }) };
-    };
-  });
+  const found = [{ n: 1, file: 'src/price.js:4', summary: 'A price of 0 is shown as empty.' }, { n: 2, file: 'src/list.js:9', summary: 'The list sorts by name, not by price.' }];
+  const diff = ['src/price.js', 'src/list.js'].map((f) => `diff --git a/${f} b/${f}\n--- a/${f}\n+++ b/${f}\n@@ -1,3 +1,43 @@\n const a = 1\n${Array.from({ length: 40 }, (_, i) => `+const line${i} = price(${i})`).join('\n')}\n const b = 2\n`).join('');
+  window.busy = (body) => {
+    const said = [{ id: 1, author: 'reviewer', at: '2026-12-02T10:00:00Z', body: 'Two things to change.\n\n```json\n' + JSON.stringify({ findings: found }) + '\n```' }, { id: 2, author: 'builder', at: '2026-12-02T11:00:00Z', body: 'On it, both today.' }];
+    const both = { repo: 'example/shop', number: Number(body.number), url: 'https://github.com/example/shop/pull/13', author: 'builder', opened: '2026-12-01T10:00:00Z', comments: said };
+    if (Number(body.number) === 14) return { ...both, title: 'Prices are wrong on the list', kind: 'issue', state: 'OPEN', body: 'The list shows **0** for a card with no price.' };
+    return { ...both, title: 'Update every price on the list, and say where each one came from', kind: 'pull', state: 'OPEN', canMerge: true, methods: ['squash'], head: 'a'.repeat(40), branch: 'prices', base: 'main', files: 2, additions: 80, deletions: 0, body: 'New prices.', checks: [], ...(body.diff && { diff }) };
+  };
+});
 
 test('/next side panel: a busy pull request’s header scrolls away for its diff, and nothing in the panel is a box in a box', { timeout: 90000 }, async (t) => {
   const { page, errors, panel, dark, pr, file, artifact, shot } = await open(t);
@@ -276,10 +278,10 @@ test('/next: on a phone a pull request’s title and buttons scroll away, and it
     const seen = await dialog.evaluate((d) => {
       const list = d.querySelector('[role="tablist"]'), x = d.querySelector('[data-slot="dialog-close"]'), r = list.getBoundingClientRect(), c = x.getBoundingClientRect();
       const hit = (e) => { const b = e.getBoundingClientRect(), at = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); return e === at || e.contains(at); };
-      return { row: Math.round(r.top), x: [Math.round(c.top), Math.round(innerWidth - c.right)], clear: r.right <= c.left, tab: hit(list.querySelector('[role="tab"]')), close: hit(x), title: d.querySelector('[data-slot="dialog-title"]').getBoundingClientRect().bottom, sideways: document.querySelector('[data-slot="pr-scroll"]').scrollWidth - innerWidth };
+      return { row: Math.round(r.top), x: [Math.round(c.top), Math.round(innerWidth - c.right)], clear: r.right <= c.left, solid: getComputedStyle(x).backgroundColor !== 'rgba(0, 0, 0, 0)', tab: hit(list.querySelector('[role="tab"]')), close: hit(x), title: d.querySelector('[data-slot="dialog-title"]').getBoundingClientRect().bottom, sideways: document.querySelector('[data-slot="pr-scroll"]').scrollWidth - innerWidth };
     });
     assert.ok(seen.row <= 12 && seen.title <= 0, `${what}: the title is gone and the tabs are at the top: ${JSON.stringify(seen)}`);
-    assert.deepEqual([seen.x, seen.clear, seen.tab, seen.close, seen.sideways <= 0], [[8, 8], true, true, true, true], `${what}: ${JSON.stringify(seen)}`);
+    assert.deepEqual([seen.x, seen.clear, seen.solid, seen.tab, seen.close, seen.sideways <= 0], [[8, 8], true, true, true, true, true], `${what}: ${JSON.stringify(seen)}`);
   };
   await pr(); await tab('Diff').click(); await dialog.locator('[data-file="src/list.js"]').waitFor(); await shot('phone-pr-top');
   await view.evaluate((e) => { e.scrollTop = 600; }); await stays('the diff'); await shot('phone-pr-scrolled');
@@ -289,6 +291,49 @@ test('/next: on a phone a pull request’s title and buttons scroll away, and it
   await stays('a finding');
   await dialog.locator('[data-slot="dialog-close"]').click(); await dialog.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
+});
+
+test('/next: on a phone, turning it or a late row keeps the line being read, and a refusal in the diff is said there', { timeout: 90000 }, async (t) => {
+  const { page, errors, pr, shot } = await open(t);
+  await busy(page);
+  // As an iPhone's browser: it keeps no place by itself.
+  await page.evaluate(() => {
+    const has = CSS.supports.bind(CSS); CSS.supports = (...a) => !String(a[0]).includes('overflow-anchor') && has(...a);
+    document.head.append(Object.assign(document.createElement('style'), { textContent: '* { overflow-anchor: none !important }' }));
+    window.viewed = { head: 'b'.repeat(40), total: 2, files: [] }; window.refuse = true; // a newer commit: the diff offers Refresh
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).waitFor();
+  const dialog = page.locator('[data-slot="github-reference"]'), view = dialog.locator('[data-slot="pr-scroll"]'), tab = (name) => dialog.getByRole('tab', { name });
+  await pr(); await tab('Diff').click(); await dialog.locator('[data-file="src/list.js"]').waitFor();
+  const line = dialog.locator('[data-file="src/list.js"] [data-line="9"]');
+  // How far the line is under the row of tabs, once nothing moves.
+  const under = () => page.evaluate(async () => {
+    const d = document.querySelector('[data-slot="github-reference"]'), at = () => d.querySelector('[data-file="src/list.js"] [data-line="9"]').getBoundingClientRect().top - d.querySelector('[role="tablist"]').getBoundingClientRect().bottom;
+    for (let was = NaN, same = 0; same < 5;) { await new Promise((r) => setTimeout(r, 50)); const now = at(); same = Math.abs(now - was) < 0.5 ? same + 1 : 0; was = now; }
+    return at();
+  });
+  await view.evaluate((v) => { const d = v.closest('[data-slot="github-reference"]'); v.scrollTop += d.querySelector('[data-file="src/list.js"] [data-line="9"]').getBoundingClientRect().top - 120; });
+  const was = await under(); assert.ok(was > 40 && was < 120, `under the tabs: ${was}`);
+  // Rows above the tabs that come late, as the review's do.
+  await view.evaluate((v) => v.firstElementChild.prepend(Object.assign(document.createElement('div'), { id: 'late', style: 'height: 160px' })));
+  assert.ok(Math.abs(await under() - was) <= 2, `a late row moved the line from ${was} to ${await under()}`);
+  await page.evaluate(() => document.getElementById('late').remove()); assert.ok(Math.abs(await under() - was) <= 2, 'nor when it goes');
+  // Turned, and turned back: other boxes scroll in the two, and the line stays in view.
+  for (const [width, height] of [[844, 390], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction((phone) => !!document.querySelector('[data-slot="github-reference"] [data-flow]') === phone, width < 640);
+    const now = await under(); await shot(`phone-pr-turned-${width}`);
+    assert.ok(Math.abs(now - was) <= 40, `${width} wide: the line went from ${was} to ${now} under the tabs`);
+  }
+  // Refused with the header scrolled away: the reason is on the screen, once.
+  const seen = async (slot) => { const it = dialog.locator(`[data-slot="${slot}"]`); await it.waitFor(); assert.equal(await it.count(), 1, slot); const b = await it.boundingBox(); assert.ok(b.y > 40 && b.y + b.height < 844, `${slot} is in view: ${JSON.stringify(b)}`); };
+  await dialog.locator('[data-slot="pr-extra"]').evaluate((b) => { const v = b.closest('[data-slot="pr-scroll"]'); v.scrollTop += b.getBoundingClientRect().top - 90; });
+  assert.ok((await dialog.locator('[data-slot="dialog-title"]').boundingBox()).y < 0, 'the header is scrolled away');
+  await page.evaluate(() => { const read = window.busy; window.busy = (body) => ({ ...read(body), failed: 'gh-error' }); });
+  await dialog.locator('[data-slot="pr-viewed"]').getByRole('button', { name: 'Refresh' }).click(); await seen('pr-kept');
+  await dialog.locator('[data-slot="pr-extra"]').click(); await seen('pr-say-error'); await shot('phone-pr-refused');
+  assert.ok(await line.count()); assert.deepEqual(errors.filter((e) => !e.includes('503')), []);
 });
 
 test('/next side panel: with another linked repository, a pull request tab reads its number there', { timeout: 60000 }, async (t) => {

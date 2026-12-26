@@ -7,7 +7,7 @@ import * as React from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { TOP } from "./view-frame"
+import { STAY, TOP } from "./view-frame"
 import { TAP } from "./github-review"
 import { finder, linesOf } from "./personal-info.mjs"
 import { ownCall } from "./phone-chat.mjs"
@@ -191,7 +191,7 @@ export function PersonalMarks({ repo, number, children, body, comments, waiting,
         <b className="rounded-full border border-(--status-amber-line) bg-(--status-amber-bg) px-2 py-0.5 font-medium text-(--status-amber)">{open.length}{reading && "+"} <span className="max-sm:hidden">{open.length === 1 ? "thing " : "things "}</span>to check</b>
       </Button>}
     </div>
-    {(!open.length || hit || away.length > 0 || not || note) && <section aria-label="Personal info check" data-slot="pr-marks" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground pointer-coarse:gap-y-2">
+    {(!open.length || hit || away.length > 0 || not || note) && <section aria-label="Personal info check" data-slot="pr-marks" className={cn("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground pointer-coarse:gap-y-2", (hit?.tab === tab || (note && tab !== "checks")) && STAY)}>
       {hit ? <>
         {list.length > 1 && <Button type="button" variant="outline" size="icon-xs" className={TAP} aria-label="Previous thing to check" onClick={() => by(-1)}><ChevronLeft /></Button>}
         {list.length > 1 && <Button type="button" variant="outline" size="icon-xs" className={TAP} aria-label="Next thing to check" onClick={() => by(1)}><ChevronRight /></Button>}

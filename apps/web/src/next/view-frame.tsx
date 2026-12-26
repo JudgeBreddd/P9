@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
+import { marksIn } from "./hold-place.mjs"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 
 // A view that opens as a window or as a tab of the side panel: the same parts draw both. Inside a tab they are plain
@@ -15,6 +16,8 @@ export const FLAT = "in-data-[slot=side-view]:rounded-none in-data-[slot=side-vi
 export const TOP = "in-data-flow:sticky in-data-flow:top-0 in-data-flow:z-10 in-data-flow:-mx-4 in-data-flow:bg-background in-data-flow:px-4 max-sm:in-data-flow:bg-popover max-sm:in-data-flow:pt-2 max-sm:in-data-flow:pr-10"
 /** A bar inside such a view that stays too: under the row of tabs, not over it. */
 export const UNDER = "in-data-flow:top-7 in-data-flow:z-5 max-sm:in-data-flow:top-9"
+/** The same for a strip about what is being read, with nothing behind it showing through. */
+export const STAY = "in-data-flow:sticky in-data-flow:top-7 in-data-flow:z-5 in-data-flow:-mx-4 in-data-flow:bg-background in-data-flow:px-4 in-data-flow:py-1 max-sm:in-data-flow:top-9 max-sm:in-data-flow:bg-popover"
 export const useInTab = () => React.useContext(Tab) !== null
 
 const PHONE = "(width < 40rem)" // Tailwind's max-sm, where a window fills the screen
@@ -23,6 +26,25 @@ const watchPhone = (tell: () => void) => { const m = window.matchMedia(PHONE); m
 export function useFlow() {
   const phone = React.useSyncExternalStore(watchPhone, () => window.matchMedia(PHONE).matches)
   return useInTab() || phone
+}
+
+/** What is being read stays in view when a window crosses that width (a phone is turned): another box scrolls from then on.
+    panel: the content under the row of tabs. */
+export function useSamePlace(flow: boolean, panel: React.RefObject<HTMLElement | null>) {
+  const was = React.useRef(flow), kept = React.useRef<{ node: Element; under: number } | null>(null)
+  const scroller = () => panel.current?.closest("[data-keep-scroll]")
+  const edge = () => panel.current?.parentElement?.querySelector('[role="tablist"]')?.getBoundingClientRect().bottom ?? 0
+  if (was.current !== flow) { // read while the page still has the old box
+    was.current = flow
+    const box = scroller(), top = edge(), rows = box ? marksIn(box, panel.current).map(({ node }) => ({ node, under: node.getBoundingClientRect().top - top })) : []
+    kept.current = rows.find((r) => r.under >= 0) ?? rows[0] ?? null
+  }
+  React.useLayoutEffect(() => {
+    const box = scroller(), at = kept.current
+    kept.current = null
+    // Twice: the row of tabs moves too, until it reaches the top.
+    if (box && at) for (let i = 0; i < 2; i++) box.scrollTop += at.node.getBoundingClientRect().top - edge() - at.under
+  }, [flow]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** React's useState, except that in a tab the value is still there when the tab comes back to the front. */
