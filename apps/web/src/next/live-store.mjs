@@ -468,7 +468,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); for (const e of edits.values()) if (e.chat === s.id) closeEdit(e); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };

@@ -33,6 +33,21 @@ test('live store: during an agent change the old chat stays open and the new one
   assert.deepEqual(s.chats.map(c => [c.id, c.title]), [[N0, 'Its title']], 'the old chat is gone; the new has the daemon\'s title');
 });
 
+test('live store: deleting a chat ends its open queued-message edits, so an update no longer names them', async (t) => {
+  const E = 'chat-s8', F = 'chat-s9', chat = id => ({ id, provider: 'codex', title: id, folder: '/w', created: T0, used: T0, state: 'idle' });
+  const b = swapBridge({ list: [chat(E), chat(F)] });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.chats.length === 2);
+  for (const [id, held] of [[E, 'h1'], [F, 'h2']]) { store.editHeld(id, held, 'old words'); store.editText(held, 'new words'); }
+  b.push(ev(40, E, 'deleted', {})); await b.polled(40);
+  assert.equal(store.heldEdit('h1'), null, 'the deleted chat\'s edit is gone');
+  assert.equal(store.heldEdit('h2')?.text, 'new words', 'another chat\'s edit stays');
+  assert.equal(store.editsLeft(), true);
+  b.push(ev(41, F, 'deleted', {})); await b.polled(41);
+  assert.equal(store.editsLeft(), false);
+});
+
 test('live store: an agent change whose delete answer never came still moves the box; the old chat stays listed until its delete is seen', async (t) => {
   const E = 'chat-s7';
   const b = swapBridge({ list: [{ id: E, provider: 'codex', title: 'Empty', folder: '/w', created: T0, used: T0, state: 'idle' }], deleted: () => ({ status: 503, body: { error: 'daemon-unavailable' } }) });
