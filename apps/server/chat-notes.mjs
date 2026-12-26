@@ -186,14 +186,8 @@ export function createChatNotes({ home, db, worker, skip, canWrite, tell, untell
     sweep: safe((exists) => {
       if (!root || !info(root)?.isDirectory()) return;
       for (const name of readdirSync(root)) if (ID.test(name) && !exists(name)) rm(path.join(root, name), { recursive: true, force: true }).catch(() => {});
-      if (info(earlier)?.isDirectory()) for (const name of readdirSync(earlier)) if (ID.test(name.slice(0, 36)) && name.startsWith('.md', 36) && !exists(name.slice(0, 36))) rmSync(path.join(earlier, name), { force: true });
+      if (info(earlier)?.isDirectory()) for (const name of readdirSync(earlier)) if (ID.test(name.slice(0, 36)) && /^\.md(\.p9-tmp-[0-9a-f-]{36})?$/.test(name.slice(36)) && !exists(name.slice(0, 36))) rmSync(path.join(earlier, name), { force: true });
     }),
-    // Whether a request from the chat's agent is to write its own notes file and nothing else: that path exactly, a plain
-    // file with no other name, and each folder on the way a real one.
-    isWrite: safe((id, call) => {
-      const file = ['Write', 'Edit'].includes(call?.name) && canWrite(id) ? fileOf(id) : null, at = file && info(file);
-      return !!at && at.isFile() && at.nlink === 1 && [call.rawInput?.file_path, ...(Array.isArray(call.locations) ? call.locations.map((l) => l?.path) : [])].every((p) => p === file);
-    }, false),
     setting: () => ({ on: on(), text: text(), shipped: NOTES_TEXT, changed: text() !== NOTES_TEXT, lines: Object.values(LINES), max: NOTES.textMax }),
     // { on }, or { text } (null: back to the shipped one). false: refused. Text without {file} would name no file.
     save(body) {

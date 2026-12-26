@@ -297,7 +297,7 @@ function Front() {
 
 // The notes file every chat's agent keeps (the daemon's GET and POST /chat-notes): its switch, and every line P9 adds for it.
 const KEEP = {
-  on: "Each chat's agent keeps one short file of what is true now: the goal, what is next, what you decided. After its context is compacted, or when a new agent takes over, it reads that file. P9 makes no AI call for it and writes nothing in your folders. Off: no new files and no reminders. Files already made stay, and a chat already told may go on with its own.",
+  on: "Each chat's agent keeps one short file of what is true now: the goal, what is next, what you decided. After its context is compacted, or when a new agent takes over, it reads that file. P9 makes no AI call for it and writes nothing in your folders. In a mode where the agent asks before it edits files, it asks for this file too. Off: no new files and no reminders. Files already made stay, and a chat already told may go on with its own.",
   text: 'What every chat is told',
   reach: "Added to each chat's instructions. {file} stands for the chat's own notes file. An edit reaches a chat at its next start.",
   noFile: "This text can't be saved without {file}: the agent would not know which file is its own.",

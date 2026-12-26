@@ -144,29 +144,7 @@ test('Chat notes: a slash command\'s turn that compacts on its way is told in th
   assert.equal(told(instance).filter((l) => l.startsWith('[P9: this chat was just compacted.')).length, 1);
 });
 
-test('Chat notes: its agent writes its own file without asking the user, and any other write is still asked', { timeout: 180000, skip }, async (t) => {
-  const instance = await start(t), id = await open(instance), other = await open(instance);
-  await say(instance, id, 'hello'); await say(instance, other, 'hello');
-  const file = fileOf(instance, id), theirs = fileOf(instance, other), folder = path.dirname(file);
-  // Whether P9 answered a request alone; one that reached the user is answered No.
-  const alone = async (name, at, more = {}) => {
-    const from = (await events(instance, id)).length;
-    const sent = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify({ name, kind: 'edit', title: name, rawInput: { file_path: at }, locations: [{ path: at }], ...more }) });
-    assert.equal(sent.status, 202);
-    const got = await wait(async () => (await events(instance, id)).slice(from).find((e) => ['approval', 'auto-allowed'].includes(e.type)), 'an answer');
-    if (got.type === 'approval') await call(instance, `/chat/${id}/answer`, 'POST', { request: got.data.request, answer: { optionId: 'reject' } });
-    await wait(async () => (await events(instance, id)).slice(from).some((e) => e.type === 'turn-end'), 'the end');
-    return got.type === 'auto-allowed';
-  };
-  assert.deepEqual([await alone('Write', file), await alone('Edit', file)], [true, true]);
-  for (const [what, ...ask] of [['another chat\'s', 'Write', theirs], ['a second file', 'Write', path.join(folder, 'more.md')], ['a way round', 'Write', `${folder}/../${id}/notes.md`], ['a command', 'Bash', file],
-    ['two places', 'Edit', file, { locations: [{ path: file }, { path: theirs }] }], ['no path', 'Write', undefined], ['a reason given', 'Write', file, { requestMeta: { claudeCode: { matchedAskRule: 'Write' } } }]]) assert.equal(await alone(...ask), false, what);
-  fs.rmSync(file); fs.linkSync(theirs, file); assert.equal(await alone('Write', file), false, 'one file under two names');
-  fs.rmSync(file); fs.symlinkSync(theirs, file); assert.equal(await alone('Write', file), false, 'a link');
-  fs.rmSync(file); await set(instance, { on: false }); assert.equal(await alone('Write', file), false, 'switched off');
-});
-
-test('Chat notes: no state of the file stops or delays a message, and P9 reads and writes nothing through a link', { timeout: 240000, skip }, async (t) => {
+test('Chat notes: a missing, locked, huge, broken or linked file does not hold up a message, and P9 reads and writes nothing through a link', { timeout: 240000, skip }, async (t) => {
   const instance = await start(t), id = await open(instance);
   await say(instance, id, 'hello');
   const file = fileOf(instance, id), folder = path.dirname(file), outside = path.join(instance.directory, 'outside.md');
@@ -236,10 +214,10 @@ test('Chat notes: the text is the user\'s to change, never without {file}, and R
   await set(instance, { text: 'Kept {file}' });
   await say(instance, id, 'hello');
   const earlier = path.join(path.dirname(path.dirname(fileOf(instance, id))), '.earlier'), gone = '11111111-1111-4111-8111-111111111111';
-  fs.mkdirSync(earlier, { recursive: true }); for (const name of [gone + '.md', gone + '.txt', 'mine.md']) fs.writeFileSync(path.join(earlier, name), 'x');
+  fs.mkdirSync(earlier, { recursive: true }); for (const name of [gone + '.md', `${gone}.md.p9-tmp-${gone}`, gone + '.md.bak', gone + '.txt', 'mine.md']) fs.writeFileSync(path.join(earlier, name), 'x');
   instance.child.kill('SIGKILL'); await new Promise((r) => instance.child.once('exit', r));
   const again = await restart(t, instance, 'state-2');
-  assert.equal((await call(again, '/chat-notes')).body.text, 'Kept {file}'); assert.deepEqual(fs.readdirSync(earlier).sort(), [gone + '.txt', 'mine.md'], 'only a gone chat\'s copy goes'); assert.ok((await rows(again)).some((c) => c.id === id));
+  assert.equal((await call(again, '/chat-notes')).body.text, 'Kept {file}'); assert.deepEqual(fs.readdirSync(earlier).sort(), [gone + '.md.bak', gone + '.txt', 'mine.md'], 'only a gone chat\'s copy goes'); assert.ok((await rows(again)).some((c) => c.id === id));
 });
 
 test('Chat notes: a front chat gets the text once, in the prompt it takes fresh at every start, and an edit at its next one', { timeout: 180000, skip }, async (t) => {

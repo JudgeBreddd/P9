@@ -1953,15 +1953,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     emit(id, 'auto-allowed', { toolCall: trim(call) });
     return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   };
-  // Claude's Write or Edit of the chat's own notes file, and only that (chat-notes.mjs isWrite), is answered Yes: P9 asked
-  // for it, and a turn must not wait on the user for it. Never with the lock on, in a mode that changes nothing, in a solo turn,
-  // while a mode set is in flight, or when the ask gives a reason (a hook's, the user's own ask rule).
-  const ownNotes = (id, session, request) => {
-    const allow = request?.options?.find((o) => o?.kind === 'allow_once');
-    if (locked || session.solo || session.setWaits || session.provider !== 'claude' || askReason(request) || request?._meta?.claudeCode?.matchedAskRule || typeof allow?.optionId !== 'string' || !chatNotes.isWrite(id, request.toolCall)) return null;
-    emit(id, 'auto-allowed', { toolCall: trim(request.toolCall) });
-    return { outcome: { outcome: 'selected', optionId: allow.optionId } };
-  };
   // A chat in Bypass permissions answers Yes to an ask that gives no reason: Claude Code's own bypass did not cover
   // that tool (Monitor). An ask with a reason (a hook's, most safety checks', as on writes to .git or .claude) still reaches
   // the user. Only an agent whose catalog entry says bypassAsks (Claude): Codex's Full access asks nothing itself, so an MCP
@@ -2837,7 +2828,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       },
       requestPermission: async (request) => {
         if (session.warm) { session.warm.tool = true; return { outcome: { outcome: 'cancelled' } }; }
-        return (await ownRead(conversation.id, request).catch(() => null)) ?? ownNotes(conversation.id, session, request) ?? bypassed(conversation.id, session, request) ?? session.approve(request);
+        return (await ownRead(conversation.id, request).catch(() => null)) ?? bypassed(conversation.id, session, request) ?? session.approve(request);
       },
       createElicitation: async (request) => {
         if (session.warm) { session.warm.tool = true; return { action: 'cancel' }; }

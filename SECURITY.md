@@ -1767,10 +1767,8 @@ Every chat has one notes file that its own agent keeps, so a compaction or a new
 - **Who can reach it.** An agent is given its own notes folder and nothing above it, so no chat is given another chat's notes
   or P9's own folder. That is what P9 hands over, not a wall: an agent whose mode lets it read or write outside its folders
   has your user's reach, here as everywhere.
-- **Writes that are not asked.** Where Claude Code would ask you before each edit, P9 answers Yes to a Write or Edit whose only
-  path is that chat's own notes file, a plain file with no second name, so a turn never waits on you for it. The chat shows it
-  as allowed. Any other path, a command, the agent lock, a mode that changes nothing, a hook's reason and your own ask rule
-  still go to you or are refused. Another agent's own asks are not answered.
+- **Its writes are asked about like any other.** Where an agent asks you before it edits a file, it asks for its notes file too:
+  P9 answers no such request for you.
 - **What P9 reads.** Its length and whether it changed, up to 1 MB. Links are refused at the file (a second name for
   another file too) and at each folder on the way, and a pipe or a folder in its place is never waited on. The text is never sent to an agent, shown as a message or run:
   every line an agent gets about its notes is a fixed one Settings shows, with the path filled in and P9 named as its sender,

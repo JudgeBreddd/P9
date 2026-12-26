@@ -1,5 +1,5 @@
 // I3 worker window, what it reads (OPEN-ITEMS 6.5, page half, part A): the Sprint View's Details under a chat's row shows
-// its folder's branch, head and changed files, its items, its notes file's last lines and its last reply. The server's
+// its folder's branch, head and changed files, its items, its notes file's first lines and its last reply. The server's
 // part is look on each sprint_status worker (sprint-hooks.mjs view): one git status per chat, kept 15 s (the page reads
 // the status every 5 s), bounded by a timeout, and none for a closed sprint. The page's part is the Sprint page's Details (sprint-view-rules.mjs lookFacts, lookItems).
 import test from 'node:test';
