@@ -197,6 +197,8 @@ const FRONT = {
   // Which prompt the open chat has (GET /front, has).
   has: {
     current: (name) => `The open ${name} chat has this prompt.`,
+    // Under unsaved text, "this prompt" would read as that text.
+    currentUnsaved: (name) => `The open ${name} chat has the last saved prompt.`,
     old: (name) => `The open ${name} chat does not have the saved prompt yet. Reload keeps its conversation and its workers running. Its next message reads the whole conversation again.`,
     waiting: (name) => `Reloading. This waits until ${name} and anything it runs itself is done.`,
     // Its agent does not tell P9 which commands it left running (unseen).
@@ -250,7 +252,7 @@ function PromptEdit({ kind, front, save, reload, read }: { kind: string; front: 
           <Button type="button" size="xs" disabled={busy || !text.trim() || !dirty || over} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
         </div>
         {has && FRONT.has[has] && <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
-          <p role="status" data-slot="front-prompt-has" data-has={has} className="text-xs text-muted-foreground">{(front.unseen && FRONT.has[has + "Unseen"] || FRONT.has[has])(name)}</p>
+          <p role="status" data-slot="front-prompt-has" data-has={has} className="text-xs text-muted-foreground">{(dirty && FRONT.has[has + "Unsaved"] || front.unseen && FRONT.has[has + "Unseen"] || FRONT.has[has])(name)}</p>
           {(has === "old" || has === "waiting") && <Button type="button" variant="outline" size="xs" disabled={busy || has === "waiting"} data-slot="front-prompt-reload" onClick={() => act(reload, FRONT.notReloaded)}>{has === "waiting" ? "Waiting…" : `Reload ${name}`}</Button>}
         </div>}
       </PopoverContent>

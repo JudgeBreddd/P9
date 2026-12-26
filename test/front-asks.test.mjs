@@ -486,6 +486,9 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   for (const b of ['reset', 'discard', 'save']) await inView(pop.locator(`[data-slot="front-prompt-${b}"]`));
   await pop.locator('textarea').fill('You are my own Capcom. Be brief.');
   await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  // Under unsaved text the line says which prompt the chat has; with nothing unsaved it is the one shown.
+  const line = pop.locator('[data-slot="front-prompt-has"]');
+  assert.match(await line.innerText(), /has the last saved prompt\.$/);
   await shot('capcom-prompt-unsaved');
   await page.keyboard.press('Escape');
   await btn.getByText('(not saved)').waitFor();
@@ -555,6 +558,7 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   await shot('capcom-prompt-waiting');
   fs.writeFileSync(path.join(instance.workspace, 'go'), '');
   await pop.locator('[data-has="current"]').waitFor({ timeout: 20000 });
+  assert.match(await line.innerText(), /has this prompt\.$/);
   await shot('capcom-prompt-current');
   await page.keyboard.press('Escape');
   await pop.waitFor({ state: 'hidden' });
