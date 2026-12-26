@@ -49,7 +49,7 @@ import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, agentLabel, handover, unanswered } from './handover.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS, FORKS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -492,7 +492,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const listMetaCache = new Map();
   const dataVersionStmt = db.prepare('PRAGMA data_version');
   let lastDataVersion = 0;
-  const listBaseCols = 'id, provider, title, state, created, folder, project, archived, parent, key, COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = c.id), 0) AS maxCur, COALESCE((SELECT at FROM events WHERE cursor = (SELECT MAX(cursor) FROM events WHERE conversation = c.id)), 0) AS maxAt';
+  const listBaseCols = 'id, provider, title, state, created, folder, project, archived, parent, key, session IS NOT NULL AS started, COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = c.id), 0) AS maxCur, COALESCE((SELECT at FROM events WHERE cursor = (SELECT MAX(cursor) FROM events WHERE conversation = c.id)), 0) AS maxAt';
   const listBaseAll = db.prepare(`SELECT ${listBaseCols} FROM conversations c`);
   const listBaseOnly = db.prepare(`SELECT ${listBaseCols} FROM conversations c WHERE c.id IN (SELECT value FROM json_each(?))`);
   const allPrefsStmt = db.prepare("SELECT key, value FROM prefs WHERE key NOT LIKE 'quick-note:%'"); // a note is long and the list never reads it
@@ -2071,6 +2071,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A chat made by Fork that has not started yet: { from, session, through, cursorId? }, the original's session, the last
   // event the fork holds and the agent's point to cut at.
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
+  // Whether Fork is offered in this chat: its agent says it can, and the chat is one a fork can stand beside (fork, below).
+  const forkable = (conversation, init) => !!init?.agentCapabilities?.sessionCapabilities?.fork && conversation.folder !== WORKER && !api.hidden(conversation.id);
+  // The same, kept for the chat list (forks:<chat>): a window reads it there, since a long chat's page of events no
+  // longer holds the start that said so. 'off' is the agent's own no; nothing kept is a chat last started by a P9 that
+  // did not ask, and the list goes by the agent (FORKS).
+  const keepForkable = (conversation, init) => {
+    const yes = forkable(conversation, init);
+    db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('forks:' + conversation.id, yes ? 'on' : 'off');
+    return yes;
+  };
   // Whether a chat got a message, a reply or a tool call after event `through`.
   const wentOn = (id, through) => !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND (type = 'user' OR (type = 'update' AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'tool_call'))) LIMIT 1").get(id, through ?? 0);
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
@@ -2845,7 +2855,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (!locked && (!selection?.mode || session.refused) && was.mode && was.mode !== session.mode) changes.push('Mode: ' + (session.refused ? modeName(conversation.provider, session.refused) + ' (now ' + modeName(conversation.provider, session.mode) + ')' : modeName(conversation.provider, session.mode) ?? 'unknown'));
           // MC-3: also when the chat has no mode on record (made before P9 told its mode), so the pill never shows a guess.
           if (session.mode && (locked || was.mode !== session.mode)) tellMode(session, conversation.provider); else session.told = true;
-          emit(conversation.id, 'resumed', { session: conversation.session, ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
+          emit(conversation.id, 'resumed', { session: conversation.session, fork: keepForkable(conversation, init), ...(session.models && { model: label(session.models) }), ...(changes.length && { restoreNotice: changes }) });
           if (session.models) emit(conversation.id, 'config', configOf(session));
         } else {
           // A fork's first start: the agent makes this chat's session out of the original's, cut at the kept point, where any
@@ -2895,7 +2905,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           db.exec('BEGIN');
           try { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); db.exec('COMMIT'); }
           catch (error) { db.exec('ROLLBACK'); throw error; }
-          emit(conversation.id, 'connected', { session: session.sessionId });
+          emit(conversation.id, 'connected', { session: session.sessionId, fork: keepForkable(conversation, init) });
           if (session.models) emit(conversation.id, 'config', configOf(session));
         }
       }
@@ -3326,7 +3336,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // And its hidden copies, at once, with what they hold: those askers are told they got no answer.
       dropCopy(id);
       for (const copy of copiesOf(id)) Promise.resolve().then(() => projects.chats.delete(copy)).catch(() => {});
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'copyof:' + id, 'limit-wait:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id, 'copyof:' + id, 'limit-wait:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3458,7 +3468,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (dv !== lastDataVersion) { listMetaCache.clear(); lastDataVersion = dv; }
       const base = only ? listBaseOnly.all(JSON.stringify([...only])) : listBaseAll.all();
       const prefMap = new Map(allPrefsStmt.all().map((r) => [r.key, r.value])), linkMap = links.all(prefMap);
-      const rows = base.map(({ key, maxCur, maxAt, ...c }) => {
+      const rows = base.map(({ key, started, maxCur, maxAt, ...c }) => {
         let meta = listMetaCache.get(c.id);
         if (!meta || meta.maxCur !== maxCur || meta.maxAt !== maxAt) {
           const m = listMetaStmt.get(c.id, c.created);
@@ -3479,6 +3489,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const turnAt = running ? (turnAtStmt.get(c.id)?.turnAt ?? null) : null;
         const session = live.get(c.id);
         const repo = prefMap.get('repo:' + c.id) ?? null;
+        const forks = prefMap.get('forks:' + c.id) ?? (started && FORKS[c.provider] && c.folder !== WORKER && !prefMap.has('lane:' + c.id) ? 'on' : 'off');
         const paused = prefMap.has('paused:' + c.id) || (c.parent && prefMap.has('paused:' + c.parent));
         return {
           ...c, ...s, ...(queue && { queue }),
@@ -3494,6 +3505,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(prefMap.has('pr-wake-off:' + c.id) && { prWake: false }),
           ...(linkMap.has(c.id) && { links: linkMap.get(c.id) }),
           ...(prefMap.get('prime:' + c.id) === 'on' && { front: true }),
+          ...(forks === 'on' && !['moving', 'moved'].includes(c.state) && { forks: true }),
           ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
           ...(repo !== null && { repo }),
           ...(paused && { paused: true }),
@@ -3862,9 +3874,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const selection = solo ? undefined : { mode: MODES[conversation.provider][body.mode], model: body.model, config: new Map(picks) };
       try { session = await connect(conversation, null, selection); } catch (error) { release(); return unsent(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
       release();
-      // Set when the resume was refused the saved mode and went on in a narrower one: for this message only.
+      // Set when the resume was refused the saved mode and went on in a narrower one: for this message, and those that waited with it.
       const refusedMode = session.refused;
       session.refused = undefined;
+      // The messages that waited over the restart (was) asked for the mode the chat was in then, so they go on in the one it goes
+      // on in, and still do after another restart. A mode picked since is not changed.
+      if (refusedMode) {
+        const from = modeName(conversation.provider, refusedMode), to = modeName(conversation.provider, REFUSED[conversation.provider][refusedMode]);
+        setResuming(id, resumingOf(id).map((i) => (i.was?.length && i.body.mode === from ? { ...i, body: { ...i.body, mode: to } } : i)));
+      }
       // #540 review 11 and 12: every way this start can end before its turn (a Stop, a refused or timed-out setting, a device
       // revoked meanwhile, a throw) leaves through this one exit (finally, below): the chat is back to running, and an Interrupt
       // held meanwhile (sendNow) goes then, not after the chat's next turn. drain checks each held message's own authority, so
@@ -4406,7 +4424,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const now = row(id), cut = now && forkPoint(now, body.at);
       if (!cut) { await projects.chats.delete(fork); return refused(409, 'fork-unavailable'); }
       const repo = repoOf(id);
-      if (!copy) emit(fork, 'forked', { from: id, title: conversation.title });
+      const working = row(id).state === 'turn';
       db.exec('BEGIN');
       try {
         ledger.copy(id, fork, cut.through);
@@ -4414,8 +4432,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (repo) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('repo:' + fork, repo);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
-      if (!copy) { indexLater(); wakeAll('update', fork); }
-      return { status: 201, conversation: fork };
+      if (!copy) {
+        // After the copied history, where the new chat begins: above it, a long history would hide that the files are shared.
+        emit(fork, 'forked', { from: id, title: conversation.title, ...(working && { working: true }) });
+        indexLater();
+        wakeAll('update', fork);
+      }
+      return { status: 201, conversation: fork, title: row(fork)?.title };
     },
     // A7 Delegate (delegate.mjs). info: one chat as the tools need it; mode is the name in MODES, null until its agent runs.
     // A2 step 5: the chat's goal as its agent last said it, or null (none, or cleared).

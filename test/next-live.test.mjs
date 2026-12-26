@@ -15,7 +15,7 @@ import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
 import { fileReadOnly, fileText } from './file-text.mjs';
 
 test('live store: the list comes in newest first, the newest open chat loads, its events become /next messages', async (t) => {
@@ -881,6 +881,20 @@ test('live store: Show earlier puts the TAIL events before the oldest drawn in f
   await until(store, () => a().messages.length === 449);
   assert.deepEqual([...shown(), a().earlierError], [449, 'm1', 'm450', false, null], 'the last page ends Show earlier');
   assert.ok(!b.calls.some(([act, body]) => act === 'events' && body.tail > TAIL_MAX), 'no read over the cap');
+});
+
+test('live store: a long fork keeps the line where it begins after its copied history, on a first read and after Show earlier', async (t) => {
+  const copied = Array.from({ length: 250 }, (_, i) => ev(i + 1, A, 'user', { text: 'm' + (i + 1), _meta: { 'p9/fork': true } }));
+  const b = bridge({ history: [...copied, ev(251, A, 'forked', { from: B, title: 'Old chat' }), ev(252, A, 'user', { text: 'new here' })] }), store = createLiveStore(createSeededFakeStore(), b.bridge).start();
+  t.after(() => { store.stop(); b.push(); });
+  const a = () => store.getState().chats.find(c => c.id === A);
+  const around = () => { const m = a().messages, i = m.findIndex(x => x.origin); return [m.filter(x => x.origin).length, m[i - 1]?.text, m[i]?.divider, m[i]?.origin, m[i + 1]?.text, m[0]?.text]; };
+  await until(store, () => a()?.messages.length);
+  assert.deepEqual(around(), [1, 'm250', 'Forked from "Old chat".', { id: B, working: false }, 'new here', 'm53']);
+  assert.ok(!a().working, 'the copied messages started no turn');
+  store.showEarlier(A);
+  await until(store, () => a().messages[0]?.text === 'm1');
+  assert.deepEqual(around(), [1, 'm250', 'Forked from "Old chat".', { id: B, working: false }, 'new here', 'm1']);
 });
 
 // A tool stopped mid-run (a Stop writes no closing update) whose call is above the drawn page stops running once
@@ -3463,7 +3477,7 @@ test('/next: the project page lists its skills; one is read before it is switche
   await dialog.getByRole('button', { name: 'Switch on again' }).waitFor();
   const png = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-skills ' + png.toString('base64'));
-  await page.keyboard.press('Escape');
+  await fadesWhole(page, 'skill-window', () => page.keyboard.press('Escape'));
   // deploy: read, then switched on with the digest shown; a change in between is refused, read again, then on.
   await pj.locator('[data-slot="project-skill"]').first().click();
   await dialog.getByText('Run scripts/ship.sh.').waitFor();

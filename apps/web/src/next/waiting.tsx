@@ -84,7 +84,6 @@ export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Re
   }
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) setAt(null) }}>
-      {open && (
         <DialogContent data-slot="review-window" className="sm:max-w-xl">
           {!it ? (
             <>
@@ -101,7 +100,7 @@ export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Re
                   </li>
                 ))}
               </ul>
-              {at!.back && <div className="flex"><Button variant="outline" size="sm" onClick={back}>Back</Button></div>}
+              {at?.back && <div className="flex"><Button variant="outline" size="sm" onClick={back}>Back</Button></div>}
             </>
           ) : (
             <>
@@ -128,7 +127,6 @@ export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Re
             </>
           )}
         </DialogContent>
-      )}
     </Dialog>
   )
 }

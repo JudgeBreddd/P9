@@ -111,6 +111,7 @@ import { createLiveStore, quoteContext, nearestAt } from "./live-store.mjs"
 import type { UserAsk } from "./ask-block"
 import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
+const PhoneUpdates = lazy(() => import("./server-update"), "UpdatesButton")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { holdPlace, showTop } from "./hold-place.mjs"
@@ -189,6 +190,7 @@ const ScheduleDialog = lazy(() => import("./schedule"))
 const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
 const MsgCopy = lazy(() => import("./msg-copy"))
+const MsgFork = lazy(() => import("./msg-fork"))
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
@@ -264,6 +266,9 @@ type ChatMessage = {
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
+  origin?: { id: string; working: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
+  fork?: boolean // live: a new chat can be forked at this reply (live-store toMessages)
+  forkAt?: number // live: where in it, when the agent added to it after its turn ended (chat-events.mjs turn-end); else cur
   text?: string
   writing?: boolean // live: the agent may still be adding to this reply (live-store toMessages)
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
@@ -885,6 +890,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Any chat opened (the bell, New chat, a row) closes it; the bell also when it opens the chat already shown.
   React.useEffect(() => setProjectPage(null), [snap.activeChatId])
   const [settingsOpen, setSettingsOpen] = React.useState(false)
+  const [settingsUp, setSettingsUp] = React.useState(false) // stays true until the closed window has faded out
+  if (settingsOpen && !settingsUp) setSettingsUp(true)
   const [updatesOpen, setUpdatesOpen] = React.useState(false)
   // The chat beside the editor in Dev Focus: off by default, kept where the old screen kept it.
   const [devChat, setDevChatNow] = React.useState(() => { try { return localStorage.getItem("eh-dan-chat:dev") === "on" } catch { return false } })
@@ -1084,7 +1091,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }))
   const [drafts, setDrafts] = pane?.drafts ?? ownDrafts
 
-  const sidebarElRef = React.useRef<HTMLDivElement>(null)
+  const sidebarElRef = React.useRef<HTMLDivElement | null>(null)
   const chatMainRef = React.useRef<HTMLElement>(null)
   const composerBox = () => composerIn(chatMainRef.current)
   const threadScrollRef = React.useRef<HTMLDivElement>(null)
@@ -2725,7 +2732,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   )
   const renderSidebarContent = () => (
     <div
-      ref={sidebarElRef}
+      ref={(el) => { if (el) sidebarElRef.current = el }} // the drawer's copy, still fading out, must not clear the wide one's
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
@@ -2842,7 +2849,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           </Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-github" onClick={() => { setPage("github"); showChat(); setMobileDrawer(null) }} className="text-muted-foreground">GitHub</Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
-          <Button variant="ghost" size="sm" data-slot="sidebar-footer-updates" aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} className="text-muted-foreground">Updates</Button>
+          <React.Suspense fallback={null}><PhoneUpdates fallback={update} aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} /></React.Suspense>
         </div>
       ) : <SidebarFooter
         update={update}
@@ -3657,6 +3664,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
                           {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents", activeChat?.agentId)}>Sign in</Button>}
+                          {msg.origin && <React.Suspense><MsgFork store={store} from={msg.origin} /></React.Suspense>}
                           {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
                         </div>
                       )}
@@ -3750,6 +3758,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     {msg.text && !msg.ask && (
                       <div data-slot="msg-controls" className={cn("-mt-1", msg.writing && "invisible")}>
                         {copyOf(msg.text)}
+                        {msg.fork && activeChat && <React.Suspense fallback={<span className="size-6" />}><MsgFork store={store} chat={activeChat.id} at={msg.forkAt ?? msg.cur} /></React.Suspense>}
                         <QuoteBox box={composerBox}
                           onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
                           trigger={
@@ -4309,7 +4318,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
-        {settingsOpen && <React.Suspense fallback={null}><SettingsWindow skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
+        {settingsUp && <React.Suspense fallback={null}><SettingsWindow closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}

@@ -2599,8 +2599,9 @@ answers whichever screen the window loaded (https or http only).
   post-checkout hook, as a switch in a terminal would.
 - **Merge from a numbered reference.** `POST /chat/:id/github/:number/merge` (desktop and phone) checks the project link,
   refreshes the PR in that repository and requires confirmation bound to its number, repository, base, head and
-  merge method. The confirm request rechecks those values and sends the allowed method and expected head to
-  GitHub. GitHub enforces permissions, checks and branch rules. The route has no agent tool.
+  merge method. The request may name the method: one the repository does not allow now is refused, and with none named it
+  is the first allowed (squash, merge, rebase). The confirm request rechecks those values and sends that method and the
+  expected head to GitHub. GitHub enforces permissions, checks and branch rules. The route has no agent tool.
 - **Pull request review.** `GET /chat/:id/github/:number/review` says which chat a pull request belongs to, and `POST`
   carries your Approve, Request changes or Ask (desktop and phone). An approval is only worth something if you gave it,
   so no agent tool reaches the route, a chat's own token does not open it, and nothing a pull request says picks the
@@ -2615,10 +2616,11 @@ answers whichever screen the window loaded (https or http only).
     words, merge choice and chat, and any change asks again. GitHub goes first; if it refuses, the chat gets nothing and
     auto-merge turned on for that approval goes off again. A retry sends only what is left, the same verdict and words
     already on that commit are not posted again, and an answer that never came is read back or reported as unknown.
-  - *Auto-merge* is turned on for that commit with the repository's allowed method. GitHub keeps it on when someone with
-    write access pushes again, so P9 looks every minute and turns it off once the commit has changed. A push whose
-    checks pass inside that minute, or while P9 is not running, can still merge; a branch rule that dismisses old
-    approvals closes that gap. Turn off is always there, and Request changes turns it off first.
+  - *Auto-merge* is turned on for that commit with a method the repository allows: the one you chose, else the first
+    of squash, merge and rebase; the confirm names it. GitHub keeps it on when someone with write access pushes again,
+    so P9 looks every minute and turns it off once the commit has changed. A push whose checks pass inside that
+    minute, or while P9 is not running, can still merge; a branch rule that dismisses old approvals closes that gap.
+    Turn off is always there, and Request changes turns it off first.
   - *Its limit:* an agent with a terminal can run this computer's `gh` itself, so a review on GitHub alone does not
     prove you pressed it. The message in the chat does.
 - **Managing a pull request.** `GET /chat/:id/github/:number/manage` reads a pull request's labels, people, branch and chat,
@@ -2951,10 +2953,12 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   nothing and P9 asks again the next time it opens); see Auto-update
   below (threat model row 39). A source checkout never does. On Windows, a rollback (threat model row 40) can download the
   installer of the version you had from that release on GitHub, when it was not kept.
-- **Server update check.** The phone's Updates popover and `p9 doctor` have the daemon ask `https://api.github.com` for P9's
+- **Server update check.** The phone's Updates arrow and popover (and a signed-in browser's) and `p9 doctor` have the daemon ask `https://api.github.com` for P9's
   release list (no token, one call kept 5 minutes), then download the chosen release's source archive from
-  `https://github.com` (see "Update P9 from the phone" above). Only when the phone's Updates popover opens or `p9 doctor`
-  runs; never at startup or on a timer. GitHub learns the server's IP address and when.
+  `https://github.com` (see "Update P9 from the phone" above). The list is asked while such a page is showing its
+  chats sidebar or drawer, or the popover (when one appears, when the page is shown again, every 30 minutes, and sooner
+  after a failed read) and when `p9 doctor` runs; never by the server on its own, and nothing is downloaded until you
+  press Update. GitHub learns the server's IP address and when.
 - **Agent program versions.** The Updates popover (desktop or phone) and `p9 doctor` have the daemon ask
   `https://registry.npmjs.org` for the newest `@anthropic-ai/claude-code` and `@openai/codex` version (no token, kept
   30 minutes). Only when the popover opens or `p9 doctor` runs; the sidebar arrow's read asks with `?latest=0`, which skips npm. npm learns the server's IP address and when.

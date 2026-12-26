@@ -4,7 +4,7 @@
 // upstream, ahead, behind, remote }.
 import { ACT, OFF, prFor, viewPr } from './pr-state.mjs';
 // The PR helpers the card reads up front are in pr-state.mjs (kept out of /next's first bundle); re-exported here.
-export { prFor, viewPr, prMark, METHOD, prRow } from './pr-state.mjs';
+export { prFor, viewPr, prMark, METHOD, methodName, prRow } from './pr-state.mjs';
 // A commit here goes to the default branch, or to a branch P9 cannot tell is not it: the button names the branch.
 export const onDefault = st => !!st?.branch && (st.isDefault || !st.defaultBranch);
 const OP = op => `A ${op} is not finished: finish or abort it in a terminal first.`;
@@ -137,6 +137,7 @@ export const GIT_WHY = {
   'pr-draft': 'The pull request is a draft: mark it ready first.',
   'pr-conflicts': 'The pull request has conflicts with its base. Nothing was merged.',
   'no-merge-method': 'This repository allows no merge method P9 can use. Merge it on GitHub.',
+  'method-not-allowed': 'This repository does not allow that merge method now. Nothing was merged; choose again.',
   'merge-unknown': 'GitHub did not say whether the pull request merged. Look at it on GitHub before you try again.',
   'bad-remote': 'The remote\'s name starts with a dash, so P9 will not hand it to git. Rename it with git remote rename.',
 };

@@ -5,7 +5,7 @@ import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
-import { METHOD } from "../git-state.mjs"
+import { METHOD, methodName } from "../git-state.mjs"
 import { MERGE_NAMES } from "./github-rows.mjs"
 
 type Verdict = "approve" | "changes" | "ask"
@@ -18,6 +18,8 @@ export type Review = {
   chat: Chat | null; how: string | null; choices: Chat[]
   reviewed: { verdict: Verdict; current: boolean } | null
   merge: Merge
+  /** What the repository allows, squash first; none from a P9 too old to say. */
+  methods?: string[]
   auto: { on: boolean; stale: boolean; offered: boolean; why: string | null; ended: boolean }
 }
 type Confirm = { token: string; account: string; repo: string; number: number; title: string; prHead: string; verdict: Verdict; note: string; merge: Merge | null; method: string | null; steps: Step[]; chatTitle: string | null }
@@ -41,6 +43,7 @@ const WHY: Record<string, string> = {
   "auto-on": "Auto-merge is on, so GitHub would merge it whatever you choose. Turn it off first.",
   "auto-stale": "Auto-merge is on for an earlier commit. Turn it off first.",
   "auto-not-offered": "Auto-merge cannot be turned on for this pull request now.",
+  "method-not-allowed": "This repository does not allow that merge method now. Choose again.",
   "chat-not-offered": "That chat is not one this pull request can go to.",
   "chat-archived": "That chat is archived. Unarchive it first.",
   "github-link-changed": "The project’s GitHub link changed. Close this and open the pull request again.",
@@ -95,6 +98,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   const [note, setNote] = React.useState("")
   const [toPick, setTo] = React.useState<To | null>(null)
   const [mergePick, setMerge] = React.useState<Merge | null>(null)
+  const [methodPick, setMethod] = React.useState<string | null>(null)
   const [ask, setAsk] = React.useState<Confirm | null>(null)
   const [done, setDone] = React.useState<Step[]>([])
   const [busy, setBusy] = React.useState(false)
@@ -125,14 +129,15 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   const autoOk = v.auto.offered || v.auto.on
   const wanted = mergePick ?? v.merge
   const merge: Merge = v.auto.on ? "auto" : (wanted === "agent" && !toChat) || (wanted === "auto" && !autoOk) ? "me" : wanted
+  const methods = v.methods ?? [], method = verdict === "approve" && merge === "auto" && !v.auto.on && methods.length > 1 ? methodPick && methods.includes(methodPick) ? methodPick : methods[0] : null
   const steps = ([["auto", verdict === "approve" && merge === "auto"], ["github", toGithub], ["chat", toChat]] as [Step, boolean][]).filter(([k, on]) => on && !done.includes(k)).map(([k]) => k)
   const missing = verdict !== "approve" && !note.trim() ? "Write a note first." : to === "chat" && !chat ? "Choose a chat first." : toChat && chat!.archived ? "That chat is archived. Unarchive it first." : v.auto.stale && verdict === "approve" ? WHY["auto-stale"] : ""
   const says = (m: Merge) => m === "me" && !toChat ? "You merge it yourself." : MERGE_SAYS[m]
-  const reset = () => { setVerdict(null); setNote(""); setTo(null); setMerge(null); setAsk(null); setDone([]); setError(""); setMoved(false) }
+  const reset = () => { setVerdict(null); setNote(""); setTo(null); setMerge(null); setMethod(null); setAsk(null); setDone([]); setError(""); setMoved(false) }
   const start = (k: Verdict) => { if (verdict === k) return; setVerdict(k); setSent(null); setAsk(null); setError(""); setMoved(false) }
   const run = async (act: object) => { setBusy(true); setError(""); try { return await call(act) } catch { return {} as ReviewAnswer } finally { setBusy(false) } }
   const send = async (confirm?: Confirm) => {
-    const r = await run({ act: "send", repo, prHead: head, verdict, note, ...(verdict === "approve" && { merge }), steps, chat: toChat ? chat!.id : null, ...(confirm && { confirm: confirm.token }) })
+    const r = await run({ act: "send", repo, prHead: head, verdict, note, ...(verdict === "approve" && { merge }), ...(method && { method }), steps, chat: toChat ? chat!.id : null, ...(confirm && { confirm: confirm.token }) })
     if (r.body?.error === "confirm-review") return setAsk(r.body as Confirm)
     setAsk(null)
     const all = [...done, ...(r.body?.done ?? [])]
@@ -169,7 +174,8 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
       {v.auto.ended && open && <span data-slot="pr-auto-ended">Auto-merge was turned off: new commits came after your approval.</span>}
     </div>
     {open && !verdict && <div data-slot="pr-verdicts" className={`flex flex-wrap gap-2 ${TAPS}`}>
-      {(Object.keys(NAME) as Verdict[]).map((k) => <Button key={k} type="button" size="sm" variant={k === "approve" ? "default" : "outline"} onClick={() => start(k)}>{NAME[k]}</Button>)}
+      {/* Your own with no chat: GitHub refuses your approval and nobody else would hear it. */}
+      {(Object.keys(NAME) as Verdict[]).filter((k) => k !== "approve" || !v.mine || !!chat).map((k) => <Button key={k} type="button" size="sm" variant={k === "approve" ? "default" : "outline"} onClick={() => start(k)}>{NAME[k]}</Button>)}
     </div>}
     {sent && <p role="status" data-slot="pr-sent" className="flex flex-wrap items-center gap-x-1 text-sm">
       {sent.done.filter((k) => k !== "chat").map((k) => <span key={k}>{DONE[k]}</span>)}
@@ -204,6 +210,10 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
           placeholder={verdict === "approve" ? "A note, if you want one" : verdict === "changes" ? "What should change?" : "What do you want to know?"} />
         {verdict === "approve" && <div data-slot="pr-merge-choice" className="flex flex-col gap-1.5">
           <Options<Merge> label="Who merges" value={merge} set={setMerge} options={(MERGE_NAMES as [Merge, string][]).map(([k, name]) => ({ k, name, off: v.auto.on ? k !== "auto" : k === "agent" ? !toChat : k === "auto" ? !autoOk : false }))} />
+          {method && <>
+            <span aria-hidden="true" className="text-xs text-muted-foreground">How it merges</span>
+            <Options label="How it merges" value={method} set={setMethod} options={methods.map((k) => ({ k, name: methodName(k.toLowerCase()) }))} />
+          </>}
           <p className="text-xs text-muted-foreground">{v.auto.on ? "Auto-merge is already on: GitHub merges this once checks pass. Turn it off above to choose." : says(merge)}
             {!autoOk && v.auto.why && ` Auto-merge is not offered: ${NO_AUTO[v.auto.why] ?? v.auto.why}.`}</p>
         </div>}
