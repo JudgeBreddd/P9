@@ -2,6 +2,7 @@
 // comments by time, a 👍 on each, and a box for a new one. An issue has the same without threads. Nothing here reaches
 // a chat or a review.
 import * as React from "react"
+import { cantKeep } from "./phone-chat.mjs"
 import { ThumbsUp } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -36,6 +37,7 @@ const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
 // the view, so closing it, a failed read or a fold neither loses them nor lets them go twice.
 type Kept = { text: string; busy: boolean }
 const NONE: Kept = { text: "", busy: false }, kept = new Map<string, Kept>(), watchers = new Set<() => void>()
+cantKeep.add(() => ([...kept.values()].some((k) => k.text.trim()) ? "the GitHub comment you are writing" : null))
 let landed = 0 // posts that ended after their view was closed, however they ended: a view opened meanwhile reads again
 const tell = () => watchers.forEach((f) => f())
 const watch = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f) } }

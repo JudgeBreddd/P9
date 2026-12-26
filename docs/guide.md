@@ -401,9 +401,9 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 
 **Update all your machines at once.** With machines linked, the Updates popover (the arrow at the bottom of the sidebar; on a phone, **Updates** at the bottom of the chats drawer) has one line for P9 and one for each agent program, and says how many machines need it. **Update** updates that one everywhere; **Update all** does every line.
 
-- **P9** updates on one other machine first. When that one answers on the new version, the rest follow, and the machine you are on goes last. If the first one fails, nothing else is touched and the popover says why.
+- **P9** updates on one other machine first. When that one answers on the new version, the rest follow, and the machine you are on goes last. If the first one fails, no machine that this one can reach is touched and the popover says why. A machine this one has no address for updates on its own when it hears of the update.
 - **A machine that is off** updates when it is back. You don't press again.
-- **A machine with P9 open** asks there first: **Update now** or **Later** (asks again in an hour, or updates when that window closes). With no answer in a minute it updates. Unsent messages and unsaved file edits are back after it.
+- **A machine with P9 open** asks there first: **Update now** or **Later** (asks again in an hour, or updates when that window closes). With no answer in a minute it updates. Unsent messages and unsaved file edits are back after it. Other half-typed text, such as a comment on GitHub, cannot be kept: P9 names it and waits for you.
 - **With P9 closed**, Windows and a source checkout on Linux update by themselves. A Mac and a Linux AppImage update when P9 is next opened there.
 - **Running chats** finish their turn first.
 - **Skipped:** a source checkout with changes of its own, and an agent program that isn't installed there.

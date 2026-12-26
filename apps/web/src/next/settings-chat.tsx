@@ -2,6 +2,7 @@
 // Both are the daemon's settings (GET and POST /notices, /auto-archive, /idle-stop, /asks, /front); each change shows what P9 answers.
 // Loaded with the page, so startup carries none of it.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
@@ -197,6 +198,7 @@ type Prompt = { text: string; shipped: string; changed: boolean }
 function PromptEdit({ kind, name, prompt, save }: { kind: string; name: string; prompt: Prompt; save: (kind: string, text: string | null) => Promise<boolean> }) {
   const [open, setOpen] = React.useState(false), [text, setText] = React.useState(prompt.text), [busy, setBusy] = React.useState(false)
   React.useEffect(() => { if (open) setText(prompt.text) }, [open, prompt.text])
+  useCantKeep(open && text !== prompt.text ? `your edit of ${FRONT.prompts[kind](name)}` : null)
   const go = async (t: string | null) => { setBusy(true); const ok = await save(kind, t); setBusy(false); if (ok) setOpen(false) }
   return (
     <Popover open={open} onOpenChange={(o) => { if (!busy) setOpen(o) }}>

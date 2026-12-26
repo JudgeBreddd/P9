@@ -15,7 +15,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT_WHY, gitSaid } from "../git-state.mjs"
 import { WRITE_WHY } from "../write-why.mjs"
 import { say } from "./say"
-import { cantKeep, openTab, shownChat } from "./phone-chat.mjs"
+import { useCantKeep } from "./cant-keep"
+import { openTab, shownChat } from "./phone-chat.mjs"
 import { cn } from "@/lib/utils"
 
 // The repository's worktrees, each with the open chats last shown in it (git-actions.mjs worktrees); the list is its own chunk.
@@ -44,11 +45,6 @@ export type GitPr = { pr: { number: number; title: string; url: string; isDraft?
 // What an action says while it is out.
 const runOf = (a: Act) => a.action === "merge" ? (a.confirm ? "Merging…" : "Asking GitHub…") : a.action === "ready" ? "Marking ready…"
   : a.action === "open-pr" ? (a.confirm ? "Opening PR…" : "Asking GitHub…") : ({ commit: "Committing…", push: "Pushing…", pull: "Pulling…", "switch-main": "Switching…", "switch-branch": "Switching…" } as Record<string, string>)[a.action]
-// A dialog's text is gone with the window, so an update names it first.
-function useCantKeep(what: string | null) {
-  const now = React.useRef(what); now.current = what
-  React.useEffect(() => { const left = () => now.current; cantKeep.add(left); return () => { cantKeep.delete(left) } }, [])
-}
 // What the Open PR dialog held, per chat, source repository and branch, until a PR is opened or found:
 // a refused or failed one reopens with it, never on another branch's PR.
 const prDrafts = new Map<string, { title: string; body: string; draft: boolean }>()

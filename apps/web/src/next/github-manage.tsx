@@ -2,6 +2,7 @@
 // labels, people, draft or ready, close and reopen. The daemon decides everything again (pr-manage.mjs); this draws it
 // and asks first where it cannot be taken back.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { createPortal } from "react-dom"
 import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -91,6 +92,7 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
   const [attempt, setAttempt] = React.useState(0)
   const [box, setBox] = React.useState<"" | "chat" | "more">(carryOn ? "chat" : "")
   const [words, setWords] = React.useState<string | null>(null) // as edited
+  useCantKeep(words?.trim() ? "the message to a pull request's chat" : null)
   const [ask, setAsk] = React.useState<Confirm | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")

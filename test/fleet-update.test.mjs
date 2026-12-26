@@ -15,10 +15,11 @@ function fleet(specs, time = { now: 1_000_000 }) {
       links: () => Object.keys(all).filter((k) => k !== id).map((k) => ({ machineId: k, name: k, origin: 'https://' + k })),
       ask: async (to, body) => (!all[to].on ? { status: 503, body: { error: 'peer-unreachable' } } : all[to].old ? { status: 401, body: { error: 'login-required' } }
         : (({ status, ...rest }) => ({ status, body: rest }))(all[to].update.answer(structuredClone(body)))),
-      spread: () => m.sync(), newest: async () => NEW, published: async (v) => released.has(v),
+      spread: () => m.sync(), newest: async () => NEW, published: async (v) => { time.asked = (time.asked ?? 0) + 1; return time.offline ? null : released.has(v); },
       engine: { quiet: () => !m.window, state: (v) => (m.doing?.version === v ? m.doing.state : null),
         start: async (v, pressed) => {
           log.push(id + ' ' + v + (pressed ? ' pressed' : '')); m.starts++;
+          if (m.busy) return { error: 'update-running' };
           if (m.checkout) return { state: 'skipped', error: 'local-changes' };
           m.doing = { version: v, state: { state: 'building' } };
         } },
@@ -90,6 +91,24 @@ test('a machine with a window open goes first only when no other can, and Later 
   await two.all.a.update.start('p9'); await two.settle(); two.all.b.doing.state = { state: 'later' }; await two.settle();
   assert.deepEqual(two.log, ['b 0.3.0', 'a 0.3.0 pressed']);
   assert.ok(b && c);
+});
+
+test('a question left open for minutes waits for its user, and the others do not wait for it', async () => {
+  const one = fleet({ a: {}, b: { window: true } }), { a, b } = one.all;
+  await a.update.start('p9'); await one.settle(); b.doing.state = { state: 'asking' }; await one.settle(); assert.equal(a.starts, 0);
+  one.time.now += 4 * 60_000; await one.settle(); assert.equal(a.starts, 1);
+  const two = fleet({ a: {}, b: {}, c: { window: true } });
+  await two.all.a.update.start('p9'); await two.settle(); two.all.b.finish(); await two.settle(); two.all.c.doing.state = { state: 'asking' };
+  await two.settle(); assert.equal(two.all.a.starts, 0);
+  two.time.now += 4 * 60_000; await two.settle(); assert.equal(two.all.a.starts, 1);
+});
+
+test('GitHub not answering is asked again after a while, or at a press; an update already running is waited for', async () => {
+  const { all: { a }, settle, time } = fleet({ a: {} });
+  time.offline = true; await a.update.start('p9'); await settle(); assert.equal(time.asked, 1);
+  await a.update.start('p9'); await settle(); assert.equal(time.asked, 2);
+  time.offline = false; a.busy = true; time.now += 2 * 60_000; await settle(); assert.ok(a.starts > 1); assert.notEqual(stateOf(a, 'a'), 'failed');
+  a.busy = false; await settle(); a.finish(); assert.equal(a.version, '0.3.0');
 });
 
 test('a first machine that never comes back stops the press after a while', async () => {

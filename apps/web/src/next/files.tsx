@@ -402,6 +402,7 @@ export const drafted = (place: string, name: string) => { const d = docs.get(pla
 beforeLogin.add(() => {
   const drafts = [...docs].filter(([, d]) => d.text !== d.saved)
   if (drafts.length) localStorage.setItem(KEPT, JSON.stringify({ drafts, shown }))
+  else if ((window as any).p9?.chat) localStorage.removeItem(KEPT) // saved since they were kept; a phone's may still wait for its Files tab
 })
 function takeKept(): string | null {
   let kept: { drafts?: unknown; shown?: unknown } | null = null

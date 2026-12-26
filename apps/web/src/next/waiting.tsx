@@ -2,6 +2,7 @@
 // quiet: the bell lists them as "N items in waiting/"; the rest are "N items need you". Save & Continue writes the answer
 // through the daemon's /mission/answer, as the old answerLive; Skip quiets the item and moves on.
 import * as React from "react"
+import { cantKeep } from "./phone-chat.mjs"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
@@ -50,6 +51,7 @@ export const waiting = {
 // move the window; back returns to the Notification Center.
 export type Review = { name: string | null; back: boolean } | null
 const drafts = new Map<string, string>() // an answer is kept if the window closes, as the old r.draft
+cantKeep.add(() => ([...drafts.values()].some((d) => d.trim()) ? "the answer you are writing to an item that needs you" : null))
 
 export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Review) => void; back: () => void }) {
   const { queue, dir } = React.useSyncExternalStore(waiting.subscribe, waiting.get)

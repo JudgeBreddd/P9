@@ -11,7 +11,7 @@
 // The press is in the database, so the order goes on after this machine's own restart. Agent programs have no order.
 import { newer } from './update.mjs';
 
-const DAY = 86_400_000, GONE_MS = 15 * 60_000, FRESH_MS = 20_000;
+const DAY = 86_400_000, GONE_MS = 15 * 60_000, FRESH_MS = 20_000, ASKED_MS = 3 * 60_000, AGAIN_MS = 2 * 60_000;
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?$/, BY = /^[\w-]{1,64}$/, CODE = /^[a-z][a-z0-9-]{0,59}$/;
 // A machine's state for one product. busy: worth waiting for. The rest have ended, or wait for a person there.
 const BUSY = new Set(['waiting', 'downloading', 'building', 'waiting-turns', 'restarting', 'asking']);
@@ -37,6 +37,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   const heard = new Map(); // machine id -> { at, here } or { at, old: true }: what it last said of itself
   const has = new Map(); // program id -> { version, error }, read at start, on a look and after an update
   const running = new Set();
+  let askAt = 0; // GitHub did not answer: not asked again before this
   let readAt = 0; // when a look last read every program; each read starts it
 
   // The version an approval means on this machine: Nightly's only when it follows Nightly and that one is the newer.
@@ -77,7 +78,12 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     }
     return out;
   }
-  const hear = (id, told) => { const said = clean(told); if (said) heard.set(id, { at: now(), here: said }); };
+  const hear = (id, told) => {
+    const said = clean(told), was = heard.get(id);
+    if (said) heard.set(id, { at: now(), here: said, ...(said.p9?.state === 'asking' && { asking: was?.asking ?? now() }) });
+  };
+  // Its question has no answer for longer than its own countdown takes: something is unsaved there, and it waits for a person.
+  const waitsForUser = (h) => !!h.asking && now() - h.asking > ASKED_MS;
 
   // An approval from another machine. held: this machine is the first, so it passes the approval to nobody.
   function take(r, held) {
@@ -152,7 +158,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       if (!said || now() - Math.max(said.at, p.since) > GONE_MS) return keep({ ...p, phase: 'stopped', error: 'no-answer' });
       if (said.at < p.since || !s) return;
       if (ENDED_BADLY.has(s.state) && s.at === r.at) return keep({ ...p, phase: 'stopped', error: s.error ?? s.state, state: s.state });
-      if (s.state === 'later' || s.state === 'waiting-open') return keep({ ...p, first: null, passed: [...p.passed, p.first] });
+      if (s.state === 'later' || s.state === 'waiting-open' || waitsForUser(said)) return keep({ ...p, first: null, passed: [...p.passed, p.first] });
       if (s.state !== 'current') return;
       db.prepare("UPDATE fleet_updates SET held = 0 WHERE product = 'p9'").run();
       keep({ ...p, phase: 'rest', since: now() });
@@ -161,7 +167,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     if (p.phase === 'rest') {
       await look();
       // Busy ones are waited for, through their own restart too; one that is off, or waits for a person, is not.
-      const waits = links().some((l) => { const s = lately(l.machineId, GONE_MS)?.here?.p9; return s && BUSY.has(s.state); });
+      const waits = links().some((l) => { const h = lately(l.machineId, GONE_MS), s = h?.here?.p9; return s && BUSY.has(s.state) && !waitsForUser(h); });
       // The answer to the sync above comes first: until then a machine still says how it was before the approval.
       if (waits || now() - p.since < 1000) return;
       return keep({ ...p, phase: 'self' });
@@ -172,7 +178,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
 
   async function actP9() {
     const r = rowOf('p9'), p = press();
-    if (!r || !needs(r) || resultOf(r) || running.has('p9')) return;
+    if (!r || !needs(r) || resultOf(r) || running.has('p9') || now() < askAt) return;
     const pressed = p?.at === r.at && r.by === self();
     if (pressed && p.phase !== 'self') return;
     const to = target(r), at = engine.state(to, r.at);
@@ -181,10 +187,10 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     try {
       // Unknown (GitHub did not answer) is asked again at the next round; a version that is no release is never fetched.
       const real = await published(to).catch(() => null);
-      if (real === null) return;
+      if (real === null) { askAt = now() + AGAIN_MS; return; }
       if (!real) return settle(r, { state: 'failed', error: 'not-a-release' });
       const refused = await engine.start(to, pressed, r.at);
-      if (refused?.error) settle(r, { state: refused.state ?? 'failed', error: refused.error });
+      if (refused?.error && refused.error !== 'update-running') settle(r, { state: refused.state ?? 'failed', error: refused.error });
     } finally { running.delete('p9'); changed(); }
   }
   async function actProgram(id) {
@@ -228,7 +234,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
         if (!found?.stable && !found?.nightly) { missed.push(id); continue; }
         const at = Math.max(now(), (rowOf(id)?.at ?? 0) + 1);
         put({ product: id, stable: found?.stable ?? null, nightly: found?.nightly ?? null, at, by: self() }, id === 'p9');
-        if (id === 'p9') keep({ at, phase: 'first', first: null, passed: [], since: now() });
+        if (id === 'p9') askAt = 0, keep({ at, phase: 'first', first: null, passed: [], since: now() });
       }
       if (missed.length === wanted.length) return { status: 502, error: 'check-failed' };
       changed();

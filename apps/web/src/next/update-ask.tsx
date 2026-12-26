@@ -5,7 +5,10 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { keepUnsaved } from "./phone-chat.mjs"
 
-export type Question = { id: string; version: string; until: number }
+export type Question = { id: string; version: string; until: number; /** the press it is about */ at?: number }
+
+// What Update anyway gave up, for that press: its question can come once more, after the running turns, and is not asked again.
+let given: { at?: number; what: string[] } = { what: [] }
 
 export default function UpdateAsk({ q, done }: { q: Question; done: () => void }) {
   const [left, setLeft] = React.useState(() => Math.ceil((q.until - Date.now()) / 1000))
@@ -17,7 +20,7 @@ export default function UpdateAsk({ q, done }: { q: Question; done: () => void }
   const go = async () => {
     if (going.current) return
     going.current = true
-    const rest = await keepUnsaved()
+    const rest = (await keepUnsaved()).filter((what) => given.at !== q.at || !given.what.includes(what))
     if (rest.length) { going.current = false; setUnsaved(rest) } else answer("now")
   }
   const goRef = React.useRef(go); goRef.current = go
@@ -42,7 +45,7 @@ export default function UpdateAsk({ q, done }: { q: Question; done: () => void }
         </DialogDescription>
         <DialogFooter>
           <Button variant="outline" onClick={() => answer("later")}>Later</Button>
-          {unsaved ? <><Button variant="outline" className="text-destructive" onClick={() => answer("now")}>Update anyway</Button>
+          {unsaved ? <><Button variant="outline" className="text-destructive" onClick={() => { given = { at: q.at, what: unsaved }; answer("now") }}>Update anyway</Button>
             <Button onClick={go}>Check again</Button></>
             : <Button onClick={go}>Update now</Button>}
         </DialogFooter>

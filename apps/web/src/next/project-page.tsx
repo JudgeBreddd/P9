@@ -1,4 +1,5 @@
 import * as React from "react"
+import { cantKeep } from "./phone-chat.mjs"
 import { lazy } from "./lazy"
 import { AlertTriangleIcon, FileIcon, FolderIcon, PinIcon, PlusIcon, XIcon } from "lucide-react"
 
@@ -62,6 +63,7 @@ const STATE: Record<string, string> = { running: "Working", "needs-review": "Nee
 // Instructions typed and refused by the daemon, per project: kept for the session and sent again, so a refusal never
 // loses text (the old page's instrDrafts).
 const drafts = new Map<string, string>()
+cantKeep.add(() => (drafts.size ? "a project's instructions, not saved yet" : null))
 // Each project's instructions saves still out (the leave-save, a timer save), so its next visit reads the project after
 // they land, not before.
 const leaving = new Map<string, Promise<unknown>>()

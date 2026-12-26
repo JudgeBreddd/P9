@@ -29,7 +29,10 @@ export function fleetAsk({ post, updater, show, now = Date.now }) {
     else if (q.state === 'later' && now() >= q.again) { q.state = 'asking'; ask(now() + ASK_MS); }
     else if (q.state === 'yes' || q.state === 'downloading') get(u);
     else if (q.state === 'ready' && update.go && !q.leaving) { q.leaving = true; ask(now()); }
-    show(q?.id ? { id: q.id, version: q.version, until: q.until } : null);
+    // Still not answered a round later: the page waits for the user to save something. The daemon hears that it is asking,
+    // so new turns start meanwhile, and the answer waits for the running ones again.
+    else if (q.leaving && q.id) Object.assign(q, { state: 'asking', leaving: false });
+    show(q?.id ? { id: q.id, at: q.at, version: q.version, until: q.until } : null);
   }
   let turn = Promise.resolve();
   const next = (job) => { turn = turn.then(job).catch(() => {}); return turn; };

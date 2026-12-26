@@ -680,5 +680,19 @@ test('/next update question: it counts down once, keeps a half-typed message and
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((b) => b.value === 'Half a messa'));
   await link('small.py').click(); await text.waitFor(); await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]').textContent.includes('# half an edit'));
   await shot('update-ask-back');
+  // Saved since it was kept: the older copy is not left to come back over the saved file at the next start.
+  const kept = () => page.evaluate(() => localStorage.getItem('p9-next-file-drafts'));
+  await push('q4', 0); await page.waitForFunction(() => window.answers.length === 1); assert.match(await kept(), /half an edit/);
+  await text.click(); await page.keyboard.press('Control+s'); await page.waitForFunction(() => window.saves.length === 1); await settled();
+  await push('q5', 0); await page.waitForFunction(() => window.answers.length === 2); assert.equal(await kept(), null);
+  await close();
+  // A form's words: named, and not asked about again for the same press once the user gave them up.
+  await page.getByRole('button', { name: 'Switch project' }).click(); await page.getByRole('option', { name: 'Add project' }).click();
+  await page.getByRole('dialog', { name: 'New project' }).getByPlaceholder('Holiday cards').fill('Half a name');
+  const at = (id, press) => page.evaluate(([id, at]) => window.askUpdate({ id, at, version: '99.1.0', until: Date.now() }), [id, press]);
+  await at('q6', 7); await ask.getByText('the new project you are filling in').waitFor(); assert.equal((await answers()).length, 2);
+  await ask.getByRole('button', { name: 'Update anyway' }).click(); await ask.waitFor({ state: 'detached' }); assert.deepEqual((await answers())[2], ['q6', 'now']);
+  await at('q7', 7); await page.waitForFunction(() => window.answers.length === 4); assert.equal(await ask.count(), 0);
+  await at('q8', 8); await ask.getByText('the new project you are filling in').waitFor();
   assert.deepEqual(errors, []);
 });

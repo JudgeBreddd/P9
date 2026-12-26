@@ -114,6 +114,7 @@ const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const PhoneUpdates = lazy(() => import("./server-update"), "UpdatesButton")
 const InlineVisual = lazy(() => import("./visual"))
 import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { useCantKeep } from "./cant-keep"
 import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { chosenName, machineLine, machineName, type Machine } from "./machine"
@@ -456,8 +457,9 @@ function NearView({ children }: { children: () => React.ReactNode }) {
   return near ? <>{children()}</> : <span ref={ref} data-picture-far><Tag className="text-xs">picture</Tag></span>
 }
 
-function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; saving: string | null } }) {
+function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; was: string; saving: string | null } }) {
   const [text, setText] = React.useState(edit.text)
+  useCantKeep(text !== edit.was ? "your edit of a queued message" : null)
   const saving = edit.saving != null, [touch] = React.useState(touchScreen)
   return (
     <>
@@ -2203,6 +2205,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [picture, setPicture] = React.useState<PictureAt | null>(null)
   // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
   const [notes, setNotes] = React.useState<ArtNotes | null>(null)
+  useCantKeep(notes?.comments.length || notes?.draft.trim() ? "your comments on an artifact" : null)
   // auto: a turn's end opened it, not a press, so the cards someone is reading stay where they are.
   const openArtifact = (a: Artifact, list?: boolean, auto?: boolean) => {
     if (a.mode === "pinned" && !auto) showTop()
