@@ -2491,14 +2491,15 @@ A web page can open in a tab beside the chat (`p9:web-page`, sender checked as t
 - **What an offer can carry.** An agent can write private text into an address, and opening it sends that to the site. The
   whole address shows so you can see it first; nothing else stops it.
 - **The address.** `https` only, no user or password in it, 2048 characters at most, nothing invisible. P9 draws it above the page, whole, with
-  the site's name in bold, and it follows every move of the page. A name in another alphabet reads `xn--`. A certificate error stops the page, with no way past it here.
+  the site's name in bold and never cut or scrolled away (the rest of a long address scrolls), and it follows every move of the page. A name in another alphabet reads `xn--`. A certificate error stops the page, with no way past it here.
 - **Your home network.** All the page's connections go through a proxy inside P9 (`web-proxy.mjs`, 127.0.0.1, a random port). It looks each name
   up itself, refuses it if any answer is not a public address, and connects to the address it checked, so a name that changes where it
   leads gets nowhere. Refused: this computer, private, link-local and Tailscale addresses, every network this computer is on now, and
   names such as `nas`, `.local` and `.lan`. Calls (WebRTC) cannot send past the proxy.
-- **Refused without a question.** Every permission, full screen, popups, downloads, dialogs, client certificates, and anything that is not https.
+- **Refused without a question.** Every permission, full screen, popups, downloads, a page's own message boxes, client certificates, and anything that is not https.
 - **Not covered.** Your router's own public address is not known here, so it is not refused. A page can make this computer look up a name
-  (DNS prefetch) without connecting to it, and can open the print dialog. Another program on this computer can use the proxy while a page is open; it
+  (DNS prefetch, or the setup of a call) without connecting to it. It can open the print dialog and, after a click in it, the file picker:
+  as in any browser it gets only what you choose there. Another program on this computer can use the proxy while a page is open; it
   reaches only public addresses there.
 - **Where it loads.** Always from the computer you sit at, also on a remote P9. A phone or a browser opens the link in its own browser.
 

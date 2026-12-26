@@ -24,7 +24,7 @@ const WHY: Partial<Record<State, string>> = {
 const SAID: Record<Said, string> = {
   popup: "The page tried to open another window. That is blocked here.",
   download: "The page tried to download a file. That is blocked here.",
-  address: "The page tried to go to an address that is not https. That is blocked here.",
+  address: "The page tried to go to an address that does not open here: only plain https ones do.",
 }
 
 type Tab = { chat: string; id: string; url: string; name?: string; n?: number }
@@ -46,10 +46,11 @@ function load(tab: Tab, url: string) {
   })
 }
 
-/** The whole address, wrapped and never cut, the site's name standing out: xn-- for a name in another alphabet. */
-function Address({ url }: { url: string }) {
+/** The whole address, wrapped and never cut, the site's name standing out: xn-- for a name in another alphabet. In the tab
+ * (scrolls) what follows the name of a long one scrolls by itself: the name must show to its end, which is what tells whose site it is. */
+function Address({ url, scrolls }: { url: string; scrolls?: boolean }) {
   const at = new URL(url), start = at.protocol.length + 2
-  return <code data-slot="web-address" className="block text-xs break-all text-muted-foreground">{url.slice(0, start)}<b className="font-semibold text-foreground">{at.host}</b>{url.slice(start + at.host.length)}</code>
+  return <code data-slot="web-address" className="block text-xs break-all text-muted-foreground">{url.slice(0, start)}<b className="font-semibold text-foreground">{at.host}</b><span key={url} className={scrolls && url.length > 160 ? "next-scroll block max-h-16 overflow-y-auto" : undefined}>{url.slice(start + at.host.length)}</span></code>
 }
 
 export function WebTab({ tab, openLink }: { tab: Tab; openLink: (url: string) => void }) {
@@ -76,8 +77,8 @@ export function WebTab({ tab, openLink }: { tab: Tab; openLink: (url: string) =>
   React.useEffect(() => { if (site !== tab.name) panelTabs.show(tab.chat, { id: tab.id, name: site }) }, [site, tab.name, tab.chat, tab.id])
   return (
     <div data-slot="web-tab" data-state={state ?? "idle"} className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-start gap-1 px-3 py-1.5">
-        <div className="next-scroll max-h-24 min-w-0 flex-1 overflow-y-auto py-1"><Address url={url} /></div>
+      <div className="shrink-0 px-3 pt-2.5"><Address url={url} scrolls /></div>
+      <div className="flex shrink-0 justify-end gap-1 px-3 py-1">
         {shows && <Button variant="ghost" size="xs" onClick={() => void p9()?.webPage?.({ n, go: "back" }).catch(() => {})}>Back</Button>}
         {mine && state !== "loading" && <Button variant="ghost" size="xs" onClick={() => load(tab, url)}>Reload</Button>}
         <Button variant="ghost" size="xs" onClick={() => openLink(url)}>Open in browser</Button>

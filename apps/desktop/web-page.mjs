@@ -10,7 +10,7 @@ import { homeName, webProxy } from './web-proxy.mjs';
 const LOADS = ['https:', 'wss:', 'data:', 'blob:'];
 
 export function webPages(outer) {
-  let now = null, count = 0; // now: { n, view, s, proxy, home, url }
+  let now = null, count = 0; // now: { n, view, s, proxy, home, url, said, opened, failed }
   const close = () => {
     const was = now; now = null;
     if (!was) return;
@@ -43,16 +43,18 @@ export function webPages(outer) {
     if (n !== count) { proxy.close(); return null; }
     const view = new WebContentsView({ webPreferences: { session: s, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
       allowRunningInsecureContent: false, webviewTag: false, disableDialogs: true, spellcheck: false, focusOnNavigation: false } });
-    const w = view.webContents, was = now = { n, view, s, proxy, home, url };
+    const w = view.webContents, was = now = { n, view, s, proxy, home, url, said: new Set() };
     w.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'); // a call's packets would go round the proxy
-    s.on('will-download', (event) => { event.preventDefault(); tell(was, { said: 'download' }); });
-    w.setWindowOpenHandler(() => { tell(was, { said: 'popup' }); return { action: 'deny' }; });
-    const go = (event) => { if (event.isMainFrame !== false && !pageUrl(event.url)) { event.preventDefault(); tell(was, { said: 'address' }); } };
+    // Each once for a page: one that tries a thousand times must not keep P9's window busy.
+    const say = (said) => { if (!was.said.has(said)) { was.said.add(said); tell(was, { said }); } };
+    s.on('will-download', (event) => { event.preventDefault(); say('download'); });
+    w.setWindowOpenHandler(() => { say('popup'); return { action: 'deny' }; });
+    const go = (event) => { if (event.isMainFrame !== false && !pageUrl(event.url)) { event.preventDefault(); say('address'); } };
     w.on('will-navigate', go); w.on('will-redirect', go);
     w.on('will-attach-webview', (event) => event.preventDefault());
     outer.focusKeys(w);
     const at = (url) => { was.url = url; };
-    w.on('did-navigate', (_event, url) => { at(url); tell(was, { state: 'open' }); });
+    w.on('did-navigate', (_event, url) => { at(url); was.opened = true; was.said.clear(); tell(was, { state: 'open' }); });
     w.on('did-navigate-in-page', (_event, url, main) => { if (main) { at(url); tell(was, {}); } });
     w.on('did-fail-load', (_event, code, _text, url, main) => {
       if (!main || code === -3) return; // -3: another load took its place, or a download was refused
@@ -63,7 +65,8 @@ export function webPages(outer) {
     w.on('render-process-gone', () => { view.setVisible(false); was.failed = true; tell(was, { state: 'failed' }); });
     view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     outer.window.contentView.addChildView(view);
-    w.loadURL(url).catch(() => {}); // did-fail-load says why
+    // did-fail-load says why, but for a first load that was refused: a download, or a redirect to what does not open here.
+    w.loadURL(url).catch(() => { if (was === now && !was.opened && !was.failed) { was.failed = true; tell(was, { state: 'failed' }); } });
     return n;
   };
   const whole = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 100000;

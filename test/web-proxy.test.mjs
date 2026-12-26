@@ -33,7 +33,7 @@ const through = (port, host, to = 443) => new Promise((resolve, reject) => {
   s.on('error', reject).on('connect', () => s.write(Buffer.from([5, 1, 0])));
   s.on('data', (d) => {
     if (step++ === 0) {
-      const v = net.isIP(host), at = v === 4 ? [1, ...host.split('.').map(Number)] : [3, host.length, ...Buffer.from(host)];
+      const v = net.isIP(host), at = v === 4 ? [1, ...host.split('.').map(Number)] : host === '::1' ? [4, ...Array(15).fill(0), 1] : [3, host.length, ...Buffer.from(host)];
       return s.write(Buffer.from([5, 1, 0, ...at, to >> 8, to & 255]));
     }
     s.removeAllListeners('data'); resolve({ code: d[1], s });
@@ -41,7 +41,7 @@ const through = (port, host, to = 443) => new Promise((resolve, reject) => {
 });
 
 test('web page proxy: it looks a name up once and connects to the address it checked', async (t) => {
-  const site = net.createServer((s) => s.on('error', () => {}).end('hello')); await new Promise((r) => site.listen(0, '127.0.0.1', r)); t.after(() => site.close());
+  let breaks = false; const site = net.createServer((s) => { s.on('error', () => {}); if (breaks) setTimeout(() => s.resetAndDestroy(), 100); else s.end('hello'); }); await new Promise((r) => site.listen(0, '127.0.0.1', r)); t.after(() => site.close());
   const answers = { 'good.example.com': [['93.184.216.34']], 'home.example.com': [['192.168.1.10']], 'here.example.com': [['127.0.0.1']], 'mixed.example.com': [['93.184.216.34', '10.0.0.7']],
     'flip.example.com': [['93.184.216.34'], ['127.0.0.1']], 'gone.example.com': [[]] };
   const looked = [], went = [], refused = [], { connect } = net, { lookup } = dns;
@@ -56,12 +56,14 @@ test('web page proxy: it looks a name up once and connects to the address it che
   const good = await through(proxy.port, 'good.example.com');
   assert.equal(good.code, 0); assert.equal(String(await new Promise((r) => good.s.once('data', r))), 'hello'); good.s.destroy();
   assert.deepEqual([looked, went], [['good.example.com'], ['93.184.216.34']]);
-  for (const host of ['home.example.com', 'here.example.com', 'mixed.example.com', '127.0.0.1', '192.168.1.1', '169.254.169.254', 'localhost', 'nas']) assert.equal(await ask(host), 2, host);
+  for (const host of ['home.example.com', 'here.example.com', 'mixed.example.com', '127.0.0.1', '::1', '192.168.1.1', '169.254.169.254', 'localhost', 'nas']) assert.equal(await ask(host), 2, host);
   assert.deepEqual(went, ['93.184.216.34'], 'nothing refused was connected to'); assert.ok(!looked.includes('nas') && !looked.includes('localhost'), 'a home name is not even looked up');
   // A name that changes where it leads: the connection goes to the address that was checked, and the next look is checked too.
   assert.equal(await ask('flip.example.com'), 0); assert.equal(await ask('flip.example.com'), 2);
   assert.deepEqual(went, ['93.184.216.34', '93.184.216.34']); assert.equal(looked.filter((h) => h === 'flip.example.com').length, 2, 'one look for each connection');
   assert.equal(await ask('gone.example.com'), 4); assert.ok(refused.includes('mixed.example.com') && !refused.includes('gone.example.com'));
+  // A connection that breaks later puts no word of the proxy's into the page's own bytes.
+  breaks = true; const broken = await through(proxy.port, 'good.example.com'), got = []; broken.s.on('data', (d) => got.push(d)); await new Promise((r) => broken.s.on('close', r)); assert.equal(Buffer.concat(got).length, 0); breaks = false;
   // Its end cuts what it carried.
   const held = await through(proxy.port, 'good.example.com'), cut = new Promise((r) => held.s.on('close', r).resume()); proxy.close(); await cut;
   await assert.rejects(through(proxy.port, 'good.example.com'));

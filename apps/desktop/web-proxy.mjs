@@ -56,8 +56,10 @@ export function webProxy(refused = () => {}) {
     const far = hold(net.connect({ host: 'checked.invalid', port: ask.port, autoSelectFamily: true, lookup: (_host, _options, done) => done(null, to) }));
     const cut = () => far.destroy();
     client.once('close', cut);
-    far.once('error', () => client.end(reply(5)));
+    const failed = () => client.end(reply(5));
+    far.once('error', failed);
     far.once('connect', () => {
+      far.off('error', failed); // from here on the bytes are the page's own
       client.off('close', cut);
       client.write(reply(0));
       if (ask.rest.length) far.write(ask.rest);

@@ -76,6 +76,13 @@ test('/next web page: the tab follows the page\'s address, says what was blocked
   await tab.locator('[data-slot="web-said"]').waitFor(); assert.equal(await tab.locator('[data-slot="web-address"]').textContent(), 'https://elsewhere.example.com/a');
   const named = panel.locator('[data-tab="web:https://docs.example.com/start"]'); await named.getByText('elsewhere.example.com', { exact: true }).waitFor(); // the tab's name is the site it is on
   await shot('web-tab-1440');
+  // A name made long to hide its real end: with the panel at its narrowest it still shows to the end, above the page and in the tab.
+  await panel.evaluate((e) => { e.style.width = '360px'; });
+  const far = 'accounts.example.com.' + 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.'.repeat(6) + 'real-end.example'; await tell({ n: 1, url: `https://${far}/${'p'.repeat(1700)}` });
+  const host = tab.locator('[data-slot="web-address"] b'); await host.getByText('real-end.example').waitFor(); assert.equal(await host.textContent(), far);
+  assert.deepEqual(await host.evaluate((b) => { const r = b.getBoundingClientRect(), area = document.querySelector('[data-slot=web-area]').getBoundingClientRect(); for (let e = b.parentElement; e !== document.body; e = e.parentElement) { const o = getComputedStyle(e), p = e.getBoundingClientRect(); if (o.overflowY !== 'visible' && (r.bottom > p.bottom + 1 || r.top < p.top - 1 || r.right > p.right + 1)) return ['cut by', e.className]; } return [r.bottom <= area.top && r.top >= 0 && r.right <= innerWidth, area.height > 300]; }), [true, true]);
+  assert.deepEqual(await named.locator('bdi').evaluate((b) => { const r = b.getBoundingClientRect(), p = b.parentElement.getBoundingClientRect(); return [r.right <= p.right + 1, r.left < p.left]; }), [true, true], 'the tab shows the end of the name'); await shot('web-long-name-1440');
+  await panel.evaluate((e) => { e.style.width = ''; }); await tell({ n: 1, url: 'https://elsewhere.example.com/a' }); await named.getByText('elsewhere.example.com', { exact: true }).waitFor();
   // A dialog over it: the page steps aside, and comes back.
   const last = (v) => page.waitForFunction((v) => window.asks.at(-1).visible === v, v);
   await page.locator('[data-reply] a[href^="https://guide.example.com"]').click();

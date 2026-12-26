@@ -26,19 +26,19 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r)); t.after(() => { site.closeAllConnections(); site.close(); });
   // Home: anything at all that arrives here is a failure.
-  let hits = 0; const home = net.createServer((s) => { hits++; s.on('error', () => {}).destroy(); }), udp = dgram.createSocket('udp4').on('message', () => { hits++; });
+  let hits = 0, datagrams = 0; const home = net.createServer((s) => { hits++; s.on('error', () => {}).destroy(); }), udp = dgram.createSocket('udp4').on('message', () => { datagrams++; });
   await new Promise((r) => home.listen(0, '127.0.0.1', r)); t.after(() => home.close()); const H = home.address().port;
   await new Promise((r) => udp.bind(0, '127.0.0.1', r)); t.after(() => udp.close()); const U = udp.address().port;
 
   const instance = await daemon(t), env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile')], env, timeout: 20000 }), proc = app.process();
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile'), '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection'], env, timeout: 20000 }), proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); await rm(dir, { recursive: true, force: true }); });
   const page = await app.firstWindow(), ready = () => page.getByRole('button', { name: 'Settings', exact: true }).first().waitFor({ timeout: 30000 });
   await ready();
   await app.evaluate(({ app }, port) => {
     const dns = process.getBuiltinModule('node:dns'), net = process.getBuiltinModule('node:net'), { lookup } = dns, { connect } = net, PUBLIC = '93.184.216.34';
     const names = { 'good.example.com': [PUBLIC], 'other.example.com': [PUBLIC], 'bad.example.com': [PUBLIC], 'home.example.com': ['127.0.0.1'], 'router.example.com': ['192.168.1.1'], 'mixed.example.com': [PUBLIC, '127.0.0.1'], 'flip.example.com': [PUBLIC] };
-    globalThis.webTest = { names, looked: [], went: [] };
+    globalThis.webTest = { names, looked: [], went: [], perms: [] };
     dns.lookup = (host, options, done) => {
       if (!/\.(example\.com|test)$/.test(host)) return lookup(host, options, done);
       webTest.looked.push(host);
@@ -51,11 +51,17 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
       return to.every((a) => a.address === PUBLIC) ? connect({ host: '127.0.0.1', port }) : connect(o, ...rest);
     };
     // The test's certificate is good for every site but one, which Chromium judges itself.
-    app.on('session-created', (s) => s.setCertificateVerifyProc((r, done) => done(r.hostname === 'bad.example.com' ? -3 : 0)));
+    app.on('session-created', (s) => {
+      s.setCertificateVerifyProc((r, done) => done(r.hostname === 'bad.example.com' ? -3 : 0));
+      // What P9 answers to each permission is written down: a call can also fail for want of a camera.
+      const { setPermissionRequestHandler: request, setPermissionCheckHandler: check } = s;
+      s.setPermissionRequestHandler = (fn) => request.call(s, (c, what, answer, d) => fn(c, what, (ok) => { webTest.perms.push([what, ok]); answer(ok); }, d));
+      s.setPermissionCheckHandler = (fn) => check.call(s, (c, what, ...rest) => { const ok = fn(c, what, ...rest); webTest.perms.push([what, ok]); return ok; });
+    });
   }, site.address().port);
   await page.evaluate(() => { window.said = []; window.p9.onWebPage((m) => window.said.push(m)); });
 
-  const until = async (fn, what, ms = 15000) => { for (const end = Date.now() + ms; ; await new Promise((r) => setTimeout(r, 100))) { const v = await fn(); if (v) return v; if (Date.now() > end) assert.fail(what + ' ' + JSON.stringify(await page.evaluate(() => window.said))); } };
+  const until = async (fn, what, ms = 15000) => { for (const end = Date.now() + ms; ; await new Promise((r) => setTimeout(r, 100))) { const v = await fn(); if (v) return v; if (Date.now() > end) assert.fail(what + ' ' + JSON.stringify(await page.evaluate(() => window.said).catch(() => 'the window is gone'))); } };
   const ask = (p) => page.evaluate((p) => window.p9.webPage(p), p), at = { visible: true, x: 40, y: 60, width: 300, height: 200 };
   const heard = (n, k, v) => until(() => page.evaluate(([n, k, v]) => window.said.findLast((m) => m.n === n && m[k] === v), [n, k, v]), `not told ${k} ${v}`);
   const open = async (url, state = 'open') => { const { n, error } = await ask({ open: url }); assert.equal(error, undefined, url); const m = await heard(n, 'state', state); if (state === 'open') await ask({ n, ...at }); return { n, m }; };
@@ -63,6 +69,10 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   const inPage = (js) => app.evaluate(({ BrowserWindow }, js) => BrowserWindow.getAllWindows()[0].contentView.children.find((c) => c.webContents?.getURL().startsWith('https:')).webContents.executeJavaScript(js, true), js);
   const view = () => app.evaluate(({ BrowserWindow }) => { const v = BrowserWindow.getAllWindows()[0].contentView.children.filter((c) => c.webContents && /^https:/.test(c.webContents.getURL())); return v.map((c) => ({ url: c.webContents.getURL(), visible: c.getVisible(), focused: c.webContents.isFocused() })); });
   const good = 'https://good.example.com/';
+  // A call's packets, which go by UDP, or by TCP to a relay.
+  const call = `(async () => { const c = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${U}' }, { urls: ['turn:127.0.0.1:${U}', 'turn:127.0.0.1:${H}?transport=tcp'], username: 'u', credential: 'p' }] });
+    c.createDataChannel('x'); await c.setLocalDescription(await c.createOffer()); await c.setRemoteDescription({ type: 'answer', sdp: c.localDescription.sdp.replace('a=setup:actpass', 'a=setup:active') }).catch(() => {});
+    await c.addIceCandidate({ candidate: 'candidate:1 1 udp 2113937151 127.0.0.1 ${U} typ host', sdpMid: '0', sdpMLineIndex: 0 }).catch(() => {}); await new Promise((r) => setTimeout(r, 3000)); c.close(); return 1; })()`;
 
   await t.test('nothing is asked until a page is opened, and a page opens where it is told', async () => {
     assert.deepEqual([asked, await app.evaluate(() => webTest.looked)], [[], []]);
@@ -93,16 +103,14 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     for (const u of [`https://127.0.0.1:${H}/`, `https://home.example.com:${H}/`]) await inPage(`for (const [tag, k] of [['img', 'src'], ['iframe', 'src'], ['script', 'src'], ['object', 'data']]) document.body.append(Object.assign(document.createElement(tag), { [k]: ${JSON.stringify(u)} })); document.head.append(Object.assign(document.createElement('link'), { rel: 'preconnect', href: ${JSON.stringify(u)} })); 1`);
     for (const u of [`wss://127.0.0.1:${H}/`, `ws://127.0.0.1:${H}/`, `wss://home.example.com:${H}/`]) assert.equal(await wait(`new Promise((r) => { try { const w = new WebSocket(${JSON.stringify(u)}); w.onopen = () => r('open'); w.onerror = () => r('refused'); } catch { r('refused'); } })`), 'refused', u);
     assert.notEqual(await wait(`(async () => { const w = new WebTransport('https://127.0.0.1:${U}/'); await w.ready; return 'open'; })().catch(() => 'refused')`), 'open');
-    // A call's packets, which go by UDP, or by TCP to a relay.
-    await wait(`(async () => { const c = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${U}' }, { urls: ['turn:127.0.0.1:${U}', 'turn:127.0.0.1:${H}?transport=tcp'], username: 'u', credential: 'p' }] });
-      c.createDataChannel('x'); await c.setLocalDescription(await c.createOffer()); await c.setRemoteDescription({ type: 'answer', sdp: c.localDescription.sdp.replace('a=setup:actpass', 'a=setup:active') }).catch(() => {});
-      await c.addIceCandidate({ candidate: 'candidate:1 1 udp 2113937151 127.0.0.1 ${U} typ host', sdpMid: '0', sdpMLineIndex: 0 }).catch(() => {}); await new Promise((r) => setTimeout(r, 3000)); c.close(); return 1; })()`);
-    assert.equal(hits, 0, 'something reached this computer');
+    await wait(call);
+    assert.deepEqual([hits, datagrams], [0, 0], 'something reached this computer');
     assert.ok((await app.evaluate(() => webTest.went)).every((a) => a === '93.184.216.34'), 'only the public address was connected to');
   });
 
   await t.test('a page that goes home, also by a redirect or a name that changes, is stopped and said', async () => {
-    for (const u of [`https://127.0.0.1:${H}/`, `https://home.example.com:${H}/`, `https://good.example.com/to?${encodeURIComponent(`https://home.example.com:${H}/`)}`]) {
+    // 'home' is said only when the proxy itself refused the address, so none of these failed for another reason.
+    for (const u of [`https://127.0.0.1:${H}/`, 'https://169.254.169.254/', 'https://nas/', 'https://printer.local/', 'https://router.example.com/', `https://home.example.com:${H}/`, `https://good.example.com/to?${encodeURIComponent(`https://home.example.com:${H}/`)}`]) {
       const { n } = await open(good); await inPage(`location.href = ${JSON.stringify(u)}; 1`); await heard(n, 'state', 'home');
       await ask({ n, ...at }); assert.ok(!(await view()).some((v) => v.visible), 'what failed is not shown');
     }
@@ -110,7 +118,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     await open(`https://192.168.1.1/`, 'home'); await open(`https://[::1]:${H}/`, 'home');
     await open('https://flip.example.com/'); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.find((c) => c.webContents?.getURL().startsWith('https:')).webContents.session.closeAllConnections());
     assert.equal(await inPage(`fetch('https://flip.example.com:${H}/', { mode: 'no-cors' }).then(() => 'loaded', () => 'refused')`), 'refused');
-    assert.equal(hits, 0);
+    assert.deepEqual([hits, datagrams], [0, 0]);
   });
 
   await t.test('the address told is where the page is, and only https opens', async () => {
@@ -126,6 +134,13 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     const { n } = await open(good), no = (js) => inPage(`Promise.race([Promise.resolve().then(() => ${js}).then((v) => 'got ' + v, () => 'refused'), new Promise((r) => setTimeout(() => r('waited'), 5000))])`);
     assert.equal(await inPage('Notification.requestPermission()'), 'denied');
     for (const js of ['navigator.mediaDevices.getUserMedia({ audio: true })', 'navigator.mediaDevices.getUserMedia({ video: true })', 'navigator.mediaDevices.getDisplayMedia({ video: true })', 'new Promise((a, b) => navigator.geolocation.getCurrentPosition(a, b))', 'navigator.clipboard.readText()']) assert.equal(await no(js), 'refused', js);
+    const perms = await app.evaluate(() => webTest.perms); assert.ok(perms.every(([, ok]) => ok === false), JSON.stringify(perms));
+    for (const what of ['media', 'geolocation', 'clipboard-read', 'notifications']) assert.ok(perms.some(([p]) => p === what), `P9 was not asked for ${what}: ${JSON.stringify(perms)}`);
+    // Another app's address, from a frame and from the page.
+    await inPage('document.body.append(Object.assign(document.createElement("iframe"), { src: "mailto:a@example.com" })); 1');
+    await until(() => app.evaluate(() => webTest.perms.some(([p]) => p === 'openExternal')), 'the frame\'s mailto: did not come to P9');
+    await inPage('location.href = "mailto:a@example.com"; 1'); await heard(n, 'said', 'address'); assert.ok((await app.evaluate(() => webTest.perms)).every(([, ok]) => ok === false));
+    assert.equal(await inPage('window.focus(); alert(1); confirm("x")'), false); assert.equal((await view())[0].focused, false, 'the page took the keyboard');
     // Electron never answers a full screen that was refused, so what counts is that nothing went full screen.
     assert.doesNotMatch(await no('document.documentElement.requestFullscreen()'), /^got/);
     assert.equal(await inPage('document.fullscreenElement'), null);
@@ -134,6 +149,11 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     assert.equal(await inPage('window.open("/other") === null'), true); await heard(n, 'said', 'popup');
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), windows);
     await inPage('document.getElementById("get").click(); 1'); await heard(n, 'said', 'download'); assert.equal((await view())[0].url, good);
+    // A thousand tries are said once, so the window is not kept busy.
+    await inPage('for (let i = 0; i < 1000; i++) window.open("/other"); 1'); await inPage('document.getElementById("get").click(); 1'); await new Promise((r) => setTimeout(r, 500));
+    assert.deepEqual(await page.evaluate((n) => ['popup', 'download'].map((k) => window.said.filter((m) => m.n === n && m.said === k).length), n), [1, 1]);
+    // A first load that is refused ends, and is not left loading.
+    for (const [to, said] of [['file', 'download'], ['to?' + encodeURIComponent('http://other.example.com/'), 'address']]) { const { n } = await open(good + to, 'failed'); await heard(n, 'said', said); }
   });
 
   await t.test('each open starts empty; closing, a reload of the window and a crash of its page end it', async () => {
@@ -142,8 +162,10 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     await ask({ end: true }); assert.deepEqual(await view(), []);
     await open(good); const before = asked.length; await page.reload(); await ready(); await until(async () => !(await view()).length, 'it outlived a reload'); assert.equal(asked.length, before, 'nothing loads again by itself');
     await page.evaluate(() => { window.said = []; window.p9.onWebPage((m) => window.said.push(m)); });
-    await open(good); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()); await until(async () => !(await view()).length, 'it outlived the window\'s page').catch((e) => { if (!/crash/i.test(e.message)) throw e; });
+    await open(good); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()); await until(async () => !(await view()).length, 'it outlived the window\'s page');
   });
-  // The counter counts: the same address, asked straight, does arrive.
+  // The counters count: the same address, asked straight, and the same call from a view without the page's rules, do arrive.
   await new Promise((r) => net.connect(H, '127.0.0.1').on('close', r).on('error', () => {}).resume()); assert.equal(hits, 1);
+  await app.evaluate(async ({ BrowserWindow }, js) => { const w = new BrowserWindow({ show: false, webPreferences: { partition: 'control', sandbox: true } }); await w.loadURL('about:blank'); await w.webContents.executeJavaScript(js, true); w.destroy(); }, call);
+  assert.ok(datagrams > 0, 'a call without the rules does not reach the counter, so the check above proves nothing');
 });

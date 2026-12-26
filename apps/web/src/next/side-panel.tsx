@@ -160,7 +160,7 @@ export function SidePanel(props: Props) {
     if (t.kind === "tree") return { text: "Files", title: "Files", icon: <FolderIcon /> }
     if (t.kind === "artifact") return { text: t.name!, title: t.name!, icon: <ShapesIcon /> }
     if (t.kind === "preview") return { text: t.name!, title: `${t.name}: ${t.path}`, icon: <GlobeIcon /> }
-    if (t.kind === "web") return { text: t.name!, title: t.name!, icon: <GlobeIcon /> }
+    if (t.kind === "web") return { text: <bdi>{t.name}</bdi>, title: t.name!, icon: <GlobeIcon />, end: true } // a long site name is cut at its start: its end tells whose site it is
     return { text: base(t.path!), title: t.kind === "change" ? `Changes to ${t.path}` : t.path!, icon: t.kind === "change" ? <DiffIcon /> : <FileTextIcon /> }
   }
   const keys = (e: React.KeyboardEvent, t: SideTab) => {
@@ -179,14 +179,14 @@ export function SidePanel(props: Props) {
       <div className="flex shrink-0 items-center gap-1 p-1.5">
         <div ref={bar} role="tablist" aria-label="Side panel tabs" className="next-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {side.tabs.map((t) => {
-            const on = t === front, { text, title, icon } = label(t), draft = unsaved(t)
+            const on = t === front, { text, title, icon, end } = label(t), draft = unsaved(t)
             return (
               <div key={t.id} role="presentation" data-slot="side-tab" className={cn("group/tab flex min-w-0 shrink-0 items-center rounded-md", on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50")}
                 // On Linux a middle click also pastes the selected text wherever the cursor lands, here the message box: all three stop it.
                 onMouseDown={(e) => { if (e.button === 1) e.preventDefault() }} onMouseUp={(e) => { if (e.button === 1) e.preventDefault() }} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(t) } }}>
                 <Button type="button" variant="ghost" size="sm" role="tab" id={domId(t)} data-tab={t.id} aria-selected={on} aria-controls={on ? "side-tabpanel" : undefined} tabIndex={on ? 0 : -1} title={title}
                   onClick={() => panelTabs.front(chat, t.id)} onKeyDown={(e) => keys(e, t)} className="min-w-0 max-w-48 justify-start gap-1.5 pr-1 hover:bg-transparent">
-                  {icon}<span className="truncate">{text}</span>
+                  {icon}<span className={cn("truncate", end && "[direction:rtl]")}>{text}</span>
                   {(draft || t.fresh) && <><span aria-hidden="true" data-slot={draft ? "tab-unsaved" : "tab-fresh"} className={cn("size-1.5 shrink-0 rounded-full", draft ? "bg-(--status-amber)" : "bg-ring")} /><span className="sr-only">{draft ? ", not saved" : ", new"}</span></>}
                 </Button>
                 {/* For the pointer: from the keyboard, Delete closes the tab. */}
