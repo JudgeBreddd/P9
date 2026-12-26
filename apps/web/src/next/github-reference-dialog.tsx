@@ -449,7 +449,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
     aim(m ? { file: m[1], line: Number(m[2]) } : { file: at, line: 0 })
     setTab("diff")
   }
-  const mergeFailed = (why: string) => up.current ? setMergeError(why) : void toast.add({ title: `Pull request #${number} was not merged`, description: why, type: "error" })
+  const mergeFailed = (why: string) => up.current ? setMergeError(why) : void toast.add({ title: `Pull request #${number}: merge not confirmed`, description: why, type: "error" })
   const sendMerge = async (confirmation?: MergeConfirmation, method = confirmation?.method) => {
     if (!item?.head) return
     setMerging(true)
