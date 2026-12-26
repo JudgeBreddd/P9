@@ -399,7 +399,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **A model or agent one machine doesn't have?** That machine keeps what it can use, and takes the shared setting once it has it.
 - **Turn it off** on any machine and it is off on all; each keeps the settings it has.
 
-**Update all your machines at once.** With machines linked, the Updates popover (the arrow at the bottom of the sidebar, on a phone too) has one line for P9 and one for each agent program, and says how many machines need it. **Update** updates that one everywhere; **Update all** does every line.
+**Update all your machines at once.** With machines linked, the Updates popover (the arrow near the top of the sidebar; on a phone, **Updates** at the bottom of the chats drawer) has one line for P9 and one for each agent program, and says how many machines need it. **Update** updates that one everywhere; **Update all** does every line.
 
 - **P9** updates on one other machine first. When that one answers on the new version, the rest follow, and the machine you are on goes last. If the first one fails, nothing else is touched and the popover says why.
 - **A machine that is off** updates when it is back. You don't press again.
