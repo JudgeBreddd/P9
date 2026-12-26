@@ -58,6 +58,7 @@ export const CATALOG = Object.freeze([
     why: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",
     short: 'Codex', pick: 'Codex, by OpenAI. Needs a ChatGPT account (Plus, Pro or Business) or an API key.', account: 'A ChatGPT account. P9 shows a one-time code to enter on OpenAI\'s sign-in page.' }),
   entry({ id: 'agy', name: 'Antigravity', effortDefaultFrom: 'claude', adapter: null, binary: 'agy', acpArgs: ['acp'],
+    selfUpdate: true, // its binary has an update command, and no newest release P9 can read
     login: { args: [], command: 'agy' },
     signIn: { kind: 'external', dir: 'agyDir', file: 'antigravity-oauth-token' },
     modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },

@@ -97,15 +97,14 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
   return engine;
 }
 
-// The agents' programs, for fleet-update.mjs. agy names no newest release anywhere P9 can read, so a press runs its own
-// update command once on each machine and shows the version it reads afterwards.
+// The agents' programs, for fleet-update.mjs. One that names no newest release (agents.mjs selfUpdate) runs its own
+// update command once a press on each machine and shows the version it reads afterwards.
 export const updatingPrograms = new Set(); // one update a program at a time, the popover's own row's too (setup-routes.mjs)
 export function fleetPrograms() {
-  const own = (id) => !!CLI[id];
   const read = async (id) => { const { version, error } = await programHere(id); return { version, error }; };
   return {
-    ids: CATALOG.map((a) => a.id).filter((id) => own(id) || id === 'agy'),
-    name: (id) => CATALOG.find((a) => a.id === id).name, newest: latestCli, unnumbered: (id) => !own(id), read,
+    ids: CATALOG.filter((a) => a.cli || a.selfUpdate).map((a) => a.id),
+    name: (id) => CATALOG.find((a) => a.id === id).name, newest: latestCli, unnumbered: (id) => !CLI[id], read,
     async update(id) {
       if (updatingPrograms.has(id)) return { ...await read(id), error: 'update-running' };
       updatingPrograms.add(id);
