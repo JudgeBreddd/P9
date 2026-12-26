@@ -1,6 +1,7 @@
 // Windows with no window open installs the release's own installer (apps/server/windows-update.mjs), with a loopback release and a
 // stand-in for the installer's start. The real installer runs in .github/workflows/windows-installer.yaml.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,8 +9,11 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
+import { childEnv } from '../apps/server/child-env.mjs';
 import { createFleetEngine } from '../apps/server/fleet-engine.mjs';
+import { windowsJobCommand } from '../apps/server/process-tree.mjs';
 import { createWindowsUpdate, installCommand, launch, installedDaemon, installerHash } from '../apps/server/windows-update.mjs';
 
 const V = '0.3.0', NAME = `p9-event-horizon-${V}-windows-x64.exe`, BODY = Buffer.alloc(300_000, 'p9');
@@ -86,4 +90,23 @@ test('Windows starts the installer with its arguments', { skip: process.platform
   let text = '';
   for (const end = Date.now() + 60_000; Date.now() < end && !text; await new Promise((r) => setTimeout(r, 200))) text = await readFile(ran, 'utf8').catch(() => '');
   assert.equal(text.trim(), '--updated /S');
+});
+
+// From the daemon as its task runs it (windows-host.ps1 -Mode Daemon, whose processes only their owner may open): the installer's own
+// scripts ask Windows' services for the running programs and the scheduled tasks, and are answered.
+test('Windows answers the installer that the daemon started', { skip: process.platform !== 'win32', timeout: 180_000 }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-win-')), said = path.join(dir, 'said.txt'), start = path.join(dir, 'start.mjs'), file = path.join(dir, 'installer.cmd');
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  await writeFile(path.join(dir, 'ask.ps1'), `$ErrorActionPreference = 'Stop'
+$lines = foreach ($ask in { Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" }, { Get-ScheduledTask -TaskPath '\\*' }, { Get-Process node }) {
+  try { "$ask".Trim().Split(' ')[0] + ' ' + (@(& $ask).Count -gt 0) } catch { "$ask".Trim().Split(' ')[0] + ' ' + $_.Exception.Message.Trim() } }
+[IO.File]::WriteAllLines("$PSScriptRoot\\said.tmp", [string[]]$lines); Move-Item "$PSScriptRoot\\said.tmp" "$PSScriptRoot\\said.txt"
+`);
+  await writeFile(file, '@powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0ask.ps1"\r\n');
+  await writeFile(start, `import { launch } from ${JSON.stringify(new URL('../apps/server/windows-update.mjs', import.meta.url).href)};\nprocess.exit(await launch(${JSON.stringify(file)}) ? 0 : 1);\n`);
+  const [command, ...args] = windowsJobCommand([process.execPath, start], childEnv(), 'Daemon');
+  await promisify(execFile)(command, args, { windowsHide: true });
+  let text = '';
+  for (const end = Date.now() + 90_000; Date.now() < end && !text; await new Promise((r) => setTimeout(r, 200))) text = await readFile(said, 'utf8').catch(() => '');
+  assert.deepEqual(text.trim().split(/\r?\n/), ['Get-CimInstance True', 'Get-ScheduledTask True', 'Get-Process True']);
 });
