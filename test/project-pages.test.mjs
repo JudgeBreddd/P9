@@ -162,6 +162,8 @@ test('In the running app: page and instructions with the first message, then onl
   const page = at(path.join('projects', project, 'AGENTS.md'));
   assert.ok(fs.readFileSync(page, 'utf8').includes('"Use Postgres"')); assert.equal(fs.statSync(page).mode & 0o777, 0o600);
   assert.equal(await say(b, 'more'), '', 'told once');
+  // A message that failed may not have been read: the page goes again with the next one.
+  const c = await open(); assert.ok((await say(c, 'context-429')).includes(FRAMES.page)); assert.ok((await say(c, 'hello')).includes(FRAMES.page)); assert.equal(await say(c, 'more'), '');
   // B turns it round. A, which holds the old line, is told with its next message, once.
   await say(b, 'Use SQLite'); fs.writeFileSync(notes(b), decided('Database: "Use SQLite" changed')); await say(b, 'and on');
   const seen = async () => (await events(s, a)).filter((e) => e.type === 'user' && e.data.text?.includes(FRAMES.settled)).length;
@@ -169,6 +171,9 @@ test('In the running app: page and instructions with the first message, then onl
   assert.ok(await seen() <= 1);
   const again = await say(b, 'squeeze1') + await say(b, 'after');
   assert.ok(again.includes(FRAMES.page) && again.includes('Be brief.') && again.split(FRAMES.page).length === 2, again);
+  // The chat shows one line for it, not the page.
+  const lines = (await events(s, b)).filter((e) => e.type === 'user').map((e) => e.data.text);
+  assert.equal(lines.filter((l) => l.startsWith('Given to the agent again')).length, 1, lines.join('\n')); assert.ok(!lines.some((l) => l.includes(FRAMES.page)));
   assert.equal((await call(s, `/projects/${project}/delete`, 'POST', {})).status, 200);
   assert.ok(!fs.existsSync(path.dirname(page)));
   const gone = await say(b, 'still here');

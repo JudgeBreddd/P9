@@ -1035,6 +1035,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // quiet: already in the chat's history (shown as steered in), so parked without a second line.
   // ponytail: a chat's waiting notes are its newest 20 and at most 60,000 characters together (the newest always
   // waits), so one prompt can carry them; older ones stay in the chat's history only.
+  const briefs = new WeakMap(); // the line the chat shows for a long text P9 steers in
   const notes = new WeakMap(), parked = new Map(), resent = new WeakSet();
   // daemon-10 compact_chat (api.command only, never a body field): a command P9 itself chose, sent as the prompt's only
   // block. The adapters take a slash command only from the first text block, so it carries no label, rules or notes.
@@ -1557,6 +1558,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!text || session.turn !== turn || live.get(id) !== session || !pages.again(id)) return;
     const body = { text: text.trimEnd() };
     notes.set(body, noteCount += 1); senders.set(body, 'p9');
+    briefs.set(body, 'Given to the agent again after its compaction: instructions, rules and project page.');
     const sent = await steer(id, body, []).catch(() => null);
     if (sent?.status === 202) pages.sent(id, due.keep);
   };
@@ -3246,7 +3248,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const delivered = (result) => result?.outcome === 'injected' || result?.outcome === 'startedNewTurn';
     const rules = rulesFor(row(id), body);
     if (rules?.started) sending.set(id, rules.start);
-    const user = () => ({ text: body.text, ...shown(images), steered: true, ...(held?.length && { held }), ...(rules && { rules: rules.hash }), ...sender(body), ...(body.typed && { typed: body.typed }), ...(notes.has(body) && { info: true }), ...(repeats.has(body) && { repeat: true }) });
+    const user = () => ({ text: briefs.get(body) ?? body.text, ...shown(images), steered: true, ...(held?.length && { held }), ...(rules && { rules: rules.hash }), ...sender(body), ...(body.typed && { typed: body.typed }), ...(notes.has(body) && { info: true }), ...(repeats.has(body) && { repeat: true }) });
     const told = senders.has(body) ? [] : waitingFor(id).filter((n) => linkNotes.has(n)); // links this message made
     const tellOnce = () => { if (told.length) { parked.set(id, waitingFor(id).filter((n) => !told.includes(n))); keepWaiting(id); } };
     const request = session.agent.request('_session/steering', { sessionId: session.sessionId, prompt: [...told.map((n) => ({ type: 'text', text: n.text + '\n\n' })), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) }] : []), { type: 'text', text: STEERED }, ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, body.text, images)],
@@ -3259,7 +3261,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A note is not lost: it waits for the chat's next prompt instead.
       // A note whose steer was lost may have been read already: it counts as its one resend, so a prompt that
       // fails after it is dropped, never parked a second time.
-      const lost = () => { if (rules?.started) startLost(id); return notes.has(body) ? (resent.add(body), park(id, body, true)) : emit(id, 'steer-lost', { text: body.text }); };
+      const lost = () => { if (rules?.started) startLost(id); if (briefs.has(body)) return pages.lost(id); return notes.has(body) ? (resent.add(body), park(id, body, true)) : emit(id, 'steer-lost', { text: body.text }); };
       request.then((late) => { if (!delivered(late)) return lost(); tellOnce(); if (rules?.started) startSent(id); }, lost);
       emit(id, 'user', { ...user(), unconfirmed: true });
       return { status: 202, steered: true, unconfirmed: true };
