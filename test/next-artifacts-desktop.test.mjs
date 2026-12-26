@@ -95,6 +95,41 @@ test('/next desktop: the six artifact types render in the sandboxed frame', { ti
     await shot('next-artifact-' + kind);
   }
   assert.equal(await page.locator('[data-slot="artifact-view"] iframe').getAttribute('sandbox'), 'allow-scripts');
+  // A gantt chart is drawn for the panel's width, not drawn wider and shrunk until its text is too small to read.
+  const gantt = (await send(`${F}mermaid artifact panel Plan\ngantt\n  dateFormat YYYY-MM-DD\n  Code :a1, 2026-12-01, 10d\n  Review :after a1, 5d\n${F}`)).locator('pre.mermaid svg');
+  await gantt.waitFor({ timeout: 15000 });
+  const [drawn, shown] = await gantt.evaluate((el) => [el.viewBox.baseVal.width, el.getBoundingClientRect().width]);
+  assert.ok(shown > 0 && drawn <= shown * 1.1, `drawn ${drawn} px wide, shown ${shown}`);
+});
+
+// The frame's CSP lets inline scripts run (an HTML artifact needs them), so what keeps a diagram's text from running code is
+// Mermaid itself, at the securityLevel P9 sets. The diagram below asks for a looser one twice.
+test('/next desktop: a Mermaid diagram cannot run code or loosen its own security level', { timeout: 120000 }, async (t) => {
+  const { send } = await open(t);
+  const f = await send(`flow:\n${F}mermaid artifact panel Hostile
+---
+config:
+  securityLevel: loose
+---
+%%{init: {"securityLevel": "loose", "htmlLabels": true, "flowchart": {"htmlLabels": true}}}%%
+flowchart LR
+  A["Ask <img src=x onerror='window.ran=1'><script>window.ran=1</script>"] --> B[Build] --> C[Check] --> D[Docs]
+  A --> E["<iframe srcdoc='<script>parent.ran=1</script>'></iframe>End"]
+  click B "javascript:window.ran=1"
+  click C call pwn()
+  click D href "https://example.com/docs"
+${F}`);
+  const svg = f.locator('pre.mermaid svg');
+  await svg.waitFor({ timeout: 15000 });
+  assert.match(await svg.textContent(), /Ask.*Build.*Check.*Docs/s, 'the diagram itself is drawn');
+  await f.locator('body').evaluate(() => { window.pwn = () => { window.ran = 1; }; }); // what the click callback names
+  const found = await svg.evaluate((el) => ({ bad: [...el.querySelectorAll('script, iframe, object, embed')].map((n) => n.tagName),
+    handlers: [...el.querySelectorAll('*')].flatMap((n) => n.getAttributeNames()).filter((n) => /^on/i.test(n)),
+    links: [...el.querySelectorAll('a')].map((a) => a.getAttribute('href') ?? a.getAttribute('xlink:href') ?? '').filter((h) => /^\s*(javascript|data|vbscript):/i.test(h)) }));
+  assert.deepEqual(found, { bad: [], handlers: [], links: [] });
+  for (const name of ['Build', 'Check']) await svg.getByText(name, { exact: true }).first().click();
+  await sleep(500);
+  assert.equal(await f.locator('body').evaluate(() => window.ran), undefined, 'nothing in the diagram ran');
 });
 
 // Every attempt runs inside one HTML artifact and writes what happened.

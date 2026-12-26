@@ -27,8 +27,10 @@ export function frameDoc(a) {
   if (a.kind === 'diff') return { html: page(`<pre>${String(a.src).split('\n').map(l => `<span class="${l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l)}</span>`).join('\n')}</pre>`,
     '<style>.add{background:#2ea0432e}.del{background:#f851492e}.hunk{opacity:.65}</style>'), runtimes: [] };
   if (a.kind === 'image') return { html: page(`<img src="${esc(a.src)}" alt="${esc(a.title)}" style="max-width:100%">`), runtimes: [] }; // a chat's image file, as a data: URL (the frame allows no other)
+  // classic: the colours Mermaid called default and dark before 13. Only this initialize may set securityLevel, not the diagram.
+  // useWidth: a gantt chart is laid out for the frame's width; without it Mermaid lays it out 1200 px wide and shrinks it.
   if (a.kind === 'mermaid') return { runtimes: ['mermaid'], html: page(`<pre class="mermaid">${esc(a.src)}</pre>`,
-    `<script>mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' }); mermaid.run().catch(${fail});</script>`) };
+    `<script>mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'classic-dark' : 'classic', gantt: { useWidth: document.querySelector('pre.mermaid').offsetWidth || undefined } }); mermaid.run().catch(${fail});</script>`) };
   // React: TypeScript turns the JSX into React.createElement calls in the frame, then the result runs as a script of its
   // own (no eval). It may import react and react-dom only; its default export (or first exported function) is rendered.
   if (a.kind === 'react') return { runtimes: ['react', 'typescript'], html: page('<div id="root"></div>', `<script>(() => { try {
