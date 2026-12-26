@@ -82,28 +82,30 @@ const SAVE_AFTER_MS = 600
 
 // The name or the line, edited where it is shown: saved when the box is left or Enter is pressed. Escape, an empty
 // name or a refused save puts the shown text back.
-function Field({ label, value, placeholder, max = 400, onSave, className }: {
+function Field({ label, value, placeholder, max = 400, wrap, onSave, className }: {
   label: string
   value: string
   placeholder?: string
   max?: number
+  wrap?: boolean // grows to show all of a long value
   onSave: (v: string) => Promise<boolean>
   className: string
 }) {
   const [v, setV] = React.useState(value)
   const skip = React.useRef(false)
   React.useEffect(() => setV(value), [value])
+  const Box = wrap ? Textarea : Input
   return (
-    <Input
+    <Box
       data-slot="inline-edit" // text until hovered or focused, not the kit's filled field
       aria-label={label}
       title="Click to edit"
       placeholder={placeholder}
       maxLength={max}
       value={v}
-      onChange={(e) => setV(e.currentTarget.value)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur()
+      onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV(e.currentTarget.value)}
+      onKeyDown={(e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur() }
         if (e.key === "Escape") { e.stopPropagation(); skip.current = true; setV(value); e.currentTarget.blur() }
       }}
       onBlur={async () => {
@@ -337,20 +339,16 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
 
   return (
     <div data-slot="project-page" className="mt-6 flex flex-col gap-6" onDragOver={(e) => e.stopPropagation()} onDrop={(e) => { e.preventDefault(); e.stopPropagation() }}>
-      <div className="flex items-start gap-3">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
         {p && <IconPicker icon={p.icon} color={p.color} onPick={(body) => void pick(body)} />}
         <div className="min-w-0 flex-1">
           {p ? (
-            <>
-              <h1 className="text-lg font-medium text-foreground">
-                <Field label="Project name" max={120} value={p.name} onSave={(v) => saveField("name", v)} className="truncate text-lg md:text-lg" />
-              </h1>
-              <Field label="What it is about" value={p.about ?? ""} placeholder="Add a line about what this project is for" onSave={(v) => saveField("about", v)} className="mt-1 text-sm text-muted-foreground placeholder:text-muted-foreground/60" />
-            </>
+            <h1 className="text-lg font-medium text-foreground">
+              <Field label="Project name" max={120} value={p.name} onSave={(v) => saveField("name", v)} className="truncate text-lg md:text-lg" />
+            </h1>
           ) : (
             <h1 className="truncate text-lg font-medium text-foreground">{got?.id === id && got.deleted ? got.deleted.name : got?.id === id && got.gone ? "Project not found" : "Project"}</h1>
           )}
-          {note && <p role="status" className="mt-1 text-xs text-destructive">{note}</p>}
         </div>
         {p && (
           <Button type="button" size="sm" title="Starts in the work folder, with the instructions" onClick={onNewChat}>
@@ -358,6 +356,12 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
           </Button>
         )}
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>Done</Button>
+        {(p || note) && (
+          <div className="basis-full md:pl-11">
+            {p && <Field label="What it is about" wrap value={p.about ?? ""} placeholder="What it's for" onSave={(v) => saveField("about", v)} className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" />}
+            {note && <p role="status" className="mt-1 text-xs text-destructive">{note}</p>}
+          </div>
+        )}
       </div>
 
       {got?.id !== id ? (

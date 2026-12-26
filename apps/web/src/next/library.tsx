@@ -13,7 +13,7 @@ const EMPTY: Record<Tab, string> = {
   projects: "No projects yet. A project keeps the chats, files, macros and skills of one piece of work together.",
   schedules: "Nothing scheduled. A job sends a prompt to a new chat at the times you set.",
   macros: "No macros yet. A macro runs a command or sends a prompt with one press, in any chat of its project.",
-  skills: "No skills yet. A skill is a folder holding SKILL.md that agents read once you switch it on.",
+  skills: "No skills yet. A skill is a folder holding SKILL.md, or one .md file, that agents read once you switch it on.",
 }
 const NEW: Record<Tab, string> = { projects: "New project", schedules: "New job", macros: "New macro", skills: "Add skill" }
 const KEY = "p9-library-tab"
