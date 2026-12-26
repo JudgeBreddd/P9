@@ -34,6 +34,8 @@ type Props = {
   loading: boolean
   /** What the pull request views take; null with no linked repository. */
   github: Omit<React.ComponentProps<typeof One>, "number" | "close" | "back" | "carryOn"> | null
+  /** The linked repository: with another one, a pull request tab reads its number again there. */
+  repo?: string
   files: Omit<React.ComponentProps<typeof Tree>, "onClose" | "onOpen" | "openAt" | "className">
   artifacts: { title: string; versions?: Artifact[] }[]
   changes: { path: string; name: string; diffs: unknown[] }[]
@@ -82,8 +84,12 @@ function useScrollKept(ref: React.RefObject<HTMLElement | null>, keep: Map<strin
   }, [ref, keep, n])
 }
 
+const ofRepo = (t: SideTab) => t.kind === "ref" || t.kind === "refs"
+
 function TabView({ tab, ...p }: Props & { tab: SideTab }) {
   const { chat } = p, box = React.useRef<HTMLDivElement>(null), keep = panelTabs.keep(chat, tab.id)
+  // What was kept (a half-written note) was for the other repository's pull request.
+  if (ofRepo(tab) && p.repo && keep.get("repo") !== p.repo) { keep.clear(); keep.set("repo", p.repo) }
   useScrollKept(box, keep, tab.at?.n)
   const gone = (text: string) => <p role="status" data-slot="side-gone" className="m-auto max-w-sm p-6 text-center text-sm text-muted-foreground">{p.loading ? "Loading…" : text}</p>
   const shown = () => {
@@ -122,7 +128,7 @@ export function SidePanel(props: Props) {
   const tabAt = (id: string | null) => [...(bar.current?.querySelectorAll<HTMLElement>("[role=tab]") ?? [])].find((el) => el.dataset.tab === id)
   const numbers = props.github ? side.tabs.filter((t) => t.kind === "ref").map((t) => t.n!).join() : ""
   // The list first: it has most of them, and only one it lacks is asked for by itself.
-  React.useEffect(() => { if (numbers) void readChatRefs(chat).then(() => { for (const n of numbers.split(",")) void lookupChatRef(chat, Number(n)) }) }, [chat, numbers])
+  React.useEffect(() => { if (numbers) void readChatRefs(chat).then(() => { for (const n of numbers.split(",")) void lookupChatRef(chat, Number(n)) }) }, [chat, numbers, props.repo])
   React.useEffect(() => { tabAt(side.front)?.scrollIntoView({ block: "nearest", inline: "nearest" }) }, [side.front])
   React.useEffect(() => { if (side.front && panelTabs.takeFocus(side.front)) tabAt(side.front)?.focus() })
 
@@ -188,7 +194,7 @@ export function SidePanel(props: Props) {
         </DropdownMenu>
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Show the side cards" title="Show the side cards (the tabs stay)" onClick={props.showCards} className="text-muted-foreground"><PanelRightIcon /></Button>
       </div>
-      <TabView key={chat + front.id} {...props} tab={front} />
+      <TabView key={chat + front.id + (ofRepo(front) ? props.repo : "")} {...props} tab={front} />
       <Dialog open={!!asking} onOpenChange={(on) => { if (!on) setAsking(null) }}>
         <DialogContent data-slot="side-unsaved">
           <DialogTitle>Close without saving?</DialogTitle>
