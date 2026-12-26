@@ -14,6 +14,13 @@ import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { daemon, root } from './helpers.mjs';
 
+// A service worker that asks for what it is sent. That it ends with its page: worker-ends.test.mjs.
+const WORKER = `addEventListener('install', () => skipWaiting()); addEventListener('activate', (e) => e.waitUntil(clients.claim()));
+  const socket = (u) => new Promise((r) => { try { const w = new WebSocket(u); w.onopen = () => r('loaded'); w.onerror = () => r('refused'); } catch { r('refused'); } });
+  const transport = async (u) => { const w = new WebTransport(u); w.closed.catch(() => {}); await w.ready; return 'loaded'; };
+  const one = (u) => u.startsWith('ws') ? socket(u) : u.startsWith('udp:') ? transport(u.replace('udp:', 'https:')).catch(() => 'refused') : fetch(u, { mode: 'no-cors' }).then(() => 'loaded', () => 'refused');
+  addEventListener('message', (e) => e.waitUntil(Promise.all(e.data.map((u) => Promise.race([one(u), new Promise((r) => setTimeout(() => r('waited'), 4000))]))).then((all) => e.ports[0].postMessage(all))));`;
+
 test('a hostile web page stays in its box: no P9, no home network, no permission, popup or download', { timeout: 240000 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-web-page-')), pem = (f) => path.join(dir, f);
   execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', '/CN=example.com', '-addext', 'subjectAltName=DNS:*.example.com', '-keyout', pem('key.pem'), '-out', pem('cert.pem')], { stdio: 'ignore' });
@@ -21,6 +28,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   const site = https.createServer({ key: await readFile(pem('key.pem')), cert: await readFile(pem('cert.pem')) }, (req, res) => {
     asked.push(req.headers.host + req.url); agents.push(req.headers['user-agent']);
     const to = moves.get(req.url); if (to) { res.writeHead(302, { location: to }); return res.end(); }
+    if (req.url.startsWith('/worker')) { res.setHeader('content-type', 'text/javascript'); return res.end(req.url === '/worker.js' ? WORKER : `importScripts('https://home.example.com:${H}/x.js');`); }
     if (req.url === '/file') res.setHeader('content-disposition', 'attachment; filename="x.exe"');
     res.setHeader('content-type', 'text/html'); res.end(`<title>A page</title><input autofocus><a id="get" href="/file" download>get</a>`);
   });
@@ -38,7 +46,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   await ready();
   await app.evaluate(({ app }, port) => {
     const dns = process.getBuiltinModule('node:dns'), net = process.getBuiltinModule('node:net'), { lookup } = dns, { connect } = net, PUBLIC = '93.184.216.34';
-    const names = { 'good.example.com': [PUBLIC], 'other.example.com': [PUBLIC], 'bad.example.com': [PUBLIC], 'home.example.com': ['127.0.0.1'], 'router.example.com': ['192.168.1.1'], 'mixed.example.com': [PUBLIC, '127.0.0.1'], 'flip.example.com': [PUBLIC] };
+    const names = { 'good.example.com': [PUBLIC], 'other.example.com': [PUBLIC], 'bad.example.com': [PUBLIC], 'home.example.com': ['127.0.0.1'], 'router.example.com': ['192.168.1.1'], 'mixed.example.com': [PUBLIC, '127.0.0.1'], 'flip.example.com': [PUBLIC], 'worker.example.com': [PUBLIC] };
     globalThis.webTest = { names, looked: [], went: [], perms: [] };
     dns.lookup = (host, options, done) => {
       if (!/\.(example\.com|test)$/.test(host)) return lookup(host, options, done);
@@ -107,6 +115,18 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     await wait(call);
     assert.deepEqual([hits, datagrams], [0, 0], 'something reached this computer');
     assert.ok((await app.evaluate(() => webTest.went)).every((a) => a === '93.184.216.34'), 'only the public address was connected to');
+  });
+
+  await t.test('a service worker it installs is held by the same rules', async () => {
+    await open(good); const before = [hits, datagrams];
+    assert.equal(await inPage(`navigator.serviceWorker.register('/worker-home.js').then(() => 'installed', () => 'refused')`), 'refused', 'a worker\'s script from home');
+    const urls = ['https://worker.example.com/x', `https://127.0.0.1:${H}/`, `https://localhost:${H}/`, `https://[::1]:${H}/`, `https://home.example.com:${H}/`, `https://mixed.example.com:${H}/`, 'https://router.example.com/', 'https://169.254.169.254/', `http://127.0.0.1:${H}/`, `${good}to-home`, `${good}to-here-http`, `wss://127.0.0.1:${H}/`, `ws://127.0.0.1:${H}/`, `wss://home.example.com:${H}/`];
+    const got = await inPage(`(async () => { await navigator.serviceWorker.register('/worker.js'); const { active } = await navigator.serviceWorker.ready;
+      const c = new MessageChannel(), said = new Promise((r) => { c.port1.onmessage = (e) => r(e.data); }); active.postMessage(${JSON.stringify([...urls, `udp://127.0.0.1:${U}/`])}, [c.port2]); return said; })()`);
+    assert.notEqual(got.pop(), 'loaded', 'WebTransport'); assert.deepEqual(Object.fromEntries(urls.map((u, i) => [u, got[i]])), Object.fromEntries(urls.map((u, i) => [u, i ? 'refused' : 'loaded'])));
+    // Only P9's proxy knows the stand-in names, so what the worker loaded came through it.
+    assert.ok(asked.includes('worker.example.com/x') && (await app.evaluate(() => webTest.looked)).includes('worker.example.com'));
+    assert.deepEqual([hits, datagrams], before, 'the worker reached this computer'); assert.ok((await app.evaluate(() => webTest.went)).every((a) => a === '93.184.216.34'));
   });
 
   await t.test('a page that goes home, also by a redirect or a name that changes, is stopped and said', async () => {

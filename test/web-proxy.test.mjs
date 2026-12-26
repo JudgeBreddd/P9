@@ -3,9 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
+import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import os from 'node:os';
-import { homeName, publicAddress, webProxy } from '../apps/desktop/web-proxy.mjs';
+import { endSession, homeName, publicAddress, webProxy } from '../apps/desktop/web-proxy.mjs';
 import { TOOLS } from '../apps/server/mcp.mjs';
 import { previewUrl, pageUrl } from '../packages/protocol/index.mjs';
 
@@ -74,4 +75,15 @@ test('web page: no agent tool opens one, and no address is both a macro\'s previ
   assert.ok(names.includes('add_macro') && names.includes('run_macro'), 'the list is the tools\' names');
   assert.deepEqual(names.filter((n) => /web|browse|url|link|navigate|screenshot/.test(n)), []);
   for (const u of ['https://example.com/', 'https://93.184.216.34/', 'https://localhost.example.com/']) assert.deepEqual([!!pageUrl(u), previewUrl(u)], [true, null], u);
+});
+
+test('web page proxy: closes only once the session is cleared and its last service worker has stopped', async () => {
+  for (const clear of [() => Promise.resolve(), () => Promise.reject(new Error('no'))]) {
+    let cleared, closed = 0, running = { 1: {}, 2: {} }; const tick = () => new Promise(setImmediate), workers = Object.assign(new EventEmitter(), { getAllRunning: () => running });
+    endSession({ serviceWorkers: workers, clearStorageData: () => new Promise((r) => { cleared = r; }).then(clear) }, { close: () => { closed++; } });
+    await tick(); assert.equal(closed, 0, 'before it is cleared'); cleared(); await tick(); assert.equal(closed, 0, 'two still run');
+    running = { 2: {} }; workers.emit('running-status-changed'); assert.equal(closed, 0, 'one still runs');
+    running = {}; workers.emit('running-status-changed'); workers.emit('running-status-changed'); assert.equal(closed, 1);
+    assert.equal(workers.listenerCount('running-status-changed'), 0);
+  }
 });

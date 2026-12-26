@@ -477,6 +477,16 @@ test('Server mode preview in the window: a typed address opens; its page reaches
   await until(async () => (await inView('document.body.innerText').catch(() => '')) === 'Dev page', 'the macro\'s page did not open');
   assert.equal(await inView(`fetch('http://${lan}:${secret}/api').then(r => r.text(), () => 'nothing')`), 'secret');
   assert.deepEqual(hits, [lan + ':' + secret + '/api']);
+  // Closed: its proxy keeps the port until the page's storage and service workers are gone, so none of them finds another program there.
+  assert.deepEqual(await app.evaluate(async ({ webContents, BrowserWindow }, u) => {
+    const net = process.getBuiltinModule('node:net'), s = webContents.getAllWebContents().find(w => w.getURL() === u).session, clear = s.clearStorageData.bind(s);
+    const port = Number((await s.resolveProxy(u)).split(':')[1]), free = () => new Promise(done => { const x = net.createServer().once('error', () => done(false)).listen(port, '127.0.0.1', () => x.close(() => done(true))); });
+    let go; s.clearStorageData = async () => { await new Promise(r => { go = r; }); await clear(); };
+    await BrowserWindow.getAllWindows()[0].webContents.executeJavaScript('window.p9.preview({ url: null })');
+    await new Promise(r => setTimeout(r, 300)); const during = await free(); go();
+    for (const end = Date.now() + 5000; Date.now() < end; await new Promise(r => setTimeout(r, 50))) if (await free()) return [port > 0, during, true];
+    return [port > 0, during, false];
+  }, url), [true, false, true], 'the preview\'s port: held while it is cleared, free after');
   // P9's own port, typed: refused in words, no view.
   await type('127.0.0.1:' + mcp + '/mcp');
   await page.locator('[data-slot="preview-note"]', { hasText: 'one of P9\'s own' }).waitFor({ timeout: 15000 });

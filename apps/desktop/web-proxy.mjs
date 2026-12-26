@@ -76,3 +76,13 @@ export function webProxy(refused) {
     listener.once('error', reject).listen(0, '127.0.0.1', () => { listener.off('error', reject); resolve({ port: listener.address().port, close }); });
   });
 }
+
+/** The end of a page's session (its view already closed): cleared, which stops its service workers, and only then its proxy.
+ *  Until the last worker is gone the proxy stays and keeps refusing: a port freed sooner could be another program's by the
+ *  worker's next request. */
+export async function endSession(s, proxy) {
+  await s.clearStorageData().catch(() => {});
+  const workers = s.serviceWorkers;
+  const done = () => { if (Object.keys(workers.getAllRunning()).length) return; workers.off('running-status-changed', done); proxy?.close(); };
+  workers.on('running-status-changed', done); done();
+}

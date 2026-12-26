@@ -5,7 +5,7 @@
 // What happens in it goes to the window as p9:web-page: { n, url, state, said }. url is where the page really is.
 import { app, session, WebContentsView, ipcMain } from 'electron';
 import { pageUrl } from '../../packages/protocol/index.mjs';
-import { homeName, webProxy } from './web-proxy.mjs';
+import { endSession, homeName, webProxy } from './web-proxy.mjs';
 
 const LOADS = ['https:', 'wss:', 'data:', 'blob:'];
 
@@ -16,14 +16,13 @@ export function webPages(outer) {
     if (!was) return;
     outer.window.contentView.removeChildView(was.view);
     was.view.webContents.close();
-    was.proxy.close();
-    was.s.clearStorageData().catch(() => {}); was.s.clearCache().catch(() => {});
+    endSession(was.s, was.proxy); was.s.clearCache().catch(() => {});
   };
   const tell = (was, what) => { if (was === now) outer.window.webContents.send('p9:web-page', { n: was.n, url: was.url, ...what }); };
   outer.window.webContents.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) { count++; close(); } });
   outer.window.webContents.on('did-navigate', () => { count++; close(); }); // the old page runs until the new one commits
   outer.window.webContents.on('render-process-gone', () => { count++; close(); });
-  outer.window.on('closed', () => { count++; now?.proxy.close(); now = null; });
+  outer.window.on('closed', () => { count++; if (now) endSession(now.s, now.proxy); now = null; });
   // Without an answer Electron would hand a site the first certificate of this computer's user.
   app.on('select-client-certificate', (event, contents, _url, _list, answer) => { if (contents === now?.view.webContents) { event.preventDefault(); answer(); } });
 
