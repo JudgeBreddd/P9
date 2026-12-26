@@ -519,7 +519,7 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange, box = composerIn }: {
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" data-slot="quote-box" finalFocus={() => (back.current ? box() ?? true : true)} className="w-72 gap-2 p-2">
+      <PopoverContent align="start" sticky data-slot="quote-box" finalFocus={() => (back.current ? box() ?? true : true)} className="max-h-(--available-height) w-72 gap-2 overflow-y-auto p-2">
         <Textarea
           autoFocus
           rows={3}
