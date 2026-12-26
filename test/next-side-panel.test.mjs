@@ -334,6 +334,16 @@ test('/next: on a phone, turning it or a late row keeps the line being read, and
   await page.evaluate(() => { const read = window.busy; window.busy = (body) => ({ ...read(body), failed: 'gh-error' }); });
   await dialog.locator('[data-slot="pr-viewed"]').getByRole('button', { name: 'Refresh' }).click(); await seen('pr-kept');
   await dialog.locator('[data-slot="pr-extra"]').click(); await seen('pr-say-error'); await shot('phone-pr-refused');
+  // Refused above the tabs, on a phone and in a wider window: a line there, and the tab keeps its room.
+  for (const [width, height] of [[390, 844], [760, 800]]) {
+    await page.setViewportSize({ width, height });
+    await dialog.getByRole('button', { name: 'Explain this PR' }).click();
+    const said = dialog.locator('[data-slot="pr-say-error"]'); await said.waitFor();
+    await page.waitForFunction(() => !document.querySelector('[data-slot="pr-extra"] ~ [data-slot="pr-say-error"]')); // the diff's own has gone
+    const b = await said.boundingBox(), body = await dialog.getByRole('tabpanel').boundingBox(); await shot(`pr-refused-${width}`);
+    assert.ok(b.height < 60, `${width} wide: the refusal is a line, not ${b.height} high`);
+    assert.ok(body.height > 200, `${width} wide: the tab keeps its room: ${body.height}`);
+  }
   assert.ok(await line.count()); assert.deepEqual(errors.filter((e) => !e.includes('503')), []);
 });
 

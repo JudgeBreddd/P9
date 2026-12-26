@@ -558,7 +558,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
     <p role="status">{item.kept && `As read ${span(item.age ?? 0)} ago. `}{!item.failed ? "Reading GitHub…" : `Not read again: ${messages[item.failed] ?? "GitHub did not answer."}`}</p>
     {item.failed && <Button type="button" variant="outline" size="xs" className={TAP} onClick={() => { setAnswer((was) => was && { ...was, body: { ...was.body, failed: undefined } as GithubAnswer["body"] }); setAttempt((n) => n + 1) }}>Retry</Button>}
   </div>
-  const sayLine = sayError && <p role="alert" data-slot="pr-say-error" className="basis-full text-sm text-destructive">{sayError.why}</p>
+  const sayLine = sayError && <p role="alert" data-slot="pr-say-error" className="text-sm text-destructive">{sayError.why}</p>
   const tabRow = <div role="tablist" aria-label={pull ? "Pull request" : "Issue"} className={cn("flex gap-1 overflow-x-auto [scrollbar-width:none] max-sm:gap-0", pull ? "min-w-0 flex-1" : cn("shrink-0 border-b border-border", TOP))}>
     {tabs.map(([k, label, n]) => <Button key={k} type="button" variant="ghost" size="sm" role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === "comments") setTalk(true); if (k === "checks") setRan(true) }}
       className="rounded-b-none border-0 border-b-2 border-transparent text-muted-foreground max-sm:px-1.5 aria-selected:border-b-link aria-selected:text-foreground">
