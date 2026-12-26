@@ -107,6 +107,7 @@ test('/next side panel: each kind opens as one tab beside the chat, the cards hi
   await page.reload(); await panel.waitFor({ timeout: 15000 });
   assert.deepEqual(await tabs(), kept, 'after a reload');
   await panel.locator('[data-tab="artifact:Price table"]').click();
+  await panel.getByRole('tabpanel', { name: /Price table/ }).waitFor();
   await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Prices' }).waitFor({ timeout: 15000 });
   // The cards' button keeps the tabs; the last tab closed closes the panel, and the cards are back.
   await panel.getByRole('button', { name: 'Show the side cards' }).click();

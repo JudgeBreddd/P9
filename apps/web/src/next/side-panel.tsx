@@ -46,6 +46,8 @@ type Props = {
 
 const base = (path: string) => path.replace(/\/+$/, "").split(/[\\/]/).pop() || path
 const none = () => {}
+/** No spaces: aria-labelledby reads one as the next id. */
+const domId = (t: SideTab) => "side-" + encodeURIComponent(t.id)
 
 const SCROLLS = "[data-keep-scroll], .cm-scroller"
 // A tab back in front is where it was scrolled to: its views load again, so the place is put back as their content grows,
@@ -98,7 +100,7 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
   }
   return (
     <InTab value={keep}>
-      <div ref={box} role="tabpanel" id="side-tabpanel" aria-labelledby={"side-" + tab.id} data-slot="side-view" className="min-h-0 flex-1 overflow-hidden">
+      <div ref={box} role="tabpanel" id="side-tabpanel" aria-labelledby={domId(tab)} data-slot="side-view" className="min-h-0 flex-1 overflow-hidden">
         <React.Suspense fallback={<p role="status" className="p-6 text-center text-sm text-muted-foreground">Loading…</p>}>{shown() ?? null}</React.Suspense>
       </div>
     </InTab>
@@ -160,7 +162,7 @@ export function SidePanel(props: Props) {
               <div key={t.id} role="presentation" data-slot="side-tab" className={cn("group/tab flex min-w-0 shrink-0 items-center rounded-md", on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50")}
                 // On Linux a middle click also pastes the selected text wherever the cursor lands, here the message box: all three stop it.
                 onMouseDown={(e) => { if (e.button === 1) e.preventDefault() }} onMouseUp={(e) => { if (e.button === 1) e.preventDefault() }} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(t) } }}>
-                <Button type="button" variant="ghost" size="sm" role="tab" id={"side-" + t.id} data-tab={t.id} aria-selected={on} aria-controls={on ? "side-tabpanel" : undefined} tabIndex={on ? 0 : -1} title={title}
+                <Button type="button" variant="ghost" size="sm" role="tab" id={domId(t)} data-tab={t.id} aria-selected={on} aria-controls={on ? "side-tabpanel" : undefined} tabIndex={on ? 0 : -1} title={title}
                   onClick={() => panelTabs.front(chat, t.id)} onKeyDown={(e) => keys(e, t)} className="min-w-0 max-w-48 justify-start gap-1.5 pr-1 hover:bg-transparent">
                   {icon}<span className="truncate">{text}</span>
                   {(draft || t.fresh) && <><span aria-hidden="true" data-slot={draft ? "tab-unsaved" : "tab-fresh"} className={cn("size-1.5 shrink-0 rounded-full", draft ? "bg-(--status-amber)" : "bg-ring")} /><span className="sr-only">{draft ? ", not saved" : ", new"}</span></>}
