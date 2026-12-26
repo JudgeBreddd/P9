@@ -382,6 +382,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         ? { status: 200, body: { hits, ...(more && { more }), ...(partial && { partial }) } }
         : (results[0]?.r ?? { status: 503, body: { error: 'daemon-unavailable' } });
     },
+    // Every machine's, not the open chat's machine's alone: the page asks them what an update's restart would lose.
+    allOpenAsks: () => allStores().flatMap(([, st]) => st.allOpenAsks?.() ?? []),
+    editsLeft: () => allStores().some(([, st]) => st.editsLeft?.()),
     // Skills: a project's are on its machine. The ones for all projects are this page's own P9's (id null) or, with a
     // machine's ID, that linked machine's, whichever machine the open chat is on.
     ...Object.fromEntries(['skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill'].map((k) => [k, (id, ...rest) => {

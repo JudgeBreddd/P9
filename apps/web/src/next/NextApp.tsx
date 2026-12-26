@@ -465,7 +465,6 @@ function NearView({ children }: { children: () => React.ReactNode }) {
 
 function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; was: string; saving: string | null } }) {
   const [text, setText] = React.useState(edit.text)
-  useCantKeep(text !== edit.was ? "your edit of a queued message" : null)
   const saving = edit.saving != null, [touch] = React.useState(touchScreen)
   return (
     <>
@@ -1403,10 +1402,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     beforeLogin.add(signIn)
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
-  // An answer typed in an Ask still open. One settled elsewhere is no longer the user's to send, so it holds up nothing.
+  // A queued message's changed edit, in any chat, and an answer typed in an Ask still open. One settled elsewhere is no longer the user's to send, so it holds up nothing.
   React.useEffect(() => {
     if (pane) return
-    const left = () => ((store as unknown as { allOpenAsks?: () => { id: string; state: string }[] }).allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null)
+    const s = store as unknown as { allOpenAsks?: () => { id: string; state: string }[]; editsLeft?: () => boolean }
+    const left = () => [s.allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null,
+      s.editsLeft?.() ? "your edit of a queued message" : null]
     cantKeep.add(left)
     return () => { cantKeep.delete(left) }
   }, [pane, store])
@@ -3105,7 +3106,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   onSprintView={live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
                 {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
-                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
+                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => Promise<boolean> }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
                 {live && on("note") && snap.activeChatId && (chatId => <React.Suspense fallback={null}><QuickNote key={chatId} chatId={chatId} className="border-t border-border pt-3" phone={isPhone}
                   stamp={noteStamp} call={noteCall(chatId)} onAttach={attachNote} /></React.Suspense>)(snap.activeChatId as string)}
                 {(macrosShown || on("artifacts") || asksShown) && (
