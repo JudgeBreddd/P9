@@ -257,9 +257,8 @@ test('/next: a project\'s name and description keep what was typed while a save 
         if (action === 'projectGithub') { delete project.github; return { status: 200, body: { project: { ...project } } }; }
         if (action === 'updateProject') {
           const { id, op, ...fields } = body; window.saves.push(fields);
-          if (window.refuse) return { status: 500, body: { error: 'busy' } };
-          Object.assign(project, fields);
-          const answer = { status: 200, body: { project: { ...project } } };
+          if (!window.refuse) Object.assign(project, fields);
+          const answer = window.refuse ? { status: 500, body: { error: 'busy' } } : { status: 200, body: { project: { ...project } } };
           return window.hold ? new Promise((r) => window.held.push(() => r(answer))) : answer;
         }
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
@@ -295,6 +294,12 @@ test('/next: a project\'s name and description keep what was typed while a save 
     await answer(3); await answer(2);
     check(await name.inputValue() === 'Garden 2', 'an older answer that came last left ' + JSON.stringify(await name.inputValue()));
     check(!(await kept(page).count()), 'nothing is said to be unsaved once all is saved');
+    // The merge choice: an older press refused after a newer one was saved says nothing.
+    const choices = page.getByRole('radiogroup', { name: 'When I approve a pull request' }).getByRole('radio');
+    await page.evaluate(() => { window.refuse = true; }); await choices.nth(1).click(); await sent(5);
+    await page.evaluate(() => { window.refuse = false; }); await choices.nth(2).click(); await sent(6);
+    await answer(5); await answer(4);
+    check(await choices.nth(2).getAttribute('aria-checked') === 'true' && !(await page.getByText('Not saved', { exact: false }).count()), 'an older refused merge choice is shown over the saved one');
     await page.close();
   }
   // Refused: the text stays, says so, is there after the page was closed, and is sent again.
@@ -304,7 +309,7 @@ test('/next: a project\'s name and description keep what was typed while a save 
     const text = 'Beds by the fence\n' + 'and what to plant after the last frost. '.repeat(20).trim();
     await about.fill(text); await about.press('Enter'); await sent(1); await page.waitForTimeout(300);
     check(await about.inputValue() === text, 'a refused save left ' + JSON.stringify(await about.inputValue()));
-    check(/^The description is kept here, not saved yet\./.test(await kept(page).innerText({ timeout: 500 }).catch(() => '')), 'a kept description is not said');
+    check(await kept(page).innerText({ timeout: 500 }).catch(() => '') === 'Your text is still here. Press Enter to try again.', 'a kept description is not said');
     await page.locator('[data-slot="project-page"]').getByRole('button', { name: 'Done', exact: true }).click();
     await about.waitFor({ state: 'detached' }); await show();
     check(await about.inputValue() === text, 'after the page was closed the box held ' + JSON.stringify(await about.inputValue()));

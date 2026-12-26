@@ -246,7 +246,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     if (!p || (v === (p[key] ?? "") && !out.current[key])) return null
     const n = ++nth.current, r = await track(p.id, send(p.id, { [key]: v })), ok = r?.status === 200 && !!r.body?.project
     if (ok && n > (landed.current[key] ?? 0)) { landed.current[key] = n; setNote(""); adoptKey(r!.body!.project!, key) }
-    return ok ? null : said(r)
+    // An older merge choice refused after a newer one was saved is over. A box's text is not: it may be typed in again.
+    return ok || (key === "prMerge" && n < (landed.current[key] ?? 0)) ? null : said(r)
   }
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   // A box edited in place: what is typed stays until that same text is saved, so neither the answer to an earlier save
@@ -270,10 +271,10 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     }
   }
   const unsaved = (...keys: TypedKey[]) => {
-    const kept = keys.flatMap((key) => { const why = p && typed.get(typedAt(p.id, key))?.kept; return why === undefined ? [] : [{ why, name: TYPED[key] }] })
+    const kept = keys.flatMap((key) => { const why = p && typed.get(typedAt(p.id, key))?.kept; return why === undefined ? [] : [why] })
     return kept.length > 0 && <>
-      {[...new Set(kept.map((k) => k.why))].map((why) => why && <p key={why} role="status" className="mt-1 text-xs text-destructive">{why}</p>)}
-      <p data-slot="project-kept" role="status" className="mt-1 text-xs text-muted-foreground">The {kept.map((k) => k.name).join(" and ")} {kept.length > 1 ? "are" : "is"} kept here, not saved yet. Press Enter in the box to send it again.</p>
+      {[...new Set(kept)].map((why) => why && <p key={why} role="status" className="mt-1 text-xs text-destructive">{why}</p>)}
+      <p data-slot="project-kept" role="status" className="mt-1 text-xs text-muted-foreground">Your text is still here. Press Enter to try again.</p>
     </>
   }
   // The icon or colour picked: saved at once, and the page shows it once P9 has it.
