@@ -211,9 +211,9 @@ export function createProjectMemory({ db, now = Date.now }) {
     },
     // A chat's notes as they are now. Gives { changed, stale }: stale are lines this or another chat still holds though the
     // user said something newer elsewhere: { chat, topic, words, dropped, said }, the line to use now. worker: a sprint
-    // worker's notes, of which only the user's own words count.
-    take(chat, project, text, worker = false) {
-      const { lines } = readNotes(text), stale = [];
+    // worker's notes, of which only the user's own words count. learn: off, how the user works is not read.
+    take(chat, project, text, worker = false, learn = true) {
+      const lines = readNotes(text).lines.filter((l) => learn || l.kind !== 'habit'), stale = [];
       const mine = new Map(db.prepare('SELECT * FROM project_memory WHERE chat = ?').all(chat).map((r) => [r.kind + ':' + r.key, r]));
       let from = null, changed = false, count = mine.size;
       whole('memory_take', () => {
@@ -273,6 +273,19 @@ export function createProjectMemory({ db, now = Date.now }) {
         return { project: old.project, stale: holders.filter((r) => words === null || keyOf(r.words) !== keyOf(text)).map((r) => ({ chat: r.chat, topic: old.topic, words: words === null ? old.words : text, dropped: words === null, said: at })) };
       });
     },
+    // An idea the user typed in P9 themselves. Its first words are its topic. Gives { project }, or { error }.
+    addIdea(project, words) {
+      const text = flat(scrub(words)), topic = cut(text, 60), key = keyOf(topic), at = now();
+      if (!key || text.length > MEMORY.words) return { error: 'request-refused' };
+      return whole('memory_idea', () => {
+        db.prepare(`DELETE FROM project_memory WHERE ${same(project)} AND kind = 'idea' AND key = ? AND chat IS NULL`).run(...args(project, key));
+        put.run(randomUUID(), 'idea', project, null, topic, key, text, 1, 0, null, null, at, 'live', null, at);
+        settle(project, key);
+        return { project };
+      });
+    },
+    // Every live idea, whichever project it is in, newest first.
+    ideas: () => db.prepare("SELECT id, project, chat, topic, words, checked, said FROM project_memory WHERE kind = 'idea' AND state = 'live' ORDER BY said DESC, id").all().map((r) => ({ ...r, checked: r.checked === 1 })),
     // The live lines of a project (null: the chats outside one), newest first.
     list: (project, kind) => db.prepare(`SELECT id, kind, project, chat, topic, key, words, checked, date, said, edited FROM project_memory WHERE ${same(project)} AND kind = ? AND state = 'live' ORDER BY said DESC, id`).all(...args(project, kind)).map((r) => ({ ...r, checked: !!r.checked, edited: !!r.edited })),
   };

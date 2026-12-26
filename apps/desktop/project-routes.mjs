@@ -9,6 +9,10 @@ export const projectRoutes = (uuid) => {
     project: ({ id, ...rest }) => uuid(id) && only(rest) && ['GET', '/projects/' + id],
     createProject: (rest) => body(rest) && ['POST', '/projects', rest],
     updateProject: ({ id, ...rest }) => uuid(id) && ['POST', '/projects/' + id, rest],
+    // What the chats decided and noted (project-pages.mjs): a project's, every idea, and one line changed, removed or added.
+    projectMemory: ({ id, ...rest }) => uuid(id) && only(rest) && ['GET', '/projects/' + id + '/memory'],
+    memoryIdeas: (rest) => only(rest) && ['GET', '/memory/ideas'],
+    memoryLines: (rest) => body(rest) && ['POST', '/memory/lines', rest],
     locateProject: ({ id, folder, ...rest }) => uuid(id) && typeof folder === 'string' && only(rest) && ['POST', '/projects/' + id + '/locate', { folder }],
     projectGithub: ({ id, folder, ...rest }) => uuid(id) && (folder === null || typeof folder === 'string') && only(rest) && ['POST', '/projects/' + id + '/github', { folder }],
     deleteProject: ({ id, ...rest }) => uuid(id) && only(rest) && ['POST', '/projects/' + id + '/delete', {}],

@@ -1,6 +1,6 @@
 // A chat's notes: one short file its own agent keeps, holding only what is true now, so a compaction or a new agent
 // loses nothing. P9 makes the file, tells the agent about it and reminds it, from facts (context use, messages, size),
-// with no AI call. P9 never edits it and never sends its text to any agent. SECURITY.md § Chat notes.
+// with no AI call. P9 never edits it. What it says goes into the project's page (project-pages.mjs). SECURITY.md § Chat notes.
 //   <home>/notes/<chat id>/notes.md   one folder a chat, because agents are given folders: each gets only its own
 //   <home>/notes/.earlier/<id>.md     the last text that said something, in case an agent empties its file
 // A worker keeps its file in its sprint instead (sprint-files.mjs). Every call here is safe to fail: the chat goes on

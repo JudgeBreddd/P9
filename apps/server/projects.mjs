@@ -6,12 +6,13 @@
 // "new folder somewhere else". A chat's project is the conversations.project column, set only by the user.
 import { remoteOk } from './worker-folders.mjs';
 import { link, lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from 'node:fs/promises';
-import { renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createDirectory, lockedName } from '../../packages/files/index.mjs';
 import { MARKED, hashOf, isPlan, seenKey, writerKey } from './sprint-files.mjs';
 import { stillAuthorized } from './authority.mjs';
+import { info, place } from './chat-notes.mjs';
 import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from './skills.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -91,7 +92,8 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   const save = async (value) => { await replace(path.join(folderOf(value.id), 'project.json'), JSON.stringify(value, null, 2) + '\n'); changed(value.id); };
   // The user's instructions for every chat, in a project or not: instructions.md beside the projects' folders.
   const everyFile = home && path.join(home, 'instructions.md');
-  const everyChat = async () => { const at = home && await lstat(everyFile).catch(() => null); return at?.isFile() ? readFile(everyFile, 'utf8') : ''; };
+  // null: none was ever written (or something else has its name).
+  const everyChat = () => { try { return home && info(everyFile)?.isFile() ? readFileSync(everyFile, 'utf8') : null; } catch { return null; } };
   async function files(id) {
     const names = await readdir(filesOf(id)).catch(() => []);
     const out = [];
@@ -508,14 +510,29 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     record,
     records: async () => (await Promise.all((home ? await readdir(home).catch(() => []) : []).map(record))).filter(Boolean),
     everyChat,
-    async setEveryChat(value) {
+    maxInstructions: MAX_INSTRUCTIONS,
+    setEveryChat(value) {
       if (!home) return refused(503, 'projects-unavailable');
       if (!text(value, MAX_INSTRUCTIONS)) return refused(400, 'request-refused');
-      await mkdir(home, { recursive: true, mode: 0o700 });
-      if (!(await lstat(home)).isDirectory()) return refused(409, 'projects-unavailable');
-      stillAuthorized();
-      await replace(everyFile, value);
+      if (!info(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
+      if (!info(home).isDirectory()) return refused(409, 'projects-unavailable');
+      place(everyFile, value);
       return { status: 200 };
+    },
+    // One line more in the user's own rules: a project's, or those for every chat (id null).
+    async addRule(id, line) {
+      const longer = (was) => (was?.trim() ? was.trimEnd() + '\n' : '') + line + '\n', fits = (value) => value.length <= MAX_INSTRUCTIONS;
+      if (id === null) { const next = longer(everyChat()); return fits(next) ? store.setEveryChat(next) : refused(409, 'rules-full'); }
+      return locked(id, async () => {
+        const value = await record(id);
+        if (!value) return refused(404, 'unknown-project');
+        const next = longer(await instructions(id));
+        if (!fits(next)) return refused(409, 'rules-full');
+        stillAuthorized();
+        await replace(path.join(folderOf(id), 'instructions.md'), next);
+        changed(id);
+        return { status: 200 };
+      });
     },
     lock,
     startFolder,
@@ -529,7 +546,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // file, which may have changed since it was switched on); the agent reads one with read_skill. A chat outside a
     // project gets a note only when all-chats skills are on, or the user wrote instructions for every chat.
     async note(conversation) {
-      const value = conversation.project ? await record(conversation.project) : null, skills = await skillsFor(conversation), every = everyOn() ? (await everyChat()).trim() : '';
+      const value = conversation.project ? await record(conversation.project) : null, skills = await skillsFor(conversation), every = everyOn() ? (everyChat() ?? '').trim() : '';
       if (!value && !skills.length && !every) return null;
       const said = value ? (await instructions(value.id)).trim() : '', added = value ? await files(value.id) : [];
       const body = (every ? '\nThe user\'s instructions for every chat:\n' + every + '\n' : '') + (said ? '\nProject instructions:\n' + said + '\n' : '')

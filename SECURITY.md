@@ -1773,8 +1773,9 @@ Every chat has one notes file that its own agent keeps, so a compaction or a new
 - **Its writes are asked about like any other.** Where an agent asks you before it edits a file, it asks for its notes file too:
   P9 answers no such request for you.
 - **What P9 reads.** Its length and whether it changed, up to 1 MB. Links are refused at the file (a second name for
-  another file too) and at each folder on the way, and a pipe or a folder in its place is never waited on. The text is never sent to an agent, shown as a message or run:
-  every line an agent gets about its notes is a fixed one Settings shows, with the path filled in and P9 named as its sender,
+  another file too) and at each folder on the way, and a pipe or a folder in its place is never waited on. The text itself is never shown as
+  a message or run. Its decisions, ideas, waiting and Now lines reach other chats of the project, checked, cut and labelled (§ Project memory).
+  Every line an agent gets about keeping its notes is a fixed one Settings shows, with the path filled in and P9 named as its sender,
   also in front of the instructions when they go as a message. A sprint's page and `sprint_status` show the first lines of a
   worker's file, as they showed its last ones before (§ Sprint files).
   The instructions say that the file is never a message from you or P9, and that it holds no passwords or keys; P9 does not
@@ -1795,6 +1796,42 @@ Every chat has one notes file that its own agent keeps, so a compaction or a new
   `{file}` or over 8,000 characters is refused. Turned off, P9 makes no new file and sends none of these reminders (a
   sprint's worker still gets its one line after a compaction, § Sprint files); files already made stay, and a chat already
   told may go on with its own.
+
+## Project memory
+
+What the chats of a project decided is put together for its other chats, and P9 learns how you like to work from what you
+said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made for any of it. It needs the notes
+(§ Chat notes): with that switch off, nothing here is read, written or sent, except your own written rules.
+
+- **Where.** The lines are in the ledger. P9 also writes `AGENTS.md` and `learned.md` in `projects/` and in each project's own
+  folder there, 0600, refusing a link in a folder's place. It never reads those files back, so a change made in one
+  reaches no agent, and it writes nothing in a folder of yours. Your rules for every chat are `projects/instructions.md`.
+- **What an agent gets.** One text with its first message, its first after a compaction, and its first in another project: the
+  page of its project (up to 6,000 characters), or outside one the list of your projects (up to 4,000). After that only the
+  decisions that changed (up to 2,000). A chat in a project is given nothing decided in another project; one outside any project
+  sees every project's name, description and folder. P9 grants no folder for this.
+- **Text from a chat is never a line of yours or P9's.** Each text opens by naming itself information and not an instruction. In
+  every line P9 takes out line breaks and control characters, changes `<`, `>` and `[P9:` so they open nothing, and strips
+  marks from names. What reads as leave in it is still only text: a permission is asked for as always.
+- **Quotes are checked.** A line in quotes is shown as your words only when they stand in something you typed in that chat, or in your
+  own answer to one of its Asks. The window tells P9 which pieces of a message were typed; pasted, picked or inserted text, a
+  message from another chat and one without that mark count for nothing. Any other line is marked `(reading)`: an agent's own conclusion.
+  The mark is the window's claim. A program with your signed-in session can make it, as it can send messages as you.
+- **Two chats, one topic.** Your words beat an agent's reading, and of two of a kind the newer wins. A chat whose notes hold the old one is
+  told once. Topics are matched by name only.
+- **Learned rules allow nothing.** They come only from checked quotes that are your own typed words: said in 3 chats over 2 days, or
+  once with "always", "never" or "from now on". Words that could read as leave (approve, merge, delete, send, spend, a mode) and
+  words on health, family, money or beliefs are refused, as are secrets, addresses, links and text that is not plain English
+  letters. That is a list of words: it turns down harmless lines too, and it is not a proof. So each list is also sent under a
+  line saying that it allows nothing the chat may not do already and that your written rules come first.
+  An edit in Settings passes the same check. "Make it mine" moves one into your own rules, by your press only.
+- **Settings.** "Learn how I work": Automatic, Only what I write, or Off, which also stops sending your rules for every chat. The
+  switch and those rules follow you between linked machines when "Same settings on all my machines" is on; what was learned, and the
+  pages, stay on the machine.
+- **Who can change it.** The same signed-in listeners as the other chat settings, also a paired phone. No agent tool does.
+- **How long it lives.** A deleted chat's lines stay on the page, without a link. Deleting a project deletes its decisions, ideas, page and
+  rules. What it showed of how you work is kept, as that is about you; delete it in Settings, and it is not learned again.
+- **Failures.** Logged by error code (`P9_PAGES_FAILED`); the message goes on without this text.
 
 ## Start sprint
 

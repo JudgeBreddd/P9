@@ -151,7 +151,7 @@ export function createProjectPages({ home, workspace, db, memory, notes, records
     ended: safe((id) => {
       const c = db.prepare('SELECT project, parent FROM conversations WHERE id = ?').get(id), got = c && !skip(id) && notes.peek(id);
       if (!got) return;
-      const { stale } = memory.take(id, c.project, got.text, !!c.parent);
+      const { stale } = memory.take(id, c.project, got.text, !!c.parent, learn() === 'on');
       settled(stale);
       touch(c.project);
     }),
@@ -159,6 +159,10 @@ export function createProjectPages({ home, workspace, db, memory, notes, records
     dropped: safe((project) => { left.add(project); memory.dropProject(project); dirty.delete(project); touch(null); }),
     // The user's change to a line: { error }, or {}.
     setLine(id, words) { const out = memory.setLine(id, words); if (out.error) return out; safe(settled)(out.stale); safe(touch)(out.project); return {}; },
+    // An idea the user typed. { error }, or {}.
+    addIdea(project, words) { const out = memory.addIdea(project, words); if (out.error) return out; safe(touch)(project); return {}; },
+    // The user's change to a learned rule: the reason it was refused, or null. Files of its project follow.
+    setRule(key, words) { const rule = memory.rules().find((r) => r.key === key), why = memory.setRule(key, words); if (!why) safe(touch)(rule.project === 'every' ? null : rule.project); return why; },
     // What this chat is owed: { text, keep }. text null: nothing. keep goes to sent() as the message leaves.
     due: safe(async (id) => {
       const scope = db.prepare('SELECT project FROM conversations WHERE id = ?').get(id)?.project ?? null, rec = record(id);

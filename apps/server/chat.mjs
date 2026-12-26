@@ -30,7 +30,7 @@ import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
 import { createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
-import { createProjectPages } from './project-pages.mjs';
+import { FRAMES, createProjectPages } from './project-pages.mjs';
 import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
 import { createProjects, IN_P9 } from './projects.mjs';
@@ -3511,9 +3511,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return { model: offered(l?.model?.options, mine.model) ? mine.model : l?.def?.model ?? null,
       pickers: { ...l?.def?.pickers, ...(value && { [effort.id]: value }) } };
   };
+  const titled = (id) => { const c = row(id); return c ? { id, title: c.title } : null; };
   // The projects' pages, the router and what P9 learned of how the user works (project-pages.mjs).
+  const projectMemory = createProjectMemory({ db });
   const pages = createProjectPages({
-    home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, db, memory: createProjectMemory({ db }), notes: chatNotes,
+    home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, db, memory: projectMemory, notes: chatNotes,
     records: () => projects.records(), filesOf: (id) => path.join(ownership || state, 'projects', id, 'files'),
     skip: (id) => !row(id) || Boolean(api.hidden(id)), tell: (id, text) => tellNotes(id, text, true),
   });
@@ -4945,6 +4947,46 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Settings > Chats: the notes every chat keeps, their switch and the instructions as sent.
     notesSetting: () => chatNotes.setting(),
     setNotes: (body) => (chatNotes.save(body) ? chatNotes.setting() : refused(400, 'request-refused')),
+    // Settings > Chats and the Library: the user's rules for every chat, what P9 learned, and whether it learns. lines: what
+    // P9 puts round all of it, as sent.
+    memorySetting: () => ({ learn: pages.learn(), text: projects.everyChat() ?? '', max: projects.maxInstructions, notes: chatNotes.on(), lines: Object.values(FRAMES).map((line) => line + (line.endsWith(']') ? '' : ' ... ]')),
+      rules: projectMemory.rules().map(({ chats, ...rule }) => ({ ...rule, chats: chats.length, from: chats.map(titled).filter(Boolean).slice(-5) })) }),
+    // { learn }, { text }, { rule: its key, words (null: deleted) } or { rule, mine: true }: into the user's own rules.
+    async setMemory(body) {
+      const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
+      let out = null;
+      if (keys === 'learn') out = pages.setLearn(body.learn) ? null : refused(400, 'request-refused');
+      else if (keys === 'text') out = projects.setEveryChat(body.text);
+      else if (keys === 'mine,rule' && body.mine === true) {
+        const rule = projectMemory.rules().find((r) => r.key === body.rule);
+        if (!rule) return refused(404, 'unknown-rule');
+        out = await projects.addRule(rule.project === 'every' ? null : rule.project, rule.words);
+        if (!out.error) pages.setRule(rule.key, null);
+      } else if (keys === 'rule,words' && typeof body.rule === 'string' && (body.words === null || (typeof body.words === 'string' && body.words.length <= 2000))) {
+        const why = pages.setRule(body.rule, body.words === null ? null : body.words.trim());
+        if (why) out = refused(why === 'unknown-rule' ? 404 : 400, why);
+      } else out = refused(400, 'request-refused');
+      return out?.error ? out : { status: 200, ...api.memorySetting() };
+    },
+    // What a project's page holds that the user can change; and every idea, for the Library.
+    async projectMemory(id) {
+      if (!await projects.record(id)) return refused(404, 'unknown-project');
+      const lines = (kind) => projectMemory.list(id, kind).map(({ key, project, kind: _, date, ...line }) => ({ ...line, from: line.chat && titled(line.chat) }));
+      return { status: 200, on: chatNotes.on(), decisions: lines('decision'), ideas: lines('idea') };
+    },
+    ideas: () => ({ status: 200, on: chatNotes.on(), ideas: projectMemory.ideas().map((idea) => ({ ...idea, from: idea.chat && titled(idea.chat) })) }),
+    // { line, words }: a page's line changed, words null: removed. { idea, project }: one the user typed.
+    async setLines(body) {
+      const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
+      let out = { error: 'request-refused' };
+      if (keys === 'line,words' && typeof body.line === 'string' && (body.words === null || typeof body.words === 'string')) out = pages.setLine(body.line, body.words);
+      else if (keys === 'idea,project' && typeof body.idea === 'string') {
+        if (body.project !== null && !await projects.record(body.project)) return refused(404, 'unknown-project');
+        stillAuthorized();
+        out = pages.addIdea(body.project, body.idea);
+      }
+      return out.error ? refused(out.error === 'unknown-line' ? 404 : 400, out.error) : { status: 200 };
+    },
     // Which prompt the open front chat has: 'current' (the saved one), 'old', 'waiting' (a reload is on), 'next' (it is not
     // running, so its next message starts it on the saved one); null: none is open.
     frontPrompt() {

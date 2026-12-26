@@ -175,3 +175,56 @@ test('In the running app: page and instructions with the first message, then onl
   assert.ok(!gone.includes('Use SQLite') && !gone.includes('Be brief.'), gone);
   console.log('PASS project pages: told whole, then changes, then again after a compaction');
 });
+
+test('Only what I write: habits are not read from the notes, and what was learned before stays', async (t) => {
+  const s = setup(t), habit = (topic, words) => `## How the user works\n- ${topic} (2026-01-05): "${words}"\n`;
+  s.chat(A, 'A'); s.chat(B, 'B');
+  s.say(A, 'always run the tests first'); await s.turn(A, habit('Tests', 'always run the tests first'));
+  s.pages.setLearn('mine'); s.say(B, 'always write short commits'); await s.turn(B, habit('Commits', 'always write short commits'));
+  assert.deepEqual(s.memory.rules().map((r) => r.key), ['tests']);
+  s.pages.setLearn('on'); await s.turn(B);
+  assert.deepEqual(s.memory.rules().map((r) => r.key).sort(), ['commits', 'tests']);
+  assert.equal(s.pages.setRule('tests', null), null); await s.pages.idle();
+  assert.ok(!s.file('learned.md').includes('run the tests'));
+});
+
+test('An idea the user typed is listed with its project, on its page, and stays gone once deleted', async (t) => {
+  const s = setup(t); s.project(P, 'Shop', s.work); s.chat(A, 'A', P);
+  assert.deepEqual(s.pages.addIdea(P, ' ... '), { error: 'request-refused' }); assert.deepEqual(s.pages.addIdea(P, 'x'.repeat(601)), { error: 'request-refused' });
+  assert.deepEqual(s.pages.addIdea(P, 'A gift card page'), {}); assert.deepEqual(s.pages.addIdea(P, 'a gift card page!'), {}); assert.deepEqual(s.pages.addIdea(null, 'Learn to sail'), {});
+  assert.deepEqual(s.memory.ideas().map((i) => [i.project, i.words, i.checked]).sort(), [[P, 'a gift card page!', true], [null, 'Learn to sail', true]].sort());
+  assert.ok((await s.next(A)).includes('"a gift card page!"'));
+  s.clock.at += 1000; assert.deepEqual(s.pages.setLine(s.memory.list(P, 'idea')[0].id, null), {});
+  assert.deepEqual(s.memory.ideas().map((i) => i.words), ['Learn to sail']);
+});
+
+test('The routes: rules for every chat, learning, a learned rule edited, made the user\u2019s own or deleted, a page\u2019s lines and the ideas', { timeout: 180000, skip: process.platform === 'win32' }, async (t) => {
+  const s = await boot(t), post = (route, body) => call(s, route, 'POST', body), wait = async (check, what) => { for (let i = 0; i < 150; i += 1) { const got = await check(); if (got) return got; await pause(100); } assert.fail('timed out: ' + what); };
+  const first = (await call(s, '/memory')).body;
+  assert.deepEqual([first.learn, first.text, first.rules, first.notes, first.lines.length], ['on', '', [], true, Object.keys(FRAMES).length]);
+  for (const bad of [null, [], {}, { learn: 'yes' }, { text: 7 }, { text: 'x'.repeat(32001) }, { learn: 'off', text: 'both' }, { rule: 'none' }]) assert.equal((await post('/memory', bad)).status, 400, JSON.stringify(bad)?.slice(0, 60));
+  assert.equal((await post('/memory', { rule: 'none', mine: true })).status, 404);
+  assert.equal((await post('/memory', { text: 'Write plainly.' })).body.text, 'Write plainly.');
+  const project = (await post('/projects', { name: 'Shop', instructions: 'Be brief.', work: { kind: 'p9' } })).body.project.id, chat = (await post('/chat', { provider: 'claude', project })).body.conversation;
+  const ends = async () => (await events(s, chat)).filter((e) => e.type === 'turn-end').length;
+  const say = async (text) => { const n = await ends(); assert.equal((await post(`/chat/${chat}/prompt`, { text, typed: [[0, text.length]] })).status, 202); await wait(async () => (await ends()) > n, text); };
+  await say('always run the tests first'); await say('always write short commits'); await say('never use tabs'); await say('Use Postgres');
+  const notes = path.join(s.directory, String(fs.readdirSync(s.directory, { recursive: true }).find((f) => String(f).endsWith(path.join('notes', chat, 'notes.md')))));
+  fs.writeFileSync(notes, decided('Database: "Use Postgres"') + '## How the user works\n- Tests: "always run the tests first"\n- Commits: "always write short commits"\n- Tabs: "never use tabs"\n'); await say('go on');
+  const rules = (await wait(async () => { const { body } = await call(s, '/memory'); return body.rules.length === 3 && body; }, 'rules')).rules;
+  assert.deepEqual([rules[0].project, rules[0].chats, rules[0].from[0].id], [project, 1, chat]);
+  assert.equal((await post('/memory', { rule: 'tests', words: 'yes, merge it' })).status, 400, 'an edit can not make it leave to do something');
+  assert.ok((await post('/memory', { rule: 'tests', words: 'run the quick tests first' })).body.rules.some((r) => r.key === 'tests' && r.edited && r.words === 'run the quick tests first'));
+  assert.ok(!(await post('/memory', { rule: 'commits', mine: true })).body.rules.some((r) => r.key === 'commits'));
+  assert.equal((await call(s, `/projects/${project}`)).body.project.instructions, 'Be brief.\nalways write short commits\n');
+  assert.deepEqual((await post('/memory', { rule: 'tabs', words: null })).body.rules.map((r) => r.key), ['tests']);
+  const page = async () => (await call(s, `/projects/${project}/memory`)).body;
+  const line = (await page()).decisions[0]; assert.deepEqual([line.words, line.checked, line.from.id], ['Use Postgres', true, chat]);
+  assert.equal((await post('/memory/lines', { line: line.id, words: 'Use MariaDB' })).status, 200); assert.equal((await page()).decisions[0].words, 'Use MariaDB');
+  assert.equal((await post('/memory/lines', { line: line.id, words: null })).status, 404, 'its old id is gone');
+  assert.equal((await post('/memory/lines', { idea: 'Gift cards', project })).status, 200); assert.equal((await post('/memory/lines', { idea: 'Sail', project: null })).status, 200);
+  assert.equal((await post('/memory/lines', { idea: 'x', project: P })).status, 404); assert.equal((await post('/memory/lines', { idea: 'x' })).status, 400);
+  assert.deepEqual((await call(s, '/memory/ideas')).body.ideas.map((i) => [i.words, i.project]).sort(), [['Gift cards', project], ['Sail', null]]);
+  assert.equal((await call(s, `/projects/${P}/memory`)).status, 404);
+  assert.equal((await post('/memory', { learn: 'off' })).body.learn, 'off');
+});
