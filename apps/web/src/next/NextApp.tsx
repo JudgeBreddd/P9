@@ -4410,7 +4410,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               <ResizablePanel id="next-side" defaultSize={Math.max(SIDE_MIN, Math.min(sideWidth, stageRef.current - STAGE_MIN - 6))} minSize={SIDE_MIN} className="h-full">
                 <div ref={sideRef} className="h-full">
                   <React.Suspense fallback={null}>
-                    <SidePanel chat={panelChat!} side={side} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null}
+                    <SidePanel chat={panelChat!} side={side} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null} repo={githubRepo}
                       files={{ at: fileRoot, host: daemon?.remote, send: sendFiles, last: lastRemote, find: findFiles, found: () => setFindFiles(false), ask: askFromFile }}
                       artifacts={snap.artifacts} changes={changes} plan={planNow}
                       full={(a) => setArtifact((v) => ({ a, chat: activeId, open: true, n: (v?.n ?? 0) + 1, full: true, tab: true }))}

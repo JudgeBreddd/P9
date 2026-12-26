@@ -449,6 +449,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
     aim(m ? { file: m[1], line: Number(m[2]) } : { file: at, line: 0 })
     setTab("diff")
   }
+  const mergeFailed = (why: string) => up.current ? setMergeError(why) : void toast.add({ title: `Pull request #${number} was not merged`, description: why, type: "error" })
   const sendMerge = async (confirmation?: MergeConfirmation, method = confirmation?.method) => {
     if (!item?.head) return
     setMerging(true)
@@ -458,7 +459,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
       reply = await merge({ repo: item.repo, prHead: item.head, ...(method && { method }), ...(confirmation && { confirm: confirmation.token }) })
     } catch {
       setMergeAsk(null)
-      setMergeError("P9 did not answer.")
+      mergeFailed("P9 did not answer.")
       return
     } finally {
       setMerging(false)
@@ -472,7 +473,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
         setAttempt((n) => n + 1)
       } else {
         const why = reply.body?.error ?? ""
-        setMergeError(why === "step-failed" ? failText(reply) : messages[why] ?? (GIT_WHY as Record<string, string>)[why] ?? "GitHub did not confirm the merge.")
+        mergeFailed(why === "step-failed" ? failText(reply) : messages[why] ?? (GIT_WHY as Record<string, string>)[why] ?? "GitHub did not confirm the merge.")
         // new commits, or other methods allowed, since this was read: read the PR again so the next Merge has them
         if (why === "pr-moved" || why === "method-not-allowed") setAttempt((n) => n + 1)
       }

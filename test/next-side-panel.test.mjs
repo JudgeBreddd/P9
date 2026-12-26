@@ -10,7 +10,7 @@ const F = '```';
 const HISTORY = [
   ev(1, A, 'user', { text: 'What changed?' }),
   ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit app.js', kind: 'edit', status: 'completed', content: [{ type: 'diff', path: '/w/src/app.js', oldText: 'let a = 1\n', newText: 'let a = 2\n' }] }),
-  chunk(3, A, `See #13 and \`notes.md\` and \`src/app.js\`.\n\n${F}html artifact panel Price table\n<h1>Prices</h1>\n${F}\n`),
+  chunk(3, A, `See #13 and \`notes.md\` and \`src/app.js\` and \`src/sub\`.\n\n${F}html artifact panel Price table\n<h1>Prices</h1>\n${F}\n`),
   ev(4, A, 'turn-end', { stopReason: 'end_turn' }),
   ev(5, B, 'user', { text: 'Old question' }), chunk(6, B, 'Old answer.'), ev(7, B, 'turn-end', { stopReason: 'end_turn' }),
 ];
@@ -24,7 +24,8 @@ async function open(t, { width = 1440, height = 900 } = {}) {
     window.__push = (...e) => { queue.push(...e); wake?.(); };
     window.saves = [];
     const disk = { 'notes.md': 'first\nsecond\n', 'src/app.js': 'let a = 2\n' };
-    const repo = 'example/shop';
+    let repo = 'example/shop';
+    window.relink = (to, event) => { repo = to; window.__push(event); };
     window.p9 = {
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
@@ -36,15 +37,17 @@ async function open(t, { width = 1440, height = 900 } = {}) {
           const events = queue.splice(0);
           return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map((e) => e.cursor)) } };
         }
-        if (action === 'chatPaths') return { status: 200, body: { found: body.paths.filter((p) => disk[p]).map((p) => ({ text: p, real: '/w/' + p, type: 'text', rel: p })) } };
+        if (action === 'chatPaths') return { status: 200, body: { found: body.paths.filter((p) => disk[p] || p === 'src/sub').map((p) => ({ text: p, real: '/w/' + p, type: disk[p] ? 'text' : 'dir', rel: p })) } };
         if (action === 'githubPulls' && body.refs) return { status: 200, body: { repo, pulls: [], issues: [] } };
+        if (action === 'githubReference' && body.merge) return new Promise((done) => { window.mergeAnswer = done; });
         if (action === 'githubReference' && window.busy) return { status: 200, body: window.busy(body) };
         if (action === 'githubReference') return { status: 200, body: { repo, number: Number(body.number), title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, methods: ['squash'], head: 'a'.repeat(40), url: `https://github.com/${repo}/pull/13`, comments: [], checks: [] } };
         return new Promise(() => {});
       },
       mission: async (action, body) => {
         if (action === 'read') return { status: 200, body: { content: disk[body.path], hash: 'h' } };
-        if (action === 'list') return { status: 200, body: { entries: body.path === 'src' ? [{ name: 'app.js' }] : [{ name: 'src', directory: true }, { name: 'notes.md' }] } };
+        if (action === 'list') return { status: 200, body: { entries: { src: [{ name: 'sub', dir: true }, { name: 'app.js' }], 'src/sub': [{ name: 'deep.js' }], lib: [{ name: 'try.js' }] }[body.path] ?? [{ name: 'lib', dir: true }, { name: 'src', dir: true }, { name: 'notes.md' }] } };
+        if (action === 'scratch') return { status: 200, body: { folder: 'lib' } };
         if (action === 'save') { window.saves.push(body); disk[body.path] = body.content; return { status: 200, body: { hash: 'h2' } }; }
         return new Promise(() => {});
       },
@@ -255,5 +258,42 @@ test('/next side panel: a busy pull request’s header scrolls away for its diff
   await dark(false); await shot('side-issue-light');
   await panel.locator('[data-tab="ref:13"]').click(); await tab('Comments').click(); await page.setViewportSize({ width: 1920, height: 1000 }); await shot('side-busy-comments-light');
   await dark(true); await shot('side-busy-comments-wide');
+  assert.deepEqual(errors, []);
+});
+
+test('/next side panel: with another linked repository, a pull request tab reads its number there', { timeout: 60000 }, async (t) => {
+  const { page, errors, panel, pr } = await open(t);
+  await pr();
+  const checks = panel.getByRole('tab', { name: /^Checks/ });
+  await panel.getByText('example/shop').first().waitFor(); await checks.click();
+  await page.evaluate((e) => window.relink('example/other', e), ev(8, A, 'project', { project: 'p1' }));
+  await panel.getByText('example/other').first().waitFor({ timeout: 10000 });
+  assert.equal(await panel.getByText('example/shop').count(), 0, 'the old repository is gone from the view');
+  assert.equal(await checks.getAttribute('aria-selected'), 'false', 'what was kept was the other pull request\'s');
+  assert.deepEqual(errors, []);
+});
+
+test('/next side panel: a merge refused while another tab is in front is said', { timeout: 60000 }, async (t) => {
+  const { page, errors, panel, pr, file } = await open(t);
+  await pr(); await panel.getByRole('button', { name: 'Merge pull request…' }).click();
+  await page.waitForFunction(() => window.mergeAnswer);
+  await file('notes.md'); await fileTextIs(page, 'first\nsecond\n');
+  await page.evaluate(() => window.mergeAnswer({ status: 409, body: { error: 'pr-moved' } }));
+  await page.locator('[data-slot="toast"]').getByText('Pull request #13 was not merged').first().waitFor({ timeout: 5000 });
+  assert.deepEqual(errors, []);
+});
+
+test('/next side panel: Files keeps the folder it shows and its search behind another tab', { timeout: 60000 }, async (t) => {
+  const { page, errors, panel, file } = await open(t);
+  const files = panel.locator('[data-slot="files-panel"]'), search = files.locator('input').first(), tried = files.locator('[data-file="lib/try.js"]');
+  await page.locator('[data-reply]').first().locator('[data-path-link][data-path="src/sub"]').click(); await files.locator('[data-file="src/sub/deep.js"]').waitFor();
+  assert.equal(await tried.count(), 0);
+  await files.getByRole('button', { name: 'New scratch file' }).click(); await page.getByRole('menuitem', { name: 'Open scratch folder' }).click();
+  await tried.waitFor();
+  await search.fill('app');
+  await file('notes.md'); await fileTextIs(page, 'first\nsecond\n');
+  await panel.locator('[data-tab="tree"]').click(); await files.waitFor(); await page.waitForTimeout(300);
+  assert.equal(await search.inputValue(), 'app', 'the search');
+  await search.fill(''); await tried.waitFor({ timeout: 5000 }); // the folder, still open
   assert.deepEqual(errors, []);
 });

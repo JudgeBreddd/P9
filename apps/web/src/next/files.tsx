@@ -760,8 +760,9 @@ function useFind(find?: boolean, found?: () => void) {
 
 // The folder shown open in the tree: one linked in a reply, or one the tree asked to show. n below 0 is never a link's.
 function useShown(openAt?: OpenAt | null) {
-  const [shown, setShown] = React.useState(openAt)
-  React.useEffect(() => { if (openAt) setShown(openAt) }, [openAt])
+  const [shown, setShown] = useKept("tree-folder", openAt)
+  const [asked, setAsked] = useKept("tree-asked", openAt) // a tab that comes back to the front does not go to the linked folder again
+  React.useEffect(() => { if (openAt && openAt !== asked) { setAsked(openAt); setShown(openAt) } }, [openAt]) // eslint-disable-line react-hooks/exhaustive-deps
   return [shown, (dir: string) => setShown((s) => ({ dir, n: Math.min(s?.n ?? 0, 0) - 1 }))] as const
 }
 
@@ -777,8 +778,8 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
   const [scope, setScope] = useKept<Scope>("tree-scope", () => openAt ? "workspace" : readScope())
   const [shown, show] = useShown(openAt)
   const [query, setQuery] = useKept("tree-query", "")
-  const [did, setDid] = useKept("tree-shown", 0) // a tab that comes back to the front does not go to the linked folder again
-  React.useEffect(() => { if (shown && shown.n !== did) { setDid(shown.n); setScope("workspace"); setQuery("") } }, [shown]) // a search would hide the folder's files
+  const [did, setDid] = useKept<typeof shown>("tree-shown", null)
+  React.useEffect(() => { if (shown && shown !== did) { setDid(shown); setScope("workspace"); setQuery("") } }, [shown]) // a search would hide the folder's files
   const [openName, setOpenName] = React.useState<string | null>(null)
   const [sending, setSending] = React.useState(false), [reads, setReads] = React.useState(0)
   const root = scope === "workspace" ? "" : at.root, label = scope === "workspace" ? "Workspace" : at.label
