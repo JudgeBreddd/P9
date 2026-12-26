@@ -61,7 +61,7 @@ test('a failed check opens at its failed step, as plain text with its errors mar
   assert.equal(await p.dialog.locator('[data-slot="check-log-what"]').innerText(), 'The step that failed: Run the tests. The first 3,120 lines are left out. Full log shows more.');
   const errors = p.log.locator('[data-error]');
   assert.deepEqual(await errors.allInnerTexts(), ['✖ cart rounds once', 'Error: Process completed with exit code 1.']);
-  const seen = (i) => p.page.waitForFunction((i) => { const e = document.querySelectorAll('[data-slot="check-log"] [data-error]')[i].getBoundingClientRect(), b = document.querySelector('[data-slot="github-reference"] [role="tabpanel"]').getBoundingClientRect(); return e.top >= b.top && e.bottom <= b.bottom; }, i);
+  const seen = (i) => p.page.waitForFunction((i) => { const e = document.querySelectorAll('[data-slot="check-log"] [data-error]')[i].getBoundingClientRect(), b = document.querySelector('[data-slot="github-reference"] [data-keep-scroll]').getBoundingClientRect(); return e.top >= b.top && e.bottom <= b.bottom; }, i);
   await seen(0);
   assert.equal(await p.log.locator('img, a, button').count(), 0, 'nothing in it is drawn, linked or pressed');
   assert.match(await p.log.innerText(), /<img src=x onerror="window\.ran=1"> https:\/\/evil\.example\/log/);
@@ -78,7 +78,7 @@ test('a failed check opens at its failed step, as plain text with its errors mar
   await p.page.clock.runFor(16000); await p.log.getByText('done now').waitFor();
   await button(p.dialog, 'All checks').click(); await p.set(() => { const l = window.logs[71]; window.logs[72] = { step: null, text: l.text, errors: [60], left: 0 }; });
   await button(p.row('Build'), 'Log').click(); await seen(0); await p.log.evaluate((e) => e.lastElementChild.scrollIntoView(false));
-  await p.page.waitForFunction(() => document.querySelector('[data-slot="check-log"] [data-error]').getBoundingClientRect().bottom < document.querySelector('[data-slot="github-reference"] [role="tabpanel"]').getBoundingClientRect().top);
+  await p.page.waitForFunction(() => document.querySelector('[data-slot="check-log"] [data-error]').getBoundingClientRect().bottom < document.querySelector('[data-slot="github-reference"] [data-keep-scroll]').getBoundingClientRect().top);
   await button(p.dialog, 'To the error').click(); await seen(0);
   await button(p.dialog, 'All checks').click(); await p.set(() => { window.logs[72] = { step: null, text: 'Error: x\n'.repeat(500), errors: Array.from({ length: 500 }, (_, i) => i), left: 0 }; });
   await button(p.row('Build'), 'Log').click(); await button(p.dialog, 'Next error (1 of the first 500)').waitFor();

@@ -52,7 +52,7 @@ async function openPull(t, { server, browser }, { phone = false, head = HEAD, tr
   assert.deepEqual(await get('reads'), { files: 0, notes: 0 }, 'each is read only once its tab is opened');
   return { page, errors, dialog, file, get, tab: (name) => dialog.getByRole('tab', { name: new RegExp('^' + name) }).click(), box: (name) => dialog.getByRole('checkbox', { name: `Viewed ${name}`, exact: true }),
     rows: (name) => file(name).locator('[data-line]').count(), line: dialog.locator('[data-slot="pr-viewed"]'), notes: dialog.locator('[data-slot="codeql"]'), set: (f, x) => page.evaluate(f, x), replies: (...r) => page.evaluate((r) => window.replies.push(...r), r),
-    seen: (name, n) => page.waitForFunction(([name, n]) => { const e = document.querySelector(`[data-file="${name}"] [data-line="${n}"]`)?.getBoundingClientRect(), b = document.querySelector('[data-slot="github-reference"] [role="tabpanel"]').getBoundingClientRect(); return e && e.top >= b.top && e.bottom <= b.bottom; }, [name, n]),
+    seen: (name, n) => page.waitForFunction(([name, n]) => { const e = document.querySelector(`[data-file="${name}"] [data-line="${n}"]`)?.getBoundingClientRect(), b = document.querySelector('[data-slot="github-reference"] [data-keep-scroll]').getBoundingClientRect(); return e && e.top >= b.top && e.bottom <= b.bottom; }, [name, n]),
     shot: async (name) => { await still(page); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); } };
 }
 const button = (at, name) => at.getByRole('button', { name, exact: true });
