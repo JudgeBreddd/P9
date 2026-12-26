@@ -192,11 +192,15 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       db.prepare(`INSERT INTO machine_links (machine_id, name, origin, outbound_token, inbound_hash, state, created, updated) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`).run(
         machineId, name, origin ?? null, outboundToken ?? null, inboundHash ?? null, t, t);
     }
+    fleet?.linked(machineId);
     return db.prepare('SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE machine_id = ?').get(machineId);
   }
 
   // Ends a link on this side and its desktop sessions here at once.
   function dropLink(machineId) {
+    try { return endLink(machineId); } finally { if (!db.prepare("SELECT 1 FROM machine_links WHERE state = 'active'").get()) fleet?.reset(); }
+  }
+  function endLink(machineId) {
     db.prepare("UPDATE machine_links SET state = 'unlinked', outbound_token = NULL, inbound_hash = NULL, updated = ? WHERE machine_id = ?").run(now(), machineId);
     if (auth) return auth.revokeLink(machineId);
     // This machine's address is off, so there is no auth: its sessions wait in the table and would work again after a new link.
@@ -213,10 +217,15 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     db.prepare("UPDATE machine_links SET origin = ?, updated = ? WHERE machine_id = ? AND state = 'active'").run(origin, now(), row.machine_id);
   }
 
+  // Same settings on all my machines (fleet-settings.mjs) goes along with the device lists; a P9 from before it skips the field.
+  let fleet = null;
+  const sharing = () => { const settings = fleet?.send(); return settings ? { settings } : {}; };
+  const received = (body, from) => (fleet && body?.settings !== undefined ? fleet.receive(body.settings, from) : 0);
+
   async function syncPeer(row) {
     if (!row?.origin || !row?.outbound_token) return { ok: false, status: 400 };
     const devices = auth ? auth.exportDevices() : [];
-    const res = await peerPost(row.origin, '/machines/sync', { devices, origin: remote?.origin ?? null }, row.outbound_token);
+    const res = await peerPost(row.origin, '/machines/sync', { devices, origin: remote?.origin ?? null, ...sharing() }, row.outbound_token);
     // The peer no longer knows our token: it unlinked us while this machine was off or unreachable.
     if (res.status === 401) { dropLink(row.machine_id); return { ok: false, status: 401 }; }
     if (res.status !== 200) return { ok: false, status: res.status };
@@ -225,7 +234,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     if (typeof res.body?.name === 'string' && NAME.test(res.body.name) && res.body.name !== row.name) {
       db.prepare('UPDATE machine_links SET name = ?, updated = ? WHERE machine_id = ?').run(res.body.name, now(), row.machine_id);
     }
-    if (applied > 0) void broadcastSync(row.machine_id);
+    // Unlinked while this was out: its settings are no longer taken.
+    const news = isLinkActive(row.machine_id) ? received(res.body, row.machine_id) : 0;
+    if (applied + news > 0) void broadcastSync(row.machine_id);
     return { ok: true, status: 200 };
   }
 
@@ -238,6 +249,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
   const api = {
     // The phone listener opened (or closed) while this daemon runs: its address and device logins from here on.
     bind(next) { remote = next.remote; auth = next.auth; },
+    shareSettings(settings) { fleet = settings; },
     activeOrigins,
     isLinkActive,
     authenticatePeer,
@@ -324,9 +336,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     receiveSync(peer, body) {
       moved(peer, body?.origin);
       const applied = auth && Array.isArray(body?.devices) ? auth.mergeDevices(body.devices, peer.name) : 0;
-      if (applied > 0) void broadcastSync(peer.machine_id);
+      if (applied + received(body, peer.machine_id) > 0) void broadcastSync(peer.machine_id);
       const self = machine.read();
-      return { status: 200, machineId: self.id, name: self.name, origin: remote?.origin ?? null, devices: auth ? auth.exportDevices() : [] };
+      return { status: 200, machineId: self.id, name: self.name, origin: remote?.origin ?? null, devices: auth ? auth.exportDevices() : [], ...sharing() };
     },
 
     // Authenticated daemon-to-daemon: mint a single-use pass for a synced phone device or this peer's desktop window.

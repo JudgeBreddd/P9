@@ -78,7 +78,7 @@ export function PrivateAddress({ turned }: { turned?: () => void }) {
     : `${now.origin} · Your phone and linked machines reach this machine here.` + (now.temporary ? " P9 on this machine is on Temporary, so the address stops with it. Always on keeps it." : "")
   return (
     <div data-slot="private-address" data-on={now.on} className="flex flex-col">
-      <Box title="Private https address" note={said(text)} on={busy ? busy === "on" : now.on} busy={!!busy || now.by === "flags"} change={(v) => void ask(v)} />
+      <Box title="Private https address" note={said(text) + (busy ? "" : " This machine only.")} on={busy ? busy === "on" : now.on} busy={!!busy || now.by === "flags"} change={(v) => void ask(v)} />
       {!busy && (now.error || now.left) && (
         <StepCard step={now.error ?? "left"} text={now.error ? undefined : "It is off, but Tailscale still lists the address. This command takes it out:"}
           link={now.link} command={now.command ?? now.left} where={where} again={() => void ask(now.error ? true : null)}>

@@ -515,4 +515,4 @@ const STOPPED = { 'escape-key': 'Stopped by Escape.', 'stop-button': BUTTON, 'ne
 export const stopSaid = (d, sep) => Object.hasOwn(STOPPED, d.reason ?? '') ? STOPPED[d.reason] : 'Turn ended' + sep + d.stopReason;
 
 // The usage ping's one sentence: Settings, the setup wizard's You step and What's new (SECURITY.md § Usage ping).
-export const PING_NOTE = 'Sends a random ID for this install, the P9 version and the system (Linux, Windows or Mac), once a day at most, so the project can count who uses which version. Nothing else: no chats, files, names or addresses. Off forgets the ID.';
+export const PING_NOTE = 'Sends a random ID for this install, the P9 version and the system (Linux, Windows or Mac), once a day at most, so the project can count who uses which version. Nothing else: no chats, files, names or addresses. Off forgets the ID. This machine only.';

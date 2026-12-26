@@ -46,6 +46,18 @@ export function createProfiles(directory) {
       write();
       return shown(next);
     },
+    // Settings that follow the user (fleet-settings.mjs): a profile as another machine sends it, never with a key or a
+    // command, under the id the chats and the Git writer know it by. save() keeps what is saved here for it, and drops it
+    // when the address is another one, so a linked machine can't have a key sent elsewhere.
+    ids: () => all.map((p) => p.id),
+    shared: (id) => { const p = all.find((x) => x.id === id); return p ? { name: p.name, baseUrl: p.baseUrl, models: p.models } : null; },
+    adopt(id, { name, baseUrl: url, models }) {
+      const added = !all.some((p) => p.id === id);
+      if (added) all = [...all, { id, name: '', baseUrl: '', models: [], key: '', command: '' }];
+      const saved = this.save({ id, name, baseUrl: url, models });
+      if (!saved && added) all = all.filter((p) => p.id !== id);
+      return saved;
+    },
     remove(id) { const before = all.length; all = all.filter((x) => x.id !== id); if (all.length === before) return false; write(); return true; },
     // Stored key only, for background usage polling: never runs a command.
     savedKey(id) { const p = all.find((x) => x.id === id); return p?.key || null; },
