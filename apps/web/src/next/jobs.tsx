@@ -1,6 +1,6 @@
 // A scheduled job's form, new or edited, opened from the Library page and a project's page. A job is set in no chat: at each
 // run P9 starts a new chat in its project, on the agent, model, effort and mode it was set up with, and sends its prompt
-// there as the person's own. The daemon keeps and sends them (delegate.mjs jobs, schedules.mjs) and checks every field again.
+// there as the person's own; or it runs one of the project's command macros, with no chat and no agent. The daemon keeps and sends them (delegate.mjs jobs, schedules.mjs) and checks every field again.
 import * as React from "react"
 import { useCantKeep } from "./cant-keep"
 import { Button } from "@/components/ui/button"
@@ -8,7 +8,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { REPEATS, TEXT_MAX, jobBody, local } from "../schedule-rules.mjs"
+import { CLOCK, DAYS, EVERY, EVERY_MAX, REPEATS, STOP_AFTER, STOP_MAX, TEXT_MAX, jobBody, local, repeatOf, waits } from "../schedule-rules.mjs"
+import { outsideFiles } from "../../../../packages/protocol/index.mjs"
+import { ArgFields, type Macro, type MacroArg } from "./macro-form"
 import { Pick } from "./settings"
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
@@ -16,33 +18,61 @@ import { lastModels, lastPickers, listMark, pickerKind } from "../model-lists.mj
 
 type Answer = { status: number; body?: any }
 type Start = { provider: string; mode?: string; model?: string; effort?: string; project?: string }
-export type Job = { id: string; text: string; paused: boolean; nextRun: string; everyMinutes?: number; last?: string; start: Start }
+type Common = { id: string; text: string; paused: boolean; nextRun: string; everyMinutes?: number; clock?: { time: string; days: number[] }; fail?: { key: string; at: number; words: string } }
+// A macro job: rev is the macro as it was approved; by: the chat whose agent set it up. last: its last run, without the output.
+export type Run = { id: string; state: string; why?: string | null; code?: number | null; started: number; ended?: number | null; due?: number; trigger?: string; command?: string; tail?: string | null }
+export type Script = { project: string; macro: string; rev: string; inputs?: string[]; minutes: number; approved: boolean; by?: string; byTitle?: string }
+export type Job = Common & ({ start: Start; last?: string; script?: undefined } | { start?: undefined; last: Run | null; script: Script })
 type Opt = { value: string; name: string }
-export type JobStore = { jobs: (job?: object | string) => Promise<Answer>; startable: () => { id: string; name: string }[] }
+export type JobStore = { jobs: (job?: object | string) => Promise<Answer>; projectMacros: (id: string) => Promise<{ status?: number; body?: any }>; startable: () => { id: string; name: string }[] }
 const why = (r: Answer) => r.body?.detail ?? r.body?.error ?? r.status
 const effortOf = (a: string) => ((lastPickers as Record<string, any[]>)[a] ?? []).find((p) => pickerKind(p) === "effort")
 // What a new job starts on: the agent's Settings > New chats start in, as it is now, so the job keeps it.
 const defaults = (a: string) => { const m = (listMark as Record<string, any>)[a], e = effortOf(a)
   return { model: m?.model ?? "", effort: (e && m?.pickers?.[e.id]) ?? "", mode: defaultMode(a) || "" } }
 
-// projects: those a job can be set in, each with the store of its machine; project: the one a new job starts on.
-export default function JobForm({ projects, project, job, close }: { projects: { id: string; name: string; store: JobStore }[]; project?: string | null; job: Job | null; close: (saved: boolean) => void }) {
+// Why a script that runs other files is named in the form and where it is approved: P9 compares only the macro.
+export function OutsideNote({ command }: { command: string }) {
+  const files = outsideFiles(command)
+  return files.length ? <span role="note" data-slot="outside-files" className="text-xs text-muted-foreground wrap-anywhere">Runs files outside this macro: {files.join(", ")}. P9 can't tell when those change.</span> : null
+}
+
+// projects: those a job can be set in, each with the store of its machine; project: the one a new job starts on; macro: the
+// command macro a new one runs (the Library's Schedule). A job keeps its kind.
+export default function JobForm({ projects, project, macro, job, close }: { projects: { id: string; name: string; store: JobStore }[]; project?: string | null; macro?: string; job: Job | null; close: (saved: boolean) => void }) {
   const last = (id: string) => { const all = projects.find((p) => p.id === id)?.store.startable() ?? []; return all.find((a) => a.id === localStorage.getItem("p9-agent-last"))?.id ?? all[0]?.id ?? "" }
-  const [text, setText] = React.useState(job?.text ?? "")
-  useCantKeep(text !== (job?.text ?? "") ? "the scheduled job you are writing" : null)
-  const [proj, setProj] = React.useState(() => job?.start.project ?? (projects.some((p) => p.id === project) ? project! : projects[0]?.id ?? ""))
-  const [at, setAt] = React.useState(() => local(job ? job.nextRun : Date.now() + 3600000))
-  const [every, setEvery] = React.useState(job?.everyMinutes ?? 0)
-  const [agent, setAgent] = React.useState(() => job?.start.provider ?? last(proj))
-  const [pick, setPick] = React.useState(() => job ? { model: job.start.model ?? "", effort: job.start.effort ?? "", mode: job.start.mode ?? "" } : defaults(agent))
+  const [kind, setKind] = React.useState<"prompt" | "macro">(job?.script || macro ? "macro" : "prompt"), runs = kind === "macro"
+  const [text, setText] = React.useState(job && !job.script ? job.text : "")
+  useCantKeep(!runs && text !== (job?.text ?? "") ? "the scheduled job you are writing" : null)
+  const [proj, setProj] = React.useState(() => job?.start?.project ?? job?.script?.project ?? (projects.some((p) => p.id === project) ? project! : projects[0]?.id ?? ""))
+  const [at, setAt] = React.useState(() => local(job && !job.clock ? job.nextRun : Date.now() + 3600000))
+  const [every, setEvery] = React.useState(() => repeatOf(job))
+  const [minutes, setMinutes] = React.useState(String(job?.everyMinutes ?? 30))
+  const [clock, setClock] = React.useState(job?.clock ?? { time: "06:00", days: [1, 2, 3, 4, 5] })
+  const [agent, setAgent] = React.useState(() => job?.start?.provider ?? last(proj))
+  const [pick, setPick] = React.useState(() => job?.start ? { model: job.start.model ?? "", effort: job.start.effort ?? "", mode: job.start.mode ?? "" } : defaults(agent))
   const [err, setErr] = React.useState("")
   // While a save is out the form is shut (fields off, Escape and outside clicks refused).
   const [busy, setBusy] = React.useState(false)
   const store = (projects.find((p) => p.id === proj) ?? projects[0])?.store, agents = store?.startable() ?? []
-  const off = !projects.length ? "Add a project first: each run starts its chat in one." : !agents.length ? "No agent can start a chat here." : ""
+  // The project's command macros, read again for another project. want: the one picked, by id.
+  const [want, setWant] = React.useState(job?.script?.macro ?? macro ?? "")
+  const [read, setRead] = React.useState<{ of: string; macros?: Macro[]; bad?: string } | null>(null)
+  const [stop, setStop] = React.useState(String(job?.script?.minutes ?? STOP_AFTER))
+  const [typed, setTyped] = React.useState<{ of: string; vals: string[] }>({ of: job?.script?.macro ?? "", vals: job?.script?.inputs ?? [] })
+  React.useEffect(() => {
+    if (!runs || !store || !proj) return
+    let on = true
+    void store.projectMacros(proj).catch(() => ({}) as Answer).then((r) => { if (on) setRead({ of: proj, ...(r.status === 200 && Array.isArray(r.body?.macros) ? { macros: r.body.macros.filter((m: Macro) => m.kind === "command") } : { bad: "This project's macros could not be read." }) }) })
+    return () => { on = false }
+  }, [runs, proj]) // eslint-disable-line react-hooks/exhaustive-deps
+  const list = read?.of === proj ? read.macros : undefined, picked = list?.find((m) => m.id === want), args = (picked?.args ?? []) as MacroArg[]
+  // A choice starts on its first; one kept from before that the macro no longer offers does too.
+  const vals = args.map((a, i) => { const v = typed.of === want ? typed.vals[i] ?? "" : ""; return typeof a === "string" || a.choices.includes(v) ? v : a.choices[0] ?? "" })
+  const off = !projects.length ? (runs ? "Add a project first: a macro belongs to one." : "Add a project first: each run starts its chat in one.") : !runs && !agents.length ? "No agent can start a chat here." : ""
   const submit = async () => {
     if (busy || off) return
-    const { no, job: body } = jobBody({ x: job, text, at, every, start: { provider: agent, project: proj, ...pick } })
+    const { no, job: body } = jobBody({ x: job, at, every, minutes, clock, ...(runs ? { script: { project: proj, macro: picked, inputs: vals, minutes: stop } } : { text, start: { provider: agent, project: proj, ...pick } }) })
     if (no) return setErr(no)
     setBusy(true)
     const r = await store!.jobs(body!).finally(() => setBusy(false))
@@ -64,23 +94,61 @@ export default function JobForm({ projects, project, job, close }: { projects: {
       <DialogContent data-slot="jobs" showCloseButton={false} className="max-h-[calc(100%-2rem)] overflow-y-auto sm:max-w-md">
           <form noValidate onSubmit={(e) => { e.preventDefault(); void submit() }} className="contents">
             <DialogTitle>{job ? "Edit scheduled job" : "Add a scheduled job"}</DialogTitle>
-            <DialogDescription>Each run starts a new chat, set up the same way every time, while P9 runs.</DialogDescription>
+            <DialogDescription>{runs ? "Each run is one of the project's command macros, in the project's work folder, with no chat and no AI." : "Each run starts a new chat, set up the same way every time, while P9 runs."}</DialogDescription>
+            {!job && (
+              <ToggleGroup aria-label="What it does" size="sm" variant="outline" disabled={busy} value={[kind]} onValueChange={(v: string[]) => v[0] && change(setKind)(v[0] as "prompt" | "macro")}>
+                <ToggleGroupItem value="prompt">Send a prompt</ToggleGroupItem>
+                <ToggleGroupItem value="macro">Run a macro</ToggleGroupItem>
+              </ToggleGroup>
+            )}
             {off && <p className="text-xs text-muted-foreground">{off}</p>}
             <fieldset disabled={busy || !!off} className="flex min-w-0 flex-col gap-3">
-              <label className="flex flex-col gap-1 text-sm">Prompt
+              {!runs && <label className="flex flex-col gap-1 text-sm">Prompt
                 <Textarea name="text" maxLength={TEXT_MAX} rows={3} autoFocus value={text} onChange={(e) => change(setText)(e.target.value)} />
-              </label>
+              </label>}
               <div className="flex items-center justify-between gap-2 text-sm"><span>Project</span>
                 <Pick label="Project" value={proj} off={false} change={change(toProject)} choices={projects.map((p) => [p.id, p.name] as [string, string])} />
               </div>
-              <label className="flex flex-col gap-1 text-sm">{every ? "First run" : "At"}
-                <Input name="at" type="datetime-local" value={at} onChange={(e) => change(setAt)(e.target.value)} />
-              </label>
+              {runs && <>
+                <div className="flex items-center justify-between gap-2 text-sm"><span>Macro</span>
+                  {list?.length ? <Pick label="Macro" value={want} off={false} change={change(setWant)} choices={[...(picked ? [] : [[want, "Pick one"] as [string, string]]), ...list.map((m) => [m.id, m.name] as [string, string])]} />
+                    : <span className="text-xs text-muted-foreground">{read?.of !== proj ? "Reading…" : read.bad ?? "No command macros in this project yet. Add one first."}</span>}
+                </div>
+                {picked && <>
+                  <pre tabIndex={0} aria-label="The script it runs" data-slot="job-script" className="max-h-40 overflow-auto rounded-md border border-border p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{picked.command}</pre>
+                  <OutsideNote command={picked.command ?? ""} />
+                  {job?.script && (job.script.rev !== picked.rev || !job.script.approved) && <span role="note" className="text-xs text-destructive">Not the script you last approved. Saving approves it as shown here.</span>}
+                  {!!args.length && <span className="text-sm text-muted-foreground">This macro asks for</span>}
+                  <ArgFields args={args} vals={vals} set={(i, v) => { setErr(""); setTyped({ of: want, vals: vals.map((was, j) => (j === i ? v : was)) }) }} />
+                </>}
+              </>}
               <div className="flex flex-col gap-1 text-sm"><span>Repeats</span>
                 <ToggleGroup aria-label="Repeats" size="sm" variant="outline" className="flex-wrap" value={[String(every)]} onValueChange={(v: string[]) => v[0] && change(setEvery)(Number(v[0]))}>
                   {REPEATS.map(([m, n]) => <ToggleGroupItem key={m} value={String(m)}>{n}</ToggleGroupItem>)}
                 </ToggleGroup>
               </div>
+              {every === EVERY && <label className="flex flex-col gap-1 text-sm">Every (minutes)
+                <Input name="minutes" type="number" min={1} max={EVERY_MAX} step={1} value={minutes} onChange={(e) => change(setMinutes)(e.target.value)} />
+              </label>}
+              {every === CLOCK ? <>
+                <div className="flex flex-col gap-1 text-sm"><span>On</span>
+                  <ToggleGroup aria-label="Days" multiple size="sm" variant="outline" className="flex-wrap" value={clock.days.map(String)} onValueChange={(v: string[]) => change(setClock)({ ...clock, days: v.map(Number).sort() })}>
+                    {[1, 2, 3, 4, 5, 6, 0].map((d) => <ToggleGroupItem key={d} value={String(d)}>{DAYS[d]}</ToggleGroupItem>)}
+                  </ToggleGroup>
+                </div>
+                <label className="flex flex-col gap-1 text-sm">At
+                  <Input name="time" type="time" value={clock.time} onChange={(e) => change(setClock)({ ...clock, time: e.target.value })} />
+                  <span className="text-xs text-muted-foreground">By the clock of the computer P9 runs on.</span>
+                </label>
+              </> : <label className="flex flex-col gap-1 text-sm">{every ? "First run" : "At"}
+                <Input name="at" type="datetime-local" value={at} onChange={(e) => change(setAt)(e.target.value)} />
+              </label>}
+              {runs ? <>
+                <label className="flex flex-col gap-1 text-sm">Stop after (minutes)
+                  <Input name="stop" type="number" min={1} max={STOP_MAX} step={1} value={stop} onChange={(e) => change(setStop)(e.target.value)} />
+                </label>
+                <span className="text-xs text-muted-foreground">It runs while P9 runs; a time missed while P9 was off runs once when it is back. For a job that must run with P9 off, before anyone logs in, or as admin, cron is still better.</span>
+              </> : <>
               <div className="flex flex-col gap-1 text-sm"><span>Agent</span>
                 <ToggleGroup aria-label="Agent" size="sm" variant="outline" className="flex-wrap" value={[agent]} onValueChange={(v: string[]) => { if (v[0]) { change(setAgent)(v[0]); setPick(defaults(v[0])) } }}>
                   {agents.map((a) => <ToggleGroupItem key={a.id} value={a.id}>{a.name}</ToggleGroupItem>)}
@@ -99,11 +167,12 @@ export default function JobForm({ projects, project, job, close }: { projects: {
               {loose && <span role="note" className="text-xs text-destructive">{loose}</span>}
               {!ml.length && <span className="text-xs text-muted-foreground">Start one {agentName(agent)} chat first: its models and efforts are listed here after that.</span>}
               <span className="text-xs text-muted-foreground">It starts the same way at every run until you change it. The agent lock in Settings still wins.</span>
+              </>}
             </fieldset>
             <DialogFooter className="items-center">
               <p role="alert" className="mr-auto text-xs text-destructive">{err}</p>
               <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => close(false)}>Cancel</Button>
-              <Button type="submit" size="sm" disabled={busy || !!off}>{job ? "Save" : "Add"}</Button>
+              <Button type="submit" size="sm" disabled={busy || !!off}>{!job ? "Add" : waits(job) ? "Save and resume" : "Save"}</Button>
             </DialogFooter>
           </form>
       </DialogContent>

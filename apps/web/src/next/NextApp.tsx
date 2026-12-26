@@ -2776,7 +2776,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     projects: (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived), archived: archivedProjects,
     chats: chats as any, skills: skillsApi, stamp: schedStamp, bump: () => setSchedStamp((n) => n + 1),
     openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) },
-    newChat: (id) => void newChatFor(id), newProject: () => { projectFor.current = null; setNewProject(true) }, archive: (p) => void archiveProject(p, true),
+    newChat: (id) => void newChatFor(id), startChat: (project, text) => void newChatFor(project).then((id) => { if (id) { addText(text, id); typeIn(composerBox) } }), newProject: () => { projectFor.current = null; setNewProject(true) }, archive: (p) => void archiveProject(p, true),
     macroForm: setMacroEdit, schedForm: (id, editing) => setSched({ id, start: "", editing }), runMacro: (p, m, chat) => void runMacroIn(p, m, chat),
   }
   // Bento's Omakase: a New chat on that agent (the saved New chats defaults), its prompt sent as the chat box

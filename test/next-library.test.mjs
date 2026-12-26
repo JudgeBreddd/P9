@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { openDist, waitFor } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { MACHINES_STORAGE_KEY } from '../apps/web/src/next/machines.mjs';
+import { nextClock } from '../apps/server/schedules.mjs';
 
 const uid = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
 const [GARDEN, KITCHEN, SHOP, CHAT, JOB, MINE, AGENTS, WATER, LIST, DAMAGED] = [1, 2, 3, 11, 21, 22, 23, 31, 32, 33].map(uid);
@@ -30,13 +31,18 @@ async function answer(w, method, url, body) {
   if (method !== 'GET') w.asked.push([method, at, body]);
   let m;
   if (at === '/machine' || at === '/identity') return ok({ id: w.id ?? 'desk', name: w.name ?? 'Desk', protocol: 1 });
+  if (at === '/chat' && method === 'POST') { const c = { ...w.chats[0], id: uid(12), title: 'New chat', folder: '/w/garden', ...body, created: Date.now(), used: Date.now() }; w.chats.push(c); return { status: 201, body: { conversation: c.id } }; }
+  if (at === '/start-defaults') return ok({});
   if (at === '/chat' && method === 'GET') return ok({ conversations: w.chats, lists: {} });
-  if (at === '/chat/events') return q.has('only') || !Number(q.get('wait')) ? ok({ events: [], cursor: 8 }) : new Promise(() => {});
+  // A live poll is held open; with health to tell, the first one a page makes is answered (cursor 9), as the daemon does.
+  if (at === '/chat/events') return q.has('only') || !Number(q.get('wait')) || (w.health && q.get('after') !== '9') ? ok({ events: [], cursor: w.health && Number(q.get('wait')) ? 9 : 8, ...(w.health && { health: w.health }) }) : new Promise(() => {});
   if (at === '/agents') return ok({ agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, ...(w.agents ?? [])] });
   if (at === '/projects') return ok({ projects: w.projects });
   if (at === '/jobs' && method === 'GET') return ok({ jobs: w.jobs });
-  if (at === '/jobs') { const j = w.jobs.find((x) => x.id === body.id); if (j) Object.assign(j, body); return ok(j ?? {}); }
+  if (at === '/jobs') { const j = w.jobs.find((x) => x.id === body.id); if (j) Object.assign(j, body, body.script && { script: { ...j.script, ...body.script, approved: true }, fail: undefined }); return ok(j ?? {}); }
   if (at === '/schedules') return ok({ schedules: w.prompts });
+  if ((m = /^\/jobs\/([^/]+)\/runs$/.exec(at))) return ok(w.detail[m[1]]);
+  if ((m = /^\/jobs\/([^/]+)\/stop$/.exec(at))) { const j = w.jobs.find((x) => x.id === m[1]); j.last = w.detail[m[1]].runs[0] = { ...j.last, state: 'stopped', why: 'stop', ended: Date.now() }; return ok({ action: 'stopped' }); }
   if ((m = /^\/jobs\/(.+)$/.exec(at))) { w.jobs = w.jobs.filter((x) => x.id !== m[1]); return ok({}); }
   if ((m = /^\/schedules\/(.+)\/run$/.exec(at))) return w.refuse ? no(409, w.refuse) : ok({ action: 'sent', id: m[1] });
   if ((m = /^\/chat\/(.+)\/schedules$/.exec(at))) { if (method === 'GET') return ok({ schedules: w.prompts }); Object.assign(w.prompts.find((x) => x.id === body.id) ?? {}, body); return ok({}); }
@@ -269,4 +275,116 @@ for (const phone of [false, true]) test(`/next Library: a schedule that was not 
   for (const id of ['projects', 'schedules', 'macros', 'skills']) { await press(tab(id)); await page.mouse.move(1, 1); await page.waitForTimeout(400); await settled(); worn.push(await tab(id).evaluate((el) => { const s = getComputedStyle(el); return s.color + ' ' + s.backgroundColor; })); } // 400 ms: the fade's own time, and more
   assert.equal(new Set(worn).size, 1, 'the open tab differs: ' + worn.join(' | '));
   assert.deepEqual(errors, []);
+});
+
+// Scheduled macros: the job form's second kind, and a macro job's row. The daemon's half is in script-jobs tests.
+const [NIGHTLY, EDITED, GOING, ASKS] = [61, 62, 63, 64].map(uid);
+const WEEKDAYS = { time: '06:00', days: [1, 2, 3, 4, 5] };
+const ran = (n, more) => ({ id: uid(900 + n), state: 'exited', why: 'exit', code: 0, started: Date.now() - n * 86400_000 - 60_000, ended: Date.now() - n * 86400_000 - 18_000, trigger: 'schedule', command: 'python3 count.py', tail: '14 beds counted', ...more });
+const scripted = () => {
+  const w = world(), script = (id, more) => ({ project: GARDEN, macro: id, rev: 'r1', minutes: 60, approved: true, ...more });
+  w.macros[GARDEN].push(macro(ASKS, 'Back up a bed', { command: '#!/usr/bin/env bash\nbash $HOME/bin/backup.sh "$1" "$2"', args: ['Folder', { label: 'Keep', choices: ['a week', 'a month'] }] }));
+  const bad = ran(0, { state: 'failed', code: 2, tail: 'Traceback:\n```\nno such bed' });
+  w.jobs.push(
+    { id: NIGHTLY, text: 'Count the beds', paused: false, nextRun: new Date(nextClock(WEEKDAYS, Date.now())).toISOString(), clock: WEEKDAYS, script: script(WATER), last: bad, fail: { key: 'exit:2', at: 5, words: 'it ended with exit code 2.' } },
+    { id: EDITED, text: 'Tidy the shed', paused: true, nextRun: soon(6), everyMinutes: 90, script: script(ASKS, { inputs: ['/w', 'a week'], by: CHAT, byTitle: 'Plant the beds' }), last: ran(1), fail: { key: 'macro-changed', at: 6, words: 'macro changed. Review it to resume.' } },
+    { id: GOING, text: 'Long soak', paused: false, nextRun: soon(7), everyMinutes: 60, script: script(WATER), last: ran(0, { state: 'running', why: null, code: null, ended: null, tail: null }) });
+  w.detail = {
+    [NIGHTLY]: { runs: [bad, ran(1), ran(2, { state: 'skipped', why: 'still-running', tail: null }), ran(3, { due: Date.now() - 4 * 86400_000 })], was: { name: 'Count the beds', command: 'python3 count.py' }, now: { name: 'Count the beds', command: 'python3 count.py', rev: 'r1' } },
+    [EDITED]: { runs: [ran(1)], was: { name: 'Tidy', command: 'cd shed\nls\necho done' }, now: { name: 'Tidy', command: 'cd shed\nbash $HOME/bin/tidy.sh\necho done', rev: 'r2' }, ask: 'macro-changed', words: 'macro changed. Review it to resume.' },
+    [GOING]: { runs: [w.jobs.at(-1).last], was: { name: 'Long soak', command: 'soak' }, now: { name: 'Long soak', command: 'soak', rev: 'r1' } } };
+  return w;
+};
+
+for (const phone of [false, true]) test(`/next Library: a macro job shows its runs, stops, and one whose macro changed is approved on what is shown, by ${phone ? 'touch' : 'mouse'}`, { timeout: 120000 }, async (t) => {
+  const w = scripted(); w.health = { ['job:' + NIGHTLY]: { at: 5, kind: 'Scheduled job', level: 'bad', txt: '"Count the beds": it ended with exit code 2.' } };
+  const o = await open(t, { w, phone }), { page, press, tab, row, lib, opener } = o, opened = lib.locator('[data-slot="library-open"]');
+  const toggle = (name) => press(row(name).getByRole('button').first());
+  // The failure is said once on this device: not again after a reload.
+  const said = page.getByText('"Count the beds": it ended with exit code 2.');
+  await said.first().waitFor(); assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('p9-jobs-said'))), { ['job:' + NIGHTLY]: 5 });
+  await page.reload(); await opener.waitFor(); await page.waitForTimeout(1500); assert.equal(await said.count(), 0, 'said again after a reload');
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await press(opener); await press(tab('schedules'));
+  await row('Count the beds').getByText(/weekdays at 06:00/).waitFor(); await row('Tidy the shed').getByText(/set by the chat “Plant the beds”/).waitFor();
+  await o.fits(); await o.shot('scripts');
+
+  await toggle('Count the beds'); await opened.getByText('Failed: exit code 2', { exact: true }).waitFor();
+  assert.deepEqual(await opened.locator('[data-slot="job-run"]').evaluateAll((all) => all.map((x) => x.dataset.state)), ['failed', 'exited', 'skipped', 'exited']);
+  await opened.getByText('no such bed').waitFor(); await opened.getByText(/took 42 s/).first().waitFor(); await opened.getByText(/missed at/).waitFor(); await opened.getByText(/still going/).waitFor();
+  // The failure is on the row and in its runs, and nowhere else; the red line is for what the runs do not say.
+  assert.equal(await opened.getByText(/It ended with exit code/).count(), 0); assert.equal(await row('Count the beds').getByText(/last: Failed/).count(), 0);
+  await row('Count the beds').getByText(/last run /).first().waitFor(); await opened.getByText(/stops after 60 min/).waitFor();
+  await o.fits(); await o.shot('runs');
+  if (phone) { // What the narrow row leaves out is in the opened one, by touch.
+    const inside = (name) => opened.getByRole('button', { name: name + ': Count the beds', exact: true });
+    await inside('Remove').waitFor(); w.asked.length = 0;
+    await press(inside('Run now')); await waitFor(() => w.asked.some(([, at]) => at === `/schedules/${NIGHTLY}/run`), 'Run now');
+    await press(inside('Pause')); await press(inside('Resume')); await inside('Pause').waitFor();
+    assert.deepEqual(w.asked.filter(([, at]) => at === '/jobs').map(([, , b]) => b), [{ id: NIGHTLY, paused: true }, { id: NIGHTLY, paused: false }]);
+  }
+  await toggle('Count the beds');
+
+  // Stop: the running one only.
+  assert.equal(await page.getByRole('button', { name: 'Stop: Count the beds', exact: true }).count(), 0);
+  await press(page.getByRole('button', { name: 'Stop: Long soak', exact: true })); await row('Long soak').getByText(/Stopped by you/).waitFor();
+
+  // Changed since it was approved: no plain Resume or Run now; Review opens it, and the approval names the script that was shown.
+  for (const none of ['Resume', 'Run now']) assert.equal(await page.getByRole('button', { name: none + ': Tidy the shed', exact: true }).count(), 0, none);
+  await row('Tidy the shed').getByText(/^Macro changed\. Review it to resume\./).first().waitFor();
+  await press(page.getByRole('button', { name: 'Review: Tidy the shed', exact: true }));
+  const okay = lib.locator('[data-slot="job-okay"]'); await okay.waitFor();
+  assert.equal(await opened.getByText(/^Its macro was changed/).count(), 1, 'the opened row says it once');
+  assert.deepEqual(await okay.locator('[data-line]').evaluateAll((all) => all.map((x) => x.textContent)), ['  cd shed', '− ls', '+ bash $HOME/bin/tidy.sh', '  echo done']);
+  await okay.locator('[data-slot="outside-files"]').getByText(/~\/bin\/tidy\.sh/).waitFor();
+  await okay.scrollIntoViewIfNeeded(); await o.fits(); await o.shot('review'); w.asked.length = 0;
+  w.detail[EDITED] = { ...w.detail[EDITED], was: { name: 'Tidy', command: 'cd shed\nbash $HOME/bin/tidy.sh\necho done' }, ask: undefined };
+  assert.equal(await opened.getByText(/^Macro changed/).count(), 0, 'the opened row says it twice');
+  await press(okay.getByRole('button', { name: 'Approve and resume' })); await okay.waitFor({ state: 'detached' });
+  assert.deepEqual(w.asked[0], ['POST', '/jobs', { id: EDITED, paused: false, script: { project: GARDEN, macro: ASKS, rev: 'r2', inputs: ['/w', 'a week'], minutes: 60 } }]);
+  assert.deepEqual(o.errors, []);
+});
+
+for (const phone of [false, true]) test(`/next Library: a command macro is put on a schedule from its row or the job form, by ${phone ? 'touch' : 'mouse'}`, { timeout: 120000 }, async (t) => {
+  const w = scripted(), o = await open(t, { w, phone }), { page, press, tab, row, lib, opener } = o;
+  const form = page.locator('[data-slot="jobs"]'), saved = () => w.asked.filter(([, at]) => at === '/jobs').at(-1)?.[2], add = form.getByRole('button', { name: 'Add', exact: true });
+  const pick = async (label, name) => { await press(form.getByRole('button', { name: label, exact: true })); await press(page.getByRole('menuitemradio', { name, exact: true })); };
+  await press(opener); await press(tab('macros')); await row('Back up a bed').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Schedule: Shopping list', exact: true }).count(), 0, 'a prompt macro has no Schedule');
+  if (phone) await press(row('Back up a bed').getByRole('button').first());
+  await press(page.locator('button:visible[aria-label="Schedule: Back up a bed"]'));
+  await form.locator('[data-slot="job-script"]').getByText('bash $HOME/bin/backup.sh', { exact: false }).waitFor();
+  await form.locator('[data-slot="outside-files"]').waitFor(); await form.getByText(/cron is still better/).waitFor(); await form.getByText('This macro asks for', { exact: true }).waitFor();
+  await press(form.getByRole('group', { name: 'Repeats' }).getByRole('button', { name: 'Days and a time' }));
+  await press(add); await form.getByRole('alert').getByText('Fill in what the macro asks for.').waitFor();
+  await form.locator('input[name="i0"]').fill('/w/garden'); await press(form.getByRole('button', { name: 'a month' }));
+  await form.locator('input[name="time"]').fill('05:45'); await press(form.getByRole('button', { name: 'Sat' })); await form.locator('input[name="stop"]').fill('10');
+  assert.ok(await form.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'the form is cut off'); await o.shot('form');
+  await press(add); await form.waitFor({ state: 'detached' });
+  assert.deepEqual(saved(), { clock: { time: '05:45', days: [1, 2, 3, 4, 5, 6] }, script: { project: GARDEN, macro: ASKS, rev: 'r1', inputs: ['/w/garden', 'a month'], minutes: 10 } });
+
+  // From New job: the kind is picked there, the macros are the picked project's, and a prompt job still saves as before.
+  await press(tab('schedules')); await press(lib.locator('[data-slot="library-new"]'));
+  await form.locator('textarea[name="text"]').waitFor(); await press(form.getByRole('button', { name: 'Run a macro' }));
+  await pick('Project', 'Kitchen'); await form.getByText('No command macros in this project yet. Add one first.').waitFor();
+  await pick('Project', 'Workshop'); await pick('Macro', 'Sharpen');
+  await press(form.getByRole('button', { name: 'Every so many minutes' })); await form.locator('input[name="minutes"]').fill('45'); await press(add); await form.waitFor({ state: 'detached' });
+  const { at, ...rest } = saved(); assert.ok(Date.parse(at) > Date.now()); assert.deepEqual(rest, { every: 45, script: { project: SHOP, macro: DAMAGED, rev: 'r1', minutes: 60 } });
+
+  // Edit keeps its kind and its time, and says when the script is not the one approved; saving approves it and sets it going.
+  w.macros[GARDEN].find((m) => m.id === ASKS).rev = 'r2';
+  if (phone) await press(row('Tidy the shed').getByRole('button').first());
+  await press(page.locator('button:visible[aria-label="Edit: Tidy the shed"]'));
+  await form.getByText(/Not the script you last approved/).waitFor(); assert.equal(await form.getByRole('button', { name: 'Send a prompt' }).count(), 0);
+  assert.equal(await form.locator('input[name="i0"]').inputValue(), '/w'); await press(form.getByRole('button', { name: 'Save and resume' })); await form.waitFor({ state: 'detached' });
+  assert.deepEqual(saved(), { id: EDITED, every: 90, paused: false, script: { project: GARDEN, macro: ASKS, rev: 'r2', inputs: ['/w', 'a week'], minutes: 60 } });
+
+  // A failure's button fills a new chat's message box in its project, and sends nothing.
+  if (!phone || !(await row('Count the beds').locator('[data-slot="library-open"]').count())) await press(row('Count the beds').getByRole('button').first());
+  w.asked.length = 0; await press(lib.getByRole('button', { name: 'Start a chat with the output' }));
+  await waitFor(() => w.asked.some(([m, at]) => m === 'POST' && at === '/chat'), 'the new chat');
+  const box = page.locator('textarea[aria-label="Message composer"]').first();
+  await waitFor(async () => /exit code 2[\s\S]*python3 count\.py[\s\S]*````\nTraceback/.test(await box.inputValue()), 'the output in the box');
+  assert.ok(!w.asked.some(([, at]) => /prompt$/.test(at)), 'it was sent'); await o.shot('chat');
+  assert.deepEqual(o.errors, []);
 });

@@ -823,10 +823,10 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       : result.error ? result : { error: result.reason ?? 'save-failed', code: result.code };
   }
 
-  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, allSchedules, jobs, ownerAsks, limitResume, scriptSay, linkChats, ...delegateCalls } = createDelegate({ chat, allowed, usage, github, links }); // ownerDone: the Sprint View's own click (not a tool)
+  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, allSchedules, jobs, ownerAsks, limitResume, scriptSay, linkChats, ...delegateCalls } = createDelegate({ chat, allowed, usage, macros, github, links }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
-    ...(macros && createMacroTools({ chat, macros, allowed, protection })),
+    ...(macros && createMacroTools({ chat, macros, allowed, protection, jobs })),
     describe_mission: () => describeMission(),
     validate_registry: (args) => validate('registry', args.text),
     validate_space: (args) => validate('space', args.text),

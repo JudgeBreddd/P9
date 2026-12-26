@@ -208,6 +208,20 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
   )
 }
 
+// One box per input, a pick of its choices for one with choices. Also a scheduled job's (jobs.tsx).
+export function ArgFields({ args, vals, set, focus }: { args: MacroArg[]; vals: string[]; set: (i: number, v: string) => void; focus?: boolean }) {
+  return args.map((a, i) => (
+    <div key={i} className="flex flex-col gap-1 text-sm">
+      {typeof a === "string" ? a : a.label}
+      {typeof a === "string"
+        ? <Input name={"i" + i} aria-label={a} maxLength={1000} autoComplete="off" spellCheck={false} autoFocus={focus && i === 0} value={vals[i] ?? ""} onChange={(e) => set(i, e.target.value)} />
+        : <ToggleGroup aria-label={a.label} data-input={i} size="sm" variant="outline" className="flex-wrap" value={[vals[i] ?? ""]} onValueChange={(v: string[]) => v[0] && set(i, v[0])}>
+            {a.choices.map((c) => <ToggleGroupItem key={c} value={c}>{c}</ToggleGroupItem>)}
+          </ToggleGroup>}
+    </div>
+  ))
+}
+
 // The old screen's askInputs: one box per input, a pick of its choices for one with choices (the first picked); Run sends them in order,
 // Cancel or closing sends null (nothing runs).
 export type MacroArg = string | { label: string; choices: string[] }
@@ -221,16 +235,7 @@ export function MacroInputs({ macro, done }: { macro: { name: string; args: Macr
         <form noValidate onSubmit={(e) => { e.preventDefault(); done(vals) }} className="flex flex-col gap-3">
           <DialogTitle>Run {macro.name}</DialogTitle>
           <DialogDescription className="sr-only">The inputs this macro asks for.</DialogDescription>
-          {macro.args.map((a, i) => (
-            <div key={i} className="flex flex-col gap-1 text-sm">
-              {typeof a === "string" ? a : a.label}
-              {typeof a === "string"
-                ? <Input name={"i" + i} aria-label={a} maxLength={1000} autoComplete="off" spellCheck={false} autoFocus={i === 0} value={vals[i]} onChange={(e) => set(i, e.target.value)} />
-                : <ToggleGroup aria-label={a.label} data-input={i} size="sm" variant="outline" className="flex-wrap" value={[vals[i]]} onValueChange={(v: string[]) => v[0] && set(i, v[0])}>
-                    {a.choices.map((c) => <ToggleGroupItem key={c} value={c}>{c}</ToggleGroupItem>)}
-                  </ToggleGroup>}
-            </div>
-          ))}
+          <ArgFields args={macro.args} vals={vals} set={set} focus />
           <DialogFooter>
             <Button type="button" variant="ghost" size="sm" onClick={() => done(null)}>Cancel</Button>
             <Button type="submit" size="sm"><PlayIcon />Run</Button>

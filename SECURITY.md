@@ -1194,7 +1194,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
   The Library page reads every chat's schedules (`GET /schedules`) and has Run now (`POST /schedules/:sid/run`), behind the
   same sign-in, CSRF and op ledger. Run now sends one of the person's own, or a scheduled job, through the same send and
-  checks as its timed run; an agent's own is refused. No tool reaches either route.
+  checks as its timed run; an agent's own is refused. No tool reaches either route. A scheduled job that runs a macro
+  instead of sending a prompt is in "Scheduled macros" below.
 - **Going on after a usage limit.** With the user's switch on (`POST /limit-resume`, off by default), a chat its plan's usage
   limit stopped gets one message when that usage resets. No tool turns the switch on, and no agent can arm, move or send
   a resume; `POST /chat/:id/limit` (now, at the reset, don't) takes the desktop's own sign-in or a paired phone's, like Send.
@@ -1205,7 +1206,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   free. A Stop, a `stop_chat`, an archive, any new message, another agent or a closed sprint ends the wait. The time comes from
   the agent's own words or the plan's reading, so a wrong one can only send that message early or late: at most 3 repeats
   after another limit, nothing more than 7 days ahead, and nothing over a day late (P9 was off).
-- **The agent lock.** `open_chat`, `send_chat`, `save_reply`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `pause_schedule`, `remove_schedule` and `withdraw_ask` on another chat's Ask are refused while it
+- **The agent lock.** `open_chat`, `send_chat`, `save_reply`, `set_rules`, `sprint_setup_save`, `archive_chat`, `compact_chat`, `rename_chat`, `answer_chat`, `schedule_prompt`, `schedule_macro`, `pause_schedule`, `remove_schedule` and `withdraw_ask` on another chat's Ask are refused while it
   is on, as are `ready`, `verdict` and `close_sprint`. Reading (`list_chats`, `list_providers`, `plan_usage`, `sprint_scripts`, `sprint_status`, `sprint_setup`, `read_chat`, `wait_chat`) and `stop_chat` still work: a locked
   agent may always stop work it started. A close under the lock stops and archives nothing.
 - **Plan use.** `plan_usage` (and `GET /usage/plan`, with the desktop's own sign-in) gives any chat's agent what the Usage page shows for each agent P9 runs: the percent used of
@@ -2590,6 +2591,45 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   run that asked no one because the chat was Unrestricted needs it still Unrestricted. Any change refuses it and acts on
   nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
   entry holds then.
+
+## Scheduled macros
+
+A scheduled job (O727) may run a project's command macro instead of sending a prompt: P9 runs it at set times in the
+project's work folder, with no chat and no agent. It is the macro run above, with the same launch, environment and
+stop; what differs is below (`apps/server/script-jobs.mjs`).
+
+- **What was approved is what runs.** A job keeps the macro's `rev` (the SHA-256 of the whole entry), its text, the
+  inputs, the times and the time limit it was set up with. At each run the macros file is read again, and the text that runs is
+  the text of the entry whose `rev` was checked; the check is made once more at the claim, with nothing awaited after it.
+  A macro that no longer matches does not run: the job pauses and says so on every screen. The one other entry that may
+  run is one the user saved in P9 since (`trusted` and `by: user`): that save is the approval, and the job then keeps
+  that one. A hand edit of the macros file, or a macro an agent added, is neither.
+- **Approving a change.** The job's row in the Library shows the script as it was beside the script as it is, and the approval names
+  the `rev` that was shown; one changed again meanwhile is refused (`macro-changed`). It goes through `POST /jobs`, on
+  the desktop's own sign-in or a paired phone's session, CSRF and op ledger. No agent tool reaches that route, and no
+  tool gives this approval: an agent's `schedule_macro` asks the user in its chat, with the macro as it is then.
+- **Agents.** `schedule_macro` sets a job up, changes one or resumes one, for a macro of the calling chat's project
+  only, and only a job that chat set. Each of the three asks the user first with the whole macro, its inputs, the times, the folder and
+  the time limit, quoted as in `run_macro`; one too long to show is refused. After the answer the job, the project, the folder and
+  the agent lock are checked again, with nothing awaited before the save. `pause_schedule` and `remove_schedule` ask no
+  one, since they only stop things. All are refused while the agent lock is on. `list_schedules` gives the
+  chat's own macro jobs with how the last run ended, never its output.
+- **Unrestricted.** There a job runs its macro as it is, changed or not, and `schedule_macro` asks no one. Neither counts as an approval: once the
+  user leaves Unrestricted, a job an agent set up unasked, or one whose macro changed, pauses for the user's approval at its
+  next run.
+- **What the approval does not cover.** The files a macro runs or reads. A macro that calls `$HOME/bin/backup.sh` runs that
+  file as it is on the day, and P9 does not notice a change to it; the approval and the job form name the files they can see in the text (`outsideFiles`, a hint: a name
+  built at run time is not seen). The folder is the project's work folder on the day of the run too: pointing the
+  project at another folder moves its jobs there and is not asked about again.
+- **The run.** One at a time for each job: a run due while the last is going is skipped and listed as skipped. It has no
+  terminal and nothing on its standard input, so `sudo` and the like fail instead of waiting for a password. It gets the
+  allow-listed environment, with none of P9's keys. It is stopped, with everything still in its process group, at its time limit (60
+  minutes unless set, at most 24 hours) or by Stop; what it left running in that group is ended when it ends. A program
+  that starts its own session leaves the group and is not. It counts toward the same limit on macros running at once.
+- **What is kept.** The newest 20 runs of each job, in P9's database: when, how it ended, the command and the last 4,000 characters of
+  output. Output can hold secrets: it is shown to the user, on the desktop and a paired phone (`GET /jobs/:id/runs`), never to an agent
+  tool. A failure notice carries the job's name and the reason, not the output. "Start a chat with the output" puts the
+  output in a new chat's message box and sends nothing. Removing a job deletes its runs.
 
 ## Web pages
 
