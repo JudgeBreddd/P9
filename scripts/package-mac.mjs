@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { bundleDaemon } from './bundle-daemon.mjs';
+import { carryEditor } from './carry-editor.mjs';
 import { pack } from './mac-pack.mjs';
 import { EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { pingAddress } from '../apps/desktop/ping.mjs';
@@ -99,10 +100,7 @@ await mkdir(runtime, { recursive: true });
 // after an update.
 run('/usr/bin/tar', ['-xzf', await fetched(`https://nodejs.org/dist/v${NODE}/${nodeName}.tar.gz`, NODE_SHA256), '-C', runtime, '--strip-components=1', `${nodeName}/bin/node`, `${nodeName}/LICENSE`]);
 const tmuxBuilt = await buildTmux();
-// Dev Focus's editor server, whole: the app installs it from this copy at its first start (main.mjs editorCopy).
-const [editorUrl, editorHash] = EDITOR_DOWNLOADS['darwin-' + process.arch];
-await mkdir(path.join(build, 'editor'), { recursive: true });
-await copyFile(await fetched(editorUrl, editorHash), path.join(build, 'editor', 'reh.tar.gz'));
+await carryEditor(build, EDITOR_DOWNLOADS['darwin-' + process.arch]);
 pnpm(['build']);
 // The usage ping's address, only when the release sets P9_PING_URL; the folder always exists, empty without it.
 await mkdir(path.join(build, 'ping'), { recursive: true });
@@ -113,10 +111,6 @@ await mkdir(path.join(licenses, 'fonts'), { recursive: true });
 for (const file of ['LICENSE', 'LICENSES.md', 'third-party/DUWOP-LICENSE.md', 'third-party/SOLID-GLASS-LICENSE.md']) await copyFile(path.join(root, file), path.join(licenses, path.basename(file)));
 await copyFile(path.join(runtime, 'LICENSE'), path.join(licenses, 'node-LICENSE'));
 for (const [name, , , file] of TMUX) await copyFile(path.join(tmuxBuilt, name, file), path.join(licenses, name + '-LICENSE'));
-await writeFile(path.join(licenses, 'editor-server-NOTICE.md'), '# Dev Focus editor server\n\nresources/editor/reh.tar.gz is VSCodium\'s remote '
-  + 'extension host, unchanged, from ' + editorUrl + ' (SHA-256 ' + editorHash + '). VSCodium and Code - OSS are released under the MIT '
-  + 'licence: https://github.com/VSCodium/vscodium/blob/master/LICENSE and https://github.com/microsoft/vscode/blob/main/LICENSE.txt. '
-  + 'The licences of the packages it includes are inside the archive, beside each package.\n');
 const fonts = Object.keys(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).devDependencies).filter((name) => name.startsWith('@fontsource'));
 for (const font of fonts) await copyFile(path.join(root, 'node_modules', font, 'LICENSE'), path.join(licenses, 'fonts', font.slice(1).replace('/', '-') + '-LICENSE'));
 // package.json and teh.mjs must be copies in .build: electron-builder leaves a file an extraResources entry names out of app.asar.
