@@ -120,6 +120,7 @@ test('the desktop\'s Updates popover: one press for all machines, Try again, and
   // More rows than the window is high: the list stays inside it and scrolls, Update all included.
   await page.setViewportSize({ width: 1440, height: 420 });
   now = PICTURES[0][1]; await reopen();
+  await pop.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished.catch(() => {})))); // it grows in: measured once it stands still
   const box = await pop.boundingBox();
   assert.ok(box.y >= 0 && box.y + box.height <= 420, JSON.stringify(box));
   assert.ok(await pop.evaluate((e) => e.scrollHeight > e.clientHeight), 'it scrolls');
