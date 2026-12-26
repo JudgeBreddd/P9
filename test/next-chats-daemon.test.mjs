@@ -558,7 +558,8 @@ test('/next desktop: an empty chat greets by name over a message box in the midd
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const { app, page, shot } = await open(t, instance, { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, name: 'Sam' });
   const dock = page.locator('[data-slot="chat-dock"]').first(), box = dock.locator('textarea').first(), hello = page.locator('[data-slot="chat-welcome"] h2');
-  const under = () => dock.evaluate((d) => Math.round(d.parentElement.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom));
+  // Where the box comes to rest: a rect read during the slide is still on its way.
+  const under = () => dock.evaluate(async (d) => { await Promise.allSettled(d.getAnimations().map((a) => a.finished)); return Math.round(d.parentElement.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom); });
   const slides = () => page.evaluate(() => window.__slides);
   const newest = async () => (await call(instance, '/chat')).conversations.map((c) => c.id);
   const fresh = async () => {
