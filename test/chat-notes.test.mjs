@@ -256,7 +256,9 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   const win = page.locator('[data-slot="settings-window"]'), row = win.locator('[data-slot="settings-notes"]'), pop = page.locator('[data-slot="front-prompt-pop"]');
   await win.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
   const button = row.locator('[data-prompt="notes"]'), setting = async () => (await call(instance, '/chat-notes')).body;
-  await button.scrollIntoViewIfNeeded(); await shot('notes-switch');
+  // The button starts where the switch's title does.
+  const level = async () => { const [a, b] = [await button.boundingBox(), await row.getByText('Keep notes for every chat', { exact: true }).first().boundingBox()]; assert.ok(Math.abs(a.x - b.x) <= 1, `${a.x} ${b.x}`); };
+  await button.scrollIntoViewIfNeeded(); await level(); await shot('notes-switch');
   await button.click();
   assert.equal(await pop.locator('textarea').inputValue(), NOTES_TEXT);
   assert.deepEqual(await pop.locator('li').allTextContents(), (await setting()).lines);
@@ -272,10 +274,11 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   await wait(async () => { const now = await setting(); return now.text === NOTES_TEXT && !now.changed; }, 'reset');
   await pop.getByRole('button', { name: 'Close' }).click(); await pop.waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 390, height: 844 });
-  await button.scrollIntoViewIfNeeded(); await shot('notes-phone-switch');
+  await button.scrollIntoViewIfNeeded(); await level(); await shot('notes-phone-switch');
   await button.click(); await pop.waitFor(); await page.waitForTimeout(300);
   const box = await pop.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, JSON.stringify(box));
+  assert.ok(Math.abs(box.x - (390 - box.x - box.width)) <= 1, 'centred: ' + JSON.stringify(box));
   await shot('notes-phone-text');
   const last = await pop.locator('[data-slot="front-prompt-save"]').boundingBox();
   assert.ok(last.y + last.height <= box.y + box.height, 'Save shows without scrolling');

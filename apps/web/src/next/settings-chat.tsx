@@ -240,8 +240,8 @@ function PromptEdit({ kind, front, save, reload, read, label = FRONT.prompts[kin
       <PopoverTrigger render={<Button type="button" variant="outline" size="xs" data-slot="settings-front-prompt" data-prompt={kind} />}>
         {label}{dirty ? " (not saved)" : prompt.changed && " (edited)"}
       </PopoverTrigger>
-      {/* As tall as the screen at most, and on it even when a keyboard hides its button (sticky): the text shrinks and scrolls, so the buttons always show. */}
-      <PopoverContent align="start" sticky data-slot="front-prompt-pop" className="max-h-(--available-height) w-[min(36rem,calc(100vw-2rem))] gap-2 overflow-y-auto p-2">
+      {/* As tall as the screen at most, and on it even when a keyboard hides its button (sticky): the text shrinks and scrolls, so the buttons always show. Its side margins centre it on a phone. */}
+      <PopoverContent align="start" sticky data-slot="front-prompt-pop" className="max-h-(--available-height) w-[min(36rem,calc(100vw-2rem))] gap-2 overflow-y-auto p-2 max-sm:mx-2.75">
         {front.machine && <p data-slot="front-prompt-machine" className="text-xs">{FRONT.where(front.machine)}</p>}
         <p className="text-xs text-muted-foreground">{reach}{prompt.changed && ' ' + FRONT.changed}</p>
         <Textarea rows={14} value={text} disabled={busy} aria-label={label} onChange={(e) => type(e.target.value)} className="min-h-24 font-mono text-xs" />
@@ -297,7 +297,7 @@ function Front() {
 
 // The notes file every chat's agent keeps (the daemon's GET and POST /chat-notes): its switch, and every line P9 adds for it.
 const KEEP = {
-  on: "Each chat's agent keeps one short file of what is true now: the goal, what is next, what you decided. After its context is compacted, or when a new agent takes over, it reads that file. P9 makes no AI call for it and writes nothing in your folders. In a mode where the agent asks before it edits files, it asks for this file too. Off: no new files and no reminders. Files already made stay, and a chat already told may go on with its own.",
+  on: "Each chat's agent keeps one short file of what is true now: the goal, what is next, what you decided. It reads that file after its context is compacted, or when a new agent takes over. P9 makes no extra AI call and writes nothing in your folders. An agent that asks before it edits files asks for this one too. Off: no new files or reminders; existing files stay.",
   text: 'What every chat is told',
   reach: "Added to each chat's instructions. {file} stands for the chat's own notes file. An edit reaches a chat at its next start.",
   noFile: "This text can't be saved without {file}: the agent would not know which file is its own.",
@@ -327,7 +327,7 @@ function KeepNotes() {
   const turn = async (on: boolean) => { if (!await change({ on })) setNote(CHATS.notSaved) } // the popover says its own failed save
   return <div data-slot="settings-notes">
     <Box title="Keep notes for every chat" note={KEEP.on} on={keep?.on === true} busy={keep === null} change={turn} />
-    {keep?.on && <div className="px-3 pb-2">
+    {keep?.on && <div className="pb-2">
       <PromptEdit kind="notes" label={KEEP.text} reach={KEEP.reach} front={{ ...keep, name: "", prompts: { notes: keep } }} save={(_, text) => change({ text })} read={() => void read()} bad={(text) => (text.includes("{file}") ? "" : KEEP.noFile)}>
         <div data-slot="notes-lines" className="text-xs text-muted-foreground">{KEEP.lines}<ul className="list-disc pl-4">{keep.lines.map((line) => <li key={line}>{line}</li>)}</ul></div>
       </PromptEdit>

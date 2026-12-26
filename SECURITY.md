@@ -1759,7 +1759,7 @@ Written before the code (sprint spec D1, D3, D4).
 ## Chat notes
 
 Every chat has one notes file that its own agent keeps, so a compaction or a new agent loses nothing
-(`apps/server/chat-notes.mjs`). On by default; the switch and the instructions are in Settings, Chats.
+(`apps/server/chat-notes.mjs`). On by default; the switch and the instructions are in Settings, Chat Focus.
 
 - **Where.** `projects/notes/<chat id>/notes.md` beside the ledger, each folder 0700 and each file 0600. P9 builds the path
   from the chat's own id, never from a request. A sprint's worker keeps its file in the sprint instead (§ Sprint files). P9
@@ -1789,7 +1789,8 @@ Every chat has one notes file that its own agent keeps, so a compaction or a new
   P9 does not say so. The machine the chat left keeps its own copy, with the chat it keeps there. The reply that carries the
   notes is stored like the rest of that move, so a retry gets the same answer, and goes when that record expires.
 - **Settings.** The switch and the text are saved by the same signed-in listeners as the other chat settings. A text without
-  `{file}` or over 8,000 characters is refused.
+  `{file}` or over 8,000 characters is refused. Turned off, P9 makes no new file and sends no reminder; files already made
+  stay, and a chat already told may go on with its own.
 
 ## Start sprint
 
