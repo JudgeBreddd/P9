@@ -1414,10 +1414,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // One press updates every linked machine (fleet-update.mjs): how each one is, and the press, from a window or a phone.
   let lookedAt = 0;
   api.get('/machines/updates', async (c) => {
+    c.header('cache-control', 'no-store');
+    if (!links.list().links.length) return c.json(fleetUpdate.view()); // no linked machine: the popover shows this one's own list, without waiting for GitHub
     if (Date.now() - lookedAt > 4000) { lookedAt = Date.now(); await Promise.race([fleetUpdate.refresh(), new Promise((r) => setTimeout(r, 3000))]); } // a machine slow to answer shows at the next look
     const newest = await update.channels().catch(() => null);
     const programs = await Promise.all(fleetUpdate.programs.map(async (p) => ({ ...p, newest: await latestCli(p.id) })));
-    c.header('cache-control', 'no-store');
     return c.json({ newest, programs, ...fleetUpdate.view({ p9: newest, ...Object.fromEntries(programs.map((p) => [p.id, { stable: p.newest }])) }) });
   });
   api.post('/machines/updates', ownDevice, async (c) => {

@@ -57,6 +57,15 @@ async function become(t, peer, version) {
   return restartPeer(t, { ...peer, extra: { ...peer.extra, args: [...peer.extra.args, '--update-version', version] } }, 'after-' + version);
 }
 
+test('a machine with no link answers at once, without waiting for GitHub', { skip, timeout: 60000 }, async (t) => {
+  const silent = createServer(() => {}); // takes the question and never answers
+  await new Promise((r) => silent.listen(0, '127.0.0.1', r));
+  t.after(() => { silent.closeAllConnections(); silent.close(); });
+  const { peer } = await machine(t, 'alone', 'http://127.0.0.1:' + silent.address().port), asked = Date.now();
+  assert.equal((await updates(peer)).machines.length, 1);
+  assert.ok(Date.now() - asked < 2000, `answered after ${Date.now() - asked} ms`);
+});
+
 test('real daemons: one press updates another machine first, then this one, and one that was off when it returns', { skip, timeout: 240000 }, async (t) => {
   const { base, downloads } = await gitHub(t);
   let { peer: a } = await machine(t, 'alpha', base), { peer: b, log } = await machine(t, 'beta', base), { peer: c } = await machine(t, 'gamma', base);

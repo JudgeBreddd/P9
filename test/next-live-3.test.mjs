@@ -3094,6 +3094,7 @@ test('/next: the Updates popover checks and installs P9 through the updater; Set
         chat: async (action, body) => {
           if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
           if (action === 'projects') return { status: 200, body: { projects: [] } };
+          if (action === 'fleetUpdates') return { status: 200, body: { machines: [] } };
           if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
           return new Promise(() => {});
         },
