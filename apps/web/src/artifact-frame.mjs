@@ -16,6 +16,32 @@ const fail = "e => parent.postMessage({ p9: 'frame', kind: 'error', text: String
 // artifacts.test's plan check.
 const struck = html => html.replace(/(<input checked="" disabled="" type="checkbox">\s*)([\s\S]*?)(?=<\/li>|<\/p>|<(?:ul|ol|pre|p|blockquote|table|h[1-6]|hr|div)\b)/g,
   (_, box, label) => label.trim() ? `${box}<s>${label}</s>` : box + label);
+// Tags agents write in diagram labels that Mermaid 13 shows as typed: taken out, a list item starting a new line. Only a pair
+// in one label (the same quotes, or the same line and brackets outside quotes) with text in it, so a label that names a tag ("<ul>") keeps it
+// and none ends up empty. Lower case and this list only, so a class diagram's List<String> stays. What is left is escaped and
+// goes through Mermaid's strict level.
+const plainTags = src => {
+  const parts = String(src).split(/(<\/?(?:span|code|small|ul|ol|li|font|mark|kbd)(?:\s[^<>]*)?\/?>|["\n[\]{}|])/); // odd ones: a tag, or what can end a label
+  let open = [], quoted = false, texts = 0;
+  parts.forEach((part, i) => {
+    if (i % 2 === 0) { if (part.trim()) texts++; return; }
+    if (part === '"') { quoted = !quoted; open = []; return; }
+    if (part.length === 1) { if (!quoted) open = []; return; }
+    const name = part.match(/\w+/)[0];
+    if (part[1] !== '/') { open.push({ name, i, texts }); return; }
+    const at = open.findLastIndex(o => o.name === name);
+    if (at < 0) return;
+    const [from] = open.splice(at);
+    if (texts > from.texts) { parts[from.i] = name === 'li' ? '<br/>' : ''; parts[i] = ''; }
+  });
+  return parts.join('');
+};
+// Where P9 leaves the classic colours; it runs in the frame. The active gantt bar is P9's blue, mixed toward the page so the
+// label it shares with the grey done bars reads. An entity diagram's zero circle is filled as the boxes are, so it looks
+// hollow. Dark: palette colours 1 and 9 (a pie's first slice, a mindmap's first branch) are near black, so greys here.
+const diagramColours = `(dark, blue) => { blue ||= dark ? '#8ca6ec' : '#3a5fc8'; return {
+  activeTaskBkgColor: 'color-mix(in srgb, ' + blue + (dark ? ' 40%, black)' : ' 35%, white)'), activeTaskBorderColor: blue,
+  erMarkerFill: dark ? '#1f2020' : '#ececff', ...(dark && { cScale1: '#555b63', cScale9: '#3f4658' }) }; }`;
 export function frameDoc(a) {
   // A visual that names <script src="p9:charts"> gets d3 as window.d3 (dist/frame/charts.js) before its own scripts run. The
   // tag itself stays: the frame's CSP refuses it as it refuses any script from outside, and that is no error on the page.
@@ -27,8 +53,12 @@ export function frameDoc(a) {
   if (a.kind === 'diff') return { html: page(`<pre>${String(a.src).split('\n').map(l => `<span class="${l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l)}</span>`).join('\n')}</pre>`,
     '<style>.add{background:#2ea0432e}.del{background:#f851492e}.hunk{opacity:.65}</style>'), runtimes: [] };
   if (a.kind === 'image') return { html: page(`<img src="${esc(a.src)}" alt="${esc(a.title)}" style="max-width:100%">`), runtimes: [] }; // a chat's image file, as a data: URL (the frame allows no other)
-  if (a.kind === 'mermaid') return { runtimes: ['mermaid'], html: page(`<pre class="mermaid">${esc(a.src)}</pre>`,
-    `<script>mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default' }); mermaid.run().catch(${fail});</script>`) };
+  // classic: the colours Mermaid called default and dark before 13. Only this initialize may set securityLevel, not the diagram.
+  // useWidth: a gantt chart is laid out for the frame's width; without it Mermaid lays it out 1200 px wide and shrinks it.
+  if (a.kind === 'mermaid') return { runtimes: ['mermaid'], html: page(`<pre class="mermaid">${esc(plainTags(a.src))}</pre>`,
+    `<script>(() => { const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'classic-dark' : 'classic', themeVariables: (${diagramColours})(dark, getComputedStyle(document.documentElement).getPropertyValue('--p9-blue').trim()), gantt: { useWidth: document.querySelector('pre.mermaid').offsetWidth || undefined } });
+mermaid.run().catch(${fail}); })();</script>`) };
   // React: TypeScript turns the JSX into React.createElement calls in the frame, then the result runs as a script of its
   // own (no eval). It may import react and react-dom only; its default export (or first exported function) is rendered.
   if (a.kind === 'react') return { runtimes: ['react', 'typescript'], html: page('<div id="root"></div>', `<script>(() => { try {
