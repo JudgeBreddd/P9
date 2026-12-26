@@ -88,9 +88,34 @@ test('a question to a working chat: a hidden copy from its last finished turn an
   assert.equal(pids().length, 1, 'a copy was made for an idle chat');
 });
 
-test('a copy that cannot be made: the question waits for the turn\'s end and the chat answers itself; no process is left', { timeout: 240000 }, async (t) => {
+test('no real fork (the agent refuses it, or gave no point there): the copy starts from the history and answers right away, and the answer says so everywhere', { timeout: 240000 }, async (t) => {
+  for (const flag of ['refuse', 'no-points']) {
+    const { instance, a, B, state, quiet, tell, pids, of } = await pair(t, [flag]);
+    for (const dir of [instance.workspace, path.join(instance.workspace, 'fresh')]) fs.writeFileSync(path.join(dir, 'log-prompts'), '');
+    await tell('slow', false);
+    const got = await a.tool('ask_chat', { chat: B, text: '/recall it' }), again = await a.tool('ask_chat', { chat: B, text: 'mode' });
+    assert.equal(got.answered, true, flag + ': ' + JSON.stringify(got));
+    const says = /^\(Answered from this chat's history as P9 recorded it, not from its agent's full memory\.\)\n\n/;
+    assert.match(got.reply, says);
+    assert.equal(again.reply.replace(says, ''), 'mode:plan', 'the copy is not in the no-write mode');
+    assert.equal(await state(B), 'turn', 'the chat stopped working to answer');
+    assert.ok(!(await of(B, 'user')).some((e) => e.data.ask), 'the question waited in the chat');
+    const lane = (await of(B, 'lane')).map((e) => e.data.reply);
+    assert.equal(lane.length, 2); for (const reply of lane) assert.match(reply, says);
+    // What the copy's agent got: the last finished turn, nothing of the running one, and once.
+    const sent = [instance.workspace, path.join(instance.workspace, 'fresh')].map((dir) => path.join(dir, 'prompts.log')).filter((f) => fs.existsSync(f)).flatMap((f) => fs.readFileSync(f, 'utf8').trim().split('\n')).filter((p) => p.includes('with no memory of that one'));
+    assert.equal(sent.length, 1, 'the history goes with the first question only');
+    assert.match(sent[0], /kite/); assert.match(sent[0], /recall it/);
+    assert.doesNotMatch(sent[0], /slow/, 'the running turn is in it');
+    assert.equal(pids().length, flag === 'refuse' ? 1 : 0, 'the fork was tried once, or not at all with no point');
+    await call(instance, `/chat/${B}/cancel`, 'POST', {});
+    await quiet(B);
+  }
+});
+
+test('a copy that cannot be made even from the history: the question waits for the turn\'s end and the chat answers itself; no process is left', { timeout: 240000 }, async (t) => {
   const { instance, a, B, quiet, head, pids, of } = await pair(t);
-  for (const dir of [instance.workspace, path.join(instance.workspace, 'fresh')]) fs.writeFileSync(path.join(dir, 'forks', 'refuse'), '');
+  for (const dir of [instance.workspace, path.join(instance.workspace, 'fresh')]) fs.writeFileSync(path.join(dir, 'signed-out'), '');
   const after = await head();
   assert.equal((await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'late' })).status, 202);
   await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text === 'late', after);
@@ -103,17 +128,6 @@ test('a copy that cannot be made: the question waits for the turn\'s end and the
   assert.equal(tried.length, 1, 'the fork was tried once: ' + tried);
   assert.ok(await gone(tried), 'the agent that could not fork is still running');
   await quiet(B);
-});
-
-test('an agent that gives no fork points: the question waits, and no copy is tried', { timeout: 240000 }, async (t) => {
-  const { instance, a, B, head, pids, of } = await pair(t, ['no-points']);
-  const after = await head();
-  assert.equal((await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'late' })).status, 202);
-  await until(instance, (e) => e.conversation === B && e.type === 'user' && e.data.text === 'late', after);
-  const got = await a.tool('ask_chat', { chat: B, text: 'recall' });
-  assert.equal(got.reply, 'recall:mcp,kite,late');
-  assert.ok((await of(B, 'user')).some((e) => e.data.ask));
-  assert.deepEqual(pids(), []);
 });
 
 test('a P9 restart removes every copy and its process', { timeout: 240000 }, async (t) => {

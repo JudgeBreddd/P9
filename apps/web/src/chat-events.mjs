@@ -179,9 +179,9 @@ export function applyEvent(s, ev, into, on = {}) {
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;
     case 'unheld': if (!s.held?.some(h => h.id === d.id)) untake(); /* the turn's own message, handed back */ s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !/^(not|resum|replac|remov|dropp)ed$/.test(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
-    case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; if (!into && typeof d.fork === 'boolean') s.forks = d.fork; break; // no word (an older P9's start): the list's stands
+    case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; if (!into && d.fork != null && s.forks !== 'any') s.forks = d.fork; break; // no word (an older P9's start): the list's stands
     // The model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
-    case 'resumed': if (!into && typeof d.fork === 'boolean') s.forks = d.fork; notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;
+    case 'resumed': if (!into && d.fork != null && s.forks !== 'any') s.forks = d.fork; notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;
     // The mode the daemon last set for this chat (the phone's own rule), so after a restart or an update the Mode pill, and
     // the mode each message sends, are the chat's own and not a new chat's. The lock's mode is the lock's, not the chat's.
     // Taken as the daemon gave it, not checked against the catalog (it may not have answered yet, or a remote's
@@ -216,7 +216,9 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'moved-in': s.state = 'stopped'; s.project = null; s.archived = false; notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
     // The line where a fork begins, after its copied history: where it came from. origin: that chat, and whether it was working then (msg-fork.tsx says the
     // rest: the files are shared, and the way back).
-    case 'forked': s.events.push({ t: 'notice', text: 'Forked from "' + String(d.title ?? '') + '".', origin: { id: d.from, working: !!d.working } }); break;
+    case 'forked': s.events.push({ t: 'notice', text: 'Forked from "' + String(d.title ?? '') + '".', origin: { id: d.from, working: !!d.working, ...(d.history && { history: true }), ...(d.by && { by: d.by }) } }); break;
+    // late: the agent refused the fork at its first message, after that line was written.
+    case 'from-history': if (d.late) notice('The agent could not fork its own session, so it got the history above as text, shortened if it is long, not its full memory.'); break;
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? ''), at: ev.at }); break; // pin_card and unpin_card, pinned above the composer
     // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.

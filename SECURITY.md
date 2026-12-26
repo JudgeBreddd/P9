@@ -1356,9 +1356,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     leads to a second one. The helper's own mode is not changed in the window, and comes back
     before its next message is sent: that message sets the mode itself, and is not sent if the
     set fails.
-  - **A working helper is not stopped for it.** While the helper works, and its agent gave a
-    point to fork from at the end of its last finished turn, P9 makes a copy of the helper from
-    that turn, in no chat list and reachable by no agent, and the copy answers in the same
+  - **A working helper is not stopped for it.** While the helper works, P9 makes a copy of the
+    helper from its last finished turn. Its agent forks its own session there; where it cannot,
+    gave no point there or refuses, the copy gets a new session and the chat's history up to that
+    turn as text, quoted and shortened, and its answer starts by saying so. The copy is
+    in no chat list and reachable by no agent, and it answers in the same
     no-write turn: its approvals are rejected whatever mode the helper is in, and it has seen
     nothing of the turn still running, which the question tells it. One copy serves every
     question of that turn. For as long as it lives the copy stays in the no-write mode, P9's

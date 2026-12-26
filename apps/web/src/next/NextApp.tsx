@@ -266,7 +266,7 @@ type ChatMessage = {
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
-  origin?: { id: string; working: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
+  origin?: { id: string; working: boolean; history?: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
   fork?: boolean // live: a new chat can be forked at this reply (live-store toMessages)
   forkAt?: number // live: where in it, when the agent added to it after its turn ended (chat-events.mjs turn-end); else cur
   text?: string
