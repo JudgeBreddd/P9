@@ -1189,16 +1189,7 @@ export async function createDesktop({ state, open } = {}) {
     // Only the view in use: a replaced view's end says nothing about the one that took its place (#581 r1).
     const view = devView;
     devView.webContents.on('render-process-gone', () => { if (view !== devView) return; dev = null; devReady = false; devFilesGone(); });
-    // Ctrl/Alt+1/2/3/4 switch focus from inside the editor too: hand the key to the shell. A focus that is off (Bento is
-    // off unless its setting says true) leaves the key to the editor.
-    devView.webContents.on('before-input-event', (event, input) => {
-      const focus = input.type === 'keyDown' && (mac ? input.meta && !input.control && !input.alt : input.control !== input.alt) && !input.shift && { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key];
-      if (focus && settings.focus[focus] === true) {
-        event.preventDefault();
-        window.webContents.focus();
-        window.webContents.send('p9:focus', focus);
-      }
-    });
+    outer.focusKeys(devView.webContents);
     window.contentView.addChildView(devView);
     let config;
     try {
@@ -1369,6 +1360,16 @@ export async function createDesktop({ state, open } = {}) {
     // Review item 26: at the view's own size (half the width on a 2x screen, where it is drawn at that size anyway), quality 80.
     const { width, height } = devView.getBounds(), size = image.getSize();
     return 'data:image/jpeg;base64,' + (size.width > width ? image.resize({ width, height, quality: 'good' }) : image).toJPEG(80).toString('base64');
+  });
+  // Ctrl/Alt+1/2/3/4 switch focus from inside the editor or a preview's page too: hand the key to the shell. A focus that is
+  // off (Bento is off unless its setting says true) leaves the key to the page.
+  outer.focusKeys = (contents) => contents.on('before-input-event', (event, input) => {
+    const focus = input.type === 'keyDown' && (mac ? input.meta && !input.control && !input.alt : input.control !== input.alt) && !input.shift && { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key];
+    if (focus && settings.focus[focus] === true) {
+      event.preventDefault();
+      window.webContents.focus();
+      window.webContents.send('p9:focus', focus);
+    }
   });
   previewIpc(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.

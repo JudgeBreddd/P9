@@ -1,4 +1,4 @@
-// U11 macro preview (SECURITY.md § Macros S8, S9): the Preview panel's view and its IPC, p9:preview. Sandboxed:
+// U11 macro preview (SECURITY.md § Macros S8, S9): the view of the preview's tab or card and its IPC, p9:preview. Sandboxed:
 // no preload, every permission, popup and download denied, and the page held to the origin it was
 // opened on. Only http(s) on this machine loads (previewUrl). On a remote P9 the page is the server's: the open's own session
 // gets a SOCKS5 proxy (preview-sock.mjs previewProxy) that carries its loopback connections over the tunnel's pv.sock
@@ -39,12 +39,14 @@ export function previewIpc(outer) {
     s.setPermissionCheckHandler(() => false);
     s.on('will-download', (event) => event.preventDefault());
     const v = view = new WebContentsView({ webPreferences: { session: s, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
-      allowRunningInsecureContent: false, webviewTag: false } });
+      allowRunningInsecureContent: false, webviewTag: false,
+      focusOnNavigation: false } }); // a page that loads by itself leaves the keyboard where it is
     const stay = (event, url) => { try { if (new URL(url).origin === origin) return; } catch {} event.preventDefault(); };
     view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     view.webContents.on('will-navigate', (event) => stay(event, event.url));
     view.webContents.on('will-redirect', (event) => { if (event.isMainFrame) stay(event, event.url); });
     view.webContents.on('will-attach-webview', (event) => event.preventDefault());
+    outer.focusKeys(view.webContents);
     // Open preview on run opens it as the command starts, often before its server listens: refused or empty, the page is
     // asked again each second for 30 s. On a remote, nothing listening there yet is the proxy's refusal (-120).
     view.webContents.on('did-fail-load', (_event, code, _text, url, main) => {

@@ -11,6 +11,7 @@ import { root } from './helpers.mjs';
 // file: [boxes, why nothing there needs naming].
 const SAFE = {
   'quick-note.tsx': [1, 'saves as the user types'],
+  'settings-chat.tsx': [1, 'kept on this device as the user types'],
   'settings-git.tsx': [2, 'saves on leaving the box'],
   'settings-bento.tsx': [2, 'saves on leaving the box'],
   'sprint-setup.tsx': [1, 'saves on leaving the box'],
@@ -33,7 +34,6 @@ const NAMED = {
   'new-project.tsx': 1,
   'project-page.tsx': 3,
   'schedule.tsx': 1,
-  'settings-chat.tsx': 1,
   'settings-profiles.tsx': 2,
   'sprint-page.tsx': 1,
   'waiting.tsx': 1,

@@ -60,7 +60,7 @@ export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, ed
     if (inputs === null) { clicked.delete(s.id + ':' + macroId); return done(); }
     const r = await call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) });
     done();
-    if (r?.status === 201) { took(r); macroSaid(s.id, macroId); card.macroList(s); if (m.openPreview && m.url) preview(m); } else { changed(r); fail(r, m.name + ' did not start'); }
+    if (r?.status === 201) { took(r); macroSaid(s.id, macroId); card.macroList(s); if (m.openPreview && m.url) preview(m, s.id); } else { changed(r); fail(r, m.name + ' did not start'); }
   },
   // e: the open edit, its words already marked saving; it may have closed while this loaded.
   async saveHeld(e, held) {

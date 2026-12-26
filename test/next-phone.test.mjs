@@ -199,6 +199,11 @@ test('a signed-in phone opens /next on the daemon and chats with the real agent'
 });
 
 const shot = async (page, name) => { await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+// Light, then back to dark for the plain name.
+const both = async (page, name) => {
+  await page.evaluate(() => document.documentElement.classList.remove('dark')); await shot(page, name + '-light');
+  await page.evaluate(() => document.documentElement.classList.add('dark')); await shot(page, name);
+};
 
 test('the old phone addresses open /next: a bare /, /phone/ (where the installed app and a sign-in land), and a #chat= link with its chat', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
@@ -430,6 +435,25 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
   await page.waitForFunction((el) => el.getAttribute('aria-checked') !== 'true' && !el.checked, await wake.elementHandle());
   await wake.scrollIntoViewIfNeeded();
   await shot(page, 'phone-front-wake');
+  await page.locator('[data-slot="settings-front-prompt"][data-prompt="front"]').click();
+  const pop = page.locator('[data-slot="front-prompt-pop"]');
+  // A long prompt in a screen the keyboard has halved: the text scrolls, and every button stays on screen.
+  const inView = async (at) => { const b = await at.boundingBox(), v = page.viewportSize(); assert.ok(b && b.y >= 0 && b.x >= 0 && b.y + b.height <= v.height && b.x + b.width <= v.width, `off screen: ${at} ${JSON.stringify(b)}`); };
+  await page.setViewportSize({ width: 390, height: 500 });
+  await pop.locator('textarea').fill(Array.from({ length: 500 }, (_, i) => `Line ${String(i).padStart(4, '0')} of a very long prompt.....`).join('\n').slice(0, 20000));
+  await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  await both(page, 'phone-front-prompt-long-keyboard');
+  for (const b of ['reset', 'discard', 'save']) await inView(pop.locator(`[data-slot="front-prompt-${b}"]`));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pop.locator('textarea').fill('You are my own Capcom. Be brief.');
+  await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  await both(page, 'phone-front-prompt-unsaved');
+  await pop.locator('[data-slot="front-prompt-save"]').click();
+  await pop.locator('[data-has="old"]').waitFor();
+  await both(page, 'phone-front-prompt-reload');
+  await pop.locator('[data-slot="front-prompt-reload"]').click();
+  await pop.locator('[data-has="current"]').waitFor({ timeout: 20000 });
+  await both(page, 'phone-front-prompt-current');
   await page.evaluate(() => document.documentElement.classList.toggle('dark'));
   await shot(page, 'phone-front-wake-other');
   assert.deepEqual(errors, []);
@@ -1482,6 +1506,37 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s empty chat greets by the name the desktop has in Settings, from its first frame, and keeps the name out of what it stores', { timeout: 90000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  assert.equal((await server.desk('/chat')).body.name, undefined, 'no name told yet');
+  assert.equal((await server.desk('/machines/links/settings', 'POST', { window: { name: 'Sam' } })).status, 200);
+  assert.equal((await server.desk('/chat', 'POST', { provider: 'claude' })).status, 201);
+  const stranger = await server.remote('/chat');
+  assert.equal(stranger.status, 401); assert.ok(!stranger.text.includes('Sam'), 'not without a sign-in');
+  const { page, errors } = await phonePage(t, server, 'greets');
+  const hello = page.locator('[data-slot="chat-welcome"] h2');
+  await hello.filter({ hasText: /, Sam\??$/ }).waitFor({ timeout: 30000 });
+  const dark = (on) => page.evaluate((d) => document.documentElement.classList.toggle('dark', d), on);
+  await dark(false); await shot(page, 'phone-greeting-name-light'); await dark(true); await shot(page, 'phone-greeting-name-dark');
+  // Opened again with the chats kept on the phone drawn first: no greeting without the name comes before the one with it.
+  await page.waitForTimeout(500); // the kept list is written
+  await page.addInitScript(() => { const said = window.__said = []; new MutationObserver(() => { const w = document.querySelector('[data-slot="chat-welcome"] h2')?.textContent.trim(); if (w && w !== said.at(-1)) said.push(w); }).observe(document, { subtree: true, childList: true, characterData: true }); });
+  await page.reload();
+  await hello.filter({ hasText: /, Sam\??$/ }).waitFor({ timeout: 30000 });
+  assert.equal((await page.evaluate(() => window.__said)).length, 1, 'the greeting changed on screen');
+  assert.ok(!(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).includes('Sam'), 'the name is not kept on the phone');
+  // The longest name Settings takes, in one word: it wraps, and the page never goes sideways.
+  const long = 'W'.repeat(40);
+  assert.equal((await server.desk('/machines/links/settings', 'POST', { window: { name: long } })).status, 200);
+  await page.reload();
+  await hello.filter({ hasText: long }).waitFor({ timeout: 30000 });
+  const h = await hello.evaluate((e) => ({ inside: e.scrollWidth <= e.clientWidth + 1, page: document.documentElement.scrollWidth <= innerWidth }));
+  assert.deepEqual(h, { inside: true, page: true });
+  assert.deepEqual(await sticksOut(page, '[data-slot="chat-welcome"]'), []);
+  await shot(page, 'phone-greeting-long-name');
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next New chat, at the top of the drawer, closes it and opens an empty chat whose folder picker fits the screen', { timeout: 120000 }, async (t) => {
   const long = 'a-folder-with-a-very-long-name-that-goes-on-and-on-past-the-card';
   const server = await remoteDaemon(t, { setup: async (paths) => { await mkdir(path.join(paths.workspace, long, long), { recursive: true }); return setup(paths); } });
@@ -1501,7 +1556,7 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
   assert.equal(await page.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '');
   // The old screen's welcome: its question, the folder and the hint; the header says the chat is idle.
   const welcome = page.locator('[data-slot="chat-welcome"]');
-  // A built-in greeting, with no name on a phone and no gap where one would go; the message box stays at the bottom.
+  // A built-in greeting: this P9 was told no name, so none is in it and no gap where one would go; the message box stays at the bottom.
   const words = await welcome.locator('h2').innerText();
   assert.match(words, /^[A-Z][A-Za-z ]+\??$/);
   const under = await page.locator('[data-slot="chat-dock"]').evaluate((d) => d.parentElement.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom);
@@ -2241,6 +2296,14 @@ test('a phone\'s /next shows Comment under a touch selection in a reply, inside 
   await shot(page, 'phone-next-touch-comment');
   await pop.tap();
   const boxIn = page.locator('[data-slot="quote-box"] textarea');
+  // A long comment with the keyboard up: the text scrolls and Add stays on screen.
+  await page.setViewportSize({ width: 390, height: 500 });
+  await boxIn.fill('a long comment line\n'.repeat(100));
+  await page.waitForTimeout(300);
+  await both(page, 'phone-quote-long-prompt-keyboard');
+  const add = await page.locator('[data-slot="quote-box"]').getByRole('button', { name: 'Add', exact: true }).boundingBox();
+  assert.ok(add && add.y >= 0 && add.y + add.height <= 500, 'Add is off screen ' + JSON.stringify(add));
+  await page.setViewportSize({ width: 390, height: 844 });
   await boxIn.fill('why this?');
   await boxIn.press('Enter');
   await page.locator('[data-slot="quote-chip"]').first().waitFor({ timeout: 5000 });

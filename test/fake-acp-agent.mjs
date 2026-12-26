@@ -56,7 +56,7 @@ const cancelled = new Set();
 // Messages that reach a running turn (a steer) or the unprompted work ("background"): answered at its next step.
 const turns = new Set(), background = new Set(), inbox = new Map(), openMarks = new Set();
 const deliver = (sessionId, text) => new Promise((done) => { if (!inbox.has(sessionId)) inbox.set(sessionId, []); inbox.get(sessionId).push({ text, done }); });
-const take = async (sessionId, say) => { const got = inbox.get(sessionId)?.splice(0) ?? []; for (const m of got) { await say('got:' + m.text); m.done(); } return got.length; };
+const take = async (sessionId, say) => { const got = inbox.get(sessionId)?.splice(0) ?? []; for (const m of got) { if (stepped()) saidNow(sessionId, m.text); await say('got:' + m.text); m.done(); } return got.length; };
 // A7: P9's sprint rules block is not the message: it goes to rules.log (one JSON string a line) and the commands below never see it.
 const SPRINT = /^\[P9: (sprint rules|rules from the chat)/; // a front chat's worker gets them as "rules from the chat"
 const FROM = '[P9: from another chat';
@@ -77,7 +77,9 @@ const png = (w, h) => {
   ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr.set([8, 2, 0, 0, 0], 8);
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 };
-let systemText = 'none'; // #633: the last session/new or session/resume systemPrompt text
+let systemText = 'none'; // the last session/new or session/resume systemPrompt text
+// The adapter's own form, for a prompt that may change: only with snapshot false does the real Claude take it on a resume.
+const systemOf = ({ systemPrompt, _meta }) => (_meta?.systemPrompt ? (_meta.systemPrompt.snapshot === false ? '[fresh]' : '[recorded]') + _meta.systemPrompt.append : systemPrompt?.content?.map((b) => b.text).join('') ?? 'none');
 const TMP_NOTE = 'P9 gives this chat its own temporary folder: ', REPO_NOTE = "This chat's git repository is ";
 let inflight = 0, squeezes = 0, mode = 'unset', model = process.env.ANTHROPIC_MODEL ?? 'default', cwd = '', mcpServers = null, folder = '';
 // claude-home (Send to server, D14): a transcript where Claude Code keeps one, <home>/.claude/projects/<folder>/<id>.jsonl,
@@ -153,6 +155,10 @@ let asyncTasks = false;
 let cursors = false;
 const forkFile = (sessionId) => path.join('forks', sessionId + '.json');
 const forkHistory = (sessionId) => { try { return JSON.parse(readFileSync(forkFile(sessionId), 'utf8')); } catch { return []; } };
+// forks/steps (its text is the version it says it is), like agy: no fork points, but each reply's messageId is step-<n>, a steer is a
+// turn of its own, and from 1.5.28 a fork keeps the turns up to the one holding the step. forks/asked: every fork request it got.
+const stepped = () => existsSync('forks/steps');
+const saidNow = (sessionId, text) => writeFileSync(forkFile(sessionId), JSON.stringify([...forkHistory(sessionId), text]));
 let air = false; // A2 step 5: the client declared the _meta extension (claude-agent-acp's isAirClient)
 // O310: like claude-agent-acp's goalUpdateFromPrompt, from the prompt's first text block only (so a label in front of it
 // hides it), on a prompt and on a steer it injects. A bare '/goal' only asks: answered with the goal it keeps (as the
@@ -181,7 +187,7 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('hold-init')) { writeFileSync('in-init', '1'); while (existsSync('hold-init')) await new Promise((resolve) => setTimeout(resolve, 25)); }
     if (existsSync('slow-init')) await new Promise((resolve) => setTimeout(resolve, 10000));
     return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(existsSync('forks') && !existsSync('forks/none') && { fork: {} }), ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: this agent takes an MCP server over HTTP
-      ...(steering && { _meta: { steering: { supported: true } } }) };
+      ...(stepped() && { agentInfo: { name: 'antigravity-acp', version: readFileSync('forks/steps', 'utf8') } }), ...(steering && { _meta: { steering: { supported: true } } }) };
   },
   // Like claude-agent-acp 0.88's _session/steering with idleBehavior promptRequired.
   async extMethod(method, params) {
@@ -218,7 +224,7 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('slow-lists')) await new Promise((resolve) => setTimeout(resolve, Number(readFileSync('slow-lists', 'utf8')) || 2500)); // the file may say how long, in ms
     provider('new', params);
     called('new');
-    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
+    systemText = systemOf(params);
     cwd = 'new:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers; const sessionId = existsSync('uuid-sessions') ? randomUUID() : `fake-${process.argv[2]}-${process.pid}-${Date.now()}`;
     if (projects() && process.argv[2] === 'codex') {
       const now = new Date().toISOString(), dir = path.join(rollouts(), now.slice(0, 4), now.slice(5, 7), now.slice(8, 10));
@@ -237,8 +243,15 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('signed-out')) throw acp.RequestError.authRequired();
     if (existsSync('forks/refuse') || !existsSync(forkFile(params.sessionId))) throw new Error('This session cannot be forked.');
     const all = forkHistory(params.sessionId), sessionId = `fake-${process.argv[2]}-${process.pid}-fork-${Date.now()}`;
+    appendFileSync('forks/asked', JSON.stringify({ sessionId: params.sessionId, _meta: params._meta }) + '\n');
+    const step = params._meta?.jetbrains?.air?.fork?.messageId;
+    if (stepped() && step && !readFileSync('forks/steps', 'utf8').startsWith('1.5.23')) {
+      const turns = (Number(step.slice('step-'.length)) + 1) / 2;
+      if (!(turns <= all.length)) throw acp.RequestError.invalidParams({ messageId: step });
+      all.length = turns;
+    }
     writeFileSync(forkFile(sessionId), JSON.stringify(params.cursorId ? all.slice(0, Number(params.cursorId.slice('after:'.length))) : all));
-    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none';
+    systemText = systemOf(params);
     cwd = 'fork:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers;
     commands(sessionId); return { sessionId, configOptions: configOptions() };
   },
@@ -247,7 +260,7 @@ const connection = acp.connectAgent(stream, {
     if (!params.sessionId.startsWith('fake-') && !existsSync('uuid-sessions')) throw new Error('unknown session');
     if (projects() && !transcript(params.sessionId)) throw new Error('No conversation found with session ID: ' + params.sessionId);
     provider('resume', params);
-    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
+    systemText = systemOf(params);
     cwd = 'resume:' + params.cwd; folder = params.cwd;
     if (existsSync(path.join(folder, 'refuse-resume-settings'))) mode = 'default';
     if (existsSync(path.join(folder, 'report-resume-settings'))) {
@@ -337,9 +350,10 @@ const connection = acp.connectAgent(stream, {
     turns.add(sessionId);
     const file = transcript(sessionId);
     if (file) appendFileSync(file, JSON.stringify({ type: 'user', text: textOf(params.prompt) }) + '\n');
+    if (stepped()) saidNow(sessionId, textOf(params.prompt));
     try {
       const result = await this.turn(params);
-      if (!existsSync('forks')) return result;
+      if (!existsSync('forks') || stepped()) return result;
       const said = [...forkHistory(sessionId), textOf(params.prompt)];
       writeFileSync(forkFile(sessionId), JSON.stringify(said));
       if (cursors && !existsSync('forks/no-points')) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'cursor_update', cursorId: 'after:' + said.length, capabilities: { fork: {} } } });
@@ -359,7 +373,7 @@ const connection = acp.connectAgent(stream, {
     if (text.startsWith('title ')) { await say('named'); await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', title: text.slice(6) } }); return { stopReason: 'end_turn' }; } // names the chat, as the adapters do after a first turn
     if (text === 'later') { await say('started'); setTimeout(() => say('done'), 500); return { stopReason: 'end_turn' }; } // answers again by itself after its turn, with no tool call
     if (text === 'in two') { await say('one '); await new Promise((resolve) => setTimeout(resolve, 600)); await say('two'); return { stopReason: 'end_turn' }; } // a reply stored as two events
-    if (text === 'recall') { await say('recall:' + forkHistory(sessionId).join(',')); return { stopReason: 'end_turn' }; }
+    if (text === 'recall') { await say('recall:' + forkHistory(sessionId).slice(0, stepped() ? -1 : undefined).join(',')); return { stopReason: 'end_turn' }; }
     // Git text (git-actions.mjs write): answers with what the writer session was started on and what the prompt held, so a
     // test sees its mode, model, effort, MCP servers, the files whose diff it got, the PR template and the person's style.
     if (/^Write (a git commit message|a pull request title)/.test(text)) {
@@ -629,7 +643,7 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     if (text === 'config') { await say('config:' + Object.entries({ model, ...picked }).map(([k, v]) => k + '=' + v).join(',')); return { stopReason: 'end_turn' }; }
-    // #633: the temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
+    // The temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
     if (text === 'tmp') { const note = params.prompt.find((b) => b.type === 'text' && (b.text.startsWith(TMP_NOTE) || b.text.startsWith(REPO_NOTE)))?.text ?? 'none'; await say('tmp:' + JSON.stringify({ tmpdir: process.env.TMPDIR ?? null, temp: process.env.TEMP ?? null, system: systemText, note })); return { stopReason: 'end_turn' }; }
     if (text === 'env') { await say('env:' + Object.keys(process.env).sort().join(',')); return { stopReason: 'end_turn' }; }
     if (text === 'detach') {
@@ -1392,3 +1406,7 @@ const connection = acp.connectAgent(stream, {
     return { stopReason: 'end_turn' };
   },
 });
+if (stepped()) {
+  const send = connection.sessionUpdate.bind(connection);
+  connection.sessionUpdate = ({ sessionId, update }) => send({ sessionId, update: update.sessionUpdate === 'agent_message_chunk' ? { messageId: 'step-' + (2 * forkHistory(sessionId).length - 1), ...update } : update });
+}

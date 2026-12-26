@@ -24,7 +24,7 @@ import { createCommunity } from './community.mjs';
 import { createChat, STOP_AFTER } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
-import { chatSlice, idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
+import { chatSlice, idleStop as stopUnused, ownWork, scopeJobOf, subagentAtWork } from './idle-stop.mjs';
 import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
 import { biggestCommand, stopCommand } from './chat-command.mjs';
 import { ownMachine, ownPrograms } from './own-programs.mjs';
@@ -784,9 +784,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // ?lists=fresh (O47): a window or phone asks, and the first ask of a daemon run reads each agent's lists fresh.
   // Read head cursor before chat.list() so clients can bootstrap cursor + list in one ordered round-trip.
   const headCursor = ledger.db.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
+  // name: Settings' "Your name", as a desktop window told it, for a signed-in phone's greeting; a linked machine's window gets none.
   api.get('/chat', (c) => {
-    const cursor = Number(headCursor.get().n);
-    return c.json({ cursor, conversations: chat.list().filter((row) => !chat.hidden(row.id)), lists: chat.lists(c.req.query('lists') === 'fresh') });
+    const cursor = Number(headCursor.get().n), name = c.get('device')?.startsWith('link:') ? null : fleetHas.find('window:name').get();
+    return c.json({ cursor, ...(name && { name }), conversations: chat.list().filter((row) => !chat.hidden(row.id)), lists: chat.lists(c.req.query('lists') === 'fresh') });
   });
   // Each provider profile's id, name and model names, for New chat in a window whose own P9 is
   // older than /profiles below on this listener.
@@ -796,11 +797,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
   api.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
   // The front chat's switch and name, and the one open now (chat.mjs frontSetting). The phone reads and sets it as the desktop does.
-  api.get('/front', (c) => c.json(chat.frontSetting()));
+  // machine: whose P9 this is, since a window with linked machines shows chats that read their own machine's prompts.
+  const frontNow = () => ({ ...chat.frontSetting(), machine: machine.read().name, machineId: machine.read().id }), frontJob = scopeJobOf(chat);
+  api.get('/front', (c) => c.json(frontNow()));
+  // The open front chat goes on with the saved prompt, once it is idle (chat.mjs reloadFront).
+  api.post('/front/reload', async (c) => { const r = await chat.reloadFront((id) => { const row = ledger.db.prepare('SELECT id, provider, session FROM conversations WHERE id = ?').get(id); return ownWork(row, row.session, frontJob); });
+    return reply(c, r.status === 200 ? { status: 200, ...frontNow() } : r); });
   // Or one of its two prompts: { prompt: 'front' | 'lane', text } (text null: back to the shipped one).
   // Or whether it may wake stopped chats: { wake }.
   api.post('/front/setting', async (c) => { const b = await json(c).catch(() => null);
-    return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
+    const r = b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on);
+    return reply(c, r.error ? r : { status: 200, ...frontNow() }); });
   // Suggest my next message (chat.mjs nextMessage): { on }, or { codex } for Codex chats.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
   api.post('/next-message', async (c) => { const b = await json(c).catch(() => null);

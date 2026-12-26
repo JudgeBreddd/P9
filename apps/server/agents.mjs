@@ -37,7 +37,7 @@ export const CATALOG = Object.freeze([
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
-    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
+    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, recordsPrompt: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'],
     // fallback: on a model that cannot run Auto, claude-agent-acp runs Accept edits instead, and says so.
     fallback: Object.freeze({ auto: 'acceptEdits' }),
     // refused: Auto can be turned off in Claude's own settings, and is then refused; a chat saved in it resumes in Manual.
@@ -66,8 +66,9 @@ export const CATALOG = Object.freeze([
       'Accept edits': { value: 'accept-edits', tier: 2 }, Auto: { value: 'auto', tier: 3 } },
     // agy 1.5 refuses auto where its OS terminal sandbox is not rolled out ("Auto mode is not available"), so a sprint worker starts in Accept edits.
     // modesFrom (review 670 #6): the window offers only the modes agy's own session lists on this computer (chat.mjs offeredModes).
-    // unproven: a new session lists agy's modes, but no real answer to a mode set has been read.
-    unproven: true, modesFrom: 'session', acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
+    // unproven: agy 1.6.4 names the mode it was set to; whether every version P9 may meet does is not known, so one that names none still starts.
+    // forkSteps: it sends no fork point, but numbers a reply's steps (messageId step-<n>) and from this version forks at one; before it, only whole sessions.
+    unproven: true, forkSteps: '1.5.28', modesFrom: 'session', acp: 2, tellStart: true, ladder: ['hydrogen', 'carbon', 'neon'],
     // first (r4 1): a new chat in the window starts in Default, not the sprint worker's Accept edits; the user picks any other.
     start: 'default', auto: 'Accept edits', first: 'Default', narrow: 'plan', models: 'session', usage: { reader: 'agy-live', poll: 'agy-cli', staleMs: STALE, pool: 'agy', hideSignedOut: true },
     signedOut: 'Antigravity (AGY) is not signed in on this computer. Open a terminal, run agy and sign in with your Google account. Then start a new chat.',
@@ -95,6 +96,8 @@ export const REFUSED = each((a) => a.refused ?? {});
 // adapters answer every set with all their settings); for one here, that would stop every chat on a guess, so the mode asked
 // for is taken as set, its no-write mode excepted. Another mode named stops the start for all. Proven: drop the flag.
 export const UNPROVEN = each((a) => a.unproven === true);
+// The first version that forks its session at a step of a reply, for an agent that gives no fork point of its own (chat.mjs forkPoint).
+export const FORK_STEPS = each((a) => a.forkSteps ?? null);
 export const AUTO = each((a) => a.auto);
 // The front chat's name (CAPCOM-PLAN phase 8), the one place it is written: every prompt, tool text, refusal and the
 // /front route that says it reads this, and the window shows what /front answers.
@@ -130,6 +133,8 @@ export const BYPASS_ASKS = each((a) => a.bypassAsks === true);
 export const TASK_MARKS = each((a) => a.taskMarks === true);
 // Its subagents are not tasks P9 sees; each writes its own transcript, which says whether it is still at work (idle-stop.mjs).
 export const SUBAGENT_FILES = each((a) => a.subagentFiles === true);
+// Agents that record a session's system prompt at its first turn and send that record on every resume, whatever a later start passes.
+export const RECORDS_PROMPT = each((a) => a.recordsPrompt === true);
 export const ENV = each((a) => a.env);
 // One adapter process holds every chat of this agent (chat.mjs pools): its sessions are told apart by sessionId.
 export const SHARED = each((a) => a.shared === true);

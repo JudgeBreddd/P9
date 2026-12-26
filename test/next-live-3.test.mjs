@@ -1091,10 +1091,11 @@ test('/next: rows show unread and failed marks and a Stop, big worker families f
   assert.deepEqual(errors, []);
 });
 
-// /next's Preview panel. Open preview on run and a row's Open preview button open it; it asks the desktop's
+// /next's live preview. Open preview on run and a row's Open preview button open it, as a tab of the side panel, or as a card where
+// there is no room for that; it asks the desktop's
 // view (window.p9.preview, a stand-in here; the real view is test/macro-preview.test.mjs) to lie over its area, steps the
-// view aside while a dialog is open, says the old refusal words, and ends the view when closed.
-test('/next: the Preview panel places the desktop view over its area, hides it under a dialog or a toast that slides in, says why it was refused, ends it on close', { timeout: 60000 }, async (t) => {
+// view aside while a dialog is open or another tab is in front, says the old refusal words, and ends the view when closed.
+test('/next: a live preview is a full-height tab with the desktop view over its area, hidden under a dialog, a toast, another tab or another chat, says why it was refused, ends on close; a card in a narrow window', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -1102,54 +1103,81 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
     const list = [{ id: 'm-serve', rev: 'r1', name: 'Serve', kind: 'command', command: 'pnpm dev', url: 'http://127.0.0.1:5173/', openPreview: true },
       { id: 'm-docs', rev: 'r1', name: 'Docs', kind: 'command', command: 'pnpm docs', url: 'http://localhost:9000/' },
       { id: 'm-lint', rev: 'r1', name: 'Lint', kind: 'command', command: 'pnpm lint' }];
-    window.asks = [];
-    window.p9 = { preview: async (p) => { window.asks.push(p); return p.url?.includes(':9000') ? { error: 'preview-port-refused' } : { ok: true }; },
+    window.asks = []; window.links = []; window.macros = list;
+    // The desktop's part (preview-ipc.mjs): it loads the page when asked to, or for an address that is not the live one.
+    let held = null; window.loads = [];
+    window.p9 = { openLink: async (u) => { window.links.push(u); return true; }, preview: async (p) => {
+        window.asks.push(p);
+        if (p.url === null) held = null;
+        if (p.visible && (p.reload || p.url !== held)) { held = p.url; window.loads.push(p.url); }
+        if (p.visible && p.url.includes(':9000')) { held = null; return { error: 'preview-port-refused' }; }
+        return { ok: true };
+      },
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'events' && !body.only && !window.push) return new Promise(done => { window.push = e => { window.push = null; done({ status: 200, body: { events: [e], cursor: e.cursor ?? 9 } }); }; });
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
         if (action === 'macros') return { status: 200, body: { macros: list } };
         if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
         if (action === 'chatFolder') return { status: 200, body: { folder: '/w', branch: 'main', cursor: 8 } };
         if (action === 'gitStatus') return { status: 200, body: { branch: 'main', ahead: 0, behind: 0, files: [] } };
+        if (action === 'runMacro') await window.starting;
         if (action === 'runMacro') return { status: 201, body: { run: { id: 'r1', macro: body.macro, state: 'running', started: Date.now() } } };
         return new Promise(() => {});
       } };
   }, { LIST, HISTORY });
-  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const panel = page.locator('[data-slot="preview-panel"]'), area = panel.locator('[data-slot="preview-area"]');
+  // Not by a loopback name or number the page knows, as in the desktop app, whose page is p9://app.
+  await page.goto(`http://app.localhost:${server.address().port}/next/`);
+  const side = page.locator('[data-slot="side-panel"]'), panel = side.locator('[data-slot="preview-tab"]'), area = panel.locator('[data-slot="preview-area"]');
   const last = () => page.evaluate(() => window.asks.at(-1));
+  const ended = () => page.waitForFunction(() => window.asks.at(-1)?.url === null);
+  const cards = async () => { await side.getByRole('button', { name: 'Show the side cards' }).click(); await page.locator('[data-macro-id="m-serve"]').waitFor(); };
   await page.locator('[data-macro-id="m-lint"]').waitFor({ timeout: 15000 });
   assert.equal(await page.locator('[data-macro-id="m-lint"] [data-slot="macro-preview"]').count(), 0, 'a macro with no preview address has no Open preview');
-  // Open preview on run: the run starts, then the panel opens and the view is asked to load over the area. It opens above
-  // the cards, so a stack scrolled down to its last macro comes up to show it.
-  await page.setViewportSize({ width: 1440, height: 420 });
-  const scrolled = () => page.evaluate(() => Math.round(document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop));
-  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; return box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
-  await page.evaluate(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; box.scrollTop += document.querySelector('[data-macro-id="m-serve"]').getBoundingClientRect().top - box.getBoundingClientRect().top - 40; });
-  await page.waitForTimeout(200);
-  assert.ok(await scrolled() > 40, 'the cards are scrolled: ' + await scrolled());
+  // Open preview on run: the run starts, then the tab opens and the view is asked to load over the area.
   await page.locator('[data-macro-id="m-serve"] button').first().click();
-  await panel.getByText('Preview · Serve').waitFor();
-  await page.waitForTimeout(400);
-  assert.equal(await scrolled(), 0, 'the panel is in view, at the top of the stack');
+  await side.getByRole('tab', { name: 'Serve', selected: true }).waitFor();
+  await panel.getByText('http://127.0.0.1:5173/').waitFor();
   await page.waitForFunction(() => window.asks.some(a => a.visible && a.reload));
-  const over = (b) => ({ visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
-  assert.deepEqual(await page.evaluate(() => window.asks.find(a => a.visible)), { ...over(await area.boundingBox()), reload: true }, 'the view lies exactly over the area and loads the page');
-  await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(400);
-  const box = await area.boundingBox(), first = await page.evaluate(() => window.asks.findLast(a => a.visible));
-  assert.deepEqual(first, over(box), 'the view follows the area in a taller window, without loading again');
-  assert.ok(box.height >= 300, 'tall enough to read a page: ' + box.height);
-  assert.ok(first.y + first.height <= 900 && first.x + first.width <= 1440, 'the view stays inside the window: ' + JSON.stringify(first));
-  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT preview-panel ' + (await page.screenshot()).toString('base64')); }
-  // A dialog over the page: the view steps aside, and comes back (without loading again) once it closes.
-  await page.locator('[data-macro-id="m-serve"] [data-slot="macro-edit"]').click();
+  const over = (b) => ({ visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+  const placed = async (what) => { const a = await page.evaluate(() => window.asks.findLast(x => x.visible)); delete a.reload; assert.deepEqual(a, over(await area.boundingBox()), what); };
+  await placed('the view lies exactly over the area');
+  const loads = () => page.evaluate(() => window.loads.filter(u => u === 'http://127.0.0.1:5173/').length);
+  const chat = (title) => page.locator('[data-slot="sidebar-thread"]', { hasText: title }).click();
+  const hidden = () => page.waitForFunction(() => window.asks.at(-1)?.visible === false);
+  const back = () => page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+  assert.equal(await loads(), 1, 'and loads the page once');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.waitForTimeout(400);
+  await placed('the view follows the area in a taller window');
+  const box = await area.boundingBox();
+  assert.ok(box.height >= 750, 'the full height of the panel: ' + box.height);
+  assert.ok(box.y + box.height <= 1000 && box.x + box.width <= 1440, 'the view stays inside the window: ' + JSON.stringify(box));
+  if (!process.env.GITHUB_ACTIONS) for (const scheme of ['dark', 'light']) {
+    await page.evaluate(d => document.documentElement.classList.toggle('dark', d), scheme === 'dark'); await page.waitForTimeout(400);
+    console.log('P9_SHOT preview-tab-' + scheme + ' ' + (await page.screenshot()).toString('base64'));
+  }
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  // A dialog or a menu over the page: the view steps aside, and comes back (without loading again) once it closes.
+  await page.keyboard.press('Control+k');
   await page.waitForFunction(() => window.asks.at(-1)?.visible === false);
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
   assert.equal((await last()).reload, undefined, 'coming back only places the view');
+  // The panel dragged wider: the view is out of the pointer's way until the drag ends, then lies over the new area.
+  const grip = await page.getByRole('separator', { name: 'Resize side panel' }).boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 300); await page.mouse.down(); await page.mouse.move(grip.x - 60, grip.y + 300, { steps: 4 });
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === false);
+  await page.mouse.up();
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+  await page.mouse.move(400, 300);
+  await page.waitForTimeout(400);
+  await placed('the view follows the area in a wider panel');
+  assert.ok((await area.boundingBox()).width > box.width + 30, 'the panel is wider');
+  assert.equal(await loads(), 1, 'none of it loaded the page again');
   // A toast that slides in over the view changes nothing on the page as it lands, so the view steps aside when its
   // animation or transition ends, and comes back once the toast goes.
   for (const how of ['animation', 'transition']) {
@@ -1168,21 +1196,101 @@ test('/next: the Preview panel places the desktop view over its area, hides it u
     await page.evaluate(() => { document.getElementById('slider').remove(); document.getElementById('slide-css').remove(); });
     await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
   }
-  const loads = () => page.evaluate(() => window.asks.filter(a => a.url === 'http://127.0.0.1:5173/' && a.reload).length);
-  assert.equal(await loads(), 1);
-  await page.locator('[data-macro-id="m-serve"] [data-slot="macro-preview"]').click();
+  await panel.getByRole('button', { name: 'Reload' }).click();
   await page.waitForFunction(() => window.asks.filter(a => a.url === 'http://127.0.0.1:5173/' && a.reload).length === 2);
-  assert.equal(await loads(), 2, 'opening the same page again loads it again');
-  // A row's Open preview: another address loads; the desktop's refusal shows the old screen's words and hides the view.
+  await panel.getByRole('button', { name: 'Open in browser' }).click();
+  await page.waitForFunction(() => window.links.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.links), ['http://127.0.0.1:5173/']);
+  // Another tab, chat or the cards in front only hides the page: back in front it is as it was left, never loaded again.
+  assert.equal(await loads(), 2);
+  await side.getByRole('button', { name: 'Open in a new tab' }).click();
+  await page.getByRole('menuitem', { name: 'Files' }).click();
+  await hidden();
+  assert.equal(await panel.count(), 0);
+  await side.getByRole('tab', { name: 'Serve' }).click();
+  await back();
+  await chat('Old chat'); await hidden();
+  await side.waitFor({ state: 'detached' });
+  await chat('Deploy check'); await panel.waitFor(); await back();
+  await cards(); await hidden();
+  await page.getByRole('button', { name: 'Toggle side panel' }).click(); await back();
+  await page.waitForTimeout(400);
+  assert.equal(await loads(), 2, 'shown again, not loaded again');
+  assert.equal(await page.evaluate(() => window.asks.filter(a => a.url === null).length), 0, 'and never ended');
+  // Opening the same page from its row goes to its tab and loads it again.
+  await cards();
+  await page.locator('[data-macro-id="m-serve"] [data-slot="macro-preview"]').click();
+  await page.waitForFunction(() => window.loads.length === 3);
+  assert.equal(await side.getByRole('tab', { name: 'Serve' }).count(), 1, 'one tab for one macro');
+  // A notice stands beside the panel, clear of the page and the message box: the page stays.
+  await page.evaluate(e => window.push(e), ev(9, A, 'macro', { run: { id: 'r0', macro: 'm-lint', name: 'Lint', state: 'failed', code: 2 } }));
+  const notice = page.locator('[data-slot="toast"]', { hasText: 'Lint failed with exit code 2' });
+  await notice.waitFor(); await page.waitForTimeout(700);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT preview-notice ' + (await page.screenshot()).toString('base64'));
+  const n = await notice.boundingBox(), from = await side.boundingBox(), dock = await page.getByRole('button', { name: 'Send' }).first().boundingBox();
+  assert.ok(n.x + n.width <= from.x, 'the notice is beside the panel: ' + JSON.stringify([n, from]));
+  assert.ok(n.y + n.height <= dock.y || n.x + n.width <= dock.x, 'and clear of Send: ' + JSON.stringify([n, dock]));
+  assert.equal((await last()).visible, true, 'the page stays under no notice');
+  // A run that answers after the user went to another chat: its tab is in its own chat.
+  await page.waitForFunction(() => window.push);
+  await page.evaluate(e => window.push(e), ev(10, A, 'macro', { run: { id: 'r1', macro: 'm-serve', name: 'Serve', state: 'stopped' } }));
+  await page.waitForFunction(() => window.push); // its first run has ended, so the click below starts another
+  await page.evaluate(() => { window.starting = new Promise(go => { window.started = go; }); });
+  await side.getByRole('tab', { name: 'Serve' }).press('Delete'); await ended();
+  await cards();
+  await page.locator('[data-macro-id="m-serve"] button').first().click();
+  await chat('Old chat');
+  // Its address was changed meanwhile: the tab opens the one it has now.
+  await page.evaluate(() => { window.macros[0] = { ...window.macros[0], url: 'http://127.0.0.1:5173/new' }; window.started(); });
+  await page.waitForTimeout(500);
+  assert.equal(await side.count(), 0, 'no tab in the chat the user went to');
+  await chat('Deploy check');
+  await side.getByRole('tab', { name: 'Serve', selected: true }).waitFor();
+  await panel.getByText('http://127.0.0.1:5173/new').waitFor();
+  await page.waitForFunction(() => window.loads.at(-1) === 'http://127.0.0.1:5173/new');
+  assert.equal(await side.getByRole('tab', { name: 'Serve' }).count(), 1);
+  // The new address is the one kept, so a window reload never loads the old one first.
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('p9-next-tabs')).some(([, v]) => v.tabs.some(t => t.id === 'preview:m-serve' && t.path === 'http://127.0.0.1:5173/new')));
+  // The window loaded again: the tab in front is still there, and loads its page once.
+  await page.reload();
+  await side.getByRole('tab', { name: 'Serve', selected: true }).waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => window.loads.length > 0);
+  await page.waitForTimeout(400);
+  assert.equal(await loads(), 1, 'loaded once after the window reload');
+  // Another address has its own tab; the desktop's refusal shows the old screen's words and hides the view.
+  await cards();
   await page.locator('[data-macro-id="m-docs"] [data-slot="macro-preview"]').click();
-  await panel.getByText('Preview · Docs').waitFor();
+  await side.getByRole('tab', { name: 'Docs', selected: true }).waitFor();
   await area.getByText("The server only opens a saved macro's preview address. Save the macro's preview URL, then Reload.").waitFor();
   assert.ok(await page.evaluate(() => window.asks.some(a => a.url === 'http://localhost:9000/' && a.reload)), 'the new address is loaded');
   assert.equal((await last()).visible, false, 'a refused page leaves no view over the panel');
-  // Closing the panel ends the view.
-  await panel.getByRole('button', { name: 'Close Preview · Docs' }).click();
-  await panel.waitFor({ state: 'detached' });
-  await page.waitForFunction(() => window.asks.at(-1)?.url === null);
+  await side.getByRole('tab', { name: 'Docs' }).press('Delete');
+  await side.getByRole('tab', { name: 'Serve', selected: true }).waitFor();
+  await back(); // its page loads again: the other address took its place
+  assert.equal(await loads(), 2);
+  await side.getByRole('tab', { name: 'Serve' }).press('Delete');
+  await ended();
+  // No room for the side panel: the card, at the top of the stack, so a stack scrolled down to its last macro comes up to show it.
+  await page.setViewportSize({ width: 900, height: 420 });
+  await page.waitForTimeout(400);
+  const toggle = page.getByRole('button', { name: 'Toggle side cards' });
+  if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
+  const scrolled = () => page.evaluate(() => Math.round(document.querySelector('[data-slot="right-panel-stack"]').parentElement.scrollTop));
+  await page.waitForFunction(() => { const box = document.querySelector('[data-slot="right-panel-stack"]')?.parentElement; return box && box.scrollHeight - box.clientHeight > 40; }, null, { timeout: 5000 });
+  await page.evaluate(() => { const box = document.querySelector('[data-slot="right-panel-stack"]').parentElement; box.scrollTop += document.querySelector('[data-macro-id="m-serve"]').getBoundingClientRect().top - box.getBoundingClientRect().top - 40; });
+  await page.waitForTimeout(200);
+  assert.ok(await scrolled() > 40, 'the cards are scrolled: ' + await scrolled());
+  await page.locator('[data-macro-id="m-serve"] [data-slot="macro-preview"]').click();
+  const card = page.locator('[data-slot="preview-panel"]');
+  await card.getByText('Preview · Serve').waitFor();
+  assert.equal(await side.count(), 0);
+  await page.waitForTimeout(400);
+  assert.equal(await scrolled(), 0, 'the stack comes up to show it');
+  assert.ok(await card.evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2; }), 'the card is in view');
+  await page.waitForFunction(() => window.asks.at(-1)?.visible === true);
+  await card.getByRole('button', { name: 'Close Preview · Serve' }).click();
+  await card.waitFor({ state: 'detached' });
+  await ended();
   assert.deepEqual(errors, []);
 });
 
@@ -1479,6 +1587,46 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   await page.evaluate(() => window.focusKey('dev'));
   await pane.waitFor();
   await bar2.locator('button[aria-pressed="true"]', { hasText: /^Dev$/ }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('/next: in Dev, an empty chat beside the editor greets in its own column, its message box in the middle', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript((LIST) => {
+    localStorage.setItem('eh-dan-chat:dev', 'on');
+    window.p9 = {
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: 'Sam' }),
+      devView: async () => ({ ok: true, files: { tabs: 1, list: 260, rest: 48 } }), devStill: async () => null, onDevFiles: () => {}, onFocus: () => {}, onToChat: () => {},
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'macros') return { status: 200, body: { macros: [] } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+        return new Promise(() => {});
+      } };
+  }, [{ ...LIST[0], title: 'New chat', project: null }]);
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const hello = page.locator('[data-slot="chat-welcome"] h2'), main = page.locator('[data-slot="chat-main"]');
+  await hello.filter({ hasText: 'Sam' }).waitFor({ timeout: 15000 });
+  await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click();
+  await page.locator('[data-slot="dev-grip"]').waitFor();
+  for (const width of [1440, 1000]) {
+    await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(400);
+    const [m, h, w, b] = [await main.boundingBox(), await hello.boundingBox(), await page.locator('[data-slot="chat-welcome"]').boundingBox(), await main.locator('[data-slot="chat-dock"] [data-slot="composer"]').first().boundingBox()];
+    const at = JSON.stringify({ width, m, h, w, b }), mid = (r) => r.x + r.width / 2;
+    for (const r of [h, w, b]) assert.ok(r.x >= m.x && r.x + r.width <= m.x + m.width + 1, 'inside the chat: ' + at);
+    assert.ok(Math.abs(mid(h) - mid(b)) < 2 && Math.abs(mid(b) - mid(m)) < 8, 'one centre line: ' + at);
+    assert.ok(w.y + w.height <= b.y && b.y - w.y - w.height < 80, 'the greeting sits just over the box: ' + at);
+    const under = m.y + m.height - b.y - b.height;
+    assert.ok(under > m.height / 4 && under < m.height / 2, 'the box is near the middle: ' + at);
+    for (const dark of [false, true]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await page.waitForTimeout(200);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT dev-empty-chat-${width}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+    }
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -4418,7 +4566,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
   await page.addInitScript(({ list, history, P3 }) => {
     window.__saves = []; window.__answers = [];
-    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'proj/src/b.py': { content: 'x = 1\n'.repeat(20), hash: 'b1' }, 'top.md': { content: 'top', hash: 't1' } };
+    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'proj/src/b.py': { content: 'x = 1\n'.repeat(20) + `y = "${'word '.repeat(60)}"\n`, hash: 'b1' }, 'top.md': { content: 'top', hash: 't1' } };
     const L = { 'list:proj': [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }, { name: 'fake.png', dir: false }],
       'list:proj/src': [{ name: 'a.txt', dir: false }, { name: 'b.py', dir: false }], 'list:': [{ name: 'proj', dir: true }, { name: 'top.md', dir: false }], 'projectList:': [{ name: 'plan.md', dir: false }] };
     window.p9 = {
@@ -4458,12 +4606,13 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   // A code file opens in the editor and has Preview: a Code Block in the file's language, coloured; Edit goes back to the text.
   await panel.locator('[data-file="proj/src/b.py"]').click();
   await ed.waitFor();
-  await fileTextIs(page, 'x = 1\n'.repeat(20));
+  await fileTextIs(page, 'x = 1\n'.repeat(20) + `y = "${'word '.repeat(60)}"\n`);
   await foot.getByRole('button', { name: 'Preview' }).click();
   const view = ed.locator('[data-slot="file-rendered"] [data-slot="code-block"]');
   await view.getByRole('button', { name: 'Language: Python' }).waitFor();
   await view.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 10000 });
   assert.equal(await view.getByRole('button', { name: 'Show more' }).count(), 0, 'the Preview of a file shows all of it, unfolded');
+  assert.ok(await view.locator('[data-slot="code-block-content"]').evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth), 'a long line wraps in the Preview');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-code ' + (await page.screenshot()).toString('base64'));
   await foot.getByRole('button', { name: 'Edit' }).click();
   await text.waitFor();
