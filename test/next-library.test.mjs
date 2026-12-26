@@ -32,7 +32,7 @@ async function answer(w, method, url, body) {
   if (at === '/machine' || at === '/identity') return ok({ id: w.id ?? 'desk', name: w.name ?? 'Desk', protocol: 1 });
   if (at === '/chat' && method === 'GET') return ok({ conversations: w.chats, lists: {} });
   if (at === '/chat/events') return q.has('only') || !Number(q.get('wait')) ? ok({ events: [], cursor: 8 }) : new Promise(() => {});
-  if (at === '/agents') return ok({ agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }] });
+  if (at === '/agents') return ok({ agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, ...(w.agents ?? [])] });
   if (at === '/projects') return ok({ projects: w.projects });
   if (at === '/jobs' && method === 'GET') return ok({ jobs: w.jobs });
   if (at === '/jobs') { const j = w.jobs.find((x) => x.id === body.id); if (j) Object.assign(j, body); return ok(j ?? {}); }
@@ -230,5 +230,25 @@ test('/next Library: a machine that is away says so, and the others work', { tim
   await lib.locator('[data-slot="library-say"]').getByText(/Rig can't be reached/).waitFor({ timeout: 60000 }); await shot('away');
   assert.equal(await page.getByRole('button', { name: 'Edit: Water timer', exact: true }).isDisabled(), false);
   if (await row('Feed').count()) assert.equal(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).isDisabled(), true, 'a row of a machine that is away can be changed');
+  assert.deepEqual(errors, []);
+});
+
+test("/next Library: a linked machine's archived project keeps its own macros and jobs on its page, and is in no list", { timeout: 90000 }, async (t) => {
+  const BARN = uid(50), HENS = uid(52), at = { by: 'you', home: HENS, chat: HENS, title: 'Feed the hens', project: BARN, paused: false, nextRun: soon(1), everyMinutes: 60 };
+  const peer = { ...world(), id: 'rig', name: 'Rig', agents: [{ id: 'codex', name: 'Codex', modes: [] }], projects: [{ ...project(BARN, 'Barn'), archived: true }], jobs: [{ id: uid(53), text: 'Count the eggs', paused: false, nextRun: soon(4), everyMinutes: 1440, start: { provider: 'claude', project: BARN } }],
+    chats: [{ id: HENS, provider: 'claude', title: 'Feed the hens', folder: '/w/barn', project: BARN, created: T0, used: T0, state: 'idle' }],
+    prompts: [{ ...at, id: uid(54), text: 'Close the coop', start: { provider: 'claude' } }], macros: { [BARN]: [macro(uid(51), 'Feed')] }, skills: {} };
+  const { page, lib, tab, row, opener, errors, names } = await open(t, { peer });
+  await opener.click(); await row('Garden').waitFor(); assert.ok(!(await names()).includes('Barn'), 'an archived project is listed');
+  await tab('schedules').click(); await row('Count the eggs').getByText('Barn', { exact: false }).first().waitFor();
+  // The prompt's form offers its own machine's agents, though the open chat is on this one.
+  await page.getByRole('button', { name: 'Edit: Close the coop', exact: true }).click();
+  await page.getByRole('dialog').getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Codex' }).waitFor(); await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Open chat: Close the coop', exact: true }).click();
+  await page.locator('button[title="Open this project\'s page"]', { hasText: /^Project$/ }).click(); // the header's word for an archived one
+  const there = page.locator('[data-slot="project-page"] [data-slot="library-row"]');
+  await there.filter({ hasText: 'Feed' }).first().waitFor(); await there.filter({ hasText: 'Count the eggs' }).waitFor();
+  await page.locator('[data-slot="project-schedules"]').getByRole('button', { name: 'New job', exact: true }).click();
+  await page.locator('[data-slot="jobs"]').getByRole('button', { name: 'Project' }).or(page.locator('[data-slot="jobs"]').getByRole('combobox', { name: 'Project' })).getByText(/^Barn/).waitFor();
   assert.deepEqual(errors, []);
 });

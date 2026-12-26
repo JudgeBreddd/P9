@@ -27,6 +27,7 @@ type Chat = { id: string; title: string; projectId?: string | null; archived?: b
 export type Lib = {
   machines: Machine[]
   projects: Project[]
+  archived: Project[] // in no list or picker, but their chats, macros and jobs still name them
   chats: Chat[]
   skills?: SkillsApi
   stamp: number
@@ -52,13 +53,14 @@ const one = (s: string) => s.replace(/\s+/g, " ").trim()
 const words = (r: Answer) => r.body?.detail ?? r.body?.reason ?? r.body?.error ?? (r.status ? `P9 answered ${r.status}` : "P9 did not answer")
 const item = (x: Kind & Omit<Item, "hay" | "kind" | "raw">, text = ""): Item => ({ ...x, hay: `${x.name}\n${x.where}\n${x.machine.name}\n${text}`.toLowerCase() }) as Item
 const failed = (last?: string) => (last && /^\S+ not sent/.test(last) ? one(last.replace(/^\S+ /, "")) : undefined)
+const projectOf = (lib: Lib, id?: string | null) => lib.projects.find((p) => p.id === id) ?? lib.archived.find((p) => p.id === id)
 export const machineOf = (lib: Lib, id: string | null) => {
-  const p = lib.projects.find((x) => x.id === id)
+  const p = projectOf(lib, id)
   return lib.machines.find((m) => m.id === (p?.machineId ?? null)) ?? lib.machines[0]
 }
 
 const scheduleItems = (lib: Lib, m: Machine, jobs: Job[], prompts: Prompt[]) => {
-  const place = (id?: string | null) => lib.projects.find((p) => p.id === id)?.name
+  const place = (id?: string | null) => projectOf(lib, id)?.name
   const shared = (x: Job | Prompt) => ({ key: x.id, name: one(x.text), machine: m, on: !x.paused, bad: failed(x.last), at: x.paused ? Infinity : Date.parse(x.nextRun) })
   const went = (x: { last?: string }) => x.last && !failed(x.last) && "last: " + one(x.last.replace(/^\S+ /, ""))
   return [
@@ -73,7 +75,7 @@ const scheduleItems = (lib: Lib, m: Machine, jobs: Job[], prompts: Prompt[]) => 
 // project (macros, its skills), so one that fails or hangs holds up no other.
 function sources(lib: Lib, tab: Tab, only: string | null): Source[] {
   const machines = only ? [machineOf(lib, only)] : lib.machines
-  const projects = machines.flatMap((m) => lib.projects.filter((p) => (only ? p.id === only : machineOf(lib, p.id) === m)))
+  const projects = only ? [projectOf(lib, only) ?? []].flat() : machines.flatMap((m) => lib.projects.filter((p) => machineOf(lib, p.id) === m))
   if (tab === "schedules") return machines.map((m) => ({ key: "m:" + m.id, what: "the schedules", machine: m, read: async () => {
     const [j, s] = await Promise.all([m.store!.jobs(), m.store!.allSchedules()])
     const jobs = j.status === 200 ? j.body?.jobs : null, prompts = s.status === 200 ? s.body?.schedules : null
@@ -149,9 +151,11 @@ export function useWindows(lib: Lib) {
   const close = () => setAt(null)
   const run = (project: string, m: Macro) => setAt({ run: m, project })
   const chats = at && "run" in at ? lib.chats.filter((c) => c.projectId === at.project && !c.archived) : []
+  // An archived project is offered only for its own job, or from its own page.
+  const own = at && "job" in at ? at.job?.start.project ?? at.project : null
   const node = (<>
     {at && "job" in at && <JobForm job={at.job} project={at.project} close={(saved) => { close(); if (saved) lib.bump() }}
-      projects={lib.projects.flatMap((p) => { const m = machineOf(lib, p.id); return m.store && (at.machine ? m.id === at.machine.id : !m.down) ? [{ id: p.id, name: p.name + (lib.machines.length > 1 ? " · " + m.name : ""), store: m.store }] : [] })} />}
+      projects={[...lib.projects, ...lib.archived.filter((p) => p.id === own)].flatMap((p) => { const m = machineOf(lib, p.id); return m.store && (at.machine ? m.id === at.machine.id : !m.down) ? [{ id: p.id, name: p.name + (lib.machines.length > 1 ? " · " + m.name : ""), store: m.store }] : [] })} />}
     {at && "run" in at && (
       <Dialog open onOpenChange={(o) => { if (!o) close() }}>
         <DialogContent data-slot="run-macro" className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-md">
@@ -228,7 +232,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
     setBusy(true)
     const r = await p.catch((): Answer => ({}))
     setBusy(false)
-    if (r.status !== 200) setErr(`${a.fail}: ${words(r)}.`)
+    if (r.status !== 200) setErr(r.body?.error === "outcome-unknown" ? "No answer yet: it may still go through." : `${a.fail}: ${words(r)}.`)
     // The row is about to go: the keyboard goes on from the one after it.
     else if (a.gone) ((li.current?.nextElementSibling ?? li.current?.previousElementSibling)?.querySelector("button"))?.focus()
     at.current!.lib.bump()

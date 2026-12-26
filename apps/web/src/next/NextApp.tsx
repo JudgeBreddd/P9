@@ -2764,7 +2764,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // What the Library and a project's page read and open. Undefined in sample data, which keeps none of it.
   const lib: import("./library-rows").Lib | undefined = !isLive || pane || !(page === "library" || projectPage) ? undefined : {
     machines: (store as any).machineStores?.() ?? [{ id: null, name: "This computer", local: true, store, down: liveOffline }],
-    projects: (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived),
+    projects: (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived), archived: archivedProjects,
     chats: chats as any, skills: skillsApi, stamp: schedStamp, bump: () => setSchedStamp((n) => n + 1),
     openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) },
     newChat: (id) => void newChatFor(id), newProject: () => { projectFor.current = null; setNewProject(true) }, archive: (p) => void archiveProject(p, true),
