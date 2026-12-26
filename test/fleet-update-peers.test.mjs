@@ -1,0 +1,122 @@
+// One press updates every linked machine, with real daemons: each has a stand-in checkout, pnpm and systemd-run, and one
+// loopback server is GitHub. A restart into the new version is this test starting the daemon again as that version.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { execFileSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { root, stopChild } from './helpers.mjs';
+import { linkPeers, restartPeer, startPeer } from './link-peers.mjs';
+import { checkoutHasWork } from '../apps/server/fleet-engine.mjs';
+
+const skip = process.platform === 'win32' ? 'a source checkout updates itself on Linux only' : false;
+const VERSION = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version, NEXT = '99.1.0';
+const until = async (check, what, ms = 30000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) { const v = await check(); if (v) return v; }
+  assert.fail('timed out: ' + what);
+};
+const sh = async (file, text) => { await writeFile(file, '#!/bin/sh\n' + text); await chmod(file, 0o755); };
+async function tree(folder, version) {
+  for (const [name, text] of Object.entries({ 'package.json': JSON.stringify({ name: 'p9', version }), 'pnpm-lock.yaml': '', 'apps/server/main.mjs': '' })) {
+    await mkdir(path.dirname(path.join(folder, name)), { recursive: true });
+    await writeFile(path.join(folder, name), text);
+  }
+}
+// GitHub's three answers here: the newest stable, the list, one release by its tag; and the source archive.
+async function gitHub(t) {
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'p9-fleet-'));
+  await tree(path.join(folder, 'p9'), NEXT);
+  execFileSync('tar', ['-czf', path.join(folder, 'p9.tar.gz'), '-C', folder, 'p9']);
+  const release = { tag_name: 'v' + NEXT, draft: false, prerelease: false }, archive = await readFile(path.join(folder, 'p9.tar.gz')), downloads = [];
+  const server = createServer((req, res) => {
+    if (req.url.startsWith('/archive/')) { downloads.push(req.url); return res.end(archive); }
+    const body = req.url === '/releases/latest' || req.url === '/releases/tags/v' + NEXT ? release : req.url.startsWith('/releases?') ? [release] : null;
+    res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' }); res.end(JSON.stringify(body ?? {}));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  return { base: 'http://127.0.0.1:' + server.address().port, downloads };
+}
+async function machine(t, label, base) {
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'p9-fleet-')), bin = path.join(folder, 'bin'), source = path.join(folder, 'share', 'source');
+  await tree(source, VERSION); await mkdir(bin);
+  const log = path.join(folder, 'agents.log');
+  await sh(path.join(bin, 'pnpm'), 'exit 0\n'); await sh(path.join(bin, 'systemd-run'), 'exit 0\n');
+  await sh(path.join(bin, 'agy'), `[ "$1" = update ] && { echo '${label}' >> '${log}'; exit 0; }\necho 1.6.4\n`);
+  const peer = await startPeer(t, label, null, { path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test' },
+    args: ['--update-root', source, '--update-archive', base + '/archive/', '--update-releases', base + '/releases'] });
+  return { peer, log };
+}
+const updates = async (peer) => (await peer.desk('/machines/updates')).body;
+const p9 = (view, i = 0) => view.machines[i].products.p9;
+// The end of an update: this machine's daemon stops and comes back as the new version, on its own data.
+async function become(t, peer, version) {
+  await stopChild(peer.child);
+  return restartPeer(t, { ...peer, extra: { ...peer.extra, args: [...peer.extra.args, '--update-version', version] } }, 'after-' + version);
+}
+
+test('real daemons: one press updates another machine first, then this one, and one that was off when it returns', { skip, timeout: 240000 }, async (t) => {
+  const { base, downloads } = await gitHub(t);
+  let { peer: a } = await machine(t, 'alpha', base), { peer: b, log } = await machine(t, 'beta', base), { peer: c } = await machine(t, 'gamma', base);
+  assert.equal((await linkPeers(a, b)).status, 200); assert.equal((await linkPeers(a, c)).status, 200);
+  assert.equal((await a.desk('/machines/updates', 'POST', { product: 'p9', version: NEXT })).status, 400, 'a page names a product, never a version');
+  await stopChild(c.child);
+  const shown = await updates(a);
+  assert.deepEqual(shown.newest, { stable: NEXT, nightly: NEXT }); assert.equal(p9(shown).version, VERSION);
+  assert.equal((await a.desk('/machines/updates', 'POST', { product: 'p9' })).status, 202);
+  await until(async () => p9(await updates(b)).state === 'restarting', 'the first machine is at its restart');
+  assert.equal(p9(await updates(a)).state, 'waiting'); assert.equal(downloads.length, 1, 'nobody else has started');
+  b = await become(t, b, NEXT);
+  await until(async () => p9(await updates(a)).state === 'restarting', 'then the machine that was pressed');
+  a = await become(t, a, NEXT);
+  await until(async () => (await updates(a)).press.phase === 'done', 'the press is over');
+  assert.equal(p9(await updates(b)).state, 'current');
+  c = await restartPeer(t, c, 'back');
+  await until(async () => p9(await updates(c)).state === 'restarting', 'the one that was off catches up');
+
+  // An agent program: each machine runs its own command once, whichever machine was pressed.
+  assert.equal((await b.desk('/machines/updates', 'POST', { product: 'agy' })).status, 202);
+  await until(async () => (await updates(b)).machines.every((m) => m.products.agy?.state === 'current' && m.products.agy.at), 'agy on every machine');
+  assert.equal((await readFile(log, 'utf8')), 'beta\n');
+});
+
+test('real daemons: an update request needs an active link, and names a published release only', { skip, timeout: 120000 }, async (t) => {
+  const { base, downloads } = await gitHub(t);
+  const { peer: a } = await machine(t, 'alpha', base), { peer: b } = await machine(t, 'beta', base);
+  const token = 'x'.repeat(43), first = { product: 'p9', stable: '98.0.0', nightly: null, at: Date.now(), by: 'someone' };
+  for (const headers of [{}, { authorization: 'Bearer ' + token }]) assert.equal((await b.remote('/machines/update', { method: 'POST', body: { first }, headers, omitOrigin: true })).status, 401);
+  assert.equal((await b.remote('/machines/update', { method: 'POST', body: {} })).status, 403, 'never from a page');
+  assert.equal((await b.remote('/update/window', { method: 'POST', body: { installs: true } })).status, 401);
+  await linkPeers(a, b);
+  assert.equal((await b.remote('/machines/update', { method: 'POST', body: { first }, omitOrigin: true })).status, 401);
+  assert.deepEqual(downloads, []);
+});
+
+test('an open window is asked first; its yes, its later and its closing each count', { skip, timeout: 180000 }, async (t) => {
+  const { base, downloads } = await gitHub(t);
+  const { peer: a } = await machine(t, 'alpha', base), { peer: b } = await machine(t, 'beta', base);
+  await linkPeers(a, b);
+  const window = (peer, body = {}) => peer.desk('/update/window', 'POST', { installs: false, ...body }).then((r) => r.body.update);
+  assert.equal((await b.desk('/update/window', 'POST', { installs: false, command: 'x' })).status, 400);
+  assert.equal(await window(b), null);
+  await a.desk('/machines/updates', 'POST', { product: 'p9' });
+  const asked = await until(() => window(b), 'the window is asked');
+  assert.deepEqual([asked.version, asked.pressed], [NEXT, false]); assert.equal(p9(await updates(b)).state, 'asking'); assert.equal(downloads.length, 0);
+  await window(b, { state: 'later' });
+  // Later passes the turn on: this machine, with nobody else to go first, updates.
+  await until(async () => p9(await updates(a)).state === 'restarting', 'the pressed machine goes on');
+  assert.equal(p9(await updates(b)).state, 'later');
+  assert.equal(await window(b, { state: 'yes' }), null);
+  await until(async () => p9(await updates(b)).state === 'restarting', 'its yes lets the daemon update');
+});
+
+test('a checkout with work of its own is told apart from a clean one', { skip }, async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'p9-fleet-git-')), git = (...args) => execFileSync('git', ['-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { stdio: 'pipe' });
+  assert.equal(await checkoutHasWork(folder), false, 'not a checkout: the installer unpacked it');
+  git('init', '-q'); await writeFile(path.join(folder, 'a'), '1'); git('add', '.'); git('commit', '-qm', 'one');
+  assert.equal(await checkoutHasWork(folder), true, 'a commit no remote has');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD'); assert.equal(await checkoutHasWork(folder), false);
+  await writeFile(path.join(folder, 'a'), '2'); assert.equal(await checkoutHasWork(folder), true);
+});

@@ -83,13 +83,12 @@ export function failureWords({ host, error }) {
 
 // Where a server asks for its newest release. A stable server asks GitHub's latest stable release: the list's one page of
 // 100 is mostly nightlies, so a stable release falls off it within weeks. A beta's newest is always on that first page.
-export const releasesAsk = (releases, version) => (VERSION.exec(version)?.[4] ? releases + '?per_page=100' : releases + '/latest');
+export const releasesAsk = (releases, version, beta = !!VERSION.exec(version)?.[4]) => (beta ? releases + '?per_page=100' : releases + '/latest');
 
 // The newest release in a GitHub releases list (or the one release /latest answers): never a draft, and a pre-release
-// only for a server on a pre-release (a beta follows the betas, a stable release only the stable ones, as the app's
-// Nightly switch picks for itself).
-export function newestRelease(list, version) {
-  const beta = !!VERSION.exec(version)?.[4];
+// only when beta: by itself a server on a pre-release follows the betas and one on a stable release only the stable ones; the
+// Nightly switch of this machine or of all of them says otherwise (createUpdate's nightly).
+export function newestRelease(list, version, beta = !!VERSION.exec(version)?.[4]) {
   return (Array.isArray(list) ? list : list?.tag_name ? [list] : []).filter((r) => r && !r.draft && (beta || !r.prerelease))
     .map((r) => /^v(.+)$/.exec(String(r.tag_name))?.[1]).filter((v) => v && VERSION.test(v))
     .reduce((best, v) => (!best || newer(v, best) ? v : best), null);
@@ -111,22 +110,25 @@ export async function repointCommand(root, node = process.execPath, home = proce
 // root: the checkout this daemon runs from. version: its package.json version (what /health says). archive: where a
 // packaged app's version is downloaded from. unit: the service the swap restarts, this daemon's own.
 // releases: where the newest release is read from (latest).
-export function createUpdate({ ownership, state, chat, lifecycle, version, root, archive = ARCHIVE, releases = RELEASES, unit = unitOf(state), turnLimit = TURN_LIMIT_MS }) {
+export function createUpdate({ ownership, state, chat, lifecycle, version, root, archive = ARCHIVE, releases = RELEASES, unit = unitOf(state), turnLimit = TURN_LIMIT_MS, nightly = () => !!VERSION.exec(version)?.[4] }) {
   const folder = ownership && path.join(ownership, 'update'), busy = new Set();
   const parent = path.dirname(root), base = path.basename(root);
-  let job = null, seen = null;
+  let job = null;
+  const seen = new Map(); // channel (nightly or not) -> { at, version } or { at, error }
   // The newest release for this server, or throws; one answer kept LATEST_MS, so a phone reopening Settings asks GitHub
   // once, and a failure FAILED_MS, so a GitHub that is down or rate-limited is not asked again on every look.
-  async function newestHere() {
-    if (seen && Date.now() - seen.at < (seen.error ? FAILED_MS : LATEST_MS)) { if (seen.error) throw seen.error; return seen.version; }
+  async function newestHere(beta = nightly()) {
+    const kept = seen.get(beta);
+    if (kept && Date.now() - kept.at < (kept.error ? FAILED_MS : LATEST_MS)) { if (kept.error) throw kept.error; return kept.version; }
     try {
-      const response = await fetch(releasesAsk(releases, version), { headers: { accept: 'application/vnd.github+json', 'user-agent': 'P9' }, signal: AbortSignal.timeout(15_000) });
+      const response = await askGitHub(releasesAsk(releases, version, beta));
       // /latest answers 404 while the project has no stable release.
       if (!response.ok && response.status !== 404) throw new Error('HTTP ' + response.status);
-      seen = { at: Date.now(), version: response.ok ? newestRelease(await response.json(), version) : null };
-    } catch (error) { seen = { at: Date.now(), error }; throw error; }
-    return seen.version;
+      seen.set(beta, { at: Date.now(), version: response.ok ? newestRelease(await response.json(), version, beta) : null });
+    } catch (error) { seen.set(beta, { at: Date.now(), error }); throw error; }
+    return seen.get(beta).version;
   }
+  const askGitHub = (url) => fetch(url, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'P9' }, signal: AbortSignal.timeout(15_000) });
   // A run killed mid-update leaves its staging and half-built tree; nothing resumes them.
   const swept = (async () => {
     if (!folder) return;
@@ -337,6 +339,17 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       const again = pressedBefore(await status(), found);
       if (again) return refused(409, 'tried-before', { version: found, phase: again.phase, reason: again.reason });
       return self.fetch({ version: found });
+    },
+    // The newest of each channel, for an update of all linked machines (fleet-update.mjs), and whether a version is a published
+    // release: a tag alone is not. null: GitHub did not answer.
+    async channels() { const [stable, beta] = await Promise.all([newestHere(false), newestHere(true)]); return { stable, nightly: beta }; },
+    async released(target) {
+      if (!VERSION.test(target)) return false;
+      const response = await askGitHub(releases + '/tags/v' + target).catch(() => null);
+      if (response?.status === 404) return false;
+      if (!response?.ok) return null;
+      const release = await response.json().catch(() => null);
+      return release ? release.tag_name === 'v' + target && release.draft !== true : null;
     },
     // For the phone's Mission tab: what it says while the server is updating.
     brief: () => (active() ? { phase: job.phase, version: job.version, turns: job.turns } : null),

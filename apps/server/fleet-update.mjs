@@ -21,8 +21,8 @@ const STATES = new Set([...BUSY, ...ENDED_BADLY, 'current', 'behind', 'later', '
 // self(): this machine's id. links(): the linked machines, [{ machineId, name, origin }]. ask(id, body): this module's answer()
 // on that machine, { status, body }. spread(): sync with every machine. version: this P9's. nightly(): this machine's channel.
 // newest(): { stable, nightly }, the newest published releases. published(version): whether it is one.
-// engine: { quiet(): it can start with nobody's answer, start(version, pressed), state(version): { state, error, turns } or null }.
-// programs: { ids, read(id): { version, error }, update(id): { version, error }, newest(id) }.
+// engine: { quiet(): it can start with nobody's answer, refresh(), start(version, pressed, at), state(version, at): { state, error, turns } or null }.
+// programs: { ids, read(id): { version, error }, update(id): { version, error }, newest(id), unnumbered(id): it has no newest to name }.
 export function createFleetUpdate({ db, self, links, ask, spread, version, nightly, newest, published, engine, programs, changed = () => {}, now = Date.now }) {
   db.exec(`CREATE TABLE IF NOT EXISTS fleet_updates (product TEXT PRIMARY KEY, stable TEXT, nightly TEXT, at INTEGER NOT NULL, by TEXT NOT NULL,
       held INTEGER NOT NULL, result TEXT);
@@ -47,14 +47,14 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   function ownP9() {
     const r = rowOf('p9'), base = { version, nightly: nightly(), quiet: engine.quiet() };
     if (!r || !needs(r)) return { ...base, state: 'current' };
-    return { ...base, ...(resultOf(r) ?? engine.state(target(r)) ?? { state: 'waiting' }), to: target(r), at: r.at };
+    return { ...base, ...(resultOf(r) ?? engine.state(target(r), r.at) ?? { state: 'waiting' }), to: target(r), at: r.at };
   }
   function ownProgram(id) {
     const r = rowOf(id), mine = has.get(id) ?? {};
     if (mine.error === 'not-installed') return { version: null, state: 'not-installed' };
     const base = { version: mine.version ?? null };
     if (running.has(id)) return { ...base, state: 'downloading' };
-    if (!r || (mine.version && !newer(r.stable, mine.version))) return { ...base, state: 'current' };
+    if (!r || (r.stable && mine.version && !newer(r.stable, mine.version))) return { ...base, state: 'current' };
     return { ...base, ...(resultOf(r) ?? { state: 'waiting' }), to: r.stable, at: r.at };
   }
   const here = () => Object.fromEntries(PRODUCTS.map((p) => [p, p === 'p9' ? ownP9() : ownProgram(p)]));
@@ -173,15 +173,15 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     if (!r || !needs(r) || resultOf(r) || running.has('p9')) return;
     const pressed = p?.at === r.at && r.by === self();
     if (pressed && p.phase !== 'self') return;
-    const to = target(r);
-    if (engine.state(to)) return; // under way, waiting for a person, or ended
+    const to = target(r), at = engine.state(to, r.at);
+    if (at) return ENDED_BADLY.has(at.state) ? settle(r, { state: at.state, error: at.error }) : undefined; // else under way, or waiting for a person
     running.add('p9');
     try {
       // Unknown (GitHub did not answer) is asked again at the next round; a version that is no release is never fetched.
       const real = await published(to).catch(() => null);
       if (real === null) return;
       if (!real) return settle(r, { state: 'failed', error: 'not-a-release' });
-      const refused = await engine.start(to, pressed);
+      const refused = await engine.start(to, pressed, r.at);
       if (refused?.error) settle(r, { state: refused.state ?? 'failed', error: refused.error });
     } finally { running.delete('p9'); changed(); }
   }
@@ -190,36 +190,38 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     if (!r || r.result || running.has(id)) return;
     running.add(id);
     try {
-      if (!has.has(id)) has.set(id, await programs.read(id));
-      const mine = has.get(id);
-      if (mine.error === 'not-installed' || (mine.version && !newer(r.stable, mine.version))) return;
+      const mine = await programs.read(id);
+      has.set(id, mine);
+      if (mine.error === 'not-installed') return settle(r, { state: 'not-installed' });
+      if (r.stable && mine.version && !newer(r.stable, mine.version)) return settle(r, { state: 'current' });
       changed();
       const done = await programs.update(id);
       has.set(id, done);
       // The version read again decides: an update command can end well and change nothing.
-      settle(r, done.version && !newer(r.stable, done.version) ? { state: 'current' } : { state: 'failed', error: done.error ?? 'nothing-changed' });
+      settle(r, (r.stable ? done.version && !newer(r.stable, done.version) : done.version && !done.error) ? { state: 'current' } : { state: 'failed', error: done.error ?? 'nothing-changed' });
     } catch { settle(r, { state: 'failed', error: 'update-failed' }); } finally { running.delete(id); changed(); }
   }
 
   let ticking = null;
   function tick() {
-    ticking ??= (async () => { await order(); await actP9(); })().catch((error) => { console.error('p9 fleet update: ' + (error?.message ?? error)); }).finally(() => { ticking = null; });
+    ticking ??= (async () => { await engine.refresh?.(); await order(); await actP9(); })().catch((error) => { console.error('p9 fleet update: ' + (error?.message ?? error)); }).finally(() => { ticking = null; });
     return Promise.all([ticking, ...programs.ids.map(actProgram)]);
   }
 
   return {
+    programs: programs.ids.map((id) => ({ id, name: programs.name?.(id) ?? id })),
     send, receive, answer, tick,
-    async refresh() { await Promise.all([look(), ...programs.ids.map(async (id) => { if (!running.has(id)) has.set(id, await programs.read(id)); })]); },
+    async refresh() { await Promise.all([engine.refresh?.(), look(), ...programs.ids.map(async (id) => { if (!running.has(id)) has.set(id, await programs.read(id)); })]); },
     // The user's press: one product, or all of them.
     async start(product) {
       const wanted = product === 'all' ? PRODUCTS : PRODUCTS.includes(product) ? [product] : null;
       if (!wanted) return { status: 400, error: 'request-refused' };
       const missed = [];
       for (const id of wanted) {
-        const found = id === 'p9' ? await newest().catch(() => null) : await programs.newest(id).then((v) => (v ? { stable: v, nightly: v } : null), () => null);
-        if (!found?.stable && !found?.nightly) { missed.push(id); continue; }
+        const found = id === 'p9' ? await newest().catch(() => null) : await programs.newest(id).then((v) => (v ? { stable: v } : null), () => null);
+        if (!found?.stable && !found?.nightly && !programs.unnumbered?.(id)) { missed.push(id); continue; }
         const at = Math.max(now(), (rowOf(id)?.at ?? 0) + 1);
-        put({ product: id, stable: found.stable ?? null, nightly: found.nightly ?? null, at, by: self() }, id === 'p9');
+        put({ product: id, stable: found?.stable ?? null, nightly: found?.nightly ?? null, at, by: self() }, id === 'p9');
         if (id === 'p9') keep({ at, phase: 'first', first: null, passed: [], since: now() });
       }
       if (missed.length === wanted.length) return { status: 502, error: 'check-failed' };

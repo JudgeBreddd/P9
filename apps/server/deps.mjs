@@ -125,15 +125,24 @@ export async function latestCli(agent) {
 // The updaters download, so they get the proxy settings --version never needs. 9 minutes: under the desktop's 10 for this route.
 const updateEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(https?_proxy|no_proxy|all_proxy)$/i.test(k)));
 
-// The program's own update command (claude update, codex update), run here with its output kept; then its version is read
+// An agent's program as it is here: agentCli's answer, or for one P9 has no oldest version of (agy) only where it is and its version.
+export async function programHere(agent, options = {}) {
+  if (CLI[agent]) return agentCli(agent, options);
+  const file = await locate(BINARY[agent], options);
+  if (!file) return { error: 'not-installed' };
+  const version = await versionOf(file, options);
+  return version ? { path: file, version } : { path: file, error: 'no-version' };
+}
+
+// The program's own update command (claude update, codex update, agy update), run here with its output kept; then its version is read
 // again, since an update that exits 0 may have changed nothing. A missing program is not installed by P9.
 export async function updateCli(agent, { run = execFile, platform = process.platform } = {}) {
-  const before = await agentCli(agent, { platform, run });
+  const before = await programHere(agent, { platform, run });
   if (before.error === 'not-installed' || before.error === 'no-version') return before;
   const shell = platform === 'win32' && /\.cmd$/i.test(before.path);
   const output = await new Promise((resolve) => run(shell ? `"${before.path}"` : before.path, ['update'], { timeout: 9 * 60_000, windowsHide: true, shell, env: { ...childEnvLite(), ...updateEnv() }, maxBuffer: 4 * 1024 * 1024 },
     (error, stdout, stderr) => resolve({ failed: !!error, text: (String(stdout) + String(stderr)).trim().slice(-2000) })));
-  const after = await agentCli(agent, { platform, run });
+  const after = await programHere(agent, { platform, run });
   return { before: before.version, after: after.version ?? null, failed: output.failed, output: output.text, error: after.error, path: after.path, message: after.message };
 }
 // agentCli's message without the program's path, for what can reach a phone (a chat's error, the phone's sign-in):
