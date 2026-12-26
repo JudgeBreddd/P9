@@ -7,8 +7,9 @@
 // A value this machine can't take (a provider it does not have, a setting of a newer P9) stays in its row with an older
 // `seen`: it is passed on as it is, and tried again at each round.
 // The time to delete archived chats is the exception, as what it deletes is gone: turning the switch on or linking a machine
-// never shortens it. A machine that joins keeps its own when that is longer, dated as the row it was sent, and of two rows
-// with the same date the longer wins, so whatever order they join in, all end at the longest. A later pick may shorten it.
+// never shortens it. A machine that joins, or hears a newly linked one for the first time, keeps its own when that is longer,
+// dated as the row it was sent, and of two rows with the same date the longer wins, so whatever order they join in, all end
+// at the longest. A later pick may shorten it.
 // Order: the row is written before the setting. A stop in between leaves seen behind value, which the next round applies.
 // A new setting belongs in fleetList below unless it describes one machine or one screen; its PR then says why.
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
@@ -29,6 +30,7 @@ export function createFleetSettings({ db, self, keys, find, changed = () => {}, 
   const put = (key, value, at, by, seen) => db.prepare(`INSERT INTO fleet_settings (key, value, at, by, seen) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at, by = excluded.by, seen = excluded.seen`).run(key, value, at, by, seen ?? null);
   const on = () => row(SWITCH)?.value === 'true';
+  const fresh = new Set(); // machines linked while on here, not heard since
   const read = (key) => { try { return text(find(key)?.get()); } catch { return undefined; } };
   // Later than every change known here, so a machine whose clock is behind can still change what another set.
   const stamp = (was) => Math.max(now(), (was ?? 0) + 1);
@@ -82,20 +84,20 @@ export function createFleetSettings({ db, self, keys, find, changed = () => {}, 
       scan(); retry();
       return all().filter((r) => r.key === SWITCH || on()).map((r) => ({ key: r.key, value: JSON.parse(r.value), at: r.at, by: r.by }));
     },
-    // What another machine sent; how many rows were news here (the caller passes news on to the others).
-    receive(rows) {
+    // What another machine (from: its id) sent; how many rows were news here (the caller passes news on to the others).
+    receive(rows, from) {
       if (!Array.isArray(rows) || rows.length > 500) return 0;
       scan();
       const was = on();
       let news = rows.filter((r) => r?.key === SWITCH).filter(take).length;
       if (news && !on()) clear();
       if (on()) {
-        const own = was ? undefined : read(DELETE);
-        const fresh = rows.filter((r) => r?.key !== SWITCH).filter(take);
+        const joins = fresh.delete(from) || !was, own = joins ? read(DELETE) : undefined;
+        const taken = rows.filter((r) => r?.key !== SWITCH).filter(take);
         const sent = row(DELETE);
         if (own !== undefined && sent && longer(own, sent.value)) put(DELETE, own, sent.at, self(), own);
-        fresh.forEach((r) => apply(r.key));
-        news += fresh.length;
+        taken.forEach((r) => apply(r.key));
+        news += taken.length;
         retry(); // a Git writer whose profile came later in the same list
         if (!was) scan(0); // what the others did not send, as the oldest: any change of theirs wins
       }
@@ -114,7 +116,7 @@ export function createFleetSettings({ db, self, keys, find, changed = () => {}, 
       return { status: 200, on: value };
     },
     // A new link: a switch that is on counts as pressed now, so one turned off earlier on the other side does not end it.
-    linked() { if (on()) put(SWITCH, 'true', stamp(row(SWITCH).at), self(), null); },
+    linked(id) { if (on()) { fresh.add(id); put(SWITCH, 'true', stamp(row(SWITCH).at), self(), null); } },
     // The last link is gone: nothing to share with, and a machine linked later starts from off.
     reset() { if (!row(SWITCH)) return; db.prepare('DELETE FROM fleet_settings').run(); changed(); },
   };

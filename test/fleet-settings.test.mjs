@@ -9,12 +9,12 @@ import { stopChild } from './helpers.mjs';
 
 // One machine with a few settings in an object, and a clock the test moves. refuse: settings it can't take.
 function machine(id, values, { at = 1000, refuse = [] } = {}) {
-  const m = { values, refuse, clock: at };
+  const m = { id, values, refuse, clock: at };
   m.fleet = createFleetSettings({ db: new DatabaseSync(':memory:'), self: () => id, now: () => m.clock, keys: () => Object.keys(values),
     find: (key) => (Object.hasOwn(values, key) ? { get: () => values[key], set: (v) => { if (!m.refuse.includes(key)) values[key] = v; } } : null) });
   return m;
 }
-const sync = (from, to) => { const rows = from.fleet.send(); if (rows) to.fleet.receive(rows); const back = to.fleet.send(); if (back) from.fleet.receive(back); };
+const sync = (from, to) => { const rows = from.fleet.send(); if (rows) to.fleet.receive(rows, from.id); const back = to.fleet.send(); if (back) from.fleet.receive(back, to.id); };
 
 test('off until pressed: nothing is sent, and a change stays where it was made', () => {
   const a = machine('a', { idle: 1 }), b = machine('b', { idle: 2 });
@@ -76,7 +76,7 @@ test('a new link between a machine that is on and one that was turned off later:
   const a = machine('a', { idle: 1 }), b = machine('b', { idle: 2 }), c = machine('c', { idle: 3 });
   a.fleet.turn(true);
   b.clock = c.clock = 2000; b.fleet.turn(true); sync(b, c); b.fleet.turn(false); sync(b, c);
-  a.clock = b.clock = c.clock = 3000; a.fleet.linked(); b.fleet.linked();
+  a.clock = b.clock = c.clock = 3000; a.fleet.linked('b'); b.fleet.linked('a');
   sync(b, a); sync(a, b); sync(b, c);
   assert.deepEqual([a, b, c].map((m) => [m.fleet.on(), m.values.idle]), [[true, 1], [true, 1], [true, 1]]);
 });
@@ -94,6 +94,21 @@ test('no archived chat is deleted sooner because the switch went on or a machine
     assert.deepEqual(Object.values(m).map((x) => x.values['delete-after']), [0, 0, 0, 0], order);
     m.c.clock = 9000; m.c.values['delete-after'] = 30; sync(m.c, m.a); sync(m.a, m.b);
     assert.deepEqual([m.a.values['delete-after'], m.b.values['delete-after']], [30, 30], 'a later pick may shorten it');
+  }
+});
+
+test('two groups that each share already are linked: the longest delete time wins, whichever was set last', () => {
+  for (const [ab, cd] of [[30, 0], [0, 30]]) {
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((id) => machine(id, { 'delete-after': id < 'c' ? ab : cd }));
+    a.fleet.turn(true); sync(a, b);
+    c.clock = d.clock = 2000; c.fleet.turn(true); sync(c, d);
+    a.clock = c.clock = 3000; a.fleet.linked('c'); c.fleet.linked('a');
+    sync(b, a); sync(d, c); // another machine of the group is heard first
+    const never = ab ? [c, d] : [a, b];
+    for (const round of [1, 2]) { sync(a, c); sync(a, b); sync(c, d); for (const m of never) assert.equal(m.values['delete-after'], 0, `${ab} and ${cd}, round ${round}: never stays never`); }
+    assert.deepEqual([a, b, c, d].map((m) => m.values['delete-after']), [0, 0, 0, 0]);
+    b.clock = 4000; b.values['delete-after'] = 90; sync(b, a); sync(a, c); sync(c, d);
+    assert.deepEqual([a, c, d].map((m) => m.values['delete-after']), [90, 90, 90], 'a later pick still counts');
   }
 });
 
