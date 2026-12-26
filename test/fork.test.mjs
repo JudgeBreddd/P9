@@ -310,3 +310,34 @@ test('an Antigravity that forks only whole sessions, or names no version: an old
     assert.deepEqual(forks(), [null], 'the whole session, with no step named');
   }
 });
+
+test('Antigravity, a reply that its turn or the agent by itself went on from, and an original with a background task: no fork is asked for, the new chat starts from the history', { timeout: 180000 }, async (t) => {
+  const { instance, id, first } = await chat(t, [], '1.6.4'), sent = prompts(instance), forks = asked(instance);
+  const said = async (words, after) => (await until(instance, (event) => event.conversation === id && event.data?.sessionUpdate === 'agent_message_chunk' && text(event) === words, after)).hit;
+  const send = async (words, more) => assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: words, ...more })).status, 202);
+  let after = (await events(instance, id)).at(-1).cursor;
+  // The agent answers again by itself after its turn.
+  await turn(instance, id, 'later');
+  const woke = await said('started', after);
+  await said('done', after);
+  await fromHistory(instance, await forkAt(instance, id, woke.cursor), sent, { has: ['kite', 'started'], not: ['done'] });
+
+  // Words before a steer: the agent keeps the whole turn, the steer too.
+  after = (await events(instance, id)).at(-1).cursor;
+  await send('slow');
+  const before = await said('working', after);
+  await send('pear', { when: 'steer' });
+  const { cursor } = await until(instance, (event) => event.conversation === id && event.type === 'user' && event.data.steered, after);
+  assert.equal((await call(instance, `/chat/${id}/cancel`, 'POST')).status, 200);
+  await until(instance, (event) => event.conversation === id && event.type === 'turn-end', cursor);
+  await fromHistory(instance, await forkAt(instance, id, before.cursor), sent, { has: ['started', 'working'], not: ['pear'] });
+
+  // The turn has ended, its background task runs on.
+  await turn(instance, id, 'bg-hold');
+  const early = await forkAt(instance, id, first.cursor), later = await forkAt(instance, id, first.cursor);
+  await fromHistory(instance, early, sent, { has: ['plum'], not: ['kite'], late: true });
+  assert.deepEqual(forks(), [], 'none was asked of the agent');
+  await turn(instance, id, 'bg-release');
+  assert.equal(text(await turn(instance, later, 'recall')), 'recall:plum');
+  assert.deepEqual(forks(), ['step-1']);
+});

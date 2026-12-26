@@ -2107,8 +2107,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // to that reply (through). A reply with no point is cut by the agent only when it is the newest and no turn runs: at the
   // end. history: the agent cannot cut there (no point, no session, it cannot fork, or the reply is from before the chat's newest
   // switch and so another agent's), and the fork starts from the text. null: not a reply, or one still being written.
-  // step: for an agent of FORK_STEPS, the reply's last step. It keeps all of its turn that holds the step, so a reply with a
-  // tool call after it is not cut there. A copied reply's steps are the original session's, not this one's.
+  // step: for an agent of FORK_STEPS, the reply's last step. It keeps all of its turn that holds the step, so a reply
+  // that its turn, or the agent by itself, went on from (a tool call, a steer, a later reply) is not cut there. A copied reply's steps are the original session's, not this one's.
   const forkPoint = (conversation, at) => {
     const first = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'update'").get(at, conversation.id);
     let data; try { data = JSON.parse(first?.data ?? 'null'); } catch { data = null; }
@@ -2119,7 +2119,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     for (const event of db.prepare('SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? ORDER BY cursor').iterate(conversation.id, at)) {
       let update; try { update = event.type === 'update' ? JSON.parse(event.data) : null; } catch { update = null; }
       // Reply text after the turn's end is a later reply (the agent answering by itself), not a piece of this one.
-      if (event.type === 'user' || event.type === 'switched' || update?.sessionUpdate === 'tool_call' || (ended && update?.sessionUpdate === 'agent_message_chunk')) { last = false; if (update?.sessionUpdate === 'tool_call' && !ended) step = undefined; break; }
+      if (event.type === 'user' || event.type === 'switched' || update?.sessionUpdate === 'tool_call' || (ended && update?.sessionUpdate === 'agent_message_chunk')) { last = false; if (update || (event.type === 'user' && !ended)) step = undefined; break; }
       if (event.type === 'turn-end') ended = true;
       if (cursorId === undefined && update?.sessionUpdate === 'cursor_update' && update.capabilities?.fork && typeof update.cursorId === 'string') cursorId = update.cursorId;
       if (!ended) step = stepOf(update) ?? step;
@@ -2129,8 +2129,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!conversation.session || other || handoverDue(conversation.id) || keptForks(conversation.id) === 'off') return { through, history: true };
     return cursorId !== undefined ? { cursorId, through } : step !== undefined ? { step, through } : last ? { through } : { through, history: true };
   };
-  // Whether nothing runs or waits in a chat's session: no turn, own work, open approval or compaction, and no start or stop under way.
-  const atRest = (id) => { const session = live.get(id); return !['turn', 'stopping', 'cleanup-failed'].includes(row(id)?.state) && !session?.turn && !session?.pending?.size && !session?.compacting && !unpromptedOn(id); };
+  // Whether nothing runs or waits in a chat's session: no turn, own work, background task, open approval or compaction, and no start or stop under way.
+  const atRest = (id) => { const session = live.get(id); return !['turn', 'stopping', 'cleanup-failed'].includes(row(id)?.state) && !session?.turn && !session?.pending?.size && !session?.compacting && !session?.tasks?.size && !unpromptedOn(id); };
   // Where a chat's last finished turn ended: the agent's point there, or its history up to there when it gave none. null: no turn has finished.
   const lastPoint = (conversation) => {
     const newest = (where, ...args) => db.prepare('SELECT cursor FROM events WHERE conversation = ? AND ' + where + ' ORDER BY cursor DESC LIMIT 1').get(conversation.id, ...args)?.cursor;
