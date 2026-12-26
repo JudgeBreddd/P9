@@ -2899,8 +2899,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
           // An agent keeps the system prompt a session was made with, so a session made without these notes is told in a message.
           if (noted && chatNotes.owed(conversation.id, noted)) session.tmpNote = noted;
-        }
-        else if (told) session.tmpNote = told;
+        } else if (told) session.tmpNote = told;
         // A chat with a mode of its own (a resume, a fork) starts in P9's, quietly, and carry then asks for the chat's.
         // Refused, only a chat that goes on in another mode does: carry asks for that one, and the agent must name it. An
         // agent that is signed out says so instead (agentError).

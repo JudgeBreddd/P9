@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   onDevFiles: (callback) => { ipcRenderer.on('p9:dev-files', (_event, state) => callback(state)); },
   onToChat: (callback) => { ipcRenderer.on('p9:to-chat', (_event, item) => callback(item)); },
   preview: (p) => ipcRenderer.invoke('p9:preview', p),
+  webPage: (p) => ipcRenderer.invoke('p9:web-page', p),
+  onWebPage: (callback) => { ipcRenderer.on('p9:web-page', (_event, state) => callback(state)); },
   look: (look) => ipcRenderer.invoke('p9:look', look),
   getSettings: () => ipcRenderer.invoke('p9:settings'),
   setSettings: (settings) => ipcRenderer.invoke('p9:settings', settings),
