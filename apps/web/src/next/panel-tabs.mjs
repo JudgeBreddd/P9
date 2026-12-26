@@ -32,6 +32,8 @@ export const panelTabs = {
     const next = { ...old, ...tab, at: (quiet && old ? old.at : tab.at) ?? old?.at, fresh: behind };
     put(chat, { tabs: old ? was.tabs.map((t) => (t === old ? next : t)) : [...was.tabs, next], front: behind ? was.front : tab.id, open: true });
   },
+  /** The machine a preview's page was opened on (the remote's name, '' for this computer): the tab loads by itself only there. */
+  openedOn(chat, id, on) { const was = this.of(chat); if (was.tabs.some((t) => t.id === id && t.on !== on)) put(chat, { ...was, tabs: was.tabs.map((t) => (t.id === id ? { ...t, on } : t)) }); },
   front(chat, id) { const was = this.of(chat); if (was.tabs.some((t) => t.id === id)) put(chat, { tabs: was.tabs.map((t) => (t.id === id && t.fresh ? { ...t, fresh: false } : t)), front: id, open: true }); },
   /** Closes a tab; the one after it comes to the front, and with the last one the panel closes. */
   close(chat, id) {
@@ -72,6 +74,11 @@ export const panelTabs = {
 };
 globalThis.window?.addEventListener?.('p9-file-moved', (e) => panelTabs.fileMoved(e.detail.from, e.detail.to));
 
+// The addresses previewUrl takes, told from a web page's without loading it.
+export const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|$)/;
+/** The machine a chat is on when that is not the one this window's P9 runs on, whose localhost a preview is; else ''. A chat's
+ * machine that is not in the list is taken as another one. */
+export const farMachine = (chat, machines) => (chat?.machineId && !machines?.some((m) => m.id === chat.machineId && m.local) ? chat.machineName || 'another machine' : '');
 let asked = Date.now();
 /** What a tab is asked to show; n tells one asking from the last, so the same line or folder is gone to again. */
 const at = (what) => ({ ...what, n: ++asked });
@@ -81,6 +88,8 @@ export const treeTab = (dir) => ({ id: 'tree', kind: 'tree', ...(dir !== undefin
 export const artifactTab = (a) => ({ id: 'artifact:' + a.title, kind: 'artifact', name: a.title, at: at({ a }) });
 /** A macro's preview (id: the macro's); opened again, its page loads again. */
 export const previewTab = (id, url, name) => ({ id: 'preview:' + id, kind: 'preview', path: url, name, at: at({}) });
+/** A page on localhost, on the machine P9 runs on: a preview tab, with no macro behind it. No url: the tab where one is typed. */
+export const localTab = (url) => ({ id: 'preview:' + (url || 'new'), kind: 'preview', path: url ?? '', name: url ? new URL(url).host : 'Localhost', ...(url && { at: at({}) }) });
 /** A web page: at is there only from the click that opened it, so a tab kept over a window reload loads nothing by itself. */
-export const webTab = (url) => ({ id: 'web:' + url, kind: 'web', path: url, name: new URL(url).hostname, at: at({}) });
+export const webTab = (url) => LOCAL.test(url) ? localTab(url) : ({ id: 'web:' + url, kind: 'web', path: url, name: new URL(url).hostname, at: at({}) });
 export const changeTab = (path) => ({ id: 'change:' + path, kind: 'change', path });

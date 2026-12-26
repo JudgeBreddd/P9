@@ -16,6 +16,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { connectServer, forwardPath, restartServer, sshHosts, sweepAsks, READ, REREAD } from '../apps/desktop/remote.mjs';
 import { askPreview, previewProxy, previewSock } from '../apps/server/preview-sock.mjs';
+import dns from 'node:dns';
 import net from 'node:net';
 import { daemonRequest } from '../scripts/teh.mjs';
 import { failureWords } from '../apps/server/update.mjs';
@@ -116,8 +117,8 @@ test('Server mode, Windows forward: loopback ports to the server sockets, a rela
 });
 
 // U11 macro preview (SECURITY.md § Macros S9): the tunnel's third forward carries the server daemon's pv.sock, which joins a
-// connection only to a saved macro's exact preview host and port; the desktop's SOCKS5 proxy (set on the preview's own
-// session) carries that one address there and listens on nothing saved.
+// connection only to a port of the server itself, never P9's own; the desktop's SOCKS5 proxy (set on the preview's own
+// session) carries the one opened address there and listens on nothing opened.
 // socks(proxy, host, port): a SOCKS5 CONNECT the way Chromium sends it (the host as a name); the reply code, and the socket.
 const socks = (proxy, host, port) => new Promise(resolve => {
   const c = net.connect(proxy, '127.0.0.1'), name = Buffer.from(host);
@@ -133,27 +134,40 @@ const socks = (proxy, host, port) => new Promise(resolve => {
 const freePort = () => new Promise(resolve => { const l = net.createServer().listen(0, '127.0.0.1', () => { const p = l.address().port; l.close(() => resolve(p)); }); });
 const macroCall = instance => (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method, body: body && JSON.stringify(body),
   headers: { ...authenticated(instance.credentials), 'content-type': 'application/json', 'x-p9-op': randomUUID() } }).then(r => ({ status: r.status, body: JSON.parse(r.text) }));
-test('Server mode macro preview: pv.sock is 0600 and joins only a saved host and port; the proxy carries only its address, only for this user, and its close cuts every connection', { skip: linuxOnly, timeout: 60000 }, async (t) => {
-  const instance = await daemon(t), s = await stage(instance);
+// Where a daemon's tools server listens: its own note of it, beside p9.db.
+const mcpPort = async (instance) => { const dir = instance.directory, file = (await readdir(dir, { recursive: true })).find(f => path.basename(f) === 'mcp-port'); return Number(await readFile(path.join(dir, file), 'utf8')); };
+// A daemon with its phone listener on, on instance.phone.
+const withPhone = async (t, more = async () => ({})) => {
+  const phone = await freePort();
+  return Object.assign(await daemon(t, undefined, false, async (paths) => ({ args: ['--remote-port', String(phone), '--remote-origin', `http://pv.p9.localhost:${phone}`, ...(await more(paths)).args ?? []] })), { phone });
+};
+test('Server mode preview: pv.sock is 0600 and joins any port of the server but P9\'s own, and no other host; the proxy carries only its address, only for this user, and its close cuts every connection', { skip: linuxOnly, timeout: 60000 }, async (t) => {
+  const instance = await withPhone(t), s = await stage(instance);
   let pageCut;
   const cut = new Promise(resolve => { pageCut = resolve; });
   const big = 8 << 20;
   const page = createServer((req, res) => { if (req.url === '/big') return res.end(Buffer.alloc(big, 97)); if (req.url !== '/hold') { res.setHeader('content-type', 'text/plain'); return res.end('page ' + req.url + ' ' + req.headers.host); } req.socket.once('close', pageCut); res.write('held'); });
   await new Promise(resolve => page.listen(0, '127.0.0.1', resolve));
   t.after(() => { page.closeAllConnections(); page.close(); });
-  const port = page.address().port, call = macroCall(instance);
-  const project = (await call('/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
+  const port = page.address().port;
   assert.equal(await mode(path.join(instance.state, 'pv.sock')), 0o600, 'pv.sock is not owner-only');
   const server = await connectServer({ host: 'test-host', ssh: s.ssh, runtime: s.local });
   t.after(() => server.close());
   const sock = forwardPath(server.state, 'pv');
-  assert.equal(await askPreview(sock, '127.0.0.1', port), 'refused', 'a port before any macro names it');
-  const put = await call(`/projects/${project}/macros/${randomUUID()}`, 'PUT', { name: 'Serve', kind: 'command', command: 'true', url: `http://127.0.0.1:${port}/app` });
-  assert.equal(put.status, 200, JSON.stringify(put.body));
-  assert.equal(await askPreview(sock, '127.0.0.1', port), 'ok');
-  // The exact pair. The same port on the other loopback or under localhost is not that macro's; nor is port 0.
-  for (const [host, p] of [['::1', port], ['localhost', port], ['127.0.0.1', port === 65535 ? 1 : port + 1], ['127.0.0.1', 0]])
-    assert.equal(await askPreview(sock, host, p), 'refused', host + ' ' + p);
+  // Any port of the server itself, with no macro naming it; one where nothing listens is down.
+  for (const host of ['127.0.0.1', 'localhost']) assert.equal(await askPreview(sock, host, port), 'ok', host);
+  assert.equal(await askPreview(sock, '127.0.0.1', await freePort()), 'down');
+  // P9's own listeners there, by every name: the tools server and the phone's.
+  const own = { mcp: await mcpPort(instance), phone: instance.phone };
+  for (const [name, p] of Object.entries(own)) {
+    await new Promise((resolve, reject) => { const c = net.connect(p, '127.0.0.1', () => { c.destroy(); resolve(); }).on('error', reject); });
+    for (const host of ['127.0.0.1', 'localhost', '::1']) assert.equal(await askPreview(sock, host, p), 'refused', name + ' as ' + host);
+  }
+  // Never another host, the server's own other addresses and names included; nor port 0.
+  const lan = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal)?.address ?? '192.168.0.1';
+  for (const host of ['127.0.0.2', '0.0.0.0', '::', '::ffff:127.0.0.1', '2130706433', lan, os.hostname(), 'x.localhost', 'LOCALHOST', 'example.com'])
+    assert.equal(await askPreview(sock, host, port), 'refused', host);
+  assert.equal(await askPreview(sock, '127.0.0.1', 0), 'refused', 'port 0');
   // The proxy, through a pv.sock (the real previewSock) whose connect reaches the page: here the page and the proxy share
   // one machine, so port 80, which nothing here listens on, stands for the saved one.
   const saved = 80, file = path.join(s.directory, 'pv.sock');
@@ -219,7 +233,7 @@ test('Server mode macro preview: pv.sock is 0600 and joins only a saved host and
   raw.on('data', d => { text += d; });
   await once(raw, 'close');
   assert.match(text, /^ok\nHTTP\/1\.1 200 [\s\S]*page \/split/);
-  console.log('PASS remote preview: 0600, the exact pair, the proxy\'s own address and user, close cuts carried connections, split handshake');
+  console.log('PASS remote preview: 0600, any port but P9\'s own, no other host, the proxy\'s own address and user, close cuts carried connections, split handshake');
 });
 
 // The daemon keeps watching the connection while it checks the address and connects: one that closes meanwhile
@@ -304,7 +318,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   const until = async (fn, what, ms = 15000) => { for (const end = Date.now() + ms; ; await new Promise(r => setTimeout(r, 100))) { const v = await fn(); if (v) return v; if (Date.now() > end) assert.fail(what); } };
   // A close while an open still waits on the server lands at once, and the server never joins the page.
   let gate = hold();
-  const before = joins, opening = page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
+  const before = joins, opening = page.evaluate(u => window.p9.preview({ visible: true, reload: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
   await gate.inside;
   const asked = Date.now();
   await page.evaluate(() => window.p9.preview({ url: null })); pvMark('closed');
@@ -341,7 +355,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   // A port-less address (port 80) opens as itself; nothing here listens on 80. Its server is not up yet (as with
   // Open preview on run): the view asks again until it is.
   target = await freePort();
-  await page.evaluate(() => window.p9.preview({ visible: true, url: 'http://localhost/', x: 0, y: 0, width: 300, height: 300 }));
+  await page.evaluate(() => window.p9.preview({ visible: true, reload: true, url: 'http://localhost/', x: 0, y: 0, width: 300, height: 300 }));
   await page.waitForTimeout(1500);
   target = 0;
   await until(async () => (await inView('http://localhost/', 'document.body.innerText').catch(() => '')).includes('Shop /'), 'http://localhost/ did not open');
@@ -359,14 +373,14 @@ test('Server mode macro preview in the window: the saved address through the pro
   assert.equal(await view(), null, 'a view opened after the window reloaded');
   // An open the old page asks for while it unloads (its redraws still run until the new page commits): no view either.
   gate = hold();
-  await page.evaluate(u => addEventListener('pagehide', () => { window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }); }), url);
+  await page.evaluate(u => addEventListener('pagehide', () => { window.p9.preview({ visible: true, reload: true, url: u, x: 0, y: 0, width: 300, height: 300 }); }), url);
   await page.reload();
   gate.release();
   await page.waitForTimeout(2000);
   assert.equal(await view(), null, 'an open the unloading page asked for opened a view');
   // A machine switch while a Reload still waits on the server's address check: once the check answers, no view opens.
   await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
-  await page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
+  await page.evaluate(u => window.p9.preview({ visible: true, reload: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
   await until(async () => (await view()) === url, 'the page did not open again');
   gate = hold();
   const reopening = page.evaluate(u => window.p9.preview({ visible: true, url: u, reload: true, x: 0, y: 0, width: 300, height: 300 }), url);
@@ -376,6 +390,98 @@ test('Server mode macro preview in the window: the saved address through the pro
   await reopening.catch(() => {});
   await page.waitForTimeout(1500);
   assert.equal(await view(), null, 'the waiting Reload opened a view after the switch');
+});
+
+// localhost is the server itself whatever its hosts file or DNS says, and either loopback answers for it.
+test('Server mode preview: localhost is never looked up, and reaches a page on either loopback', { skip, timeout: 30000 }, async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-pv-')), file = path.join(directory, 'pv.sock'), looked = [], real = dns.lookup;
+  const watched = (name, options, done) => { looked.push(name); (done ?? options)(Object.assign(new Error('looked up'), { code: 'ENOTFOUND' })); };
+  t.after(() => { dns.lookup = real; return rm(directory, { recursive: true, force: true }); });
+  const stand = previewSock(file, async () => true);
+  t.after(() => stand.close());
+  await once(stand, 'listening');
+  for (const address of ['127.0.0.1', '::1']) {
+    const page = net.createServer(c => c.destroy()), up = await new Promise(resolve => page.once('error', () => resolve(false)).listen(0, address, () => resolve(true)));
+    if (!up) { t.diagnostic('no ' + address + ' on this machine'); continue; }
+    t.after(() => page.close());
+    dns.lookup = watched; // not while the page starts to listen, which asks it too
+    assert.equal(await askPreview(file, 'localhost', page.address().port), 'ok', address);
+    dns.lookup = real;
+  }
+  assert.deepEqual(looked, []);
+});
+
+// The whole way, nothing swapped: an address typed in the window, the tunnel, the server's own pv.sock, a page there that
+// tries every way it has to another port of that machine and to P9 there.
+test('Server mode preview in the window: a typed address opens; its page reaches no other port there, nor P9', { skip: linuxOnly, timeout: 120000 }, async (t) => {
+  const local = await daemon(t), remote = await withPhone(t, async ({ workspace }) => {
+    for (const marker of ['uuid-sessions', 'claude-home']) await writeFile(path.join(workspace, marker), '');
+    return { args: ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] };
+  }), s = await stage(remote), call = macroCall(remote), mcp = await mcpPort(remote);
+  const hits = [], other = createServer((req, res) => { hits.push(req.headers.host + req.url); res.setHeader('access-control-allow-origin', '*'); res.end('secret'); });
+  await new Promise(resolve => other.listen(0, '0.0.0.0', resolve)); // on this computer's network too
+  const lan = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal)?.address ?? '0.0.0.0'; // a box with no network: not loopback to the page either
+  const secret = other.address().port, page0 = createServer((req, res) => {
+    if (req.url === '/away') { res.writeHead(302, { location: `http://localhost:${secret}/redirect` }); return res.end(); }
+    if (req.url === '/frame') { res.writeHead(302, { location: `http://127.0.0.1:${secret}/frame-redirect` }); return res.end(); }
+    res.setHeader('content-type', 'text/html'); res.end('<title>Dev</title><h1>Dev page</h1>');
+  });
+  await new Promise(resolve => page0.listen(0, '127.0.0.1', resolve));
+  t.after(() => { for (const x of [other, page0]) { x.closeAllConnections(); x.close(); } });
+  const port = page0.address().port, url = `http://localhost:${port}/`;
+  const project = (await call('/projects', 'POST', { name: 'Dev', work: { kind: 'p9' } })).body.project.id;
+  await call('/chat', 'POST', { provider: 'claude', project });
+  const profile = path.join(s.directory, 'profile');
+  await mkdir(profile);
+  await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'test-host' }));
+  const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
+  await page.addStyleTag({ content: '[data-slot="toast"]{display:none!important}' });
+  await app.evaluate(({ BrowserWindow }) => { const b = BrowserWindow.getAllWindows()[0]; b.setMinimumSize(360, 500); b.setContentSize(1400, 900); });
+  await page.waitForFunction(() => innerWidth === 1400, null, { timeout: 10000 });
+  const until = async (fn, what, ms = 15000) => { for (const end = Date.now() + ms; ; await new Promise(r => setTimeout(r, 100))) { if (await fn()) return; if (Date.now() > end) assert.fail(what); } };
+  const at = (u) => app.evaluate(({ webContents }, u) => webContents.getAllWebContents().some(w => w.getURL() === u), u);
+  const inView = (js) => app.evaluate(({ webContents }, [u, js]) => webContents.getAllWebContents().find(w => w.getURL().startsWith(u)).executeJavaScript(js, true), [url, js]);
+  const type = async (text) => {
+    await page.keyboard.press('Control+k');
+    await page.getByRole('combobox', { name: 'Search commands and chats' }).fill('Open a localhost page');
+    await page.locator('[data-slot="command-item"]', { hasText: 'Open a localhost page' }).click();
+    const box = page.getByLabel('Port or address on test-host');
+    await box.waitFor(); await box.fill(text); await box.press('Enter');
+  };
+  await type(String(port));
+  await until(() => at(url), 'the typed port did not open');
+  assert.equal(await inView('document.body.innerText'), 'Dev page');
+  if (process.env.CI !== 'true') { await page.waitForTimeout(400); console.log('P9_SHOT local-page-remote ' + (await page.screenshot()).toString('base64')); }
+  // Its own port answers; no other does, by any name, nor P9's two.
+  assert.equal(await inView(`fetch('/x').then(r => r.status)`), 200);
+  const tries = [secret, mcp, remote.phone].flatMap(p => ['localhost', '127.0.0.1', '[::1]', 'foo.localhost', '127.0.0.2', '0.0.0.0', lan, os.hostname()].map(h => `http://${h}:${p}/`));
+  const got = await inView(`Promise.all(${JSON.stringify(tries)}.flatMap(u => [
+    fetch(u + 'fetch', { mode: 'no-cors', signal: AbortSignal.timeout(4000) }).then(() => 'reached ' + u, () => null),
+    fetch(u + 'post', { method: 'POST', mode: 'no-cors', body: '{}', signal: AbortSignal.timeout(4000) }).then(() => 'posted ' + u, () => null),
+    new Promise(done => { const w = new WebSocket(u.replace('http', 'ws') + 'ws'); w.onopen = () => done('socket ' + u); w.onerror = () => done(null); setTimeout(done, 4000, null); }),
+    new Promise(done => { const f = document.createElement('iframe'); f.src = u + 'iframe'; f.onload = () => done(null); document.body.append(f); setTimeout(done, 4000, null); }),
+  ]).concat(new Promise(done => { const f = document.createElement('iframe'); f.src = '/frame'; document.body.append(f); setTimeout(done, 3000, null); })))`);
+  assert.deepEqual(got.filter(Boolean), [], 'the page reached another port');
+  // The page itself moves nowhere else, by a redirect or by its own script.
+  await inView(`location.href = '/away'; 1`); await page.waitForTimeout(1500);
+  await inView(`location.href = 'http://localhost:${secret}/moved'; 1`); await page.waitForTimeout(1500);
+  assert.ok(await at(url), 'the page left its address');
+  assert.deepEqual(hits, [], 'another service there was asked');
+  // A macro's page, whose address the user saved, still loads this computer's network (a dev page's own API there).
+  await page.evaluate(u => window.p9.preview({ visible: true, reload: true, url: u, macro: true, x: 700, y: 100, width: 300, height: 300 }), url);
+  await until(async () => (await inView('document.body.innerText').catch(() => '')) === 'Dev page', 'the macro\'s page did not open');
+  assert.equal(await inView(`fetch('http://${lan}:${secret}/api').then(r => r.text(), () => 'nothing')`), 'secret');
+  assert.deepEqual(hits, [lan + ':' + secret + '/api']);
+  // P9's own port, typed: refused in words, no view.
+  await type('127.0.0.1:' + mcp + '/mcp');
+  await page.locator('[data-slot="preview-note"]', { hasText: 'one of P9\'s own' }).waitFor({ timeout: 15000 });
+  assert.equal(await at(`http://127.0.0.1:${mcp}/mcp`), false);
+  if (process.env.CI !== 'true') { await page.waitForTimeout(400); console.log('P9_SHOT local-page-own-port ' + (await page.screenshot()).toString('base64')); }
 });
 
 test('Server mode: a start removes askpass files left over an hour by a stopped window, and nothing else', async (t) => {

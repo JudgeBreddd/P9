@@ -1,11 +1,13 @@
 // U11 macro preview on a remote P9 (SECURITY.md § Macros S9). Both ends of one small protocol: a connection's first line is
 // `host port`; the daemon answers one line, `ok` (joined to that host and port on its machine), `down` (nothing listens
-// there) or `refused` (no saved macro's preview address is that host and port), and after `ok` the bytes flow untouched.
+// there) or `refused` (not an address on that machine itself, or a port P9 listens on there), and after `ok` the bytes flow
+// untouched.
 //   previewSock(file, allowed, connect): the daemon's end, pv.sock (0600) in its state folder; the tunnel's third forward
-//     carries it. connect is net.connect (a test points it elsewhere, as here the page and the proxy share one machine).
+//     carries it. connect is joinHere (a test points it elsewhere, as here the page and the proxy share one machine).
 //   previewProxy(socket, host, port): the desktop's end, a SOCKS5 listener on 127.0.0.1 at a random port, set as the proxy
 //     of the preview's own session only (preview-ipc.mjs). It carries a connection to exactly that host and port, and only
-//     from this OS user (Linux). close() ends the listener and every connection it carried.
+//     from this OS user (Linux). out(client, ask, hold) takes a connection to anywhere else; without it that is refused.
+//     close() ends the listener and every connection it carried.
 //   askPreview(socket, host, port, signal): one connection that only asks: 'ok', 'down', 'refused', or null when nothing
 //     answered or signal was aborted.
 import net from 'node:net';
@@ -33,10 +35,15 @@ export const tie = (x, y) => x.on('error', () => y.destroy()).on('close', () => 
 const join = (a, b) => { a.pipe(b).pipe(a); tie(a, b); tie(b, a); };
 const LINE = /^(localhost|127\.0\.0\.1|::1) ([1-9]\d{0,4})$/;
 
-// allowed(host, port): a saved macro's preview address is exactly that host and port (macros.mjs previewAllowed).
+// The only hosts are LINE's three, and localhost is this machine by definition: no name is ever looked up, so no hosts file
+// or DNS answer can lead a connection off it. Both loopbacks are tried, as a server may listen on either.
+const LOOPBACK = [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }];
+const joinHere = (port, host) => net.connect({ port, host, autoSelectFamily: true, lookup: (_name, _options, done) => done(null, LOOPBACK) });
+
+// allowed(host, port): false for a port the daemon itself listens on (server.mjs).
 // The connection stays read while the check and the connect run: a paused socket never sees its peer leave,
 // so what comes is held (1 MiB at most) and a close meanwhile stops both.
-export function previewSock(file, allowed, connect = net.connect) {
+export function previewSock(file, allowed, connect = joinHere) {
   rmSync(file, { force: true }); // a daemon that died left it
   const listener = net.createServer(async (client) => {
     client.on('error', () => {});
@@ -117,7 +124,7 @@ export function socksRequest(client) {
   });
 }
 
-export function previewProxy(socket, host, port, uid = process.getuid?.()) {
+export function previewProxy(socket, host, port, uid = process.getuid?.(), out = null) {
   const open = new Set();
   const hold = (s) => { open.add(s); s.on('close', () => open.delete(s)); return s; };
   const listener = net.createServer(async (client) => {
@@ -126,7 +133,7 @@ export function previewProxy(socket, host, port, uid = process.getuid?.()) {
     const ask = await socksRequest(client);
     if (!ask) return client.destroy();
     if (!ask.connect) return client.end(reply(7));
-    if (ask.host !== host || ask.port !== port) return client.end(reply(2));
+    if (ask.host !== host || ask.port !== port) return out ? out(client, ask, hold) : client.end(reply(2));
     const far = hold(net.connect(socket));
     far.on('error', () => client.destroy());
     far.write(host + ' ' + port + '\n');

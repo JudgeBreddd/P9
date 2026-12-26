@@ -52,7 +52,7 @@ export const INSTRUCTIONS = 'P9 Mission Control, for this chat. Call describe_mi
   + 'up to 5 MB under the chat\'s real folder, its temp folder or its attachments, copied when the turn ends. '
   + 'React may import only react and react-dom. A visual that throws shows its error, '
   + 'and the error comes back to you as one message; the user\'s comments come back as one message too. '
-  + 'To offer the user a web page, put its full https address alone in a fenced block whose info string is web-page: P9 shows the whole address with a button, '
+  + 'To offer the user a web page, put its full https address, or one on this machine\'s localhost (http://localhost:5173/), alone in a fenced block whose info string is web-page: P9 shows the whole address with a button, '
   + 'and nothing loads until the user opens it. You cannot open or read that page; never put private text in the address.';
 
 const hashField = { type: 'string', description: 'The file\'s hash from a resource read or the last write. A file changed since is reported as hash-conflict, not overwritten.' };
