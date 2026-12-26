@@ -2477,6 +2477,31 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
   entry holds then.
 
+## Web pages
+
+A web page can open in a tab beside the chat (`p9:web-page`, sender checked as the window's own page). The page is not trusted.
+
+- **Its box.** Its own view: sandbox on, no preload, a session of its own that starts empty at each open and is cleared when it ends.
+  One page is live at a time. It ends with its tab, when another opens, and on a reload or crash of the window's page. The page
+  cannot reach P9's window, its bridge, its cookies or its files.
+- **Who opens it.** Only your click loads a page: Open here on an agent's offer, Open beside the chat in the question about a link,
+  Load or Reload in the tab. An agent offers a page with a `web-page` block in its reply. The offer shows the whole address, never a title
+  in its place, and P9 fetches and looks up nothing for it. No agent tool, macro or artifact opens, reads or pictures a page. A tab kept over a
+  window reload comes back unloaded.
+- **What an offer can carry.** An agent can write private text into an address, and opening it sends that to the site. The
+  whole address shows so you can see it first; nothing else stops it.
+- **The address.** `https` only, no user or password in it, 2048 characters at most, nothing invisible. P9 draws it above the page, whole, with
+  the site's name in bold, and it follows every move of the page. A name in another alphabet reads `xn--`. A certificate error stops the page, with no way past it here.
+- **Your home network.** All the page's connections go through a proxy inside P9 (`web-proxy.mjs`, 127.0.0.1, a random port). It looks each name
+  up itself, refuses it if any answer is not a public address, and connects to the address it checked, so a name that changes where it
+  leads gets nowhere. Refused: this computer, private, link-local and Tailscale addresses, every network this computer is on now, and
+  names such as `nas`, `.local` and `.lan`. Calls (WebRTC) cannot send past the proxy.
+- **Refused without a question.** Every permission, full screen, popups, downloads, dialogs, client certificates, and anything that is not https.
+- **Not covered.** Your router's own public address is not known here, so it is not refused. A page can make this computer look up a name
+  (DNS prefetch) without connecting to it, and can open the print dialog. Another program on this computer can use the proxy while a page is open; it
+  reaches only public addresses there.
+- **Where it loads.** Always from the computer you sit at, also on a remote P9. A phone or a browser opens the link in its own browser.
+
 ## Quick note
 - One plain-text note per chat, at most 20,000 characters, in the daemon's own database (`prefs`, key
   `quick-note:<chat>`), deleted with the chat. It is not an event in the chat's history: search, memory and the chat's

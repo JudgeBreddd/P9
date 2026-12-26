@@ -8,7 +8,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
 import { PREVIEW_WHY } from "../macro-rules.mjs"
-import { reachedOver, shown, underDialog } from "./over-view"
+import { placeOf, watchPlace } from "./over-view"
 import { panelTabs } from "./panel-tabs.mjs"
 
 export type PreviewAt = { url: string; name: string }
@@ -32,34 +32,18 @@ function usePreview(at: { url: string }, tab?: Tab) {
     const el = area.current
     if (!ask || !el || error) return
     // The first ask after opening, or after Reload, loads the page; any other loads it only if it is not the live one.
-    let sent = "", frame = 0, live = true, reload = !tab || reloads > 0 || (tab.n ?? 0) > opened
-    const place = () => {
-      const r = shown(el)
-      // A dialog the panel is drawn in (the cards' drawer at phone width) does not cover it.
-      // While the side panel is dragged wider or narrower it steps aside too, or it would take the pointer.
-      const covered = underDialog(el) || reachedOver(el, r) || !!document.querySelector("[data-separator=active]")
-      const visible = r.width > 0 && r.height > 0 && !covered
-      const p: Ask = visible ? { visible, url: at.url, x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height), ...(reload && { reload }) } : { visible: false }
+    let sent = "", live = true, reload = !tab || reloads > 0 || (tab.n ?? 0) > opened
+    const stop = watchPlace(el, () => {
+      const { visible, ...where } = placeOf(el)
+      const p: Ask = visible ? { visible, url: at.url, ...where, ...(reload && { reload }) } : { visible }
       const key = JSON.stringify(p)
       if (key === sent) return // a redraw that moved nothing asks nothing
       sent = reload ? "" : key
       if (visible) { reload = false; held = tab ?? null; opened = Math.max(opened, tab?.n ?? 0) }
       ask(p).then((a) => a, () => ({ error: "preview-url-refused" })).then((a) => { if (live && a?.error) setError(a.error) })
-    }
-    const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(place) }
-    const size = new ResizeObserver(soon), page = new MutationObserver(soon)
-    size.observe(el)
-    page.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden", "data-state", "data-separator"] })
-    window.addEventListener("resize", soon)
-    window.addEventListener("scroll", soon, true)
-    // A popup or notice reaches its place as its entry animation ends, after the last change to the page.
-    window.addEventListener("transitionend", soon, true)
-    window.addEventListener("animationend", soon, true)
-    place()
+    })
     return () => {
-      live = false; cancelAnimationFrame(frame); size.disconnect(); page.disconnect()
-      window.removeEventListener("resize", soon); window.removeEventListener("scroll", soon, true)
-      window.removeEventListener("transitionend", soon, true); window.removeEventListener("animationend", soon, true)
+      live = false; stop()
       if (!tab || held) void ask({ visible: false }).catch(() => {}) // a closed tab's page has already ended
     }
   }, [ask, at.url, error, reloads]) // eslint-disable-line react-hooks/exhaustive-deps
