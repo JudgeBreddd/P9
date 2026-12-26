@@ -306,25 +306,26 @@ test('/next: on a phone, turning it or a late row keeps the line being read, and
   await page.getByRole('button', { name: 'Open threads sidebar' }).waitFor();
   const dialog = page.locator('[data-slot="github-reference"]'), view = dialog.locator('[data-slot="pr-scroll"]'), tab = (name) => dialog.getByRole('tab', { name });
   await pr(); await tab('Diff').click(); await dialog.locator('[data-file="src/list.js"]').waitFor();
-  const line = dialog.locator('[data-file="src/list.js"] [data-line="9"]');
+  const line = dialog.locator('[data-file="src/price.js"] [data-line="20"]');
   // How far the line is under the row of tabs, once nothing moves.
   const under = () => page.evaluate(async () => {
-    const d = document.querySelector('[data-slot="github-reference"]'), at = () => d.querySelector('[data-file="src/list.js"] [data-line="9"]').getBoundingClientRect().top - d.querySelector('[role="tablist"]').getBoundingClientRect().bottom;
+    const d = document.querySelector('[data-slot="github-reference"]'), at = () => d.querySelector('[data-file="src/price.js"] [data-line="20"]').getBoundingClientRect().top - d.querySelector('[role="tablist"]').getBoundingClientRect().bottom;
     for (let was = NaN, same = 0; same < 5;) { await new Promise((r) => setTimeout(r, 50)); const now = at(); same = Math.abs(now - was) < 0.5 ? same + 1 : 0; was = now; }
     return at();
   });
-  await view.evaluate((v) => { const d = v.closest('[data-slot="github-reference"]'); v.scrollTop += d.querySelector('[data-file="src/list.js"] [data-line="9"]').getBoundingClientRect().top - 120; });
-  const was = await under(); assert.ok(was > 40 && was < 120, `under the tabs: ${was}`);
+  await view.evaluate((v) => { const d = v.closest('[data-slot="github-reference"]'); v.scrollTop += d.querySelector('[data-file="src/price.js"] [data-line="20"]').getBoundingClientRect().top - d.querySelector('[role="tablist"]').getBoundingClientRect().height - 16; });
+  const was = await under(); assert.ok(was >= 0 && was < 20, `the first line under the tabs: ${was}`);
   // Rows above the tabs that come late, as the review's do.
   await view.evaluate((v) => v.firstElementChild.prepend(Object.assign(document.createElement('div'), { id: 'late', style: 'height: 160px' })));
   assert.ok(Math.abs(await under() - was) <= 2, `a late row moved the line from ${was} to ${await under()}`);
   await page.evaluate(() => document.getElementById('late').remove()); assert.ok(Math.abs(await under() - was) <= 2, 'nor when it goes');
-  // Turned, and turned back: other boxes scroll in the two, and the line stays in view.
+  // Turned, and turned back: other boxes scroll in the two, and the line stays in view, not under what is over it.
   for (const [width, height] of [[844, 390], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await page.waitForFunction((phone) => !!document.querySelector('[data-slot="github-reference"] [data-flow]') === phone, width < 640);
     const now = await under(); await shot(`phone-pr-turned-${width}`);
     assert.ok(Math.abs(now - was) <= 40, `${width} wide: the line went from ${was} to ${now} under the tabs`);
+    assert.ok(await line.evaluate((l) => { const b = l.getBoundingClientRect(); return l.contains(document.elementFromPoint(b.left + 60, b.top + b.height / 2)); }), `${width} wide: the line shows`);
   }
   // Refused with the header scrolled away: the reason is on the screen, once.
   const seen = async (slot) => { const it = dialog.locator(`[data-slot="${slot}"]`); await it.waitFor(); assert.equal(await it.count(), 1, slot); const b = await it.boundingBox(); assert.ok(b.y > 40 && b.y + b.height < 844, `${slot} is in view: ${JSON.stringify(b)}`); };

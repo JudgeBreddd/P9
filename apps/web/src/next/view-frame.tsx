@@ -31,19 +31,27 @@ export function useFlow() {
 /** What is being read stays in view when a window crosses that width (a phone is turned): another box scrolls from then on.
     panel: the content under the row of tabs. */
 export function useSamePlace(flow: boolean, panel: React.RefObject<HTMLElement | null>) {
-  const was = React.useRef(flow), kept = React.useRef<{ node: Element; under: number } | null>(null)
+  const kept = React.useRef<{ node: Element; under: number } | null>(null), wait = React.useRef(0)
   const scroller = () => panel.current?.closest("[data-keep-scroll]")
   const edge = () => panel.current?.parentElement?.querySelector('[role="tablist"]')?.getBoundingClientRect().bottom ?? 0
-  if (was.current !== flow) { // read while the page still has the old box
-    was.current = flow
-    const box = scroller(), top = edge(), rows = box ? marksIn(box, panel.current).map(({ node }) => ({ node, under: node.getBoundingClientRect().top - top })) : []
-    kept.current = rows.find((r) => r.under >= 0) ?? rows[0] ?? null
-  }
+  // The first row under the tabs, read once a scroll rests: at the turn itself the page is already laid out for the new width.
+  React.useEffect(() => {
+    const read = () => {
+      const box = scroller(), top = edge()
+      kept.current = box ? marksIn(box, panel.current).map(({ node }) => ({ node, under: node.getBoundingClientRect().top - top })).find((r) => r.under >= 0) ?? null : null
+    }
+    const onScroll = (e: Event) => { if (e.target !== scroller()) return; window.clearTimeout(wait.current); wait.current = window.setTimeout(read, 100) }
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true })
+    return () => { window.clearTimeout(wait.current); document.removeEventListener("scroll", onScroll, true) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const was = React.useRef(flow)
   React.useLayoutEffect(() => {
+    if (was.current === flow) return
+    was.current = flow
+    window.clearTimeout(wait.current) // the turn's own scroll
     const box = scroller(), at = kept.current
-    kept.current = null
-    // Twice: the row of tabs moves too, until it reaches the top.
-    if (box && at) for (let i = 0; i < 2; i++) box.scrollTop += at.node.getBoundingClientRect().top - edge() - at.under
+    // Twice: the row of tabs moves too, until it reaches the top. Never over the box's own top, where it could not be seen.
+    if (box && at?.node.isConnected) for (let i = 0; i < 2; i++) box.scrollTop += at.node.getBoundingClientRect().top - Math.max(edge() + at.under, box.getBoundingClientRect().top)
   }, [flow]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
