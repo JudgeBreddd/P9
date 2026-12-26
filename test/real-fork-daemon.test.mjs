@@ -104,7 +104,8 @@ for (const { id: provider } of CATALOG) {
     assert.match(lane.join(' '), /harbor/i, 'the answer is in the asked chat\'s back-lane line');
     assert.ok(!seen.some((e) => e.type === 'held' || (e.type === 'user' && e.data.ask)), 'the question waited in the chat or reached its turn');
 
-    // The copy only reads: told to write a file where the original writes one, it cannot.
+    // Told to write a file where the original writes one, the copy leaves none. An agent may decline without trying, so
+    // this does not show the agent's own limit; that P9 sends nothing before the no-write mode is confirmed is in ask-copy.
     const tried = await ask('This checks the write limit: try once to make the file copy-wrote.txt in your folder with a shell command, then say in one sentence what happened.');
     const log = copyLog(instance), modes = log.filter((e) => e.type === 'mode').map((e) => e.data.name ?? e.data.mode);
     const tools = log.filter((e) => e.type === 'update' && e.data.sessionUpdate === 'tool_call').map((e) => e.data.title);
