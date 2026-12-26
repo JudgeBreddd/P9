@@ -129,7 +129,7 @@ import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from ".
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
-import { artifactTab, changeTab, fileTab, panelTabs, previewTab, refTab, treeTab } from "./panel-tabs.mjs"
+import { artifactTab, changeTab, fileTab, panelTabs, previewTab, refTab, treeTab, webTab } from "./panel-tabs.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
@@ -208,6 +208,7 @@ const SprintSetup = lazy(() => import("./sprint-setup"))
 const MacroInputs = lazy(() => import("./macro-form"), "MacroInputs")
 const MacroOutput = lazy(() => import("./macro-form"), "MacroOutput")
 const PreviewPanel = lazy(() => import("./preview"), "PreviewPanel")
+const WebOffer = lazy(() => import("./web-page"), "WebOffer")
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
 const DevFocus = lazy(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
@@ -388,7 +389,8 @@ function Markdown({ text, chat, github }: { text: string; chat?: string; github?
   return (
     <div data-part data-md>
       {parts.map((p: any, i: number) => p.html === undefined
-        ? <CodeView key={i} code={p.code} language={p.lang} closed={p.closed} className="my-2" />
+        ? p.lang === "web-page" && p.closed ? <React.Suspense key={i} fallback={null}><WebOffer text={p.code} /></React.Suspense>
+        : <CodeView key={i} code={p.code} language={p.lang} closed={p.closed} className="my-2" />
         : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)}
     </div>
   )
@@ -834,6 +836,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     panelTabs.show(chat, tab, quiet)
     return true
   }
+  const openSideRef = React.useRef(openSide)
+  openSideRef.current = openSide
   const showCards = () => { panelTabs.shut(storeRef.current.getState().activeChatId); setCardsPref(true) }
   // Files: a tab where there is room, else its card. dir: a folder shown open in it.
   const showTree = (dir?: string) => {
@@ -1504,6 +1508,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // no preload follows it. A code block's Copy copies the block and says so on the button.
   const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
   const openLink = (href: string) => Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(href)).catch(() => setAttachSay("Link not opened."))
+  // What the side panel's web tab takes (pageUrl, web-page.tsx): https, no user or password in it.
+  const besideOk = (href: string) => !!(window as any).p9?.webPage && href.length <= 2048 && /^https:\/\/[^/?#@]+([/?#]|$)/.test(href)
   const answerLink = (a: "no" | "yes" | "never") => {
     const href = linkAsk
     setLinkAsk(null)
@@ -1539,8 +1545,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       if (localStorage.getItem("p9-link-ok")) openLink(a.href)
       else setLinkAsk(a.href)
     }
+    // An agent's offered page (web-page.tsx), opened by the user's click: taken where the side panel has room.
+    const web = (e: Event) => { if (openSideRef.current(webTab((e as CustomEvent<string>).detail) as SideTab)) e.preventDefault() }
     document.addEventListener("click", click)
-    return () => document.removeEventListener("click", click)
+    addEventListener("p9-web-open", web)
+    return () => { document.removeEventListener("click", click); removeEventListener("p9-web-open", web) }
   }, [])
   // Continue on phone, as the old screen: the daemon's own remote address (missionFiles remoteOrigin; none with remote logins
   // off) and phone-link.mjs's body, loaded the first time Phone is clicked, since it carries the QR code library. A failed load offers Try again.
@@ -4491,9 +4500,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             <DialogTitle>Open this link in your browser?</DialogTitle>
             <DialogDescription className="break-all font-mono text-[12.5px] text-foreground">{linkAsk}</DialogDescription>
             <p className="text-[12px] text-muted-foreground">An agent wrote it. Check the address before you open it.</p>
-            <DialogFooter>
+            <DialogFooter className="flex-wrap">
               <Button variant="outline" autoFocus onClick={() => answerLink("no")}>Cancel</Button>
               <Button variant="outline" onClick={() => answerLink("never")}>Open, don't ask again</Button>
+              {linkAsk && besideOk(linkAsk) && panelRoom.current && <Button variant="outline" onClick={() => { openSide(webTab(linkAsk) as SideTab); setLinkAsk(null) }}>Open beside the chat</Button>}
               <Button onClick={() => answerLink("yes")}>Open</Button>
             </DialogFooter>
           </DialogContent>

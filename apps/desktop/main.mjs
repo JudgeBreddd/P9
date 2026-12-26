@@ -42,6 +42,7 @@ import { PET_NAME, addPet } from './pet-files.mjs';
 import { devErrorPage, inlineHashes, assets, fileOf } from './served-pages.mjs';
 import { sendIpc } from './send-ipc.mjs';
 import { previewIpc } from './preview-ipc.mjs';
+import { webPages } from './web-page.mjs';
 import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
@@ -1372,6 +1373,7 @@ export async function createDesktop({ state, open } = {}) {
     }
   });
   previewIpc(outer);
+  webPages(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
   ipcMain.handle('p9:settings', async (event, ...args) => {
     // The loaded page: /next's Settings (which sends the whole object back).
