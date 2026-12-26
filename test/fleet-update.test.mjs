@@ -1,0 +1,141 @@
+// One press updates every linked machine (apps/server/fleet-update.mjs): the approval, the order and what each machine does,
+// with machines that link directly to each other and an engine that updates by a word.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { createFleetUpdate } from '../apps/server/fleet-update.mjs';
+
+const NEW = { stable: '0.3.0', nightly: '0.4.0-beta.1' };
+// fails: what the engine ends with on this machine instead of the new version.
+function fleet(specs, time = { now: 1_000_000 }) {
+  const all = {}, log = [], released = new Set(['0.3.0', '0.4.0-beta.1']);
+  const make = (id) => {
+    const m = all[id], programs = m.programs;
+    m.update = createFleetUpdate({ db: m.db, self: () => id, version: m.version, nightly: () => m.nightly ?? false, now: () => time.now,
+      links: () => Object.keys(all).filter((k) => k !== id).map((k) => ({ machineId: k, name: k, origin: 'https://' + k })),
+      ask: async (to, body) => (!all[to].on ? { status: 503, body: { error: 'peer-unreachable' } } : all[to].old ? { status: 401, body: { error: 'login-required' } }
+        : (({ status, ...rest }) => ({ status, body: rest }))(all[to].update.answer(structuredClone(body)))),
+      spread: () => m.sync(), newest: async () => NEW, published: async (v) => released.has(v),
+      engine: { quiet: () => !m.window, state: (v) => (m.doing?.version === v ? m.doing.state : null),
+        start: async (v, pressed) => {
+          log.push(id + ' ' + v + (pressed ? ' pressed' : '')); m.starts++;
+          if (m.checkout) return { state: 'skipped', error: 'local-changes' };
+          m.doing = { version: v, state: { state: 'building' } };
+        } },
+      programs: { ids: ['claude'], newest: async () => '2.1.0', read: async () => (programs.claude ? { version: programs.claude } : { error: 'not-installed' }),
+        update: async () => { m.ran = (m.ran ?? 0) + 1; if (!m.stuck) programs.claude = '2.1.0'; return { version: programs.claude }; } } });
+  };
+  for (const [id, spec] of Object.entries(specs)) {
+    const m = all[id] = { on: true, starts: 0, version: '0.2.0', programs: { claude: '2.0.0' }, db: new DatabaseSync(':memory:'), ...spec };
+    m.sync = async () => { for (const [k, o] of Object.entries(all)) if (k !== id && m.on && o.on && !o.old && !m.old) { o.update.receive(structuredClone(m.update.send()), id); m.update.receive(structuredClone(o.update.send()), k); } };
+    // The engine's end: the new version answers, on the same database, or it says how it ended.
+    m.finish = () => { if (m.fails) { m.doing.state = { state: m.fails, error: 'not-healthy' }; return; } m.version = m.doing.version; m.doing = null; make(id); };
+    make(id);
+  }
+  const settle = async (rounds = 6) => { for (let i = 0; i < rounds; i++) { time.now += 1500; for (const m of Object.values(all)) if (m.on) await m.update.tick(); } };
+  return { all, log, settle, time };
+}
+const stateOf = (m, on, product = 'p9') => m.update.view().machines.find((x) => x.id === on).products[product]?.state;
+
+test('one other machine goes first, then the rest together, and the machine that was pressed last', async () => {
+  const { all: { a, b, c }, log, settle } = fleet({ a: {}, b: {}, c: {} });
+  assert.equal((await a.update.start('p9')).status, 202);
+  await settle(); assert.deepEqual(log, ['b 0.3.0']);
+  await b.sync(); await settle(); assert.deepEqual(log, ['b 0.3.0'], 'the first passes the approval to nobody');
+  b.finish(); await settle(); assert.deepEqual(log, ['b 0.3.0', 'c 0.3.0']);
+  c.finish(); await settle(); assert.deepEqual(log, ['b 0.3.0', 'c 0.3.0', 'a 0.3.0 pressed']);
+  a.finish(); await settle();
+  assert.equal(a.update.view().press.phase, 'done');
+  assert.deepEqual([a.version, b.version, c.version], ['0.3.0', '0.3.0', '0.3.0']);
+});
+
+test('a first machine that goes back stops the rest, also at a later sync', async () => {
+  const { all: { a, b, c }, log, settle } = fleet({ a: {}, b: { fails: 'rolled-back' }, c: {} });
+  await a.update.start('p9'); await settle(); b.finish(); await settle();
+  assert.deepEqual(a.update.view().press, { phase: 'stopped', first: 'b', error: 'not-healthy', state: 'rolled-back' });
+  await a.sync(); await b.sync(); await c.sync(); await settle();
+  assert.deepEqual(log, ['b 0.3.0']);
+  assert.equal(c.update.view().approved.p9, undefined);
+});
+
+test('one failure among the rest stops nobody', async () => {
+  const { all: { a, b, c, d }, settle } = fleet({ a: {}, b: {}, c: { fails: 'failed' }, d: {} });
+  await a.update.start('p9'); await settle(); b.finish(); await settle(); c.finish(); d.finish(); await settle();
+  assert.equal(stateOf(a, 'c'), 'failed'); assert.equal(d.version, '0.3.0'); assert.equal(a.starts, 1);
+});
+
+test('a machine that was off catches up at its first sync, with no second press', async () => {
+  const { all: { a, b, c }, log, settle } = fleet({ a: {}, b: {}, c: { on: false } });
+  await a.update.start('p9'); await settle(); b.finish(); await settle(); a.finish(); await settle();
+  assert.equal(c.starts, 0);
+  c.on = true; await c.sync(); await settle(); assert.equal(log.at(-1), 'c 0.3.0');
+});
+
+test('alone, this machine updates and the others follow', async () => {
+  const { all: { a, b }, log, settle } = fleet({ a: {}, b: { on: false } });
+  await a.update.start('p9'); await settle(); assert.deepEqual(log, ['a 0.3.0 pressed']);
+  a.finish(); b.on = true; await b.sync(); await settle(); assert.equal(b.starts, 1);
+});
+
+test('a machine that already has the version is not restarted, and one on Nightly gets Nightly\'s', async () => {
+  const { all: { a, b, c }, settle, log } = fleet({ a: {}, b: { version: '0.3.0' }, c: { nightly: true } });
+  await a.update.start('p9'); await settle(); assert.deepEqual(log, ['c 0.4.0-beta.1']);
+  c.finish(); await settle(); assert.equal(b.starts, 0); assert.equal(a.starts, 1);
+});
+
+test('a machine with a window open goes first only when no other can, and Later there passes the turn on', async () => {
+  const { all: { a, b, c }, log, settle } = fleet({ a: {}, b: { window: true }, c: {} });
+  await a.update.start('p9'); await settle(); assert.deepEqual(log, ['c 0.3.0']);
+  const two = fleet({ a: {}, b: { window: true } });
+  await two.all.a.update.start('p9'); await two.settle(); two.all.b.doing.state = { state: 'later' }; await two.settle();
+  assert.deepEqual(two.log, ['b 0.3.0', 'a 0.3.0 pressed']);
+  assert.ok(b && c);
+});
+
+test('a first machine that never comes back stops the press after a while', async () => {
+  const { all: { a, b, c }, settle, time } = fleet({ a: {}, b: {}, c: {} });
+  await a.update.start('p9'); await settle(); b.on = false; time.now += 16 * 60_000; await settle(2);
+  assert.equal(a.update.view().press.error, 'no-answer'); assert.equal(c.starts, 0);
+});
+
+test('the order goes on after the pressed machine itself restarts', async () => {
+  const { all: { a, b, c }, settle } = fleet({ a: {}, b: {}, c: {} });
+  await a.update.start('p9'); await settle();
+  a.doing = { version: '0.2.0' }; a.finish(); // the same version again, on the same database
+  b.finish(); await settle(); assert.equal(c.starts, 1);
+});
+
+test('a P9 from before this is named, not asked again and again to update', async () => {
+  const { all: { a }, settle } = fleet({ a: {}, b: { old: true } });
+  await a.update.start('p9'); await settle();
+  assert.equal(a.update.view().machines[1].old, true); assert.equal(a.starts, 1);
+});
+
+test('a checkout with local changes is skipped and says why', async () => {
+  const { all: { a, b, c }, settle } = fleet({ a: {}, b: {}, c: { checkout: true } });
+  await a.update.start('p9'); await settle(); b.finish(); await settle();
+  assert.deepEqual((({ state, error }) => ({ state, error }))(a.update.view().machines[2].products.p9), { state: 'skipped', error: 'local-changes' });
+  assert.equal(c.starts, 1); assert.equal(a.starts, 1);
+});
+
+test('an agent program updates on every machine at once; one without it is left alone, one that did not move says so', async () => {
+  const { all: { a, b, c, d }, settle } = fleet({ a: {}, b: { programs: {} }, c: { stuck: true }, d: { on: false } });
+  await a.update.start('claude'); await settle(); await a.sync(); await settle();
+  assert.equal(a.programs.claude, '2.1.0'); assert.equal(b.ran, undefined); assert.equal(c.ran, 1, 'tried once, not at every round');
+  await a.sync(); await a.update.refresh();
+  assert.equal(stateOf(a, 'b', 'claude'), 'not-installed'); assert.equal(stateOf(a, 'c', 'claude'), 'failed');
+  d.on = true; await a.sync(); await settle(); assert.equal(d.programs.claude, '2.1.0');
+  assert.equal(a.starts, 0, 'P9 itself was not pressed');
+});
+
+test('a link can approve a published release and nothing more', async () => {
+  const { all: { b }, settle } = fleet({ a: {}, b: {} });
+  const row = (more) => ({ product: 'p9', stable: '0.3.0', nightly: null, at: 5, by: 'a', ...more });
+  for (const body of [{ command: 'x' }, { first: row(), url: 'x' }, { first: row({ product: 'claude' }) }, [], null, 'x']) assert.equal(b.update.answer(body).status, 400);
+  for (const bad of [{ stable: '../../x' }, { stable: 'https://x' }, { product: '__proto__' }, { at: 9e15 }, { by: '<b>' }]) assert.equal(b.update.receive({ rows: [row(bad)] }, 'a'), 0);
+  b.update.receive({ rows: [row({ stable: '9.9.9' })] }, 'a'); await settle();
+  assert.equal(b.starts, 0); assert.equal(stateOf(b, 'b'), 'failed', 'a tag with no release is not fetched');
+  b.update.receive({ rows: [row({ stable: '0.1.0', at: 6 })] }, 'a'); await settle(); assert.equal(b.starts, 0, 'never an older one');
+  b.update.receive({ here: { p9: { state: '<img>', version: 'x' }, claude: { state: 'failed', error: 'No Such/Code', version: '2.0.0', extra: 1 } } }, 'a');
+  assert.deepEqual(b.update.view().machines[1].products, { claude: { state: 'failed', version: '2.0.0' } });
+});

@@ -1,0 +1,242 @@
+// One press updates every linked machine (SECURITY.md § Linked machines, Updates). The press is kept as an approval, one row
+// a product: which versions were the newest then (Stable's and Nightly's), when and on which machine. It names no command,
+// address or file. Each machine acts on the approval by itself: it picks the version for its own channel, checks that it is
+// a published release newer than its own, and downloads it. An approval goes along with the link's sync, so a machine that
+// was off catches up when it is back.
+// P9 has an order, kept by the machine that was pressed (the press below):
+//   first:   one other machine, which gets the approval held: it acts on it and passes it to nobody.
+//   rest:    the first answers on the new version, so the approval is let go and all others act at the same time.
+//   self:    those that were on are done or gave up, so this machine updates, last.
+//   stopped: the first failed or went back. The approval stays held, so nothing else is touched.
+// The press is in the database, so the order goes on after this machine's own restart. Agent programs have no order.
+import { newer } from './update.mjs';
+
+const DAY = 86_400_000, GONE_MS = 15 * 60_000, FRESH_MS = 20_000;
+const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?$/, BY = /^[\w-]{1,64}$/, CODE = /^[a-z][a-z0-9-]{0,59}$/;
+// A machine's state for one product. busy: worth waiting for. The rest have ended, or wait for a person there.
+const BUSY = new Set(['waiting', 'downloading', 'building', 'waiting-turns', 'restarting', 'asking']);
+const ENDED_BADLY = new Set(['failed', 'rolled-back', 'skipped']);
+const STATES = new Set([...BUSY, ...ENDED_BADLY, 'current', 'behind', 'later', 'waiting-open', 'not-installed']);
+
+// self(): this machine's id. links(): the linked machines, [{ machineId, name, origin }]. ask(id, body): this module's answer()
+// on that machine, { status, body }. spread(): sync with every machine. version: this P9's. nightly(): this machine's channel.
+// newest(): { stable, nightly }, the newest published releases. published(version): whether it is one.
+// engine: { quiet(): it can start with nobody's answer, start(version, pressed), state(version): { state, error, turns } or null }.
+// programs: { ids, read(id): { version, error }, update(id): { version, error }, newest(id) }.
+export function createFleetUpdate({ db, self, links, ask, spread, version, nightly, newest, published, engine, programs, changed = () => {}, now = Date.now }) {
+  db.exec(`CREATE TABLE IF NOT EXISTS fleet_updates (product TEXT PRIMARY KEY, stable TEXT, nightly TEXT, at INTEGER NOT NULL, by TEXT NOT NULL,
+      held INTEGER NOT NULL, result TEXT);
+    CREATE TABLE IF NOT EXISTS fleet_press (id INTEGER PRIMARY KEY CHECK (id = 1), press TEXT NOT NULL);`);
+  const PRODUCTS = ['p9', ...programs.ids];
+  const rowOf = (product) => db.prepare('SELECT * FROM fleet_updates WHERE product = ?').get(product);
+  const rows = () => db.prepare('SELECT * FROM fleet_updates').all();
+  const put = (r, held) => db.prepare('INSERT OR REPLACE INTO fleet_updates (product, stable, nightly, at, by, held, result) VALUES (?, ?, ?, ?, ?, ?, NULL)')
+    .run(r.product, r.stable, r.nightly, r.at, r.by, held ? 1 : 0);
+  const press = () => { const kept = db.prepare('SELECT press FROM fleet_press').get(); return kept ? JSON.parse(kept.press) : null; };
+  const keep = (p) => { db.prepare('INSERT OR REPLACE INTO fleet_press (id, press) VALUES (1, ?)').run(JSON.stringify(p)); changed(); };
+  const heard = new Map(); // machine id -> { at, here } or { at, old: true }: what it last said of itself
+  const has = new Map(); // program id -> { version, error }, read at start, on a look and after an update
+  const running = new Set();
+
+  // The version an approval means on this machine: Nightly's only when it follows Nightly and that one is the newer.
+  const target = (r) => (nightly() && r.nightly && (!r.stable || newer(r.nightly, r.stable)) ? r.nightly : r.stable);
+  const needs = (r) => { const to = target(r); return !!to && newer(to, version); };
+  const resultOf = (r) => { try { return JSON.parse(r.result); } catch { return null; } };
+  const settle = (r, result) => { db.prepare('UPDATE fleet_updates SET result = ? WHERE product = ? AND at = ?').run(JSON.stringify(result), r.product, r.at); changed(); };
+
+  function ownP9() {
+    const r = rowOf('p9'), base = { version, nightly: nightly(), quiet: engine.quiet() };
+    if (!r || !needs(r)) return { ...base, state: 'current' };
+    return { ...base, ...(resultOf(r) ?? engine.state(target(r)) ?? { state: 'waiting' }), to: target(r), at: r.at };
+  }
+  function ownProgram(id) {
+    const r = rowOf(id), mine = has.get(id) ?? {};
+    if (mine.error === 'not-installed') return { version: null, state: 'not-installed' };
+    const base = { version: mine.version ?? null };
+    if (running.has(id)) return { ...base, state: 'downloading' };
+    if (!r || (mine.version && !newer(r.stable, mine.version))) return { ...base, state: 'current' };
+    return { ...base, ...(resultOf(r) ?? { state: 'waiting' }), to: r.stable, at: r.at };
+  }
+  const here = () => Object.fromEntries(PRODUCTS.map((p) => [p, p === 'p9' ? ownP9() : ownProgram(p)]));
+
+  // Only known fields of the right shape from another machine: what is shown of it comes from here.
+  function clean(told) {
+    if (!told || typeof told !== 'object' || Array.isArray(told)) return null;
+    const out = {};
+    for (const product of PRODUCTS) {
+      const s = Object.hasOwn(told, product) ? told[product] : null;
+      if (!s || typeof s !== 'object' || !STATES.has(s.state)) continue;
+      const one = { state: s.state, version: typeof s.version === 'string' && VERSION.test(s.version) ? s.version : null };
+      if (typeof s.to === 'string' && VERSION.test(s.to)) one.to = s.to;
+      if (typeof s.error === 'string' && CODE.test(s.error)) one.error = s.error;
+      if (Number.isSafeInteger(s.turns) && s.turns >= 0 && s.turns < 10_000) one.turns = s.turns;
+      if (Number.isSafeInteger(s.at)) one.at = s.at;
+      for (const flag of ['nightly', 'quiet']) if (typeof s[flag] === 'boolean') one[flag] = s[flag];
+      out[product] = one;
+    }
+    return out;
+  }
+  const hear = (id, told) => { const said = clean(told); if (said) heard.set(id, { at: now(), here: said }); };
+
+  // An approval from another machine. held: this machine is the first, so it passes the approval to nobody.
+  function take(r, held) {
+    if (!r || typeof r !== 'object' || !PRODUCTS.includes(r.product) || !Number.isSafeInteger(r.at) || r.at < 0 || r.at > now() + DAY
+      || typeof r.by !== 'string' || !BY.test(r.by) || ![r.stable, r.nightly].every((v) => v === null || (typeof v === 'string' && VERSION.test(v)))) return false;
+    const was = rowOf(r.product);
+    if (was && was.at === r.at && was.by === r.by) {
+      // Let go by the machine that was pressed: the first may pass it on now.
+      if (!was.held || held) return false;
+      db.prepare('UPDATE fleet_updates SET held = 0 WHERE product = ?').run(r.product);
+      return true;
+    }
+    if (was && (was.at > r.at || (was.at === r.at && was.by > r.by))) return false;
+    put(r, held);
+    return true;
+  }
+  const sendable = () => rows().filter((r) => !r.held).map(({ product, stable, nightly, at, by }) => ({ product, stable, nightly, at, by }));
+  // What goes along with a sync, and with an answer to ask().
+  const send = () => ({ rows: sendable(), here: here() });
+  // -> how many approvals were news here, for the caller to pass on.
+  function receive(told, from) {
+    if (!told || typeof told !== 'object' || Array.isArray(told)) return 0;
+    hear(from, told.here);
+    const news = Array.isArray(told.rows) && told.rows.length <= PRODUCTS.length ? told.rows.filter((r) => take(r, false)).length : 0;
+    if (news) { changed(); void tick(); }
+    return news;
+  }
+  // The link route: { } asks how this machine is, { first } is an approval for this machine alone. Nothing else is taken.
+  function answer(body) {
+    const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).join() : null;
+    if (keys !== '' && keys !== 'first') return { status: 400, error: 'request-refused' };
+    if (keys === 'first') {
+      if (body.first?.product !== 'p9') return { status: 400, error: 'request-refused' };
+      if (take(body.first, true)) { changed(); void tick(); }
+    }
+    return { status: 200, here: here() };
+  }
+
+  // Ask each machine that has an address how it is now; one without is heard at its own sync.
+  async function look(ids = links().filter((l) => l.origin).map((l) => l.machineId), body = {}) {
+    await Promise.allSettled(ids.map(async (id) => {
+      const res = await ask(id, body);
+      if (res.status === 200) hear(id, res.body?.here);
+      // Its P9 is from before this route, so its own door answered; 'unauthorized' is this route with a link that ended.
+      else if ([401, 403, 404, 405].includes(res.status) && res.body?.error !== 'unauthorized') heard.set(id, { at: now(), old: true });
+    }));
+  }
+  const lately = (id, ms = FRESH_MS) => { const h = heard.get(id); return h && now() - h.at <= ms ? h : null; };
+
+  // The next step of the press, if there is one to take.
+  async function order() {
+    const p = press(), r = rowOf('p9');
+    if (!p || ['stopped', 'done'].includes(p.phase)) return;
+    if (r?.at !== p.at || r.by !== self()) return db.prepare('DELETE FROM fleet_press').run(); // a later press, made elsewhere
+    const known = new Set(links().map((l) => l.machineId));
+    if (p.phase === 'first') {
+      if (!p.first) {
+        await look();
+        const wants = (id) => { const s = lately(id)?.here?.p9; const to = s && (s.nightly && r.nightly && (!r.stable || newer(r.nightly, r.stable)) ? r.nightly : r.stable); return !!to && newer(to, s.version ?? to); };
+        const able = links().filter((l) => l.origin && !p.passed.includes(l.machineId) && wants(l.machineId));
+        const first = able.find((l) => lately(l.machineId).here.p9.quiet) ?? able[0];
+        if (first) return keep({ ...p, first: first.machineId, since: now() });
+        db.prepare("UPDATE fleet_updates SET held = 0 WHERE product = 'p9'").run();
+        keep({ ...p, phase: 'rest', since: now() });
+        return spread();
+      }
+      if (!known.has(p.first)) return keep({ ...p, first: null, passed: [...p.passed, p.first] }); // unlinked meanwhile
+      const { product, stable, nightly: beta, at, by } = r;
+      await look([p.first], { first: { product, stable, nightly: beta, at, by } });
+      const said = heard.get(p.first), s = said?.here?.p9;
+      if (!said || now() - Math.max(said.at, p.since) > GONE_MS) return keep({ ...p, phase: 'stopped', error: 'no-answer' });
+      if (said.at < p.since || !s) return;
+      if (ENDED_BADLY.has(s.state) && s.at === r.at) return keep({ ...p, phase: 'stopped', error: s.error ?? s.state, state: s.state });
+      if (s.state === 'later' || s.state === 'waiting-open') return keep({ ...p, first: null, passed: [...p.passed, p.first] });
+      if (s.state !== 'current') return;
+      db.prepare("UPDATE fleet_updates SET held = 0 WHERE product = 'p9'").run();
+      keep({ ...p, phase: 'rest', since: now() });
+      return spread();
+    }
+    if (p.phase === 'rest') {
+      await look();
+      // Busy ones are waited for, through their own restart too; one that is off, or waits for a person, is not.
+      const waits = links().some((l) => { const s = lately(l.machineId, GONE_MS)?.here?.p9; return s && BUSY.has(s.state); });
+      // The answer to the sync above comes first: until then a machine still says how it was before the approval.
+      if (waits || now() - p.since < 1000) return;
+      return keep({ ...p, phase: 'self' });
+    }
+    const s = ownP9();
+    if (s.state === 'current' || ENDED_BADLY.has(s.state)) keep({ ...p, phase: 'done' });
+  }
+
+  async function actP9() {
+    const r = rowOf('p9'), p = press();
+    if (!r || !needs(r) || resultOf(r) || running.has('p9')) return;
+    const pressed = p?.at === r.at && r.by === self();
+    if (pressed && p.phase !== 'self') return;
+    const to = target(r);
+    if (engine.state(to)) return; // under way, waiting for a person, or ended
+    running.add('p9');
+    try {
+      // Unknown (GitHub did not answer) is asked again at the next round; a version that is no release is never fetched.
+      const real = await published(to).catch(() => null);
+      if (real === null) return;
+      if (!real) return settle(r, { state: 'failed', error: 'not-a-release' });
+      const refused = await engine.start(to, pressed);
+      if (refused?.error) settle(r, { state: refused.state ?? 'failed', error: refused.error });
+    } finally { running.delete('p9'); changed(); }
+  }
+  async function actProgram(id) {
+    const r = rowOf(id);
+    if (!r || r.result || running.has(id)) return;
+    running.add(id);
+    try {
+      if (!has.has(id)) has.set(id, await programs.read(id));
+      const mine = has.get(id);
+      if (mine.error === 'not-installed' || (mine.version && !newer(r.stable, mine.version))) return;
+      changed();
+      const done = await programs.update(id);
+      has.set(id, done);
+      // The version read again decides: an update command can end well and change nothing.
+      settle(r, done.version && !newer(r.stable, done.version) ? { state: 'current' } : { state: 'failed', error: done.error ?? 'nothing-changed' });
+    } catch { settle(r, { state: 'failed', error: 'update-failed' }); } finally { running.delete(id); changed(); }
+  }
+
+  let ticking = null;
+  function tick() {
+    ticking ??= (async () => { await order(); await actP9(); })().catch((error) => { console.error('p9 fleet update: ' + (error?.message ?? error)); }).finally(() => { ticking = null; });
+    return Promise.all([ticking, ...programs.ids.map(actProgram)]);
+  }
+
+  return {
+    send, receive, answer, tick,
+    async refresh() { await Promise.all([look(), ...programs.ids.map(async (id) => { if (!running.has(id)) has.set(id, await programs.read(id)); })]); },
+    // The user's press: one product, or all of them.
+    async start(product) {
+      const wanted = product === 'all' ? PRODUCTS : PRODUCTS.includes(product) ? [product] : null;
+      if (!wanted) return { status: 400, error: 'request-refused' };
+      const missed = [];
+      for (const id of wanted) {
+        const found = id === 'p9' ? await newest().catch(() => null) : await programs.newest(id).then((v) => (v ? { stable: v, nightly: v } : null), () => null);
+        if (!found?.stable && !found?.nightly) { missed.push(id); continue; }
+        const at = Math.max(now(), (rowOf(id)?.at ?? 0) + 1);
+        put({ product: id, stable: found.stable ?? null, nightly: found.nightly ?? null, at, by: self() }, id === 'p9');
+        if (id === 'p9') keep({ at, phase: 'first', first: null, passed: [], since: now() });
+      }
+      if (missed.length === wanted.length) return { status: 502, error: 'check-failed' };
+      changed();
+      if (wanted.some((id) => id !== 'p9' && !missed.includes(id))) void Promise.resolve(spread()).catch(() => {});
+      void tick();
+      return { status: 202, missed };
+    },
+    // For the page: every machine, this one first, and where the press is.
+    view() {
+      const p = press();
+      return { machines: [{ id: self(), here: true, on: true, products: here() },
+        ...links().map((l) => { const h = heard.get(l.machineId); return { id: l.machineId, name: l.name, on: !!lately(l.machineId, l.origin ? FRESH_MS : 6 * 60_000), ...(h?.old ? { old: true } : {}), products: h?.here ?? {} }; })],
+      approved: Object.fromEntries(rows().map((r) => [r.product, { stable: r.stable, nightly: r.nightly, at: r.at }])),
+      press: p && { phase: p.phase, first: p.first, ...(p.error ? { error: p.error, state: p.state } : {}) } };
+    },
+    // Whether tick has something to do, so an idle machine asks nobody.
+    busy: () => { const p = press(); return (!!p && !['stopped', 'done'].includes(p.phase)) || rows().some((r) => !r.result && (r.product !== 'p9' || needs(r))); },
+  };
+}
