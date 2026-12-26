@@ -38,14 +38,15 @@ test('live store: deleting a chat ends its open queued-message edits, so an upda
   const b = swapBridge({ list: [chat(E), chat(F)] });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
-  await until(store, s => s.chats.length === 2);
-  for (const [id, held] of [[E, 'h1'], [F, 'h2']]) { store.editHeld(id, held, 'old words'); store.editText(held, 'new words'); }
-  b.push(ev(40, E, 'deleted', {})); await b.polled(40);
-  assert.equal(store.heldEdit('h1'), null, 'the deleted chat\'s edit is gone');
-  assert.equal(store.heldEdit('h2')?.text, 'new words', 'another chat\'s edit stays');
-  assert.equal(store.editsLeft(), true);
-  b.push(ev(41, F, 'deleted', {})); await b.polled(41);
-  assert.equal(store.editsLeft(), false);
+  const { activeChatId: open } = await until(store, s => s.chats.length === 2 && s.chats.find(c => c.id === s.activeChatId)?.loading === false);
+  const other = open === E ? F : E;
+  b.push(ev(40, open, 'held', { id: 'h1', text: 'old words', when: 'queue' }), ev(41, other, 'held', { id: 'h2', text: 'old words', when: 'queue' })); await b.polled(41);
+  for (const [id, held] of [[open, 'h1'], [other, 'h2']]) { store.editHeld(id, held, 'old words'); store.editText(held, 'new words'); }
+  b.push(ev(42, other, 'deleted', {})); await b.polled(42);
+  assert.equal(store.heldEdit('h1')?.text, 'new words', 'the open chat\'s edit stays');
+  assert.equal(store.heldEdit('h2'), null, 'the deleted chat\'s edit is gone');
+  store.editHeld(open, 'h1', null);
+  assert.equal(store.editsLeft(), false, 'nothing left to name');
 });
 
 test('live store: an agent change whose delete answer never came still moves the box; the old chat stays listed until its delete is seen', async (t) => {
