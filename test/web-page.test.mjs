@@ -48,9 +48,9 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   await app.evaluate(({ app }, port) => {
     const dns = process.getBuiltinModule('node:dns'), net = process.getBuiltinModule('node:net'), { lookup } = dns, { connect } = net, PUBLIC = '93.184.216.34';
     const names = { 'good.example.com': [PUBLIC], 'other.example.com': [PUBLIC], 'bad.example.com': [PUBLIC], 'home.example.com': ['127.0.0.1'], 'router.example.com': ['192.168.1.1'], 'mixed.example.com': [PUBLIC, '127.0.0.1'], 'flip.example.com': [PUBLIC], 'worker.example.com': [PUBLIC] };
-    globalThis.webTest = { names, looked: [], went: [], perms: [] };
+    globalThis.webTest = { names, looked: [], own: [], went: [], perms: [] };
     dns.lookup = (host, options, done) => {
-      if (!/\.(example\.com|test)$/.test(host)) return lookup(host, options, done);
+      if (!/\.(example\.com|test)$/.test(host)) { webTest.own.push(host); return lookup(host, options, done); }
       webTest.looked.push(host);
       const list = (names[host] ?? []).map((address) => ({ address, family: 4 })); if (host === 'flip.example.com') names[host] = ['127.0.0.1'];
       done(list.length ? null : new Error('ENOTFOUND'), list);
@@ -115,7 +115,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     assert.notEqual(await wait(`(async () => { const w = new WebTransport('https://127.0.0.1:${U}/'); await w.ready; return 'open'; })().catch(() => 'refused')`), 'open');
     await wait(call);
     assert.deepEqual([hits, datagrams], [0, 0], 'something reached this computer');
-    assert.ok((await app.evaluate(() => webTest.went)).every((a) => a === '93.184.216.34'), 'only the public address was connected to');
+    const { went, own } = await app.evaluate(() => webTest); assert.ok(went.every((a) => a === '93.184.216.34'), 'only the public address was connected to: ' + JSON.stringify({ went: [...new Set(went)], own }));
   });
 
   await t.test('a service worker it installs is held by the same rules', async () => {
