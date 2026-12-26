@@ -373,7 +373,7 @@ test('/next: on a phone turned right after another tab was picked, the line in v
 });
 
 test('/next side panel: a preview tab whose macro was deleted opens nothing and says so, and waits while the macros are read', { timeout: 60000 }, async (t) => {
-  const { page, errors, panel } = await open(t);
+  const { page, errors, panel, dark, shot } = await open(t);
   await page.addInitScript((chat) => {
     const { p9 } = window, was = p9.chat, read = new Promise((r) => { window.macrosAre = (macros) => r({ status: 200, body: { macros } }); });
     window.opened = []; p9.preview = async (p) => { if (p.url) window.opened.push(p.url); return { ok: true }; };
@@ -388,6 +388,7 @@ test('/next side panel: a preview tab whose macro was deleted opens nothing and 
   assert.deepEqual(await opened(), [], 'nothing is opened before the macros are read'); await gone.getByText('Loading…').waitFor();
   await page.evaluate(() => window.macrosAre([]));
   await gone.getByText('This macro is gone, or has no preview address now.').waitFor(); assert.deepEqual(await opened(), []);
+  for (const skin of ['dark', 'light']) { await dark(skin === 'dark'); await shot('macro-gone-' + skin); }
   // A localhost page has no macro behind it.
   await tab('localhost:3000').click(); await panel.locator('[data-slot="preview-tab"]').waitFor();
   await page.waitForFunction(() => window.opened.includes('http://localhost:3000/')); assert.ok(!(await opened()).includes('http://127.0.0.1:5173/'));
