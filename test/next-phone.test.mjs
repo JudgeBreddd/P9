@@ -1691,6 +1691,16 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
   await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'Garden', null, { timeout: 10000 });
   await pop.waitFor({ state: 'detached' }); await drawer.waitFor({ state: 'detached' });
   assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Garden', 'the header names the project');
+  // The hint under the name has to fit beside New chat and Done: a one-line box cuts what does not.
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const hint = await page.getByLabel('What it is about').evaluate((el) => {
+      const c = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
+      g.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+      return { text: el.placeholder, needs: Math.ceil(g.measureText(el.placeholder).width), has: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) };
+    });
+    assert.ok(hint.text && hint.needs <= hint.has, `the hint under the name fits at ${width}: ${JSON.stringify(hint)}`);
+  }
   const pj = page.locator('[data-slot="project-page"] section[aria-labelledby="pj-instr"]');
   await pj.getByRole('button', { name: 'Edit', exact: true }).tap();
   await pj.getByRole('textbox', { name: 'Instructions' }).fill('Water at dawn.');

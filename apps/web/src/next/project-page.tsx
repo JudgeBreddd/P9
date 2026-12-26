@@ -342,7 +342,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
               <h1 className="text-lg font-medium text-foreground">
                 <Field label="Project name" max={120} value={p.name} onSave={(v) => saveField("name", v)} className="truncate text-lg md:text-lg" />
               </h1>
-              <Field label="What it is about" value={p.about ?? ""} placeholder="Add a line about what this project is for" onSave={(v) => saveField("about", v)} className="mt-1 text-sm text-muted-foreground placeholder:text-muted-foreground/60" />
+              <Field label="What it is about" value={p.about ?? ""} placeholder="What it's for" onSave={(v) => saveField("about", v)} className="mt-1 text-sm text-muted-foreground placeholder:text-muted-foreground/60" />
             </>
           ) : (
             <h1 className="truncate text-lg font-medium text-foreground">{got?.id === id && got.deleted ? got.deleted.name : got?.id === id && got.gone ? "Project not found" : "Project"}</h1>
