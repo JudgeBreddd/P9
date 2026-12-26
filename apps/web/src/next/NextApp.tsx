@@ -4408,7 +4408,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             {panelShown && <ResizableHandle withHandle aria-label="Resize side panel" className="w-1.5 bg-transparent transition-colors hover:bg-ring/30" />}
             {panelShown && (
               <ResizablePanel id="next-side" defaultSize={Math.max(SIDE_MIN, Math.min(sideWidth, stageRef.current - STAGE_MIN - 6))} minSize={SIDE_MIN} className="h-full">
-                <div ref={sideRef} className="h-full p-3 pl-1.5">
+                <div ref={sideRef} className="h-full">
                   <React.Suspense fallback={null}>
                     <SidePanel chat={panelChat!} side={side} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null}
                       files={{ at: fileRoot, host: daemon?.remote, send: sendFiles, last: lastRemote, find: findFiles, found: () => setFindFiles(false), ask: askFromFile }}

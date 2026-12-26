@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
+import { FLAT } from "./view-frame"
 import { TAP, TAPS } from "./github-review"
 
 /** job: a GitHub Actions check, whose log opens here and which can run again. */
@@ -63,7 +64,7 @@ function LogText({ log, presses }: { log: Log; presses: number }) {
     return out
   }, [log])
   let n = -1
-  return <pre ref={box} data-slot="check-log" className="rounded-lg border border-border bg-muted/20 p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{parts.map((p, i) => {
+  return <pre ref={box} data-slot="check-log" className={cn("rounded-lg border border-border bg-muted/20 p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere", FLAT)}>{parts.map((p, i) => {
     if (p.error) n++
     return <span key={i} data-error={p.error ? "" : undefined} className={cn("block", p.error && "bg-destructive/10 text-destructive", p.error && n === at && "ring-1 ring-destructive ring-inset")}>{p.text}</span>
   })}</pre>
@@ -139,7 +140,7 @@ export function GithubChecks({ head, checks, call, stamp, showing, refresh, open
     }
     void load()
   }
-  const confirmAgain = (what: number | "all", many: string) => <section aria-label="Confirm Run again" className="my-1.5 flex flex-col gap-2 rounded-lg border border-border p-3">
+  const confirmAgain = (what: number | "all", many: string) => <section aria-label="Confirm Run again" className={cn("my-1.5 flex flex-col gap-2 rounded-lg border border-border p-3", FLAT)}>
     <p className="wrap-anywhere">Run {many} again on <b>{v?.repo}</b>? Checks that depend on {what === "all" ? "them" : "it"} run again too. This uses CI minutes.</p>
     <div className={cn("flex gap-2", TAPS)}>
       <Button type="button" size="sm" disabled={sending} onClick={() => void run(what)}>{sending ? "Starting…" : "Run again"}</Button>

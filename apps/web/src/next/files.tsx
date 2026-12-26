@@ -476,7 +476,7 @@ export const EDITOR_FRAME = "flex h-[min(85vh,48rem)] flex-col gap-2 p-2 *:data-
 
 export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { files: Files; name: string | null; line?: number; n?: number; onClose: () => void; readMd?: boolean; ask?: Ask }) {
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
-  const offline = useOffline()
+  const offline = useOffline(), inTab = useInTab()
   const [error, setError] = React.useState<string | null>(null)
   const [image, setImage] = React.useState<{ src: string } | Failed | null>(null)
   // Kept with its file's name: a save's answer that lands after another file opened is not shown on that one.
@@ -569,11 +569,11 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
   return (
     <View open={!!name} close={onClose}>
       {/* On a phone it is the whole visible screen, above the keyboard (as on any touch screen while its keyboard is up), and the text runs edge to edge: only the rows around it keep a margin. Ctrl S saves from anywhere in the editor, its title and buttons too (the old modal's own keys). */}
-      <ViewContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className={cn("max-sm:z-[60]", EDITOR_FRAME)}>
-        <ViewTitle className="truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2">{shownName}</ViewTitle>
+      <ViewContent data-slot="file-editor" onKeyDown={(e) => { if (undoesBehind(e)) e.preventDefault(); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (!fixed && !isImage) void save() } }} className={cn("max-sm:z-[60]", EDITOR_FRAME, inTab && "gap-0 p-0")}>
+        <ViewTitle className={cn("truncate pr-8 pl-1 font-mono text-sm max-sm:py-2 max-sm:pr-10 max-sm:pl-2", inTab && "px-4 py-2")}>{shownName}</ViewTitle>
         <ViewDescription className="sr-only">{fixed || isImage ? "Read-only" : keyText("Edit, then Ctrl S to save.") + (canRun && !files.run!.phone ? " F6 leaves a run's terminal for its buttons." : "")}</ViewDescription>
         {conflict && (
-          <div data-slot="file-conflict" className="flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:p-2">
+          <div data-slot="file-conflict" className={cn("flex flex-col gap-2 rounded-md border border-border bg-muted/50 p-3 text-xs max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:p-2", inTab && "rounded-none border-0 px-4")}>
             {conflict.diskHash !== undefined ? (
               <>
                 <p>Changed on disk since you opened it. Your text is still here.</p>
@@ -593,7 +593,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
           </div>
         )}
         {/* A phone with its keyboard up has room for one: the code, or the run's terminal while it is typed in. */}
-        <div className="flex min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-background max-sm:rounded-none max-sm:border-x-0 max-sm:[.kbd_[data-slot=file-editor]:has([data-slot=file-run]:focus-within)_&]:hidden">
+        <div className={cn("flex min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-background max-sm:rounded-none max-sm:border-x-0 max-sm:[.kbd_[data-slot=file-editor]:has([data-slot=file-run]:focus-within)_&]:hidden", inTab && "rounded-none border-0")}>
           {isImage ? (
             !image ? <p className="m-auto text-xs text-muted-foreground">Loading…</p>
               : "error" in image ? <p className="m-auto max-w-sm px-3 text-center text-xs text-muted-foreground">{(fileImageError as Record<string, string>)[image.error] ?? "Not readable: " + image.error}</p>
@@ -628,7 +628,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
             </React.Suspense>
           </div>
         )}
-        <div data-slot="file-foot" className="flex items-center gap-2 pl-1 text-xs text-muted-foreground max-sm:flex-wrap max-sm:px-2 max-sm:py-1">
+        <div data-slot="file-foot" className={cn("flex items-center gap-2 pl-1 text-xs text-muted-foreground max-sm:flex-wrap max-sm:px-2 max-sm:py-1", inTab && "px-4 py-2")}>
           <span className="min-w-0 truncate font-mono max-sm:hidden">{shownName}</span>
           <span className="flex-1" />
           {ask && hasPick && <Button variant="outline" size="sm" onMouseDown={(e) => e.preventDefault()} title="Puts the selected lines in the message box. You send it." onClick={() => {

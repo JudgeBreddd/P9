@@ -37,6 +37,7 @@ async function open(t, { width = 1440, height = 900 } = {}) {
           return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map((e) => e.cursor)) } };
         }
         if (action === 'chatPaths') return { status: 200, body: { found: body.paths.filter((p) => disk[p]).map((p) => ({ text: p, real: '/w/' + p, type: 'text', rel: p })) } };
+        if (action === 'githubReference' && window.busy) return { status: 200, body: window.busy(body) };
         if (action === 'githubReference') return { status: 200, body: { repo, number: Number(body.number), title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, methods: ['squash'], head: 'a'.repeat(40), url: `https://github.com/${repo}/pull/13`, comments: [], checks: [] } };
         return new Promise(() => {});
       },
@@ -201,5 +202,56 @@ test('/next side panel: a narrow window and a phone keep the windows, and wideni
   await pr(); await dialog.waitFor(); await shot('side-phone-pr'); await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1440, height: 900 });
   await panel.waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('/next side panel: a busy pull request’s header scrolls away for its diff, and nothing in the panel is a box in a box', { timeout: 90000 }, async (t) => {
+  const { page, errors, panel, dark, pr, file, artifact, shot } = await open(t);
+  await page.evaluate(() => {
+    const found = [{ n: 1, file: 'src/price.js:4', summary: 'A price of 0 is shown as empty.' }, { n: 2, file: 'src/list.js:9', summary: 'The list sorts by name, not by price.' }];
+    const diff = ['src/price.js', 'src/list.js'].map((f) => `diff --git a/${f} b/${f}\n--- a/${f}\n+++ b/${f}\n@@ -1,3 +1,43 @@\n const a = 1\n${Array.from({ length: 40 }, (_, i) => `+const line${i} = price(${i})`).join('\n')}\n const b = 2\n`).join('');
+    window.busy = (body) => {
+      const said = [{ id: 1, author: 'reviewer', at: '2026-12-02T10:00:00Z', body: 'Two things to change.\n\n```json\n' + JSON.stringify({ findings: found }) + '\n```' }, { id: 2, author: 'builder', at: '2026-12-02T11:00:00Z', body: 'On it, both today.' }];
+      const both = { repo: 'example/shop', number: Number(body.number), url: 'https://github.com/example/shop/pull/13', author: 'builder', opened: '2026-12-01T10:00:00Z', comments: said };
+      if (Number(body.number) === 14) return { ...both, title: 'Prices are wrong on the list', kind: 'issue', state: 'OPEN', body: 'The list shows **0** for a card with no price.' };
+      return { ...both, title: 'Update every price on the list, and say where each one came from', kind: 'pull', state: 'OPEN', canMerge: true, methods: ['squash'], head: 'a'.repeat(40), branch: 'prices', base: 'main', files: 2, additions: 80, deletions: 0, body: 'New prices.', checks: [], ...(body.diff && { diff }) };
+    };
+  });
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await pr();
+  const view = panel.locator('[data-slot="pr-scroll"]'), tab = (name) => panel.getByRole('tablist', { name: /Pull request|Issue/ }).getByRole('tab', { name });
+  // Boxes inside the panel: a border on both sides of something that is no control, label or picture.
+  const boxes = () => panel.evaluate((p) => [...p.querySelectorAll('section, article, div, ul, pre, iframe')].filter((e) => {
+    const c = getComputedStyle(e), r = e.getBoundingClientRect();
+    return r.width > 200 && parseFloat(c.borderLeftWidth) && parseFloat(c.borderRightWidth) && !e.closest('button, [role="group"], [data-slot="input-group"]');
+  }).map((e) => e.dataset.slot ?? e.ariaLabel ?? e.className.slice(0, 80)));
+  await tab('Comments').click(); await panel.getByText('On it, both today.').first().waitFor();
+  assert.deepEqual(await boxes(), [], 'comments and findings'); await shot('side-busy-comments');
+  await tab('Diff').click(); await panel.locator('[data-file="src/list.js"]').waitFor();
+  await shot('side-busy-diff-top');
+  await view.evaluate((e) => { e.scrollTop = 600; });
+  const seen = await panel.evaluate((p) => {
+    const v = p.querySelector('[data-slot="side-view"]').getBoundingClientRect(), row = p.querySelector('[aria-label="Pull request"]').getBoundingClientRect(), d = p.querySelector('[data-file]').getBoundingClientRect();
+    return { row: row.top - v.top, left: v.height - (row.bottom - v.top), all: v.height, side: [d.left - v.left, v.right - d.right] };
+  });
+  assert.ok(Math.abs(seen.row) <= 2 && seen.left > seen.all * 0.85, 'the tabs stay at the top and the diff has the rest: ' + JSON.stringify(seen));
+  assert.ok(seen.side[0] <= 1 && seen.side[1] <= 16, 'the diff runs edge to edge: ' + JSON.stringify(seen)); // 16: a scrollbar
+  assert.deepEqual(await boxes(), [], 'the diff'); await shot('side-busy-diff');
+  // Another tab and back: where it was scrolled to.
+  await file('notes.md'); await fileTextIs(page, 'first\nsecond\n'); assert.deepEqual(await boxes(), [], 'a file');
+  await panel.locator('[data-tab="ref:13"]').click(); await panel.locator('[data-file="src/list.js"]').waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-slot="pr-scroll"]').scrollTop === 600);
+  // A finding goes to its line.
+  await tab('Comments').click(); await panel.getByRole('button', { name: 'src/list.js:9' }).last().click();
+  await page.waitForFunction(() => { const r = document.querySelector('[data-file="src/list.js"] [data-line="9"]')?.getBoundingClientRect(); return r && r.top > 80 && r.bottom < innerHeight; });
+  await artifact(); await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Prices' }).waitFor({ timeout: 15000 });
+  assert.deepEqual(await boxes(), [], 'an artifact');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('p9-github', { detail: 14 })));
+  await panel.getByText('Prices are wrong on the list').first().waitFor();
+  assert.deepEqual(await boxes(), [], 'an issue');
+  await page.setViewportSize({ width: 1440, height: 900 }); await shot('side-issue-dark');
+  await dark(false); await shot('side-issue-light');
+  await panel.locator('[data-tab="ref:13"]').click(); await tab('Comments').click(); await page.setViewportSize({ width: 1920, height: 1000 }); await shot('side-busy-comments-light');
+  await dark(true); await shot('side-busy-comments-wide');
   assert.deepEqual(errors, []);
 });
