@@ -93,7 +93,7 @@ test('schedule_macro asks with the whole macro, its times and folder; every chan
   assert.equal((await tool('schedule_macro', { macro: m.id, inputs: ['x'] })).error, 'request-refused', 'no time');
   const no = await asked(args, 'reject');
   assert.equal(no.out.error, 'not-allowed');
-  assert.match(no.title, /^P9 macros: run on a schedule "Backup" from the project "Site"\nWhen: at 06:00 \([^)]+\) on Monday, Friday, next .+\nIn the folder: "[^"]+\/site", with no chat open and without asking again\nStopped after: 5 minutes\nRuns files outside this macro, which can change without P9 asking you: "~\/thing\.sh"\nCommand: /);
+  assert.match(no.title, /^P9 macros: run on a schedule "Backup" from the project "Site"\nWhen: at 06:00 \([^)]+\) on Monday, Friday, next .+\nIn the folder: "[^"]+\/site", with no chat open and without asking again\nStopped after: 5 minutes\nRuns files outside this macro, which can change without P9 asking you: "~\/p9\/thing\.sh"\nCommand: /);
   assert.ok(no.title.includes('Command: ' + JSON.stringify(m.command) + '\nWith the inputs: "a \\"b\\""'), no.title);
   assert.deepEqual(await jobs(instance), []);
   const yes = (await asked(args, 'allow')).out;

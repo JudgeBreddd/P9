@@ -336,7 +336,7 @@ for (const phone of [false, true]) test(`/next Library: a macro job shows its ru
   const okay = lib.locator('[data-slot="job-okay"]'); await okay.waitFor();
   assert.equal(await opened.getByText(/^Its macro was changed/).count(), 1, 'the opened row says it once');
   assert.deepEqual(await okay.locator('[data-line]').evaluateAll((all) => all.map((x) => x.textContent)), ['  cd shed', '− ls', '+ bash $HOME/bin/tidy.sh', '  echo done']);
-  await okay.locator('[data-slot="outside-files"]').getByText(/~\/bin\/tidy\.sh/).waitFor();
+  await okay.locator('[data-slot="outside-files"]').getByText(/\$HOME\/bin\/tidy\.sh/).waitFor();
   await okay.scrollIntoViewIfNeeded(); await o.fits(); await o.shot('review'); w.asked.length = 0;
   w.detail[EDITED] = { ...w.detail[EDITED], was: { name: 'Tidy', command: 'cd shed\nbash $HOME/bin/tidy.sh\necho done' }, ask: undefined };
   assert.equal(await opened.getByText(/^Macro changed/).count(), 0, 'the opened row says it twice');
