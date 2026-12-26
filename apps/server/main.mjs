@@ -38,7 +38,7 @@ const windowsHost = fileURLToPath(new URL('../../scripts/windows-host.ps1', impo
 const { values } = parseArgs({ options: { workspace: { type: 'string' }, state: { type: 'string' }, recovery: { type: 'string' }, settings: { type: 'string' }, 'acp-override': { type: 'string' }, 'acp-share': { type: 'string' }, 'usage-sdk': { type: 'string' }, 'codex-usage': { type: 'string' }, 'tmux-socket': { type: 'string' }, 'terminal-platform': { type: 'string' },
   'remote-port': { type: 'string' }, 'remote-origin': { type: 'string' }, ownership: { type: 'string' },
   // The checkout a server update rebuilds, and where a packaged app's version is downloaded from (update.mjs); tests point them elsewhere.
-  'update-root': { type: 'string' }, 'update-archive': { type: 'string' }, 'update-releases': { type: 'string' }, 'update-turn-ms': { type: 'string' }, 'update-version': { type: 'string' },
+  'update-root': { type: 'string' }, 'update-archive': { type: 'string' }, 'update-releases': { type: 'string' }, 'update-downloads': { type: 'string' }, 'update-turn-ms': { type: 'string' }, 'update-version': { type: 'string' },
   // Background mode only (install.sh's start script, row I1): stop after this many seconds with nobody using P9.
   'idle-exit': { type: 'string' } } });
 if (['workspace', 'state', 'recovery'].some((key) => !values[key] || !path.isAbsolute(values[key]))) {
@@ -176,7 +176,7 @@ if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tmuxSocket)) throw new Error('invalid-tmux-soc
 const terminalPlatform = values['terminal-platform'];
 if (terminalPlatform !== undefined && (!process.env.P9_TEST_HOME || !['none', process.platform].includes(terminalPlatform))) throw new Error('invalid-terminal-platform');
 // The update's stand-ins (another checkout, a loopback archive or release list, a short turn limit, the version it says it is) are test flags too: refused the same way.
-const updateFlag = ['update-root', 'update-archive', 'update-releases', 'update-turn-ms', 'update-version'].find((name) => values[name] !== undefined);
+const updateFlag = ['update-root', 'update-archive', 'update-releases', 'update-downloads', 'update-turn-ms', 'update-version'].find((name) => values[name] !== undefined);
 if (updateFlag && !process.env.P9_TEST_HOME) throw new Error('invalid-test-flag --' + updateFlag);
 // Remote logins (phase 10) by hand: both flags. The port binds 127.0.0.1 only, for tailscale serve to proxy. Without them the
 // address is Settings' Private https address (address.mjs), off until turned on there.
@@ -211,7 +211,7 @@ const polls = Object.fromEntries(CATALOG.flatMap((a) => {
   return made ? [[a.id, made]] : [];
 }));
 const server = createListener({ workspace, savedWorkspace, recovery, state, credentials, transport: windows ? 'pipe' : 'unix', settings, settingsInvalid, settingsFile, ledger, adapterOverride, share, polls, accountApi, instance, tmuxSocket, terminalPlatform, ownership: ownershipDirectory, remote, anymouse: createAnymouse({ token: githubToken, api: githubApi }), community: createCommunity(githubApi ? { api: githubApi, raw: githubApi } : {}),
-  ...(values['update-root'] ? { updateRoot: path.resolve(values['update-root']) } : {}), updateArchive: values['update-archive'], updateReleases: values['update-releases'],
+  ...(values['update-root'] ? { updateRoot: path.resolve(values['update-root']) } : {}), updateArchive: values['update-archive'], updateReleases: values['update-releases'], updateDownloads: values['update-downloads'],
   ...(values['update-turn-ms'] ? { updateTurnMs: Number(values['update-turn-ms']) } : {}), updateVersion: values['update-version'] });
 try {
   await new Promise((resolve, reject) => {

@@ -72,6 +72,7 @@ import { createMachine } from './machine.mjs';
 import { createMachineLinks } from './machine-links.mjs';
 import { createFleetSettings, fleetList } from './fleet-settings.mjs';
 import { createFleetUpdate } from './fleet-update.mjs';
+import { createWindowsUpdate, installedDaemon } from './windows-update.mjs';
 import { createFleetEngine, fleetPrograms } from './fleet-engine.mjs';
 import { createLinkOverSsh } from './link-over-ssh.mjs';
 import { tailnet } from './tailnet.mjs';
@@ -188,7 +189,7 @@ export async function pruneDeleted(recovery, now = Date.now()) {
   }
 }
 
-export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateReleases, updateTurnMs, updateVersion = VERSION, polls = {}, accountApi = {} }) {
+export function createListener({ workspace, savedWorkspace, recovery, state, ownership, credentials, transport, settings, settingsInvalid = false, settingsFile, ledger = openLedger(':memory:'), adapterOverride, share, instance = 'test', tmuxSocket = 'p9-' + instance, terminalPlatform, remote, anymouse = createAnymouse(), community = createCommunity(), updateRoot = fileURLToPath(new URL('../../', import.meta.url)).replace(/[\\/]$/, ''), updateArchive, updateReleases, updateDownloads, updateTurnMs, updateVersion = VERSION, polls = {}, accountApi = {} }) {
   // outer: createListener's names that the modules split out of it (F9) read and set; getters and setters keep them live.
   const outer = { get AGENT_COMMANDS() { return AGENT_COMMANDS; },
     get STARTER_AGENTS() { return STARTER_AGENTS; }, get STARTER_SETTINGS() { return STARTER_SETTINGS; },
@@ -427,7 +428,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Stable or Nightly on this machine: the shared setting, which is also where a window keeps its own; with neither, the kind it runs.
   const nightlyHere = () => fleetHas.window().nightly ?? updateVersion.includes('-');
   // One press updates every linked machine (fleet-update.mjs).
-  const fleetEngine = createFleetEngine({ db: ledger.db, update, root: updateRoot });
+  const fleetEngine = createFleetEngine({ db: ledger.db, update, root: updateRoot,
+    installer: ownership && installedDaemon({ state }) ? createWindowsUpdate({ ownership, update, downloads: updateDownloads }) : null });
   const fleetUpdate = createFleetUpdate({ db: ledger.db, self: () => machine.read().id, version: updateVersion, nightly: nightlyHere, engine: fleetEngine, programs: fleetPrograms(),
     links: () => links.list().links, ask: links.askUpdate, spread: () => links.broadcastSync(), newest: update.channels, published: update.released, changed: () => chat.wakeAll() });
   links.shareUpdates(fleetUpdate);

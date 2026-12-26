@@ -26,7 +26,7 @@ export async function checkoutHasWork(root) {
   return files !== '' || commits !== ''; // null: git did not answer, so nothing is known to be safe
 }
 
-// update: update.mjs. installer: { start(version), state(version) } or null.
+// update: update.mjs. installer: windows-update.mjs, or null.
 export function createFleetEngine({ db, update, root, installer = null, now = Date.now }) {
   db.exec('CREATE TABLE IF NOT EXISTS fleet_window (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)');
   let window = null; // the open window's last word: { seen, state, error }
@@ -41,7 +41,7 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
       doing = { ...doing, version, at, by: 'daemon' };
       return null;
     }
-    if (installer) { doing = { ...doing, version, at, by: 'installer' }; const done = await installer.start(version); if (done?.error) { doing = null; return done; } return null; }
+    if (installer) { const asked = doing.by === 'window'; doing = { ...doing, version, at, by: 'installer' }; const done = await installer.start(version, at, () => !asked && open()); if (done?.error) { doing = null; return done; } return null; }
     if (open()) return { error: 'no-way-to-update' };
     doing = { ...doing, version, at, by: 'open' };
     return null;
@@ -83,7 +83,11 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
         return { state: window.state === 'yes' ? 'downloading' : window.state };
       }
       if (doing.by === 'open') { if (open()) { doing = null; return null; } return { state: 'waiting-open' }; }
-      if (doing.by === 'installer') return installer.state(version) ?? { state: 'downloading' };
+      if (doing.by === 'installer') {
+        const said = installer.state(version);
+        if (said?.state === 'window') { doing = null; return null; } // it starts over with the window opened meanwhile
+        return said ?? { state: 'downloading' };
+      }
       const job = known?.job;
       if (job?.version !== version) return { state: 'downloading' };
       if (job.phase === 'failed') return { state: 'failed', error: CODE.test(job.error ?? '') ? job.error : 'update-failed' };
