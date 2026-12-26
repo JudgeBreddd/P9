@@ -33,10 +33,10 @@ test('the preview view denies permissions, popups and other origins, opens only 
   }, origin);
   const until = async (fn, what, ms = 10000) => { for (const end = Date.now() + ms; ; await new Promise(r => setTimeout(r, 100))) { const v = await fn(); if (v) return v; if (Date.now() > end) assert.fail(what); } };
   const inView = js => app.evaluate(({ webContents }, [o, js]) => webContents.getAllWebContents().find(w => w.getURL().startsWith(o)).executeJavaScript(js, true), [origin, js]);
-  const ask = p => page.evaluate(p => window.p9.preview(p), p), at = { visible: true, url: origin + '/', x: 40, y: 60, width: 300, height: 200 };
+  const ask = p => page.evaluate(p => window.p9.preview(p), p), at = { visible: true, url: origin + '/', x: 40, y: 60, width: 300, height: 200 }, load = { ...at, reload: true };
 
   await t.test('/next opens the page in a view at the asked place; hidden and shown again', async () => {
-    assert.equal((await ask(at)).ok, true);
+    assert.equal((await ask(load)).ok, true);
     const v = await until(async () => { const v = await view(); return v?.visible && v.url === origin + '/' && v; }, 'the page did not load in a shown view');
     assert.deepEqual([v.bounds.x, v.bounds.y, v.bounds.width, v.bounds.height], [40, 60, 300, 200].map(n => Math.round(n * v.zoom)));
     await ask({ visible: false });
@@ -91,10 +91,10 @@ test('the preview view denies permissions, popups and other origins, opens only 
 
   await t.test('each open has its own storage; nothing of the last one is left', async () => {
     await ask({ url: null }); await until(async () => !(await view()), 'the view outlived its close');
-    await ask(at); await until(view, 'no view');
+    await ask(load); await until(view, 'no view');
     await inView('localStorage.setItem("k", "1"); 1');
     await ask({ url: null }); await until(async () => !(await view()), 'the view outlived its close');
-    await ask(at); await until(view, 'no view');
+    await ask(load); await until(view, 'no view');
     assert.equal(await inView('localStorage.getItem("k")'), null, 'the last open\'s storage was kept');
   });
 
@@ -102,9 +102,12 @@ test('the preview view denies permissions, popups and other origins, opens only 
     await ask({ url: null }); await until(async () => !(await view()), 'the view outlived its close');
     for (const on of ['test-host', null]) assert.deepEqual(await ask({ ...at, on }), { error: 'preview-moved' }, String(on));
     await page.waitForTimeout(500); assert.equal(await view(), null, 'it loaded');
+    assert.deepEqual(await ask(at), { ok: true }, 'a late move of a page that has ended'); await page.waitForTimeout(500); assert.equal(await view(), null, 'the move loaded it');
     assert.equal((await ask({ ...at, on: 'test-host', reload: true })).on, ''); await until(view, 'Reload did not open it');
     await ask({ url: null }); await until(async () => !(await view()), 'the view outlived its close');
     assert.equal((await ask({ ...at, on: '' })).ok, true); await until(view, 'opened here before: it comes back');
+    // The same address live here is not another machine's page either.
+    assert.deepEqual(await ask({ ...at, on: 'test-host' }), { error: 'preview-moved' }); assert.equal((await ask(at)).ok, true);
   });
 
   await t.test('a reload of the window ends the view', async () => {
@@ -113,7 +116,7 @@ test('the preview view denies permissions, popups and other origins, opens only 
   });
 
   await t.test('a crash of the window\'s page ends the view', async () => {
-    await ask(at); await until(view, 'no view');
+    await ask(load); await until(view, 'no view');
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer());
     await until(async () => !(await view()), 'the view outlived the window\'s page');
   });

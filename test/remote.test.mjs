@@ -318,7 +318,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   const until = async (fn, what, ms = 15000) => { for (const end = Date.now() + ms; ; await new Promise(r => setTimeout(r, 100))) { const v = await fn(); if (v) return v; if (Date.now() > end) assert.fail(what); } };
   // A close while an open still waits on the server lands at once, and the server never joins the page.
   let gate = hold();
-  const before = joins, opening = page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
+  const before = joins, opening = page.evaluate(u => window.p9.preview({ visible: true, reload: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
   await gate.inside;
   const asked = Date.now();
   await page.evaluate(() => window.p9.preview({ url: null })); pvMark('closed');
@@ -355,7 +355,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   // A port-less address (port 80) opens as itself; nothing here listens on 80. Its server is not up yet (as with
   // Open preview on run): the view asks again until it is.
   target = await freePort();
-  await page.evaluate(() => window.p9.preview({ visible: true, url: 'http://localhost/', x: 0, y: 0, width: 300, height: 300 }));
+  await page.evaluate(() => window.p9.preview({ visible: true, reload: true, url: 'http://localhost/', x: 0, y: 0, width: 300, height: 300 }));
   await page.waitForTimeout(1500);
   target = 0;
   await until(async () => (await inView('http://localhost/', 'document.body.innerText').catch(() => '')).includes('Shop /'), 'http://localhost/ did not open');
@@ -373,14 +373,14 @@ test('Server mode macro preview in the window: the saved address through the pro
   assert.equal(await view(), null, 'a view opened after the window reloaded');
   // An open the old page asks for while it unloads (its redraws still run until the new page commits): no view either.
   gate = hold();
-  await page.evaluate(u => addEventListener('pagehide', () => { window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }); }), url);
+  await page.evaluate(u => addEventListener('pagehide', () => { window.p9.preview({ visible: true, reload: true, url: u, x: 0, y: 0, width: 300, height: 300 }); }), url);
   await page.reload();
   gate.release();
   await page.waitForTimeout(2000);
   assert.equal(await view(), null, 'an open the unloading page asked for opened a view');
   // A machine switch while a Reload still waits on the server's address check: once the check answers, no view opens.
   await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to test-host' }).waitFor({ timeout: 30000 });
-  await page.evaluate(u => window.p9.preview({ visible: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
+  await page.evaluate(u => window.p9.preview({ visible: true, reload: true, url: u, x: 0, y: 0, width: 300, height: 300 }), url);
   await until(async () => (await view()) === url, 'the page did not open again');
   gate = hold();
   const reopening = page.evaluate(u => window.p9.preview({ visible: true, url: u, reload: true, x: 0, y: 0, width: 300, height: 300 }), url);
@@ -473,7 +473,7 @@ test('Server mode preview in the window: a typed address opens; its page reaches
   assert.ok(await at(url), 'the page left its address');
   assert.deepEqual(hits, [], 'another service there was asked');
   // A macro's page, whose address the user saved, still loads this computer's network (a dev page's own API there).
-  await page.evaluate(u => window.p9.preview({ visible: true, url: u, macro: true, x: 700, y: 100, width: 300, height: 300 }), url);
+  await page.evaluate(u => window.p9.preview({ visible: true, reload: true, url: u, macro: true, x: 700, y: 100, width: 300, height: 300 }), url);
   await until(async () => (await inView('document.body.innerText').catch(() => '')) === 'Dev page', 'the macro\'s page did not open');
   assert.equal(await inView(`fetch('http://${lan}:${secret}/api').then(r => r.text(), () => 'nothing')`), 'secret');
   assert.deepEqual(hits, [lan + ':' + secret + '/api']);

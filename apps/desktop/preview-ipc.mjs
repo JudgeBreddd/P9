@@ -93,10 +93,12 @@ export function previewIpc(outer) {
     if (!at) throw new Error('preview-url-refused');
     const macro = p.macro === true, here = outer.serverHost ?? '';
     // A move or resize only places the view; a new address or Reload asks again (on a remote, through the tunnel) and loads.
-    if (p.url !== asked || p.reload || !view || macro !== straight) {
+    const live = !!view && p.url === asked && macro === straight;
+    // reload: the user's own click. Without it a page loads, or shows the live one, only on the machine it was opened on (on);
+    // an ask that names none, a move from before its open was answered, only places the live page.
+    if (!p.reload && (p.on === undefined ? !live : p.on !== here)) { view?.setVisible(false); return p.on === undefined ? { ok: true } : { error: 'preview-moved' }; }
+    if (p.reload || !live) {
       close();
-      // reload: the user's own click. A kept tab that comes back by itself loads only on the machine it was opened on.
-      if (!p.reload && p.on !== undefined && p.on !== here) return { error: 'preview-moved' };
       const { signal } = cancel = new AbortController();
       const got = await proxyFor(at, signal, macro).catch((error) => ({ error: error.message }));
       if (signal.aborted) { got?.close?.(); return { ok: true }; } // closed meanwhile: the panel, a reload or a machine switch

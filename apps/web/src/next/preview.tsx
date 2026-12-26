@@ -35,18 +35,19 @@ function usePreview(at: { url: string }, tab?: Tab) {
     const el = area.current
     if (!ask || !el || error) return
     // The first ask after opening, or after Reload, loads the page; any other loads it only if it is not the live one.
-    // macro: the page is a macro's, not an address typed or offered. on: only for a page that comes back by itself.
+    // macro: the page is a macro's, not an address typed or offered. on: the machine it was opened on, once known;
+    // null for a tab that comes back by itself without one.
     const macro = !tab || !/^preview:https?:/.test(tab.id)
     let sent = "", live = true, reload = !tab || reloads > 0 || (tab.n ?? 0) > opened
-    const back = !reload && { on: tab!.on ?? null }
+    let on = reload ? undefined : tab!.on ?? null
     const stop = watchPlace(el, () => {
       const { visible, ...where } = placeOf(el)
-      const p: Ask = visible ? { visible, url: at.url, macro, ...where, ...back, ...(reload && { reload }) } : { visible }
+      const p: Ask = visible ? { visible, url: at.url, macro, ...where, ...(reload && { reload }) } : { visible }
       const key = JSON.stringify(p)
       if (key === sent) return // a redraw that moved nothing asks nothing
       sent = reload ? "" : key
       if (visible) { reload = false; held = tab ?? null; opened = Math.max(opened, tab?.n ?? 0) }
-      ask(p).then((a) => a, () => ({ error: "preview-url-refused" })).then((a: { error?: string; on?: string } | undefined) => { if (tab && a?.on !== undefined) panelTabs.openedOn(tab.chat, tab.id, a.on); if (live && a?.error) setError(a.error) })
+      ask(visible && on !== undefined ? { ...p, on } : p).then((a) => a, () => ({ error: "preview-url-refused" })).then((a: { error?: string; on?: string } | undefined) => { if (a?.on !== undefined) on = a.on; if (tab && a?.on !== undefined) panelTabs.openedOn(tab.chat, tab.id, a.on); if (live && a?.error) setError(a.error) })
     })
     return () => {
       live = false; stop()

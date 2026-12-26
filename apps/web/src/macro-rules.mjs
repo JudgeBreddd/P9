@@ -54,7 +54,7 @@ export function macroFields({ name, kind, body, icon, key, url, switches, inputs
 // The preview's refusal words, by the desktop's answer; its tab and its card say these.
 export const PREVIEW_WHY = {
   'preview-port-refused': 'The P9 there does not open this address. Either the port is one of P9\'s own, or that P9 is older and opens only an address saved in a macro: update it, then Reload.',
-  'preview-moved': 'This page was opened on another machine. Reload opens it on the one P9 runs on now.',
+  'preview-moved': 'This page may have been opened on another machine. Reload opens it on the one P9 runs on now.',
   'server-old': 'The P9 on the remote is older than the preview. Update P9 there, then Reload.',
   'daemon-unavailable': 'The remote P9 is not answering. Reload once it is back.',
   'preview-url-refused': 'The preview opens only http or https pages on localhost, 127.0.0.1 or [::1].',

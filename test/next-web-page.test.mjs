@@ -155,7 +155,7 @@ test('/next localhost page: an offer or a link opens it only on the user\'s clic
   assert.equal(await panel.locator('[data-slot="preview-note"]').count(), 0);
   // P9 runs on another machine now: nothing there loads until the user asks.
   await page.evaluate(() => sessionStorage.setItem('machine', 'nas')); await back();
-  await panel.getByText('This page was opened on another machine.').waitFor(); assert.deepEqual(await loads(), []); await one.locator('[data-slot="web-offer-host"]').getByText('On nas', { exact: true }).waitFor(); await panel.locator('[data-slot="preview-host"]').getByText('on nas').waitFor(); await shot('local-moved-1440');
+  await panel.getByText('This page may have been opened on another machine.').waitFor(); assert.deepEqual(await loads(), []); await one.locator('[data-slot="web-offer-host"]').getByText('On nas', { exact: true }).waitFor(); await panel.locator('[data-slot="preview-host"]').getByText('on nas').waitFor(); await shot('local-moved-1440');
   await panel.getByRole('button', { name: 'Reload' }).click(); await page.waitForFunction(() => window.previews.some((p) => p.reload)); await panel.locator('[data-slot="preview-note"]').waitFor({ state: 'detached' });
   await back(); assert.equal(await panel.locator('[data-slot="preview-note"]').count(), 0, 'opened there: it comes back by itself');
   assert.deepEqual(errors, []);

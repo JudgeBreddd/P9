@@ -1142,7 +1142,7 @@ test('/next: a live preview is a full-height tab with the desktop view over its 
   await panel.getByText('http://127.0.0.1:5173/').waitFor();
   await page.waitForFunction(() => window.asks.some(a => a.visible && a.reload));
   await page.waitForTimeout(400);
-  const over = (b) => ({ visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+  const over = (b) => ({ visible: true, url: 'http://127.0.0.1:5173/', macro: true, x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
   const placed = async (what) => { const a = await page.evaluate(() => window.asks.findLast(x => x.visible)); delete a.reload; assert.deepEqual(a, over(await area.boundingBox()), what); };
   await placed('the view lies exactly over the area');
   const loads = () => page.evaluate(() => window.loads.filter(u => u === 'http://127.0.0.1:5173/').length);
