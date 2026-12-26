@@ -248,12 +248,13 @@ test('/next: a project\'s name and description keep what was typed while a save 
     page.setDefaultTimeout(10000);
     page.on('pageerror', (e) => bad.push('page error: ' + e.message));
     await page.addInitScript(() => {
-      const project = { id: 'p1', name: 'Garden', about: 'Beds', archived: false, work: { kind: 'p9', folder: null }, found: true, agentFiles: [], instructions: '', files: [], sprints: [] };
+      const project = { id: 'p1', name: 'Garden', about: 'Beds', archived: false, work: { kind: 'p9', folder: null }, found: true, agentFiles: [], instructions: '', files: [], sprints: [], github: { repo: 'example/garden', folder: 'repos/garden' } };
       window.saves = []; window.held = []; // hold: each answer waits in held; refuse: P9 cannot save
       window.p9 = { chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [project] } };
         if (action === 'project') return { status: 200, body: { project: { ...project } } };
+        if (action === 'projectGithub') { delete project.github; return { status: 200, body: { project: { ...project } } }; }
         if (action === 'updateProject') {
           const { id, op, ...fields } = body; window.saves.push(fields);
           if (window.refuse) return { status: 500, body: { error: 'busy' } };
@@ -320,6 +321,23 @@ test('/next: a project\'s name and description keep what was typed while a save 
     check(await name.inputValue() === 'Garden' && !(await kept(page).count()) && !(await page.getByText('Not saved', { exact: false }).count()), 'Escape did not put the saved name back and clear its words');
     await name.fill(''); await name.press('Enter');
     check(await name.inputValue() === 'Garden', 'an emptied name did not go back');
+    // However a refused box gets back to its saved text, its words go with it.
+    const saved = await about.inputValue(), words = page.getByText('Not saved', { exact: false });
+    for (const [how, box, back] of [
+      ['one more key, then Escape', about, async () => { await about.focus(); await about.pressSequentially('x'); await about.press('Escape'); }],
+      ['the saved text typed back', about, async () => { await about.fill(saved); await about.press('Enter'); }],
+      ['the name emptied', name, async () => { await name.fill(''); await name.press('Enter'); }],
+    ]) {
+      await box.fill('Refused'); await box.press('Enter'); await words.first().waitFor();
+      await back(); await page.waitForTimeout(200);
+      check(!(await words.count()) && !(await kept(page).count()), how + ' left the refusal shown');
+    }
+    // The label says so under its own box, and unlinking the checkout drops it with the box.
+    const github = page.getByRole('region', { name: 'GitHub' }), label = github.getByLabel('Label for Needs me');
+    await label.fill('mine'); await label.press('Enter'); await words.first().waitFor();
+    check(await label.inputValue() === 'mine' && await github.locator('[data-slot="project-kept"]').count() === 1 && await kept(page).count() === 1, 'a refused label is not said beside its box');
+    await github.getByRole('button', { name: 'Unlink' }).click(); await label.waitFor({ state: 'detached' });
+    check(!(await words.count()) && !(await kept(page).count()), 'an unlinked checkout left its label said to be unsaved');
     await page.close();
   }
   // Shift+Enter: a new line in the description, not in the name, and not on a touch screen, where a capital at the start

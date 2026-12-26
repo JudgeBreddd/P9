@@ -1,5 +1,6 @@
 import * as React from "react"
 import { cantKeep } from "./phone-chat.mjs"
+import { useEnterLeaves } from "./enter-leaves"
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -19,12 +20,13 @@ export function GoalLine({ chatId, goal, onSave, className }: { chatId: string; 
   })
   // Saved: the draft goes, also when another chat is shown by then, unless it was typed in again.
   const save = (text: string) => void onSave(text).then((ok) => { if (ok && drafts.get(chatId) === text) { drafts.delete(chatId); setOwn((d) => (d === text ? null : d)) } })
-  const skip = React.useRef(false)
+  const skip = React.useRef(false), box = React.useRef<HTMLInputElement>(null)
+  useEnterLeaves(box)
   React.useEffect(() => { setDraft((d) => (d !== null && d.trim() === goal ? null : d)) }, [goal])
   return (
     <label data-slot="goal-line" className={"flex flex-col gap-1 " + (className ?? "")}>
       <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">Goal</span>
-      <Input name="goal" maxLength={500} placeholder="What this chat is for" title="Only you see this; it is never sent to the agent"
+      <Input ref={box} name="goal" maxLength={500} placeholder="What this chat is for" title="Only you see this; it is never sent to the agent"
         value={draft ?? goal}
         onChange={(e) => setDraft(e.target.value === goal ? null : e.target.value)}
         onKeyDown={(e) => {

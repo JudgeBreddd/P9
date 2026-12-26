@@ -703,8 +703,15 @@ test('/next: the Goal box waits for a composing keyboard: Enter and Escape are i
   }
   assert.deepEqual(bad, [], 'a composing key left the box or dropped its text');
   assert.deepEqual(await sent(), [], 'nothing was saved');
-  await goal.press('Enter');
+  // Android: Enter while a plain word is still underlined enters a line break, so it saves.
+  await goal.fill('Ship '); await goal.press('End');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.imeSetComposition', { text: 'it', selectionStart: 2, selectionEnd: 2 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229, text: '\r' });
   await page.waitForFunction(() => window.sent.includes('goalLine'), null, { timeout: 5000 });
+  assert.equal(await goal.evaluate((n) => document.activeElement === n), false, "Android's Enter leaves the box");
+  await goal.fill('Ship 0.4'); await goal.press('Enter');
+  await page.waitForFunction(() => window.sent.filter((a) => a === 'goalLine').length === 2, null, { timeout: 5000 });
   assert.deepEqual(errors, []);
 });
 
