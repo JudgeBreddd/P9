@@ -2901,7 +2901,8 @@ test('/next: the breadcrumb opens the project page, with its folder, instruction
   await page.waitForTimeout(300); // let any late layout settle, so a column that never comes back is not caught mid-move
   const after = await cols();
   assert.ok(before[0] && before[1], 'both columns were measured: ' + JSON.stringify(before));
-  assert.deepEqual(after, before, 'the composer and the thread sit in the same column after the project page: ' + JSON.stringify({ before, after }));  // New chat starts in the project.
+  // The chat opened from the page is empty: nothing scrolls, so its thread has no scrollbar room and sits right on the box's column.
+  assert.deepEqual(after, [before[1], ...before.slice(1)], 'the composer and the thread sit in the same column after the project page: ' + JSON.stringify({ before, after }));  // New chat starts in the project.
   await page.getByTitle("Open this project's page").click();
   // At narrow widths too, New chat fits the window and nothing lies over it.
   const newChat = pj.getByRole('button', { name: 'New chat' });
