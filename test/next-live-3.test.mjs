@@ -1181,6 +1181,12 @@ test('/next: a live preview is a full-height tab with the desktop view over its 
   await page.locator('[data-macro-id="m-serve"] [data-slot="macro-preview"]').click();
   await page.waitForFunction(() => window.asks.filter(a => a.url === 'http://127.0.0.1:5173/' && a.reload).length === 4);
   assert.equal(await side.getByRole('tab', { name: 'Serve' }).count(), 1, 'one tab for one address');
+  // The window loaded again: the tab in front is still there, and loads its page once.
+  await page.reload();
+  await side.getByRole('tab', { name: 'Serve', selected: true }).waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => window.asks.some(a => a.visible && a.reload));
+  await page.waitForTimeout(400);
+  assert.equal(await loads(), 1, 'loaded once after the window reload');
   // Another address has its own tab; the desktop's refusal shows the old screen's words and hides the view.
   await cards();
   await page.locator('[data-macro-id="m-docs"] [data-slot="macro-preview"]').click();
