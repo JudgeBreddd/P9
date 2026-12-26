@@ -16,14 +16,31 @@ const fail = "e => parent.postMessage({ p9: 'frame', kind: 'error', text: String
 // artifacts.test's plan check.
 const struck = html => html.replace(/(<input checked="" disabled="" type="checkbox">\s*)([\s\S]*?)(?=<\/li>|<\/p>|<(?:ul|ol|pre|p|blockquote|table|h[1-6]|hr|div)\b)/g,
   (_, box, label) => label.trim() ? `${box}<s>${label}</s>` : box + label);
-// Tags agents write in diagram labels that Mermaid 13 shows as typed: taken out, a list item starting a new line. Lower case and
-// this list only, so a class diagram's List<String> stays. What is left is escaped and goes through Mermaid's strict level.
-const plainTags = src => String(src).replace(/<li(?:\s[^<>]*)?>/g, '<br/>').replace(/<\/?(?:span|code|small|ul|ol|li|font|mark|kbd)(?:\s[^<>]*)?\/?>/g, '');
+// Tags agents write in diagram labels that Mermaid 13 shows as typed: taken out, a list item starting a new line. Only a pair
+// in one label (the same quotes, or the same line outside quotes) with text in it, so a label that names a tag ("<ul>") keeps it
+// and none ends up empty. Lower case and this list only, so a class diagram's List<String> stays. What is left is escaped and
+// goes through Mermaid's strict level.
+const plainTags = src => {
+  const parts = String(src).split(/(<\/?(?:span|code|small|ul|ol|li|font|mark|kbd)(?:\s[^<>]*)?\/?>|["\n])/); // odd ones: a tag, a quote or a line end
+  let open = [], quoted = false, texts = 0;
+  parts.forEach((part, i) => {
+    if (i % 2 === 0) { if (part.trim()) texts++; return; }
+    if (part === '"') { quoted = !quoted; open = []; return; }
+    if (part === '\n') { if (!quoted) open = []; return; }
+    const name = part.match(/\w+/)[0];
+    if (part[1] !== '/') { open.push({ name, i, texts }); return; }
+    const at = open.findLastIndex(o => o.name === name);
+    if (at < 0) return;
+    const [from] = open.splice(at);
+    if (texts > from.texts) { parts[from.i] = name === 'li' ? '<br/>' : ''; parts[i] = ''; }
+  });
+  return parts.join('');
+};
 // Where P9 leaves the classic colours; it runs in the frame. The active gantt bar is P9's blue, mixed toward the page so the
 // label it shares with the grey done bars reads. An entity diagram's zero circle is filled as the boxes are, so it looks
 // hollow. Dark: palette colours 1 and 9 (a pie's first slice, a mindmap's first branch) are near black, so greys here.
 const diagramColours = `(dark, blue) => { blue ||= dark ? '#8ca6ec' : '#3a5fc8'; return {
-  activeTaskBkgColor: 'color-mix(in srgb, ' + blue + (dark ? ' 60%, black)' : ' 35%, white)'), activeTaskBorderColor: blue,
+  activeTaskBkgColor: 'color-mix(in srgb, ' + blue + (dark ? ' 40%, black)' : ' 35%, white)'), activeTaskBorderColor: blue,
   erMarkerFill: dark ? '#1f2020' : '#ececff', ...(dark && { cScale1: '#555b63', cScale9: '#3f4658' }) }; }`;
 export function frameDoc(a) {
   // A visual that names <script src="p9:charts"> gets d3 as window.d3 (dist/frame/charts.js) before its own scripts run. The

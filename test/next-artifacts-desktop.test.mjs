@@ -113,7 +113,17 @@ test('/next desktop: a Mermaid diagram takes P9\'s colours, and label tags Merma
     await page.emulateMedia({ colorScheme: mode }); await page.evaluate((on) => document.documentElement.classList.toggle('dark', on), dark);
     const gantt = await draw(`${mode} plan:\n${F}mermaid artifact panel Plan ${mode}\ngantt\n  dateFormat YYYY-MM-DD\n  Code :done, a1, 2026-12-01, 10d\n  Review :active, after a1, 5d\n${F}`);
     const seen = await colours(gantt);
-    for (const want of ['var(--p9-blue)', `color-mix(in srgb, var(--p9-blue) ${dark ? '60%, black' : '35%, white'})`]) assert.ok(seen.includes(await css(gantt, want)), `${mode} gantt: ${want} in ${seen}`);
+    for (const want of ['var(--p9-blue)', `color-mix(in srgb, var(--p9-blue) ${dark ? '40%, black' : '35%, white'})`]) assert.ok(seen.includes(await css(gantt, want)), `${mode} gantt: ${want} in ${seen}`);
+    if (dark) { // the lightest --ring a dark theme has: the bar's label still reads on it
+      await page.evaluate(() => document.documentElement.style.setProperty('--ring', '#c0d6f3'));
+      const pale = await draw(`pale plan:\n${F}mermaid artifact panel Plan pale\ngantt\n  dateFormat YYYY-MM-DD\n  Code :done, a1, 2026-12-01, 10d\n  Review :active, after a1, 5d\n${F}`);
+      await page.evaluate(() => document.documentElement.style.removeProperty('--ring'));
+      const [bar, label] = await pale.locator('pre.mermaid svg').evaluate((el) => [el.querySelector('rect[class*="active"]'), [...el.querySelectorAll('text')].find((n) => n.textContent.trim() === 'Review')].map((n) => getComputedStyle(n).fill));
+      assert.equal(bar, await css(pale, 'color-mix(in srgb, #c0d6f3 40%, black)'));
+      const light = (c) => c.match(/[\d.]+/g).slice(0, 3).map((v) => c.startsWith('rgb') ? v / 255 : +v).map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratio = (light(label) + 0.05) / (light(bar) + 0.05);
+      assert.ok(ratio >= 4.5, `label ${label} on ${bar}: ${ratio}`);
+    }
     const er = await draw(`${mode} data:\n${F}mermaid artifact panel Data ${mode}\nerDiagram\n  CHAT ||--o{ MESSAGE : has\n${F}`);
     assert.deepEqual(await er.locator('pre.mermaid svg circle').evaluateAll((all) => [...new Set(all.map((c) => getComputedStyle(c).fill))]), [dark ? 'rgb(31, 32, 32)' : 'rgb(236, 236, 255)']);
     const pie = await colours(await draw(`${mode} time:\n${F}mermaid artifact panel Time ${mode}\npie\n  "Build" : 60\n  "Test" : 40\n${F}`));
@@ -122,6 +132,11 @@ test('/next desktop: a Mermaid diagram takes P9\'s colours, and label tags Merma
   const tags = await draw(`tags:\n${F}mermaid artifact panel Tags\nflowchart LR\n  A["<span style='color:red'>One</span> <code>two()</code>"] --> B["Steps<ul><li>first</li><li>second</li></ul>"]\n${F}`);
   const said = await tags.locator('pre.mermaid svg').textContent();
   assert.match(said, /One two\(\).*Steps.*first.*second/s); assert.doesNotMatch(said, /[<>]|firstsecond.*li/);
+  // A label that names a tag keeps it, and the diagram still draws.
+  const named = await draw(`named:\n${F}mermaid artifact panel Named\nflowchart TD\n  U["<ul>"] --> L["<li>"] --> V["</ul>"] --> E["<code></code>"]\n${F}`);
+  assert.match(await named.locator('pre.mermaid svg').textContent(), /<ul>.*<li>.*<\/ul>.*<code><\/code>/s);
+  const login = await draw(`login:\n${F}mermaid artifact panel Login\nsequenceDiagram\n  App->>Server: GET /callback?code=<code>\n  Server->>App: done\n${F}`);
+  assert.match(await login.locator('pre.mermaid svg').textContent(), /code=<code>/);
   const types = await draw(`types:\n${F}mermaid artifact panel Types\nclassDiagram\n  class Chat {\n    +List<String> names\n  }\n${F}`);
   assert.match(await types.locator('pre.mermaid svg').textContent(), /List<String> names/);
 });
@@ -139,7 +154,7 @@ config:
 flowchart LR
   A["Ask <img src=x onerror='window.ran=1'><script>window.ran=1</script>"] --> B[Build] --> C[Check] --> D[Docs]
   A --> E["<iframe srcdoc='<script>parent.ran=1</script>'></iframe>End"]
-  D --> F["<scr<span>ipt>window.ran=1</scr<span>ipt><im<code>g src=x onerror='window.ran=1'>Last"]
+  D --> F["<scr<span>ipt>window.ran=1</span></scr<span>ipt>Then</span><im<code>g src=x onerror='window.ran=1'>Last</code>"]
   click B "javascript:window.ran=1"
   click C call pwn()
   click D href "https://example.com/docs"
