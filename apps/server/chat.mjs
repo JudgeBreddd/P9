@@ -29,6 +29,7 @@ export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because ma
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
+import { joinTyped, typedOk } from './project-memory.mjs';
 import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
 import { createProjects, IN_P9 } from './projects.mjs';
@@ -3230,7 +3231,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const delivered = (result) => result?.outcome === 'injected' || result?.outcome === 'startedNewTurn';
     const rules = rulesFor(row(id), body);
     if (rules?.started) sending.set(id, rules.start);
-    const user = () => ({ text: body.text, ...shown(images), steered: true, ...(held?.length && { held }), ...(rules && { rules: rules.hash }), ...sender(body), ...(notes.has(body) && { info: true }), ...(repeats.has(body) && { repeat: true }) });
+    const user = () => ({ text: body.text, ...shown(images), steered: true, ...(held?.length && { held }), ...(rules && { rules: rules.hash }), ...sender(body), ...(body.typed && { typed: body.typed }), ...(notes.has(body) && { info: true }), ...(repeats.has(body) && { repeat: true }) });
     const told = senders.has(body) ? [] : waitingFor(id).filter((n) => linkNotes.has(n)); // links this message made
     const tellOnce = () => { if (told.length) { parked.set(id, waitingFor(id).filter((n) => !told.includes(n))); keepWaiting(id); } };
     const request = session.agent.request('_session/steering', { sessionId: session.sessionId, prompt: [...told.map((n) => ({ type: 'text', text: n.text + '\n\n' })), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) }] : []), { type: 'text', text: STEERED }, ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, body.text, images)],
@@ -3307,7 +3308,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       try {
         if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
         setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }),
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }),
+          body: { text: body.text, ...(body.typed && { typed: body.typed }), ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }),
             ...(body.macro !== undefined && { macro: body.macro, rev: body.rev, macroProject: body.macroProject }) } }]); // #645 R2-6: still that macro after a restart
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
@@ -3445,7 +3446,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Joined from several senders: no one sender for the whole prompt, its lines are in the text.
     // ponytail: since O246 send holds one sender only, so from.length > 1 no longer happens here. Left in so the O246 change
     // stays one condition; a cleanup can drop this branch (the mixed reading for kept lists stays).
-    const from = [...new Set(send.map((item) => senders.get(item.body)))], body = { ...send.at(-1).body, ...(mode !== undefined && { mode }), ...(model !== undefined && { model }), ...(Object.keys(config).length && { config }), text, images };
+    const from = [...new Set(send.map((item) => senders.get(item.body)))], body = { ...send.at(-1).body, ...(mode !== undefined && { mode }), ...(model !== undefined && { model }), ...(Object.keys(config).length && { config }), text, images, typed: joinTyped(send.map((item) => item.body), 2) };
     if (from.length > 1 || mixed.has(send[0].body)) mixed.set(body, from.length > 1 ? from : mixed.get(send[0].body));
     else if (from[0]) titles.set(body, titles.get(send[0].body) ?? null); // O73 FIX1: one sender's queued messages keep its send-time title
     if (repeats.has(send[0].body)) repeats.add(body);
@@ -3803,6 +3804,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (body.macro !== undefined && (typeof body.macro !== 'string' || !ID.test(body.macro))) { release(); return refused(400, 'request-refused'); } // U11: a prompt macro's id (a string: test() would coerce, and a throw keeps the slot)
       // The chats the user named with @ in this message. Only the user's own message links: refused on any other.
       const own = !from && !solo && !held && !origins.has(body) && !notes.has(body) && !mixed.has(body) && !commands.has(body);
+      // What of it the user typed (project-memory.mjs): the window's own claim, on the user's own message only. A message back
+      // from a queue or a pause keeps what was found when it came. Wrong or missing, its words count as nobody's.
+      if (!held && !origins.has(body) && (!own || body.macro !== undefined || !typedOk(body.typed, body.text))) delete body.typed;
       if (body.links !== undefined && (!own || !Array.isArray(body.links) || body.links.length > 20 || !body.links.every((x) => typeof x === 'string' && ID.test(x)))) { release(); return refused(400, 'request-refused'); }
       if (body.refs !== undefined && (!own || !Array.isArray(body.refs) || body.refs.length > 10 || !body.refs.every((x) => Number.isInteger(x) && x >= 1 && x <= 2147483647))) { release(); return refused(400, 'request-refused'); }
       if (body.placed !== undefined && body.placed !== true) { release(); return refused(400, 'request-refused'); }
@@ -3839,7 +3843,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // restart label (a second copy of a goal changes nothing).
       // A body P9 sends itself (api.command: Set again's saved objective) is not typed: it goes as it is (cut review).
       const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && !commands.has(body) && GOAL_LINE.test(body.text);
-      if (goalLine && GOAL_ASK.test(body.text)) body.text = '/goal';
+      if (goalLine && GOAL_ASK.test(body.text)) { body.text = '/goal'; delete body.typed; }
       const bare = commands.has(body);
       // #638 (O12 Create PR): when 'idle' goes only into an idle chat, as a bare /goal does: refused while a turn runs or the
       // sprint is paused, never steered, held or joined to another message. The window's own view of idle can be behind.
@@ -3850,7 +3854,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (pausing.length >= 100) return refused(409, 'sprint-paused-full'); // SECURITY.md § Pause sprint
         // O267b: seq, the order it was kept in (keptSeq), so Close's merge of two kept lists (release) keeps it.
         const item = { id: randomUUID(), seq: keptSeq(), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } };
+          body: { text: body.text, ...(body.typed && { typed: body.typed }), ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } };
         // O109 FIX2 (Reviewer): a message that may be a repeat keeps saying so through the pause (repeat: true, as hold() does).
         // Kept in the same write that takes it off Resume's list (deliver's entry, or what a turn's end drained): a crash after
         // it finds the message in one list, never both (sent twice) or neither.
@@ -4006,7 +4010,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const projectText = project?.text && project.hash !== lastNote ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
-      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
+      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
         // U11 (#645 R2-7): a prompt macro is its project's last-run one in the same write as its message, never when only held.
         typeof body.macro === 'string' && typeof body.macroProject === 'string' ? () => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('macro-last:' + body.macroProject, body.macro) : undefined);
       if (held?.length) crashAt('user-event');
@@ -4370,11 +4374,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       stillAuthorized();
       flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
-      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
+      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, typed: undefined, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); ledgerFailed(error); return refused(500, 'not-saved'); }
       // The words are now the editor's, the place in the queue still its sender's: either one signed out or revoked, it is not sent.
       const sender = item.allowed, editor = captureAuthority(); item.allowed = () => sender() && editor();
-      item.body.text = text; delete item.body.macro; // U11: edited, it is no longer its macro's text
+      item.body.text = text; delete item.body.typed; delete item.body.macro; // U11: edited, it is no longer its macro's text
       const steered = goal ? session.held.indexOf(item) : -1;
       if (steered >= 0) { session.held.splice(steered, 1); session.queued.unshift(item); }
       wakeAll('held-text', id);

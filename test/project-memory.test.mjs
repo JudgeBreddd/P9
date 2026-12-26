@@ -1,0 +1,139 @@
+// What the notes files add up to (apps/server/project-memory.mjs): a quote only counts as the user's when the user typed
+// it, and one topic decided in two chats has one answer.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createProjectMemory, joinTyped, keyOf, readNotes, sourceOf, typedOk } from '../apps/server/project-memory.mjs';
+import { TEMPLATE } from '../apps/server/chat-notes.mjs';
+import { boot, call, events, pause } from './delegate-helpers.mjs';
+
+const DAY = 86_400_000, T0 = new Date(2026, 0, 5, 12).getTime();
+const A = 'a0000000-0000-4000-8000-000000000001', B = 'b0000000-0000-4000-8000-000000000002', P = 'c0000000-0000-4000-8000-000000000003';
+const setup = () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE events (cursor INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL, type TEXT NOT NULL, data TEXT NOT NULL, at INTEGER NOT NULL)');
+  const clock = { at: T0 }, add = (chat, type, data) => db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(chat, type, JSON.stringify(data), clock.at);
+  const memory = createProjectMemory({ db, now: () => clock.at });
+  return { db, clock, add, memory, say: (chat, text, more = {}) => add(chat, 'user', { text, typed: [[0, text.length]], ...more }) };
+};
+const decided = (...lines) => '## Decisions\n' + lines.map((l) => '- ' + l).join('\n') + '\n';
+const live = (memory, project = P, kind = 'decision') => memory.list(project, kind).map((l) => `${l.topic}|${l.words}|${l.checked ? 'user' : 'agent'}`);
+
+test('Notes are read by section: topics, dates, quotes and marks, and the empty file says nothing', () => {
+  const empty = readNotes(TEMPLATE);
+  assert.deepEqual(empty, { goal: '', now: '', waiting: [], lines: [] });
+  const got = readNotes(`## Goal\nShip it\n\n## Now\nDoing: the page\nNext:\n\n## Waiting on\n- The key, since Monday,\n  check by 2026-01-09\n\n## Decisions\n- **Database** (2026-01-05): “Use Postgres” dropped\n- Colour: blue, it reads better\n- database (2026-02-31): "Use SQLite"\nnot a line\n\n## Ideas\n- Dark mode (2026-01-05): "a dark mode" raised, not acted on\n\n## How the user works\n- Tests (2026-01-05): "run the tests first" changed\n\n## Where things are\n- Not (2026-01-05): "read"\n`);
+  assert.equal(got.goal, 'Ship it');
+  assert.equal(got.now, 'Doing: the page');
+  assert.deepEqual(got.waiting, ['The key, since Monday, check by 2026-01-09']);
+  assert.deepEqual(got.lines.map((l) => [l.kind, l.key, l.words, l.date, l.quote, l.mark]), [
+    ['decision', 'colour', 'blue, it reads better', null, false, null],
+    ['decision', 'database', '"Use SQLite" not a line', null, false, null],
+    ['idea', 'dark mode', 'a dark mode', '2026-01-05', true, null],
+    ['habit', 'tests', 'run the tests first', '2026-01-05', true, 'changed'],
+  ].map((l, i) => (i === 1 ? ['decision', 'database', 'Use SQLite', null, true, null] : l)));
+  assert.equal(keyOf('  The  `Data-Base` '), 'the data base');
+});
+
+test('A quote is the user’s only where they said it that way round', () => {
+  const from = (text) => [{ at: T0, text }], ok = (words, text) => !!sourceOf(words, null, from(text));
+  for (const [words, text] of [['Use Postgres', 'ok, use   postgres.'], ["it's fine", 'It’s fine'], ['use "blue" buttons.', 'Use ‘blue’ buttons, thanks'], ['No tracking', 'No tracking please'], ['use spaces', "don't use tabs, use spaces"], ['which one?', 'which one?'], ['one\ntwo', 'one two'], ['2', '2']]) assert.ok(ok(words, text), `${words} / ${text}`);
+  for (const [words, text] of [['merge it', "don't merge it"], ['merge it', 'do not ever merge it'], ['use tabs', 'should we use tabs?'], ['merge it', 'merge it only after I say so'], ['merge it', 'if the tests pass merge it'], ['use tab', 'use tabs'], ['Use Postgres', 'use MySQL'], ['use tabs', '> use tabs\nwhat is this?'], ['...', '...'], ['a … b', 'a and b']]) assert.ok(!ok(words, text), `${words} / ${text}`);
+  // The day the line names, else the newest.
+  const twice = [{ at: T0, text: 'yes' }, { at: T0 + 3 * DAY, text: 'yes' }];
+  assert.equal(sourceOf('yes', '2026-01-05', twice).at, T0);
+  assert.equal(sourceOf('yes', '2026-01-01', twice).at, T0 + 3 * DAY);
+});
+
+test('What was typed is a list of pieces inside the text; anything else counts for nothing', () => {
+  assert.ok(typedOk([[0, 2], [2, 5]], 'hello'));
+  for (const bad of [undefined, [], [[0, 6]], [[2, 2]], [[3, 1]], [[0, 3], [2, 5]], [[-1, 2]], [[0.5, 2]], [['0', 2]], [[0, 1, 2]], { 0: [0, 1] }, Array.from({ length: 201 }, (_, i) => [i, i + 1])]) assert.ok(!typedOk(bad, 'hello'.padEnd(bad?.length > 200 ? 300 : 5)), JSON.stringify(bad)?.slice(0, 60));
+  assert.deepEqual(joinTyped([{ text: 'one', typed: [[0, 3]] }, { text: 'two' }, { text: 'three', typed: [[1, 5]] }], 2), [[0, 3], [11, 15]]);
+  assert.equal(joinTyped([{ text: 'one' }], 2), undefined);
+});
+
+test('A made-up, pasted or relayed quote is the agent’s reading, and never beats the user’s line', () => {
+  const { memory, say, add, clock } = setup();
+  say(A, 'Use Postgres');
+  add(A, 'user', { text: 'look: Use MySQL', typed: [[0, 5]] }); // pasted
+  add(A, 'user', { text: 'Use Oracle' }); // no mark
+  say(A, 'Use Mongo', { from: B }); // another chat's agent
+  memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"', 'Pasted (2026-01-05): "Use MySQL"', 'Unmarked (2026-01-05): "Use Oracle"', 'Agent (2026-01-05): "Use Mongo"', 'Mine: I think blue'));
+  assert.deepEqual(live(memory).sort(), ['Agent|Use Mongo|agent', 'Database|Use Postgres|user', 'Mine|I think blue|agent', 'Pasted|Use MySQL|agent', 'Unmarked|Use Oracle|agent']);
+  clock.at += DAY;
+  const { stale } = memory.take(B, P, decided('database (2026-01-06): "Use Oracle"'));
+  assert.ok(live(memory).includes('Database|Use Postgres|user'));
+  assert.deepEqual(stale.map((s) => [s.chat, s.words]), [[B, 'Use Postgres']], 'the chat with the guess is told the user’s line');
+});
+
+test('An Ask’s answer counts, but not the front chat’s, a widget’s, or one to P9’s own question', () => {
+  const { memory, add } = setup(), ask = (answer, more) => add(A, 'ask', { id: 'x', state: 'answered', answer, via: 'desktop', answeredAt: new Date(T0).toISOString(), ...more });
+  ask('Friday it is'); ask('Red', { via: 'capcom' }); ask('Green', { via: 'widget:clock' }); ask('Make it a project', { p9: true }); ask('Black', { state: 'open' });
+  memory.take(A, null, decided('Day (2026-01-05): "Friday it is"', 'R (2026-01-05): "Red"', 'G (2026-01-05): "Green"', 'M (2026-01-05): "Make it a project"', 'B (2026-01-05): "Black"'));
+  assert.deepEqual(live(memory, null).sort(), ['B|Black|agent', 'Day|Friday it is|user', 'G|Green|agent', 'M|Make it a project|agent', 'R|Red|agent']);
+});
+
+test('One topic in two chats: the newer words win, the other chat is told once, and its old line does not come back', () => {
+  const { memory, say, clock } = setup();
+  say(A, 'Use Postgres'); memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"'));
+  clock.at += DAY; say(B, 'Use SQLite now');
+  const second = decided('database (2026-01-06): "Use SQLite now"'), first = memory.take(B, P, second);
+  assert.deepEqual(first.stale, [{ chat: A, topic: 'database', words: 'Use SQLite now', dropped: false, said: clock.at }]);
+  assert.deepEqual(live(memory), ['database|Use SQLite now|user']);
+  assert.deepEqual(memory.take(B, P, second), { changed: false, stale: [] });
+  assert.deepEqual(memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"')), { changed: false, stale: [] });
+  assert.deepEqual(live(memory), ['database|Use SQLite now|user']);
+  // Another project's topic of that name is its own.
+  memory.take(A, null, decided('Database (2026-01-05): "Use Postgres" '));
+  assert.deepEqual(live(memory), ['database|Use SQLite now|user']);
+});
+
+test('A line leaves the notes and stays on the page; it goes when dropped, and an idea when it is decided', () => {
+  const { memory, say, clock } = setup();
+  say(A, 'Use Postgres. A dark mode would be nice');
+  memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"') + '\n## Ideas\n- Dark mode (2026-01-05): "A dark mode would be nice" raised, not acted on\n');
+  memory.take(A, P, '## Goal\nx\n');
+  assert.equal(live(memory).length, 1);
+  assert.equal(live(memory, P, 'idea').length, 1);
+  clock.at += DAY; say(A, 'Build the dark mode');
+  memory.take(A, P, decided('Database (2026-01-05): "Use Postgres" dropped', 'Dark mode (2026-01-06): "Build the dark mode"'));
+  assert.deepEqual(live(memory), ['Dark mode|Build the dark mode|user']);
+  assert.deepEqual(live(memory, P, 'idea'), []);
+  // An agent's own say-so drops nothing the user said.
+  memory.take(B, P, decided('Dark mode: not needed any more, dropped'));
+  assert.deepEqual(live(memory), ['Dark mode|Build the dark mode|user']);
+});
+
+test('A key in the notes is not kept, and a file of any size or shape does no harm', () => {
+  const { memory, say } = setup(), key = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+  say(A, 'the token is ' + key);
+  memory.take(A, P, decided(`Token (2026-01-05): "the token is ${key}"`));
+  assert.ok(!JSON.stringify(live(memory)).includes(key));
+  const many = Array.from({ length: 5000 }, (_, i) => `topic ${i} (2026-01-05): "${'x'.repeat(5000)}"`);
+  memory.take(A, P, decided(...many));
+  assert.ok(live(memory).length <= 200);
+  assert.ok(live(memory).every((l) => l.length < 800));
+  for (const text of ['', '#', '## Decisions\n- :', '## Decisions\n-', '\u0000\ud800', '## Decisions\n- (((((: "', '<!--']) memory.take(B, P, text);
+});
+
+test('The mark for typed text goes with a message, straight and through a queue, and only on the user’s own', { timeout: 120000 }, async (t) => {
+  const instance = await boot(t), id = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const users = async () => (await events(instance, id)).filter((e) => e.type === 'user').map((e) => e.data);
+  const until = async (check) => { for (let i = 0; i < 200; i += 1) { if (check(await users(), await events(instance, id))) return; await pause(100); } assert.fail('timed out'); };
+  const send = (body) => call(instance, `/chat/${id}/prompt`, 'POST', body);
+  assert.equal((await send({ text: 'hello there', typed: [[0, 5]] })).status, 202);
+  await until((u, all) => u.length === 1 && all.some((e) => e.type === 'turn-end'));
+  assert.deepEqual((await users())[0].typed, [[0, 5]]);
+  assert.equal((await send({ text: 'gate', typed: [[0, 400]] })).status, 202, 'a wrong mark never refuses the message');
+  await until((u) => u.length === 2);
+  assert.equal((await users())[1].typed, undefined);
+  assert.equal((await send({ text: 'one', typed: [[0, 3]], when: 'queue' })).status, 202);
+  assert.equal((await send({ text: 'two three', typed: [[4, 9]], when: 'queue' })).status, 202);
+  fs.writeFileSync(path.join(instance.workspace, 'go'), '');
+  await until((u) => u.length === 3);
+  const joined = (await users())[2];
+  assert.equal(joined.text, 'one\n\ntwo three');
+  assert.deepEqual(joined.typed, [[0, 3], [9, 14]]);
+});
