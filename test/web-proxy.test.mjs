@@ -61,7 +61,7 @@ test('web page proxy: it looks a name up once and connects to the address it che
   // A name that changes where it leads: the connection goes to the address that was checked, and the next look is checked too.
   assert.equal(await ask('flip.example.com'), 0); assert.equal(await ask('flip.example.com'), 2);
   assert.deepEqual(went, ['93.184.216.34', '93.184.216.34']); assert.equal(looked.filter((h) => h === 'flip.example.com').length, 2, 'one look for each connection');
-  assert.equal(await ask('gone.example.com'), 4); assert.ok(refused.includes('mixed.example.com') && !refused.includes('gone.example.com'));
+  assert.equal(await ask('gone.example.com'), 4); assert.ok(refused.some((h) => h === 'mixed.example.com') && !refused.some((h) => h === 'gone.example.com'));
   // A connection that breaks later puts no word of the proxy's into the page's own bytes.
   breaks = true; const broken = await through(proxy.port, 'good.example.com'), got = []; broken.s.on('data', (d) => got.push(d)); await new Promise((r) => broken.s.on('close', r)); assert.equal(Buffer.concat(got).length, 0); breaks = false;
   // Its end cuts what it carried.

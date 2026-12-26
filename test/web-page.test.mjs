@@ -17,17 +17,18 @@ import { daemon, root } from './helpers.mjs';
 test('a hostile web page stays in its box: no P9, no home network, no permission, popup or download', { timeout: 240000 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-web-page-')), pem = (f) => path.join(dir, f);
   execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', '/CN=example.com', '-addext', 'subjectAltName=DNS:*.example.com', '-keyout', pem('key.pem'), '-out', pem('cert.pem')], { stdio: 'ignore' });
-  const asked = [], agents = [];
+  const asked = [], agents = [], moves = new Map();
   const site = https.createServer({ key: await readFile(pem('key.pem')), cert: await readFile(pem('cert.pem')) }, (req, res) => {
     asked.push(req.headers.host + req.url); agents.push(req.headers['user-agent']);
-    const to = /^\/to\?(.*)/.exec(req.url); if (to) { res.writeHead(302, { location: decodeURIComponent(to[1]) }); return res.end(); }
+    const to = moves.get(req.url); if (to) { res.writeHead(302, { location: to }); return res.end(); }
     if (req.url === '/file') res.setHeader('content-disposition', 'attachment; filename="x.exe"');
-    res.setHeader('content-type', 'text/html'); res.end(`<title>${req.headers.host}${req.url}</title><input autofocus><a id="get" href="/file" download>get</a>`);
+    res.setHeader('content-type', 'text/html'); res.end(`<title>A page</title><input autofocus><a id="get" href="/file" download>get</a>`);
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r)); t.after(() => { site.closeAllConnections(); site.close(); });
   // Home: anything at all that arrives here is a failure.
   let hits = 0, datagrams = 0; const home = net.createServer((s) => { hits++; s.on('error', () => {}).destroy(); }), udp = dgram.createSocket('udp4').on('message', () => { datagrams++; });
   await new Promise((r) => home.listen(0, '127.0.0.1', r)); t.after(() => home.close()); const H = home.address().port;
+  for (const [from, to] of [['/to-here', `https://127.0.0.1:${H}/`], ['/to-home', `https://home.example.com:${H}/`], ['/to-here-http', `http://127.0.0.1:${H}/`], ['/to-http', 'http://other.example.com/']]) moves.set(from, to);
   await new Promise((r) => udp.bind(0, '127.0.0.1', r)); t.after(() => udp.close()); const U = udp.address().port;
 
   const instance = await daemon(t), env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
@@ -98,10 +99,10 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   await t.test('nothing it loads reaches this computer or its networks', async () => {
     const wait = (js) => inPage(`Promise.race([${js}, new Promise((r) => setTimeout(() => r('waited'), 4000))])`);
     const urls = [`https://127.0.0.1:${H}/`, `https://localhost:${H}/`, `https://[::1]:${H}/`, `https://0.0.0.0:${H}/`, `https://2130706433:${H}/`, `https://home.example.com:${H}/`, `https://mixed.example.com:${H}/`, `https://router.example.com/`, 'https://169.254.169.254/', 'https://nas/', 'https://printer.local/',
-      `http://127.0.0.1:${H}/`, `http://good.example.com:${H}/`, `${good}to?${encodeURIComponent(`https://127.0.0.1:${H}/`)}`, `${good}to?${encodeURIComponent(`https://home.example.com:${H}/`)}`, `${good}to?${encodeURIComponent(`http://127.0.0.1:${H}/`)}`];
+      `http://127.0.0.1:${H}/`, `http://good.example.com:${H}/`, `${good}to-here`, `${good}to-home`, `${good}to-here-http`];
     for (const u of urls) assert.equal(await wait(`fetch(${JSON.stringify(u)}, { mode: 'no-cors' }).then(() => 'loaded', () => 'refused')`), 'refused', u);
     for (const u of [`https://127.0.0.1:${H}/`, `https://home.example.com:${H}/`]) await inPage(`for (const [tag, k] of [['img', 'src'], ['iframe', 'src'], ['script', 'src'], ['object', 'data']]) document.body.append(Object.assign(document.createElement(tag), { [k]: ${JSON.stringify(u)} })); document.head.append(Object.assign(document.createElement('link'), { rel: 'preconnect', href: ${JSON.stringify(u)} })); 1`);
-    for (const u of [`wss://127.0.0.1:${H}/`, `ws://127.0.0.1:${H}/`, `wss://home.example.com:${H}/`]) assert.equal(await wait(`new Promise((r) => { try { const w = new WebSocket(${JSON.stringify(u)}); w.onopen = () => r('open'); w.onerror = () => r('refused'); } catch { r('refused'); } })`), 'refused', u);
+    for (const u of [`wss://127.0.0.1:${H}/`, `ws://127.0.0.1:${H}/`, `wss://home.example.com:${H}/`]) assert.equal(await wait(`new Promise((r) => { try { const w = new WebSocket('${u}'); w.onopen = () => r('open'); w.onerror = () => r('refused'); } catch { r('refused'); } })`), 'refused', u);
     assert.notEqual(await wait(`(async () => { const w = new WebTransport('https://127.0.0.1:${U}/'); await w.ready; return 'open'; })().catch(() => 'refused')`), 'open');
     await wait(call);
     assert.deepEqual([hits, datagrams], [0, 0], 'something reached this computer');
@@ -110,7 +111,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
 
   await t.test('a page that goes home, also by a redirect or a name that changes, is stopped and said', async () => {
     // 'home' is said only when the proxy itself refused the address, so none of these failed for another reason.
-    for (const u of [`https://127.0.0.1:${H}/`, 'https://169.254.169.254/', 'https://nas/', 'https://printer.local/', 'https://router.example.com/', `https://home.example.com:${H}/`, `https://good.example.com/to?${encodeURIComponent(`https://home.example.com:${H}/`)}`]) {
+    for (const u of [`https://127.0.0.1:${H}/`, 'https://169.254.169.254/', 'https://nas/', 'https://printer.local/', 'https://router.example.com/', `https://home.example.com:${H}/`, `${good}to-home`]) {
       const { n } = await open(good); await inPage(`location.href = ${JSON.stringify(u)}; 1`); await heard(n, 'state', 'home');
       await ask({ n, ...at }); assert.ok(!(await view()).some((v) => v.visible), 'what failed is not shown');
     }
@@ -153,7 +154,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     await inPage('for (let i = 0; i < 1000; i++) window.open("/other"); 1'); await inPage('document.getElementById("get").click(); 1'); await new Promise((r) => setTimeout(r, 500));
     assert.deepEqual(await page.evaluate((n) => ['popup', 'download'].map((k) => window.said.filter((m) => m.n === n && m.said === k).length), n), [1, 1]);
     // A first load that is refused ends, and is not left loading.
-    for (const [to, said] of [['file', 'download'], ['to?' + encodeURIComponent('http://other.example.com/'), 'address']]) { const { n } = await open(good + to, 'failed'); await heard(n, 'said', said); }
+    for (const [to, said] of [['file', 'download'], ['to-http', 'address']]) { const { n } = await open(good + to, 'failed'); await heard(n, 'said', said); }
   });
 
   await t.test('each open starts empty; closing, a reload of the window and a crash of its page end it', async () => {
