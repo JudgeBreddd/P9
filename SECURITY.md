@@ -2471,28 +2471,34 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   terminals are already its own). A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
-- **The preview (S8).** A macro's preview (a tab of the side panel, or a card) is a separate view (`p9:preview`, sender checked as the window's own page). It loads
+- **The preview (S8).** A preview of a page on localhost (a tab of the side panel, or a macro's card) is a separate view (`p9:preview`, sender checked as the window's own page). It loads
   only http(s) on localhost, 127.0.0.1 or [::1] (the store's own check, `previewUrl`), runs with the sandbox on and no
   preload in a non-persist partition of its own open (`p9-preview-<n>`: each new address or Reload gets a fresh one, its
   storage cleared on close and never reused), and denies every permission, `window.open`, downloads and `<webview>`. The
-  main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. Other loads
-  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu. A tab is
+  main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. On this computer's own P9 other loads
+  on the page are not filtered; on a remote P9, see S9. It opens on a user's run of a macro with Open preview on run, from the macro menu, on an address the user
+  types (the panel's + menu or Ctrl K), or on the user's click on an agent's offer or in the question about a link (§ Web pages). An agent opens none. A tab is
   kept with its chat, so its page also loads by itself, without taking the keyboard, when the tab is shown after a window
-  reload or after another preview took its place. One page is live at a time. Behind another tab, chat or page of P9 it is
+  reload or after another preview took its place, but only while P9 runs on the machine it was opened on: on another one it waits for Reload. One page is live at a time. Behind another tab, chat or page of P9 it is
   hidden and still runs. It
   closes with its tab or card, when another preview opens, on a reload or crash of the window's page, and on a machine switch; an open still waiting on the tunnel
   when one of those lands is dropped. An address with port 0, which saves took before `previewUrl` refused it, still lists
   and can be corrected or deleted (other macros in the file save as before), but a save refuses it and no preview opens it.
 - **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `pv.sock` (mode 0600, its state
   folder; no name there or in the tunnel is longer than `editor.sock`) is the tunnel's third forward. A connection's first
-  line is `host port`; the daemon joins it only when a saved macro of any project has a preview address of exactly that
-  host and port, and answers `refused` otherwise. It keeps reading the connection while it checks and connects, so one that
-  closes meanwhile never reaches the service. The desktop listens on no saved address: each open's own session gets a
-  SOCKS5 proxy on 127.0.0.1 at a random port, with bypass rules `*,<-loopback>,169.254.0.0/16,fe80::/10`, so only that
-  view's loopback connections go to it and every other host goes direct. The proxy carries a connection only to that open's
-  exact host and port, and only from a socket this OS user owns (Linux, read from `/proc/net/tcp`; Chromium cannot sign in
-  to a SOCKS proxy, so this stands in for a password). Any other program, a browser included, finds nothing on the saved
-  address and is refused by the proxy unless it runs as this user. The view loads the saved address unchanged, a port under
+  line is `host port`; the daemon joins it to any port of its own machine, whether or not a macro names it, and answers `refused` for the rest. So a page the user opens
+  can be any service there, one with no password included; the user chose it, and of that machine's addresses the page gets only that one (below).
+  The host is `localhost`, `127.0.0.1` or `::1` and nothing else, and `localhost` is never looked up (it is those two addresses), so
+  no name, hosts file or redirect leads to the rest of that machine's network. Refused too: the ports this P9 listens on there, its tools (MCP) server
+  and its phone listener, as they are at that moment. Another P9 or an editor there is not known by its port; each
+  asks for its own sign-in (MCP a chat's token and no `Origin`, the phone listener its host name and a passkey, an editor its token). It keeps reading the connection while it checks and connects, so one that
+  closes meanwhile never reaches the service. The desktop listens on no opened address: each open's own session gets a
+  SOCKS5 proxy on 127.0.0.1 at a random port. A page no macro names (typed, offered or a link) has every connection go to it: the opened address goes
+  through the tunnel, and any other host only to a public address, by the check of § Web pages, so another machine's page reaches nothing on this computer or
+  its networks; calls (WebRTC) cannot send past it. A macro's page, whose address was saved, has bypass rules `*,<-loopback>,169.254.0.0/16,fe80::/10`: only its loopback connections
+  go to the proxy and every other host goes direct, this computer's network included, so a dev page's own services there work. The proxy carries a connection through the tunnel only to that open's
+  exact host and port, and takes one only from a socket this OS user owns (Linux, read from `/proc/net/tcp`; Chromium cannot sign in
+  to a SOCKS proxy, so this stands in for a password). Any other program, a browser included, finds nothing on the opened address and is refused by the proxy unless it runs as this user. The view loads the opened address unchanged, a port under
   1024 included. One cancel signal per open: a close (the panel, a reload or crash of the window's page, a machine switch)
   fires it at once, even while the open still waits on the server, and ends the proxy and every connection it carried, at
   both ends. A carried connection that one end only ends (a page that sent its response and closed) is ended at the other
@@ -2551,13 +2557,14 @@ A web page can open in a tab beside the chat (`p9:web-page`, sender checked as t
 - **Its box.** Its own view: sandbox on, no preload, a session of its own that starts empty at each open and is cleared when it ends.
   One page is live at a time. It ends with its tab, when another opens, and on a reload or crash of the window's page. The page
   cannot reach P9's window, its bridge, its cookies or its files.
-- **Who opens it.** Only your click loads a page: Open here on an agent's offer, Open beside the chat in the question about a link,
-  Load or Reload in the tab. An agent offers a page with a `web-page` block in its reply. The offer shows the whole address, never a title
-  in its place, and P9 fetches and looks up nothing for it. No agent tool, macro or artifact opens, reads or pictures a page. A tab kept over a
+- **Who opens it.** Only your click loads a web page (a localhost page's tab can also load again by itself, § Macros S8): Open here on an agent's offer, Open beside the chat in the question about a link,
+  Load or Reload in the tab. An agent offers a page with a `web-page` block in its reply. An offer or a link on `localhost`, `127.0.0.1` or `[::1]` opens as a
+  preview instead (§ Macros S8, S9): the localhost of the machine P9 runs on, so it names that machine, has no Open in browser, and does not open from a chat on another linked machine. Text from GitHub offers none. The offer shows the whole address, never a title
+  in its place, and P9 fetches and looks up nothing for it. No agent tool, macro or artifact opens, reads or pictures a page. A web page's tab kept over a
   window reload comes back unloaded.
 - **What an offer can carry.** An agent can write private text into an address, and opening it sends that to the site. The
   whole address shows so you can see it first; nothing else stops it.
-- **The address.** `https` only, no user or password in it, 2048 characters at most, nothing invisible. P9 draws it above the page, whole, with
+- **The address.** For a web page, `https` only, no user or password in it, 2048 characters at most, nothing invisible. P9 draws it above the page, whole, with
   the site's name in bold and never cut or scrolled away (the rest of a long address scrolls), and it follows every move of the page. A name in another alphabet reads `xn--`. A certificate error stops the page, with no way past it here.
 - **Your home network.** All the page's connections go through a proxy inside P9 (`web-proxy.mjs`, 127.0.0.1, a random port). It looks each name
   up itself, refuses it if any answer is not a public address, and connects to the address it checked, so a name that changes where it

@@ -14,10 +14,10 @@ import { dropDraft, drafted, onDrafts } from "./files"
 import { getChatRef, lookupChatRef, readChatRefs, RefSymbol, useChatRefs } from "./github-refs-store"
 import { lazy } from "./lazy"
 import { changeDiff } from "./live-card.mjs"
-import { fileTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
+import { fileTab, localTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
 import { InTab } from "./view-frame"
 
-export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change" | "preview" | "web"; name?: string; path?: string; n?: number; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
+export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change" | "preview" | "web"; name?: string; path?: string; n?: number; on?: string; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
 export type SideTabs = { tabs: SideTab[]; front: string | null; open: boolean }
 
 const GithubOne = lazy(() => import("./github-reference-dialog"), "GithubOne")
@@ -25,6 +25,7 @@ const GithubPulls = lazy(() => import("./github-reference-dialog"), "GithubPulls
 const LiveFiles = lazy(() => import("./files"), "LiveFiles")
 const ReplyFile = lazy(() => import("./files"), "ReplyFile")
 const PreviewTab = lazy(() => import("./preview"), "PreviewTab")
+const LocalAddress = lazy(() => import("./preview"), "LocalAddress")
 const WebTab = lazy(() => import("./web-page"), "WebTab")
 const ArtifactShown = lazy(() => import("./artifact-view"), "ArtifactShown")
 
@@ -108,8 +109,9 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
     if (url) {
       // On a remote P9, or in another machine's browser, the address is not this computer's: here it would be another page, or none.
       const here = !p.files.host && ("p9" in window || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname))
-      return <PreviewTab key={tab.at?.n} url={url} tab={{ chat, id: tab.id, n: tab.at?.n }} browse={here ? () => p.openLink(url) : undefined} />
+      return <PreviewTab key={tab.at?.n} url={url} tab={{ chat, id: tab.id, n: tab.at?.n, on: tab.on }} host={p.files.host} browse={here ? () => p.openLink(url) : undefined} />
     }
+    if (tab.kind === "preview") return <LocalAddress host={p.files.host} pick={(to) => { panelTabs.show(chat, localTab(to) as SideTab); panelTabs.close(chat, tab.id) }} />
     if (tab.kind === "web") return <WebTab tab={{ chat, id: tab.id, url: tab.path!, name: tab.name, n: tab.at?.n }} openLink={p.openLink} />
     const change = tab.kind === "change" ? p.changes.find((c) => c.path === tab.path) : null
     if (tab.kind === "change" && !change) return gone("This chat has no changes to this file now.")
@@ -159,7 +161,7 @@ export function SidePanel(props: Props) {
     if (t.kind === "refs") return { text: "Pull requests", title: "Pull requests", icon: <GitPullRequestIcon /> }
     if (t.kind === "tree") return { text: "Files", title: "Files", icon: <FolderIcon /> }
     if (t.kind === "artifact") return { text: t.name!, title: t.name!, icon: <ShapesIcon /> }
-    if (t.kind === "preview") return { text: t.name!, title: `${t.name}: ${t.path}`, icon: <GlobeIcon /> }
+    if (t.kind === "preview") return { text: t.name!, title: t.path ? `${t.name}: ${t.path}` : t.name!, icon: <GlobeIcon /> }
     if (t.kind === "web") return { text: <bdi>{t.name}</bdi>, title: t.name!, icon: <GlobeIcon />, end: true } // a long site name is cut at its start: its end tells whose site it is
     return { text: base(t.path!), title: t.kind === "change" ? `Changes to ${t.path}` : t.path!, icon: t.kind === "change" ? <DiffIcon /> : <FileTextIcon /> }
   }
@@ -200,6 +202,7 @@ export function SidePanel(props: Props) {
           <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Open in a new tab" title="Open in a new tab" className="text-muted-foreground" />}><PlusIcon /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onClick={() => panelTabs.show(chat, treeTab())}><FolderIcon />Files</DropdownMenuItem>
+            {!!(window as unknown as { p9?: { preview?: unknown } }).p9?.preview && <DropdownMenuItem onClick={() => panelTabs.show(chat, localTab() as SideTab)}><GlobeIcon />Localhost page</DropdownMenuItem>}
             {props.github && <DropdownMenuItem onClick={() => panelTabs.show(chat, refTab(0))}><GitPullRequestIcon />Pull requests</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>

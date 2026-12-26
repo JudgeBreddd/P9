@@ -1142,7 +1142,7 @@ test('/next: a live preview is a full-height tab with the desktop view over its 
   await panel.getByText('http://127.0.0.1:5173/').waitFor();
   await page.waitForFunction(() => window.asks.some(a => a.visible && a.reload));
   await page.waitForTimeout(400);
-  const over = (b) => ({ visible: true, url: 'http://127.0.0.1:5173/', x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
+  const over = (b) => ({ visible: true, url: 'http://127.0.0.1:5173/', macro: true, x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
   const placed = async (what) => { const a = await page.evaluate(() => window.asks.findLast(x => x.visible)); delete a.reload; assert.deepEqual(a, over(await area.boundingBox()), what); };
   await placed('the view lies exactly over the area');
   const loads = () => page.evaluate(() => window.loads.filter(u => u === 'http://127.0.0.1:5173/').length);
@@ -1261,7 +1261,7 @@ test('/next: a live preview is a full-height tab with the desktop view over its 
   await cards();
   await page.locator('[data-macro-id="m-docs"] [data-slot="macro-preview"]').click();
   await side.getByRole('tab', { name: 'Docs', selected: true }).waitFor();
-  await area.getByText("The server only opens a saved macro's preview address. Save the macro's preview URL, then Reload.").waitFor();
+  await area.getByText(/^The P9 there does not open this address\. Either the port is one of P9's own, or that P9 is older/).waitFor();
   assert.ok(await page.evaluate(() => window.asks.some(a => a.url === 'http://localhost:9000/' && a.reload)), 'the new address is loaded');
   assert.equal((await last()).visible, false, 'a refused page leaves no view over the panel');
   await side.getByRole('tab', { name: 'Docs' }).press('Delete');

@@ -129,7 +129,7 @@ import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from ".
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
-import { artifactTab, changeTab, fileTab, panelTabs, previewTab, refTab, treeTab, webTab } from "./panel-tabs.mjs"
+import { LOCAL, artifactTab, changeTab, farMachine, fileTab, localTab, panelTabs, previewTab, refTab, treeTab, webTab } from "./panel-tabs.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
@@ -381,7 +381,7 @@ function parseMarkdown(text: string, colours: string) {
   if (mdCache.size > 400) mdCache.delete(mdCache.keys().next().value!)
   return out
 }
-function Markdown({ text, chat, github }: { text: string; chat?: string; github?: boolean }) {
+function Markdown({ text, chat, github, local }: { text: string; chat?: string; github?: boolean; local?: import("./web-page").LocalAt }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   // a found path only re-marks links; the parse waits for a new text or a late code colour.
   const colours = v.slice(0, v.lastIndexOf("/"))
@@ -392,7 +392,7 @@ function Markdown({ text, chat, github }: { text: string; chat?: string; github?
   return (
     <div data-part data-md>
       {parts.map((p: any, i: number) => p.html === undefined
-        ? p.lang === "web-page" && p.closed ? <React.Suspense key={i} fallback={null}><WebOffer text={p.code} /></React.Suspense>
+        ? p.lang === "web-page" && p.closed ? <React.Suspense key={i} fallback={null}><WebOffer text={p.code} local={local} /></React.Suspense>
         : <CodeView key={i} code={p.code} language={p.lang} closed={p.closed} className="my-2" />
         : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)}
     </div>
@@ -1063,6 +1063,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         if (filesShown.current) return setShowFiles(false)
         showTree()
       }],
+      ...((window as any).p9?.preview ? [["Open a localhost page", () => { if (!openSideRef.current(localTab() as SideTab)) setAttachSay("No room beside the chat. Make the window wider or leave split view.") }] as const] : []),
       // Files open with its search box ready to type in (the old screen's Browse files).
       ["Browse files", () => {
         if (!matchMedia("(min-width: 48rem)").matches) setPage("files"); else showTree()
@@ -1512,8 +1513,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // no preload follows it. A code block's Copy copies the block and says so on the button.
   const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
   const openLink = (href: string) => Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(href)).catch(() => setAttachSay("Link not opened."))
-  // What the side panel's web tab takes (pageUrl, web-page.tsx): https, no user or password in it.
-  const besideOk = (href: string) => !!(window as any).p9?.webPage && href.length <= 2048 && /^https:\/\/[^/?#@]+([/?#]|$)/.test(href)
+  // What the side panel's web tab takes (pageUrl, web-page.tsx): https, no user or password in it; or a page on localhost.
+  // The preview reaches the localhost of this window's own P9, so not one named in a chat on another linked machine.
+  const far = farMachine(activeChat, (snap as { machines?: { id: string; local: boolean }[] }).machines), farRef = React.useRef(far)
+  farRef.current = far
+  const elsewhere = (href: string) => LOCAL.test(href) && !!farRef.current
+  const localAt = { host: loadedFrom.current && machineName(machine, loadedFrom.current), far }
+  const besideOk = (href: string) => LOCAL.test(href) ? !!(window as any).p9?.preview && !elsewhere(href) : !!(window as any).p9?.webPage && href.length <= 2048 && /^https:\/\/[^/?#@]+([/?#]|$)/.test(href)
   const answerLink = (a: "no" | "yes" | "never") => {
     const href = linkAsk
     setLinkAsk(null)
@@ -1550,7 +1556,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       else setLinkAsk(a.href)
     }
     // An agent's offered page (web-page.tsx), opened by the user's click: taken where the side panel has room.
-    const web = (e: Event) => { if (openSideRef.current(webTab((e as CustomEvent<string>).detail) as SideTab)) e.preventDefault() }
+    const web = (e: Event) => { const url = (e as CustomEvent<string>).detail; if (!elsewhere(url) && openSideRef.current(webTab(url) as SideTab)) e.preventDefault() }
     document.addEventListener("click", click)
     addEventListener("p9-web-open", web)
     return () => { document.removeEventListener("click", click); removeEventListener("p9-web-open", web) }
@@ -1668,14 +1674,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return true
   }
   // a row drawn for a message is drawn again only when the store hands a new message object (live-store.mjs keep)
-  // or Hide steps or the chat changes; React skips a row whose element is the same. Not kept: a row whose drawing reads
+  // or Hide steps, the chat or the machine an offered localhost page is on changes; React skips a row whose element is the same. Not kept: a row whose drawing reads
   // more than its message (an ask, a held message, pictures still loading). Its Quote reads the box as it is now.
   const quoteNow = React.useRef(addQuote)
   quoteNow.current = addQuote
   const rows = React.useRef(new WeakMap<object, { deps: string; el: React.ReactNode }>())
   const keepRow = (msg: { userAsk?: unknown; ask?: unknown; held?: unknown; images?: unknown[] }, draw: () => React.ReactNode) => {
     if (msg.userAsk || msg.ask || msg.held || msg.images?.length) return draw()
-    const deps = `${hideSteps}\n${activeChat?.id}`, was = rows.current.get(msg)
+    const deps = `${hideSteps}\n${activeChat?.id}\n${localAt.host}\n${far}`, was = rows.current.get(msg)
     if (was?.deps === deps) return was.el
     const el = draw()
     rows.current.set(msg, { deps, el })
@@ -3794,8 +3800,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
                       {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id, msg.pics) : chip(p.artifact, k)
-                        : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo} />))
-                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
+                        : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo} local={localAt} />))
+                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} local={localAt} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.text && !msg.ask && (
@@ -4018,7 +4024,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     {activeChat.cards.map((c) => (
                       <div key={c.id} data-slot="pinned-card" data-card={c.id} className="rounded-xl border border-border bg-panel/95 px-3 py-2 text-sm">
                         <div className="text-xs tracking-wide text-muted-foreground uppercase">{c.id} · {c.kind}</div>
-                        <Markdown text={c.text} chat={activeChat.id} />
+                        <Markdown text={c.text} chat={activeChat.id} local={localAt} />
                       </div>
                     ))}
                   </div>
@@ -4049,7 +4055,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <XIcon />
                       </Button>
                     </div>
-                    {up && <div className="max-h-[45vh] overflow-y-auto px-3 pb-2"><Markdown text={rep.text} chat={activeChat.id} /></div>}
+                    {up && <div className="max-h-[45vh] overflow-y-auto px-3 pb-2"><Markdown text={rep.text} chat={activeChat.id} local={localAt} /></div>}
                   </div>
                 )
               })()}

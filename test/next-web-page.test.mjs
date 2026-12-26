@@ -12,16 +12,17 @@ const HISTORY = [
   ev(3, A, 'turn-end', { stopReason: 'end_turn' }),
 ];
 
-async function open(t, { width = 1440, desktop = true } = {}) {
+async function open(t, { width = 1440, desktop = true, history = HISTORY } = {}) {
   const { server, browser } = await openDist(t), page = await browser.newPage({ viewport: { width, height: 900 } }), errors = [], out = [];
   page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push('console: ' + m.text()));
   page.on('request', (r) => { if (/example/.test(r.url())) out.push(r.url()); });
   await page.addInitScript(({ LIST, HISTORY, desktop }) => {
-    window.asks = []; window.links = []; window.titles = []; let n = 0, hear = () => {};
+    window.asks = []; window.previews = []; window.links = []; window.titles = []; let n = 0, hear = () => {};
     window.tellPage = (m) => hear(m);
     window.p9 = {
+      ...(desktop && { getStatus: async () => { const host = sessionStorage.getItem('machine'); return { status: 'ok', ...(host && { mode: 'server', host }) }; } }),
       openLink: async (u) => { window.links.push(u); },
-      ...(desktop && { onWebPage: (fn) => { hear = fn; }, webPage: async (p) => { window.asks.push(p); return p.open ? { n: ++n } : {}; } }),
+      ...(desktop && { preview: async (p) => { window.previews.push(p); if (p.reload) await window.hold; const on = sessionStorage.getItem('machine') ?? ''; return p.url && !p.reload && p.on !== undefined && p.on !== on ? { error: 'preview-moved' } : { ok: true, on }; }, onWebPage: (fn) => { hear = fn; }, webPage: async (p) => { window.asks.push(p); return p.open ? { n: ++n } : {}; } }),
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
@@ -31,7 +32,7 @@ async function open(t, { width = 1440, desktop = true } = {}) {
       },
       mission: () => new Promise(() => {}),
     };
-  }, { LIST, HISTORY, desktop });
+  }, { LIST, HISTORY: history, desktop });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const offers = page.locator('[data-reply] [data-slot="web-offer"]'), panel = page.locator('[data-slot="side-panel"]');
   await offers.first().waitFor({ timeout: 15000 });
@@ -111,4 +112,73 @@ test('/next web page: with no room beside the chat it says so, and a browser off
   const web = await open(t, { width: 390, desktop: false });
   assert.deepEqual(await web.offers.first().getByRole('button').allTextContents(), ['Open in browser']); await web.shot('web-offer-390');
   assert.deepEqual([narrow.errors, web.errors], [[], []]);
+});
+
+// A page on the localhost of the machine P9 runs on: offered by an agent or typed by the user.
+const LOCALS = [ev(1, A, 'user', { text: 'Is it up?' }), chunk(2, A, `Up:\n\n${F}web-page\nhttp://localhost:5173/app\n${F}\n\n${F}web-page\nhttp://localhost.evil.example:5173/\n${F}\n\n${F}web-page\nhttp://192.168.1.4:5173/\n${F}\n\n[the app](http://127.0.0.1:8080/x)\n`), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+test('/next localhost page: an offer or a link opens it only on the user\'s click, and a typed port or address opens it', { timeout: 90000 }, async (t) => {
+  const { page, errors, offers, panel, asks, shot } = await open(t, { history: LOCALS });
+  const loads = () => page.evaluate(() => window.previews.filter((p) => p.url && p.reload).map((p) => p.url));
+  const one = offers.first();
+  assert.equal(await one.locator('[data-slot="web-address"]').textContent(), 'http://localhost:5173/app');
+  assert.deepEqual(await one.getByRole('button').allTextContents(), ['Open here'], 'this computer\'s browser has another localhost');
+  await one.locator('[data-slot="web-offer-host"]').getByText('On this computer', { exact: true }).waitFor();
+  for (const n of [1, 2]) assert.equal(await offers.nth(n).getByRole('button').count(), 0, 'neither https nor localhost');
+  await offers.evaluateAll((all) => { for (const b of all.flatMap((o) => [...o.querySelectorAll('button')])) b.click(); });
+  await page.waitForTimeout(800); assert.deepEqual([await loads(), await panel.count()], [[], 0], 'a script\'s click opened it');
+  await shot('local-offer-1440');
+  await one.getByRole('button', { name: 'Open here' }).click();
+  await panel.getByRole('tab', { name: 'localhost:5173', selected: true }).waitFor(); await page.waitForFunction(() => window.previews.some((p) => p.reload));
+  assert.deepEqual(await loads(), ['http://localhost:5173/app']);
+  await page.locator('[data-reply] a[href^="http://127.0.0.1:8080"]').click();
+  await page.locator('[data-slot="link-ask"]').getByRole('button', { name: 'Open beside the chat' }).click();
+  await panel.getByRole('tab', { name: '127.0.0.1:8080', selected: true }).waitFor(); await page.waitForFunction(() => window.previews.filter((p) => p.reload).length === 2);
+  // Typed, from the panel's own menu. What is not on localhost is refused in words and opens nothing.
+  const add = async () => { await panel.getByRole('button', { name: 'Open in a new tab' }).click(); await page.getByRole('menuitem', { name: 'Localhost page' }).click(); };
+  await add(); const box = panel.getByLabel('Port or address on this computer'); await box.waitFor();
+  await page.waitForFunction(() => document.activeElement?.id === 'local-address');
+  await shot('local-type-1440');
+  await page.evaluate(() => document.documentElement.classList.remove('dark')); await shot('local-type-light-1440'); await page.evaluate(() => document.documentElement.classList.add('dark'));
+  for (const bad of ['', '192.168.1.4:3000', 'example.com', 'localhost@evil.example', 'http://localhost.evil.example/', '99999', '0', 'file:///etc/passwd', 'javascript:alert(1)']) {
+    await box.fill(bad); await box.press('Enter'); await panel.getByRole('alert').waitFor(); assert.equal((await loads()).length, 2, bad);
+  }
+  await shot('local-type-bad-1440');
+  for (const [text, url] of [['3000', 'http://localhost:3000/'], ['localhost:3001/a?b=1', 'http://localhost:3001/a?b=1'], ['https://[::1]:3002/', 'https://[::1]:3002/']]) {
+    if (!await box.count()) await add();
+    await box.fill(text); await box.press('Enter'); await page.waitForFunction((u) => window.previews.some((p) => p.url === u && p.reload), url);
+    await box.waitFor({ state: 'detached' });
+  }
+  assert.equal((await loads()).length, 5); assert.deepEqual(await asks(), [], 'none went to the web page view');
+  // A window reload keeps the tab.
+  const last = 'https://[::1]:3002/', back = async () => { await page.reload(); await panel.getByRole('tab', { name: '[::1]:3002', selected: true }).waitFor({ timeout: 15000 }); await page.waitForFunction((u) => window.previews.some((p) => p.url === u), last); };
+  await back(); assert.deepEqual(await page.evaluate(() => { const p = window.previews.find((p) => p.url); return [p.on, p.reload, p.macro]; }), ['', undefined, false]);
+  assert.equal(await panel.locator('[data-slot="preview-note"]').count(), 0);
+  // P9 runs on another machine now: nothing there loads until the user asks.
+  await page.evaluate(() => sessionStorage.setItem('machine', 'nas')); await back();
+  await panel.getByText('This page may have been opened on another machine.').waitFor(); assert.deepEqual(await loads(), []); await one.locator('[data-slot="web-offer-host"]').getByText('On nas', { exact: true }).waitFor(); await panel.locator('[data-slot="preview-host"]').getByText('on nas').waitFor(); await shot('local-moved-1440');
+  await panel.getByRole('button', { name: 'Reload' }).click(); await page.waitForFunction(() => window.previews.some((p) => p.reload)); await panel.locator('[data-slot="preview-note"]').waitFor({ state: 'detached' });
+  await back(); assert.equal(await panel.locator('[data-slot="preview-note"]').count(), 0, 'opened there: it comes back by itself');
+  // A tab refused for its machine does not own the live page: closing it ends nothing.
+  const note = panel.locator('[data-slot="preview-note"]'), tab = (name) => panel.getByRole('tab', { name, exact: true });
+  await tab('localhost:3001').click(); await note.waitFor();
+  await page.keyboard.press('Delete'); await tab('localhost:3001').waitFor({ state: 'detached' });
+  await tab('[::1]:3002').click(); await page.waitForTimeout(300);
+  assert.deepEqual([await page.evaluate(() => window.previews.filter((p) => p.url === null).length), await note.count()], [0, 0], 'the live page ended with a refused tab');
+  // Left and shown again before its page has opened: it waits for that, and is not taken for another machine's.
+  await page.evaluate(() => { window.hold = new Promise((r) => { window.release = r; }); });
+  await add(); const there = panel.getByLabel('Port or address on nas'); await there.fill('3005'); await there.press('Enter');
+  const asked = () => page.evaluate(() => window.previews.filter((p) => p.url === 'http://localhost:3005/').map((p) => [!!p.reload, p.on]));
+  await page.waitForFunction(() => window.previews.some((p) => p.url === 'http://localhost:3005/'));
+  await tab('[::1]:3002').click(); await page.waitForTimeout(300); const before = (await asked()).length;
+  await tab('localhost:3005').click(); await page.waitForTimeout(300);
+  assert.deepEqual([(await asked()).length, await note.count()], [before, 0], 'asked before its page had opened');
+  await page.evaluate(() => window.release()); await page.waitForFunction((n) => window.previews.filter((p) => p.url === 'http://localhost:3005/').length > n, before);
+  assert.deepEqual([(await asked()).at(-1), await note.count()], [[false, 'nas'], 0]);
+  assert.deepEqual(errors, []);
+});
+
+test('/next localhost page: a browser has no way to open one, and says so', { timeout: 90000 }, async (t) => {
+  const { offers, errors, shot } = await open(t, { width: 390, desktop: false, history: LOCALS });
+  assert.equal(await offers.first().getByRole('button').count(), 0); await offers.first().getByText('Opens in the P9 desktop app.').waitFor();
+  await shot('local-offer-390'); assert.deepEqual(errors, []);
 });
