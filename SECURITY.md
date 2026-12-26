@@ -1301,7 +1301,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   line: it stops only by the usual rules (Stop, the idle minutes, memory), and until then its agent
   runs the version it started on.
 - **Stopping a parent.** Stop or close on a chat also stops every chat it started, directly or
-  through a worker.
+  through a worker. That includes its workers on linked machines: a stop for a machine that is off is kept and
+  sent when that machine answers.
 - **Who may start one.** `open_chat` asks you in the parent chat first, naming the agent, the mode
   and the task. In Unrestricted mode (agent lock and File protection both off) it does not ask,
   like `run_script`. The same key from the same parent returns the chat it already made and asks
@@ -1473,24 +1474,34 @@ An agent can start a worker on a linked machine by the machine's name, and read,
   - The level binds agents, not you: a window signed in through a linked machine works here as before (Linked machines, above).
 - **Never wider than its parent.** The parent's machine picks the worker's mode under the parent's own and sends that tier along. The
   worker's machine holds the mode to that tier again, by its own list of modes, at the start and at each message. Where it has
-  no mode that narrow, it refuses. The daemon fills the tier in, never the agent's arguments.
-  - The tier is the other daemon's word. A linked machine that was taken over could claim any, so what bounds it is what is set
-    here: the level, the agent lock, **Who may start workers** and the worker limits.
+  no mode that narrow, it refuses. The daemon fills the tier in, never the agent's arguments. The parent's own mode is read again
+  just before a start is sent, and the lower of the two counts.
+  - The tier, the depth and the parent's id are the other daemon's word. A linked machine that was taken over could claim any, so what
+    bounds it is what is set here: the level, the agent lock, **Who may start workers** set to Off (Ask me first is asked on the
+    parent's machine, not here) and the 20 workers below.
   - The worker runs under the settings of the machine it is on: that machine's agent lock and File protection, not its parent's.
-  - Depth and the number of workers count across machines.
+  - Depth and the number of workers count across machines. One linked machine also has at most 20 running workers here over all its
+    chats, whatever it says about them, and a message that would start a stopped one again counts.
 - **Approvals.** A worker's approval is answered by the user on the worker's machine. At Full the parent's agent may pass on an answer,
   after the user agreed in the parent's chat to the approval's own words; if those words have changed since, it is refused. One marked
-  for the user alone is never passed on. The user is not asked for a yes the link could not use.
+  for the user alone is never passed on. The user is not asked for a yes the link could not use. The question is asked in every mode,
+  Unrestricted too, and an agent whose front chat was stopped cannot ask it.
+- **Messages.** A message to a chat the asking chat did not start (Full only) always waits for that chat's turn to end. After 6 of them
+  with no word from the user in either chat, the next is refused until the user writes in one of the two. That count is in memory: a restart clears it.
 - **A machine that is off, unlinked, too old or that refuses** gives a plain refusal, and nothing starts there or on any other
   machine. The parent's machine asks before it keeps or sends anything. When the answer to a start is lost on the way, the start
   carries one number, so asking again never makes a second worker, and the agent is told not to start another.
 - **News waits.** A worker's end, question, approval or message to its parent is kept in its own machine's database until the parent's
   machine says it has it, so a machine that was off gets it when it is back. The parent's machine asks for it; the worker's machine
-  never calls. A stop at the wrong moment can deliver one twice, never lose it.
+  never calls. A stop at the wrong moment can deliver one twice, never lose it. While the parent is archived or has moved, its
+  machine keeps the workers' messages and notes, at most 200 for each linked machine; past that the oldest go.
+- **Stopping the parent** stops its workers there too. They are stopped, not archived, and one on a machine that is off is stopped when
+  that machine answers. Until then it goes on under its own machine's settings.
 - **Their words are data.** A message from there is quoted as any other agent's is and headed as one from an agent on a linked
-  machine. The words P9 puts around a worker's end are written on the parent's machine, so the other cannot write one of P9's lines.
+  machine. So are the names, end lines and refusals it sends. Its ids and error codes are checked, a note over 20,000 characters is
+  refused, and the words P9 puts around them are written on this machine, so the other cannot write one of P9's lines.
 - **Not carried over:** a worktree, skills, rules, a budget, a goal and a provider profile (its key stays on its machine). A sprint's workers
-  start on the sprint's own machine only.
+  start on the sprint's own machine only, and `ready` is refused in a worker a linked machine started.
 - **Unlinking** drops what each side kept of the other's workers. The worker stays, as an ordinary chat of the machine it runs on.
 
 ## Worker folders
