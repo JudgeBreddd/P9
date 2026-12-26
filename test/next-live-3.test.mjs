@@ -1125,10 +1125,10 @@ test('/next: a live preview is a full-height tab with the desktop view over its 
   assert.ok(box.height >= 750, 'the full height of the panel: ' + box.height);
   assert.ok(box.y + box.height <= 1000 && box.x + box.width <= 1440, 'the view stays inside the window: ' + JSON.stringify(box));
   if (!process.env.GITHUB_ACTIONS) for (const scheme of ['dark', 'light']) {
-    await page.emulateMedia({ colorScheme: scheme }); await page.waitForTimeout(400);
+    await page.evaluate(d => document.documentElement.classList.toggle('dark', d), scheme === 'dark'); await page.waitForTimeout(400);
     console.log('P9_SHOT preview-tab-' + scheme + ' ' + (await page.screenshot()).toString('base64'));
   }
-  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
   // A dialog or a menu over the page: the view steps aside, and comes back (without loading again) once it closes.
   await page.keyboard.press('Control+k');
   await page.waitForFunction(() => window.asks.at(-1)?.visible === false);
