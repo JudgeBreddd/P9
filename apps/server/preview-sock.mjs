@@ -29,7 +29,7 @@ function firstLine(socket) {
 }
 // One end cut (an error, a reset, or destroyed here) cuts the other: a proxy's close reaches the page this way. One end that
 // only ended is passed on by pipe, which ends the other after what is queued for it is written.
-const tie = (x, y) => x.on('error', () => y.destroy()).on('close', () => { if (!x.readableEnded) y.destroy(); });
+export const tie = (x, y) => x.on('error', () => y.destroy()).on('close', () => { if (!x.readableEnded) y.destroy(); });
 const join = (a, b) => { a.pipe(b).pipe(a); tie(a, b); tie(b, a); };
 const LINE = /^(localhost|127\.0\.0\.1|::1) ([1-9]\d{0,4})$/;
 
@@ -90,9 +90,10 @@ async function ownerOf(socket) {
 
 // SOCKS5 (RFC 1928), the part Chromium uses: no-auth, CONNECT, an IPv4, name or IPv6 address. Replies: 0 ok, 2 not
 // allowed (not this preview's address, or the server refused it), 5 refused (nothing listens there), 7 not CONNECT.
-const LOOP6 = Buffer.from('00000000000000000000000000000001', 'hex');
-const reply = (code) => Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0]);
-function socksRequest(client) {
+// An IPv6 address as it is written: ::1.
+const six = (b) => new URL('http://[' + b.toString('hex').match(/.{4}/g).join(':') + ']').hostname.slice(1, -1);
+export const reply = (code) => Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0]);
+export function socksRequest(client) {
   return new Promise((resolve) => {
     let head = Buffer.alloc(0), greeted = false;
     const done = (value) => { client.off('data', data); client.off('close', closed); client.setTimeout(0); client.pause(); resolve(value); };
@@ -107,9 +108,8 @@ function socksRequest(client) {
       const type = head[3], end = type === 1 ? 8 : type === 3 ? 5 + head[4] : type === 4 ? 20 : -1;
       if (head[0] !== 5 || end < 0) { client.destroy(); return done(null); }
       if (head.length < end + 2) return;
-      // An IPv6 address matters only as ::1 (a preview address is a loopback); any other is no preview's.
       const host = type === 1 ? [...head.subarray(4, 8)].join('.') : type === 3 ? head.subarray(5, end).toString('latin1')
-        : head.subarray(4, 20).equals(LOOP6) ? '::1' : '';
+        : six(head.subarray(4, 20));
       done({ connect: head[1] === 1, host, port: head.readUInt16BE(end), rest: head.subarray(end + 2) });
     };
     const closed = () => done(null);
