@@ -1692,7 +1692,7 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
   await pop.waitFor({ state: 'detached' }); await drawer.waitFor({ state: 'detached' });
   assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Garden', 'the header names the project');
   // Nothing on the page is cut off: both hints fit their one-line boxes, and a description wraps to be read in full.
-  const about = page.getByLabel('What it is about'), line = 'Plans and notes for the vegetable garden, the compost bins and what to plant after the last frost';
+  const about = page.getByLabel('What it is about'), line = 'Plans and notes for the vegetable garden,\nthe compost bins and what to plant after the last frost';
   const hint = (label) => page.getByLabel(label, { exact: true }).evaluate((el) => {
     const c = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
     g.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
@@ -1704,7 +1704,7 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
     for (const label of ['What it is about', 'Skill folder']) { const h = await hint(label); if (!h.text || h.needs > h.has) cut.push({ width, label, ...h }); }
   }
   await about.tap();
-  await about.fill(line.replace(', the', ',\nthe')); // pasted on two lines: saved as one
+  await about.fill(line); // pasted on two lines: saved as two
   await about.press('Enter');
   assert.equal(await about.evaluate((el) => document.activeElement === el), false, 'Enter saves and leaves the box');
   for (const width of [360, 390]) {

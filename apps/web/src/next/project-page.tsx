@@ -78,6 +78,34 @@ const track = <T,>(pid: string, sent: Promise<T>) => {
 const LEAVE_WAIT_MS = 2000
 const SAVE_AFTER_MS = 600
 
+// A one-row text area made as tall as its text, for a browser with no field-sizing (iOS before 26.2). The message box has
+// its own (components/ui/composer.tsx), a pinned file that is not edited here.
+function fit(el: HTMLTextAreaElement) {
+  // Measured at one row, the page can be too short for a moment and the browser scrolls it: put back after.
+  const at: [Element, number][] = []
+  for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollTop) at.push([p, p.scrollTop])
+  el.style.height = "auto"
+  el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px` // and its borders
+  for (const [p, top] of at) if (p.scrollTop !== top) p.scrollTop = top
+}
+
+function useFitText(ref: React.RefObject<HTMLElement | null>, value: string, on: boolean) {
+  React.useLayoutEffect(() => { if (on && ref.current) fit(ref.current as HTMLTextAreaElement) }, [ref, value, on])
+  React.useLayoutEffect(() => {
+    const el = ref.current as HTMLTextAreaElement | null
+    if (!on || !el) return
+    // A new width wraps it anew. Width alone, so writing the height does not feed back into it.
+    let width = -1
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width === width) return
+      width = entry.contentRect.width
+      fit(el)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [ref, on])
+}
+
 // The name or the line, edited where it is shown: saved when the box is left or Enter is pressed. Escape, an empty
 // name or a refused save puts the shown text back.
 function Field({ label, value, placeholder, max = 400, wrap, onSave, className }: {
@@ -85,16 +113,27 @@ function Field({ label, value, placeholder, max = 400, wrap, onSave, className }
   value: string
   placeholder?: string
   max?: number
-  wrap?: boolean // grows to show all of a long value
+  wrap?: boolean // grows to show all of a long value, and keeps its line breaks
   onSave: (v: string) => Promise<boolean>
   className: string
 }) {
   const [v, setV] = React.useState(value)
   const skip = React.useRef(false)
   React.useEffect(() => setV(value), [value])
+  const box = React.useRef<HTMLElement | null>(null)
+  useFitText(box, v, !!wrap && !CSS.supports("field-sizing", "content"))
+  // Android's keyboard underlines any word as it is typed, so Enter there looks like one that accepts a word. It then
+  // enters a line break, which accepting a word does not: that Enter saves too.
+  React.useEffect(() => {
+    const el = box.current, enter = (e: InputEvent) => { if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") { e.preventDefault(); el?.blur() } }
+    el?.addEventListener("beforeinput", enter)
+    return () => el?.removeEventListener("beforeinput", enter)
+  }, [])
   const Box = wrap ? Textarea : Input
   return (
     <Box
+      ref={(el: HTMLElement | null) => { box.current = el }}
+      {...(wrap && { rows: 1 })}
       data-slot="inline-edit" // text until hovered or focused, not the kit's filled field
       aria-label={label}
       title="Click to edit"
@@ -103,12 +142,13 @@ function Field({ label, value, placeholder, max = 400, wrap, onSave, className }
       value={v}
       onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV(e.currentTarget.value)}
       onKeyDown={(e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return // the keyboard's own key: it takes or drops the word (229: Safari)
         if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur() }
         if (e.key === "Escape") { e.stopPropagation(); skip.current = true; setV(value); e.currentTarget.blur() }
       }}
       onBlur={async () => {
         if (skip.current) { skip.current = false; return }
-        const tidy = v.replace(/\s+/g, " ").trim()
+        const tidy = v === value ? v : wrap ? v.trim() : v.replace(/\s+/g, " ").trim()
         setV(tidy)
         if (!(await onSave(tidy))) setV(value)
       }}
@@ -355,7 +395,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>Done</Button>
         {(p || note) && (
           <div className="basis-full md:pl-11">
-            {p && <Field label="What it is about" wrap value={p.about ?? ""} placeholder="What it's for" onSave={(v) => saveField("about", v)} className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" />}
+            {p && <Field label="What it is about" wrap max={4000} value={p.about ?? ""} placeholder="What it's for" onSave={(v) => saveField("about", v)} className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" />}
             {note && <p role="status" className="mt-1 text-xs text-destructive">{note}</p>}
           </div>
         )}
