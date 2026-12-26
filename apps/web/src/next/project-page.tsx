@@ -78,6 +78,34 @@ const track = <T,>(pid: string, sent: Promise<T>) => {
 const LEAVE_WAIT_MS = 2000
 const SAVE_AFTER_MS = 600
 
+// A one-row text area made as tall as its text, for a browser with no field-sizing (iOS before 26.2). The message box has
+// its own (components/ui/composer.tsx), a pinned file that is not edited here.
+function fit(el: HTMLTextAreaElement) {
+  // Measured at one row, the page can be too short for a moment and the browser scrolls it: put back after.
+  const at: [Element, number][] = []
+  for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollTop) at.push([p, p.scrollTop])
+  el.style.height = "auto"
+  el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px` // and its borders
+  for (const [p, top] of at) if (p.scrollTop !== top) p.scrollTop = top
+}
+
+function useFitText(ref: React.RefObject<HTMLElement | null>, value: string, on: boolean) {
+  React.useLayoutEffect(() => { if (on && ref.current) fit(ref.current as HTMLTextAreaElement) }, [ref, value, on])
+  React.useLayoutEffect(() => {
+    const el = ref.current as HTMLTextAreaElement | null
+    if (!on || !el) return
+    // A new width wraps it anew. Width alone, so writing the height does not feed back into it.
+    let width = -1
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width === width) return
+      width = entry.contentRect.width
+      fit(el)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [ref, on])
+}
+
 // The name or the line, edited where it is shown: saved when the box is left or Enter is pressed. Escape, an empty
 // name or a refused save puts the shown text back.
 function Field({ label, value, placeholder, max = 400, wrap, onSave, className }: {
@@ -92,21 +120,20 @@ function Field({ label, value, placeholder, max = 400, wrap, onSave, className }
   const [v, setV] = React.useState(value)
   const skip = React.useRef(false)
   React.useEffect(() => setV(value), [value])
-  // iOS before 26.2 has no field-sizing, which is what grows the kit's text area: there the box is set to its text's height.
   const box = React.useRef<HTMLElement | null>(null)
-  React.useLayoutEffect(() => {
-    const el = box.current
-    if (!wrap || !el || CSS.supports("field-sizing", "content")) return
-    const fit = () => { el.style.height = "0"; el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px` }
-    fit()
-    const seen = new ResizeObserver(fit) // a new width wraps it anew
-    seen.observe(el)
-    return () => seen.disconnect()
-  }, [wrap, v])
+  useFitText(box, v, !!wrap && !CSS.supports("field-sizing", "content"))
+  // Android's keyboard underlines any word as it is typed, so Enter there looks like one that accepts a word. It then
+  // enters a line break, which accepting a word does not: that Enter saves too.
+  React.useEffect(() => {
+    const el = box.current, enter = (e: InputEvent) => { if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") { e.preventDefault(); el?.blur() } }
+    el?.addEventListener("beforeinput", enter)
+    return () => el?.removeEventListener("beforeinput", enter)
+  }, [])
   const Box = wrap ? Textarea : Input
   return (
     <Box
       ref={(el: HTMLElement | null) => { box.current = el }}
+      {...(wrap && { rows: 1 })}
       data-slot="inline-edit" // text until hovered or focused, not the kit's filled field
       aria-label={label}
       title="Click to edit"

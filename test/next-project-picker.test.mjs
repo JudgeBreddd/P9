@@ -186,6 +186,17 @@ test('/next: a project\'s description keeps its line breaks, takes 4,000 charact
       await el.evaluate((n, how) => n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...how })), how);
       check(await el.evaluate((n) => document.activeElement === n), `Enter while composing left ${label} (${JSON.stringify(how)})`);
     }
+    // Android: Enter while a plain word is still underlined enters a line break, so it saves, and adds no line.
+    const cdp = await page.context().newCDPSession(page);
+    for (const label of ['What it is about', 'Project name']) {
+      const el = page.getByLabel(label), was = await el.inputValue(), n = (await saves()).length;
+      await el.focus(); await el.press('ControlOrMeta+End');
+      await cdp.send('Input.imeSetComposition', { text: 'word', selectionStart: 4, selectionEnd: 4 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229, text: '\r' });
+      await page.waitForTimeout(300);
+      check(!(await el.evaluate((x) => document.activeElement === x)), `Android's Enter mid-word did not leave ${label}`);
+      check((await saves()).length === n + 1 && Object.values((await saves()).at(-1))[0] === was + 'word', `Android's Enter mid-word saved ${JSON.stringify((await saves()).slice(n))} from ${label}`);
+    }
     await box.focus(); await box.press('Enter');
     check(!(await here()), 'a plain Enter still leaves the box');
     await page.close();
@@ -211,6 +222,16 @@ test('/next: a project\'s description keeps its line breaks, takes 4,000 charact
     }
     await box.fill(long + ' ' + long);
     check((await at()).hidden <= 0, 'without field-sizing, typed text is hidden');
+    // Typing at the end of a description taller than the screen does not move the page (Safari has no scroll anchoring).
+    await page.addStyleTag({ content: '* { overflow-anchor: none !important }' });
+    await page.setViewportSize({ width: 390, height: 480 });
+    await box.fill(Array.from({ length: 80 }, (_, i) => 'Bed ' + (i + 1) + ': beans, peas and kale').join('\n'));
+    await box.evaluate((el) => el.scrollIntoView({ block: 'end' })); await page.waitForTimeout(400);
+    const top = () => page.locator('[data-slot="thread-scroll"]').evaluate((el) => el.scrollTop);
+    const before = await top();
+    assert.ok(before > 400, 'the page is scrolled to the end of the text: ' + before);
+    await box.pressSequentially('s'); await page.waitForTimeout(300);
+    check(Math.abs(await top() - before) <= 1, `typing scrolled the page from ${before} to ${await top()}`);
     await box.fill('');
     check((await at()).tall < 30, 'without field-sizing, an empty box is ' + (await at()).tall + 'px tall');
     await page.close();
