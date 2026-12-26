@@ -334,7 +334,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   if (process.env.CI !== 'true') console.log('P9_SHOT macro-preview-remote-phone ' + (await page.screenshot()).toString('base64'));
   await size(1400, 900);
   await page.waitForFunction(() => innerWidth === 1400, null, { timeout: 10000 });
-  // The phone layout has no preview panel, so the view closed at 390: open it again from the macro row.
+  // The phone layout has no preview, so the view closed at 390. With the room back its tab is there again; the macro row opens it too.
   await cardsOn(page);
   await page.locator(`[data-macro-id="${macro}"] [data-slot="macro-preview"]`).click({ timeout: 30000 });
   await until(async () => (await view()) === url, 'the preview did not open again at 1400');
@@ -348,11 +348,14 @@ test('Server mode macro preview in the window: the saved address through the pro
   target = 0;
   await until(async () => (await inView('http://localhost/', 'document.body.innerText').catch(() => '')).includes('Shop /'), 'http://localhost/ did not open');
   assert.equal(hosts.at(-1), 'localhost');
+  // Its tab is closed first: a tab kept over the reload would rightly load its page again.
+  assert.equal(await page.getByRole('button', { name: 'Open in browser' }).count(), 0, 'on a remote the address is the server\'s, not this computer\'s');
+  await page.locator('[data-slot="side-tab"]', { hasText: 'Serve' }).locator('[data-slot="side-tab-close"]').click();
   // A reload of the window while a Reload still waits on the server's address check: no view once the check answers.
   gate = hold();
-  await page.locator('[data-slot="preview-reload"]').click();
+  const reload = page.evaluate(u => window.p9.preview({ visible: true, url: u, reload: true, x: 0, y: 0, width: 300, height: 300 }), url).catch(() => {});
   await gate.inside;
-  await page.reload();
+  await page.reload(); await reload;
   gate.release();
   await page.waitForTimeout(2000);
   assert.equal(await view(), null, 'a view opened after the window reloaded');

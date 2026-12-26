@@ -127,7 +127,7 @@ import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from ".
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
-import { artifactTab, changeTab, fileTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
+import { artifactTab, changeTab, fileTab, panelTabs, previewTab, refTab, treeTab } from "./panel-tabs.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
@@ -781,10 +781,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | null>(null)
   // The side cards' one open state. null = the width's default: open where they float, closed where they would be a drawer.
   const [cardsPref, setCardsPref] = React.useState<boolean | null>(null)
-  // The Preview panel: a macro's preview address, from its row's Open preview or a run with Open preview on run.
+  // The Preview card: a macro's preview address with no room for its tab, from its row's Open preview or a run with Open preview on run.
   // Each open is a new one (n), so a run of the same macro loads its page again.
   const [preview, setPreview] = React.useState<(import("./preview").PreviewAt & { n: number }) | null>(null)
-  const showPreview = (at: import("./preview").PreviewAt) => { showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); showCards() }
   // A window under 1400px at start opens with the cards closed, so the chat has the full width; the header button opens them.
   const [roomy] = React.useState(() => typeof window === "undefined" || window.innerWidth >= 1400)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
@@ -835,6 +834,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (isLive && openSide(treeTab(dir) as SideTab)) return
     if (dir !== undefined) setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 }))
     setShowFiles(true); showCards()
+  }
+  // A tab where there is room, else its card; one at a time.
+  const showPreview = (at: import("./preview").PreviewAt) => {
+    if (openSide(previewTab(at.url, at.name) as SideTab)) return setPreview(null)
+    showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); showCards()
   }
   const cardsOpen = !pane && !panelShown && (cardsPref ?? (floatStack && roomy))
   // Moving to Dev or Bento closes the chats sidebar and the cards; moving to Chat opens them
@@ -4408,7 +4412,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                       files={{ at: fileRoot, host: daemon?.remote, send: sendFiles, last: lastRemote, find: findFiles, found: () => setFindFiles(false), ask: askFromFile }}
                       artifacts={snap.artifacts} changes={changes} plan={planNow}
                       full={(a) => setArtifact((v) => ({ a, chat: activeId, open: true, n: (v?.n ?? 0) + 1, full: true, tab: true }))}
-                      send={(text) => !!store.sendMessage(activeId, text)} toBox={() => composerBox()?.focus()} showCards={openCards} />
+                      send={(text) => !!store.sendMessage(activeId, text)} openLink={openLink} toBox={() => composerBox()?.focus()} showCards={openCards} />
                   </React.Suspense>
                 </div>
               </ResizablePanel>
