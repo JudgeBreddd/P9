@@ -1094,13 +1094,6 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   await cb.getByRole('button', { name: 'Language: Plain text' }).click();
   await page.getByRole('menuitemradio', { name: 'JavaScript' }).click();
   await cb.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 5000 });
-  // Wrap: a wide line scrolls sideways until Wrap lines is on, then wraps.
-  const content = cb.locator('[data-slot="code-block-content"]');
-  await content.evaluate((pre) => pre.querySelector('[data-slot="code-block-line-content"]').append(' ' + 'x'.repeat(600)));
-  assert.ok(await content.evaluate((pre) => pre.scrollWidth > pre.clientWidth), 'a wide line scrolls');
-  await cb.getByRole('button', { name: 'Wrap lines' }).click();
-  assert.equal(await cb.getByRole('button', { name: 'Wrap lines' }).getAttribute('aria-pressed'), 'true');
-  await page.waitForFunction(() => { const pre = document.querySelector('[data-reply] [data-slot="code-block-content"]'); return pre.scrollWidth <= pre.clientWidth; });
   // A long block starts folded with Show more; the short one has none.
   const long = blocks.nth(1), more = long.getByRole('button', { name: 'Show more' });
   assert.equal(await cb.getByRole('button', { name: 'Show more' }).count(), 0);
@@ -1162,6 +1155,71 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.match(said, /n0 = 0\n(> )?n1 = 1/, 'the code lines stay two lines: ' + said);
   assert.equal(await page.evaluate(() => window.__pwned), undefined);
   assert.deepEqual(errors, []);
+});
+
+// A long line in a reply's code wraps from the start; the button turns it off and on again, and Copy gives the text as
+// written, with no line breaks from the wrapping. One huge line starts folded, so it does not fill the thread.
+// Code under a numbered step, drawn without the button, wraps too.
+test('/next live: a long code line wraps by default on desktop and phone, Wrap lines turns it off, and Copy adds no line breaks', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const code = `curl -X POST https://example.com/api/orders -H "Content-Type: application/json" -d '{"items":[{"sku":"mug-blue","count":2},{"sku":"plate-white","count":4}]}'\n  echo ${'x'.repeat(200)}`;
+  const mugs = JSON.stringify(Array(900).fill('mug')), step = 'pnpm exec tool --name ' + 'long-value '.repeat(20) + 'y'.repeat(150);
+  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Send the order:\n\n```sh\n' + code + '\n```\n\n```json\n' + mugs + '\n```\n\n1. Run this:\n\n   ```sh\n   ' + step + '\n   ```'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  for (const [say, viewport] of [['desktop', { width: 1100, height: 700 }], ['phone', { width: 390, height: 844 }]]) {
+    const page = await browser.newPage({ viewport });
+    const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(({ LIST, history }) => {
+      Object.defineProperty(navigator, 'clipboard', { value: { write: async ([it]) => { window.__copied = await (await it.getType('text/plain')).text(); } } });
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter((e) => body.only.includes(e.conversation)), cursor: 3 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST, history });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const md = page.locator('[data-reply] [data-md]'), fits = (pre) => pre.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth);
+    const block = md.locator('[data-slot="code-block"]').first(), huge = md.locator('[data-slot="code-block"]').nth(1), pre = block.locator('[data-slot="code-block-content"]'), wrap = block.getByRole('button', { name: 'Wrap lines' });
+    await block.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 15000 });
+    assert.equal(await wrap.getAttribute('aria-pressed'), 'true');
+    assert.ok(await fits(pre), `${say}: a long line wraps`);
+    if (!process.env.GITHUB_ACTIONS) for (const look of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), look === 'dark');
+      await page.waitForTimeout(500); // the colours fade over
+      console.log(`P9_SHOT code-wrap-${say}-${look} ` + (await page.screenshot()).toString('base64'));
+    }
+    await block.locator('[data-slot="code-block-copy-button"]').click();
+    await block.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
+    assert.equal(await page.evaluate(() => window.__copied), code, `${say}: Copy gives the text as written`);
+    await wrap.click();
+    assert.equal(await wrap.getAttribute('aria-pressed'), 'false');
+    assert.ok(!await fits(pre), `${say}: with the button off, the line scrolls sideways`);
+    await wrap.click();
+    assert.ok(await fits(pre), `${say}: and wraps again`);
+    assert.equal(await block.getByRole('button', { name: 'Show more' }).count(), 0, `${say}: a short block has no Show more`);
+    const more = huge.getByRole('button', { name: 'Show more' }), tall = () => huge.locator('[data-slot="code-block-content"]').evaluate((el) => el.clientHeight);
+    await more.waitFor();
+    assert.ok(await tall() <= 260, `${say}: one huge line starts folded`);
+    await huge.locator('[data-slot="code-block-copy-button"]').click();
+    await huge.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
+    assert.equal(await page.evaluate(() => window.__copied), mugs, `${say}: Copy on a folded block takes all of it`);
+    const listed = md.locator('li pre'), copy = md.locator('li [data-copycode]');
+    assert.ok(await fits(listed), `${say}: code under a numbered step wraps`);
+    const [button, words] = [await copy.boundingBox(), await listed.locator('code').boundingBox()];
+    assert.ok(button.y + button.height <= words.y + 1, `${say}: its Copy button covers no text`);
+    if (!process.env.GITHUB_ACTIONS) for (const look of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), look === 'dark');
+      await listed.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+      console.log(`P9_SHOT code-list-${say}-${look} ` + (await page.screenshot()).toString('base64'));
+    }
+    await more.click();
+    assert.ok(await tall() > 400, `${say}: Show more opens it`);
+    await huge.getByRole('button', { name: 'Wrap lines' }).click();
+    assert.equal(await huge.getByRole('button', { name: /^Show/ }).count(), 0, `${say}: unwrapped it is one row, with nothing to fold`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });
 
 test('/next quotes a reply or the part selected, with a comment, and sends it as quoted lines', { timeout: 60000 }, async (t) => {
