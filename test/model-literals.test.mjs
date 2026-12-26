@@ -32,7 +32,7 @@ const ALLOW = {
   'test/usage-turns.test.mjs': 33, 'test/work-queue.test.mjs': 26, 'test/worker-repick.test.mjs': 6,
   'test/worker-window.test.mjs': 2, 'test/fixtures/acp/claude.json': 60,
   // The fixtures count the recorded session's own model list (the agent's catalog, not ours), so their numbers follow a re-record.
-  'test/fixtures/acp/codex.json': 40,
+  'test/fixtures/acp/codex.json': 30,
 };
 // ponytail: a count per file, not per line, so a name moved inside an allowed file passes; the count still stops a new one.
 // A model name: any gpt-N, or opus, sonnet, haiku or fable as a whole word in any case, each one counted (two in one string
