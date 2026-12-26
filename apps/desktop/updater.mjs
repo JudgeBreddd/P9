@@ -5,6 +5,7 @@
 // asks again at every open, forever, until Update now (or Settings → Maintenance → Updates, window.p9.updates, which
 // installs at once too). Nothing installs when P9 quits either: 0.1.8's install-on-quit ran the installer behind a
 // window opened meanwhile and ended it, and never reopened P9.
+// One more yes counts: Update pressed on a linked machine. fleet-ask.mjs asks this window for a minute, then calls install.
 // Off for a source checkout, a build without app-update.yml (its feed), on Linux anything but the AppImage, and on a Mac an
 // app P9 cannot replace where it is (mac.mjs, which also swaps the .app there).
 // electron-updater is loaded only when on, so a source checkout never runs any of it.
@@ -112,7 +113,7 @@ export async function startUpdater({ app, version, log, resources = process.reso
     status.percent = whole;
     onChange(read());
   });
-  // O24b: nothing ever installs by itself. A downloaded version only asks; Update now is the one thing that installs,
+  // O24b: nothing here installs by itself. A downloaded version only asks; Update now (or fleet-ask.mjs) installs,
   // and any other answer, or none, leaves the next open asking again (the re-check re-downloads from electron-updater's
   // cache and fires this again), every open, forever.
   let asked = null;

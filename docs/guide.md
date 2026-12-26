@@ -396,6 +396,16 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **Archived chats:** turning this on, or linking another machine, never shortens **Delete archived chats after**: all take the longest time among them. A change you make after that applies to all, until a machine with a longer time joins. **Archive unused chats after** follows as any other setting, so a machine that never archived may start to.
 - **What stays:** settings that say **This machine only** or **This screen only**, such as the memory limit and the theme. Your skills, scripts, Bento files and favourite models stay too.
 - **Changed on two machines while they were apart?** The newest change wins.
+
+**Update all your machines at once.** With machines linked, the Updates popover (the arrow at the top of the sidebar, on a phone too) has one line for P9 and one for each agent program, and says how many machines need it. **Update** updates that one everywhere; **Update all** does every line.
+
+- **P9** updates on one other machine first. When that one answers on the new version, the rest follow, and the machine you are on goes last. If the first one fails, nothing else is touched and the popover says why.
+- **A machine that is off** updates when it is back. You don't press again.
+- **A machine with P9 open** asks there first: **Update now** or **Later** (asks again in an hour, or updates when that window closes). With no answer in a minute it updates. Unsent messages and unsaved file edits are back after it.
+- **With P9 closed**, Windows and a source checkout on Linux update by themselves. A Mac and a Linux AppImage update when P9 is next opened there.
+- **Running chats** finish their turn first.
+- **Skipped:** a source checkout with changes of its own, and an agent program that isn't installed there.
+- **The first time**, each machine needs a P9 that has this. Update an older one there once, by hand.
 - **A model or agent one machine doesn't have?** That machine keeps what it can use, and takes the shared setting once it has it.
 - **Turn it off** on any machine and it is off on all; each keeps the settings it has.
 
@@ -556,7 +566,7 @@ Connecting to a remote whose P9 is 0.1.6 or later but older than this one asks f
 
 ### A source checkout
 
-A source checkout never updates itself.
+A source checkout never updates itself. The one exception is an update you start for all your [linked machines](#your-machines), on Linux, when the checkout has no changes of its own.
 
 - **Update.** First move any private root `AGENTS.md` or `CLAUDE.md` out of the clone: since 0.1.9 the repository tracks both, and the pull replaces a local file of the same name (see [UPGRADE.md](../UPGRADE.md)). Then `git pull && pnpm install --frozen-lockfile && pnpm build`, then `node scripts/service-node.mjs --restart`, which moves P9's service to the Node this version needs, restarts it and says which Node it runs on. Before a new build changes the state database, it copies the old one to `p9.db.v<N>.bak` beside it. A migration that dies halfway is undone on the next start.
 - **Roll back.** Stop the daemon, check out the older version, then run `node scripts/rollback.mjs` to restore the newest backup (the current file is kept beside it). Phones sign in again afterwards, and a phone you revoked stays revoked. If the checked-out build already opens the current file, it says `state-current` and changes nothing. Then `pnpm install --frozen-lockfile && pnpm build`, `systemctl --user start p9-foundation` and [`p9 doctor`](#p9-doctor). A build older than the state file refuses to open it rather than damage it.

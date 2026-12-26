@@ -411,8 +411,9 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   assert.equal((await b.desk('/machines/links')).body.outbound.length, 1);
   assert.deepEqual((await b.remote('/machines/links', { session: deskSessB })).body.outbound, []);
   assert.equal((await b.remote('/skills', { ...addSkill, session: deskSessB })).status, deskSkill.status);
-  // Alerts belong to a paired device; a linked machine's window is none.
-  for (const [route, method, body] of [['/push', 'GET'], ['/push/save', 'POST', { asks: false }], ['/push/off', 'POST', {}], ['/push/test', 'POST', {}]]) {
+  // Alerts, and the press that updates every machine, belong to a paired device; a linked machine's window is none.
+  for (const [route, method, body] of [['/push', 'GET'], ['/push/save', 'POST', { asks: false }], ['/push/off', 'POST', {}], ['/push/test', 'POST', {}],
+    ['/machines/updates', 'POST', { product: 'p9' }]]) {
     const refused = await b.remote(route, { method, body, session: deskSessB });
     assert.deepEqual([refused.status, refused.body], [403, { error: 'device-required' }], route);
   }

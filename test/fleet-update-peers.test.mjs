@@ -65,6 +65,7 @@ test('real daemons: one press updates another machine first, then this one, and 
   await stopChild(c.child);
   const shown = await updates(a);
   assert.deepEqual(shown.newest, { stable: NEXT, nightly: NEXT }); assert.equal(p9(shown).version, VERSION);
+  assert.deepEqual([p9(shown).behind, shown.machines[0].products.agy.behind], [true, true]);
   assert.equal((await a.desk('/machines/updates', 'POST', { product: 'p9' })).status, 202);
   await until(async () => p9(await updates(b)).state === 'restarting', 'the first machine is at its restart');
   assert.equal(p9(await updates(a)).state, 'waiting'); assert.equal(downloads.length, 1, 'nobody else has started');
@@ -72,7 +73,7 @@ test('real daemons: one press updates another machine first, then this one, and 
   await until(async () => p9(await updates(a)).state === 'restarting', 'then the machine that was pressed');
   a = await become(t, a, NEXT);
   await until(async () => (await updates(a)).press.phase === 'done', 'the press is over');
-  assert.equal(p9(await updates(b)).state, 'current');
+  assert.equal(p9(await updates(b)).state, 'current'); assert.equal(p9(await updates(b)).behind, false);
   c = await restartPeer(t, c, 'back');
   await until(async () => p9(await updates(c)).state === 'restarting', 'the one that was off catches up');
 
