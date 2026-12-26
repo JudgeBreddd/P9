@@ -127,7 +127,7 @@ import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from ".
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
-import { artifactTab, changeTab, fileTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
+import { artifactTab, changeTab, fileTab, panelTabs, previewTab, refTab, treeTab } from "./panel-tabs.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
@@ -784,10 +784,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | null>(null)
   // The side cards' one open state. null = the width's default: open where they float, closed where they would be a drawer.
   const [cardsPref, setCardsPref] = React.useState<boolean | null>(null)
-  // The Preview panel: a macro's preview address, from its row's Open preview or a run with Open preview on run.
+  // The Preview card: a macro's preview address with no room for its tab, from its row's Open preview or a run with Open preview on run.
   // Each open is a new one (n), so a run of the same macro loads its page again.
   const [preview, setPreview] = React.useState<(import("./preview").PreviewAt & { n: number }) | null>(null)
-  const showPreview = (at: import("./preview").PreviewAt) => { showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); showCards() }
   // A window under 1400px at start opens with the cards closed, so the chat has the full width; the header button opens them.
   const [roomy] = React.useState(() => typeof window === "undefined" || window.innerWidth >= 1400)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
@@ -838,6 +837,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (isLive && openSide(treeTab(dir) as SideTab)) return
     if (dir !== undefined) setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 }))
     setShowFiles(true); showCards()
+  }
+  // A tab where there is room, else its card; one at a time. chat: whose run opened it, which may no longer be the one shown.
+  const showPreview = (at: import("./preview").PreviewAt & { id: string }, chat?: string) => {
+    const tab = previewTab(at.id, at.url, at.name) as SideTab
+    if (chat && panelRoom.current && chat !== panelRoom.current) return panelTabs.show(chat, tab)
+    if (openSide(tab)) return setPreview(null)
+    showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); showCards()
   }
   const cardsOpen = !pane && !panelShown && (cardsPref ?? (floatStack && roomy))
   // Moving to Dev or Bento closes the chats sidebar and the cards; moving to Chat opens them
@@ -1589,7 +1595,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The store keeps one of each of these handlers: the main pane's, which a split view's pane uses too.
   React.useEffect(() => pane ? undefined : (store as { onAskInputs?: (fn: (m: any) => Promise<string[] | null>) => () => void }).onAskInputs?.((macro) => new Promise((done) =>
     setInputsAsk({ macro, done: (v) => { setInputsAsk(null); done(v) } }))), [store])
-  React.useEffect(() => pane ? undefined : (store as { onOpenPreview?: (fn: (m: { url: string; name: string }) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => pane ? undefined : (store as { onOpenPreview?: (fn: (m: { id: string; url: string; name: string }, chat: string) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
   const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
   React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb) => new Promise((done) => setServerFolders({
     // A phone asks its own listener's routes, the ones the window's bridge asks for it.
@@ -3102,7 +3108,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     onStop={(id) => store.toggleMacro(id, "stop")}
                     onEdit={live ? (id) => openMacro(id) : undefined}
                     onOutput={live ? (id) => void (store as any).macroOutput(id).then((r: import("./macro-form").MacroOut | null) => { if (r) setMacroOut(r) }) : undefined}
-                    onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ url: m.url, name: m.title }) }}
+                    onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ id, url: m.url, name: m.title }) }}
                     // Macros belong to a project, so a live chat outside one has no New (it would open nothing).
                     onNew={live && !(activeChat as { projectId?: string } | undefined)?.projectId ? undefined : live ? () => openMacro(null) : () =>
                       store.addMacro({
@@ -4430,9 +4436,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   <React.Suspense fallback={null}>
                     <SidePanel chat={panelChat!} side={side} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null} repo={githubRepo}
                       files={{ at: fileRoot, host: daemon?.remote, send: sendFiles, last: lastRemote, find: findFiles, found: () => setFindFiles(false), ask: askFromFile }}
-                      artifacts={snap.artifacts} changes={changes} plan={planNow}
+                      artifacts={snap.artifacts} changes={changes} plan={planNow} macros={snap.macros as MacroItem[]}
                       full={(a) => setArtifact((v) => ({ a, chat: activeId, open: true, n: (v?.n ?? 0) + 1, full: true, tab: true }))}
-                      send={(text) => !!store.sendMessage(activeId, text)} toBox={() => composerBox()?.focus()} showCards={openCards} />
+                      send={(text) => !!store.sendMessage(activeId, text)} openLink={openLink} toBox={() => composerBox()?.focus()} showCards={openCards} />
                   </React.Suspense>
                 </div>
               </ResizablePanel>

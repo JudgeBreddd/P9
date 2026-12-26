@@ -1,7 +1,7 @@
 // The side panel's tabs (side-panel.tsx draws them): each chat keeps its own, the one in front, and whether the panel is
 // open, on this device. No React here: it is in the first bundle, and node tests it.
 // A tab: { id, kind, name?, path?, n? } is kept; at (what it was last asked to show) and fresh (its dot) live in memory only.
-const KEY = 'p9-next-tabs', MOST = 30, KINDS = ['ref', 'refs', 'file', 'tree', 'artifact', 'change'];
+const KEY = 'p9-next-tabs', MOST = 30, KINDS = ['ref', 'refs', 'file', 'tree', 'artifact', 'change', 'preview'];
 const NONE = Object.freeze({ tabs: Object.freeze([]), front: null, open: false });
 const chats = new Map(), heard = new Set(), kept = new Map();
 let read = false, wantsFocus = null;
@@ -77,4 +77,6 @@ export const refTab = (n) => (n ? { id: 'ref:' + n, kind: 'ref', n } : { id: 're
 export const fileTab = (path, line) => ({ id: 'file:' + path, kind: 'file', path, ...(line && { at: at({ line }) }) });
 export const treeTab = (dir) => ({ id: 'tree', kind: 'tree', ...(dir !== undefined && { at: at({ dir }) }) });
 export const artifactTab = (a) => ({ id: 'artifact:' + a.title, kind: 'artifact', name: a.title, at: at({ a }) });
+/** A macro's preview (id: the macro's); opened again, its page loads again. */
+export const previewTab = (id, url, name) => ({ id: 'preview:' + id, kind: 'preview', path: url, name, at: at({}) });
 export const changeTab = (path) => ({ id: 'change:' + path, kind: 'change', path });

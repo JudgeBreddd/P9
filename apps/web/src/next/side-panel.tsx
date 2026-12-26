@@ -1,7 +1,7 @@
-// The side panel beside the chat: a pull request, a file, the file tree or an artifact, each as a tab. The tabs are the
+// The side panel beside the chat: a pull request, a file, the file tree, an artifact or a live preview, each as a tab. The tabs are the
 // chat's own (panel-tabs.mjs); the views are the ones their windows draw (view-frame.tsx). Loaded with the first tab.
 import * as React from "react"
-import { CircleDashedIcon, DiffIcon, FileTextIcon, FolderIcon, GitPullRequestIcon, PanelRightIcon, PlusIcon, ShapesIcon, XIcon } from "lucide-react"
+import { CircleDashedIcon, DiffIcon, FileTextIcon, FolderIcon, GitPullRequestIcon, GlobeIcon, PanelRightIcon, PlusIcon, ShapesIcon, XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -17,13 +17,14 @@ import { changeDiff } from "./live-card.mjs"
 import { fileTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
 import { InTab } from "./view-frame"
 
-export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change"; name?: string; path?: string; n?: number; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
+export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change" | "preview"; name?: string; path?: string; n?: number; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
 export type SideTabs = { tabs: SideTab[]; front: string | null; open: boolean }
 
 const GithubOne = lazy(() => import("./github-reference-dialog"), "GithubOne")
 const GithubPulls = lazy(() => import("./github-reference-dialog"), "GithubPulls")
 const LiveFiles = lazy(() => import("./files"), "LiveFiles")
 const ReplyFile = lazy(() => import("./files"), "ReplyFile")
+const PreviewTab = lazy(() => import("./preview"), "PreviewTab")
 const ArtifactShown = lazy(() => import("./artifact-view"), "ArtifactShown")
 
 type Props = {
@@ -38,10 +39,13 @@ type Props = {
   files: Omit<React.ComponentProps<typeof Tree>, "onClose" | "onOpen" | "openAt" | "className">
   artifacts: { title: string; versions?: Artifact[] }[]
   changes: { path: string; name: string; diffs: unknown[] }[]
+  /** The chat's macros, for a preview's address as it is now. */
+  macros: { id: string; url?: string }[]
   /** The chat's plan as it stands, for its tab after a reload. */
   plan?: Artifact
   full: (a: Artifact) => void
   send: (text: string) => boolean
+  openLink: (url: string) => void
   toBox: () => void
   showCards: () => void
 }
@@ -89,6 +93,9 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
   // What was kept (a half-written note) was for the other repository's pull request.
   if (ofRepo(tab) && p.repo && keep.get("repo") !== p.repo) { keep.clear(); keep.set("repo", p.repo) }
   useScrollKept(box, keep, tab.at?.n)
+  // A preview's address may have been changed since: the tab keeps the macro's own, so after a window reload it never loads the old one first.
+  const url = tab.kind === "preview" ? p.macros.find((m) => "preview:" + m.id === tab.id)?.url || tab.path! : null
+  React.useEffect(() => { if (url && url !== tab.path) panelTabs.show(chat, { ...tab, path: url }) }, [url, tab, chat])
   const gone = (text: string) => <p role="status" data-slot="side-gone" className="m-auto max-w-sm p-6 text-center text-sm text-muted-foreground">{p.loading ? "Loading…" : text}</p>
   const shown = () => {
     if (tab.kind === "ref" || tab.kind === "refs") {
@@ -97,6 +104,11 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
     }
     if (tab.kind === "tree") return <LiveFiles {...p.files} openAt={tab.at?.dir !== undefined ? tab.at as { dir: string; n: number } : null} onClose={none} onOpen={(name) => { panelTabs.show(chat, fileTab(name)); return true }} />
     if (tab.kind === "file") return <ReplyFile name={tab.path!} line={tab.at?.line} n={tab.at?.n} host={p.files.host} phone={false} onClose={none} ask={p.files.ask} />
+    if (url) {
+      // On a remote P9, or in another machine's browser, the address is not this computer's: here it would be another page, or none.
+      const here = !p.files.host && ("p9" in window || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname))
+      return <PreviewTab key={tab.at?.n} url={url} tab={{ chat, id: tab.id, n: tab.at?.n }} browse={here ? () => p.openLink(url) : undefined} />
+    }
     const change = tab.kind === "change" ? p.changes.find((c) => c.path === tab.path) : null
     if (tab.kind === "change" && !change) return gone("This chat has no changes to this file now.")
     const versions = change ? [{ kind: "diff", lang: "diff", mode: "panel", title: change.name, src: changeDiff(change.diffs) } as Artifact] : p.artifacts.find((r) => r.title === tab.name)?.versions ?? []
@@ -145,6 +157,7 @@ export function SidePanel(props: Props) {
     if (t.kind === "refs") return { text: "Pull requests", title: "Pull requests", icon: <GitPullRequestIcon /> }
     if (t.kind === "tree") return { text: "Files", title: "Files", icon: <FolderIcon /> }
     if (t.kind === "artifact") return { text: t.name!, title: t.name!, icon: <ShapesIcon /> }
+    if (t.kind === "preview") return { text: t.name!, title: `${t.name}: ${t.path}`, icon: <GlobeIcon /> }
     return { text: base(t.path!), title: t.kind === "change" ? `Changes to ${t.path}` : t.path!, icon: t.kind === "change" ? <DiffIcon /> : <FileTextIcon /> }
   }
   const keys = (e: React.KeyboardEvent, t: SideTab) => {
