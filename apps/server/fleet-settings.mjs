@@ -6,15 +6,19 @@
 //         read after the last change here, so no setter has to know of this. The newer change wins; equal: the larger by.
 // A value this machine can't take (a provider it does not have, a setting of a newer P9) stays in its row with an older
 // `seen`: it is passed on as it is, and tried again at each round.
+// The time to delete archived chats is the exception, as what it deletes is gone: turning the switch on or linking a machine
+// never shortens it. A machine that joins keeps its own when that is longer, dated as the row it was sent, and of two rows
+// with the same date the longer wins, so whatever order they join in, all end at the longest. A later pick may shorten it.
 // Order: the row is written before the setting. A stop in between leaves seen behind value, which the next round applies.
 // A new setting belongs in fleetList below unless it describes one machine or one screen; its PR then says why.
 import { ARCHIVE_HOURS } from './auto-archive.mjs';
 import { STOP_MINUTES } from './idle-stop.mjs';
 import { DELETE_DAYS } from './retention.mjs';
 
-const SWITCH = 'switch', DAY = 86_400_000;
+const SWITCH = 'switch', DELETE = 'delete-after', DAY = 86_400_000;
 const KEY = /^[a-z][\w:.-]{0,119}$/i, BY = /^[\w-]{1,64}$/;
 const VALUE_MAX = 130_000, UNKNOWN_MAX = 32_000; // one value; all the values of settings this P9 does not know
+const longer = (a, b) => (Number(a) || Infinity) > (Number(b) || Infinity); // 0: never
 const text = (v) => (v === undefined ? undefined : JSON.stringify(v));
 
 // find(key): { get(), set(value) } or null. keys(): every key this P9 knows now. get() undefined: nothing to share yet.
@@ -59,7 +63,7 @@ export function createFleetSettings({ db, self, keys, find, changed = () => {}, 
     if (typeof key !== 'string' || !KEY.test(key) || value === undefined || value.length > VALUE_MAX || !Number.isSafeInteger(at) || at < 0 || at > now() + DAY
       || typeof by !== 'string' || !BY.test(by) || (key === SWITCH && value !== 'true' && value !== 'false')) return false;
     const was = row(key);
-    if (was && (was.at > at || (was.at === at && was.by >= by))) return false;
+    if (was && (was.at > at || (was.at === at && (key === DELETE ? !longer(value, was.value) : was.by >= by)))) return false;
     if (key !== SWITCH && !find(key)) {
       const kept = all().filter((r) => r.key !== SWITCH && r.key !== key && !find(r.key)).reduce((n, r) => n + r.key.length + r.value.length, 0);
       if (kept + key.length + value.length > UNKNOWN_MAX) return false;
@@ -86,7 +90,10 @@ export function createFleetSettings({ db, self, keys, find, changed = () => {}, 
       let news = rows.filter((r) => r?.key === SWITCH).filter(take).length;
       if (news && !on()) clear();
       if (on()) {
+        const own = was ? undefined : read(DELETE);
         const fresh = rows.filter((r) => r?.key !== SWITCH).filter(take);
+        const sent = row(DELETE);
+        if (own !== undefined && sent && longer(own, sent.value)) put(DELETE, own, sent.at, self(), own);
         fresh.forEach((r) => apply(r.key));
         news += fresh.length;
         retry(); // a Git writer whose profile came later in the same list
@@ -149,7 +156,7 @@ export function fleetList({ db, chat, asks, limitResume, prWake, protection, pro
     'git-writer': { get: () => { const { style, ...who } = chat.gitWriter(); return who; }, set: (v) => chat.setGitWriter({ provider: v.provider, model: v.model, effort: v.effort }) },
     // The checks of these run at their own times, not at once as after a press in Settings.
     'archive-after': { get: () => chat.archiveAfter(), set: ok(offered(ARCHIVE_HOURS), (v) => chat.setArchiveAfter(v)) },
-    'delete-after': { get: () => chat.deleteAfter(), set: ok(offered(DELETE_DAYS), (v) => chat.setDeleteAfter(v)) },
+    [DELETE]: { get: () => chat.deleteAfter(), set: ok(offered(DELETE_DAYS), (v) => chat.setDeleteAfter(v)) },
     'stop-after': { get: () => chat.stopAfter(), set: ok(offered(STOP_MINUTES), (v) => chat.setStopAfter(v)) },
     'terminal-greeting': shown('terminal-greeting'),
     'telemetry-tab': shown('telemetry-tab'),

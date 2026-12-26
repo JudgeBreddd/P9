@@ -391,7 +391,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 **Same settings on all my machines** (off until you turn it on) appears once a machine is linked. Turned on, your other machines take the settings of the one you turned it on at. After that, a setting changed on any of them changes on all: online ones within seconds, one that was off when it is back.
 
 - **What follows:** how agents work and how P9 behaves, for example Security, New chats start in, prompts, notices, times to archive, delete and stop, the Git writer, your name, the focus modes and **Nightly builds**. A provider profile follows without its key: type the key on each machine.
-- **Archived chats:** the delete time follows too, so a machine that kept its archived chats longer deletes the older ones. The question before it turns on says after how many days.
+- **Archived chats:** turning this on, or linking another machine, never shortens **Delete archived chats after**: all take the longest time among them. A change you make after that applies to all.
 - **What stays:** settings that say **This machine only** or **This screen only**, such as the memory limit and the theme. Your skills, scripts, Bento files and favourite models stay too.
 - **Changed on two machines while they were apart?** The newest change wins.
 - **A model or agent one machine doesn't have?** That machine keeps what it can use, and takes the shared setting once it has it.

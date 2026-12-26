@@ -81,6 +81,22 @@ test('a new link between a machine that is on and one that was turned off later:
   assert.deepEqual([a, b, c].map((m) => [m.fleet.on(), m.values.idle]), [[true, 1], [true, 1], [true, 1]]);
 });
 
+test('no archived chat is deleted sooner because the switch went on or a machine was linked: the longest time wins, in any order', () => {
+  const start = () => ({ a: machine('a', { 'delete-after': 30 }), b: machine('b', { 'delete-after': 0 }), c: machine('c', { 'delete-after': 90 }), d: machine('d', { 'delete-after': 365 }) });
+  for (const order of ['ab ac ad cb', 'ac cd ab ad cb', 'ad ab dc bc ac']) {
+    const m = start();
+    for (const x of Object.values(m)) x.clock = 1000 + Math.random() * 1000 | 0;
+    m.a.fleet.turn(true);
+    for (const round of [1, 2, 3]) for (const pair of order.split(' ')) {
+      sync(m[pair[0]], m[pair[1]]);
+      assert.equal(m.b.values['delete-after'], 0, `${order}, round ${round}: never stays never`);
+    }
+    assert.deepEqual(Object.values(m).map((x) => x.values['delete-after']), [0, 0, 0, 0], order);
+    m.c.clock = 9000; m.c.values['delete-after'] = 30; sync(m.c, m.a); sync(m.a, m.b);
+    assert.deepEqual([m.a.values['delete-after'], m.b.values['delete-after']], [30, 30], 'a later pick may shorten it');
+  }
+});
+
 test('a time Settings does not offer is refused', () => {
   const set = [], keep = (v) => set.push(v);
   const list = fleetList({ db: null, chat: { notices: () => ({}), newChatDefaults: () => ({}), setArchiveAfter: keep, setDeleteAfter: keep, setStopAfter: keep } });

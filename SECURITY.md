@@ -444,8 +444,8 @@ enrollment mutation; a missing or different Origin is 403.
   Security switches: the agent lock, File protection, the warnings, the link question and the mode new chats start in.
   So a linked machine can loosen these here. That is inside the trust zone above (code running as you on one machine can
   already get a session on the other), but it now happens with no session here, so link only machines you trust alike.
-  - The time to delete archived chats is shared too, so turning the switch on can delete older ones on another machine. The
-    question before it says after how many days.
+  - The time to delete archived chats is shared too. Turning the switch on or linking a machine never shortens it: the longest
+    time wins. A later change on any of them, shorter ones too, applies to all.
   - The switch travels too: a linked machine can turn it on or off here. In P9's screens only this machine's own window
     or a phone signed in to it can press it; a window signed in through a linked machine is refused.
   - What crosses is a fixed list of keys in `apps/server/fleet-settings.mjs`. Each value goes through the same checks as

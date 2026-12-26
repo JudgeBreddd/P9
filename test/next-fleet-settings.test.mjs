@@ -86,8 +86,7 @@ test('one switch makes linked machines share settings, both ways; the screen\'s 
   await box.waitFor({ timeout: 15000 });
 
   await box.click();
-  await here.page.getByText("Your other machines will use this machine's settings.", { exact: false }).waitFor();
-  await here.page.getByText('archived more than 30 days ago are deleted on all of them', { exact: false }).waitFor();
+  await here.page.getByText("Your other machines will use this machine's settings.").waitFor();
   assert.equal(await box.isChecked(), false, 'not on until Turn on');
   await shots(here.page, 'same-settings-ask-desktop');
   await here.page.getByRole('group', { name: TITLE }).getByRole('button', { name: 'Cancel' }).click();
@@ -131,8 +130,7 @@ test('one switch makes linked machines share settings, both ways; the screen\'s 
   await onPhone.click();
   await until('off on both', async () => !await shared(a) && !await shared(b));
   await onPhone.click();
-  await phone.page.getByText("Your other machines will use this machine's settings.", { exact: false }).waitFor();
-  await phone.page.getByText('archived more than 30 days ago', { exact: false }).waitFor();
+  await phone.page.getByText("Your other machines will use this machine's settings.").waitFor();
   await shots(phone.page, 'same-settings-ask-phone');
 
   await settingsPage(here.page, 'General');

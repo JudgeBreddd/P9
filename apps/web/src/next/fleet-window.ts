@@ -32,7 +32,8 @@ const take = (key: string, v: any): unknown => key === "name" || key === "focus"
   : keep(START + key.slice(MODE.length), v)
 
 // press: the user turns the switch on here. In the computer's own window what this page has goes to the daemon first,
-// whatever that had; a phone takes the daemon's, which are the computer's.
+// whatever that had; a phone takes the daemon's: the computer's
+// last told ones, without modes Unrestricted mode set in that window alone.
 async function look(press = false) {
   const [now, starts] = await Promise.all([ownCall("machineLink", { settings: null }), ownCall("newChatDefaults", {})])
   if (now?.status !== 200 || !now.body?.window) return false

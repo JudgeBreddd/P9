@@ -12,7 +12,7 @@ import { Box } from "./settings-core"
 import { MachineIcon } from "./machine-icon"
 import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type MachineEntry, type MachineCatalog } from "./machines.mjs"
 import { addLinkedPeers } from "./peer-auth.mjs"
-import { ownCall, ownChat } from "./phone-chat.mjs"
+import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
 import { noLocal } from "./keys.mjs"
 import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
@@ -38,10 +38,6 @@ function SameSettings({ chat, links }: { chat: NonNullable<ReturnType<typeof own
   const [busy, setBusy] = React.useState(false)
   const [note, setNote] = React.useState("")
   const working = React.useRef(false)
-  // Turn on gives the others this machine's delete time too, and what that deletes there is gone: the question says so.
-  const [days, setDays] = React.useState<number | null>(null)
-  React.useEffect(() => { if (ask) { setDays(null); ownCall("autoArchive", {}).then((r: any) => setDays(r?.status === 200 ? r.body.days ?? null : null), () => {}) } }, [ask])
-  const deletes = days === null ? " Old archived chats are deleted on all of them after the time set here." : days ? ` Chats archived more than ${days} days ago are deleted on all of them.` : ""
   React.useEffect(() => {
     let over = false
     if (!working.current) chat("machineLink", { settings: null }).then((r: any) => { if (!over && !working.current) setOn(r?.status === 200 ? r.body.on === true : null) }, () => {})
@@ -60,7 +56,7 @@ function SameSettings({ chat, links }: { chat: NonNullable<ReturnType<typeof own
         note={on ? "A setting changed on one linked machine changes on all of them. Off: each machine keeps what it has." : "Off: each machine keeps its own settings."} />
       {ask && !on && (
         <div role="group" aria-label="Same settings on all my machines" className="flex flex-wrap items-center gap-2 pb-2 text-sm">
-          <span className="min-w-0 flex-1 basis-48">Your other machines will use this machine's settings.{deletes}</span>
+          <span className="min-w-0 flex-1 basis-48">Your other machines will use this machine's settings.</span>
           <span className="ml-auto flex gap-2">
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => setAsk(false)}>Cancel</Button>
             <Button size="sm" disabled={busy} onClick={() => void turn(true)}>{busy ? "Turning on…" : "Turn on"}</Button>
