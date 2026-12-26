@@ -47,8 +47,8 @@ export const CATALOG = Object.freeze([
     why: "Claude Code is Anthropic's agent program, not part of P9. P9 runs it for Claude chats and a terminal; without it, Claude chats cannot start.",
     short: 'Claude', pick: 'Claude Code, by Anthropic. Needs a Claude account (Pro, Max or Team) or an API key.', account: 'A Claude account. After you sign in the browser shows a code: paste it here.' }),
   entry({ id: 'codex', name: 'Codex', adapter: 'codex-acp', binary: 'codex',
-    // min: the @openai/codex range codex-acp declares (^0.177.4).
-    cli: { env: 'CODEX_PATH', npm: '@openai/codex', min: '0.177.4', install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', installWindows: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', update: 'codex update' },
+    // min: the @openai/codex range codex-acp declares (^0.178.0).
+    cli: { env: 'CODEX_PATH', npm: '@openai/codex', min: '0.178.0', install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', installWindows: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', update: 'codex update' },
     login: { args: ['cli', 'login', '--device-auth'], command: 'codex login' },
     signIn: { kind: 'device-code', flag: '--device-auth', dir: 'codexHome', file: 'auth.json' },
     modes: { 'Read-only': { value: 'read-only', tier: 0 }, 'Workspace access': { value: 'workspace-write', tier: 2 },

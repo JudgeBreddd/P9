@@ -132,6 +132,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   // copy of it in front).
   const asks = new Map(), open = [];
   for (const e of s.events) if (e.t === 'userAsk') asks.set(e.ask.id, e.ask);
+  const tooOld = s.events.findLast((e) => e.t === 'error' && / is too old for P9, which needs /.test(e.text));
   let steps = null;
   // A reply's visual pictures (s.pics, by the cursor of its turn's user message). ponytail: a reply whose user message is
   // not loaded yet takes the newest turn with pictures before it, so a turn of its own with none could show an older copy.
@@ -195,10 +196,11 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
     else if (e.t === 'report') out.push({ id, role: 'assistant', author: 'Worker report', text: e.text ?? '', ...(e.at && stamp(e.at)) });
     // An agent not signed in here: its error has the old screen's Sign in, which opens the setup wizard.
+    // tooOld: the agent's program is too old here; the newest such error has Update (updates-popover.tsx TooOld).
     // level colours it (an error red, a warning amber); restart: an agent asked for a restart of P9 (request_restart).
     // A switch to another agent: one line where it happened. div: its words (switch-store.mjs divider), once that has loaded.
     else if (e.t === 'switched') { author = NAMES[e.to] ?? e.to; if (div) out.push({ id, role: 'steps', switched: div(e), ...(e.at && stamp(e.at)) }); }
-    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.origin && { origin: e.origin }), ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
+    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.origin && { origin: e.origin }), ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e === tooOld && { tooOld: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).

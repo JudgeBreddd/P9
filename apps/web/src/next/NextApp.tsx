@@ -191,6 +191,7 @@ const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
 const MsgCopy = lazy(() => import("./msg-copy"))
 const MsgFork = lazy(() => import("./msg-fork"))
+const TooOld = lazy(() => import("./updates-popover"), "TooOld")
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
@@ -263,6 +264,7 @@ type ChatMessage = {
   // live: the chat went on with another agent here (live-store toMessages): who to whom, who asked, the mode line when
   // the mode had to narrow, and the handover the new agent is given
   switched?: { from: string; to: string; fromModel?: string; toModel?: string; by: string; mode?: string; handover?: string }
+  tooOld?: boolean // the divider says the agent's program is too old for P9: it has Update (live-store toMessages)
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
@@ -932,7 +934,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     })
     if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)
-    return () => clearInterval(t)
+    addEventListener("p9:programs", read) // updated beside a message that said it is too old
+    return () => { clearInterval(t); removeEventListener("p9:programs", read) }
   }, [settingsOpen, updatesOpen])
   const update: UpdateArrow | null | undefined = p9Update === undefined ? undefined
     : p9Update?.state === "downloading" ? { tone: "downloading", label: `Downloading P9 ${p9Update.available}`, percent: p9Update.percent }
@@ -3664,6 +3667,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
                           {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents", activeChat?.agentId)}>Sign in</Button>}
+                          {/* Update runs on this window's own P9, so a chat on a linked machine names that machine instead. */}
+                          {msg.tooOld && (far => far ? ` Update it from P9 on ${far.name}.` : <span className="ms-2 inline-block"><React.Suspense fallback={null}><TooOld text={msg.divider} /></React.Suspense></span>)(
+                            (snap as { machines?: { id: string; local: boolean; name: string }[] }).machines?.find((m) => m.id === activeChat?.machineId && !m.local))}
                           {msg.origin && <React.Suspense><MsgFork store={store} from={msg.origin} /></React.Suspense>}
                           {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
                         </div>

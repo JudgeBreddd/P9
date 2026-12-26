@@ -140,7 +140,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // agents read, write and run under their own permission checks.
 // The ACP version P9 asks each agent for (0.1.9 O52). ACP 2 is still a draft to its authors, so each agent has its own
 // number here and P9_ACP_VERSION=1 in the daemon's environment puts every agent back on 1 if a v2 change breaks a chat.
-// Claude asks for 1: its adapter (0.106.0 to 0.118.0)
+// Claude asks for 1: its adapter (0.106.0 to 0.119.0)
 // has `_session/steering` only on 1, and without it a message sent mid-turn waited for the turn's end instead of going
 // in at the next tool-call boundary (session.steering, hold() and toolStep() below). Steer goes to the agent
 // between tool calls and never cancels a running tool call. Back to 2 once the adapter
@@ -2177,7 +2177,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
   };
   // The environment that points an agent's adapter at the user's own program (CLAUDE_CODE_EXECUTABLE, CODEX_PATH);
-  // P9 ships none. A missing or too-old program throws, its message naming the command that fixes it (deps.mjs agentCli).
+  // P9 ships none. A missing or too-old program throws, its message saying which (deps.mjs pathless).
   const cliEnv = async (provider) => {
     if (adapterOverride || !CLI[provider]?.env) return {};
     const cli = await agentCli(provider);
@@ -2569,7 +2569,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // unless its environment names one. Naming the chat's own model there keeps the resume on it: no switch away and back.
     // 'default' is left out: as an environment value it would not mean the list's Default row.
     const kept = !profile && conversation.provider === 'claude' && conversation.session ? lastPicks(conversation.id).config?.model?.current : undefined;
-    // The user's own Claude Code or Codex; a missing or too-old one ends the start here, saying how to fix it.
+    // The user's own Claude Code or Codex; a missing or too-old one ends the start here, saying so.
     let cli = {};
     if (!held) try { cli = await cliEnv(conversation.provider); } catch (error) {
       emit(conversation.id, 'error', { message: error.cli }); emit(conversation.id, 'stopped', { result: 'stopped', failed: true });
