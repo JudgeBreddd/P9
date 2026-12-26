@@ -52,7 +52,7 @@
     "@simplewebauthn/server": "14.1.0",
     "cmdk": "^1.1.1",
     "electron-updater": "6.8.11",
-    "hono": "4.13.23",
+    "hono": "5.0.5",
     "parse5": "8.0.0",
     "web-push": "4.0.0",
     "ws": "8.23.1"
@@ -130,7 +130,7 @@
     "astro": "7.4.14",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
-    "electron": "45.6.1",
+    "electron": "45.8.2",
     "gridstack": "14.1.1",
     "lucide-react": "1.88.0",
     "marked": "18.4.2",

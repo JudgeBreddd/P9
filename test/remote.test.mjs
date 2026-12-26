@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
-import { daemon, restart, http, authenticated, root, openFiles, userBus } from './helpers.mjs';
+import { closeApp, daemon, restart, http, authenticated, root, openFiles, userBus } from './helpers.mjs';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1797,8 +1797,7 @@ test('What is new: after an update the window lists the changes and links the fu
   await writeFile(path.join(directory, 'open'), '#!/bin/sh\necho "$1" > ' + JSON.stringify(opened) + '\n', { mode: 0o755 });
   const env = { ...process.env, P9_OPEN_URL: path.join(directory, 'open') }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
-  const proc = app.process();
-  t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
+  local.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
   const page = await app.firstWindow();
   const news = page.locator('[data-slot="whats-new"]');
   await news.waitFor({ timeout: 20000 });

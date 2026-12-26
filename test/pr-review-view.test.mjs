@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { openDist, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
+import { openDist, smallButtons, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
 
 const HEAD = 'a'.repeat(40), MOVED = 'b'.repeat(40);
 const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false, author: 'sam',
@@ -37,7 +37,7 @@ async function openPr(t, { server, browser }, { review = {}, phone = false, pull
     } };
   }, { list: LIST.map(c => c.id === B ? { ...c, project: 'p1' } : c), history, pull: { ...PULL, ...pull }, review: { ...REVIEW, ...review } });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first();
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: /^#13( \(open\))?$/ }).first();
   // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
   for (let left = 6; ; left--) {
     if (!await dialog.count()) await link.click({ timeout: 15000 });
@@ -171,20 +171,67 @@ test('auto-merge: off with its reason, on with Turn off, and said when new commi
   assert.deepEqual([...p.errors, ...on.errors], []);
 });
 
-test('on a phone the review fits, with full-size touch targets', { timeout: 90000 }, async (t) => {
+test('your own pull request with no chat has no Approve; auto-merge offers the methods the repository allows', { timeout: 120000 }, async (t) => {
+  const dist = await openDist(t);
+  const both = async (p, name) => { for (const theme of ['dark', 'light']) { await p.page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark'); await p.page.waitForTimeout(700); await p.shot(`${name}-${theme}`); } await p.page.evaluate(() => document.documentElement.classList.add('dark')); };
+  for (const phone of [false, true]) {
+    const size = phone ? 'phone' : 'desktop', p = await openPr(t, dist, { phone, review: { chat: null, how: null } });
+    assert.deepEqual(await p.slot('pr-verdicts').getByRole('button').allTextContents(), ['Request changes', 'Ask']);
+    await both(p, `pr-own-no-chat-${size}`);
+    // A chat chosen: Approve is back.
+    await p.replies({ status: 200, body: { ...REVIEW, chat: HERE, how: 'you' } });
+    await p.slot('pr-chat').getByRole('button', { name: 'Choose a chat' }).click();
+    await p.page.getByRole('menuitemradio', { name: 'Deploy check' }).click();
+    await p.slot('pr-verdicts').getByRole('button', { name: 'Approve' }).waitFor();
+
+    const q = await openPr(t, dist, { phone, review: { methods: ['SQUASH', 'MERGE', 'REBASE'] } });
+    await q.start('Approve');
+    const how = q.dialog.getByRole('radiogroup', { name: 'How it merges' });
+    assert.equal(await how.count(), 0, 'only auto-merge asks how');
+    await q.radio('Auto-merge').click();
+    assert.deepEqual(await how.getByRole('radio').evaluateAll(rs => rs.map(r => [r.textContent, r.getAttribute('aria-checked')])), [['Squash and merge', 'true'], ['Merge commit', 'false'], ['Rebase and merge', 'false']]);
+    await q.radio('Rebase and merge').click();
+    assert.deepEqual([phone ? await smallButtons(how.getByRole('radio')) : [], await sticksOut(q.page, '[data-slot="github-reference"]')], [[], []]);
+    await both(q, `pr-auto-method-${size}`);
+    await q.replies(confirm({ merge: 'auto', method: 'REBASE', steps: ['auto', 'chat'], chatTitle: 'Old chat' }));
+    await q.button('Send…').click();
+    await q.slot('pr-review-box').getByText('GitHub will merge that commit (Rebase and merge) once checks pass.').waitFor();
+    await q.button('Confirm and send').click();
+    await q.slot('pr-sent').waitFor();
+    assert.deepEqual((await q.acts()).map(a => [a.merge, a.method, a.confirm ?? null]), [['auto', 'REBASE', null], ['auto', 'REBASE', 'tok']]);
+    assert.deepEqual([...p.errors, ...q.errors], []);
+  }
+  const one = await openPr(t, dist, { review: { methods: ['SQUASH'] } });
+  await one.start('Approve'); await one.radio('Auto-merge').click();
+  assert.equal(await one.dialog.getByRole('radiogroup', { name: 'How it merges' }).count(), 0, 'one method: nothing to choose');
+  // A project set to Auto-merge: only an approval says how; the daemon refuses a method with any other verdict.
+  const ask = await openPr(t, dist, { review: { merge: 'auto', methods: ['SQUASH', 'MERGE'] } });
+  for (const name of ['Ask', 'Request changes']) {
+    await ask.start(name); await ask.note('Why this way?');
+    await ask.button('Send').click();
+    await ask.slot('pr-sent').waitFor();
+  }
+  assert.deepEqual((await ask.acts()).map(a => [a.verdict, 'merge' in a, 'method' in a]), [['ask', false, false], ['changes', false, false]]);
+});
+
+test('on a phone the review fits, its buttons are the small size, with room around them for a finger', { timeout: 90000 }, async (t) => {
   const p = await openPr(t, await openDist(t), { phone: true, review: { ...THEIRS, reviewed: { verdict: 'approve', current: true } }, pull: { author: 'ann' } });
   await p.shot('pr-review-phone');
   await p.slot('pr-verdicts').getByRole('button', { name: 'Approve' }).tap();
-  const small = await p.slot('pr-review-box').getByRole('button').evaluateAll(bs => bs.filter(b => b.offsetHeight < 44).map(b => b.textContent));
-  const radios = await p.slot('pr-review-box').getByRole('radio').evaluateAll(bs => bs.filter(b => b.offsetHeight < 44).map(b => b.textContent));
-  assert.deepEqual([...small, ...radios], []);
+  const box = p.slot('pr-review-box');
+  for (const role of ['button', 'radio']) assert.deepEqual(await smallButtons(box.getByRole(role)), []);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-review-approve-phone');
   await p.replies(confirm({ steps: ['github', 'chat'], chatTitle: 'Old chat' }));
   await p.button('Send…').tap();
   await p.button('Confirm and send').waitFor();
+  assert.deepEqual(await smallButtons(box.getByRole('button')), []);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-review-confirm-phone');
+  await p.replies({ status: 409, body: { error: 'pr-moved' } });
+  await p.button('Confirm and send').tap();
+  await p.button('Refresh').waitFor();
+  assert.deepEqual(await smallButtons(p.button('Refresh')), []);
   assert.deepEqual(p.errors, []);
 });
 

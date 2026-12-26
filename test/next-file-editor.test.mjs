@@ -2,7 +2,7 @@
 // phone's speed, read-only, with Find open, and with the file's own line ends. The panels it opens from are next-live-3's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { A, LIST, chunk, ev, openDist } from './next-live-shared.mjs';
+import { A, LIST, chunk, ev, fadesWhole, openDist } from './next-live-shared.mjs';
 import { fileReadOnly, fileText, fileTextIs } from './file-text.mjs';
 
 const LINES = 5000;
@@ -515,6 +515,9 @@ test('/next Files: Move to takes a file\'s unsaved edits and its run to the new 
   await file('small.py').hover();
   await files.getByRole('button', { name: 'More for small.py' }).click();
   await page.getByRole('menuitem', { name: 'Move to…' }).click();
+  const [letters, line] = await move.getByRole('heading', { name: 'Move small.py' }).evaluate((e) => [e.scrollHeight, e.clientHeight]);
+  assert.ok(letters <= line, `the title's letters are ${letters} px high in a line of ${line} px`);
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT file-move ' + (await page.screenshot()).toString('base64')); }
   await box.click();
   // The answer is held: no other folder can be shown under it.
   await page.evaluate(() => { window.moveAnswer = new Promise((r) => { window.refuse = () => r({ status: 409, body: { error: 'other-drive' } }); }); });
@@ -524,8 +527,7 @@ test('/next Files: Move to takes a file\'s unsaved edits and its run to the new 
   await move.getByText('Not moved: that folder is on another drive; use the terminal.').waitFor();
   assert.equal(await up.isDisabled(), false);
   await page.evaluate(() => { delete window.moveAnswer; window.folders[''].pop(); window.folders.box.push({ name: 'small.py' }); });
-  await here.click();
-  await move.waitFor({ state: 'detached' });
+  await fadesWhole(page, 'file-move', () => here.click());
   await file('small.py').waitFor({ state: 'detached' });
   if (!await file('box/small.py').isVisible()) await files.locator('[data-dir="box"]').click();
   await file('box/small.py').click();

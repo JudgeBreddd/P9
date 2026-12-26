@@ -27,6 +27,7 @@ export const WHATS_NEW = {
     "A pull request and the lists of them open at once, as P9 last read them; the lists then keep up by themselves.",
     "Claude's guess at your next message shows in grey in the empty box: Tab, or a tap on the phone, puts it in.",
     "Blue is running, amber waits on you, a chat's Stop reddens when pointed at, and the Updates arrow fills as P9 downloads.",
+    "On the phone, Updates has that arrow too: green when a newer P9 is out, filling as your server updates.",
     "A pull request's news wakes its chat: checks finished, a conflict or a review. Turn it off in Settings > Chat Focus.",
     "Codex can guess your next message too. Turn it on in Settings > Chat Focus; it uses a bit more of your Codex plan.",
     "Updates: an old Claude Code or Codex no longer asks for a terminal command unless its Update button did not work.",
@@ -37,5 +38,10 @@ export const WHATS_NEW = {
     "Switch a chat to another agent from its Model menu: the conversation stays, and the new agent gets a handover.",
     "With machines linked, a chip in the message box picks where a new chat runs. Hold in Settings keeps a machine out.",
     "GitHub page: make an issue there. An issue's view edits, labels, assigns, closes and reopens it, or starts a chat on it.",
+    "With P9 open in two windows, a chat you clear or open in one leaves the bell in the other too.",
+    "The Git card's menu has Switch branch: this machine's branches and GitHub's, when no chat is working in the folder.",
+    "Pull and Switch to main no longer replace an ignored file such as .env: they stop and name it.",
+    "Pull no longer loses a staged file when the new commits have a file where its folder is: it stops and names it.",
+    "A pull request's view: pick squash, merge commit or rebase by its Merge button, and mark a draft Ready for review.",
   ],
 };

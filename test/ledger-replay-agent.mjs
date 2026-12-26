@@ -29,6 +29,11 @@ createInterface({ input: process.stdin }).on('line', async (text) => {
   if (method === 'session/cancel') { cancelled.add(params.sessionId); return; }
   if (id === undefined) return;
   if (method === 'session/new') return send({ id, result: { ...replyTo(method), sessionId: `replay-${++sessions}` } });
+  // A set answers with the value asked for, as the real adapters do: P9 starts no chat whose mode is not confirmed.
+  if (method === 'session/set_config_option') {
+    const { configOptions = [], ...rest } = replyTo(method);
+    return send({ id, result: { ...rest, configOptions: configOptions.map((o) => o.id === params.configId ? { ...o, currentValue: params.value } : o) } });
+  }
   if (method !== 'session/prompt') return send({ id, result: replyTo(method) });
   cancelled.delete(params.sessionId);
   for (const { gap, update } of chat.turns[next++]?.updates ?? []) {

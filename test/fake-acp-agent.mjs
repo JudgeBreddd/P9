@@ -128,6 +128,7 @@ const provider = (what, params) => {
 };
 const called = (what) => { if (existsSync('calls.log')) appendFileSync('calls.log', process.argv[2] + ' ' + what + '\n'); };
 // As agy, the modes agy lists where its terminal sandbox is not rolled out (no auto), and it refuses any other.
+let sessionEnded = false; // auto-off, below
 const MODE_OPTIONS = process.argv[2] === 'agy' ? ['default', 'accept-edits', 'plan'].map((value) => ({ value, name: value }))
   : [{ value: 'agent', name: 'Agent' }, { value: 'workspace-write', name: 'Workspace write' }];
 const configOptions = () => [{ id: 'mode', name: 'Mode', type: 'select', currentValue: mode, options: MODE_OPTIONS },
@@ -147,6 +148,11 @@ const commands = (sessionId) => connection.sessionUpdate({ sessionId, update: { 
 let steering = true;
 // O194: like claude-agent-acp 0.106.0, it marks a run it starts with no prompt only for a client that advertises asyncTasks.
 let asyncTasks = false;
+// Fork, only for a test that made the folder forks/: each session's prompts are kept there (a fork is another process's
+// session), every turn ends with a fork point for a client that asked for them, and 'recall' says the prompts so far.
+let cursors = false;
+const forkFile = (sessionId) => path.join('forks', sessionId + '.json');
+const forkHistory = (sessionId) => { try { return JSON.parse(readFileSync(forkFile(sessionId), 'utf8')); } catch { return []; } };
 let air = false; // A2 step 5: the client declared the _meta extension (claude-agent-acp's isAirClient)
 // O310: like claude-agent-acp's goalUpdateFromPrompt, from the prompt's first text block only (so a label in front of it
 // hides it), on a prompt and on a steer it injects. A bare '/goal' only asks: answered with the goal it keeps (as the
@@ -169,11 +175,12 @@ const connection = acp.connectAgent(stream, {
     steering = !existsSync('no-steering') && !(process.argv[2] === 'claude' && params?.protocolVersion >= 2);
     const declared = params?.clientCapabilities?._meta?.jetbrains?.air;
     air = Boolean(declared && typeof declared === 'object' && !Array.isArray(declared));
+    cursors = params?.clientCapabilities?.session?.cursors != null;
     asyncTasks = declared?.version >= 1 && Array.isArray(declared.capabilities) && declared.capabilities.includes('asyncTasks');
     if (existsSync('hang-init')) await new Promise(() => {});
     if (existsSync('hold-init')) { writeFileSync('in-init', '1'); while (existsSync('hold-init')) await new Promise((resolve) => setTimeout(resolve, 25)); }
     if (existsSync('slow-init')) await new Promise((resolve) => setTimeout(resolve, 10000));
-    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: O316
+    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(existsSync('forks') && !existsSync('forks/none') && { fork: {} }), ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: this agent takes an MCP server over HTTP
       ...(steering && { _meta: { steering: { supported: true } } }) };
   },
   // Like claude-agent-acp 0.88's _session/steering with idleBehavior promptRequired.
@@ -224,6 +231,15 @@ const connection = acp.connectAgent(stream, {
     }
     commands(sessionId); return { sessionId, configOptions: configOptions() };
   },
+  async forkSession(params) {
+    called('fork');
+    if (existsSync('forks/refuse') || !existsSync(forkFile(params.sessionId))) throw new Error('This session cannot be forked.');
+    const all = forkHistory(params.sessionId), sessionId = `fake-${process.argv[2]}-${process.pid}-fork-${Date.now()}`;
+    writeFileSync(forkFile(sessionId), JSON.stringify(params.cursorId ? all.slice(0, Number(params.cursorId.slice('after:'.length))) : all));
+    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none';
+    cwd = 'fork:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers;
+    commands(sessionId); return { sessionId, configOptions: configOptions() };
+  },
   async resumeSession(params) {
     // uuid-sessions: IDs shaped like the real Claude adapter's (Hand off types one into a shell, so it takes only those).
     if (!params.sessionId.startsWith('fake-') && !existsSync('uuid-sessions')) throw new Error('unknown session');
@@ -241,7 +257,8 @@ const connection = acp.connectAgent(stream, {
     commands(params.sessionId);
     return { configOptions: configOptions() };
   },
-  async closeSession() { if (existsSync('slow-close')) await new Promise((resolve) => setTimeout(resolve, 2000)); return {}; },
+  // closes.log, when present, gets a line for each session closed; mode-signed-out answers a mode set as an agent that is signed out does.
+  async closeSession(params) { if (existsSync('closes.log')) appendFileSync('closes.log', params.sessionId + '\n'); if (existsSync('slow-close')) await new Promise((resolve) => setTimeout(resolve, 2000)); return {}; },
   // O273: overlaps.log, when present, gets a line for each set that arrives while another is unanswered; hang-model holds
   // a model set until the file goes; fail-mode refuses a mode set to the value it names; quiet-config answers a set
   // without naming any option (the mode included).
@@ -253,7 +270,18 @@ const connection = acp.connectAgent(stream, {
       if (params.configId === 'model' && existsSync('hang-model')) { writeFileSync('config-started', ''); while (existsSync('hang-model')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (params.configId === 'mode' && existsSync('hang-mode') && [String(params.value), ''].includes(readFileSync('hang-mode', 'utf8').trim())) { writeFileSync('config-started', ''); while (existsSync('hang-mode')) await new Promise((resolve) => setTimeout(resolve, 25)); }
       if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('fail-mode') && readFileSync('fail-mode', 'utf8').trim() === String(params.value)) throw new Error('mode refused');
+      if (params.configId === 'mode' && existsSync('mode-signed-out')) throw acp.RequestError.authRequired();
       if (params.configId === 'mode' && process.argv[2] === 'agy' && !MODE_OPTIONS.some((o) => o.value === params.value)) throw new Error('Auto mode is not available');
+      // auto-off: Auto is turned off in Claude's own settings, so claude-agent-acp refuses it, with its own
+      // error or the text in the file; saying exit, it ends there instead; saying ended,
+      // only the Claude session behind it ends, so every later mode set is refused too.
+      if (params.configId === 'mode' && (params.value === 'auto' || sessionEnded) && existsSync('auto-off')) {
+        const says = readFileSync('auto-off', 'utf8');
+        if (says === 'exit') process.exit(3);
+        if (says === 'ended') { sessionEnded = true; throw new Error('The Claude Agent session has ended'); }
+        if (says) throw new Error(says);
+        throw acp.RequestError.invalidParams(undefined, 'Mode auto is not available in this session');
+      }
       const answer = await this.setOne(params);
       if (existsSync('order.log')) appendFileSync('order.log', 'set ' + params.configId + '=' + params.value + '\n');
       return existsSync('quiet-config') ? {} : answer;
@@ -286,8 +314,16 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('sets.log')) appendFileSync('sets.log', cwd.split(':')[0] + ' ' + params.configId + '=' + params.value + '\n'); // O39: every setting P9 sets, and whether the session was new or resumed
     if (params.configId === 'model') { if (!(listedModels()?.map((m) => m.value) ?? ['default', 'opus', 'haiku']).includes(params.value)) throw new Error('unknown model'); model = params.value; }
     // O623: ignore-mode, when present, takes a set of the mode or plan switch to the value it names but keeps the old one, and says so.
+    // other-mode ("asked=run") runs another mode for the one asked, and says so.
+    else if (params.configId === 'mode' && existsSync('other-mode') && readFileSync('other-mode', 'utf8').split('=')[0] === String(params.value)) mode = readFileSync('other-mode', 'utf8').split('=')[1];
     else if (['mode', 'collaboration_mode'].includes(params.configId) && existsSync('ignore-mode') && readFileSync('ignore-mode', 'utf8').trim() === String(params.value)) { /* kept */ }
     else if (Object.hasOwn(picked, params.configId)) { picked[params.configId] = String(params.value); } else mode = String(params.value);
+    // no-auto-on names a model that cannot run Auto. Like claude-agent-acp, Auto on it becomes Accept edits, whether the
+    // mode or the model is set; a model switch that ends Auto says so in an update before its answer.
+    if (mode === 'auto' && existsSync('no-auto-on') && readFileSync('no-auto-on', 'utf8').trim() === model) {
+      mode = 'acceptEdits';
+      if (params.configId === 'model') await connection.sessionUpdate({ sessionId: params.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: mode } });
+    }
     return { configOptions: configOptions() };
   },
   async prompt(params) {
@@ -299,7 +335,14 @@ const connection = acp.connectAgent(stream, {
     turns.add(sessionId);
     const file = transcript(sessionId);
     if (file) appendFileSync(file, JSON.stringify({ type: 'user', text: textOf(params.prompt) }) + '\n');
-    try { return await this.turn(params); } finally { await take(sessionId, say); turns.delete(sessionId); }
+    try {
+      const result = await this.turn(params);
+      if (!existsSync('forks')) return result;
+      const said = [...forkHistory(sessionId), textOf(params.prompt)];
+      writeFileSync(forkFile(sessionId), JSON.stringify(said));
+      if (cursors && !existsSync('forks/no-points')) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'cursor_update', cursorId: 'after:' + said.length, capabilities: { fork: {} } } });
+      return { ...result, usage: result.usage ?? { inputTokens: 100, outputTokens: 5, cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 105 } };
+    } finally { await take(sessionId, say); turns.delete(sessionId); }
   },
   async turn(params) {
     const { sessionId } = params;
@@ -311,6 +354,10 @@ const connection = acp.connectAgent(stream, {
     const say = (reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
     for (const block of params.prompt) if (block.type === 'text' && block.text.startsWith(NOTE) && block.text.includes(']\n\n')) await say('note:' + block.text.slice(block.text.indexOf(']\n\n') + 3).trim());
     if (text === 'crash') process.exit(3);
+    if (text.startsWith('title ')) { await say('named'); await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', title: text.slice(6) } }); return { stopReason: 'end_turn' }; } // names the chat, as the adapters do after a first turn
+    if (text === 'later') { await say('started'); setTimeout(() => say('done'), 500); return { stopReason: 'end_turn' }; } // answers again by itself after its turn, with no tool call
+    if (text === 'in two') { await say('one '); await new Promise((resolve) => setTimeout(resolve, 600)); await say('two'); return { stopReason: 'end_turn' }; } // a reply stored as two events
+    if (text === 'recall') { await say('recall:' + forkHistory(sessionId).join(',')); return { stopReason: 'end_turn' }; }
     // Git text (git-actions.mjs write): answers with what the writer session was started on and what the prompt held, so a
     // test sees its mode, model, effort, MCP servers, the files whose diff it got, the PR template and the person's style.
     if (/^Write (a git commit message|a pull request title)/.test(text)) {

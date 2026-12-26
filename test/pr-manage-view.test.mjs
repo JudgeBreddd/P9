@@ -2,7 +2,7 @@
 // are in pr-manage.test.mjs): Update branch, Continue, labels, people, draft, close and reopen.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist, sticksOut, LIST, HISTORY, B } from './next-live-shared.mjs';
+import { openDist, smallButtons, sticksOut, LIST, HISTORY, B } from './next-live-shared.mjs';
 
 const HEAD = 'a'.repeat(40), OLD = { id: B, title: 'Old chat', archived: false };
 const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false, author: 'sam',
@@ -23,7 +23,7 @@ async function openPr(t, { server, browser }, { manage = {}, phone = false } = {
       if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
       if (action === 'events' && body.only) return { status: 200, body: { events: history.filter((e) => body.only.includes(e.conversation)), cursor: 8 } };
-      if (action === 'githubReference') return { status: 200, body: { ...pull, state: window.manage.state ?? 'OPEN' } };
+      if (action === 'githubReference') return { status: 200, body: { ...pull, state: window.manage.state ?? 'OPEN', draft: window.manage.draft, canMerge: !window.manage.draft } };
       if (action === 'githubReview') return { status: 404, body: null };
       if (action === 'githubManage' && !body.act) return window.manage.status ? window.manage : { status: 200, body: window.manage };
       if (action === 'githubManage') { window.acts.push(body.act); return window.replies.shift() ?? { status: 200, body: { done: body.act.act } }; }
@@ -31,7 +31,7 @@ async function openPr(t, { server, browser }, { manage = {}, phone = false } = {
     } };
   }, { list: LIST.map((c) => c.id === B ? { ...c, project: 'p1' } : c), history: HISTORY.map((e) => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Look at #13.' } } } : e), pull: PULL, manage: { ...MANAGE, ...manage } });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: '#13', exact: true }).first(), slot = (name) => dialog.locator(`[data-slot="${name}"]`);
+  const dialog = page.locator('[data-slot="github-reference"]'), link = page.getByRole('button', { name: /^#13( \(open\))?$/ }).first(), slot = (name) => dialog.locator(`[data-slot="${name}"]`);
   // The view's code loads just after the page, and a click before that opens nothing: pressed again until it is there.
   for (let left = 6; ; left--) {
     if (!await dialog.count()) await link.click({ timeout: 15000 });
@@ -116,6 +116,7 @@ test('labels, people, draft and close on a phone: one act each, close asks first
   const p = await openPr(t, await openDist(t), { phone: true }), more = p.box('Labels, people and state');
   await p.button('Manage').click();
   await more.getByText('Also asked: shop/crew').waitFor();
+  assert.deepEqual(await smallButtons(more.getByRole('button')), []);
   await more.getByRole('button', { name: /^Labels/ }).click();
   await p.page.getByRole('menuitemcheckbox', { name: 'checkout' }).waitFor();
   await p.shot('pr-manage-labels-phone');
@@ -131,11 +132,60 @@ test('labels, people, draft and close on a phone: one act each, close asks first
   assert.match(await p.box('Confirm close').innerText(), /Close #13 Fix card checkout in example\/shop as sam, without merging it\?/);
   assert.deepEqual(await sticksOut(p.page, '[data-slot="github-reference"]'), []);
   await p.shot('pr-manage-close-phone');
+  assert.deepEqual(await smallButtons(p.box('Confirm close').getByRole('button')), []);
   await p.now({ state: 'CLOSED' });
   await p.button('Close it').click();
   await more.getByRole('button', { name: 'Reopen' }).waitFor();
+  assert.deepEqual(await smallButtons(more.getByRole('button', { name: 'Reopen' })), []);
   assert.equal(await p.button('Continue…').count(), 0);
   const repo = 'example/shop';
   assert.deepEqual(await p.acts(), [{ act: 'label', name: 'checkout', on: true, repo }, { act: 'reviewer', name: 'ann', on: true, repo }, { act: 'draft', repo }, { act: 'close', repo }, { act: 'close', repo, confirm: 'tok' }]);
   assert.deepEqual(p.errors, []);
+});
+
+test('a draft: Ready for review stands where Merge does, and Merge takes its place; no right to it shows none', { timeout: 120000 }, async (t) => {
+  const dist = await openDist(t);
+  for (const phone of [false, true]) {
+    const size = phone ? 'phone' : 'desktop', p = await openPr(t, dist, { phone, manage: { draft: true, behind: 0 } });
+    const ready = p.slot('pr-actions').getByRole('button', { name: 'Ready for review' }), merge = p.slot('pr-actions').getByRole('button', { name: 'Merge pull request…' });
+    await ready.waitFor();
+    assert.equal(await merge.count(), 0);
+    assert.equal(await ready.evaluate((b) => b.parentElement.previousElementSibling.dataset.slot), 'pr-work', 'right after Work on PR, as Merge is');
+    assert.deepEqual([phone ? await smallButtons(ready) : [], await sticksOut(p.page, '[data-slot="github-reference"]')], [[], []]);
+    await p.shot(`pr-draft-ready-${size}`);
+    await p.button('Manage').click();
+    assert.equal(await p.box('Labels, people and state').getByRole('button', { name: /Ready for review|Make it a draft/ }).count(), 0, 'one Ready for review, not two');
+    // Refused, then done.
+    await p.replies({ status: 409, body: { error: 'step-failed', output: 'No.' } });
+    await ready.click();
+    await p.slot('pr-manage-error').getByText('GitHub refused it: No.').waitFor();
+    await p.now({ draft: false });
+    await ready.click();
+    await merge.waitFor(); await ready.waitFor({ state: 'detached' });
+    await p.box('Labels, people and state').getByRole('button', { name: 'Make it a draft' }).waitFor();
+    assert.deepEqual(await p.acts(), [{ act: 'ready', repo: 'example/shop' }, { act: 'ready', repo: 'example/shop' }]);
+    assert.deepEqual(p.errors, []);
+  }
+  const none = await openPr(t, dist, { manage: { draft: true, can: { ...MANAGE.can, edit: false } } });
+  await none.button('Manage').waitFor();
+  assert.equal(await none.dialog.getByRole('button', { name: 'Ready for review' }).count(), 0);
+});
+
+test('Continue on a phone: its buttons are the small size, with room around them for a finger', { timeout: 90000 }, async (t) => {
+  const dist = await openDist(t), p = await openPr(t, dist, { phone: true });
+  await p.button('Continue…').click();
+  await p.box('Continue').getByRole('button', { name: 'Send' }).waitFor();
+  assert.deepEqual(await smallButtons(p.box('Continue').getByRole('button', { name: /^(Send|Cancel)$/ })), []);
+  assert.deepEqual(await smallButtons(p.box('Continue').getByRole('button', { name: 'Old chat' }), 24), []);
+  await p.shot('pr-continue-phone');
+  const a = await openPr(t, dist, { phone: true, manage: { chat: { ...OLD, archived: true } } }), un = a.box('Continue').getByRole('button', { name: 'Unarchive' });
+  await a.button('Continue…').click();
+  await un.waitFor();
+  assert.deepEqual(await smallButtons(un), []);
+  const q = await openPr(t, dist, { phone: true, manage: { chat: null } });
+  await q.button('Start a chat…').click();
+  const start = q.box('Continue').getByRole('button', { name: 'Start a chat', exact: true });
+  await start.waitFor();
+  assert.deepEqual(await smallButtons(start), []);
+  assert.deepEqual([...p.errors, ...a.errors, ...q.errors], []);
 });

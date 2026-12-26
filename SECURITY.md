@@ -2481,6 +2481,20 @@ answers whichever screen the window loaded (https or http only).
   act only on the chat's own folder. Each step in that folder keeps the card's checks (seen root, branch, head, stamp,
   the push question's token), and all of a repository's worktrees share its one-action-at-a-time lock (keyed by git's
   common folder), so two rows never fetch or push at once. The list offers no delete.
+- **Switch branch.** `GET /chat/:id/git/branches` lists the linked checkout's local branches and its `origin`'s
+  (`apps/server/git-switch.mjs`), each open in another worktree with that folder, and what stops a switch now. It writes
+  nothing: the remote is asked with `git ls-remote`, or its last fetched branches are given, marked stale.
+  `POST /chat/:id/git` with `{ action: 'switch-branch', root, branch, head, to }` switches that checkout. It needs the
+  project's linked checkout (`github-not-linked`) at the folder, branch and commit the list showed (`folder-moved`,
+  `branch-moved`), and is refused while this chat is working or handed off (`chat-working`), another open chat that starts
+  in that folder, has its repository set to it, or has no folder in the repository and is in a project linked to it is
+  (`folder-in-use`, with its name), a merge, rebase, cherry-pick, revert or bisect is unfinished (`in-progress`), anything is changed or untracked (`dirty`, `unmerged`), or the folder holds
+  commits on no branch (`detached-commits`). A branch open in another folder answers `branch-elsewhere` with it. `to` must
+  pass `git check-ref-format --branch` and not start with `-`. A branch only `origin` has is fetched by its full name
+  first, and all of this is checked again after. Git runs with `--no-overwrite-ignore`, so an ignored file the other
+  branch tracks stops the switch instead of being replaced. The repository's `post-checkout` hook runs, as in a terminal.
+  Not seen: a program the user or an ended shell left running there, a chat of another project, or one with its
+  own worktree of the repository, working there by full path, and a turn that starts while git is switching.
 - **Work on PR.** `POST /chat/:id/git` with `{ action: 'work-pr', number }` takes a PR number of 1 to 2147483647 (else 400 `bad-pr`) and
   needs the project's linked GitHub checkout (else 409 `github-not-linked`). It reads that PR from the linked repo and refuses one that is not open (`pr-closed`),
   whose head is in another repository (`pr-from-fork`), or whose branch fails `git check-ref-format --branch` or starts
@@ -2563,14 +2577,16 @@ answers whichever screen the window loaded (https or http only).
   A step already running finishes, and once a commit has moved its branch the rest of that commit finishes too.
 - **Switch to main.** The card's button on a detached HEAD sends `switch-main` with the folder it showed. P9 runs
   `git switch` to the default branch (`main` when it cannot tell) only while HEAD is detached, no operation is
-  unfinished and the tree has no change (untracked files included), so nothing is carried over or overwritten. It
+  unfinished and the tree has no change (untracked files included), so nothing is carried over. An
+  ignored file, such as `.env`, that the branch tracks stops it (409 `files-in-way`, with the names; git's default is to replace it). It
   also refuses when HEAD has commits no branch, remote branch or tag holds (git would leave them in the reflog only),
   and when the default branch is checked out in another worktree. A missing local branch is made from the remote's by git's usual guess. The switch runs the repository's
   post-checkout hook, as a switch in a terminal would.
 - **Merge from a numbered reference.** `POST /chat/:id/github/:number/merge` (desktop and phone) checks the project link,
   refreshes the PR in that repository and requires confirmation bound to its number, repository, base, head and
-  merge method. The confirm request rechecks those values and sends the allowed method and expected head to
-  GitHub. GitHub enforces permissions, checks and branch rules. The route has no agent tool.
+  merge method. The request may name the method: one the repository does not allow now is refused, and with none named it
+  is the first allowed (squash, merge, rebase). The confirm request rechecks those values and sends that method and the
+  expected head to GitHub. GitHub enforces permissions, checks and branch rules. The route has no agent tool.
 - **Pull request review.** `GET /chat/:id/github/:number/review` says which chat a pull request belongs to, and `POST`
   carries your Approve, Request changes or Ask (desktop and phone). An approval is only worth something if you gave it,
   so no agent tool reaches the route, a chat's own token does not open it, and nothing a pull request says picks the
@@ -2585,10 +2601,11 @@ answers whichever screen the window loaded (https or http only).
     words, merge choice and chat, and any change asks again. GitHub goes first; if it refuses, the chat gets nothing and
     auto-merge turned on for that approval goes off again. A retry sends only what is left, the same verdict and words
     already on that commit are not posted again, and an answer that never came is read back or reported as unknown.
-  - *Auto-merge* is turned on for that commit with the repository's allowed method. GitHub keeps it on when someone with
-    write access pushes again, so P9 looks every minute and turns it off once the commit has changed. A push whose
-    checks pass inside that minute, or while P9 is not running, can still merge; a branch rule that dismisses old
-    approvals closes that gap. Turn off is always there, and Request changes turns it off first.
+  - *Auto-merge* is turned on for that commit with a method the repository allows: the one you chose, else the first
+    of squash, merge and rebase; the confirm names it. GitHub keeps it on when someone with write access pushes again,
+    so P9 looks every minute and turns it off once the commit has changed. A push whose checks pass inside that
+    minute, or while P9 is not running, can still merge; a branch rule that dismisses old approvals closes that gap.
+    Turn off is always there, and Request changes turns it off first.
   - *Its limit:* an agent with a terminal can run this computer's `gh` itself, so a review on GitHub alone does not
     prove you pressed it. The message in the chat does.
 - **Managing a pull request.** `GET /chat/:id/github/:number/manage` reads a pull request's labels, people, branch and chat,
@@ -2647,6 +2664,12 @@ answers whichever screen the window loaded (https or http only).
   Dismiss stops one mark counting in that pull request, on every device that opens this P9. P9 keeps only a SHA-256 of the mark and
   its whole line (prefs `pr-dismissed:<repo>#<number>`, `GET`/`POST /pr-dismissed`, the newest 2,000), so a changed line
   is flagged again. No agent tool reads or sets it, and a list that cannot be read hides nothing.
+- **Pull request files.** `GET /chat/:id/github/:number/files` reads which files you ticked Viewed on GitHub, `?notes=1` the
+  pull request's open CodeQL notes, and `POST` carries one tick (desktop and phone), as the signed-in `gh` account. No agent
+  tool reaches the route and a chat's own token does not open it. A tick is GitHub's own Viewed box: it approves nothing,
+  tells no chat and is not asked about first. It is pinned to the commit you were shown and stops if newer ones came; one
+  that meets a push on its way is taken back, and the view says so if it could not be. The notes are drawn as plain text, and
+  "No CodeQL notes" shows only once CodeQL has read the newest commit, in every language it reads on the default branch.
 - **Reads run no repository code.** Every read passes `core.hooksPath` set to the null device, `core.fsmonitor=false`,
   `GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, `protocol.allow=never` and an empty `GIT_ALLOW_PROTOCOL` (no transport,
   whatever per-protocol setting the repository has; a partial clone missing a blob fails the read instead of fetching),
@@ -2765,8 +2788,13 @@ answers whichever screen the window loaded (https or http only).
   remote's own URL and fetch refspec, as a terminal fetch, with the person's ssh agent), then `git merge --ff-only` to
   exactly the fetched commit: never a merge commit or a rebase. A branch with commits the upstream lacks answers 409
   `diverged` and keeps them; uncommitted changes the new commits would overwrite make git refuse (409 `pull-dirty`, the
-  changes stay), other uncommitted changes are carried, as git does. Hooks the repository has for a merge run as they
-  would in a terminal.
+  changes stay), as does an untracked or ignored file they track (409 `files-in-way`, with the names; `--no-overwrite-ignore`,
+  and on a branch with no commit yet `git switch -c` to the fetched commit, since a merge there ignores that flag),
+  and a staged file, new or edited, whose folder is a file in the new commits, or whose name is a folder there, which git
+  can drop without a word (409 `staged-in-way`, with the names; P9 compares the staging with the fetched commit itself,
+  just before the move); other uncommitted changes are carried, as git does. Hooks the repository has for a merge run as they
+  would in a terminal, but none run for that `git switch -c`: a failing `post-checkout`, which a merge does not run,
+  would make a finished Pull read as failed.
 - **View PR reads GitHub through the person's own `gh`.** `GET /chat/:id/git/pr` reads
   the folder's status again. The PR's source is the remote git pushes the branch to, and the branch's name there by
   git's own rule (a push refspec's remote ref; else push.default upstream to the upstream's own remote, the upstream's
@@ -2910,10 +2938,12 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   nothing and P9 asks again the next time it opens); see Auto-update
   below (threat model row 39). A source checkout never does. On Windows, a rollback (threat model row 40) can download the
   installer of the version you had from that release on GitHub, when it was not kept.
-- **Server update check.** The phone's Updates popover and `p9 doctor` have the daemon ask `https://api.github.com` for P9's
+- **Server update check.** The phone's Updates arrow and popover (and a signed-in browser's) and `p9 doctor` have the daemon ask `https://api.github.com` for P9's
   release list (no token, one call kept 5 minutes), then download the chosen release's source archive from
-  `https://github.com` (see "Update P9 from the phone" above). Only when the phone's Updates popover opens or `p9 doctor`
-  runs; never at startup or on a timer. GitHub learns the server's IP address and when.
+  `https://github.com` (see "Update P9 from the phone" above). The list is asked while such a page is showing its
+  chats sidebar or drawer, or the popover (when one appears, when the page is shown again, every 30 minutes, and sooner
+  after a failed read) and when `p9 doctor` runs; never by the server on its own, and nothing is downloaded until you
+  press Update. GitHub learns the server's IP address and when.
 - **Agent program versions.** The Updates popover (desktop or phone) and `p9 doctor` have the daemon ask
   `https://registry.npmjs.org` for the newest `@anthropic-ai/claude-code` and `@openai/codex` version (no token, kept
   30 minutes). Only when the popover opens or `p9 doctor` runs; the sidebar arrow's read asks with `?latest=0`, which skips npm. npm learns the server's IP address and when.

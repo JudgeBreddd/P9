@@ -157,7 +157,8 @@ async function startDaemon(t, entry, fixturePaths, extra) {
 // Where a start hung: the files the daemon wrote (how far it got; this path has no log file) and, on Windows, every
 // process under the host with its CPU time and command line (runs 39732594547 and 39736142911 printed nothing in 20 s).
 function stuck(pid, directory) {
-  let text = '\nfiles: ' + readdirSync(directory, { recursive: true }).join(', ');
+  // withFileTypes: a linked folder is named, not listed.
+  let text = '\nfiles: ' + readdirSync(directory, { recursive: true, withFileTypes: true }).map((e) => path.relative(directory, path.join(e.parentPath, e.name))).join(', ');
   if (process.platform !== 'win32') return text;
   const script = `$all = Get-CimInstance Win32_Process; $tree = @(${pid}); do { $n = $tree.Count; $tree = @($tree + ($all | `
     + `Where-Object { $tree -contains $_.ParentProcessId } | ForEach-Object ProcessId) | Select-Object -Unique) } while ($tree.Count -gt $n); `
@@ -191,7 +192,8 @@ export async function remoteDaemon(t, extra = {}) {
     try {
       instance = await daemon(t, undefined, false, async (paths) => {
         const configured = extra.setup ? await extra.setup(paths) : {};
-        return { ...configured, args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux,
+        // A phone's page asks for the newest release on open (the Updates arrow): a test daemon asks a dead local port, not GitHub.
+        return { ...configured, args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux, '--update-releases', 'http://127.0.0.1:9/releases',
           ...(configured.args ?? []), ...(extra.args ?? [])] };
       });
       break;
@@ -353,3 +355,6 @@ export async function openFiles(page, timeout = 20000) {
   await page.locator('[data-slot="command-item"]', { hasText: 'Toggle files pane' }).first().click();
   await tree.waitFor({ state: 'visible', timeout });
 }
+// The accessible name of a #N link in a message: "#13" until P9 has read its state, then "#13 (open)", "#13 (conflicts)" and
+// so on (refStateWord). P9 reads it once the pointer has rested on the link, so a lookup by "#13" alone can come too late.
+export const linkName = (n) => new RegExp(`^#${n}( \\([a-z ]+\\))?$`);

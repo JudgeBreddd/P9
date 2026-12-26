@@ -19,7 +19,7 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { AGENT_IDS } from './agents.mjs';
 import { reportFailure, short } from './failures.mjs';
-import { checkpoint } from './checkpoint.mjs';
+import { checkpoint, NOT_COPIED } from './checkpoint.mjs';
 
 export const SCHEMA = 4; // PRAGMA user_version of telemetry.db; another value is set aside and rebuilt
 // A new turns file keeps user_version 0 until its first replay has finished, so a reader can tell a rebuild part-way from
@@ -541,7 +541,7 @@ function runWorker({ ledgerFile, file, samplesFile, delayMs, cgroup, sampleMs, c
         WHEN type = 'update' THEN json_object('sessionUpdate', data ->> '$.sessionUpdate', 'toolCallId', data ->> '$.toolCallId',
           'kind', data ->> '$.kind', 'status', data ->> '$.status')
         WHEN type = 'user' THEN json_object('steered', data ->> '$.steered') ELSE data END AS data
-        FROM events WHERE cursor > ? AND (type IN ('turn-end', 'error', 'exited', 'interrupted', 'user', 'config', 'created', 'approval', 'question', 'answered', 'deleted')
+        FROM events WHERE cursor > ? AND ${NOT_COPIED} AND (type IN ('turn-end', 'error', 'exited', 'interrupted', 'user', 'config', 'created', 'approval', 'question', 'answered', 'deleted')
           OR (type = 'update' AND (instr(data, '"tool_call"') > 0 OR (instr(data, '"tool_call_update"') > 0 AND (instr(data, '"completed"') > 0 OR instr(data, '"failed"') > 0)))))
         ORDER BY cursor LIMIT 5000`);
       const firstChunk = ledger.prepare(`SELECT at FROM events WHERE conversation = ? AND cursor > ? AND cursor < ? AND type = 'update'

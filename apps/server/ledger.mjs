@@ -240,6 +240,10 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     append: db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)'),
     after: db.prepare('SELECT cursor, conversation, type, data, at FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?'),
     top: db.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events'),
+    copy: db.prepare(`INSERT INTO events (conversation, type, data, at)
+      SELECT ?1, type, json_set(json_remove(data, '$.usage', '$.counted'), '$._meta."p9/fork"', json('true')), at FROM events
+      WHERE conversation = ?2 AND cursor <= ?3 AND type IN ('user', 'update', 'turn-end', 'interrupted', 'error', 'note', 'config', 'mode') AND json_valid(data)
+        AND NOT (type = 'update' AND data ->> '$.sessionUpdate' IN ('usage_update', 'cursor_update', 'session_info_update')) ORDER BY cursor`),
     of: db.prepare('SELECT cursor, conversation, type, data, at FROM events WHERE cursor > ? AND cursor <= ? AND conversation IN (SELECT value FROM json_each(?)) ORDER BY cursor LIMIT ?'),
     // E5: only rows after the last fold, and only updates that can be usage (or are malformed: those count as discarded).
     // Agent chunks, images included, are skipped in SQL instead of parsed. JSON.stringify never escapes 'usage_update'.
@@ -404,6 +408,13 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
       // The watcher (telemetry.mjs, set by main.mjs) sees each event as written; it never fails or delays the append.
       try { this?.tap?.({ cursor, conversation, type, data, at }); } catch {}
       return cursor;
+    },
+    // A fork's history: one chat's shown events up to a cursor, written again under another chat with their own times.
+    // What it leaves out is what must not be there twice or belongs to the first chat's session: what was spent (usage
+    // rows, a turn's usage), its fork points and its session's title. Each copy is marked (NOT_COPIED, checkpoint.mjs), so a reader that
+    // counts turns or learns from them (telemetry.mjs, memory.mjs) passes it by.
+    copy(from, to, through) {
+      return Number(statements.copy.run(to, from, through).changes);
     },
     after(cursor, limit = 500) {
       return statements.after.all(cursor, limit).map(parsed);

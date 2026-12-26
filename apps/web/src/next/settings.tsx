@@ -16,6 +16,7 @@ import { WIZ_ERR } from "../wiz-err.mjs"
 import { serviceNote } from "./service-note.mjs"
 import { PING_NOTE } from "../helpers.mjs"
 import { FILE_PROTECTION_RISK, serverUpdateNotice } from "../../../../packages/protocol/index.mjs"
+import { read as readUpdate, started, useServerUpdate } from "./server-update"
 import { phoneRequest } from "./phone-chat.mjs"
 import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
 import { applyTheme, spaceArt } from "./look"
@@ -270,40 +271,28 @@ export const MAINTAIN: Record<string, (busy?: Busy) => unknown> = {
   mtReload: () => location.reload(), mtRestart: (b = () => {}) => service(false, b), mtRepair: (b = () => {}) => service(true, b), mtRebuild: (b = () => {}) => rebuild(b),
 }
 
-// GET /update on the phone (update.mjs check): this server's version, the newest release for it, and the update's state.
-type Offer = { version: string; supported: boolean; latest: string | null; newer: boolean; error?: string; tried?: { phase: string; reason?: string; rolledBack?: boolean }
-  job?: { id: string; phase: string; version: string; turns: number; error?: string; why?: string }; result?: { id: string; ok: boolean } }
 const HERE = "this server", notice = (e: object) => serverUpdateNotice({ host: HERE, ...e })?.a.txt as string | undefined
 // The phone's Update (threat model row 62): the desktop's server update, started here. The daemon picks the release; the
 // page follows the steps and loads again once the server answers with the new version.
 export function PhoneUpdate() {
-  const [o, setO] = React.useState<Offer | null>(null), [lost, setLost] = React.useState<string | null>(null)
-  const [busy, setBusy] = React.useState(false), [follow, setFollow] = React.useState<{ id: string; from: string; to: string } | null>(null)
-  const load = React.useCallback(() => phoneRequest("GET", "/update").then((r) => {
-    if (r.status === 200) { setO(r.body); setLost(null) } else setLost(r.body?.error ?? "HTTP " + r.status)
-  }), [])
-  React.useEffect(() => { void load() }, [load])
+  const { o, lost, follow } = useServerUpdate()
+  const [busy, setBusy] = React.useState(false)
+  React.useEffect(() => { void readUpdate() }, [])
   const running = !!o?.job && o.job.phase !== "failed"
-  // An update under way (started here, by p9 doctor or a desktop) is followed; through the restart nothing answers for a while.
-  React.useEffect(() => { if (running && !follow) setFollow({ id: o!.job!.id, from: o!.version, to: o!.job!.version }) }, [running, follow, o])
+  // A page that saw the update under way loads the new build once the server answers with the new version.
+  const from = React.useRef<string | null>(null)
   React.useEffect(() => {
-    if (!follow) return
-    const t = setInterval(load, 3000)
-    return () => clearInterval(t)
-  }, [follow, load])
-  React.useEffect(() => {
-    if (!follow || !o) return
-    if (o.version !== follow.from) location.reload()
-    else if (o.result?.id === follow.id || (o.job?.id === follow.id && o.job.phase === "failed")) setFollow(null)
+    if (follow) from.current = follow.from
+    else if (o && from.current && o.version !== from.current) location.reload()
   }, [o, follow])
   const start = async () => {
     if (!o?.latest || !confirm(`Update P9 on this server to ${o.latest}?\n\nThis server runs P9 ${o.version}. It waits for running turns to finish, then restarts. Cancel leaves it on ${o.version}.`)) return
     setBusy(true)
     const r = await phoneRequest("POST", "/update", {})
     setBusy(false)
-    if (r.status === 202) setFollow({ id: r.body.id, from: o.version, to: o.latest })
+    if (r.status === 202) started({ id: r.body.id, from: o.version, to: o.latest, phase: r.body.phase, turns: 0 })
     else say({ kind: "not updated", txt: "Could not update P9 (" + (r.body?.error ?? "HTTP " + r.status) + (r.body?.reason ? ": " + r.body.reason : "") + ")", level: "bad" }, true)
-    void load()
+    void readUpdate()
   }
   const failed = o?.job?.phase === "failed" ? o.job : null
   const [note, bad, act]: [string | undefined, boolean, string | null] = !o && !lost ? ["Checking for a newer P9…", false, null]
@@ -319,7 +308,7 @@ export function PhoneUpdate() {
     : ["This server runs P9 " + o.version + "; no newer release is out.", false, null]
   return (
     <Row title="P9" note={note} bad={bad}>
-      {act && <Button variant={act === "Update" ? "default" : "outline"} size="sm" disabled={busy} onClick={() => (act === "Check again" ? void load() : start())}>{busy ? "Starting…" : act}</Button>}
+      {act && <Button variant={act === "Update" ? "default" : "outline"} size="sm" disabled={busy} onClick={() => (act === "Check again" ? void readUpdate() : start())}>{busy ? "Starting…" : act}</Button>}
       {!act && (running || follow) && <Button variant="outline" size="sm" disabled>Updating…</Button>}
       {o && !lost && !o.newer && !running && !follow && <UpToDate />}
     </Row>
@@ -406,38 +395,36 @@ function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; project
   )
 }
 
-export function SettingsWindow({ open, close, follow, runners, at, reloadProfiles, stop, skills, projects, machines }: { open: boolean; close: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
+export function SettingsWindow({ open, close, closed, follow, runners, at, reloadProfiles, stop, skills, projects, machines }: { open: boolean; close: () => void; closed: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; the window has its own notices, so
   // no Alerts; a page with no daemon has General alone.
   const pages = p9()?.chat ? PAGES.filter((n) => n !== "Alerts") : onPhone() ? PAGES.filter((n) => n !== "Dev Focus") : []
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) close() }}>
-      {open && (
-        <DialogContent data-slot="settings-window" className="h-[min(75vh,45rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-4xl">
-          <DialogTitle>Settings</DialogTitle>
-          <div className="flex min-h-0 flex-col gap-4 sm:flex-row">
-            {pages.length > 0 && <nav aria-label="Settings pages" className="flex shrink-0 flex-wrap gap-0.5 sm:w-36 sm:flex-col">
-              {pages.map((n) => (
-                <Button key={n} variant={n === page ? "secondary" : "ghost"} size="sm" className="justify-start" aria-pressed={n === page} onClick={() => setPage(n)}>
-                  {n}
-                </Button>
-              ))}
-            </nav>}
-            <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
-              {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
-                : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} /></React.Suspense>
-                : page === "Skills" ? <SkillsPage api={skills} projects={projects} machines={machines} />
-                : page === "Dev Focus" ? <FocusBox f="dev" />
-                : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
-                : page === "Alerts" ? <React.Suspense fallback={null}><AlertsPage /></React.Suspense>
-                : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
-                : <React.Suspense fallback={null}><FocusBox f="bento" /><BentoPage /></React.Suspense>}
-            </section>
-          </div>
-        </DialogContent>
-      )}
+    <Dialog open={open} onOpenChange={(o) => { if (!o) close() }} onOpenChangeComplete={(o) => { if (!o) closed() }}>
+      <DialogContent data-slot="settings-window" className="h-[min(75vh,45rem)] grid-rows-[auto_minmax(0,1fr)] sm:max-w-4xl">
+        <DialogTitle>Settings</DialogTitle>
+        <div className="flex min-h-0 flex-col gap-4 sm:flex-row">
+          {pages.length > 0 && <nav aria-label="Settings pages" className="flex shrink-0 flex-wrap gap-0.5 sm:w-36 sm:flex-col">
+            {pages.map((n) => (
+              <Button key={n} variant={n === page ? "secondary" : "ghost"} size="sm" className="justify-start" aria-pressed={n === page} onClick={() => setPage(n)}>
+                {n}
+              </Button>
+            ))}
+          </nav>}
+          <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
+            {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
+              : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage /><Profiles reload={reloadProfiles} /></React.Suspense>
+              : page === "Skills" ? <SkillsPage api={skills} projects={projects} machines={machines} />
+              : page === "Dev Focus" ? <FocusBox f="dev" />
+              : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
+              : page === "Alerts" ? <React.Suspense fallback={null}><AlertsPage /></React.Suspense>
+              : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>
+              : <React.Suspense fallback={null}><FocusBox f="bento" /><BentoPage /></React.Suspense>}
+          </section>
+        </div>
+      </DialogContent>
     </Dialog>
   )
 }

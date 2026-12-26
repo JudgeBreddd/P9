@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createGit } from '../apps/server/git-actions.mjs';
 import { cacheOf } from './github-cache-shared.mjs';
+import { linkName } from './helpers.mjs';
 
 test('GitHub references read only the linked repository and expose PR checks, comments and diff', async (t) => {
   const bin = await mkdtemp(path.join(tmpdir(), 'p9-github-'));
@@ -145,13 +146,13 @@ test('GitHub references in chat open a view with the status, checks, comments an
       } };
     }, { LIST, history });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    await page.getByRole('button', { name: '#12', exact: true }).click({ timeout: 15000 });
+    await page.getByRole('button', { name: linkName(12) }).click({ timeout: 15000 });
     const issue = page.getByRole('dialog', { name: '#12 Track card checkout' });
     await issue.getByText('A checkout issue.').waitFor();
-    assert.equal(await page.getByRole('button', { name: '#16', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: linkName(16) }).count(), 0);
     await page.keyboard.press('Escape');
     await issue.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+    await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
     assert.equal(await page.getByRole('button', { name: /^#1[45]$/ }).count(), 0);
     const dialog = page.getByRole('dialog', { name: '#13 Fix card checkout' });
     await dialog.getByText('Cards should keep their prices.').waitFor();
@@ -348,7 +349,7 @@ test('Work on PR in the PR view makes the folder, starts a chat there in the sam
     } };
   }, { LIST, history });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+  await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
   const dialog = page.getByRole('dialog', { name: '#13 Fix card checkout' });
   await dialog.getByText('Cards should keep their prices.').waitFor();
   const work = dialog.locator('[data-slot="pr-work"]');
@@ -391,7 +392,7 @@ test('Work on PR in the PR view makes the folder, starts a chat there in the sam
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-work-opened-dark ' + (await page.screenshot()).toString('base64'));
   // Back in the first chat, the folder now at the PR's head: one press makes the chat and closes the view.
   await page.locator('[data-slot="sidebar-thread-card"]').filter({ hasText: 'Deploy check' }).click();
-  await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+  await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
   await dialog.getByText('Cards should keep their prices.').waitFor();
   assert.equal(await work.textContent(), 'Work on PR');
   await work.click();
@@ -556,7 +557,7 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
       } };
     }, { LIST, history, pull: many, diff });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+    await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
     const dialog = page.getByRole('dialog', { name: '#13 Fix card checkout' });
     const shot = async (name) => { await page.waitForTimeout(400); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT pr-view-${say}-${name} ` + (await page.screenshot()).toString('base64')); };
     const colour = (loc) => loc.evaluate((el) => getComputedStyle(el).color);
@@ -672,13 +673,13 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
 });
 
 test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the kept one, and a failed read says so with Retry', { timeout: 90000 }, async (t) => {
-  const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
+  const { openDist, LIST, HISTORY, smallButtons } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
   const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Review #13.' } } } : e);
   const pr = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Update prices', state: 'OPEN', draft: false, canMerge: true,
     head: 'a'.repeat(40), base: 'main', body: 'Prices.', checks: [{ name: 'Build', state: 'IN_PROGRESS' }], comments: [] };
   for (const width of [1440, 390]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: width === 390 });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(({ LIST, history, pr }) => {
       window.waits = []; window.diffs = 0; // each fresh read waits for answer()
@@ -701,12 +702,12 @@ test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the k
     } };
     const asked = () => page.waitForFunction(() => window.waits.length === 1);
     const dialog = page.getByRole('dialog', { name: '#13 Update prices' }), merge = dialog.getByRole('button', { name: 'Merge pull request…' }), kept = dialog.locator('[data-slot="pr-kept"]');
-    await page.getByRole('button', { name: '#13', exact: true }).click({ timeout: 15000 });
+    await page.getByRole('button', { name: linkName(13) }).click({ timeout: 15000 });
     await dialog.getByText('Prices.').waitFor();
     assert.equal(await kept.innerText(), 'As read 2 h ago. Reading GitHub…');
     assert.equal(await merge.isDisabled(), true, 'no merge from what was kept');
     assert.equal(await dialog.locator('[data-slot="pr-chat"]').count(), 0, 'and no review of it');
-    await page.waitForTimeout(300); // the window's zoom
+    await page.waitForTimeout(300); // the window's fade
     await shot('pr-view-kept');
     // GitHub does not answer: the kept view stays, says why, and still offers no merge.
     await asked();
@@ -714,6 +715,7 @@ test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the k
     await kept.getByText(/^As read 2 h ago\. Not read again: Sign in to GitHub/).waitFor();
     assert.equal(await merge.isDisabled(), true);
     await shot('pr-view-not-read');
+    if (width === 390) assert.deepEqual(await smallButtons(kept.getByRole('button', { name: 'Retry' }), 24), [], 'on a phone Retry takes a tap just past its edge');
     await dialog.getByRole('tab', { name: /^Diff/ }).click();
     await dialog.getByRole('region', { name: '1.js' }).waitFor();
     // Retry, and it answers with a newer head: the note goes, Merge is on, and the diff on screen is read for that head.
@@ -729,7 +731,7 @@ test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the k
     // A reference GitHub no longer has: its kept copy goes.
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: '#13', exact: true }).click();
+    await page.getByRole('button', { name: linkName(13) }).click();
     await dialog.getByText('Prices.').waitFor();
     await asked();
     await page.evaluate(() => window.answer({ status: 404, body: { error: 'github-reference-unavailable' } }));
@@ -1197,7 +1199,7 @@ console.log(JSON.stringify(r[key]));`, { mode: 0o755 });
 test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallback, and Fix findings bullets + inline list (desktop and phone)', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY, chunk } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
-  const history = [...HISTORY, chunk(9, LIST[0].id, 'Inspect #41 #42 #43 #44 #45 #46 #47 #48 #49 #50 #51 #52 #53 #54.')];
+  const history = [...HISTORY, chunk(9, LIST[0].id, 'Inspect #41 #42 #43 #44 #45 #46 #47 #48 #49 #50 #51 #52 #53 #54 #55 #56 #57.')];
   const HEAD = 'a'.repeat(40);
   const reviewFindings = (items) => 'Review round 1\n\n```json\n' + JSON.stringify({ findings: items }) + '\n```';
   const PRS = {
@@ -1262,8 +1264,13 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     // #53: conflicts, and no list because the base commit is not in the folder yet: one line says so. #54: no list for another reason: no line.
     53: { title: 'PR whose base is not fetched', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'CONFLICTING', mergeState: 'DIRTY', conflictBaseMissing: true, checks: [], comments: [], manage: { ahead: 1, behind: 3, conflicts: true }, review: { chat: null, how: null } },
     54: { title: 'PR with conflicts and no list', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'CONFLICTING', mergeState: 'DIRTY', checks: [], comments: [], manage: { ahead: 1, behind: 3, conflicts: true }, review: { chat: null, how: null } },
+    // #55: a failed check. #56: closed without merging. #57: no checks at all.
+    55: { title: 'PR with a failed check', state: 'OPEN', draft: false, checksState: 'FAILURE', mergeable: 'MERGEABLE', mergeState: 'BLOCKED', checks: [{ name: 'linux', state: 'FAILURE', url: null, seconds: 6 }], comments: [], manage: { ahead: 1, behind: 0, conflicts: false }, review: { chat: null, how: null } },
+    56: { title: 'Closed PR', state: 'CLOSED', draft: false, checksState: 'SUCCESS', mergeable: null, mergeState: null, checks: [], comments: [], manage: { ahead: 1, behind: 0, conflicts: false }, review: { chat: null, how: null } },
+    57: { title: 'PR with no checks', state: 'OPEN', draft: false, checksState: null, mergeable: 'MERGEABLE', mergeState: 'CLEAN', checks: [], comments: [], manage: { ahead: 1, behind: 0, conflicts: false }, review: { chat: null, how: null } },
     46: { title: 'Clean PR behind base', state: 'OPEN', draft: false, checksState: 'SUCCESS', mergeable: 'MERGEABLE', mergeState: 'CLEAN', checks: [{ name: 'linux', state: 'SUCCESS', url: null, seconds: 6 }], comments: [], manage: { ahead: 2, behind: 1, conflicts: false }, review: { chat: null, how: null } },
   };
+  const offTone = []; // read for every pull request before it is judged
   for (const [label, viewport] of [['desktop', { width: 1280, height: 820 }], ['phone', { width: 390, height: 844 }]]) {
     const page = await browser.newPage({ viewport, hasTouch: label === 'phone' });
     const errors = [];
@@ -1286,7 +1293,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     }, { LIST, history, HEAD, PRS });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     // #41: green badge, Artifacts 0, Ready to merge, 3 ahead · up to date with main, 0 open findings (bulleted replies settled all 4).
-    await page.getByRole('button', { name: '#41', exact: true }).first().click({ timeout: 15000 });
+    await page.getByRole('button', { name: linkName(41) }).first().click({ timeout: 15000 });
     let dialog = page.getByRole('dialog', { name: '#41 Ready PR with settled bulleted findings' });
     await dialog.locator('[data-slot="pr-status-branch"]').waitFor();
     assert.equal(await dialog.locator('[data-slot="pr-state"]').getAttribute('data-pr-tone'), 'green');
@@ -1317,7 +1324,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     };
 
     // #42: red badge, conflict files, Capcom fallback, 2 open findings shown inline ("1. fixed" did not settle #1).
-    await page.getByRole('button', { name: '#42', exact: true }).first().click();
+    await page.getByRole('button', { name: linkName(42) }).first().click();
     dialog = page.getByRole('dialog', { name: '#42 Conflicting PR with open findings' });
     await dialog.locator('[data-slot="pr-conflicts"]').waitFor();
     assert.equal(await dialog.locator('[data-slot="pr-state"]').getAttribute('data-pr-tone'), 'red');
@@ -1348,7 +1355,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await dialog.waitFor({ state: 'hidden' });
 
     // #48: of 40 conflict files three show, then a count line that opens the rest in place; the tab's content keeps its room.
-    await page.getByRole('button', { name: '#48', exact: true }).first().click();
+    await page.getByRole('button', { name: linkName(48) }).first().click();
     dialog = page.getByRole('dialog', { name: '#48 PR with many conflict files' });
     const list = dialog.locator('[data-slot="pr-conflicts"]'), roomy = async (say) => {
       const panel = await dialog.getByRole('tabpanel').first().boundingBox(), box = await dialog.boundingBox();
@@ -1372,6 +1379,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     assert.ok(await list.getByRole('button', { name: 'Show fewer' }).isVisible(), 'Show fewer stays in view below the open list');
     await roomy('open');
     assert.deepEqual(await dialog.locator('[data-slot="dialog-header"]').evaluate((h) => [h.scrollHeight - h.clientHeight, h.scrollWidth - h.clientWidth]), [0, 0], 'with room for it, the open list does not make the header scroll');
+    assert.equal(await dialog.evaluate((d) => { const box = d.querySelector('[data-slot="pr-scroll"]') ?? d; return box.scrollHeight - box.clientHeight; }), 0, `${label}: nor the view`);
     if (label === 'phone') rims(await taps(), '#48 open');
     if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-many-conflicts-open-${label}-dark ` + (await page.screenshot()).toString('base64')); }
     // By keyboard the count line keeps the focus as it closes and opens the list, so the next Tab goes on from it.
@@ -1390,7 +1398,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await dialog.waitFor({ state: 'hidden' });
 
     // #51: the read has the first 50 names only; the line says so and points at GitHub.
-    await page.getByRole('button', { name: '#51', exact: true }).first().click();
+    await page.getByRole('button', { name: linkName(51) }).first().click();
     dialog = page.getByRole('dialog', { name: '#51 PR with more conflict files than are listed' });
     const cut = dialog.locator('[data-slot="pr-conflicts"]');
     await cut.getByRole('button', { name: 'and 47 more' }).waitFor();
@@ -1410,7 +1418,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await dialog.waitFor({ state: 'hidden' });
 
     // #52: on a phone a finding's words take the card's full width, under its file, and a long comment wraps as words.
-    await page.getByRole('button', { name: '#52', exact: true }).first().click();
+    await page.getByRole('button', { name: linkName(52) }).first().click();
     dialog = page.getByRole('dialog', { name: '#52 PR with long comments' });
     await dialog.getByRole('tab', { name: /^Comments/ }).click();
     const [above, , long] = await dialog.locator('[data-slot="pr-open-findings"] li').evaluateAll((rows) => rows.map((li) => {
@@ -1422,6 +1430,8 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     }));
     // A long path gives way in its folder part: the file's name and line are whole, inside the button and in view. (Not a
     // cut from the front by text direction, which browsers do differently.)
+    const { smallButtons } = await import('./next-live-shared.mjs');
+    if (label === 'phone') assert.deepEqual(await smallButtons(dialog.locator('[data-slot="pr-open-findings"]').getByRole('button'), 18), []);
     assert.equal(above.text, 'apps/web/src/next/github-reference-dialog.tsx:505');
     assert.deepEqual([above.name, above.line], ['github-reference-dialog.tsx', ':505']);
     assert.ok(above.nameCut <= 0 && above.nameOk && above.lineOk && (label !== 'phone' || above.folder > 20), `${label}: of ${above.text} the name is cut ${above.nameCut}px (in its place: ${above.nameOk}), the line in its place: ${above.lineOk}; the folder part is cut ${above.folder}px`);
@@ -1439,7 +1449,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await dialog.waitFor({ state: 'hidden' });
 
     // #53: no file list, and the reason under "Has conflicts with main" (O644). A list (#42 above) or no known reason (#54): no such line.
-    await page.getByRole('button', { name: '#53', exact: true }).first().click();
+    await page.getByRole('button', { name: linkName(53) }).first().click();
     dialog = page.getByRole('dialog', { name: '#53 PR whose base is not fetched' });
     const why = dialog.locator('[data-slot="pr-conflicts-unlisted"]');
     await why.waitFor();
@@ -1452,7 +1462,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     for (const [n, slot] of [[42, 'pr-conflicts'], [54, 'pr-status-ready']]) {
-      await page.getByRole('button', { name: `#${n}`, exact: true }).first().click();
+      await page.getByRole('button', { name: linkName(n) }).first().click();
       dialog = page.getByRole('dialog', { name: `#${n} ${PRS[n].title}` });
       await dialog.locator(`[data-slot="${slot}"]`).waitFor();
       await dialog.getByRole('button', { name: 'Manage' }).waitFor();
@@ -1461,13 +1471,17 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
       await dialog.waitFor({ state: 'hidden' });
     }
 
-    if (label === 'desktop') {
-      // ready '': no readiness text at all.
-      for (const [n, tone, ready, branchText] of [[43, 'grey', 'Draft', null], [44, 'purple', null, null], [45, 'green', 'Blocked', null], [46, 'green', 'Ready to merge', '2 ahead, 1 behind main'], [47, 'blue', 'Waiting on checks', null], [49, 'green', '', '2 ahead, 2 behind main'], [50, 'blue', '', '1 ahead · up to date with main']]) {
-        await page.getByRole('button', { name: `#${n}`, exact: true }).first().click();
+    {
+      // The view's own state pill: open is green whatever its checks still do, red when one failed or it conflicts. ready '': no readiness text at all.
+      const shown = { 43: 'draft', 47: 'running', 55: 'failed' };
+      for (const [n, tone, ready, branchText] of [[43, 'grey', 'Draft', null], [44, 'purple', null, null], [45, 'green', 'Blocked', null], [46, 'green', 'Ready to merge', '2 ahead, 1 behind main'], [47, 'green', 'Waiting on checks', null], [54, 'red', null, null], [55, 'red', null, null], [56, 'blue', null, null], [57, 'green', null, null], [49, 'green', '', '2 ahead, 2 behind main'], [50, 'green', '', '1 ahead · up to date with main']]) {
+        if (label === 'phone' && !shown[n]) continue;
+        await page.getByRole('button', { name: linkName(n) }).first().click();
         dialog = page.getByRole('dialog', { name: `#${n} ${PRS[n].title}` });
         await dialog.locator('[data-slot="pr-state"]').waitFor();
-        assert.equal(await dialog.locator('[data-slot="pr-state"]').getAttribute('data-pr-tone'), tone);
+        const is = await dialog.locator('[data-slot="pr-state"]').getAttribute('data-pr-tone');
+        if (is !== tone) offTone.push(`${label} #${n}: ${is}, not ${tone}`);
+        if (shown[n] && !process.env.GITHUB_ACTIONS) { await dialog.getByRole('button', { name: 'Manage' }).waitFor(); await page.waitForTimeout(300); console.log(`P9_SHOT pr-pill-${shown[n]}-${label}-dark ` + (await page.screenshot()).toString('base64')); }
         if (branchText) {
           await dialog.locator('[data-slot="pr-status-branch"]').waitFor();
           assert.equal(await dialog.locator('[data-slot="pr-status-branch"]').textContent(), branchText);
@@ -1479,30 +1493,44 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
         await dialog.waitFor({ state: 'hidden' });
       }
     }
-    if (label === 'desktop') {
-      // A short window (O659): with the conflict list open, the tab's content still ends inside the dialog, which scrolls
+    {
+      // A short window, and a phone with its browser's bars showing: with the conflict list open, the tab's content still ends inside the dialog, which scrolls
       // to it when the rows above leave it no room (#51: the cut list's own line makes the header taller).
-      await page.setViewportSize({ width: 1280, height: 560 });
+      const size = label === 'desktop' ? { width: 1280, height: 560 } : { width: 390, height: 664 };
+      await page.setViewportSize(size);
       const short = [];
-      for (const [n, more] of [[48, 37], [51, 47]]) {
-        await page.getByRole('button', { name: `#${n}`, exact: true }).first().click();
+      for (const n of [48, 51]) {
+        await page.getByRole('button', { name: linkName(n) }).first().click();
         dialog = page.getByRole('dialog', { name: `#${n} ${PRS[n].title}` });
         await dialog.getByRole('button', { name: 'Manage' }).waitFor();
-        await dialog.getByRole('button', { name: `and ${more} more` }).click();
+        await dialog.getByRole('button', { name: /^and \d+ more$/ }).click();
         await dialog.getByRole('button', { name: 'Show fewer' }).waitFor();
         await dialog.evaluate((d) => Promise.all(d.getAnimations({ subtree: true }).map((x) => x.finished.catch(() => {}))));
-        const scrolled = await dialog.evaluate((d) => { d.scrollTop = d.scrollHeight; return d.scrollTop; });
+        // The open list is in view without scrolling the header, and the close button stays in view and on top at the end.
+        const listed = await dialog.evaluate((d) => {
+          const h = d.querySelector('[data-slot="dialog-header"]'), c = d.querySelector('[data-slot="pr-conflicts"]'), last = [...c.querySelectorAll('button')].at(-1).getBoundingClientRect();
+          return { hidden: h.scrollHeight - h.clientHeight, past: Math.max(0, Math.round(last.bottom - h.getBoundingClientRect().bottom)) };
+        });
+        if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-short-window-top-${n}-${label}-dark ` + (await page.screenshot()).toString('base64')); }
+        const scrolled = await dialog.evaluate((d) => { const box = d.querySelector('[data-slot="pr-scroll"]') ?? d; box.scrollTop = box.scrollHeight; return box.scrollTop; });
+        const x = await dialog.evaluate((d) => {
+          const r = d.querySelector('[data-slot="dialog-close"]').getBoundingClientRect(), b = d.getBoundingClientRect();
+          return { top: Math.round(r.top - b.top), right: Math.round(b.right - r.right), hit: !!document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)?.closest('[data-slot="dialog-close"]') };
+        });
+        if (listed.hidden || listed.past) short.push(`#${n}: ${listed.hidden}px of the header show only by scrolling it`);
+        if (x.top !== 8 || x.right !== 8 || !x.hit) short.push(`#${n}: at the end of the view the close button is ${x.top}px from the dialog's top, ${x.hit ? 'on top' : 'covered or out of view'}`);
         const panel = await dialog.getByRole('tabpanel').first().boundingBox(), box = await dialog.boundingBox();
         console.log(`P9_O659 #${n} panel ${Math.round(panel.y)}..${Math.round(panel.y + panel.height)} dialog ${Math.round(box.y)}..${Math.round(box.y + box.height)} scrolled ${Math.round(scrolled)}`);
         assert.ok(panel.height >= 119, `#${n}: the tab's content keeps its 120 px in a short window, has ${panel.height}`);
         if (panel.y + panel.height > box.y + box.height + 1) short.push(`#${n}: the tab's content ends at ${Math.round(panel.y + panel.height)}, the dialog at ${Math.round(box.y + box.height)}`);
-        if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-short-window-${n}-desktop-dark ` + (await page.screenshot()).toString('base64')); }
+        if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-short-window-${n}-${label}-dark ` + (await page.screenshot()).toString('base64')); }
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'hidden' });
       }
-      assert.deepEqual(short, [], 'in a window 560 px tall');
+      assert.deepEqual(short, [], `in a window ${size.width} x ${size.height}`);
     }
     assert.deepEqual(errors, [], label);
     await page.close();
   }
+  assert.deepEqual(offTone, [], 'the state pill\'s colour');
 });

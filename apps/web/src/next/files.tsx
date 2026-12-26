@@ -355,7 +355,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
         <DialogContent data-slot="file-move" className="max-sm:z-[60] sm:max-w-md">
           {moving && (
             <>
-              <DialogTitle className="truncate pr-8">Move {moving.path.split("/").pop()}</DialogTitle>
+              <DialogTitle className="truncate pr-8 leading-normal">Move {moving.path.split("/").pop()}</DialogTitle>
               <DialogDescription role="status" className="break-words">{note || "To " + (moving.to || "the top folder") + "."}</DialogDescription>
               <div ref={picker} tabIndex={-1} aria-label="Folders" role="group" className="next-scroll flex h-64 flex-col overflow-y-auto rounded-lg border border-border bg-card p-1 outline-none">
                 {moving.to && <PanelRow data-up disabled={busy} onClick={() => browse(moving.path, parentOf(moving.to))} className="gap-2 text-xs max-sm:h-10"><CornerLeftUpIcon className="size-3.5 shrink-0 text-muted-foreground" />Up to {parentOf(moving.to).split("/").pop() || "the top folder"}</PanelRow>}

@@ -92,21 +92,31 @@ export const opened = async (b, id = A) => { const store = createLiveStore(creat
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const distDir = path.join(root, 'apps/web/dist');
 export const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
-// Runs in the page before P9 does. A test's stand-in bridge that leaves the live poll open would put "Cannot reach P9" on the
-// screen 20 s in, so its poll ends empty a little after the wait it asked for, as the daemon's does (which answers first, if
-// real). The open poll is not lost: the next one takes it up, so events the test sends later still arrive. A stand-in that
-// replaces fetch, not window.p9, is not covered, and none here can leave its poll silent on purpose.
+// Runs in the page before P9 does. A test's stand-in (its window.p9.chat, or its fetch) that leaves the live poll open would put
+// "Cannot reach P9" on the screen 20 s in, so its poll ends empty a little after the wait it asked for, as the daemon's does (which
+// answers first, if real). The open poll is not lost: the next one takes it up, so events the test sends later still arrive.
+// No stand-in here can leave its poll silent on purpose.
 const answerPolls = () => {
-  const p9 = window.p9, chat = p9?.chat; if (!chat) return;
-  const LATE = {}; let open = null, newest = 0, last = {};
-  p9.chat = async (action, body, ...rest) => {
-    if (action !== 'events' || !body?.wait || body.only) return chat.call(p9, action, body, ...rest);
-    const n = ++newest, asked = open ?? chat.call(p9, action, body, ...rest); open = null;
-    let timer; const r = await Promise.race([asked, new Promise(res => { timer = setTimeout(res, body.wait + 2000, LATE); })]);
-    clearTimeout(timer);
-    if (r !== LATE) { if (r?.status === 200) last = r.body; return r; }
-    if (n === newest) open = asked;
-    return { status: 200, body: { ...last, events: [], cursor: body.after } };
+  // One caller's polls: ask starts one, read gives an answer's status and body, empty makes the answer that ends one.
+  const relay = () => {
+    const LATE = {}; let open = null, newest = 0, last = {};
+    return async (ask, wait, after, read, empty) => {
+      const n = ++newest, asked = open ?? ask(); open = null;
+      let timer; const r = await Promise.race([asked, new Promise(res => { timer = setTimeout(res, wait + 2000, LATE); })]);
+      clearTimeout(timer);
+      if (r !== LATE) { const got = await read(r); if (got?.status === 200) last = got.body; return r; }
+      if (n === newest) open = asked;
+      return empty({ ...last, events: [], cursor: after });
+    };
+  };
+  const p9 = window.p9, chat = p9?.chat, viaBridge = relay();
+  if (chat) p9.chat = (action, body, ...rest) => action !== 'events' || !body?.wait || body.only ? chat.call(p9, action, body, ...rest)
+    : viaBridge(() => chat.call(p9, action, body, ...rest), body.wait, body.after, r => r, body => ({ status: 200, body }));
+  const real = window.fetch, viaFetch = {}; // one per machine, by its address
+  window.fetch = (url, init) => {
+    const { origin, pathname, searchParams: q } = new URL(url?.url ?? url, location.href), wait = Number(q.get('wait'));
+    return pathname !== '/chat/events' || !wait || q.has('only') ? real.call(window, url, init)
+      : (viaFetch[origin] ??= relay())(() => real.call(window, url, init), wait, Number(q.get('after')), async r => ({ status: r.status, body: r.ok ? await r.clone().json() : null }), body => Response.json(body));
   };
 };
 // A static server for apps/web/dist and a browser, both closed when the test ends.
@@ -135,3 +145,32 @@ export const swapBridge = ({ list, history = [], deleted = () => ({ status: 200,
 };
 export const N0 = '44444444-4444-4444-8444-444444444440', N1 = '44444444-4444-4444-8444-444444444441';
 export const LONG = HISTORY.map(e => e.cursor === 7 ? ev(7, A, 'update', { ...e.data, content: { type: 'text', text: 'Live commit is 4b33af2a.' + '\n\nThe deploy log says so.'.repeat(60) } }) : e);
+
+// The pull request and issue views' buttons on a phone: the desktop's height, and an unseen rim that takes a tap 3px past
+// each edge, sides too (github-review.tsx, TAP). Answers what is wrong, one line each; scrolls each button into view first. No button, or
+// one that is off and so takes no tap, is wrong too: neither was checked.
+export const smallButtons = (buttons, high = 28) => buttons.evaluateAll((all, high) => !all.length ? ['no buttons'] : all.flatMap((b) => {
+  b.scrollIntoView({ block: 'center' });
+  const r = b.getBoundingClientRect(), x = (r.left + r.right) / 2, mid = (r.top + r.bottom) / 2, wrong = [];
+  if (b.offsetHeight !== high) wrong.push(`${b.textContent}: ${b.offsetHeight}px high`);
+  if (b.disabled) wrong.push(`${b.textContent}: off, so its tap was not checked`);
+  else for (const [say, px, y] of [['above', x, r.top - 3], ['below', x, r.bottom + 3], ['left of', r.left - 3, mid], ['right of', r.right + 3, mid]]) if (document.elementFromPoint(px, y)?.closest('button') !== b) wrong.push(`${b.textContent}: a tap 3px ${say} it misses`);
+  return wrong;
+}), high);
+// Closes a window with its fade held still near the end, and checks it is still what it was while open: the same place,
+// size and words. `during` runs while it is held; then the fade ends and the window goes.
+export async function fadesWhole(page, slot, close, during = async () => {}) {
+  const sel = `[data-slot="${slot}"]`, win = page.locator(sel);
+  const look = () => win.evaluate((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return { box: [x, y, width, height].map(Math.round), words: e.textContent, typed: [...e.querySelectorAll('input:not([type=hidden])')].map((i) => i.value) }; });
+  await win.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+  const open = await look();
+  const held = await page.addStyleTag({ content: `${sel}[data-closed] { animation-duration: 60s !important; }` });
+  await close();
+  await page.waitForFunction((s) => { const e = document.querySelector(s); return !e || e.matches('[data-closed]') && e.getAnimations().length; }, sel);
+  assert.equal(await win.count(), 1, slot + ' fades out, it is not gone at once');
+  await win.evaluate((e) => e.getAnimations().forEach((a) => { a.pause(); a.currentTime = 59000; }));
+  assert.deepEqual(await look(), open, slot + ' keeps its place, size and words while it fades out');
+  await during();
+  await held.evaluate((e, s) => { document.querySelector(s).getAnimations().forEach((a) => a.finish()); e.remove(); }, sel);
+  await win.waitFor({ state: 'detached' });
+}

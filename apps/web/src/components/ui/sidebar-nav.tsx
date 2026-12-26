@@ -337,6 +337,22 @@ const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.Compon
 // pulses while percent is unknown or too small to see. label names the state and not the number, so a screen reader hears it once.
 export type UpdateArrow = { tone: "downloading" | "ready" | "waiting"; label: string; percent?: number | null }
 
+// The Updates arrow as its state draws it, for the sidebar's foot and a phone drawer's Updates button.
+export function UpdateIcon({ update }: { update?: UpdateArrow | null }) {
+  const filled = update?.tone === "downloading" ? update.percent : undefined
+  if (update?.tone !== "downloading")
+    return <CircleArrowUpIcon className={cn("size-4", update?.tone === "ready" && "text-(--status-green)", update?.tone === "waiting" && "text-(--status-amber)")} />
+  return (
+    <span className="relative inline-flex">
+      <CircleArrowUpIcon className="size-4" />
+      {filled == null || filled < 10 // under that the fill cannot be seen
+        ? <CircleIcon data-slot="update-pulse" className="absolute inset-0 size-4 animate-pulse text-ring motion-reduce:animate-none" />
+        : <CircleArrowUpIcon data-slot="update-fill" className="absolute inset-0 size-4 text-ring transition-[clip-path] duration-500 motion-reduce:transition-none"
+            style={{ clipPath: `inset(${100 - filled}% 0 0 0)` }} />}
+    </span>
+  )
+}
+
 export function SidebarFooter({
   active,
   onAction,
@@ -383,15 +399,7 @@ export function SidebarFooter({
                 />
               }
             >
-              {arrow?.tone === "downloading" ? (
-                <span className="relative inline-flex">
-                  <Icon className="size-4" />
-                  {filled == null || filled < 10 // under that the fill cannot be seen
-                    ? <CircleIcon data-slot="update-pulse" className="absolute inset-0 size-4 animate-pulse text-ring motion-reduce:animate-none" />
-                    : <CircleArrowUpIcon data-slot="update-fill" className="absolute inset-0 size-4 text-ring transition-[clip-path] duration-500 motion-reduce:transition-none"
-                        style={{ clipPath: `inset(${100 - filled}% 0 0 0)` }} />}
-                </span>
-              ) : <Icon className="size-4" />}
+              {id === "updates" ? <UpdateIcon update={arrow} /> : <Icon className="size-4" />}
             </TooltipTrigger>
             <TooltipContent side="top">{filled == null ? name : `${name}: ${filled}%`}</TooltipContent>
           </Tooltip>

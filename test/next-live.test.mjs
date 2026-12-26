@@ -15,7 +15,7 @@ import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
 import { fileReadOnly, fileText } from './file-text.mjs';
 
 test('live store: the list comes in newest first, the newest open chat loads, its events become /next messages', async (t) => {
@@ -3463,7 +3463,7 @@ test('/next: the project page lists its skills; one is read before it is switche
   await dialog.getByRole('button', { name: 'Switch on again' }).waitFor();
   const png = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-skills ' + png.toString('base64'));
-  await page.keyboard.press('Escape');
+  await fadesWhole(page, 'skill-window', () => page.keyboard.press('Escape'));
   // deploy: read, then switched on with the digest shown; a change in between is refused, read again, then on.
   await pj.locator('[data-slot="project-skill"]').first().click();
   await dialog.getByText('Run scripts/ship.sh.').waitFor();
@@ -5275,6 +5275,56 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   assert.equal(mode(), 'Look');
   assert.equal(await store.sendMessage(A, 'Look again'), null);
   assert.equal(sends(b).at(-1).mode, 'Look');
+});
+
+// The agent runs another mode for the one picked and says which was asked: the chat shows the one it runs in, and the next
+// message asks for that. A pick made for a message still to go stays when the chat reports a mode nobody asked for.
+test('live store: a picked mode the agent runs another for ends there, and is not asked for again', async (t) => {
+  const A = 'chat-m13';
+  const list = [{ id: A, provider: 'twelfth', title: 'Twelfth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const agents = [{ id: 'twelfth', name: 'Twelfth', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Edit', tier: 2 }] }];
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'look', name: 'Look' })], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  const mode = () => store.getState().modelConfig.permission;
+  store.setModelConfig({ permission: 'Edit' });
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  assert.equal(sends(b).at(-1).mode, 'Edit');
+  b.push(ev(20, A, 'mode', { mode: 'ask', name: 'Ask', asked: 'Edit' }));
+  await until(store, s => !/pending/.test(s.modelMenu.note));
+  assert.equal(mode(), 'Ask');
+  assert.equal(store.getState().chats.find(c => c.id === A).messages.filter(m => m.divider === 'Mode is now Ask.').length, 1);
+  assert.equal(await store.sendMessage(A, 'Again'), null);
+  assert.equal(sends(b).at(-1).mode, 'Ask');
+  store.setModelConfig({ permission: 'Edit' });
+  b.push(ev(21, A, 'mode', { mode: 'look', name: 'Look' }), ev(22, A, 'session-title', {}));
+  await until(store, s => s.modelMenu.note.includes('Edit pending'));
+  assert.equal(await store.sendMessage(A, 'Now'), null);
+  assert.equal(sends(b).at(-1).mode, 'Edit');
+});
+
+// The fallback is about the model the chat is on: a mode picked for the next message, on another model, stays.
+test('live store: a mode picked to go with another model stays when the agent runs another for it on this one', async (t) => {
+  const A = 'chat-m14', options = [{ value: 'one', name: 'One' }, { value: 'two', name: 'Two' }];
+  const list = [{ id: A, provider: 'twelfth', title: 'Twelfth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
+  const agents = [{ id: 'twelfth', name: 'Twelfth', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Edit', tier: 2 }] }];
+  const config = current => ({ model: { current, options } });
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'look', name: 'Look' }), ev(2, A, 'config', config('one'))], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
+  t.after(() => { store.stop(); b.push(); });
+  await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
+  store.setModelConfig({ permission: 'Edit' });
+  assert.equal(await store.sendMessage(A, 'Go'), null);
+  store.setModelConfig({ modelId: 'two' });
+  b.push(ev(20, A, 'mode', { mode: 'ask', name: 'Ask', asked: 'Edit' }), ev(21, A, 'session-title', {}));
+  await b.polled(21);
+  assert.equal(await store.sendMessage(A, 'Next'), null);
+  assert.deepEqual([sends(b).at(-1).model, sends(b).at(-1).mode], ['two', 'Edit']);
+  b.push(ev(30, A, 'config', config('two')), ev(31, A, 'mode', { mode: 'ask', name: 'Ask', asked: 'Edit' }));
+  await until(store, s => !/pending/.test(s.modelMenu.note));
+  assert.equal(await store.sendMessage(A, 'Last'), null);
+  assert.equal(sends(b).at(-1).mode, 'Ask');
 });
 
 // The mode a new chat starts in (startMode), from the old screen's tests of it: the last mode picked, but a loosened one

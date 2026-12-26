@@ -7,7 +7,7 @@ import { v1Stream } from './acp-v2.mjs';
 
 export const { ndJsonStream, RequestError, PROTOCOL_VERSION } = acp;
 
-const AGENT = { initialize: 'initialize', newSession: 'session/new', resumeSession: 'session/resume', closeSession: 'session/close',
+const AGENT = { initialize: 'initialize', newSession: 'session/new', forkSession: 'session/fork', resumeSession: 'session/resume', closeSession: 'session/close',
   setSessionConfigOption: 'session/set_config_option', prompt: 'session/prompt' };
 
 // handlers: { sessionUpdate(params), requestPermission(params), createElicitation(params), asyncTask(params)?, sdkMessage(params)? }, each given

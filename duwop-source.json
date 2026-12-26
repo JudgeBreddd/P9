@@ -250,7 +250,7 @@
       "source": "_engine/registry/ui/sidebar-nav.tsx",
       "target": "src/components/ui/sidebar-nav.tsx",
       "commit": "aadae429d884d898f27d9549e704ba14a0ea55d9",
-      "sha256": "4ff29ccc7b3f3d0996ce0b52775e662d4915ff04e864c08462bc979171548989",
+      "sha256": "1ad7088973c48a0754d2b592fc9df0d8dd5b9d22620a71fe348ec4f6ee7c6030",
       "origin": "p9/composed/sidebar-nav"
     },
     {
@@ -290,8 +290,9 @@
       "source": "_engine/registry/ui/dialog.tsx",
       "target": "src/components/ui/dialog.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "59a0b2370cced9036c0902a81c9f10d9949f30977fdc6de47f5f62402723925b",
-      "origin": "shadcn/base-nova/dialog"
+      "sha256": "d81881f22cd0cac9daf62bd067a9c15c9d6f56a25dca1bbfcfb470b0aa02c9d6",
+      "origin": "shadcn/base-nova/dialog",
+      "customizations": "No longer matches source at commit: windows fade with no zoom, and keep their content, inert, while they close. Not in DUWOP yet; carry over."
     },
     {
       "registry": "input-group",

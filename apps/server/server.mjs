@@ -42,6 +42,7 @@ import { createGithubCache } from './github-cache.mjs';
 import { createPrChecks } from './pr-checks.mjs';
 import { createPrComments } from './pr-comments.mjs';
 import { createPrManage } from './pr-manage.mjs';
+import { createPrFiles } from './pr-files.mjs';
 import { createIssueManage } from './issue-manage.mjs';
 import { createPrReview } from './pr-review.mjs';
 import { createPrWake } from './pr-wake.mjs';
@@ -285,6 +286,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const git = createGit({ link: chat.macroLink, cache: github, wakeStopped: (repo, number) => prWake.stopped(repo, number), chatOf: (...pr) => prReview.find(...pr).chat, stopAfter: () => chat.stopAfter() || STOP_AFTER, writer: { who: chat.gitWriterFor, write: chat.writeOnce } }); // Git actions (SECURITY.md § Git actions)
   const prComments = createPrComments({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request comments
   const prChecks = createPrChecks({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request checks
+  const prFiles = createPrFiles({ linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request files
   const prReview = createPrReview({ db: ledger.db, chat, link: chat.macroLink, linkedRepo: git.linkedRepo }); // SECURITY.md § Pull request review
   const prManage = createPrManage({ chat, linkedRepo: git.linkedRepo, find: prReview.find, allOn: prReview.allOn, wrote: github.wrote }); // SECURITY.md § Managing a pull request
   const issueManage = createIssueManage({ linkedRepo: git.linkedRepo, wrote: github.wrote }); // SECURITY.md § Issues
@@ -370,7 +372,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // savedWorkspace: the folder the task or unit names, when it was not there at start and this run uses the default (main.mjs).
   // version: the daemon's own; the installed app counts a start healthy only when it matches its own (AU5, rollback.mjs).
   // from (O135): the folder this daemon runs from, so a window whose version differs can say where the old one is.
-  api.get('/health', async (c) => c.json({ status: 'ok', phase: 11, writes: 'guarded', ...(c.get('device') ? {} : { workspace, boot, version: VERSION, from: checkout.replace(/[\\/]$/, ''), ...(savedWorkspace ? { savedWorkspace } : {}) }),
+  api.get('/health', async (c) => c.json({ status: 'ok', phase: 11, writes: 'guarded', ...(c.get('device') ? {} : { workspace, boot, version: VERSION, node: process.versions.node, from: checkout.replace(/[\\/]$/, ''), ...(savedWorkspace ? { savedWorkspace } : {}) }),
     recoveryRecordCount: await recoveryCount() }));
   api.get('/machine', (c) => c.json(machine.read()));
   api.post('/machine', async (c) => {
@@ -913,6 +915,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const made = await terminals.create({}, { cwd, typed: command, phone: !!c.get('device') });
     return reply(c, made.terminal ? { ...result, terminal: made.terminal } : { ...made, command });
   });
+  api.post('/chat/:id/fork', async (c) => reply(c, await chat.fork(c.req.param('id'), await json(c))));
   // N1 (threat model row N1): projects and a chat's project, title, archive and delete, on both listeners like the chat
   // routes (the phone's list groups by project). Shapes: apps/server/projects.mjs; every POST carries its x-p9-op.
   api.get('/projects', async (c) => reply(c, await chat.projects.list()));
@@ -1000,6 +1003,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/git', async (c) => reply(c, await git.status(c.req.param('id'), c.req.query('folder'))));
   api.get('/chat/:id/git/diff', async (c) => reply(c, await git.fileDiff(c.req.param('id'), c.req.query('file'))));
   api.get('/chat/:id/git/worktrees', async (c) => reply(c, await git.worktrees(c.req.param('id'))));
+  api.get('/chat/:id/git/branches', async (c) => reply(c, await git.branches(c.req.param('id'))));
   api.post('/chat/:id/github/:number/merge', async (c) => reply(c,
     await git.mergeReference(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   // Which chat pushed the PR, and the user's Approve, Request changes and Ask (SECURITY.md § Pull request review): the
@@ -1026,6 +1030,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     : await prChecks.log(c.req.param('id'), c.req.param('number'), c.req.query('job'), c.req.query('whole') === '1')));
   api.post('/chat/:id/github/:number/checks', async (c) => reply(c,
     await prChecks.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
+  // Which files the user ticked Viewed on GitHub and that tick, or the open CodeQL notes (?notes=1) (SECURITY.md § Pull request files).
+  api.get('/chat/:id/github/:number/files', async (c) => reply(c, await prFiles[c.req.query('notes') === '1' ? 'notes' : 'files'](c.req.param('id'), c.req.param('number'))));
+  api.post('/chat/:id/github/:number/files', async (c) => reply(c,
+    await prFiles.act(c.req.param('id'), c.req.param('number'), await json(c).catch(() => null))));
   api.get('/chat/:id/github', async (c) => reply(c, await git.pulls(c.req.param('id'), c.req.query('wide') === '1', c.req.query('fresh') === '1', c.req.query('refs') === '1')));
   api.get('/chat/:id/github/:number', async (c) => reply(c,
     await git.reference(c.req.param('id'), c.req.param('number'), c.req.query('diff') === '1', c.req.query('kept') === '1', c.req.query('summary') === '1')));

@@ -11,7 +11,7 @@ import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
 import { MAX_TEXT, quoted, modes } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
 
 test('live store: during an agent change the old chat stays open and the new one stays out of the list until the box has moved', async (t) => {
   const E = 'chat-s6';
@@ -497,6 +497,7 @@ test('/next: while an empty chat changes over to another agent, the menu hides t
       assert.equal(await codex.getAttribute('aria-pressed'), 'true', `${label}: the menu still says where the chat is going`);
       await page.evaluate((yes) => { const go = window.answer; window.answer = null; go(yes); }, taken);
       await menu.getByText(taken ? 'Vast' : 'Huge').first().waitFor({ timeout: 5000 });
+      await menu.locator('[data-slot="permissions-trigger"]').waitFor({ timeout: 5000 }); // its own fade shows it a frame after the new agent's rows
       assert.deepEqual(await shown(...old, ...fresh, 'Mode'), [...(taken ? fresh : old), 'Mode'], `${label}: ${taken ? 'then the new agent\'s' : 'a refused change brings them back'}`);
       assert.equal(await modes.isVisible(), true, `${label}: the panel is open again too`);
     }
@@ -1588,6 +1589,73 @@ test('/next live: Open plan on a plan approval and Open beside the plan bar show
   assert.deepEqual(errors, []);
 });
 
+test('/next live: a full-screen artifact keeps its size while it fades out, and its title shows whole letters', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const art = ev(9, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Here:\n\n```html artifact panel Shipping page\n<p>x</p>\n```\n' }, messageId: 'm3' });
+  await page.addInitScript(({ LIST, HISTORY }) => {
+    window.p9 = { chat: async (action, body) => action === 'list' ? { status: 200, body: { conversations: LIST, lists: {} } }
+      : action === 'events' && body.only ? { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 9 } }
+      : new Promise(() => {}) };
+  }, { LIST, HISTORY: [...HISTORY, art] });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.getByRole('button', { name: 'Artifacts (1)' }).click();
+  const shot = async name => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); };
+  const view = page.locator('[data-slot="artifact-view"]'), row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Shipping page HTML', exact: true });
+  const button = name => view.getByRole('button', { name, exact: true });
+  const full = page.locator('[data-slot="artifact-view"][data-full]');
+  // A new size is slid to, so it is read once the slide has ended.
+  const size = () => view.evaluate(async e => { e.offsetWidth; await Promise.all(e.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))); return [e.offsetWidth, e.offsetHeight]; });
+  const ended = () => page.evaluate(() => Promise.all(document.querySelector('[data-slot="artifact-view"]').getAnimations().map(a => a.finished)));
+  const title = async (what) => {
+    const [text, line] = await view.getByRole('heading', { name: 'Shipping page' }).evaluate(e => [e.scrollHeight, e.clientHeight]);
+    assert.ok(text <= line, `${what}: the title's letters are ${text} px high in a line of ${line} px`);
+  };
+  await row.click();
+  await ended();
+  const normal = await size();
+  await shot('artifact-title-window');
+  await title('in a window');
+  for (const [what, leave] of [['Escape', () => page.keyboard.press('Escape')], ['Back to list', () => button('Back to list').click()], ['Pin', () => button('Pin').click()]]) {
+    if (!(await view.count())) await row.click();
+    assert.deepEqual(await size(), normal, what + ': it opens in a window, whatever it was closed as');
+    await button('Full screen').click();
+    await full.waitFor();
+    assert.deepEqual(await size(), [1440, 900], what + ': full screen');
+    await ended();
+    if (what === 'Escape') { await shot('artifact-title-full'); await title('full screen'); }
+    // The fade out held still, so its size can be read.
+    const held = await page.addStyleTag({ content: '[data-slot="artifact-view"][data-closed] { animation-duration: 60s !important; }' });
+    await leave();
+    await page.waitForFunction(() => document.querySelector('[data-slot="artifact-view"][data-closed]')?.getAnimations().length);
+    assert.deepEqual(await size(), [1440, 900], what + ': it keeps the whole screen while it fades');
+    await held.evaluate(el => { document.querySelector('[data-slot="artifact-view"]').getAnimations().forEach(a => a.finish()); el.remove(); });
+    await view.waitFor({ state: 'detached' });
+  }
+  // Pinned from full screen: the card says pinned, not full screen; Full screen there fills the screen, Pin there gives the window.
+  const card = page.locator('[data-slot="artifact-pinned"]');
+  const pressed = name => card.getByRole('button', { name, exact: true }).getAttribute('aria-pressed');
+  await card.waitFor();
+  assert.deepEqual([await pressed('Pin'), await pressed('Full screen')], ['true', 'false']);
+  await card.getByRole('button', { name: 'Full screen', exact: true }).click();
+  await full.waitFor();
+  assert.deepEqual(await size(), [1440, 900], 'from the card to full screen');
+  await button('Pin').click();
+  await view.waitFor({ state: 'detached' });
+  await card.getByRole('button', { name: 'Pin', exact: true }).click();
+  await view.waitFor();
+  assert.deepEqual(await size(), normal, 'from the card to its window');
+  await ended();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await size();
+  const left = (await view.boundingBox()).x;
+  assert.ok(left >= 0, 'the window is inside the phone-sized screen: ' + left);
+  await title('on a phone-sized window');
+  await shot('artifact-title-phone');
+  assert.deepEqual(errors, []);
+});
+
 test('/next live: a chat starts with no sample chips; an artifact opens in its frame from its chip or its row, which add no chip', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -1636,6 +1704,16 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   const row = page.locator('[data-slot="artifacts-panel"]').getByRole('button', { name: 'Demo page HTML', exact: true });
   await row.click();
   await opens('its panel row');
+  // Its buttons stay in place while it opens: a press that starts as it opens and ends once it is open still counts.
+  const slow = await page.addStyleTag({ content: '[data-slot="artifact-view"] { animation-duration: 60s !important; }' });
+  await row.click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="artifact-view"]')?.getAnimations().length);
+  const at = await view.getByRole('button', { name: 'Back to list' }).boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await slow.evaluate((el) => { document.querySelector('[data-slot="artifact-view"]').getAnimations().forEach((a) => a.finish()); el.remove(); });
+  await page.mouse.up();
+  await view.waitFor({ state: 'detached', timeout: 10000 });
   // Opened from the row, Back to list closes it onto the Artifacts panel; opened from its chip, there is no Back to list.
   await row.click();
   await view.getByRole('button', { name: 'Back to list' }).click();
@@ -2226,7 +2304,7 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   const name = page.locator('[data-slot="rename-chat"] input');
   assert.equal(await name.inputValue(), 'Old chat');
   await name.fill('Release notes');
-  await name.press('Enter');
+  await fadesWhole(page, 'rename-chat', () => name.press('Enter'));
   assert.deepEqual(await sent('renameChat'), { id: B, title: 'Release notes' });
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).waitFor();
 
@@ -2320,8 +2398,13 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await ask.getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'deleteChat').length), 0, 'Cancel deletes nothing');
   await menu('Release notes', 'Delete…');
-  await ask.getByRole('button', { name: 'Delete chat' }).click();
+  const go = ask.getByRole('button', { name: 'Delete chat' }), at = await go.boundingBox();
+  await fadesWhole(page, 'delete-chat', () => go.click(), async () => {
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await page.keyboard.press('Enter');
+  });
   assert.deepEqual(await sent('deleteChat'), { id: B }, 'a full delete, not only an empty chat');
+  assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'deleteChat').length), 1, 'a second press while it fades deletes nothing more');
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).waitFor({ state: 'detached' });
 
   // At phone width the menu is in the modal Chats drawer: an action closes it so the note's Undo can be pressed.
@@ -3053,16 +3136,17 @@ test('/next Continue on phone in the desktop app shows the daemon\'s remote addr
 test('/next status bar: chats live, the running count, the daemon or remote line in the old words, and Disconnect', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const errors = [];
-  const open = async (status) => {
+  const open = async (status, down = false) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ LIST, HISTORY, status }) => {
+    await page.addInitScript(({ LIST, HISTORY, status, down }) => {
       // getStatus answers whatever window.__status holds when asked; every ask is counted.
-      window.__status = status; window.__asks = 0; window.__off = 0;
+      window.__status = status; window.__asks = 0; window.__off = 0; window.__down = down;
       window.p9 = {
         getStatus: async () => { window.__asks++; return window.__status; },
         serverOff: async () => { window.__off++; },
         chat: async (action, body) => {
+          if (action === 'list' && window.__down) return { status: 503, body: { error: 'daemon-unavailable' } };
           if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
           if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
           if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -3070,9 +3154,9 @@ test('/next status bar: chats live, the running count, the daemon or remote line
           return new Promise(() => {});
         },
       };
-    }, { LIST, HISTORY, status });
+    }, { LIST, HISTORY, status, down });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-    await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
+    if (!down) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
     return page;
   };
   const line = page => page.locator('[data-slot="daemon-status"]');
@@ -3095,11 +3179,11 @@ test('/next status bar: chats live, the running count, the daemon or remote line
   assert.equal(await page.evaluate(() => window.__asks), asked, 'connected on this computer: not asked again');
   await page.close();
 
-  // A remote: the connecting reason, then Connected with Disconnect; a failed poll after that keeps the line.
-  page = await open({ status: 'unavailable', mode: 'server', host: 'box', error: 'server-connecting' });
+  // A remote with no chats here yet: the connecting reason, then Connected with Disconnect; a failed poll after that keeps the line.
+  page = await open({ status: 'unavailable', mode: 'server', host: 'box', error: 'server-connecting' }, true);
   await line(page).getByText('Opening the ssh tunnel and waiting for P9 there to answer.', { exact: true }).waitFor();
   assert.match(await line(page).getAttribute('title'), /^Remote mode: chats, Mission Control and the terminal run on box\./);
-  await page.evaluate(() => { window.__status = { status: 'ok', mode: 'server', host: 'box', background: true }; });
+  await page.evaluate(() => { window.__down = false; window.__status = { status: 'ok', mode: 'server', host: 'box', background: true }; });
   await line(page).getByText('Connected to box', { exact: true }).waitFor({ timeout: 3000 });
   const off = page.getByRole('button', { name: 'Disconnect' });
   assert.equal(await off.getAttribute('title'), 'Back to this computer, and turns P9 off on box.');
@@ -3175,15 +3259,16 @@ test('/next desktop: a chat idle after its turn with a background task counts as
 
 // Remote mode on /next: the old screen's connecting layer and asks, drawn from the status bar's getStatus poll. Each
 // password goes to main once and its field is empty when its window opens again; the chunk loads only in remote mode.
-test('/next remote connect: the connecting layer, the ssh and admin password windows, the window after connecting and the Keep note', { timeout: 90000 }, async (t) => {
+// A /next page whose desktop bridge answers with the status a test sets, for the two remote connect tests.
+async function remotePages(t) {
   const { server, browser } = await openDist(t);
   const errors = [];
-  const open = async (status, down = false) => {
+  const open = async (status, down = false, hold = false) => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
-    await page.addInitScript(({ LIST, HISTORY, status, down }) => {
+    await page.addInitScript(({ LIST, HISTORY, status, down, hold }) => {
       // Every bridge call is kept in order; sshKey answers what window.__key holds.
       window.__status = status; window.__calls = []; window.__key = { ok: true }; window.__up = 0; window.__down = false; window.__hold = false; window.__held = [];
       addEventListener('p9:remote-up', () => window.__up++);
@@ -3191,19 +3276,19 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
       const call = (name) => async (...args) => { if (name !== 'server' || args.length) window.__calls.push([name, ...args]); return name === 'sshKey' ? window.__key : { ok: true }; };
       window.p9 = {
         // A fresh object each answer, as over IPC; window.__hold keeps every answer out until the test lets them go.
-        getStatus: () => window.__hold ? new Promise(r => window.__held.push(() => r({ ...window.__status }))) : Promise.resolve({ ...window.__status }),
+        getStatus: () => window.__hold ? new Promise(r => window.__held.push(() => r({ ...window.__status }))) : window.__status ? Promise.resolve({ ...window.__status }) : Promise.reject(new Error('no answer')),
         server: call('server'), sshAnswer: call('sshAnswer'), remoteAdmin: call('remoteAdmin'), remoteKeep: call('remoteKeep'), sshKey: call('sshKey'),
         chat: async (action, body) => {
           if (action === 'list' && window.__down) return { status: 503, body: { error: 'daemon-unavailable' } };
-          if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+          if (action === 'list') { window.__read ??= performance.now(); return { status: 200, body: { conversations: LIST, lists: {} } }; }
           if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
           if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
           if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
           return new Promise(() => {});
         },
       };
-      window.__down = down;
-    }, { LIST, HISTORY, status, down });
+      window.__down = down; window.__hold = hold;
+    }, { LIST, HISTORY, status, down, hold });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     if (!down) await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 15000 });
     return { page, scripts };
@@ -3211,6 +3296,63 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   const set = (page, s) => page.evaluate(s => { window.__status = s; }, s);
   const calls = page => page.evaluate(() => window.__calls);
   const box = { mode: 'server', host: 'box' };
+  return { errors, open, set, calls, box };
+}
+
+test('/next remote connect over loaded chats: a late status opens no layer, a typed key chooses nothing, a login that stopped shows', { timeout: 90000 }, async (t) => {
+  const { errors, open, set, calls, box } = await remotePages(t);
+  // The remote's chats are in while a status asked before the tunnel was up still says connecting: no layer over them, and
+  // typing goes on. The layer used to open there with its one button focused, so a typed space went back to this computer.
+  let { page, scripts } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }, false, true);
+  const draft = page.locator('[data-slot="chat-dock"] textarea');
+  await draft.click(); await page.keyboard.type('A long');
+  await page.evaluate(() => { window.__hold = false; for (const go of window.__held.splice(0)) go(); });
+  for (const word of ['draft', 'that', 'must', 'survive']) { await page.waitForTimeout(500); await page.keyboard.type(' ' + word); }
+  assert.deepEqual(await calls(page), [], 'typing does not leave the remote');
+  assert.equal(await page.locator('[data-slot="connecting"]').count(), 0, 'no layer over loaded chats');
+  assert.equal(await draft.inputValue(), 'A long draft that must survive');
+  await page.locator('[data-slot="daemon-status"]').getByText('Connected to box', { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 1, 'the status got through');
+  // Main counts itself connected only at the first ok, so the machine is read again then, not when the chats came in.
+  assert.equal(await page.evaluate(() => window.__up), 0, 'no p9:remote-up before the first ok');
+  // Its question opens over the draft being typed: it takes the keyboard itself, so a typed key answers nothing.
+  await set(page, { status: 'ok', ...box, background: true, ask: true });
+  const asked = page.locator('[data-slot="keep-ask"]');
+  await asked.getByText('How should P9 run on box?', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.__up), 1, 'p9:remote-up at the first ok');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-slot="keep-ask"]'), null, { timeout: 5000 });
+  await page.keyboard.press('Space'); await page.keyboard.press('Enter');
+  assert.deepEqual(await calls(page), [], 'a typed key chooses nothing');
+  await asked.getByRole('button', { name: 'Temporary' }).click();
+  await asked.waitFor({ state: 'detached' });
+  // A login main stopped on (it waits for Try again) opens the layer though this remote was shown connected.
+  await set(page, { status: 'unavailable', ...box, error: 'ssh-host-key-changed' });
+  await page.locator('[data-slot="connecting"]').getByRole('button', { name: 'Try again' }).waitFor({ timeout: 8000 });
+  await page.locator('[data-slot="daemon-status"]').getByText('The remote\'s ssh host key has changed, so P9 will not connect or ask for a password.', { exact: true }).waitFor();
+  await set(page, { status: 'unavailable', ...box, error: 'ssh-missing' });
+  await page.locator('[data-slot="connecting"]').getByText(/^This computer has no ssh program/).waitFor();
+  await page.locator('[data-slot="connecting"]').getByRole('button', { name: 'Try again' }).waitFor();
+  await page.close();
+
+  // The first status ask fails: the next answer still says which machine this window is on, so its loaded chats count.
+  ({ page } = await open(null));
+  await set(page, { status: 'unavailable', ...box, error: 'server-connecting' });
+  await page.locator('[data-slot="daemon-status"]').getByText('Connected to box', { exact: true }).waitFor({ timeout: 8000 });
+  assert.equal(await page.locator('[data-slot="connecting"]').count(), 0);
+  await page.close();
+
+  // Switching to another remote: the chats still here are the old machine's, so the layer opens for the new one.
+  ({ page } = await open({ status: 'ok', ...box }));
+  await page.locator('[data-slot="daemon-status"]').getByText('Connected to box', { exact: true }).waitFor();
+  await set(page, { status: 'unavailable', mode: 'server', host: 'other', error: 'server-connecting' });
+  await page.locator('[data-slot="connecting"]').getByText('Connecting to other', { exact: true }).waitFor({ timeout: 8000 });
+  assert.equal(await page.getByText('Connected to other', { exact: true }).count(), 0);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('/next remote connect: the connecting layer, the ssh and admin password windows, the window after connecting and the Keep note', { timeout: 90000 }, async (t) => {
+  const { errors, open, set, calls, box } = await remotePages(t);
 
   // This computer: the remote chunk is never fetched.
   let { page, scripts } = await open({ status: 'ok' });
@@ -3218,14 +3360,20 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 0, 'no remote chunk on this computer');
   await page.close();
 
-  // Connecting: the layer, its title and the old words; Use this computer instead goes back.
-  ({ page, scripts } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }));
+  // Connecting, with no chats yet: the layer, its title and the old words; Use this computer instead goes back.
+  ({ page, scripts } = await open({ status: 'unavailable', ...box, error: 'server-connecting' }, true));
   const layer = page.locator('[data-slot="connecting"]');
   await layer.getByText('Connecting to box', { exact: true }).waitFor();
   await layer.getByText('Opening the ssh tunnel and waiting for P9 there to answer.', { exact: true }).waitFor();
   assert.equal(await layer.locator('svg.bh').count(), 1, 'the black hole');
   if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(800); console.log('P9_SHOT remote-connecting ' + (await page.screenshot()).toString('base64')); }
   assert.equal(scripts.filter(u => /remote-connect/.test(u)).length, 1, 'the remote chunk loads in remote mode');
+  // The layer takes the keyboard, not its button: a key typed as it opens presses nothing. Tab still reaches the button.
+  await page.waitForFunction(() => document.activeElement?.dataset.slot === 'connecting', null, { timeout: 5000 });
+  await page.keyboard.press('Space'); await page.keyboard.press('Enter');
+  assert.deepEqual(await calls(page), [], 'a typed key does not go back to this computer');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Use this computer instead');
   await layer.getByRole('button', { name: 'Use this computer instead' }).click();
   assert.deepEqual(await calls(page), [['server', null]]);
 
@@ -3361,7 +3509,7 @@ test('/next remote connect: the connecting layer, the ssh and admin password win
   await page.waitForTimeout(300);
   await page.evaluate(() => { window.__down = false; window.__t = performance.now(); dispatchEvent(new Event('p9:remote-up')); });
   await page.getByText('Reading it now.', { exact: true }).waitFor({ timeout: 5000 });
-  const waited = await page.evaluate(() => performance.now() - window.__t);
+  const waited = await page.evaluate(() => window.__read - window.__t); // to the read itself: drawing the chat takes its own time
   assert.ok(waited < 1200, 'the list read went at once, not after its 2 s pause: ' + Math.round(waited) + ' ms');
   await page.close();
   assert.deepEqual(errors, []);
@@ -3772,4 +3920,253 @@ test('/next: the git row commits, pushes after its confirmation and pulls, and s
   await said.filter({ hasText: 'Already up to date with main\'s upstream.' }).waitFor();
   assert.deepEqual((await sent())[4], { action: 'pull', root: '/w', branch: 'main', head: 'def5678' });
   assert.deepEqual(errors, []);
+});
+
+// Words typed while no chat is picked, when a chat opens by itself or the page is loaded again: they are always in the box
+// shown, after a draft that chat already had, and nothing is sent. The daemon here is a fake one kept over a reload.
+async function noChatPicked(browser, server) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } }), page = await context.newPage();
+  await page.addInitScript(() => {
+    window.sent = []; window.asked = 0; let cursor = 0, poll = null, ready; const out = [];
+    const kept = (k, d) => JSON.parse(sessionStorage.getItem(k) ?? d);
+    const flush = () => { if (poll && out.length) { poll({ status: 200, body: { events: out.splice(0), cursor } }); poll = null; } };
+    window.say = (conversation, title) => { out.push({ cursor: ++cursor, conversation, type: 'created', data: { provider: 'claude', title }, at: Date.now() }); flush(); };
+    window.give = () => ready(); // the held chat list is answered
+    const held = kept('hold', 'false') ? new Promise((r) => { ready = r; }) : null;
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+      if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+      if (action === 'list') { window.asked++; await held; return { status: 200, body: { conversations: kept('chats', '[]'), lists: {} } }; }
+      if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'newChatDefaults') return { status: 200, body: {} };
+      if (action === 'create') { window.made = body; await new Promise((r) => { window.answer = r; }); return { status: 201, body: { conversation: 'new-1' } }; }
+      if (action === 'prompt') { window.sent.push(body); return { status: 202, body: {} }; }
+      if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor } };
+      if (action === 'events') return new Promise((r) => { poll = r; flush(); });
+      return new Promise(() => {});
+    } };
+  });
+  const box = page.getByRole('textbox', { name: 'Message composer' });
+  const has = async (want, why) => {
+    await page.waitForFunction((w) => document.querySelector('textarea[aria-label="Message composer"]')?.value === w, want, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300); // and it stays
+    assert.equal(await box.inputValue(), want, why);
+    assert.deepEqual(await page.evaluate(() => window.sent), [], `${why}: nothing is sent`);
+  };
+  const shot = async (n) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${n} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); };
+  return { page, box, has, shot,
+    // The next load's chats, and whether its list waits for give().
+    set: (chats, hold = false) => page.evaluate(([c, h]) => { sessionStorage.setItem('chats', JSON.stringify(c)); sessionStorage.setItem('hold', String(h)); }, [chats, hold]),
+    load: () => page.goto(`http://127.0.0.1:${server.address().port}/next/`) };
+}
+const LAST = { id: 'last-1', provider: 'claude', title: 'Last chat', created: 1 };
+
+test('/next: words typed with no chats in the list are back after a reload', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const { page, box, has, shot, set, load } = await noChatPicked(browser, server);
+  await load();
+  await page.getByText('Chat live').waitFor();
+  await box.fill('Typed with no chat.');
+  await page.waitForTimeout(900); // kept a moment after the last key
+  await page.reload();
+  await has('Typed with no chat.', 'no chats after the reload');
+  await page.reload();
+  await has('Typed with no chat.', 'and after a second one');
+  await shot('words-back-after-reload');
+  await set([LAST]);
+  await page.reload();
+  await has('Typed with no chat.', 'a chat opens by itself: they are in its box');
+  assert.equal(await page.getByText('Last chat', { exact: true }).count() > 0, true);
+  await page.waitForTimeout(600);
+  await page.reload();
+  await has('Typed with no chat.', 'they are that chat\'s now, once');
+});
+
+test('/next: words typed while the first chat list loads are in the box of the chat that opens', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const { page, box, has, shot, set, load } = await noChatPicked(browser, server);
+  await load();
+  await set([LAST], true);
+  const loadHeld = async () => { await page.reload(); await page.waitForFunction(() => window.asked > 0); await box.click(); };
+  await loadHeld();
+  await box.pressSequentially('While it loads');
+  await page.evaluate(() => window.give());
+  await page.getByText('Chat live').waitFor();
+  await box.pressSequentially(', and on.'); // the cursor stayed behind them
+  await has('While it loads, and on.', 'the chat opened with an empty box');
+  await page.waitForTimeout(600);
+  // That chat has a draft now: the next words come after it.
+  await loadHeld();
+  await box.pressSequentially('More words');
+  await page.evaluate(() => window.give());
+  await page.getByText('Chat live').waitFor();
+  await box.pressSequentially('.');
+  await has('While it loads, and on.\nMore words.', 'the chat had a draft: both are kept, the draft first');
+  await shot('words-after-draft');
+  await box.fill('');
+  await page.waitForTimeout(600);
+  // New chat pressed before the list came: the words are the new chat's, not the one's shown until it opens.
+  await loadHeld();
+  await box.pressSequentially('For the new one');
+  await page.getByRole('button', { name: /^New chat/ }).first().click();
+  await page.evaluate(() => window.give());
+  await page.waitForFunction(() => window.answer);
+  await has('For the new one', 'they stay in view while it is made');
+  await box.pressSequentially(', and on');
+  await page.evaluate(() => window.answer());
+  await has('For the new one, and on', 'New chat takes them');
+  await page.getByText('Last chat', { exact: true }).first().click();
+  await has('', 'and the other chat\'s box stays empty');
+});
+
+test('/next: a chat that came in by itself stays open, with the words typed in its box, when another comes in', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const { page, box, has, shot, load } = await noChatPicked(browser, server);
+  await load();
+  await page.getByText('Chat live').waitFor();
+  await page.evaluate(() => window.say('other-1', 'First one'));
+  await page.getByText('First one', { exact: true }).first().waitFor();
+  await page.waitForTimeout(200);
+  await box.fill('Typed in the first one');
+  await page.evaluate(() => window.say('other-2', 'Second one'));
+  await page.getByText('Second one', { exact: true }).first().waitFor();
+  await has('Typed in the first one', 'the page stays on it');
+  await shot('words-second-chat-came');
+  await page.getByText('Second one', { exact: true }).first().click();
+  await has('', 'the second one has its own box');
+  await page.getByText('First one', { exact: true }).first().click();
+  await has('Typed in the first one', 'and they are the first one\'s');
+});
+
+test('/next: with a linked machine off, words typed with no chat open wait for New chat, and a chat shown by itself stays', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const { page, box, has, load } = await noChatPicked(browser, server);
+  await page.addInitScript(() => {
+    localStorage.setItem('p9-machines', JSON.stringify([{ id: 'laptop', address: 'https://laptop.tailnet.ts.net', name: 'Work Laptop', kind: 'laptop', icon: 'laptop' }]));
+    window.p9.machineChat = async () => ({ status: 503, body: { error: 'unreachable' } });
+  });
+  await load();
+  await page.getByText('Chat live').waitFor();
+  await page.evaluate(() => window.say('other-1', 'First one'));
+  await page.getByText('First one', { exact: true }).first().waitFor();
+  await page.waitForTimeout(200);
+  await box.fill('Typed in the first one');
+  await page.evaluate(() => window.say('other-2', 'Second one'));
+  await page.getByText('Second one', { exact: true }).first().waitFor();
+  await has('Typed in the first one', 'the page stays on it');
+  await page.evaluate(() => sessionStorage.setItem('chats', '[]'));
+  await box.fill('');
+  await page.waitForTimeout(600);
+  await page.reload();
+  await page.getByText('Chat live').waitFor();
+  await box.fill('For a new chat');
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.say('other-1', 'First one'));
+  await page.getByText('First one', { exact: true }).first().click();
+  await has('', 'a chat picked keeps its own box');
+  await page.getByRole('button', { name: /^New chat/ }).first().click();
+  await page.waitForFunction(() => window.answer);
+  await page.evaluate(() => window.answer());
+  await has('For a new chat', 'New chat takes them');
+});
+
+// The box with no chat open is the new chat's once it opens: words typed before or after New chat is pressed stay in it.
+test('/next: words typed with no chat open go along to the new chat, however late it opens, and stay when it cannot start', { timeout: 120000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const way of ['typed', 'refused', 'another chat', 'its own row', 'made elsewhere']) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage(), at = `${label}, ${way}`;
+    await page.addInitScript(() => {
+      window.calls = []; window.seen = []; let cursor = 0, poll = null; const out = [];
+      const flush = () => { if (poll && out.length) { poll({ status: 200, body: { events: out.splice(0), cursor } }); poll = null; } };
+      window.say = (conversation, type, data) => { out.push({ cursor: ++cursor, conversation, type, data, at: Date.now() }); flush(); };
+      const look = () => { const v = document.querySelector('textarea[aria-label="Message composer"]')?.value; if (v !== undefined && v !== window.seen.at(-1)) window.seen.push(v); requestAnimationFrame(look); };
+      requestAnimationFrame(look);
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'list') return { status: 200, body: { conversations: window.others ?? [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return new Promise((r) => { window.answer = r; });
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'prompt') return { status: 202, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor } };
+        if (action === 'events') return new Promise((r) => { poll = r; flush(); });
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const box = page.getByRole('textbox', { name: 'Message composer' }), chats = phone ? page.getByRole('dialog', { name: 'Chats' }) : page;
+    const list = async () => { if (phone) await page.getByRole('button', { name: 'Open threads sidebar' }).tap(); };
+    const press = async (n) => {
+      await list();
+      await chats.getByRole('button', { name: /^New chat/ }).first().click();
+      await page.waitForFunction((n) => window.calls.filter(([a]) => a === 'create').length === n, n);
+    };
+    const open = async (title, words = '') => { await list(); await chats.getByText(title, { exact: true }).first().click(); await page.waitForFunction((w) => document.querySelector('textarea[aria-label="Message composer"]')?.value === w, words); };
+    const made = () => page.evaluate(() => window.answer({ status: 201, body: { conversation: 'new-1' } }));
+    if (way === 'made elsewhere') { // another window's chat comes in: the words stay where they are typed until a chat is picked
+      await box.fill('x');
+      await page.evaluate(() => { window.others = [{ id: 'other-1', provider: 'claude', title: 'Other chat', created: Date.now() }]; });
+      await page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Other chat' }));
+      await page.waitForTimeout(500);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT words-stay-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
+      assert.equal(await box.inputValue(), 'x', `${at}: the words stay when another window's chat comes in`);
+      if (!phone) { // the list's refresh button reads everything again
+        await page.getByRole('button', { name: 'Reload chats', exact: true }).click();
+        await page.waitForFunction(() => window.calls.filter(([a]) => a === 'list').length > 1);
+        await page.waitForTimeout(300);
+        assert.equal(await box.inputValue(), 'x', `${at}: the words stay when the list is read again`);
+      }
+      await box.fill('');
+      await page.waitForTimeout(200);
+    }
+    await box.fill('Before.');
+    await press(1);
+    await box.click();
+    await box.press('End');
+    await box.pressSequentially(' After.');
+    let want = 'Before. After.';
+    if (way === 'refused') {
+      await page.evaluate(() => window.answer({ status: 409, body: { error: 'refused' } }));
+      await page.waitForTimeout(500);
+      assert.equal(await box.inputValue(), want, `${at}: the words stay when the chat cannot start`);
+      await press(2);
+    }
+    if (way === 'another chat') {
+      await page.evaluate(() => window.say('other-1', 'created', { provider: 'claude', title: 'Other chat' }));
+      await page.waitForTimeout(300);
+      assert.equal(await box.inputValue(), want, `${at}: the words stay until it is picked`);
+      await open('Other chat');
+    }
+    if (way === 'typed' || way === 'its own row') { // the daemon's usual order: the row is there before the create is answered
+      await page.evaluate(async (key) => {
+        window.say('new-1', 'created', { ...window.calls.find(([a]) => a === 'create')[1], title: 'Early row' });
+        if (key) { for (let i = 0; i < 50; i++) await null; document.execCommand('insertText', false, key); } // pressed after the row came in, before the page drew it
+      }, way === 'typed' ? '!' : '');
+      if (way === 'typed') want += '!';
+      if (way === 'its own row') { await open('Early row', want); await box.click(); await box.press('End'); }
+      await box.pressSequentially(' More.');
+      want += ' More.';
+    }
+    await page.waitForFunction((w) => window.seen.at(-1) === w, way === 'another chat' ? '' : want, { timeout: 10000 }) // the last letter is drawn
+      .catch(async () => assert.equal(await box.inputValue(), want, `${at}: a letter was lost`));
+    const from = await page.evaluate(() => window.seen.length);
+    await made();
+    await page.waitForTimeout(700);
+    assert.equal(await box.inputValue(), want, `${at}: the new chat's box has the words`);
+    if (way !== 'another chat') {
+      assert.deepEqual(await page.evaluate(() => window.seen.slice(window.seen.indexOf('Before.')).filter((v) => !v.startsWith('Before.'))), [], `${at}: the box was never without the words`);
+      assert.deepEqual(await page.evaluate((n) => window.seen.slice(n), from), [], `${at}: the box did not change as the chat opened`);
+      await box.pressSequentially(' On.'); // the cursor stayed where it was
+      want += ' On.';
+    }
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'));
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => [b.id, b.text])), [['new-1', want]], `${at}: they are sent to the new chat, once`);
+    if (way === 'another chat' || way === 'made elsewhere') { await open('Other chat'); assert.equal(await box.inputValue(), '', `${at}: the other chat's box stayed empty`); }
+    await context.close();
+  }
 });
