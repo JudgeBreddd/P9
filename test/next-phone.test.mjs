@@ -1489,6 +1489,15 @@ test('a phone\'s empty chat greets by the name the desktop has in Settings, from
   await hello.filter({ hasText: /, Sam\??$/ }).waitFor({ timeout: 30000 });
   assert.equal((await page.evaluate(() => window.__said)).length, 1, 'the greeting changed on screen');
   assert.ok(!(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).includes('Sam'), 'the name is not kept on the phone');
+  // The longest name Settings takes, in one word: it wraps, and the page never goes sideways.
+  const long = 'W'.repeat(40);
+  assert.equal((await server.desk('/machines/links/settings', 'POST', { window: { name: long } })).status, 200);
+  await page.reload();
+  await hello.filter({ hasText: long }).waitFor({ timeout: 30000 });
+  const h = await hello.evaluate((e) => ({ inside: e.scrollWidth <= e.clientWidth + 1, page: document.documentElement.scrollWidth <= innerWidth }));
+  assert.deepEqual(h, { inside: true, page: true });
+  assert.deepEqual(await sticksOut(page, '[data-slot="chat-welcome"]'), []);
+  await shot(page, 'phone-greeting-long-name');
   assert.deepEqual(errors, []);
 });
 
