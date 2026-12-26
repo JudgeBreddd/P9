@@ -125,7 +125,7 @@ function FleetList({ first }: { first: Fleet }) {
             {l.done ? <UpToDate /> : l.action && <Button variant="outline" size="sm" aria-label={`${l.action} ${l.name}`} disabled={l.busy || !!sent} onClick={() => press(l.id)}>{l.action}</Button>}
           </Row>
           {l.rows.length > 0 && <ul className="mb-2 flex flex-col gap-1 rounded-md bg-muted/50 px-2 py-1.5 text-xs">
-            {l.rows.map((r) => (
+            {l.rows.map((r: { id: string; name: string; text: string; tone: string; retry?: boolean }) => (
               <li key={r.id} data-slot="fleet-machine" className="flex min-h-6 items-center gap-2">
                 <span className="w-2/5 shrink-0 truncate" title={r.name}>{r.name}</span>
                 <span className={"min-w-0 flex-1 " + TONE[r.tone]}>{r.text}</span>
