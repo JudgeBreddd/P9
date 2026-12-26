@@ -5,6 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Panel } from "@/components/ui/panel"
 
+import { askDrafts } from "./cant-keep"
 import { ago } from "./live-store.mjs"
 
 // An Ask (asks.mjs): a question an agent put to the user while it kept working, as the daemon shows it. sending: an answer
@@ -51,8 +52,8 @@ function AskLine({ ask }: { ask: UserAsk }) {
   )
 }
 
-// What was typed or ticked and not sent, by Ask id: it outlives the block, which goes when the drawer closes or another chat opens.
-const unsent = new Map<string, { text?: string; picked?: string[] }>()
+// It outlives the block, which goes when the drawer closes or another chat opens. NextApp names it before an update.
+const unsent = askDrafts
 const keep = (id: string, more: { text?: string; picked?: string[] }) => unsent.set(id, { ...unsent.get(id), ...more })
 
 // The Ask's block, under the message that asked it (place 'chat') or in the Asks list ('list', with jump to its message).

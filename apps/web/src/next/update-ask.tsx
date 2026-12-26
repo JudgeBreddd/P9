@@ -40,7 +40,7 @@ export default function UpdateAsk({ q, done }: { q: Question; done: () => void }
           {unsaved ? <>
             <p>P9 cannot keep this through the update, so it waits:</p>
             <ul className="my-2 list-disc space-y-1 pl-5 text-foreground">{unsaved.map((what) => <li key={what}>{what}</li>)}</ul>
-            <p>Later asks again in an hour. Update anyway loses it.</p>
+            <p>Later asks again in an hour. Update anyway loses it, and more of the same typed before the restart.</p>
           </> : <p>You started this update on another machine. Running chats finish their turn first. Unsent messages and unsaved file edits are kept. Later asks again in an hour.</p>}
         </DialogDescription>
         <DialogFooter>

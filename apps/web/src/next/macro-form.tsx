@@ -211,6 +211,7 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
 export type MacroArg = string | { label: string; choices: string[] }
 export function MacroInputs({ macro, done }: { macro: { name: string; args: MacroArg[] }; done: (values: string[] | null) => void }) {
   const [vals, setVals] = React.useState(() => macro.args.map((a) => (typeof a === "string" ? "" : a.choices[0] ?? "")))
+  useCantKeep(vals.some((v, i) => typeof macro.args[i] === "string" && v.trim()) ? `what you typed to run ${macro.name}` : null)
   const set = (i: number, v: string) => setVals((all) => all.map((x, j) => (j === i ? v : x)))
   return (
     <Dialog open onOpenChange={(open) => { if (!open) done(null) }}>

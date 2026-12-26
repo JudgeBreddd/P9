@@ -51,7 +51,7 @@ export const waiting = {
 // move the window; back returns to the Notification Center.
 export type Review = { name: string | null; back: boolean } | null
 const drafts = new Map<string, string>() // an answer is kept if the window closes, as the old r.draft
-cantKeep.add(() => ([...drafts.values()].some((d) => d.trim()) ? "the answer you are writing to an item that needs you" : null))
+cantKeep.add(() => (waiting.get().queue.some((it) => drafts.get(it.name)?.trim()) ? "the answer you are writing to an item that needs you" : null))
 
 export function ReviewWindow({ at, set: setAt, back }: { at: Review; set: (r: Review) => void; back: () => void }) {
   const { queue, dir } = React.useSyncExternalStore(waiting.subscribe, waiting.get)

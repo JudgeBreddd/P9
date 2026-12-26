@@ -113,8 +113,8 @@ import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const PhoneUpdates = lazy(() => import("./server-update"), "UpdatesButton")
 const InlineVisual = lazy(() => import("./visual"))
-import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
-import { useCantKeep } from "./cant-keep"
+import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { askDrafts, useCantKeep } from "./cant-keep"
 import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { chosenName, machineLine, machineName, type Machine } from "./machine"
@@ -505,6 +505,7 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange, box = composerIn }: {
 }) {
   const [open, setOpen] = React.useState(false)
   const [text, setText] = React.useState(start ?? "")
+  useCantKeep(open && text.trim() !== (start ?? "").trim() ? "your comment on a quote" : null)
   const back = React.useRef(false)
   const set = (o: boolean, toBox = false) => { back.current = toBox; setOpen(o); if (o) setText(start ?? ""); onOpenChange?.(o) }
   const add = () => { if (onAdd(text.trim())) set(false, true) }
@@ -1364,6 +1365,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     beforeLogin.add(signIn)
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
+  // An answer typed in an Ask still open. One settled elsewhere is no longer the user's to send, so it holds up nothing.
+  React.useEffect(() => {
+    if (pane) return
+    const left = () => ((store as unknown as { allOpenAsks?: () => { id: string; state: string }[] }).allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null)
+    cantKeep.add(left)
+    return () => { cantKeep.delete(left) }
+  }, [pane, store])
   // Words typed (or kept) with no chat open go to the chat the first list opens, after its own draft, in the draw that
   // shows it. Once: with none opened (no chats, or a New chat waits for them) they stay in the box of no chat.
   const listDrawn = React.useRef(false)

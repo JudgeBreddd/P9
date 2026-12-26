@@ -6,3 +6,6 @@ export function useCantKeep(what: string | null) {
   const now = React.useRef(what); now.current = what
   React.useEffect(() => { const left = () => now.current; cantKeep.add(left); return () => { cantKeep.delete(left) } }, [])
 }
+
+/** What was typed or ticked in an Ask and not sent, by Ask id: it outlives the Ask's block (ask-block.tsx). */
+export const askDrafts = new Map<string, { text?: string; picked?: string[] }>()
