@@ -6,11 +6,16 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
+import { CLI } from '../apps/server/agents.mjs';
+import { agentCli } from '../apps/server/deps.mjs';
 
 const provider = process.argv[2];
 const entry = fileURLToPath(new URL(`../node_modules/@agentclientprotocol/${provider === 'claude' ? 'claude-agent-acp' : 'codex-acp'}/dist/index.js`, import.meta.url));
 const log = createWriteStream(path.join(os.tmpdir(), `p9-acp-record-${provider}.jsonl`), { flags: 'a', mode: 0o600 });
-const child = spawn(process.execPath, [entry], { stdio: ['pipe', 'pipe', 'inherit'] });
+// P9 points the adapter at the user's own program only without an --acp-override, so the shim does it here.
+const cli = await agentCli(provider);
+if (cli.error) throw new Error(cli.message);
+const child = spawn(process.execPath, [entry], { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, [CLI[provider].env]: cli.path } });
 const tee = (input, output, dir) => createInterface({ input }).on('line', (line) => {
   log.write(JSON.stringify({ dir, at: Date.now(), line }) + '\n');
   output.write(line + '\n');

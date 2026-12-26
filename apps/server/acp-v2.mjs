@@ -118,7 +118,16 @@ export function diffs(item) {
     ...(f.deleted && { deleted: true }), ...(f.from && { from: unquote(f.from) }), ...(f.binary && { binary: true }), ...(f.mode && { mode: f.mode }), hunks: f.hunks } }));
 }
 const content = (list) => Array.isArray(list) ? list.flatMap((item) => (item?.type === 'diff' && item.patch ? diffs(item) : [item])) : list;
-const tool = (call) => (call && Array.isArray(call.content) ? { ...call, content: content(call.content) } : call);
+// codex-acp 2.16.1 titles a call with the command alone but sends its input as "/bin/bash -lc '...'". The input loses the
+// shell here by the adapter's own rule (stripShellPrefix), so a card or tool row does not show the command twice.
+const bare = (command) => {
+  const inner = /^(?:\/(?:[^\s/]+\/)*)?(?:ba|z)?sh\s+-l?c\s+([\s\S]+)$/.exec(command)?.[1];
+  if (!inner) return command;
+  if (/^'[^']*'$/.test(inner)) return inner.slice(1, -1);
+  return /^"(?:[^"\\]|\\[\s\S])*"$/.test(inner) ? inner.slice(1, -1).replace(/\\([$`"\\\n])/g, (_, c) => (c === '\n' ? '' : c)) : inner;
+};
+const tool = (call) => (call ? { ...call, ...(Array.isArray(call.content) && { content: content(call.content) }),
+  ...(typeof call.rawInput?.command === 'string' && { rawInput: { ...call.rawInput, command: bare(call.rawInput.command) } }) } : call);
 
 export function v1Stream(stream) {
   let v2 = false;

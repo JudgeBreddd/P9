@@ -246,6 +246,11 @@ test('chat-events: /next marks a repeat, a command\'s exit and a not-signed-in e
   assert.equal(m[1].steps[0].label, 'exit 2 · Run make');
   assert.deepEqual(m.slice(2).map((x) => [x.divider, !!x.signIn]), [['Codex is not signed in on this computer. Sign in from Settings.', true], ['Something else failed.', false]]);
   assert.deepEqual(m.slice(2).map((x) => x.level), ['error', 'error'], 'an error line is coloured as one');
+  // A program too old for P9 has Update, on the newest such error only; one stored before the wording changed counts too.
+  const old = chat();
+  for (const [at, message] of [[1, 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer. Update it in a terminal: codex update Then try again.'],
+    [2, 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.'], [3, 'Something else failed.']]) applyEvent(old, { conversation: 'c1', type: 'error', data: { message }, at });
+  assert.deepEqual(toMessages(old).map((x) => !!x.tooOld), [false, true, false]);
   applyEvent(s, { conversation: 'c1', type: 'restart-request', data: { reason: 'the new MCP tool' }, at: 5 });
   const asked = toMessages(s).at(-1);
   assert.deepEqual([asked.divider, asked.level, asked.restart], ['The agent asks you to restart P9: the new MCP tool', 'notice', true], 'an agent\'s restart notice has Restart P9');

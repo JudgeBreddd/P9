@@ -5680,6 +5680,7 @@ test('/next: the Usage page shows every agent\'s sign-in in one group below the 
       mission: async () => new Promise(() => {}),
       agentLogin: async (action, agent, code) => {
         if (action === 'state') return { status: 200, body: window.login };
+        if (action === 'start' && window.tooOld) return { status: 409, body: { error: 'agent-not-installed', detail: window.tooOld } };
         window.asked.push([action, agent, code].filter(x => x !== undefined).join(' '));
         if (action === 'start') window.login[agent] = { running: true, url: true, code: 'ABCD-12345', exit: null };
         if (action === 'stop') window.login[agent] = { running: false, exit: 1 };
@@ -5691,6 +5692,7 @@ test('/next: the Usage page shows every agent\'s sign-in in one group below the 
           { id: 'claude', name: 'Claude', short: 'Claude', account: 'A Claude account.', signIn: 'browser' },
           { id: 'codex', name: 'Codex', short: 'Codex', account: 'A ChatGPT account.', signIn: 'device-code' },
           { id: 'agy', name: 'Antigravity', short: 'AGY', account: 'Sign in once in a terminal.', signIn: 'external' }] } };
+        if (action === 'programs' && window.programs) return window.programs;
         if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'events' && b.only) return { status: 200, body: { events: [], cursor: 1 } };
@@ -5742,6 +5744,19 @@ test('/next: the Usage page shows every agent\'s sign-in in one group below the 
   await codex.getByRole('button', { name: 'Cancel the Codex sign-in' }).click();
   await codex.getByRole('button', { name: 'Retry the Codex sign-in' }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.asked), ['start codex', 'open codex', 'stop codex']);
+
+  // Too old for P9: Update beside the reason, no command; when the programs cannot be read, where to update instead.
+  const say = (detail, programs) => page.evaluate(([d, p]) => { window.tooOld = d; window.programs = p; }, [detail, programs]);
+  const OLD = 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.';
+  await say(OLD, { status: 200, body: { programs: [{ id: 'codex', name: 'Codex', version: '0.150.0', latest: null, error: 'too-old', message: OLD, install: 'x', update: 'codex update' }] } });
+  await codex.getByRole('button', { name: 'Retry the Codex sign-in' }).click();
+  await codex.getByRole('button', { name: 'Update Codex', exact: true }).waitFor();
+  await codex.getByText('Press Update, then sign in again.').waitFor();
+  assert.doesNotMatch(await codex.locator('[role="alert"]').innerText(), /terminal|codex update/i);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT usage-too-old ' + (await page.screenshot({ type: 'png' })).toString('base64'));
+  await say(OLD.replace('0.150.0', '0.151.0'), { status: 503, body: { error: 'daemon-unavailable' } });
+  await codex.getByRole('button', { name: 'Retry the Codex sign-in' }).click();
+  await codex.getByText('Open Updates in the sidebar to update it.').waitFor();
   assert.deepEqual(errors, []);
 });
 

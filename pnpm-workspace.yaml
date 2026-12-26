@@ -42,4 +42,4 @@ overrides:
 # claude-agent-acp drops why Claude Code asked; the patch passes decisionReasonType and matchedAskRule on
 # _meta.claudeCode so Bypass never answers a user's own ask rule Yes. Drop it once upstream forwards them.
 patchedDependencies:
-  '@agentclientprotocol/claude-agent-acp@0.118.0': patches/@agentclientprotocol__claude-agent-acp@0.118.0.patch
+  '@agentclientprotocol/claude-agent-acp@0.119.0': patches/@agentclientprotocol__claude-agent-acp@0.119.0.patch

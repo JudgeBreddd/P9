@@ -26,7 +26,7 @@ const COMMANDS = { 'claude:login': 'claude auth login', 'codex:login': 'codex lo
 
 // A daemon whose PATH holds node, tmux and the given stand-in CLIs only, on its own tmux socket and TMUX_TMPDIR.
 // without: a machine lacking those programs instead (item 15): every program in /usr/bin but them, plus node and tmux.
-async function start(t, clis, { without, env: more } = {}) {
+async function start(t, clis, { without, env: more, real } = {}) { // real: the shipped adapters, not the fake agent
   const tmpdir = await mkdtemp(path.join(os.tmpdir(), 'p9-tmux-')), bin = await mkdtemp(path.join(os.tmpdir(), 'p9-bin-')), socket = 'p9a-' + randomUUID().slice(0, 8);
   t.after(() => rm(bin, { recursive: true, force: true }));
   // Each answers --version with a version above any floor (the wizard's Continue checks it), and says it ran otherwise.
@@ -41,7 +41,7 @@ async function start(t, clis, { without, env: more } = {}) {
     PATH = [bin, programs].join(':');
   }
   const env = { ...process.env, TMUX_TMPDIR: tmpdir };
-  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake, '--tmux-socket', socket], path: PATH, env: { TMUX_TMPDIR: tmpdir, ...more } }));
+  const instance = await daemon(t, undefined, false, async () => ({ args: [...(real ? [] : ['--acp-override', fake]), '--tmux-socket', socket], path: PATH, env: { TMUX_TMPDIR: tmpdir, ...more } }));
   t.after(() => { try { execFileSync('tmux', ['-L', socket, 'kill-server'], { env, stdio: 'ignore' }); } catch {} });
   const tmux = (...args) => execFileSync('tmux', ['-L', socket, ...args], { env }).toString();
   return { instance, tmux, PATH };
@@ -128,7 +128,7 @@ test('O536: /setup/agents checks each agent picked is installed and new enough, 
   await standIn(instance, 'codex', 'codex-cli 0.150.0');
   r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.error], [409, 'agents-not-installed']);
-  assert.match(r.detail, /^Codex 0\.150\.0 at \/\S+\/\.local\/bin\/codex is too old for P9, which needs 0\.177\.4 or newer\. Update it in a terminal: codex update /);
+  assert.match(r.detail, /^Codex 0\.150\.0 is too old for P9, which needs 0\.178\.0 or newer\.$/, 'the wizard draws Update beside it, so no command and no path');
   await standIn(instance, 'codex', 'codex-cli 0.180.0');
   r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.installed], [200, ['codex']]);
@@ -390,6 +390,71 @@ test('/next wizard on a real daemon: Continue checks the agents picked are insta
   assert.deepEqual(errors, []);
 });
 
+// Every screen that says a program is too old has the Updates popover's Update, and no terminal command: the wizard's
+// Continue, a sign-in and a chat that cannot start. The shipped adapters, so the daemon's own check refuses.
+test('/next: a too-old Codex has Update in the wizard, at a sign-in and in a chat that cannot start', { skip: !linux, timeout: 120000 }, async (t) => {
+  const { instance } = await start(t, [], { real: true, env: { P9_NPM_REGISTRY: 'http://127.0.0.1:9' } });
+  const file = path.join(instance.directory, '.local', 'bin', 'codex');
+  // update: replaces it with a new enough one, or fails while the file "stuck" is there.
+  const old = `#!/bin/sh\nif [ "$1" = update ]; then [ -e "$0.stuck" ] && { echo "no network"; exit 1; }; printf '#!/bin/sh\\necho "codex-cli 0.180.0"\\n' > "$0"; exit 0; fi\necho "codex-cli 0.150.0"\n`;
+  await mkdir(path.dirname(file), { recursive: true });
+  const reset = () => writeFile(file, old, { mode: 0o755 });
+  const { page, errors, shot, wiz } = await nextWindow(t, instance, {}, true);
+  const both = async (name) => { await shot(name + '-dark'); await page.evaluate(() => document.documentElement.classList.remove('dark')); await shot(name + '-light'); await page.evaluate(() => document.documentElement.classList.add('dark')); };
+  const SAYS = 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.';
+  const update = (at) => at.getByRole('button', { name: 'Update Codex', exact: true });
+  await wiz.and(page.locator('[data-step="pick"]')).waitFor({ timeout: 30000 });
+  await wiz.getByRole('button', { name: 'Pick Codex' }).click();
+  await reset(); await writeFile(file + '.stuck', ''); // after the pick: the wizard skips that step when a program is there
+  await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
+  const failed = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: SAYS });
+  await update(failed).waitFor({ timeout: 15000 });
+  assert.doesNotMatch(await failed.innerText(), /terminal|codex update/i);
+  await failed.getByText('Press Update, then Retry.').waitFor();
+  await both('too-old-wizard');
+  // An update that fails gives the command, as the popover does, and the button stays.
+  await update(failed).click();
+  await failed.getByText('Codex is still 0.150.0. It said: no network In a terminal: codex update').waitFor({ timeout: 15000 });
+  await update(failed).waitFor();
+  await both('too-old-wizard-failed');
+  await rm(file + '.stuck');
+  await update(failed).click();
+  await failed.getByText('Updated from 0.150.0 to 0.180.0.').waitFor({ timeout: 15000 });
+  assert.equal(await update(failed).count(), 0);
+  await failed.getByRole('button', { name: 'Retry' }).click();
+  await wiz.getByRole('button', { name: 'Continue', exact: true }).click();
+  await wiz.and(page.locator('[data-step="agents"]')).waitFor({ timeout: 10000 });
+  // Too old at the sign-in.
+  await reset();
+  const codex = wiz.locator('[data-agent="codex"]');
+  await codex.getByRole('button', { name: 'Sign in to Codex' }).click();
+  await codex.getByText(SAYS).waitFor({ timeout: 15000 });
+  await update(codex).waitFor({ timeout: 15000 });
+  assert.doesNotMatch(await codex.locator('[data-slot="wiz-fail"]').innerText(), /terminal|codex update/i);
+  await both('too-old-sign-in');
+  // The chat that could not start.
+  await page.keyboard.press('Escape');
+  await wiz.waitFor({ state: 'hidden' });
+  const id = (await call(instance, '/chat', 'POST', { provider: 'codex' })).conversation;
+  const sent = await call(instance, '/chat/' + id + '/prompt', 'POST', { text: 'hello' });
+  assert.equal(sent.status, 409, JSON.stringify(sent));
+  await page.reload();
+  const notice = page.locator('[data-slot="chat-notice"]', { hasText: SAYS });
+  await update(notice).waitFor({ timeout: 15000 });
+  assert.doesNotMatch(await notice.innerText(), /terminal|codex update/i);
+  await both('too-old-chat');
+  const arrow = page.locator('[data-slot="sidebar-footer-updates"]');
+  await arrow.and(page.getByLabel('Codex needs an update')).waitFor();
+  // Updated somewhere else meanwhile: the button says the version, not a failure.
+  await standIn(instance, 'codex', 'codex-cli 0.180.0');
+  await update(notice).click();
+  await notice.getByText('Codex is 0.180.0 now.').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => !/Codex/.test(document.querySelector('[data-slot="sidebar-footer-updates"]').getAttribute('aria-label') ?? ''));
+  assert.equal(await update(notice).count(), 0);
+  await both('too-old-chat-updated');
+  assert.deepEqual(errors, []);
+});
+
 // Item 15 (threat model row 61): with tmux there and the SSH client not, the terminal step is the admin screen: the
 // reason, why the password, then the command. The password runs exactly that command through sudo once and is kept
 // nowhere; Run in a terminal types it into a new P9 terminal, never runs it. main refuses anything but a dependency's
@@ -462,12 +527,12 @@ test('/next wizard on a real daemon: the admin screen runs the shown command wit
   assert.deepEqual(errors, []);
 });
 
-// D8: the flag is hidden in codex's help, so the oldest codex P9 runs is pinned: 0.177.4's login takes it (this test ran its help
-// while P9 shipped that version). A new floor: check its login still has --device-auth, then move this pin.
-test('D8: the oldest codex P9 runs is 0.177.4 and P9 signs in with --device-auth', async () => {
+// D8: the flag is hidden in codex's help, so the oldest codex P9 runs is pinned: 0.178.0's login takes it (read in its binary
+// before the floor moved). A new floor: check its login still has --device-auth, then move this pin.
+test('D8: the oldest codex P9 runs is 0.178.0 and P9 signs in with --device-auth', async () => {
   const { CATALOG } = await import('../apps/server/agents.mjs');
   const codex = CATALOG.find((agent) => agent.id === 'codex');
-  assert.equal(codex.cli.min, '0.177.4');
+  assert.equal(codex.cli.min, '0.178.0');
   assert.ok(codex.login.args.includes('--device-auth'));
 });
 
