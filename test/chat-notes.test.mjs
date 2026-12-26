@@ -202,6 +202,23 @@ test('Chat notes: the text is the user\'s to change, never without {file}, and R
   assert.equal((await call(again, '/chat-notes')).body.text, 'Kept {file}'); assert.ok((await rows(again)).some((c) => c.id === id));
 });
 
+test('Chat notes: a front chat gets the text once, in the prompt it takes fresh at every start, and an edit at its next one', { timeout: 180000, skip }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/front/setting', 'POST', { on: true });
+  const id = await open(instance, 'claude', { front: true }), times = (text, part) => text.split(part).length - 1;
+  const first = await system(instance, id), file = pathIn(first);
+  assert.match(first, /^\[fresh\]/);
+  assert.equal(file, fileOf(instance, id)); assert.equal(times(first, "This chat's notes file is "), 1);
+  await set(instance, { text: 'Edited: {file}' });
+  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST', {})).status, 200);
+  const second = await system(instance, id);
+  assert.equal(times(second, 'Edited: ' + file), 1); assert.equal(times(second, "This chat's notes file is "), 0);
+  await say(instance, id, 'squeeze'); await say(instance, id, 'hello');
+  const lines = told(instance);
+  assert.ok(lines.some((l) => l.startsWith('[P9: this chat was just compacted.')), JSON.stringify(lines));
+  assert.ok(!lines.some((l) => l.includes('Edited: ')), 'told again as a message: ' + JSON.stringify(lines));
+});
+
 test('Chat notes in Settings: the switch, every line as it is sent, a text without {file} refused, an edit and Reset, on a desktop and a phone width', { timeout: 240000, skip }, async (t) => {
   const instance = await start(t), { _electron } = await import('@playwright/test');
   const profile = path.join(instance.directory, 'notes-profile');
