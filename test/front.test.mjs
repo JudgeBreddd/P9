@@ -16,8 +16,9 @@ const HIDDEN = (name) => name.includes('sprint') || ['ready', 'verdict', 'set_ru
 test('Capcom: set only at create; its prompt rides the system prompt; its tool list has no sprint tools and refuses them; a plain chat\'s list is unchanged', { timeout: 180000 }, async (t) => {
   const instance = await boot(t);
   // The switch: off on a new install, and while it is off no front chat is made.
-  const { prompts, ...rest } = (await call(instance, '/front')).body;
-  assert.deepEqual(rest, { on: false, wake: true, name: FRONT_NAME, open: null });
+  const { prompts, machine, ...rest } = (await call(instance, '/front')).body;
+  assert.deepEqual(rest, { on: false, wake: true, name: FRONT_NAME, open: null, has: null, max: 20000 });
+  assert.ok(machine, 'the machine its prompts are saved on');
   assert.deepEqual(Object.keys(prompts), ['front', 'lane'], 'its two prompts, for Settings');
   const off = await call(instance, '/chat', 'POST', { provider: 'claude', front: true });
   assert.deepEqual([off.status, off.body.error], [409, 'front-off'], JSON.stringify(off.body));
@@ -61,7 +62,7 @@ test('Capcom: set only at create; its prompt rides the system prompt; its tool l
   assert.equal(listed.find((c) => c.id === n.conversation).front, undefined);
   // The prompt: appended to the system prompt (the stand-in takes one), Capcom's only.
   const system = async (id, after) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'tmp' }); return JSON.parse((await until(instance, (e) => e.conversation === id && e.data?.content?.text?.startsWith('tmp:'), after)).hit.data.content.text.slice(4)).system; };
-  assert.match(await system(p.conversation, p.cursor), new RegExp('^P9 ' + FRONT_NAME + ": you are the user's master chat\\..*Mistakes happen, and that's fine\\.", 's'));
+  assert.match(await system(p.conversation, p.cursor), new RegExp('^\\[fresh\\]P9 ' + FRONT_NAME + ": you are the user's master chat\\..*Mistakes happen, and that's fine\\.", 's'));
   assert.doesNotMatch(await system(n.conversation, n.cursor), new RegExp('P9 ' + FRONT_NAME));
   console.log('PASS Capcom tools: ' + mine.length + ' tools for Capcom, ' + plain.length + ' for a plain chat; hidden: ' + plain.filter(HIDDEN).join(', '));
 });

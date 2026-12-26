@@ -226,6 +226,77 @@ test('Capcom prompts: both are editable and resettable; a lane edit reaches the 
   console.log('PASS Capcom prompts: edited, told once, reset');
 });
 
+const prompts = (instance, body) => call(instance, '/front/setting', 'POST', body);
+const has = async (instance) => (await call(instance, '/front')).body.has;
+const hasNow = async (instance, want) => { for (let i = 0; i < 150; i += 1) { if (await has(instance) === want) return; await new Promise((r) => setTimeout(r, 100)); } assert.equal(await has(instance), want); };
+
+test('Capcom prompt reload: the open chat takes an edited prompt after its turn, on the same session; its workers, mid-turn and with a background run, and its lane keep running', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  assert.equal(await has(instance), null, 'no Capcom chat is open');
+  const { p, worker, lane } = await setUp(t, instance);
+  const say = (chat, text) => call(instance, `/chat/${chat}/prompt`, 'POST', { text });
+  const second = (await p.tool('open_chat', { text: 'hello', title: 'W2' })).chat;
+  await p.done(second);
+  await say(second, 'bg-marked-open');
+  await said(instance, second, 'bg-marked-open working');
+  await say(worker, 'gate');
+  await said(instance, worker, 'gating');
+  assert.equal(await has(instance), 'current');
+  const session = (await events(instance, p.conversation)).find((e) => e.type === 'connected').data.session;
+  assert.equal((await prompts(instance, { prompt: 'front', text: 'RELOADED be brief.' })).body.has, 'old', 'the open chat still has the prompt it started with');
+
+  await say(p.conversation, 'late gate');
+  const folder = instance.workspace, waiting = () => fs.readdirSync(folder, { recursive: true }).find((f) => String(f).endsWith('late-waiting'));
+  for (let i = 0; i < 100 && !waiting(); i += 1) await new Promise((r) => setTimeout(r, 100));
+  const from = await cursor(instance);
+  assert.equal((await call(instance, '/front/reload', 'POST', {})).body.has, 'waiting', 'a running turn is waited for');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await has(instance), 'waiting');
+  assert.ok(!(await events(instance, p.conversation)).some((e) => e.type === 'stopped'), 'the reload cut the turn');
+  fs.writeFileSync(path.join(folder, path.dirname(waiting()), 'late-go'), '');
+  const { hit } = await until(instance, (e) => e.conversation === p.conversation && e.type === 'resumed', from);
+  assert.equal(hit.data.session, session, 'another session: the history is gone');
+  assert.equal(hit.data.prompt, true);
+  await hasNow(instance, 'current');
+  await say(p.conversation, 'tmp');
+  assert.match((await said(instance, p.conversation, 'tmp:', hit.cursor)).hit.data.content.text, /\[fresh\]RELOADED be brief\./);
+
+  for (const id of [worker, second, lane]) assert.ok(!(await events(instance, id)).some((e) => ['stopped', 'exited'].includes(e.type)), 'the reload stopped ' + id);
+  const row = async (id) => (await rows(instance)).find((c) => c.id === id);
+  assert.equal((await row(worker)).state, 'turn');
+  assert.notEqual((await row(second)).state, 'stopped');
+  fs.writeFileSync(path.join(folder, 'go'), '');
+  await said(instance, worker, 'gated', from);
+  console.log('PASS Capcom prompt reload: waited, same session, new prompt, workers running');
+});
+
+test('Capcom prompt reload: a message sent as it restarts is answered on the new prompt; a Stop while it waits is a Stop; a stopped chat takes the prompt with its next message', { timeout: 180000 }, async (t) => {
+  const instance = await start(t);
+  const { p } = await setUp(t, instance);
+  const id = p.conversation, say = (text) => call(instance, `/chat/${id}/prompt`, 'POST', { text });
+  await prompts(instance, { prompt: 'front', text: 'SECOND prompt.' });
+  let from = await cursor(instance);
+  assert.equal((await call(instance, '/front/reload', 'POST', {})).body.has, 'waiting');
+  assert.equal((await say('tmp')).status, 202, 'a message during the restart was refused');
+  assert.match((await said(instance, id, 'tmp:', from)).hit.data.content.text, /\[fresh\]SECOND prompt\./);
+
+  await prompts(instance, { prompt: 'front', text: 'THIRD prompt.' });
+  from = await cursor(instance);
+  await say('slow');
+  await said(instance, id, 'working', from);
+  assert.equal((await call(instance, '/front/reload', 'POST', {})).body.has, 'waiting');
+  assert.equal((await call(instance, `/chat/${id}/stop`, 'POST', {})).status, 200);
+  assert.equal(await has(instance), 'next');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(!(await events(instance, id)).some((e) => e.cursor > from && e.type === 'resumed'), 'a stopped chat was started again');
+  await say('tmp');
+  assert.match((await said(instance, id, 'tmp:', from)).hit.data.content.text, /\[fresh\]THIRD prompt\./);
+  const line = (await events(instance, id)).filter((e) => e.type === 'resumed').at(-1);
+  assert.equal(line.data.prompt, true, 'the chat does not say it has the new prompt');
+  assert.equal(await has(instance), 'current');
+  console.log('PASS Capcom prompt reload: message meanwhile, Stop, next message');
+});
+
 test('Capcom screens: the Status bar with a line that needs the user and its PR, the Asks panel with the worker\'s Ask, the prompt popover', { timeout: 240000 }, async (t) => {
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
   t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
@@ -270,6 +341,59 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   await win.locator('[data-slot="settings-front-prompt"][data-prompt="lane"]').click();
   await page.locator('[data-slot="front-prompt-pop"] textarea').waitFor();
   await shot('capcom-prompt-popover');
+  await page.keyboard.press('Escape');
+  // An edit closed without Save is kept and said, over a reload of the page too; then saved, and taken by the open chat.
+  const btn = win.locator('[data-slot="settings-front-prompt"][data-prompt="front"]'), pop = page.locator('[data-slot="front-prompt-pop"]');
+  await page.locator('[data-slot="front-prompt-pop"]').waitFor({ state: 'hidden' });
+  await btn.click();
+  await pop.locator('[data-has="current"]').waitFor();
+  assert.equal(await pop.locator('[data-slot="front-prompt-machine"]').innerText(), `Saves on ${(await call(instance, '/front')).body.machine}, for the chats that run there.`);
+  await pop.locator('textarea').fill('x'.repeat(20001));
+  await pop.getByRole('alert').getByText('20,001 characters').waitFor();
+  assert.equal(await pop.locator('[data-slot="front-prompt-save"]').isDisabled(), true);
+  // A long prompt in a short window: the text scrolls, and every button stays on screen.
+  const inView = async (at) => { const b = await at.boundingBox(), v = page.viewportSize(); assert.ok(b && b.y >= 0 && b.x >= 0 && b.y + b.height <= v.height && b.x + b.width <= v.width, `off screen: ${at} ${JSON.stringify(b)}`); };
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await pop.locator('textarea').fill(Array.from({ length: 500 }, (_, i) => `Line ${String(i).padStart(4, '0')} of a very long prompt.....`).join('\n').slice(0, 20000));
+  await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  await shot('capcom-prompt-long-short-window');
+  for (const b of ['reset', 'discard', 'save']) await inView(pop.locator(`[data-slot="front-prompt-${b}"]`));
+  await inView(pop.locator('textarea'));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await shot('capcom-prompt-long');
+  for (const b of ['reset', 'discard', 'save']) await inView(pop.locator(`[data-slot="front-prompt-${b}"]`));
+  await pop.locator('textarea').fill('You are my own Capcom. Be brief.');
+  await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  await shot('capcom-prompt-unsaved');
+  await page.keyboard.press('Escape');
+  await btn.getByText('(not saved)').waitFor();
+  await shot('capcom-prompt-not-saved-button');
+  assert.equal((await call(instance, '/front')).body.prompts.front.changed, false);
+  await page.reload();
+  await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await win.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  await btn.getByText('(not saved)').waitFor();
+  await btn.click();
+  assert.equal(await pop.locator('textarea').inputValue(), 'You are my own Capcom. Be brief.');
+  await pop.locator('[data-slot="front-prompt-save"]').click();
+  await pop.locator('[data-has="old"]').waitFor();
+  await btn.getByText('(edited)').waitFor();
+  await shot('capcom-prompt-saved-reload');
+  await call(instance, `/chat/${p.conversation}/prompt`, 'POST', { text: 'gate' });
+  await said(instance, p.conversation, 'gating');
+  await pop.locator('[data-slot="front-prompt-reload"]').click();
+  await pop.locator('[data-has="waiting"]').waitFor();
+  await shot('capcom-prompt-waiting');
+  fs.writeFileSync(path.join(instance.workspace, 'go'), '');
+  await pop.locator('[data-has="current"]').waitFor({ timeout: 20000 });
+  await shot('capcom-prompt-current');
+  await page.keyboard.press('Escape');
+  await pop.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await page.locator('[data-slot="sidebar-thread-card"]', { has: page.locator('[data-slot="thread-title-icon"]') }).first().click(); // the page's reload may open another chat
+  await page.getByText('This chat now has the new prompt.').first().waitFor({ timeout: 10000 });
+  await shot('capcom-prompt-chat-line');
   assert.ok(p.conversation);
   console.log('PASS Capcom screens: Status bar, Asks panel, prompt popover');
 });
