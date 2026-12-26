@@ -386,6 +386,8 @@ body {
 body.kbd .next-phone-nav { display: none; }
 /* A phone's Terminal tab fills its column down to the nav; on a phone the turns sit one spacing step closer. */
 .next-col:has(> [data-slot="dev-terminal"]) { height: 100%; }
+/* An empty chat's greeting sits at the foot of the thread, over the box in the middle. Not inline: the follow owns the inline min-height. */
+[data-slot="thread-column"][data-middle] { min-height: 100%; }
 @media (width < 48rem) { [data-slot="thread-column"] { gap: calc(var(--spacing) * 4); } }
 
 /* The dock under the thread (goal bar, pinned cards, worker report, the box) is solid and sits above the reading column,

@@ -3468,8 +3468,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           <div
             ref={threadColMount}
             data-slot="thread-column"
+            data-middle={boxMiddle || undefined}
             className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
-            style={page === "github" ? { maxWidth: "none" } : boxMiddle ? { minHeight: "100%" } : undefined} // computeSteadyColumn sets its width
+            style={page === "github" ? { maxWidth: "none" } : undefined} // computeSteadyColumn sets its width
           >
             {projectPage && isLive && !page && sprintLead ? (
               <React.Suspense fallback={null}>

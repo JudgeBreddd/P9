@@ -577,7 +577,7 @@ test('/next desktop: an empty chat greets by name over a message box in the midd
   const gap = await under(), room = await page.evaluate(() => document.querySelector('[data-slot="chat-dock"]').parentElement.clientHeight);
   assert.ok(gap > room / 4 && gap < room / 2, `the box waits near the middle (${gap} of ${room}px under it)`);
   const [h, d] = [await hello.boundingBox(), await dock.boundingBox()];
-  assert.ok(h.y + h.height <= d.y && d.y - h.y < 200, 'the greeting sits just over the box');
+  assert.ok(h.y + h.height <= d.y && d.y - h.y < 200, 'the greeting sits just over the box: ' + JSON.stringify({ h, d, style: await page.locator('[data-slot="thread-column"]').getAttribute('style') }));
   const b = await dock.locator('[data-slot="composer"]').first().boundingBox();
   assert.ok(Math.abs(h.x + h.width / 2 - b.x - b.width / 2) < 2, 'on its centre line');
   await shot('welcome-desktop-dark-empty');
