@@ -7,6 +7,8 @@
 // once its workers have); one a scheduled prompt (not paused) is from or to; one brought back from Archived within the hours;
 // a chat the owner pinned, with its workers (O305);
 // one with an open Ask (its archive could take the question from the user);
+// a worker whose parent is on a linked machine (only that machine knows whether the parent is in use; its parent or the
+// user archives it), and a parent with a worker still listed on one;
 // and a chat and its workers whole while their sprint is paused (its held messages are not events, so "used" does not see
 // them). A report with no verdict yet counts as use at the time it was made, for the same reason.
 // Each check that archived anything is kept in prefs ('archive-checks': [{ hours, at, ids }], oldest first) for a window
@@ -36,10 +38,12 @@ export function autoArchive({ chat, db, now = Date.now() }) {
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
   let asking = new Set();
   try { asking = new Set(db.prepare("SELECT chat FROM asks WHERE state IN ('open', 'held', 'delivering')").all().map((row) => row.chat)); } catch { /* no asks table: none asked */ }
+  let far = new Set();
+  try { far = new Set(db.prepare('SELECT chat FROM link_children UNION SELECT parent FROM link_workers WHERE archived = 0').all().map((row) => row.chat)); } catch { /* no link tables: none */ }
   const back = db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1");
   const done = [];
   for (const c of open) {
-    if (!c.sent || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id)) continue;
+    if (!c.sent || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id) || far.has(c.id)) continue;
     if ((back.get(c.id)?.at ?? 0) > before) continue; // brought back from Archived: the hours start again
     const info = chat.info(c.id);
     if (!info || unsettled(info)) continue;

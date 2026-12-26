@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { Row } from "./settings"
+import { Row, Pick } from "./settings"
 import { Box } from "./settings-core"
 import { MachineIcon } from "./machine-icon"
 import { subscribeCatalog, normalizeAddress, expandAddress, bareName, type MachineEntry, type MachineCatalog } from "./machines.mjs"
@@ -17,7 +17,9 @@ import { PrivateAddress } from "./private-address"
 import { noLocal } from "./keys.mjs"
 import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
 
-type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number }
+// level: what that machine's agents may do on this one; a P9 from before it sends none.
+type Level = "read" | "tasks" | "full"
+type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number; level?: Level }
 type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number }
 // why: what ssh could not do, when P9 asks with a code because of it.
 type PendingOutbound = { requestId: string; code: string; peerName: string; peerOrigin: string; why?: string }
@@ -64,6 +66,41 @@ function SameSettings({ chat, links }: { chat: NonNullable<ReturnType<typeof own
         </div>
       )}
       {note && <p role="alert" className="pb-2 text-xs text-destructive">{note}</p>}
+    </div>
+  )
+}
+
+// What a linked machine's agents may do on this one, a row for each. It is this machine's own choice: the other way round is
+// set there. Only the computer itself raises one; a phone is offered what it may pick, the same or less.
+const LEVELS: [Level, string, string][] = [
+  ["read", "Read only", "can read the chats here, and start nothing."],
+  ["tasks", "Delegated tasks", "can read the chats here, start workers here, and message and stop the workers they started. You answer a worker's approvals here."],
+  ["full", "Full", "can read, message, stop and archive any chat here, start workers here, and pass on the approvals you say yes to there."],
+]
+function LinkLevels({ chat, links, isDesktop, done }: { chat: NonNullable<ReturnType<typeof ownChat>>; links: LinkRecord[]; isDesktop: boolean; done: () => void }) {
+  const [busy, setBusy] = React.useState("")
+  const [note, setNote] = React.useState("")
+  const set = async (l: LinkRecord, to: Level) => {
+    if (to === "full" && !confirm(`Give agents on ${l.name} full access to the chats on this machine? They can then message, stop and archive any of them.`)) return
+    setBusy(l.machineId); setNote("")
+    const r: any = await chat("machineLink", { level: l.machineId, to }).catch(() => null)
+    setBusy("")
+    if (r?.status !== 200) setNote(r?.body?.error === "desktop-only" ? "Only this computer can allow more. Change it in the P9 window there." : `Could not change that for ${l.name}. Try again in a moment.`)
+    done()
+  }
+  return (
+    <div data-slot="link-levels" className="flex flex-col py-2">
+      <p className="pb-1 text-xs font-medium">What agents on your other machines may do here</p>
+      {links.map((l) => {
+        const at = LEVELS.findIndex(([v]) => v === l.level)
+        return at < 0 ? null : (
+          <Row key={l.machineId} title={l.name} note={`Agents on ${l.name} ${LEVELS[at][2]}`}>
+            <Pick label={`What agents on ${l.name} may do here`} value={LEVELS[at][0]} off={busy === l.machineId}
+              choices={LEVELS.slice(0, isDesktop ? undefined : at + 1).map(([v, name]) => [v, name])} change={(v) => void set(l, v as Level)} />
+          </Row>
+        )
+      })}
+      {note && <p role="alert" className="text-xs text-destructive">{note}</p>}
     </div>
   )
 }
@@ -379,6 +416,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       })}
       {reads && <p className="py-1.5 text-xs text-muted-foreground">{LINKED_WINDOW}</p>}
       {canLink && chat && links.length > 0 && <SameSettings chat={chat} links={links} />}
+      {canLink && chat && links.some((l) => l.level) && <LinkLevels chat={chat} links={links} isDesktop={isDesktop} done={loadLinks} />}
       {chat && requests.length > 0 && (
         <div data-slot="machine-link-requests" className="flex flex-col py-2">
           <p className="pb-1 text-xs font-medium">Waiting to link</p>

@@ -1,7 +1,9 @@
 // Real daemons that can link to each other: each one answers on its own *.p9.localhost address, and syncs each second.
 import net from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { daemon, http, authenticated, restart } from './helpers.mjs';
+import { daemon, http, authenticated, restart, root } from './helpers.mjs';
 
 const freePort = () => new Promise((resolve, reject) => {
   const s = net.createServer();
@@ -9,8 +11,9 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
+// agents: its chats run the stand-in agent, and a chat may start workers without asking first (as delegate-helpers' start).
 // more: a setup's own answer beside it, { args, env, path } (helpers.mjs daemon).
-export async function startPeer(t, label, fixed = null, more = {}) {
+export async function startPeer(t, label, fixed = null, { agents = false, ...more } = {}) {
   let port, origin, host, instance;
   for (let attempt = 0; ; attempt++) {
     port = fixed ?? await freePort();
@@ -18,17 +21,25 @@ export async function startPeer(t, label, fixed = null, more = {}) {
     host = `${label}.p9.localhost:${port}`;
     const tmux = 'p9t-' + randomUUID().slice(0, 8);
     try {
-      instance = await daemon(t, undefined, false, async () => ({ ...more,
-        args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux, ...(more.args ?? [])],
-        env: { P9_LINK_SYNC_MS: '1000', ...more.env },
-      }));
+      instance = await daemon(t, undefined, false, async ({ workspace }) => {
+        if (agents) {
+          const codex = path.join(path.dirname(workspace), '.codex');
+          fs.mkdirSync(codex, { recursive: true }); fs.writeFileSync(path.join(codex, 'auth.json'), '{}');
+          fs.writeFileSync(path.join(workspace, 'profile.log'), '');
+        }
+        return { ...more,
+          args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux, ...(agents ? ['--acp-override', path.join(root, 'test/fake-acp-agent.mjs')] : []), ...(more.args ?? [])],
+          env: { P9_LINK_SYNC_MS: '1000', ...more.env } };
+      });
       break;
     } catch (error) {
       const lostPort = /^Error: daemon-exit-/.test(String(error)) && String(error).includes('P9_START_FAILED_CODE EADDRINUSE');
       if (attempt >= 2 || !lostPort) throw error;
     }
   }
-  return peerOf(instance, { port, origin, host });
+  const peer = peerOf(instance, { port, origin, host });
+  if (agents) await peer.desk('/delegation', 'POST', { start: 'agent' });
+  return peer;
 }
 
 function peerOf(instance, { port, origin, host }) {

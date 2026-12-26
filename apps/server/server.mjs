@@ -416,7 +416,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     settingsSaves = turn.then(() => {}, () => {});
     return turn;
   };
-  const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community, github });
+  const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, links, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community, github });
   // SECURITY.md § A pull request's news. An answered Ask takes the news held for it along.
   const prWake = createPrWake({ db: ledger.db, chat, link: chat.macroLink, find: prReview.find, gate: (id) => mcp.ownerAsks?.gate(id, true) ?? null, askOpen: (id) => Boolean(mcp.ownerAsks?.unanswered(id)) });
   mcp.ownerAsks?.onAnswered((id) => prWake.along(id));
@@ -1405,6 +1405,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'), actor(c))));
   api.post('/machines/links/requests/:id/cancel', async (c) => reply(c, await links.cancelRequest(c.req.param('id'))));
   api.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'), actor(c))));
+  api.post('/machines/links/:id/level', async (c) => reply(c, links.setLevel(c.req.param('id'), (await json(c))?.level, actor(c))));
   // The switch and what only a window keeps (WINDOW). { on } is the user's switch; { window: { name.. } } a window's own values.
   const fleetNow = () => ({ on: fleet.on(), window: fleetHas.window() });
   api.get('/machines/links/settings', (c) => c.json(fleetNow()));
@@ -1485,6 +1486,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Linked machines: the device lists both ways shortly after the start, then every 5 minutes, so a revoke made while
   // a machine was off or unreachable still arrives (a change here also pushes at once, through onDeviceChange).
   const linkSync = () => { void links?.broadcastSync().catch(() => { /* the next round tries again */ }); };
+  // News of workers on linked machines: each 10 s while one is at work there (link-chats.mjs tick).
+  archiveTimers.push(setInterval(() => mcp.linkChats?.tick(), Math.min(10_000, P9_LINK_SYNC_MS)));
   archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
   // While an update of all machines has something to do here. A machine with no address of its own hears of one at its sync.
   archiveTimers.push(setInterval(() => { if (fleetUpdate.busy()) void fleetUpdate.tick(); }, Math.min(3000, P9_LINK_SYNC_MS)));
@@ -1587,7 +1590,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.res = new Response(gz, { status: res.status, headers });
     });
     const LINK_COMPLETE_RE = /^\/machines\/link\/([^/]+)\/complete$/;
-    const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/update', '/machines/pass', '/machines/unlink']);
+    const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/update', '/machines/pass', '/machines/unlink', '/machines/chats']);
     const isLinkDaemonPath = (p) => LINK_DAEMON_PATHS.has(p) || LINK_COMPLETE_RE.test(p);
     const setCors = (c, origin) => {
       c.header('Access-Control-Allow-Origin', origin);
@@ -1619,6 +1622,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     linkDaemonApp.post('/machines/update', requirePeer, linkLimit, async (c) => reply(c, fleetUpdate.answer(await json(c))));
     linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, async (c) => reply(c, links.receivePass(c.get('peer'), await json(c))));
     linkDaemonApp.post('/machines/unlink', requirePeer, linkLimit, async (c) => reply(c, links.receiveUnlink(c.get('peer'))));
+    linkDaemonApp.post('/machines/chats', requirePeer, linkLimit, async (c) => reply(c, { status: 200, ...await mcp.linkChats.serve(c.get('peer'), await json(c)) }));
     remoteApp.use('*', async (c, next) => (isLinkDaemonPath(c.req.path) ? linkDaemonApp.fetch(c.req.raw) : next()));
     remoteApp.use('*', async (c, next) => {
       const headers = Object.fromEntries(c.req.raw.headers);
