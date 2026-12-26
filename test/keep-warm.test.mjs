@@ -116,15 +116,19 @@ async function tools(t, instance) {
 
 test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call ends it; an answer sent meanwhile arrives; no agent can turn it on', { timeout: 180000 }, async (t) => {
   const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
+  fs.mkdirSync(path.join(instance.workspace, 'forks')); // the agent announces a fork point after every prompt, the keep-warm message too
   const { db, age, count, settle, waiting, sends, off } = await tools(t, instance);
 
   const a = await waiting();
   age(a.conversation);
   const before = (await rows(instance)).find((c) => c.id === a.conversation), turns = await count(a.conversation, 'turn-end');
+  const points = async () => (await events(instance, a.conversation)).filter((e) => e.data?.sessionUpdate === 'cursor_update').length, had = await points();
   assert.ok(await settle(async () => (await count(a.conversation, 'warm')) === 1), 'sent');
   const all = await events(instance, a.conversation), now = (await rows(instance)).find((c) => c.id === a.conversation);
   assert.ok(!all.some((e) => e.data?.content?.text === 'ok' || (e.type === 'user' && e.data.text.startsWith("[p9] Keeping"))), 'nothing of it in the chat');
   assert.equal(await count(a.conversation, 'turn-end'), turns);
+  assert.ok(had > 0, 'the chat\'s own turns have fork points');
+  assert.equal(await points(), had, 'the keep-warm message\'s fork point is not the chat\'s');
   assert.deepEqual([now.state, now.used, now.raised, now.preview], [before.state, before.used, before.raised, before.preview], 'not use, not unread');
   assert.equal(all.find((e) => e.type === 'usage').data.usage.cachedReadTokens, 149000);
   assert.deepEqual(all.filter((e) => e.type === 'warm').map((e) => e.data.n), [1]);

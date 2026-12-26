@@ -11,6 +11,11 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import v8 from 'node:v8';
 
+// SQL that is true of an event a fork did not copy (ledger.mjs copy). JSON text never holds this unescaped inside a string.
+// Kept here, not in ledger.mjs: the telemetry and memory workers ship as loose files beside the bundled daemon and import
+// only Node's standard library and each other, while ledger.mjs also needs packages/.
+export const NOT_COPIED = `instr(data, '"p9/fork":true') = 0`;
+
 const TABLE = 'CREATE TABLE IF NOT EXISTS checkpoints (key TEXT PRIMARY KEY, version TEXT NOT NULL, cursor INTEGER NOT NULL, at INTEGER NOT NULL, state BLOB NOT NULL)';
 
 // moduleUrl: import.meta.url of the file whose code makes the state. db: where it is kept. ledger: the ledger it folds
