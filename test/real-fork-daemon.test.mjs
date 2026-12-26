@@ -8,7 +8,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { daemon, ledgerPath } from './helpers.mjs';
 import { call, events, pause } from './delegate-helpers.mjs';
-import { CATALOG } from '../apps/server/agents.mjs';
+import { CATALOG, modeUnder } from '../apps/server/agents.mjs';
 import { linkLogins, unlinkLogins } from './real-logins.mjs';
 
 const REAL = process.env.P9_REAL_FORK_HOME, skip = !REAL && 'P9_REAL_FORK_HOME is not set';
@@ -21,6 +21,7 @@ const start = async (t) => {
     return { env: { HOME: home } };
   });
   unlinkLogins(t, instance);
+  sayYes(t, instance);
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   return instance;
 };
@@ -31,8 +32,25 @@ const copies = (instance) => { const db = new DatabaseSync(ledgerPath(instance),
 const copyLog = (instance) => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try {
   return db.prepare("SELECT type, data FROM events WHERE conversation IN (SELECT substr(key, 8) FROM prefs WHERE key LIKE 'copyof:%') ORDER BY cursor").all().map((e) => ({ type: e.type, data: JSON.parse(e.data) }));
 } finally { db.close(); } };
-// The agent's widest mode, so a turn that runs a command or calls a tool does not stop to ask.
-const widest = (provider) => Object.entries(CATALOG.find((a) => a.id === provider).modes).sort((x, y) => y[1].tier - x[1].tier)[0][0];
+// The widest mode an agent surely has here. Antigravity's modes come from its session, which may not list Auto: Accept
+// edits there, by P9's own rule.
+const widest = (provider) => modeUnder(provider, Infinity, {});
+// A mode under the widest may stop a turn to ask before a command or a tool: every such question gets a yes, once.
+const sayYes = (t, instance) => {
+  let after = 0, busy = false;
+  const timer = setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      for (const e of (await call(instance, `/chat/events?after=${after}`)).body.events) {
+        const yes = e.type === 'approval' && e.data.options.find((o) => o.kind === 'allow_once');
+        if (yes) await call(instance, `/chat/${e.conversation}/answer`, 'POST', { request: e.data.request, answer: { optionId: yes.optionId } });
+        after = e.cursor;
+      }
+    } catch { /* the daemon is stopping, or the next look reads it again */ } finally { busy = false; }
+  }, 500);
+  t.after(() => clearInterval(timer));
+};
 const send = async (instance, id, text, provider) => {
   const sent = await call(instance, `/chat/${id}/prompt`, 'POST', { text, mode: widest(provider) });
   assert.ok(sent.status < 300, `${text}: ${sent.status} ${JSON.stringify(sent.body)}`);
@@ -66,7 +84,6 @@ for (const { id: provider } of CATALOG) {
     const at = second.find((e) => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk')?.cursor;
     const made = await call(instance, `/chat/${id}/fork`, 'POST', { at });
     console.log(`REAL fork ${provider}: ${made.status} ${JSON.stringify(made.body).slice(0, 300)}`);
-    if (made.status === 409) return t.skip(`${provider} gives no fork point here: ${JSON.stringify(made.body)}`);
     assert.equal(made.status, 201, JSON.stringify(made.body));
     const reply = said(await turn(instance, made.body.conversation, 'Which words was this chat asked to remember? Reply with only the words.', provider));
     console.log(`REAL fork ${provider} reply: ${reply.slice(0, 200)}`);
@@ -74,6 +91,8 @@ for (const { id: provider } of CATALOG) {
     assert.doesNotMatch(reply, /orchard/i, 'the fork knows what the chat was told after its point');
     const still = said(await turn(instance, id, 'Reply with only the third word you were asked to remember.', provider));
     assert.match(still, /orchard/i, 'the original lost its own later turn');
+    // A fork the agent cannot make starts from the chat's history, as text. That passes the checks above and proves no fork.
+    if ((await events(instance, made.body.conversation)).some((e) => e.type === 'from-history')) t.skip(`${provider} made no real fork here: the new chat started from the history`);
   });
 
   test(`real copy: a question to a working ${provider} chat is answered from its last finished turn while it works on`, { timeout: 900000, skip }, async (t) => {
