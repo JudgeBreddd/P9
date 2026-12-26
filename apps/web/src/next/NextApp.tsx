@@ -2056,7 +2056,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const threadShown = chatShown && !page && !projectPage // a page drawn in the scroller keeps its own place
   // An empty chat greets; on a desktop its message box waits in the middle, under the greeting.
   const { empty: emptyChat, middle: boxMiddle, greeting, dock: dockRef } = useWelcome(activeChat?.id ?? "", messageCount,
-    isLive && !!activeChat && !activeChat.loading && !activeChat.loadError && !activeChat.more, !!activeChat?.loading, threadShown && isDesktop && !isPhone, movedRef.current)
+    isLive && !!activeChat && !activeChat.loading && !activeChat.loadError && !activeChat.more, !!activeChat?.loading, threadShown && isDesktop && !isPhone, isLive ? (snap as { userName?: string | null }).userName ?? null : "", movedRef.current)
   React.useLayoutEffect(() => {
     followRef.current = true
     setFarUp(false)

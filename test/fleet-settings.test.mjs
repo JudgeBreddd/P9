@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createFleetSettings, fleetList } from '../apps/server/fleet-settings.mjs';
+import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
 import { createProfiles } from '../apps/server/profiles.mjs';
 import { startPeer, restartPeer, linkPeers } from './link-peers.mjs';
 import { stopChild } from './helpers.mjs';
@@ -177,6 +178,11 @@ test('three daemons: on, a change shows on both others; one that was off follows
     await until('the settings arrive', async () => await idle(m) === first);
     assert.deepEqual((await m.desk('/machines/links/settings')).body, { on: true, window: { name: 'Ada', nightly: true } });
   }
+  // The chat list carries the name to the desktop and its phones, not to a linked machine's window.
+  const { links } = (await a.desk('/machines/links')).body, window = createPeerChat({ daemonRequest: (_s, method, route, body) => a.desk(route, method, body) });
+  const list = await window.request({}, links[0].machineId, 'GET', '/chat');
+  assert.equal(list.status, 200); assert.ok(Array.isArray(list.body.conversations)); assert.equal(list.body.name, undefined);
+  assert.equal((await b.desk('/chat')).body.name, 'Ada');
   // From one of the others, through the first machine, to the one it has no link with.
   await b.desk('/agent-lock', 'POST', { on: true }); await b.desk('/file-protection', 'POST', { on: false });
   await until('Security on the third', async () => await lock(c) && !await shield(c) && await lock(a));

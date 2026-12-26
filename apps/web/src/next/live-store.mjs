@@ -371,6 +371,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
   // making: the create out, { op, agent, def: its saved defaults, id once claimed }, until its chat took them; starts: the last
   // good read of the saved New chats defaults.
+  // userName: Settings' "Your name", off the chat list (a phone's greeting); null until the first list is in or fails.
+  // ponytail: read at load and at a full catch-up only, so a page left open keeps the old name until it is opened again.
+  let userName = null;
   let newSay = null, newWhy = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
   // The front chat's switch and name (GET /front), read once the daemon answers and again when Settings saves the switch
   // ('p9:front'); null until read or on a P9 without it, so its button stays hidden.
@@ -585,7 +588,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -1062,7 +1065,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       l = await call('list', {});
       if (stopped) return true;
     }
-    if (head?.status !== 200 || l?.status !== 200) { error = why(head?.status === 200 ? l : head); emit(); return false; }
+    if (head?.status !== 200 || l?.status !== 200) { userName ??= ''; error = why(head?.status === 200 ? l : head); emit(); return false; }
+    userName = l.body.name ?? '';
     era++; cursor = head.body.cursor; memory = head.body.memory?.txt ?? null;
     // The picks made for the next message are the user's, not the daemon's: a rebuilt chat keeps them.
     const was = new Map(chats); chats.clear();
