@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import SECRETS from './secret-rules.mjs';
 import { AGENT_IDS } from './agents.mjs';
 import { reportFailure, short } from './failures.mjs';
-import { checkpoint } from './checkpoint.mjs';
+import { checkpoint, NOT_COPIED } from './checkpoint.mjs';
 
 export const SCHEMA = 2; // PRAGMA user_version of memory.db; another value is set aside and rebuilt
 export const CAPTURE = 3; // bump when capture() changes what it writes: the next start rebuilds from the ledger
@@ -119,7 +119,7 @@ const SELECT = `SELECT cursor, conversation, type, at, CASE WHEN NOT json_valid(
   WHEN type = 'project' THEN json_object('project', data ->> '$.project')
   WHEN type = 'memory' THEN data
   ELSE json_object('unprompted', data ->> '$.unprompted') END AS data
-  FROM events WHERE cursor > ? AND type IN (${TYPES.map((type) => `'${type}'`).join(', ')})
+  FROM events WHERE cursor > ? AND ${NOT_COPIED} AND type IN (${TYPES.map((type) => `'${type}'`).join(', ')})
   AND (type <> 'update' OR data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'tool_call', 'tool_call_update')) ORDER BY cursor LIMIT 2000`;
 
 export const freshState = () => ({ cursor: 0, on: false, private: new Set(), conversations: new Map() });
