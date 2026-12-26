@@ -283,7 +283,7 @@
       "source": "_engine/registry/ui/command.tsx",
       "target": "src/components/ui/command.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "8d0f270a3de68649d68d6d18d4e3610601dceeb96ea6b7b5555456c5469393a5",
+      "sha256": "e3ee8a2cd3da08ce7f0e8d141f78eced8b9104cba27f6fd4900c82ed40e17338",
       "origin": "shadcn/base-nova/command"
     },
     {
@@ -348,7 +348,7 @@
       "source": "_engine/registry/ui/project-switcher.tsx",
       "target": "src/components/ui/project-switcher.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "2298004efa8e460157fc9ed52b1d6e5a1386d710d3eb6e48a3e5c8817f1c319b",
+      "sha256": "d856b1e62cd9dd2ed5ee0db925656b5b10246d37f7bf6fd8de95b881dfea9eeb",
       "origin": "p9/composed/project-switcher"
     },
     {

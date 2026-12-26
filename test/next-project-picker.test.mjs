@@ -86,3 +86,50 @@ test('/next: a project with no chats opens its page from the picker, by mouse an
   assert.equal(await page.evaluate(() => window.made), 0, 'no chat was made');
   assert.deepEqual(errors, []);
 });
+
+test('/next: the project picker keeps its order after a search, tells two projects of one name apart, and a page with no chat has no chat buttons', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(10000);
+  await page.addInitScript(() => {
+    const projects = ['Garden', 'Kitchen', 'Kitchen', 'Workshop'].map((name, i) => ({ id: 'p' + (i + 1), name, archived: false, work: { kind: 'p9', folder: null }, found: true, agentFiles: [], instructions: 'Text of p' + (i + 1), files: [], sprints: [] }));
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects } };
+      if (action === 'project') return { status: 200, body: { project: projects.find((p) => p.id === body.id) } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events') return new Promise((ok) => { window.answer = (events) => ok({ status: 200, body: { events, cursor: 9 } }); });
+      return new Promise(() => {});
+    } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const trigger = page.getByRole('button', { name: 'Switch project' }), pop = page.locator('[data-slot="project-switcher-popover"]');
+  const search = page.getByRole('combobox', { name: 'Search projects' });
+  const order = () => pop.getByRole('option').evaluateAll((all) => all.map((o) => o.textContent.trim()));
+  const lit = () => pop.locator('[role="option"][aria-selected="true"]').evaluateAll((all) => all.map((o) => [...document.querySelectorAll('[data-slot="project-switcher-popover"] [role="option"]')].indexOf(o)));
+  const until = async (read, want, why) => { let got; for (let i = 0; i < 60; i++) { got = await read(); try { assert.deepEqual(got, want); return; } catch { await page.waitForTimeout(50); } } assert.deepEqual(got, want, why); };
+  const all = ['Add project', 'All projects', 'Garden', 'Kitchen', 'Kitchen', 'Workshop'];
+  await trigger.click({ timeout: 15000 });
+  await until(order, all, 'every project shows');
+  await search.pressSequentially('ga');
+  await until(order, ['Garden'], 'the search looks at names only');
+  await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace');
+  await until(order, all, 'a cleared search puts the list back in order');
+  await until(lit, [0], 'and lights its first row');
+  // Down through the two of one name: one row at a time, and each opens its own page.
+  for (let row = 1; row <= 5; row++) { await page.keyboard.press('ArrowDown'); await until(lit, [row], `one row is lit, row ${row}`); }
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('Tab');
+  const on = () => page.evaluate(() => document.activeElement?.getAttribute('data-slot'));
+  await until(on, 'project-open-page', 'Tab goes to the button');
+  await page.keyboard.press('Control');
+  await page.waitForTimeout(100);
+  assert.equal(await on(), 'project-open-page', 'Ctrl alone leaves the button focused');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-slot="project-page"]').getByText('Text of p3', { exact: true }).waitFor();
+
+  // A chat made elsewhere arrives: the page stays, and the header has no button that acts on that chat.
+  await page.evaluate(() => window.answer([{ cursor: 9, conversation: 'c1', type: 'created', data: { provider: 'claude', title: 'Made elsewhere' }, at: Date.now() }]));
+  await page.getByText('Made elsewhere').first().waitFor();
+  assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Kitchen');
+  assert.equal(await page.locator('[data-slot="steps-button"], [data-slot="phone-button"], [data-slot="notes-button"], [data-slot="send-remote"]').count(), 0, 'no chat button beside the project\'s name');
+});

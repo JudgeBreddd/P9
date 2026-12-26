@@ -3402,7 +3402,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   Resume
                 </Button>
               )}
-              {isLive && activeChat?.worker && (
+              {isLive && !pageOnly && activeChat?.worker && (
                 <Button type="button" variant="ghost" size="xs" data-slot="notes-button" title="This worker's notes file, read-only" onClick={() => openNotes(activeChat)} className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   Notes
                 </Button>
@@ -3412,19 +3412,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   PRs
                 </Button>
               )}
-              {activeChat && (
+              {activeChat && !pageOnly && (
                 <Button type="button" variant="ghost" size="xs" data-slot="steps-button" aria-pressed={hideSteps} title="Shows or hides the agent's tool calls and thinking in this chat"
                   onClick={() => setHideSteps((h) => { try { localStorage.setItem("p9-hide-steps", h ? "0" : "1") } catch { /* private window */ } return !h })}
                   className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   {hideSteps ? "Show steps" : "Hide steps"}
                 </Button>
               )}
-              {isLive && activeChat && !isPhone && (
+              {isLive && !pageOnly && activeChat && !isPhone && (
                 <Button type="button" variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                   Phone
                 </Button>
               )}
-              {moveView?.session && moveView.state !== "moved" && moveView.moves && !(moveView.carried && moveView.state === "moving") && (
+              {!pageOnly && moveView?.session && moveView.state !== "moved" && moveView.moves && !(moveView.carried && moveView.state === "moving") && (
                 <Button type="button" variant="ghost" size="xs" data-slot="send-remote" onClick={() => sendAway(activeChat!.id)}
                   disabled={moveView.profile || moveView.leaving || moveView.state !== "moving" && moveView.busy}
                   title={moveView.profile ? "A chat on a provider profile stays on this computer: its key is not sent to a remote" : moveView.leaving ? "Moving this chat to the remote"
