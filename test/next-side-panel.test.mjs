@@ -37,6 +37,7 @@ async function open(t, { width = 1440, height = 900 } = {}) {
           return { status: 200, body: { events, cursor: Math.max(body.after, ...events.map((e) => e.cursor)) } };
         }
         if (action === 'chatPaths') return { status: 200, body: { found: body.paths.filter((p) => disk[p]).map((p) => ({ text: p, real: '/w/' + p, type: 'text', rel: p })) } };
+        if (action === 'githubPulls' && body.refs) return { status: 200, body: { repo, pulls: [], issues: [] } };
         if (action === 'githubReference' && window.busy) return { status: 200, body: window.busy(body) };
         if (action === 'githubReference') return { status: 200, body: { repo, number: Number(body.number), title: 'Update prices', kind: 'pull', state: 'OPEN', canMerge: true, methods: ['squash'], head: 'a'.repeat(40), url: `https://github.com/${repo}/pull/13`, comments: [], checks: [] } };
         return new Promise(() => {});
@@ -248,6 +249,7 @@ test('/next side panel: a busy pull request’s header scrolls away for its diff
   assert.deepEqual(await boxes(), [], 'an artifact');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('p9-github', { detail: 14 })));
   await panel.getByText('Prices are wrong on the list').first().waitFor();
+  await panel.locator('[data-tab="ref:14"] .lucide-circle-dot').waitFor(); // an issue's mark, not a pull request's
   assert.deepEqual(await boxes(), [], 'an issue');
   await page.setViewportSize({ width: 1440, height: 900 }); await shot('side-issue-dark');
   await dark(false); await shot('side-issue-light');
