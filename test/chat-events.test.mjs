@@ -526,6 +526,101 @@ test('chat-events: the agent\'s guess at the next message is kept on the chat un
   assert.ok(!s.events.some((e) => JSON.stringify(e).includes('again')), 'the guess is no line in the chat');
 });
 
+test('chat-events: Fork is marked on a reply the agent gave a point for and on the newest reply at rest, only where the agent can fork', () => {
+  const say = (s, text, cursor) => applyEvent(s, { ...up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }), cursor });
+  const point = (s) => applyEvent(s, up({ sessionUpdate: 'cursor_update', cursorId: 'p', capabilities: { fork: {} } }));
+  const build = (fork) => {
+    const s = chat();
+    applyEvent(s, { conversation: 'c1', type: 'connected', data: { session: 's', ...(fork && { fork }) }, at: 1 });
+    applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'one' }, at: 1, cursor: 1 }); say(s, 'first', 2); point(s);
+    applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'two' }, at: 1, cursor: 3 }); say(s, 'second', 4);
+    applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't', title: 'Read', kind: 'read', status: 'completed' })); point(s);
+    applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'three' }, at: 1, cursor: 6 }); say(s, 'third', 7);
+    return s;
+  };
+  const marks = (s) => toMessages(s).filter((m) => m.role === 'assistant').map((m) => [m.text, !!m.fork]);
+  const end = (s) => { applyEvent(s, { conversation: 'c1', type: 'turn-end', data: { stopReason: 'end_turn' }, at: 1 }); return s; };
+  const s = build(true);
+  assert.deepEqual(marks(s), [['first', true], ['second', false], ['third', false]], 'a point after a tool call is not the reply\'s; not the newest while its turn runs');
+  assert.deepEqual(marks(end(s)), [['first', true], ['second', false], ['third', true]], 'at rest the newest forks with no point');
+  assert.deepEqual(marks(end(build(false))), [['first', false], ['second', false], ['third', false]], 'an agent that cannot fork');
+  // A note under the newest reply starts no turn, and the daemon can still cut there.
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'A worker finished.', from: 'p9' }, at: 1 });
+  assert.deepEqual(marks(s), [['first', true], ['second', false], ['third', true]], 'a note after the newest reply keeps its Fork');
+  const f = chat();
+  applyEvent(f, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', working: true }, at: 1 });
+  assert.deepEqual(toMessages(f).map((m) => [m.divider, m.origin]), [['Forked from "Plans".', { id: 'c0', working: true }]]);
+  // A copied message is history: it starts no turn, so a new fork is at rest even when its copy ends inside a turn.
+  f.state = 'idle';
+  applyEvent(f, { conversation: 'c1', type: 'user', data: { text: 'one', _meta: { 'p9/fork': true } }, at: 1, cursor: 9 });
+  assert.deepEqual([!!f.working, f.state, toMessages(f).filter((m) => m.role === 'user').length], [false, 'idle', 1]);
+});
+
+test('chat-events: Fork is on no reply above the newest switch to another agent, a cancelled switch included, live and in an older page', () => {
+  const ev = (type, data, cursor) => ({ conversation: 'c1', type, data, at: cursor, cursor });
+  const say = (text, cursor) => ev('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }, cursor), point = (cursor) => ev('update', { sessionUpdate: 'cursor_update', cursorId: 'p' + cursor, capabilities: { fork: {} } }, cursor);
+  const sw = (from, to, cursor) => ev('switched', { from, to, mode: 'Ask', by: 'user' }, cursor), end = (cursor) => ev('turn-end', { stopReason: 'end_turn' }, cursor);
+  const marks = (s) => toMessages(s).filter((m) => m.role === 'assistant').map((m) => [m.text, !!m.fork]);
+  const before = [ev('user', { text: 'one' }, 2), say('first', 3), point(4), end(5)], after = [ev('connected', { session: 't', fork: true }, 7), ev('user', { text: 'two' }, 8), say('second', 9), point(10), end(11)];
+  const s = chat();
+  for (const e of [ev('connected', { session: 's', fork: true }, 1), ...before]) applyEvent(s, e);
+  assert.deepEqual(marks(s), [['first', true]]);
+  applyEvent(s, sw('codex', 'claude', 6));
+  assert.deepEqual(marks(s), [['first', false]], 'the other agent\'s reply');
+  for (const e of after) applyEvent(s, e);
+  assert.deepEqual(marks(s), [['first', false], ['second', true]]);
+  const page = chat(), old = chat();
+  for (const e of after) applyEvent(page, e);
+  for (const e of [...before, sw('codex', 'claude', 6)]) applyEvent(old, e, old);
+  prependPage(page, old);
+  assert.deepEqual(marks(page), [['first', false], ['second', true]], 'the switch on an older page');
+  const back = chat();
+  for (const e of [ev('connected', { session: 's', fork: true }, 1), ...before, sw('codex', 'claude', 6), sw('claude', 'codex', 7), ev('resumed', { session: 's', fork: true }, 8)]) applyEvent(back, e);
+  assert.deepEqual(marks(back), [['first', false]], 'switched straight back: the daemon still cuts nothing above it');
+  // A typed command does not take the handover the new agent is owed, and the daemon forks nothing until a message does.
+  const owed = chat();
+  for (const e of [ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 6), ev('connected', { session: 't', fork: true }, 7), ev('user', { text: '/context' }, 8), say('usage', 9), point(10), end(11)]) applyEvent(owed, e);
+  assert.deepEqual(marks(owed), [['usage', false]]);
+  for (const e of [ev('user', { text: 'go' }, 12), say('done', 13), end(14)]) applyEvent(owed, e);
+  assert.deepEqual(marks(owed), [['usage', true], ['done', true]]);
+  // A turn P9 woke the chat for that ended with nothing said: the reply above it is no longer the newest.
+  const woken = chat();
+  for (const e of [ev('connected', { session: 's', fork: true }, 1), ev('user', { text: 'one' }, 2), say('first', 3), end(4)]) applyEvent(woken, e);
+  assert.deepEqual(marks(woken), [['first', true]]);
+  for (const e of [ev('user', { text: 'news', woken: 'a PR' }, 5), point(6), end(7)]) applyEvent(woken, e);
+  assert.deepEqual(marks(woken), [['first', false]]);
+});
+
+test('chat-events: Fork follows the daemon: an older start with no word keeps the list\'s, a steer or a failed message takes no handover, and a reply the agent adds after a turn\'s end is cut at its own place', () => {
+  const ev = (type, data, cursor) => ({ conversation: 'c1', type, data, at: cursor, cursor });
+  const say = (text, cursor) => ev('update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }, cursor), point = (cursor) => ev('update', { sessionUpdate: 'cursor_update', cursorId: 'p' + cursor, capabilities: { fork: {} } }, cursor);
+  const end = (cursor) => ev('turn-end', { stopReason: 'end_turn' }, cursor);
+  const marks = (s) => toMessages(s).filter((m) => m.role === 'assistant').map((m) => [m.text, !!m.fork]);
+  const run = (s, list) => { for (const e of list) applyEvent(s, e); return s; };
+  // The list offers Fork; the page holds a start from a P9 that said nothing about it.
+  const older = chat(); older.forks = true;
+  run(older, [ev('user', { text: 'one' }, 1), ev('connected', { session: 's' }, 2), say('first', 3), end(4)]);
+  assert.deepEqual(marks(older), [['first', true]]);
+  run(older, [ev('resumed', { session: 's', fork: false }, 5)]);
+  assert.deepEqual(marks(older), [['first', false]], 'the agent\'s own no');
+  // Switched, then a typed command with a message steered into it: the handover is still owed.
+  const switched = () => run(chat(), [ev('switched', { from: 'codex', to: 'claude', mode: 'Ask', by: 'user', handover: 'Handover from Codex' }, 6), ev('connected', { session: 't', fork: true }, 7), ev('user', { text: '/context' }, 8)]);
+  const steered = run(switched(), [ev('user', { text: 'and this', steered: true }, 9), say('usage', 10), end(11)]);
+  assert.deepEqual(marks(steered), [['usage', false]]);
+  run(steered, [ev('user', { text: 'go' }, 12), say('done', 13), end(14)]);
+  assert.deepEqual(marks(steered), [['usage', false], ['done', true]]);
+  for (const failed of [[ev('error', { message: 'no', ends: true }, 13)], [ev('error', { message: 'no start', stderr: '' }, 13), ev('stopped', { result: 'stopped', failed: true }, 14)], [ev('unheld', { id: 'm', text: 'go', why: 'stopped' }, 13), ev('turn-end', { stopReason: 'cancelled' }, 14)], [ev('exited', { code: 1 }, 13)]]) {
+    const s = run(switched(), [say('usage', 9), point(10), end(11), ev('user', { text: 'go' }, 12), ...failed]);
+    assert.deepEqual(marks(s), [['usage', false]], 'the message that failed carried nothing');
+  }
+  // Text after the turn's end is drawn in the reply above; the daemon forks it as a reply of its own.
+  const added = run(chat(), [ev('connected', { session: 's', fork: true }, 1), ev('user', { text: 'one' }, 2), say('first', 3), point(4), end(5), say(' and more', 6), say(' still', 7)]);
+  const reply = () => toMessages(added).findLast((m) => m.role === 'assistant');
+  assert.deepEqual([reply().text, reply().cur, !!reply().fork], ['first and more still', 3, false], 'the point before it holds only a part of what is shown');
+  run(added, [point(8), ev('user', { text: 'two' }, 9)]);
+  assert.deepEqual([reply().fork, reply().forkAt], [true, 6], 'cut where the added text begins, so the fork holds all of it');
+});
+
 test('chat-events: a cancelled switch split across Show earlier leaves no divider, and an older page\'s divider names the model switched to', () => {
   const ev = (type, data, cursor) => ({ conversation: 'c1', type, data, at: cursor, cursor });
   const dividers = (s) => s.events.filter((e) => e.t === 'switched');

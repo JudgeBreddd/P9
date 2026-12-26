@@ -9,6 +9,10 @@ const Tab = React.createContext<Map<string, unknown> | null>(null)
 
 /** Draws its views as a tab's content. keep: the tab's own store, held by the panel for as long as the tab is open. */
 export const InTab = Tab.Provider
+/** A box of a view (a comment, a question): in a tab it runs the full width and one thin line ends it. */
+export const FLAT = "in-data-[slot=side-view]:rounded-none in-data-[slot=side-view]:border-0 in-data-[slot=side-view]:border-b in-data-[slot=side-view]:bg-transparent in-data-[slot=side-view]:px-0"
+/** A view's own row of tabs: stays at the top of a tab that scrolls as one. */
+export const TOP = "in-data-[slot=side-view]:sticky in-data-[slot=side-view]:top-0 in-data-[slot=side-view]:z-10 in-data-[slot=side-view]:-mx-4 in-data-[slot=side-view]:bg-background in-data-[slot=side-view]:px-4"
 export const useInTab = () => React.useContext(Tab) !== null
 
 /** React's useState, except that in a tab the value is still there when the tab comes back to the front. */

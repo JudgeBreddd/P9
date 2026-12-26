@@ -154,12 +154,12 @@ export function SidePanel(props: Props) {
   }
   if (!front) return null
   return (
-    <section aria-label="Side panel" data-slot="side-panel" className="flex h-full min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card"
+    <section aria-label="Side panel" data-slot="side-panel" className="flex h-full min-w-0 flex-col overflow-hidden border-l border-border"
       onKeyDown={(e) => {
         const at = e.target as Element // a window opened from a tab is drawn elsewhere, and a terminal takes its own Escape
         if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(at) && !at.closest(".xterm")) { e.preventDefault(); props.toBox() }
       }}>
-      <div className="flex shrink-0 items-center gap-1 border-b border-border p-1.5">
+      <div className="flex shrink-0 items-center gap-1 p-1.5">
         <div ref={bar} role="tablist" aria-label="Side panel tabs" className="next-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {side.tabs.map((t) => {
             const on = t === front, { text, title, icon } = label(t), draft = unsaved(t)

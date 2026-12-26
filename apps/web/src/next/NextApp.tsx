@@ -193,6 +193,7 @@ const ScheduleDialog = lazy(() => import("./schedule"))
 const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
 const MsgCopy = lazy(() => import("./msg-copy"))
+const MsgFork = lazy(() => import("./msg-fork"))
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
@@ -271,6 +272,9 @@ type ChatMessage = {
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
+  origin?: { id: string; working: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
+  fork?: boolean // live: a new chat can be forked at this reply (live-store toMessages)
+  forkAt?: number // live: where in it, when the agent added to it after its turn ended (chat-events.mjs turn-end); else cur
   text?: string
   writing?: boolean // live: the agent may still be adding to this reply (live-store toMessages)
   cur?: number // live: the ledger cursor of its first event, where a search hit scrolls to (live-store toMessages)
@@ -3659,6 +3663,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
                           {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents", activeChat?.agentId)}>Sign in</Button>}
+                          {msg.origin && <React.Suspense><MsgFork store={store} from={msg.origin} /></React.Suspense>}
                           {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
                         </div>
                       )}
@@ -3752,6 +3757,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     {msg.text && !msg.ask && (
                       <div data-slot="msg-controls" className={cn("-mt-1", msg.writing && "invisible")}>
                         {copyOf(msg.text)}
+                        {msg.fork && activeChat && <React.Suspense fallback={<span className="size-6" />}><MsgFork store={store} chat={activeChat.id} at={msg.forkAt ?? msg.cur} /></React.Suspense>}
                         <QuoteBox box={composerBox}
                           onAdd={(c) => quoteNow.current(msg.id, msg.text ?? "", c)}
                           trigger={
@@ -4406,7 +4412,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             {panelShown && <ResizableHandle withHandle aria-label="Resize side panel" className="w-1.5 bg-transparent transition-colors hover:bg-ring/30" />}
             {panelShown && (
               <ResizablePanel id="next-side" defaultSize={Math.max(SIDE_MIN, Math.min(sideWidth, stageRef.current - STAGE_MIN - 6))} minSize={SIDE_MIN} className="h-full">
-                <div ref={sideRef} className="h-full p-3 pl-1.5">
+                <div ref={sideRef} className="h-full">
                   <React.Suspense fallback={null}>
                     <SidePanel chat={panelChat!} side={side} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null}
                       files={{ at: fileRoot, host: daemon?.remote, send: sendFiles, last: lastRemote, find: findFiles, found: () => setFindFiles(false), ask: askFromFile }}

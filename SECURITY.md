@@ -397,15 +397,15 @@ enrollment mutation; a missing or different Origin is 403.
   archive, the build beside the running copy, the wait for running turns, the swap and its rollback. The other
   `/update/*` routes stay on the Unix socket only. Anyone holding your unlocked, signed-in phone can update P9 to a
   newer release, never pick or downgrade one; `p9 doctor` on the computer does the same over the Unix socket.
-- **Update an agent's program from the phone.** The Updates popover's rows for Claude Code and Codex come from
-  `GET /setup/programs` (each program's version, npm's newest, and its official install and update commands, with no
+- **Update an agent's program from the phone.** The Updates popover's rows for Claude Code, Codex and Antigravity come from
+  `GET /setup/programs` (each program's version, the newest release, and its official install and update commands, with no
   paths) behind the same session, CSRF check, Origin check and operation ledger. `POST /setup/programs/update` takes one
   field, `agent`, which must be a catalog agent with a program; the daemon runs that program's own `update` command (a
   fixed argument, never text from the request) with the trimmed child environment plus any proxy variables, one at a time per agent, and answers
   the version it reads afterwards (the desktop also gets the last lines the program printed; the phone gets neither
   those nor a program's path). P9 never installs a missing program: the
-  popover shows its official install command to copy. Anyone holding your unlocked, signed-in phone can update Claude Code
-  or Codex on the computer to the newest version their own updater picks.
+  popover shows its official install command to copy. Anyone holding your unlocked, signed-in phone can update Claude Code,
+  Codex or Antigravity on the computer to the newest version their own updater picks.
 - **Rate limit and audit.** 10 failed logins in a sliding 5-minute window close
   `POST /auth/login/options`, `/auth/login/verify`, `/auth/enroll`,
   `/auth/enroll/:id/options` and `/auth/enroll/:id/verify` with 429. It is one global
@@ -2946,8 +2946,11 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   after a failed read) and when `p9 doctor` runs; never by the server on its own, and nothing is downloaded until you
   press Update. GitHub learns the server's IP address and when.
 - **Agent program versions.** The Updates popover (desktop or phone) and `p9 doctor` have the daemon ask
-  `https://registry.npmjs.org` for the newest `@anthropic-ai/claude-code` and `@openai/codex` version (no token, kept
-  30 minutes). Only when the popover opens or `p9 doctor` runs; the sidebar arrow's read asks with `?latest=0`, which skips npm. npm learns the server's IP address and when.
+  `https://registry.npmjs.org` for the newest `@anthropic-ai/claude-code` and `@openai/codex` version, and Google's own
+  release address for Antigravity (`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app`, the one its
+  installer reads) for the newest `agy` version (no token, each kept 30 minutes). Only when the popover opens or
+  `p9 doctor` runs; the sidebar arrow's read asks with `?latest=0`, which skips both. npm and Google learn the server's IP
+  address and when.
 - **Bento's community widgets.** Opening Bento's Add panel (or its Try again) has the daemon read
   `community/widgets` on P9's GitHub main branch: main's commit and the folder list from `https://api.github.com` (no
   token, 2 calls, kept 5 minutes unless a widget failed to load), then each widget's `widget.json` and `card.html` at that commit from

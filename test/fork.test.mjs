@@ -5,9 +5,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { NOT_COPIED } from '../apps/server/checkpoint.mjs';
 import { boot, call, events, until } from './delegate-helpers.mjs';
+import { ledgerPath } from './helpers.mjs';
 
 const text = (event) => event.data?.content?.text;
 // Sends one message and waits for its turn to end; answers the reply's last event.
@@ -31,8 +33,10 @@ test('fork at an earlier reply: the new chat shows the history up to it, its age
   fs.mkdirSync(path.join(instance.workspace, 'side'));
   assert.equal((await call(instance, `/chat/${id}/repo`, 'POST', { folder: 'side' })).status, 200);
   const before = await events(instance, id), usage = await spent(instance);
+  assert.equal((await call(instance, '/chat')).body.conversations.find((c) => c.id === id).forks, true, 'the list says the chat can be forked: a long chat\'s page no longer holds the event that did');
   const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor });
   assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.match(made.body.title, /^Fork of /, 'the answer names the new chat, for a window that cannot open it');
   const fork = made.body.conversation, copied = await events(instance, fork);
   assert.deepEqual(copied.filter((e) => e.type === 'user').map((e) => e.data.text), ['plum'], 'the message after the reply is not there');
   assert.deepEqual(copied.map(text).filter(Boolean), ['echo:plum']);
@@ -40,7 +44,7 @@ test('fork at an earlier reply: the new chat shows the history up to it, its age
   const listed = (await call(instance, '/chat')).body.conversations.find((c) => c.id === fork);
   assert.equal(listed.repo, 'side', 'the git repository set on the original');
   assert.ok(listed.used >= listed.created, 'listed as new, not by the copied events\' times');
-  assert.ok(copied.find((e) => e.type === 'forked').cursor < copied.find((e) => e.type === 'user').cursor, 'the line that names the original comes first');
+  assert.equal(copied.at(-1).type, 'forked', 'the line that names the original comes after the copied history, where the new chat begins');
   assert.ok(!copied.some((e) => e.data?.sessionUpdate === 'cursor_update' || e.data?.usage), 'no fork point and no usage is copied');
   const row = (await call(instance, '/chat')).body.conversations.find((c) => c.id === fork);
   assert.equal(row.title, 'Fork of Plans');
@@ -53,7 +57,7 @@ test('fork at an earlier reply: the new chat shows the history up to it, its age
 });
 
 test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, async (t) => {
-  const { instance, id, second } = await chat(t);
+  const { instance, id, first, second } = await chat(t);
   const fork = (await call(instance, `/chat/${id}/fork`, 'POST', { at: second.cursor })).body.conversation;
   assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum,kite');
   await turn(instance, id, 'in two');
@@ -70,6 +74,15 @@ test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, asyn
   assert.equal(text(await turn(instance, early, 'recall')), 'recall:plum,kite,in two,later');
   const again = (await call(instance, `/chat/${fork}/fork`, 'POST', { at: (await events(instance, fork)).findLast((e) => text(e)).cursor })).body.conversation;
   assert.equal(text(await turn(instance, again, 'recall')), 'recall:plum,kite,recall', 'a fork is forked like any chat');
+  // The screen is told the chat can be forked, and a fork made while the original works says so in its line.
+  assert.equal((await events(instance, id)).find((e) => e.type === 'connected').data.fork, true);
+  const after = (await events(instance, id)).at(-1).cursor;
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'slow' })).status, 202);
+  await until(instance, (event) => event.conversation === id && event.type === 'user', after);
+  const busy = (await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor })).body.conversation;
+  assert.deepEqual((await events(instance, busy)).find((e) => e.type === 'forked').data, { from: id, title: 'Plans', working: true });
+  await call(instance, `/chat/${id}/cancel`, 'POST', {});
+  await until(instance, (event) => event.conversation === id && event.type === 'turn-end', after);
 });
 
 test('fork where it cannot be: refused with no new chat; an agent that refuses says so in the new chat', { timeout: 180000 }, async (t) => {
@@ -158,4 +171,31 @@ test('a fork\'s copied events: marked, with nothing spent, and passed by where t
     ['turn-end', { stopReason: 'end_turn', _meta: { 'p9/fork': true } }]]);
   assert.equal(of('b', NOT_COPIED).length, 0, 'no copy is counted');
   assert.equal(of('a', NOT_COPIED).length, 8, 'and every event of the original still is, a typed marker included');
+});
+
+test('fork in a chat last started by an older P9, which kept no word on Fork: offered on its newest reply before the agent starts again, for an agent known to fork', { timeout: 180000 }, async (t) => {
+  const { instance, id, second } = await chat(t, ['no-points']);
+  const row = async (of) => (await call(instance, '/chat')).body.conversations.find((c) => c.id === of);
+  const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 });
+  t.after(() => db.close());
+  const older = (of) => {
+    db.prepare('DELETE FROM prefs WHERE key = ?').run('forks:' + of);
+    db.prepare("UPDATE events SET data = json_remove(data, '$.fork') WHERE conversation = ? AND type IN ('connected', 'resumed')").run(of);
+  };
+  older(id);
+  assert.equal((await row(id)).forks, true, 'offered with no start since');
+  assert.equal((await row(id)).started, undefined, 'the list says no more than it did');
+  const made = await call(instance, `/chat/${id}/fork`, 'POST', { at: second.cursor });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  assert.equal(text(await turn(instance, made.body.conversation, 'recall')), 'recall:plum,kite');
+  const unsent = (await call(instance, '/chat', 'POST', { provider: 'claude', title: 'New' })).body.conversation;
+  assert.equal((await row(unsent)).forks, undefined, 'a chat with no session yet has nothing to fork');
+  db.prepare("UPDATE conversations SET provider = 'agy' WHERE id = ?").run(id);
+  assert.equal((await row(id)).forks, undefined, 'an agent not known to fork waits for its own word');
+  // The agent's own word wins once it has started: this one says it cannot.
+  fs.rmSync(path.join(instance.workspace, 'forks'), { recursive: true });
+  const plain = (await call(instance, '/chat', 'POST', { provider: 'claude', title: 'Plain' })).body.conversation;
+  await turn(instance, plain, 'plum');
+  assert.equal((await row(plain)).forks, undefined, 'a kept no is not taken for no word');
+  assert.equal((await events(instance, plain)).find((e) => e.type === 'connected').data.fork, false, 'and the window is told');
 });

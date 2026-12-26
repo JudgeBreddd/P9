@@ -1,8 +1,9 @@
 // The PR view's own review: the chat that pushed the pull request, and the user's Approve, Request changes or Ask, sent
 // to that chat, to GitHub, or both. The daemon decides everything again (pr-review.mjs); this draws it and asks first.
 import * as React from "react"
+import { cn } from "@/lib/utils"
 import { ChevronDown } from "lucide-react"
-import { useKept } from "./view-frame"
+import { FLAT, useKept } from "./view-frame"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
@@ -182,7 +183,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
       {sent.done.filter((k) => k !== "chat").map((k) => <span key={k}>{DONE[k]}</span>)}
       {sent.chat && <><span>Sent to</span>{goto(sent.chat)}{sent.held && <span className="text-muted-foreground">It is working, so the message waits in its queue.</span>}{sent.idle && <span className="text-destructive">Its agent did not start. Open the chat to see why.</span>}</>}
     </p>}
-    {verdict && open && <section aria-label={NAME[verdict]} data-slot="pr-review-box" className="flex max-h-[60dvh] flex-col gap-3 overflow-y-auto rounded-lg border border-border p-3 text-sm">
+    {verdict && open && <section aria-label={NAME[verdict]} data-slot="pr-review-box" className={cn("flex max-h-[60dvh] flex-col gap-3 overflow-y-auto rounded-lg border border-border p-3 text-sm", FLAT)}>
       {ask ? <>
         <p>{ask.steps.includes("github") ? <>Post this review on GitHub as <b>{ask.account}</b>: <b>{NAME[ask.verdict]}</b></> : <>Turn on auto-merge as <b>{ask.account}</b></>} on #{ask.number} <span className="wrap-anywhere">{ask.title}</span> in <b>{ask.repo}</b>, commit <code>{ask.prHead.slice(0, 7)}</code>.</p>
         {ask.note.trim() ? <blockquote data-slot="pr-review-words" className="border-l-2 border-border pl-3 whitespace-pre-wrap wrap-anywhere">{ask.note}</blockquote> : <p className="text-muted-foreground">No note.</p>}

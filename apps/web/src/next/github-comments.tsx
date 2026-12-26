@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { FLAT } from "./view-frame"
 import { TAP, TAPS } from "./github-review"
 
 /** up: GitHub's count of 👍 and whether the account's own is on; null where it may leave none. */
@@ -143,7 +144,7 @@ export function GithubComments({ where, pull, call, stamp, refresh, jump, card, 
     const at = t.line ? `${t.path}:${t.line}` : t.path
     const settle = <Button type="button" variant="ghost" size="sm" disabled={!t.canResolve || going.includes(t.id)}
       onClick={() => void hold(t.id, async () => { if (await run(t.id, { act: "resolve", thread: t.id, on: !t.resolved }, t.resolved ? "Unresolve" : "Resolve") && up.current) await load() })}>{t.resolved ? "Unresolve" : "Resolve"}</Button>
-    return <section key={t.id} data-slot="review-thread" data-thread={t.id} aria-label={`Thread on ${at}`} className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-2">
+    return <section key={t.id} data-slot="review-thread" data-thread={t.id} aria-label={`Thread on ${at}`} className={cn("flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-2", FLAT)}>
       <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
         {jump ? <Button type="button" variant="ghost" size="xs" className="h-auto min-w-0 shrink p-0 font-mono text-link" onClick={() => jump(at)}><span className="truncate">{at}</span></Button> : <span className="font-mono wrap-anywhere">{at}</span>}
         {t.resolved && <span className="text-success">Resolved</span>}{t.outdated && <span>Outdated</span>}
