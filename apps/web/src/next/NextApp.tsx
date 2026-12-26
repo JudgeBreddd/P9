@@ -217,6 +217,9 @@ const PhoneFiles = lazy(() => loadFiles(), "PhoneFiles")
 const ArtifactShown = lazy(() => import("./artifact-view"), "ArtifactShown")
 const SidePanel = lazy(() => import("./side-panel"), "SidePanel")
 const Terminal = lazy(() => import("./dev"), "TerminalDrawer")
+// The machine a worker runs on, before its title when it is listed under a chat of another machine.
+type OnMachine = { machineIcon?: string; machineKind?: string; machineName?: string }
+const FarIcon = React.lazy<React.ComponentType<{ c: OnMachine }>>(() => import("./machine-icon").then((m) => ({ default: ({ c }) => <m.MachineIcon icon={c.machineIcon} kind={c.machineKind} label={"On " + c.machineName} /> }), () => ({ default: () => null })))
 // Draws nothing, so a load that failed shows nothing either: the next opening tries again.
 const Alerts = React.lazy(() => import("./alerts").then((m) => ({ default: m.Alerts }), () => ({ default: () => null })))
 const PhoneBento = lazy(() => import("./phone-board"), "PhoneBento")
@@ -593,6 +596,7 @@ type ChatThread = {
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   sprint?: WorkerSprint // live: a worker's review record and work queue, for its row on the card
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
+  far?: boolean // live: the chat that started it is on a linked machine
   sprintClosed?: boolean // live: it leads a sprint that was closed
   depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)
   goal: { title: string; label?: string; steps: { id: string; label: string; done: boolean; needs?: string; link?: string }[]; plan?: string; agent?: { status: string; checks: number; lastCheck: string | null; fixed: boolean } } | null // plan: the entries as Markdown (Open)
@@ -2225,7 +2229,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const matchesProject = (c: ChatThread) =>
     snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
 
-  const visibleChats = chats.filter(matchesProject) // the top search opens a dropdown (chat-search.tsx); it never filters this list
+  // A worker on a linked machine is in a project there, so it is listed with the chat that started it here.
+  const visibleChats = chats.filter((c) => matchesProject(c) || (c.far && chats.some((p) => p.id === c.parentId && matchesProject(p)))) // the top search opens a dropdown (chat-search.tsx); it never filters this list
   // One list in the store's order (pinned first, then the last message sent). A chat another chat started sits right
   // under it, one step in, so a child is never listed above its parent. A chat
   // whose parent is not listed here (archived, another project, filtered out) stands on its own.
@@ -2266,8 +2271,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...((c.front || resting(c)) && { titleIcon: <>{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
-  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+    .map((c) => ({ ...c, ...((c.front || resting(c) || (c.far && c.depth)) && { titleIcon: <>{!!c.far && !!c.depth && <React.Suspense fallback={null}><FarIcon c={c as OnMachine} /></React.Suspense>}{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)

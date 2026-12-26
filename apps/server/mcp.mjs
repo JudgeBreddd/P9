@@ -209,7 +209,7 @@ const FRONT_ONLY = new Set(['ledger', 'hands_off', 'pass_ask', 'worker_goal']), 
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
 const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros', 'read_skill']);
 
-export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, readOnly, protection, useSpace, changeSettings, usage, macros, community, github }) {
+export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, links = null, readOnly, protection, useSpace, changeSettings, usage, macros, community, github }) {
   const inflight = new Map(); // conversation + request ID -> AbortController, for notifications/cancelled
 
   const need = () => { const settings = current(); if (!settings) throw new Error('settings-missing'); return settings; };
@@ -823,7 +823,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       : result.error ? result : { error: result.reason ?? 'save-failed', code: result.code };
   }
 
-  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage, github }); // ownerDone: the Sprint View's own click (not a tool)
+  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay, linkChats, ...delegateCalls } = createDelegate({ chat, allowed, usage, github, links }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
     ...(macros && createMacroTools({ chat, macros, allowed, protection })),
@@ -1036,5 +1036,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         + (card.frame === false ? ' frame is false, so it draws with no box or title of its own.' : ' It draws in a box under its title.'),
       document: head + html };
   }
-  return { handle, update, patch, move, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay };
+  return { handle, update, patch, move, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay, linkChats };
 }
