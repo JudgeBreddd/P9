@@ -1,9 +1,6 @@
 name: Scratch cancelled, called
 on:
   workflow_call:
-    inputs:
-      mac: { type: string, required: true }
-      build: { type: string, default: success }
     outputs:
       attached:
         value: ${{ jobs.feed.outputs.attached }}
@@ -11,20 +8,11 @@ permissions: {}
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps: [{ run: "test '${{ inputs.build }}' = success" }]
+    steps: [{ run: echo built }]
   mac:
-    strategy:
-      fail-fast: false
-      matrix: { arch: [x64, arm64] }
-    runs-on: ubuntu-latest
-    continue-on-error: ${{ inputs.mac == 'tolerated' }}
-    timeout-minutes: 1
-    steps:
-      - run: |
-          if [ '${{ matrix.arch }}' = arm64 ]; then
-            test '${{ inputs.mac }}' = failure && exit 1
-            sleep 300
-          fi
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps: [{ run: uname -m }]
   feed:
     needs: [build, mac]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
