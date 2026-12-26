@@ -36,8 +36,8 @@ export function installCommand(file, env = childEnv()) {
   const script = `try { $p = Start-Process -FilePath ${quoted(file)} -ArgumentList '--updated','/S' -PassThru; $p.WaitForExit() } finally { & ${quoted(system32('schtasks.exe', env))} /Run /TN ${quoted(windowsTaskName('p9-foundation'))} }`;
   return [system32('WindowsPowerShell\\v1.0\\powershell.exe', env), '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
 }
-function launch(file) {
-  const [command, ...args] = windowsJobCommand(installCommand(file), childEnv(), 'Launch');
+export function launch(file) {
+  const [command, ...args] = windowsJobCommand(installCommand(file), childEnv(), 'Hidden');
   return new Promise((resolve) => {
     const child = spawn(command, args, { env: childEnv(), stdio: 'ignore', windowsHide: true });
     child.once('error', () => resolve(false));

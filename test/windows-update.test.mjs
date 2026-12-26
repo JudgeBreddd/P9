@@ -3,14 +3,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { createFleetEngine } from '../apps/server/fleet-engine.mjs';
-import { createWindowsUpdate, installCommand, installedDaemon, installerHash } from '../apps/server/windows-update.mjs';
+import { createWindowsUpdate, installCommand, launch, installedDaemon, installerHash } from '../apps/server/windows-update.mjs';
 
 const V = '0.3.0', NAME = `p9-event-horizon-${V}-windows-x64.exe`, BODY = Buffer.alloc(300_000, 'p9');
 const sha = (data) => createHash('sha512').update(data).digest('base64');
@@ -75,4 +75,15 @@ test('only the daemon the installer put there, and the command it runs', () => {
   assert.match(script, /-FilePath 'C:\\Users\\O''Brien\\a b\.exe' -ArgumentList '--updated','\/S'/);
   assert.match(script, /finally \{ & 'C:\\Windows\\System32\\schtasks\.exe' \/Run \/TN 'P9 Foundation' \}$/);
   assert.equal(installerHash(feed(), V, NAME), sha(BODY)); assert.equal(installerHash(feed(), V, NAME.replace('x64', 'ia32')), null);
+});
+
+// The real launch, with a stand-in for the installer: it runs, with the installer's arguments, in a console with no window.
+test('Windows starts the installer with its arguments', { skip: process.platform !== 'win32', timeout: 120_000 }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "p9 win'")), ran = path.join(dir, 'ran.txt'), file = path.join(dir, 'installer.cmd');
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  await writeFile(file, '@echo %*>"%~dp0ran.txt"\r\n');
+  assert.equal(await launch(file), true);
+  let text = '';
+  for (const end = Date.now() + 60_000; Date.now() < end && !text; await new Promise((r) => setTimeout(r, 200))) text = await readFile(ran, 'utf8').catch(() => '');
+  assert.equal(text.trim(), '--updated /S');
 });

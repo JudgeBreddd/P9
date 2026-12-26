@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('Job', 'Daemon', 'Console', 'Launch', 'PipeAcl', 'PipeLock', 'Acl', 'Compile')]
+  [ValidateSet('Job', 'Daemon', 'Console', 'Launch', 'Hidden', 'PipeAcl', 'PipeLock', 'Acl', 'Compile')]
   [string]$Mode,
   [string]$Payload,
   [string]$Pipe,
@@ -51,6 +51,7 @@ public static class P9WindowsHost {
     const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
     const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+    const uint CREATE_NO_WINDOW = 0x08000000;
     const uint STARTF_USESTDHANDLES = 0x00000100;
     const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
     const uint JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800;
@@ -255,14 +256,17 @@ public static class P9WindowsHost {
             environment, Environment.CurrentDirectory, ref startup, out process);
     }
     // A terminal button (Console, D1) gets a new console window; an app or a page (Launch) none, like Node's detached spawn.
-    // Either outlives this host and, outside the daemon's job, a daemon restart (W2). No job of its own, no wait.
-    public static int Start(string[] command, IDictionary environment, bool verbatim, bool console) {
+    // Hidden is for a console program nobody sees: a console with no window. PowerShell started by Launch has no console and
+    // exits without running its script.
+    // Each outlives this host and, outside the daemon's job, a daemon restart (W2). No job of its own, no wait.
+    public static int Start(string[] command, IDictionary environment, bool verbatim, string mode) {
         string line = Line(command, verbatim);
+        uint window = mode == "Console" ? CREATE_NEW_CONSOLE : mode == "Hidden" ? CREATE_NO_WINDOW : DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
         IntPtr environmentBlock = EnvironmentBlock(environment);
         try {
             var startup = new STARTUPINFOEX(); startup.StartupInfo.cb = (uint)Marshal.SizeOf(typeof(STARTUPINFO));
             PROCESS_INFORMATION process;
-            Check(CreateOutside(command[0], line, false, (console ? CREATE_NEW_CONSOLE : DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP) | CREATE_UNICODE_ENVIRONMENT,
+            Check(CreateOutside(command[0], line, false, window | CREATE_UNICODE_ENVIRONMENT,
                 environmentBlock, ref startup, out process), "CreateProcess");
             CloseHandle(process.hThread); CloseHandle(process.hProcess);
             return 0;
@@ -412,7 +416,7 @@ if ($Log) {
   Add-Content -LiteralPath $Log -Value ((Get-Date -Format o) + ' host started')
 }
 $verbatim = [bool]$decoded.verbatim
-if ($Mode -eq 'Console' -or $Mode -eq 'Launch') { exit [P9WindowsHost]::Start($command, $environment, $verbatim, $Mode -eq 'Console') }
+if ($Mode -in 'Console', 'Launch', 'Hidden') { exit [P9WindowsHost]::Start($command, $environment, $verbatim, $Mode) }
 $code = [P9WindowsHost]::Run($Mode, $command, $environment, $Log, $verbatim, [bool]$decoded.detach, [uint64]$decoded.mem, [string]$decoded.status,
   [uint32]$(if ($decoded.statusMs) { $decoded.statusMs } else { 5000 }))
 # A daemon that ended badly (killed, or dead before it could write) leaves no line of its own: the host writes gone with
