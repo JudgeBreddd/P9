@@ -1464,6 +1464,46 @@ test('/next: Dev Focus lays the editor view over its area, steps aside under a d
   assert.deepEqual(errors, []);
 });
 
+test('/next: in Dev, an empty chat beside the editor greets in its own column, its message box in the middle', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript((LIST) => {
+    localStorage.setItem('eh-dan-chat:dev', 'on');
+    window.p9 = {
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: 'Sam' }),
+      devView: async () => ({ ok: true, files: { tabs: 1, list: 260, rest: 48 } }), devStill: async () => null, onDevFiles: () => {}, onFocus: () => {}, onToChat: () => {},
+      chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
+        if (action === 'macros') return { status: 200, body: { macros: [] } };
+        if (action === 'macroRuns') return { status: 200, body: { runs: [] } };
+        return new Promise(() => {});
+      } };
+  }, [{ ...LIST[0], title: 'New chat', project: null }]);
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const hello = page.locator('[data-slot="chat-welcome"] h2'), main = page.locator('[data-slot="chat-main"]');
+  await hello.filter({ hasText: 'Sam' }).waitFor({ timeout: 15000 });
+  await page.getByRole('group', { name: 'Focus mode' }).getByRole('button', { name: 'Dev' }).click();
+  await page.locator('[data-slot="dev-grip"]').waitFor();
+  for (const width of [1440, 1000]) {
+    await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(400);
+    const [m, h, w, b] = [await main.boundingBox(), await hello.boundingBox(), await page.locator('[data-slot="chat-welcome"]').boundingBox(), await main.locator('[data-slot="chat-dock"] [data-slot="composer"]').first().boundingBox()];
+    const at = JSON.stringify({ width, m, h, w, b }), mid = (r) => r.x + r.width / 2;
+    for (const r of [h, w, b]) assert.ok(r.x >= m.x && r.x + r.width <= m.x + m.width + 1, 'inside the chat: ' + at);
+    assert.ok(Math.abs(mid(h) - mid(b)) < 2 && Math.abs(mid(b) - mid(m)) < 8, 'one centre line: ' + at);
+    assert.ok(w.y + w.height <= b.y && b.y - w.y - w.height < 80, 'the greeting sits just over the box: ' + at);
+    const under = m.y + m.height - b.y - b.height;
+    assert.ok(under > m.height / 4 && under < m.height / 2, 'the box is near the middle: ' + at);
+    for (const dark of [false, true]) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await page.waitForTimeout(200);
+      if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT dev-empty-chat-${width}-${dark ? 'dark' : 'light'} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+    }
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('/next: Dev closes and opens the chats sidebar (button and Ctrl B), drags the editor/chat divider, keeps both over a reload', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

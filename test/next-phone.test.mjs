@@ -1470,6 +1470,28 @@ test('a phone lands on /next: a bare / opens it, it installs as the app, and a C
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s empty chat greets by the name the desktop has in Settings, from its first frame, and keeps the name out of what it stores', { timeout: 90000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  assert.equal((await server.desk('/chat')).body.name, undefined, 'no name told yet');
+  assert.equal((await server.desk('/machines/links/settings', 'POST', { window: { name: 'Sam' } })).status, 200);
+  assert.equal((await server.desk('/chat', 'POST', { provider: 'claude' })).status, 201);
+  const stranger = await server.remote('/chat');
+  assert.equal(stranger.status, 401); assert.ok(!stranger.text.includes('Sam'), 'not without a sign-in');
+  const { page, errors } = await phonePage(t, server, 'greets');
+  const hello = page.locator('[data-slot="chat-welcome"] h2');
+  await hello.filter({ hasText: /, Sam\??$/ }).waitFor({ timeout: 30000 });
+  const dark = (on) => page.evaluate((d) => document.documentElement.classList.toggle('dark', d), on);
+  await dark(false); await shot(page, 'phone-greeting-name-light'); await dark(true); await shot(page, 'phone-greeting-name-dark');
+  // Opened again with the chats kept on the phone drawn first: no greeting without the name comes before the one with it.
+  await page.waitForTimeout(500); // the kept list is written
+  await page.addInitScript(() => { const said = window.__said = []; new MutationObserver(() => { const w = document.querySelector('[data-slot="chat-welcome"] h2')?.textContent.trim(); if (w && w !== said.at(-1)) said.push(w); }).observe(document, { subtree: true, childList: true, characterData: true }); });
+  await page.reload();
+  await hello.filter({ hasText: /, Sam\??$/ }).waitFor({ timeout: 30000 });
+  assert.equal((await page.evaluate(() => window.__said)).length, 1, 'the greeting changed on screen');
+  assert.ok(!(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).includes('Sam'), 'the name is not kept on the phone');
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next New chat, at the top of the drawer, closes it and opens an empty chat whose folder picker fits the screen', { timeout: 120000 }, async (t) => {
   const long = 'a-folder-with-a-very-long-name-that-goes-on-and-on-past-the-card';
   const server = await remoteDaemon(t, { setup: async (paths) => { await mkdir(path.join(paths.workspace, long, long), { recursive: true }); return setup(paths); } });
@@ -1489,7 +1511,7 @@ test('a phone\'s /next New chat, at the top of the drawer, closes it and opens a
   assert.equal(await page.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '');
   // The old screen's welcome: its question, the folder and the hint; the header says the chat is idle.
   const welcome = page.locator('[data-slot="chat-welcome"]');
-  // A built-in greeting, with no name on a phone and no gap where one would go; the message box stays at the bottom.
+  // A built-in greeting: this P9 was told no name, so none is in it and no gap where one would go; the message box stays at the bottom.
   const words = await welcome.locator('h2').innerText();
   assert.match(words, /^[A-Z][A-Za-z ]+\??$/);
   const under = await page.locator('[data-slot="chat-dock"]').evaluate((d) => d.parentElement.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom);
