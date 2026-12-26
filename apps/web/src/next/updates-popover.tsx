@@ -163,7 +163,7 @@ function OwnList() {
   )
 }
 
-// Anchored on the footer's Updates button (the phone drawer's too), as Scheduled jobs is; a click on that button toggles it.
+// Anchored on the footer's Updates button (the phone drawer's too); a click on that button toggles it.
 export default function Updates({ close }: { close: () => void }) {
   const [anchor] = React.useState(() => document.querySelector('[data-slot="sidebar-footer-updates"]'))
   return (

@@ -31,6 +31,7 @@ None. `scripts/check-next-drift.mjs` runs with zero allow-list exceptions.
 | Active pinned thread card (`ACTIVE`) | `renderTabs`, `focus` (`chat-view.mjs`) | **Removed** (current chat gets soft selected fill directly in its card) | `components/ui/sidebar-nav.tsx` |
 | State-grouped two-line chat cards (**Working** count, collapsible **Settled** count with first 10 + `Show N more`, collapsible **Archived**) | `#navList`, `#navArch`, `Recent` (`shell.html`) | `SidebarNav` (composed from `Collapsible`, `Button`, hover-reveal pill scrollbar, bottom gradient fade) — **replaces** Projects tree, Recent section, and `2 active` pill | `components/ui/sidebar-nav.tsx` (P9 composed, pinned) |
 | Compact single-row icon footer (`Usage` with three-bar icon, `Terminal`, `Split view`, `Settings`, tooltips); each opens a placeholder page until Part 2 | `#rUsage`, `#setBtn` (`shell.html`) | `SidebarFooter` (composed from `Tooltip`, `Button`) — replaces two-column text footer | `components/ui/sidebar-nav.tsx` |
+| Library: every project, schedule, macro and skill, a tab each, with one search and one project filter; a project's page shows its own schedules and macros in the same rows | None (the old UI had no such page) | **New** page, loaded when opened; its rows open P9's own macro, job, schedule and skill forms | `next/library.tsx`, `next/library-rows.tsx` |
 | `Anymouse · Guard on` status/action | `#amBtn` (`shell.html`) | **Moved to Settings** (wired in Part 2) | Deferred to Settings |
 
 ## 3. Center reading column (Chat Focus, pure `#000` void)

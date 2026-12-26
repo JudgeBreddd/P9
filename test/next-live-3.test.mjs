@@ -2540,9 +2540,9 @@ test('/next: Ctrl+K opens the command list: its commands with their keys, then t
   await page.keyboard.press('Control+KeyK');
   await box.waitFor();
   const all = await labels();
-  assert.deepEqual(all.slice(0, 13), ['Notification Center', 'Chats sidebar', 'Chat Focus', 'Dev Focus', 'Bento', 'Settings', 'Usage', 'GitHub', 'Stop all sessions', 'Toggle files pane', 'Browse files', 'Toggle chat split', 'Reload window'],
+  assert.deepEqual(all.slice(0, 14), ['Notification Center', 'Chats sidebar', 'Chat Focus', 'Dev Focus', 'Bento', 'Settings', 'Usage', 'GitHub', 'Library', 'Stop all sessions', 'Toggle files pane', 'Browse files', 'Toggle chat split', 'Reload window'],
     'the commands first (each focus mode, as none is switched off); of Maintenance only Reload window, as the page has no desktop calls');
-  assert.deepEqual(all.slice(13).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, no Anymouse and no New chat rows before the agents answer');
+  assert.deepEqual(all.slice(14).sort(), ['Deploy check', 'Old chat'], 'then the open chats, no archived one, no Anymouse and no New chat rows before the agents answer');
   assert.equal(await rows.first().locator('[data-slot="command-shortcut"]').innerText(), 'Ctrl Shift N', 'a command shows its key');
   assert.ok(!all.includes('Command list'), 'Ctrl+K itself is not a row');
   await box.fill('old');

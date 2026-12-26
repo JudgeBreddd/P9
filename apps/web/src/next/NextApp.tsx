@@ -15,6 +15,7 @@ import {
   FileTextIcon,
   FolderIcon,
   LayoutGridIcon,
+  LibraryIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
@@ -77,7 +78,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
+import { CHAT_DRAG, LIBRARY, SidebarFooter, SidebarNav, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
@@ -192,7 +193,7 @@ import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
-const Jobs = lazy(() => import("./jobs"))
+const Library = lazy(() => import("./library"))
 const Updates = lazy(() => import("./updates-popover"))
 const MsgCopy = lazy(() => import("./msg-copy"))
 const MsgFork = lazy(() => import("./msg-fork"))
@@ -665,9 +666,10 @@ const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: keyText
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
 const PHONE_OFF: CardSection[] = ["usage", "dev"]
 // The phone's bottom nav, in order; a tab other than Chat is a footer page.
-const PHONE_TABS: { id: "chat" | "usage" | "files" | "terminal" | "bento"; label: string; Icon: React.ComponentType }[] = [
+const PHONE_TABS: { id: "chat" | "usage" | "library" | "files" | "terminal" | "bento"; label: string; Icon: React.ComponentType }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquareIcon },
   { id: "usage", label: "Usage", Icon: ChartNoAxesColumnIcon },
+  { id: "library", label: LIBRARY, Icon: LibraryIcon },
   { id: "files", label: "Files", Icon: FolderIcon },
   { id: "terminal", label: "Terminal", Icon: SquareTerminalIcon },
   { id: "bento", label: "Bento", Icon: LayoutGridIcon },
@@ -719,10 +721,10 @@ function useMediaQuery(query: string): boolean {
 
 // Settings is its own window (settings.tsx); Files and Bento are the phone's tabs, and a phone's Terminal is its real one.
 // Split view is not a page: it opens a second chat beside the first.
-type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates" | "split" | "jobs"> | "files" | "bento"
+type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates" | "split"> | "files" | "bento"
 // A Mission focus left from before shows Bento, and keeps Bento's terminal.
 const termFocus = (f: string) => (f === "mission" ? "bento" : f)
-const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "github" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, github: github-page.tsx, files: files.tsx
+const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "github" | "library" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, github: github-page.tsx, library: library.tsx, files: files.tsx
   terminal: { title: "Terminal", body: "The terminal opens in the P9 desktop app." },
 }
 
@@ -1052,7 +1054,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           when: (e?: KeyboardEvent) => storeRef.current.getState().focus === "chat" && storeRef.current.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1] && !c.archived) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
       ...([["Zoom in", "Equal", 0.1, "="], ["Zoom out", "Minus", -0.1, "-"], ["Reset zoom", "Digit0", 0, "0"]] as const).map(([label, code, step, k]) => [label, () => zoomTo(step ? zoomNow() + step : 1),
         { hint: `Ctrl ${k}`, key: (e: KeyboardEvent) => e.code === code && e.ctrlKey && !e.altKey, when: () => !!(window as any).p9?.setSettings && !!settings.get() }] as const),
-      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ["GitHub", () => { setPage("github"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
+      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ["GitHub", () => { setPage("github"); showChat() }], [LIBRARY, () => { setPage("library"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
       // Only where Settings has a Stop all to show: none in sample data.
       ...((store as any).stopAll ? [["Stop all sessions", () => { setSettingsAt({ page: "General", id: "session-controls" }); setSettingsOpen(true) }] as const] : []),
       // The Files card on a desktop; a phone's Files page.
@@ -1256,14 +1258,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // remote keeps the last remote answer after a switch home; daemon.remote is set only while connected there.
   const slim = !!(daemon?.remote && remote?.slim)
   slimRef.current = slim
-  // The macro form open on a project (macro null: a new one).
-  const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any } | null>(null)
+  // The macro form open on a project (macro null: a new one). ask: on its Delete question; run: Save and run's, from the
+  // Library, where the person picks the chat.
+  const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any; ask?: boolean; run?: (m: any) => void } | null>(null)
   // A macro row's Output (live-store macroOutput): an ended run's kept end, a running one's terminal, or why not.
   const [macroOut, setMacroOut] = React.useState<import("./macro-form").MacroOut | null>(null)
   // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
   const [sched, setSched] = React.useState<{ id: string; start: string; editing?: string } | null>(null)
-  const [jobsOpen, setJobsOpen] = React.useState(false)
-  const [schedStamp, setSchedStamp] = React.useState(0) // the card's Scheduled list reads again when the dialog closes
+  // The card's Scheduled list and the Library's rows read again when a form over them closes or a row changed something.
+  const [schedStamp, setSchedStamp] = React.useState(0)
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()
     if (!project) return
@@ -2738,6 +2741,38 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setMobileDrawer(null)
     showChat()
   }
+  // A project's page from the picker, the command list or the Library, with no chat of it open; over its sprint's page too.
+  const openProjectPage = (id: string) => { store.setFocus("chat"); setPage(null); setSprintOpen(null); setProjectPage(id); setMobileDrawer(null) }
+  const newChatFor = async (projectId: string) => {
+    store.setFocus("chat"); setPage(null); setProjectPage(null)
+    return (await (store.addChat({ projectId }) as unknown as Promise<string | null> | string | null)) || null
+  }
+  // A macro run from the Library: its chat opens, and once that chat has read its macros the macro runs there as its card's
+  // Run does, with the same questions. Another chat opened first drops it.
+  const [macroWait, setMacroWait] = React.useState<{ chat: string; macro: { id: string; name: string } } | null>(null)
+  const runMacroIn = async (project: string, macro: { id: string; name: string }, chat: string | null) => {
+    if (chat) handleSelectThread(chat)
+    const id = chat ?? (await newChatFor(project)) // not made: the chat screen says why, as for New chat
+    if (id) setMacroWait({ chat: id, macro })
+  }
+  React.useEffect(() => {
+    if (!macroWait) return
+    if (store.getState().activeChatId !== macroWait.chat || store.toggleMacro(macroWait.macro.id, "run")) setMacroWait(null)
+  }, [macroWait, snap, store])
+  React.useEffect(() => {
+    if (!macroWait) return
+    const t = setTimeout(() => { setMacroWait(null); setRowNote({ text: `${macroWait.macro.name} did not run: this chat did not open in time. Run it from the chat's Macros card.` }) }, 20000)
+    return () => clearTimeout(t)
+  }, [macroWait])
+  // What the Library and a project's page read and open. Undefined in sample data, which keeps none of it.
+  const lib: import("./library-rows").Lib | undefined = !isLive || pane || !(page === "library" || projectPage) ? undefined : {
+    machines: (store as any).machineStores?.() ?? [{ id: null, name: "This computer", local: true, store, down: liveOffline }],
+    projects: (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived), archived: archivedProjects,
+    chats: chats as any, skills: skillsApi, stamp: schedStamp, bump: () => setSchedStamp((n) => n + 1),
+    openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) },
+    newChat: (id) => void newChatFor(id), newProject: () => { projectFor.current = null; setNewProject(true) }, archive: (p) => void archiveProject(p, true),
+    macroForm: setMacroEdit, schedForm: (id, editing) => setSched({ id, start: "", editing }), runMacro: (p, m, chat) => void runMacroIn(p, m, chat),
+  }
   // Bento's Omakase: a New chat on that agent (the saved New chats defaults), its prompt sent as the chat box
   // sends one. Not made or not sent: the board offers the prompt to copy (and the chat to paste it in, if there is one).
   const startBoardChat = async ({ text, ...ask }: { agent: string; title: string; text: string; mode?: string }) => {
@@ -2746,8 +2781,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const sent = store.sendMessage(chat, text) as unknown as Promise<string | null> | null
     return sent && !(await sent) ? { how: "sent" as const, chat } : { how: "copy" as const, chat }
   }
-  // A project's page from the picker or the command list, with no chat of it open; over its sprint's page too.
-  const openProjectPage = (id: string) => { store.setFocus("chat"); setPage(null); setSprintOpen(null); setProjectPage(id); setMobileDrawer(null) }
   // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
   const commandRows = (q: string, extra: import("./command-list").Row[] = []) => {
     const open = chats.filter((c) => !c.archived), hit = q ? open.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 20) : open.slice(0, 5)
@@ -2895,7 +2928,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         </Collapsible>
       )}
 
-      {/* A phone's drawer foot: Usage and Terminal are its bottom tabs, and it has no room to split. */}
+      {/* A phone's drawer foot: Usage, the Library and Terminal are its bottom tabs, and it has no room to split. */}
       {isPhone ? (
         <div data-slot="sidebar-footer" className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border pt-2.5">
           <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-settings" aria-pressed={settingsOpen}
@@ -2903,7 +2936,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             <SettingsIcon />Settings
           </Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-github" onClick={() => { setPage("github"); showChat(); setMobileDrawer(null) }} className="text-muted-foreground">GitHub</Button>
-          <Button variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
           <React.Suspense fallback={null}><PhoneUpdates fallback={update} aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} /></React.Suspense>
         </div>
       ) : <SidebarFooter
@@ -2913,11 +2945,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           if (action === "settings") setSettingsOpen(true)
           else if (action === "updates") setUpdatesOpen(!updatesOpen)
           else if (action === "split") toggleSplit()
-          else if (action === "jobs") setJobsOpen(!jobsOpen)
           else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
-          // The jobs clock and the Updates arrow stay in the page (the narrow window's drawer stays open) so the popover sits on it.
-          action === "jobs" || action === "updates" || setMobileDrawer(null)
+          // The Updates arrow stays in the page (the narrow window's drawer stays open) so the popover sits on it.
+          action === "updates" || setMobileDrawer(null)
         }}
       />}
       {isPhone && <div data-slot="status-bar" className="next-status px-1">{statusLine}</div>}
@@ -3558,6 +3589,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 addFile={addProjectFile}
                 removeFile={removeProjectFile}
                 skills={skillsApi}
+                lib={lib}
                 onSprint={(lead, prep) => setSprintOpen({ lead, prep })}
                 onScripts={(lead) => setSprintScripts({ project: projectPage, lead })}
                 newSprint={"live" in snap ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
@@ -3584,6 +3616,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "github" ? (
               <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onIssue={issueChat} onClose={() => setPage(null)} /></React.Suspense>
+            ) : page === "library" ? (
+              <React.Suspense fallback={null}><Library lib={lib ?? null} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
               <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile}
                 changes={isLive && snap.activeChatId && activeChat ? { chatId: snap.activeChatId, title: activeChat.title, st: gitSnap?.st ?? null, refresh: () => (store as unknown as { gitRead: () => void }).gitRead(),
@@ -4380,7 +4414,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
-        {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
@@ -4605,8 +4638,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               macro={macroEdit.macro}
               save={(id, rev, fields) => (store as any).saveMacro(macroEdit.project.id, id, rev, fields)}
               remove={(id, rev) => (store as any).deleteMacro(macroEdit.project.id, id, rev)}
-              run={(m) => store.toggleMacro(m.id, "run")}
-              close={() => setMacroEdit(null)}
+              ask={macroEdit.ask}
+              pickChat={!!macroEdit.run}
+              run={macroEdit.run ?? ((m) => store.toggleMacro(m.id, "run"))}
+              close={() => { setMacroEdit(null); setSchedStamp((n) => n + 1) }}
             />
           </React.Suspense>
         )}

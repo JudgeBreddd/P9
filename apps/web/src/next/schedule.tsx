@@ -19,7 +19,7 @@ export type ScheduleCalls = {
   schedules: (id: string) => Promise<Answer>
   saveSchedule: (id: string, schedule: object) => Promise<Answer>
   removeSchedule: (id: string, schedule: string, by: string) => Promise<Answer>
-  startable: () => { id: string; name: string }[]
+  startable: (chat?: string) => { id: string; name: string }[]
 }
 const why = (r: Answer) => r.body?.detail ?? r.body?.error ?? r.status
 const STALE = 60000 // the card reads the list again this often, as the old card
@@ -100,7 +100,7 @@ export default function ScheduleDialog({ chatId, start, calls, close, editing }:
   const [at, setAt] = React.useState(() => local(Date.now() + 3600000))
   const [every, setEvery] = React.useState("60")
   // A new chat each run, on this agent, in this mode ("": the agent's New chats start in, read when it runs).
-  const agents = calls.startable(), first = () => agents.find((a) => a.id === localStorage.getItem("p9-agent-last"))?.id ?? agents[0]?.id ?? ""
+  const agents = calls.startable(chatId), first = () => agents.find((a) => a.id === localStorage.getItem("p9-agent-last"))?.id ?? agents[0]?.id ?? ""
   const [fresh, setFresh] = React.useState(false)
   const [agent, setAgent] = React.useState(first)
   const [mode, setMode] = React.useState("")

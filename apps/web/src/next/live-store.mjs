@@ -1575,8 +1575,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     schedules: id => sure(call('schedules', { id })),
     saveSchedule: (id, schedule) => sure(call('saveSchedule', { id, schedule })),
     removeSchedule: (id, schedule, by) => sure(call('removeSchedule', { id, schedule, by })),
-    // The sidebar's Scheduled jobs (next/jobs.tsx): none lists them, an id removes one, fields save one; no answer reads as daemon-unavailable.
+    // Scheduled jobs (next/jobs.tsx): none lists them, an id removes one, fields save one; no answer reads as daemon-unavailable.
     jobs: (job) => sure(call('jobs', { job })),
+    // The Library page's reads and its Run now (next/library-rows.tsx).
+    allSchedules: () => sure(call('allSchedules', {})),
+    runSchedule: (schedule) => sure(call('runSchedule', { schedule })),
+    projectMacros: (id) => sure(call('macros', { id })),
     // The lazy git and pull request views' own calls about a chat (shownChat.call): multi-store.mjs sends each to its machine.
     chatCall: (id, action, body) => call(action, body),
     gitPr() { const s = chats.get(active); if (s?.loaded) card.gitPr(s); },
