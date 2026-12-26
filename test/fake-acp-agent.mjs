@@ -148,6 +148,11 @@ const commands = (sessionId) => connection.sessionUpdate({ sessionId, update: { 
 let steering = true;
 // O194: like claude-agent-acp 0.106.0, it marks a run it starts with no prompt only for a client that advertises asyncTasks.
 let asyncTasks = false;
+// Fork, only for a test that made the folder forks/: each session's prompts are kept there (a fork is another process's
+// session), every turn ends with a fork point for a client that asked for them, and 'recall' says the prompts so far.
+let cursors = false;
+const forkFile = (sessionId) => path.join('forks', sessionId + '.json');
+const forkHistory = (sessionId) => { try { return JSON.parse(readFileSync(forkFile(sessionId), 'utf8')); } catch { return []; } };
 let air = false; // A2 step 5: the client declared the _meta extension (claude-agent-acp's isAirClient)
 // O310: like claude-agent-acp's goalUpdateFromPrompt, from the prompt's first text block only (so a label in front of it
 // hides it), on a prompt and on a steer it injects. A bare '/goal' only asks: answered with the goal it keeps (as the
@@ -165,16 +170,17 @@ const goalSays = async (sessionId, text) => {
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
 const connection = acp.connectAgent(stream, {
   async initialize(params) {
-    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.118.0 (test/real-adapter-steering.test.mjs).
+    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.119.0 (test/real-adapter-steering.test.mjs).
     // ponytail: it still answers protocol 1 and speaks v1; only the steering offer follows the version P9 asked for.
     steering = !existsSync('no-steering') && !(process.argv[2] === 'claude' && params?.protocolVersion >= 2);
     const declared = params?.clientCapabilities?._meta?.jetbrains?.air;
     air = Boolean(declared && typeof declared === 'object' && !Array.isArray(declared));
+    cursors = params?.clientCapabilities?.session?.cursors != null;
     asyncTasks = declared?.version >= 1 && Array.isArray(declared.capabilities) && declared.capabilities.includes('asyncTasks');
     if (existsSync('hang-init')) await new Promise(() => {});
     if (existsSync('hold-init')) { writeFileSync('in-init', '1'); while (existsSync('hold-init')) await new Promise((resolve) => setTimeout(resolve, 25)); }
     if (existsSync('slow-init')) await new Promise((resolve) => setTimeout(resolve, 10000));
-    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: O316
+    return { protocolVersion: acp.PROTOCOL_VERSION, agentCapabilities: { promptCapabilities: { image: !existsSync('no-images') }, sessionCapabilities: { resume: {}, close: {}, ...(existsSync('forks') && !existsSync('forks/none') && { fork: {} }), ...(!existsSync('no-system-prompt') && { systemPrompt: {} }) }, ...(existsSync('mcp-http') && { mcpCapabilities: { http: true } }) }, // mcp-http: this agent takes an MCP server over HTTP
       ...(steering && { _meta: { steering: { supported: true } } }) };
   },
   // Like claude-agent-acp 0.88's _session/steering with idleBehavior promptRequired.
@@ -223,6 +229,16 @@ const connection = acp.connectAgent(stream, {
       mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, sessionId + '.jsonl'), JSON.stringify({ type: 'session', cwd: params.cwd, sessionId }) + '\n');
     }
+    commands(sessionId); return { sessionId, configOptions: configOptions() };
+  },
+  async forkSession(params) {
+    called('fork');
+    if (existsSync('forks/pids')) appendFileSync('forks/pids', process.pid + '\n'); // every process that was asked to fork, for a test that checks none is left
+    if (existsSync('forks/refuse') || !existsSync(forkFile(params.sessionId))) throw new Error('This session cannot be forked.');
+    const all = forkHistory(params.sessionId), sessionId = `fake-${process.argv[2]}-${process.pid}-fork-${Date.now()}`;
+    writeFileSync(forkFile(sessionId), JSON.stringify(params.cursorId ? all.slice(0, Number(params.cursorId.slice('after:'.length))) : all));
+    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none';
+    cwd = 'fork:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers;
     commands(sessionId); return { sessionId, configOptions: configOptions() };
   },
   async resumeSession(params) {
@@ -320,7 +336,14 @@ const connection = acp.connectAgent(stream, {
     turns.add(sessionId);
     const file = transcript(sessionId);
     if (file) appendFileSync(file, JSON.stringify({ type: 'user', text: textOf(params.prompt) }) + '\n');
-    try { return await this.turn(params); } finally { await take(sessionId, say); turns.delete(sessionId); }
+    try {
+      const result = await this.turn(params);
+      if (!existsSync('forks')) return result;
+      const said = [...forkHistory(sessionId), textOf(params.prompt)];
+      writeFileSync(forkFile(sessionId), JSON.stringify(said));
+      if (cursors && !existsSync('forks/no-points')) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'cursor_update', cursorId: 'after:' + said.length, capabilities: { fork: {} } } });
+      return { ...result, usage: result.usage ?? { inputTokens: 100, outputTokens: 5, cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 105 } };
+    } finally { await take(sessionId, say); turns.delete(sessionId); }
   },
   async turn(params) {
     const { sessionId } = params;
@@ -332,6 +355,10 @@ const connection = acp.connectAgent(stream, {
     const say = (reply) => connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } });
     for (const block of params.prompt) if (block.type === 'text' && block.text.startsWith(NOTE) && block.text.includes(']\n\n')) await say('note:' + block.text.slice(block.text.indexOf(']\n\n') + 3).trim());
     if (text === 'crash') process.exit(3);
+    if (text.startsWith('title ')) { await say('named'); await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', title: text.slice(6) } }); return { stopReason: 'end_turn' }; } // names the chat, as the adapters do after a first turn
+    if (text === 'later') { await say('started'); setTimeout(() => say('done'), 500); return { stopReason: 'end_turn' }; } // answers again by itself after its turn, with no tool call
+    if (text === 'in two') { await say('one '); await new Promise((resolve) => setTimeout(resolve, 600)); await say('two'); return { stopReason: 'end_turn' }; } // a reply stored as two events
+    if (text === 'recall') { await say('recall:' + forkHistory(sessionId).join(',')); return { stopReason: 'end_turn' }; }
     // Git text (git-actions.mjs write): answers with what the writer session was started on and what the prompt held, so a
     // test sees its mode, model, effort, MCP servers, the files whose diff it got, the PR template and the person's style.
     if (/^Write (a git commit message|a pull request title)/.test(text)) {

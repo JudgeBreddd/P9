@@ -182,6 +182,33 @@ const footerShot = async (page, arrow, name) => {
 const hovered = async (page, arrow, want, what) => { await arrow.hover(); await page.waitForTimeout(400); assert.equal(await style(arrow, 'color'), want, what); await page.mouse.move(700, 5); };
 const clip = (page) => page.locator('[data-slot="update-fill"]').evaluate(el => el.style.clipPath);
 
+test('/next Updates popover: Antigravity has its row, with Update when it is behind and a check once it is the newest', { timeout: 60000 }, async (t) => {
+  for (const width of [1440, 390]) {
+    const { page, arrow, errors } = await arrowPage(t, { width, height: 844 });
+    const shots = async (name) => { for (const dark of [true, false]) { await page.evaluate(d => document.documentElement.classList.toggle('dark', d), dark); await page.waitForTimeout(700); await shot(page, `updates-agy-${name}-${width < 768 ? 'phone' : 'desktop'}-${dark ? 'dark' : 'light'}`); } };
+    await page.evaluate(() => {
+      const row = (id, name, version, latest) => ({ id, name, version, latest, error: null, message: null, install: 'install ' + id, update: id + ' update' }), was = window.p9.chat;
+      window.sent = [];
+      window.p9.chat = async (action, body) => {
+        if (action === 'programs') return { status: 200, body: { programs: [row('claude', 'Claude Code', '2.1.400', '2.1.400'), row('codex', 'Codex', '0.180.0', '0.180.0'), row('agy', 'Antigravity', '1.5.0', '1.6.4')] } };
+        if (action === 'updateProgram') { window.sent.push(body); return { status: 200, body: { before: '1.5.0', after: '1.6.4', failed: false, output: '', program: row('agy', 'Antigravity', '1.6.4', '1.6.4') } }; }
+        return was(action, body);
+      };
+    });
+    await arrow.click();
+    const list = page.locator('[data-slot="updates-list"]');
+    if (width >= 768) await page.mouse.move(width / 2, 200); // off the arrow, so its hover text does not cover the row
+    await list.getByText('Antigravity 1.6.4 is out (this computer has 1.5.0).').waitFor();
+    await shots('behind');
+    await list.getByRole('button', { name: 'Update', exact: true }).click();
+    await list.getByText('Updated from 1.5.0 to 1.6.4.').waitFor();
+    assert.equal(await list.getByRole('button', { name: 'Update', exact: true }).count(), 0, 'nothing left to update');
+    assert.deepEqual(await page.evaluate(() => window.sent), [{ agent: 'agy' }]);
+    await shots('updated');
+    assert.deepEqual(errors, []);
+  }
+});
+
 for (const theme of ['', 'night-drive']) {
   test(`/next Updates arrow (${theme || 'P9'}): grey, pulsing with no percent, filling with the real one, green when ready, grey when it failed`, { timeout: 60000 }, async (t) => {
     const { page, arrow, push, says, errors } = await arrowPage(t, { theme });

@@ -5,13 +5,16 @@
 // p9.usageTurns), else on a phone this origin's /usage routes, which the daemon serves the phone page.
 import * as React from "react"
 
+import { lazy } from "./lazy"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { esc, limitLines, paceRow, planWindows, profileLines } from "../helpers.mjs"
-import { WIZ_ERR } from "../wiz-err.mjs"
+import { WIZ_ERR, TOO_OLD, TOO_OLD_FIX } from "../wiz-err.mjs"
 import { phoneRequest, toLogin } from "./phone-chat.mjs"
 import { loadSetup, setupStore } from "./setup-open"
 import { AgentSignIn, type Login, type SignAct, type SignInAgent } from "./agent-sign-in"
+
+const TooOld = lazy(() => import("./updates-popover"), "TooOld")
 
 type Answer = { status: number; body: any }
 type Api = { usage: () => Promise<Answer>; turns: ((days: number) => Promise<Answer>) | null }
@@ -93,11 +96,12 @@ function useSignIns() {
     void read()
   }
   const card = (e: Entry) => {
-    const error = notes[e.id]?.error, [cause, fix] = error ? (WIZ_ERR as Record<string, string[]>)[error] || ["That did not work (" + error + ").", "Try again."] : []
+    const error = notes[e.id]?.error, detail = notes[e.id]?.detail ?? "", old = TOO_OLD.test(detail), [cause, fix] = error ? (WIZ_ERR as Record<string, string[]>)[error] || ["That did not work (" + error + ").", "Try again."] : []
     return (
       <AgentSignIn key={e.id} slot="usage-sign-in" agent={e} signedIn={e.signedIn} login={e.login} busy={busy} code={code} setCode={setCode}
         onSignIn={(what) => void act(what, e.id)} info={notes[e.id]?.info}>
-        {error && <p role="alert" className="text-xs text-status-interrupted">{cause} {notes[e.id]?.detail && <span className="font-mono">{notes[e.id]?.detail} </span>}{fix}</p>}
+        {error && <p role="alert" className="text-xs text-status-interrupted">{cause} {detail && <span className="font-mono">{detail} </span>}{old ? TOO_OLD_FIX(detail) + "sign in again." : fix}</p>}
+        {old && <React.Suspense fallback={null}><TooOld text={detail} /></React.Suspense>}
       </AgentSignIn>
     )
   }

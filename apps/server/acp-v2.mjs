@@ -22,7 +22,7 @@
 //   the guess at the next message (session_info_update _meta.promptSuggestions) -> passed on, with nothing beside it
 //   a goal, a message's phase, a skill's file (_meta.jetbrains on an update or a listed command), sent to a client that
 //   asks for guesses: dropped. On an approval it stays: chat.mjs askReason reads the reason there
-//   the prompt's echo, Codex's cursor_update (a fork anchor no reader uses), running/requires_action states, session_info_update with only _meta (Codex's thread status,
+//   the prompt's echo, running/requires_action states, session_info_update with only _meta (Codex's thread status,
 //   about eight a turn), sign-in status: dropped. P9 writes the user's message itself, and the sign-in notices
 //   carry the account's email, which must not reach the ledger or a log.
 //
@@ -43,7 +43,7 @@
 // reader above would read both shapes forever, or every old row would be migrated. Either is large, touches the
 // SQL in chat.mjs, ledger.mjs and memory.mjs, and changes nothing the user sees; this one file keeps v2 in one place.
 
-const DROPPED_UPDATES = new Set(['user_message', 'user_message_chunk', 'cursor_update']);
+const DROPPED_UPDATES = new Set(['user_message', 'user_message_chunk']);
 const OUTPUT_CHARS = 20000, OUTPUT_LIVE_CHARS = 2000, OUTPUT_EVERY_MS = 1000;
 // The last n UTF-16 units of a text, never starting with half a surrogate pair.
 const tail = (text, n) => { const t = text.slice(-n); return /^[\uDC00-\uDFFF]/.test(t) ? t.slice(1) : t; };
@@ -118,7 +118,16 @@ export function diffs(item) {
     ...(f.deleted && { deleted: true }), ...(f.from && { from: unquote(f.from) }), ...(f.binary && { binary: true }), ...(f.mode && { mode: f.mode }), hunks: f.hunks } }));
 }
 const content = (list) => Array.isArray(list) ? list.flatMap((item) => (item?.type === 'diff' && item.patch ? diffs(item) : [item])) : list;
-const tool = (call) => (call && Array.isArray(call.content) ? { ...call, content: content(call.content) } : call);
+// codex-acp 2.16.1 titles a call with the command alone but sends its input as "/bin/bash -lc '...'". The input loses the
+// shell here by the adapter's own rule (stripShellPrefix), so a card or tool row does not show the command twice.
+const bare = (command) => {
+  const inner = /^(?:\/(?:[^\s/]+\/)*)?(?:ba|z)?sh\s+-l?c\s+([\s\S]+)$/.exec(command)?.[1];
+  if (!inner) return command;
+  if (/^'[^']*'$/.test(inner)) return inner.slice(1, -1);
+  return /^"(?:[^"\\]|\\[\s\S])*"$/.test(inner) ? inner.slice(1, -1).replace(/\\([$`"\\\n])/g, (_, c) => (c === '\n' ? '' : c)) : inner;
+};
+const tool = (call) => (call ? { ...call, ...(Array.isArray(call.content) && { content: content(call.content) }),
+  ...(typeof call.rawInput?.command === 'string' && { rawInput: { ...call.rawInput, command: bare(call.rawInput.command) } }) } : call);
 
 export function v1Stream(stream) {
   let v2 = false;
@@ -187,12 +196,12 @@ export function v1Stream(stream) {
       const air = clientCapabilities?._meta?.jetbrains?.air, guesses = Array.isArray(air?.capabilities) && !air.capabilities.length;
       // Both versions' fields: an agent that only knows v1 answers 1 and reads its own.
       return { ...message, params: { ...message.params, info: clientInfo ?? { name: 'p9', version: '0' },
-        capabilities: { ...(clientCapabilities?.elicitation && { elicitation: clientCapabilities.elicitation }), ...(guesses && { _meta: { jetbrains: { air } } }) } } };
+        capabilities: { ...(clientCapabilities?.elicitation && { elicitation: clientCapabilities.elicitation }), ...(clientCapabilities?.session && { session: clientCapabilities.session }), ...(guesses && { _meta: { jetbrains: { air } } }) } } };
     }
     if (!v2 || message.id === undefined || !message.method) return message;
     const params = message.params ?? {};
     if (message.method === 'session/prompt') { sent.set(message.id, { prompt: params.sessionId }); turns.set(params.sessionId, { id: message.id, live: false }); }
-    else if (message.method === 'session/new' || message.method === 'session/resume') {
+    else if (message.method === 'session/new' || message.method === 'session/resume' || message.method === 'session/fork') {
       sent.set(message.id, { config: true });
       // v2 names each MCP server's transport; v1 leaves it off a stdio one. Without it codex-acp 2.6.0 refuses the session.
       if (Array.isArray(params.mcpServers)) return { ...message, params: { ...params, mcpServers: params.mcpServers.map((server) => (server.type ? server : { ...server, type: 'stdio' })) } };
@@ -298,7 +307,7 @@ export function v1Stream(stream) {
       // close, resume and list are v2's baseline, so v2 does not list them; v1 code asks before closing.
       return [{ ...message, result: { protocolVersion: r.protocolVersion, agentInfo: r.info, authMethods: r.authMethods ?? [], ...(r._meta && { _meta: r._meta }),
         agentCapabilities: { promptCapabilities: { image: !!session.prompt?.image, embeddedContext: !!session.prompt?.embeddedContext, audio: !!session.prompt?.audio },
-          mcpCapabilities: { http: !!session.mcp?.http, sse: !!session.mcp?.sse }, sessionCapabilities: { close: {}, resume: {}, list: {}, ...(session.systemPrompt && { systemPrompt: session.systemPrompt }) },
+          mcpCapabilities: { http: !!session.mcp?.http, sse: !!session.mcp?.sse }, sessionCapabilities: { close: {}, resume: {}, list: {}, ...(session.systemPrompt && { systemPrompt: session.systemPrompt }), ...(session.fork && { fork: session.fork }) },
           ...(r.capabilities?._meta && { _meta: r.capabilities._meta }) } } }];
     }
     if (!v2) return [message];

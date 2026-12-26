@@ -85,8 +85,8 @@ export function createPrReview({ db, chat, link, linkedRepo, every = 60_000 }) {
       });
     } catch { return []; }
   })).filter((w) => w.number === number && same(w.repo, repo)).map((w) => w.id);
-  // A front chat's back lane is hidden from the user, so it is never a PR's chat.
-  const rows = (ids) => { const own = new Set(ids.filter((id) => UUID.test(id) && !chat.laneOf(id))); return own.size ? once('list', () => chat.list()).filter((c) => own.has(c.id)) : []; }; // last used first
+  // A back lane or a working chat's copy is hidden from the user, so it is never a PR's chat.
+  const rows = (ids) => { const own = new Set(ids.filter((id) => UUID.test(id) && !chat.hidden(id))); return own.size ? once('list', () => chat.list()).filter((c) => own.has(c.id)) : []; }; // last used first
 
   // The chats last seen on a branch, in a project linked to the repository, last used first.
   const onBranch = (repo, branch, archived = false) => rows(once(`${repo} ${archived}`, () => { const ids = new Set(chatsOf(repo, archived)); return ids.size ? link.chatsAt((id) => ids.has(id), archived) : []; }).filter((c) => c.branch === branch).map((c) => c.id));
