@@ -8,6 +8,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { devNull } from 'node:os';
 import { childEnv } from './child-env.mjs';
 import { authority, captureAuthority } from './authority.mjs';
+import { noHints } from './chat-notes.mjs';
 import { quote } from './macro-tools.mjs';
 import { budgetOf, hashOf, phasesOf, planItems } from './sprint-files.mjs';
 
@@ -193,7 +194,7 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
   const logLines = (sprint, n = 20) => (chat.sprintFiles.read(sprint, 'hooks.log') ?? '').split('\n').filter(Boolean).slice(-n);
   const iso = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
   // I3 worker window: what the Sprint View shows under a chat's row (look, in view() below): its folder's branch, head
-  // commit and changed files, the last lines of its notes file and its last reply. The page reads the status every 5 s
+  // commit and changed files, the first lines its notes file has anything on and its last reply. The page reads the status every 5 s
   // while it is open and agents call sprint_status too, so one look per chat is kept LOOK_MS
   // and shared by every read meanwhile (a read during the look waits for it); git is one status call with a timeout,
   // read-only (no optional locks, no hooks, no fsmonitor). A closed sprint answers with its record, so it runs no git.
@@ -208,7 +209,7 @@ export function createHooks({ chat, usage, stateOf, rolesOf, allowed, minute = 6
   async function lookNow(sprint, w) {
     const notes = chat.sprintFiles.read(sprint, `notes/${w.key ?? w.chat}.md`);
     return { git: w.folder ? await gitLook(w.folder) : null,
-      notes: notes === null ? null : { file: `notes/${w.key ?? w.chat}.md`, tail: notes.split('\n').map((l) => l.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trimEnd()).filter((l) => l.trim()).slice(-NOTES_TAIL).map((l) => l.slice(0, LINE)) },
+      notes: notes === null ? null : { file: `notes/${w.key ?? w.chat}.md`, tail: noHints(notes).split('\n').map((l) => l.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trimEnd()).filter((l) => l.trim() && !/^(?:Doing|Next):$/.test(l.trim())).filter((l, i, all) => !/^#+ /.test(l) || (all[i + 1] !== undefined && !/^#+ /.test(all[i + 1]))).slice(0, NOTES_TAIL).map((l) => l.slice(0, LINE)) },
       reply: String(chat.reply?.(w.chat) ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(-REPLY_MAX) || null };
   }
 

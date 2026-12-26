@@ -1,5 +1,5 @@
 // I3 worker window, what it reads (OPEN-ITEMS 6.5, page half, part A): the Sprint View's Details under a chat's row shows
-// its folder's branch, head and changed files, its items, its notes file's last lines and its last reply. The server's
+// its folder's branch, head and changed files, its items, its notes file's first lines and its last reply. The server's
 // part is look on each sprint_status worker (sprint-hooks.mjs view): one git status per chat, kept 15 s (the page reads
 // the status every 5 s), bounded by a timeout, and none for a closed sprint. The page's part is the Sprint page's Details (sprint-view-rules.mjs lookFacts, lookItems).
 import test from 'node:test';
@@ -34,7 +34,7 @@ function rig() {
   git(repo, 'init', '-q', '-b', 'sprint/s/build'); fs.writeFileSync(path.join(repo, 'a.txt'), 'a'); git(repo, 'add', 'a.txt'); git(repo, 'commit', '-qm', 'one');
   fs.writeFileSync(path.join(repo, 'new.txt'), 'n');
   const folders = { [EA]: null, [EB]: repo, [EC]: plain, [ED]: null }, keys = { [EB]: 'build', [EC]: 'docs', [ED]: null };
-  const r = { repo, closed: null, notes: { 'notes/build.md': '# Notes\n\n## Now\n- Doing: B4\n\x1b[31mred\x1b[0m line\n\n' + Array.from({ length: 20 }, (_, i) => `- Log ${i}`).join('\n') + '\n' },
+  const r = { repo, closed: null, notes: { 'notes/build.md': '## Goal\n\n## Now\nDoing: B4\nNext:\n\x1b[31mred\x1b[0m line\n\n## Waiting on\n<!-- what,\nsince when -->\n\n## Decisions\n' + Array.from({ length: 20 }, (_, i) => `- Decision ${i}`).join('\n') + '\n\n## Ideas\n<!-- none -->\n' },
     replies: { [EB]: 'Pushed B4. Done.', [EC]: '' }, gauges: {}, modes: {} };
   const info = (c) => (c in folders ? { title: c.slice(0, 2), provider: 'fake' } : null);
   const chat = { lock: () => ({ on: false }), info, family: () => [{ id: EA }, ...[EB, EC, ED].map((id) => ({ id, parent: EA, key: keys[id] }))], list: () => [],
@@ -51,8 +51,8 @@ test('I3 worker window: sprint_status gives each chat its look: branch, head, ch
   const r = rig(), head = git(r.repo, 'rev-parse', 'HEAD').trim(), b = await r.look(EB);
   assert.deepEqual(b.git, { branch: 'sprint/s/build', head, changed: { count: 1, files: ['new.txt'] } });
   assert.equal(b.notes.file, 'notes/build.md');
-  assert.equal(b.notes.tail.length, 15, 'the last 15 lines that are not empty');
-  assert.equal(b.notes.tail.at(-1), '- Log 19');
+  assert.equal(b.notes.tail.length, 15, 'the first 15 lines that say something');
+  assert.deepEqual([b.notes.tail[0], b.notes.tail[1], b.notes.tail[3], b.notes.tail.at(-1)], ['## Now', 'Doing: B4', '## Decisions', '- Decision 10'], 'no empty heading, hint or empty line');
   assert.equal(r.notes['notes/build.md'].includes('\x1b'), true); assert.equal((await r.hooks.view(EA)).workers.some((w) => JSON.stringify(w.look).includes('\\u001b')), false, 'no control character reaches the page');
   assert.equal(b.reply, 'Pushed B4. Done.', 'a line separator in a reply is a space');
   const c = await r.look(EC), d = await r.look(ED);

@@ -212,15 +212,17 @@ const FRONT = {
 type Prompt = { text: string; shipped: string; changed: boolean }
 type FrontNow = { on: boolean; wake?: boolean; name: string; prompts?: Record<string, Prompt>; has?: string | null; max?: number; machine?: string; machineId?: string; unseen?: boolean }
 // Text typed and not saved, kept on this device per machine (its id: a rename keeps it) and prompt, so closing the popover or P9 loses none of it.
-const draftKey = (front: FrontNow, kind: string) => `p9-prompt-draft:${front.machineId ?? ""}:${kind}`
+const draftKey = (front: Pick<FrontNow, "machineId">, kind: string) => `p9-prompt-draft:${front.machineId ?? ""}:${kind}`
 const draftOf = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
 const keepDraft = (key: string, text: string | null) => { try { if (text === null) localStorage.removeItem(key); else localStorage.setItem(key, text) } catch { /* storage off: the text lasts as long as this page */ } }
 // One prompt's button and its popover: the text to edit, Save, Reset to the shipped one, and the open chat's Reload.
-function PromptEdit({ kind, front, save, reload, read }: { kind: string; front: FrontNow; save: (kind: string, text: string | null) => Promise<boolean>; reload: () => Promise<boolean>; read: () => void }) {
+// bad: why a text can't be saved. children: more to read under the text.
+function PromptEdit({ kind, front, save, reload, read, label = FRONT.prompts[kind](front.name), reach = FRONT.reach[kind](front.name), bad, children }: { kind: string; front: Pick<FrontNow, "name" | "prompts" | "has" | "max" | "machine" | "machineId" | "unseen">; save: (kind: string, text: string | null) => Promise<boolean>; reload?: () => Promise<boolean>; read: () => void; label?: string; reach?: string; bad?: (text: string) => string; children?: React.ReactNode }) {
   const prompt = front.prompts![kind], name = front.name, key = draftKey(front, kind)
   const [open, setOpen] = React.useState(false), [busy, setBusy] = React.useState(false), [failed, setFailed] = React.useState("")
   const [draft, setDraft] = React.useState(() => draftOf(key)) // null: nothing typed since the last save
   const dirty = draft !== null && draft !== prompt.text, text = draft ?? prompt.text, over = front.max !== undefined && text.length > front.max
+  const wrong = failed || (over ? FRONT.long(text.length, front.max!) : bad?.(text))
   const has = kind === "front" ? front.has : null
   const type = (t: string | null) => { setDraft(t); keepDraft(key, t === prompt.text ? null : t); setFailed("") }
   const act = async (what: () => Promise<boolean>, no: string) => { setBusy(true); setFailed(""); const ok = await what(); setBusy(false); if (!ok) setFailed(no); return ok }
@@ -236,24 +238,25 @@ function PromptEdit({ kind, front, save, reload, read }: { kind: string; front: 
   return (
     <Popover open={open} onOpenChange={(o) => { if (!busy) setOpen(o) }}>
       <PopoverTrigger render={<Button type="button" variant="outline" size="xs" data-slot="settings-front-prompt" data-prompt={kind} />}>
-        {FRONT.prompts[kind](name)}{dirty ? " (not saved)" : prompt.changed && " (edited)"}
+        {label}{dirty ? " (not saved)" : prompt.changed && " (edited)"}
       </PopoverTrigger>
-      {/* As tall as the screen at most, and on it even when a keyboard hides its button (sticky): the text shrinks and scrolls, so the buttons always show. */}
-      <PopoverContent align="start" sticky data-slot="front-prompt-pop" className="max-h-(--available-height) w-[min(36rem,calc(100vw-2rem))] gap-2 overflow-y-auto p-2">
+      {/* As tall as the screen at most, and on it even when a keyboard hides its button (sticky): the text shrinks and scrolls, so the buttons always show. Its side margins centre it on a phone. */}
+      <PopoverContent align="start" sticky data-slot="front-prompt-pop" className="max-h-(--available-height) w-[min(36rem,calc(100vw-2rem))] gap-2 overflow-y-auto p-2 max-sm:mx-2.75">
         {front.machine && <p data-slot="front-prompt-machine" className="text-xs">{FRONT.where(front.machine)}</p>}
-        <p className="text-xs text-muted-foreground">{FRONT.reach[kind](name)}{prompt.changed && ' ' + FRONT.changed}</p>
-        <Textarea rows={14} value={text} disabled={busy} aria-label={FRONT.prompts[kind](name)} onChange={(e) => type(e.target.value)} className="min-h-24 font-mono text-xs" />
-        {(failed || over) && <p role="alert" className="text-xs text-destructive">{failed || FRONT.long(text.length, front.max!)}</p>}
+        <p className="text-xs text-muted-foreground">{reach}{prompt.changed && ' ' + FRONT.changed}</p>
+        <Textarea rows={14} value={text} disabled={busy} aria-label={label} onChange={(e) => type(e.target.value)} className="min-h-24 font-mono text-xs" />
+        {wrong && <p role="alert" className="text-xs text-destructive">{wrong}</p>}
         {dirty && <p role="status" data-slot="front-prompt-unsaved" className="text-xs">{FRONT.unsaved}</p>}
+        {children}
         <div className="flex flex-wrap justify-end gap-1.5">
           <Button type="button" variant="ghost" size="xs" disabled={busy || (!prompt.changed && text === prompt.shipped)} data-slot="front-prompt-reset" onClick={() => go(null)}>Reset to default</Button>
           {dirty ? <Button type="button" variant="ghost" size="xs" disabled={busy} data-slot="front-prompt-discard" onClick={() => type(null)}>Discard</Button>
             : <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => setOpen(false)}>Close</Button>}
-          <Button type="button" size="xs" disabled={busy || !text.trim() || !dirty || over} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
+          <Button type="button" size="xs" disabled={busy || !text.trim() || !dirty || over || !!bad?.(text)} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
         </div>
         {has && FRONT.has[has] && <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
           <p role="status" data-slot="front-prompt-has" data-has={has} className="text-xs text-muted-foreground">{(dirty && FRONT.has[has + "Unsaved"] || front.unseen && FRONT.has[has + "Unseen"] || FRONT.has[has])(name)}</p>
-          {(has === "old" || has === "waiting") && <Button type="button" variant="outline" size="xs" disabled={busy || has === "waiting"} data-slot="front-prompt-reload" onClick={() => act(reload, FRONT.notReloaded)}>{has === "waiting" ? "Waiting…" : `Reload ${name}`}</Button>}
+          {(has === "old" || has === "waiting") && <Button type="button" variant="outline" size="xs" disabled={busy || has === "waiting"} data-slot="front-prompt-reload" onClick={() => act(reload!, FRONT.notReloaded)}>{has === "waiting" ? "Waiting…" : `Reload ${name}`}</Button>}
         </div>}
       </PopoverContent>
     </Popover>
@@ -290,6 +293,47 @@ function Front() {
     </div>}
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
+}
+
+// The notes file every chat's agent keeps (the daemon's GET and POST /chat-notes): its switch, and every line P9 adds for it.
+const KEEP = {
+  on: "Each chat's agent keeps one short file of what is true now: the goal, what is next, what you decided. It reads that file after its context is compacted, or when a new agent takes over. P9 makes no extra AI call and writes nothing in your folders. An agent that asks before it edits files asks for this one too. Off: no new files or reminders; existing files stay.",
+  text: 'What every chat is told',
+  reach: "Added to each chat's instructions. {file} stands for the chat's own notes file. An edit reaches a chat at its next start.",
+  noFile: "This text can't be saved without {file}: the agent would not know which file is its own.",
+  lines: 'P9 also sends these, each only when it is true:',
+  none: 'Keep notes for every chat: the P9 this window is on does not have it yet.',
+  failed: 'Keep notes for every chat: P9 did not answer. Open Settings again to retry.',
+}
+type Keep = Prompt & { on: boolean; lines: string[]; max: number; machine?: string; machineId?: string }
+const keepCall = (body: { on?: boolean; text?: string | null } = {}): Promise<any> => ownCall("chatNotes", body)
+function KeepNotes() {
+  const [keep, setKeep] = React.useState<Keep | null>(null), [note, setNote] = React.useState("")
+  // A read that a save overtook is dropped: its answer may be from before the save.
+  const saves = React.useRef(0)
+  const read = async () => {
+    const at = saves.current, r = await keepCall().catch(() => null)
+    if (at !== saves.current) return
+    if (r?.status === 200) setKeep(r.body); else if (!keep) setNote(r?.status === 404 ? KEEP.none : KEEP.failed)
+  }
+  React.useEffect(() => { void read() }, [])
+  const change = async (body: { on?: boolean; text?: string | null }) => {
+    saves.current++
+    const r = await keepCall(body).catch(() => null)
+    saves.current++
+    if (r?.status === 200) { setKeep(r.body); setNote("") }
+    return r?.status === 200
+  }
+  const turn = async (on: boolean) => { if (!await change({ on })) setNote(CHATS.notSaved) } // the popover says its own failed save
+  return <div data-slot="settings-notes">
+    <Box title="Keep notes for every chat" note={KEEP.on} on={keep?.on === true} busy={keep === null} change={turn} />
+    {keep?.on && <div className="pb-2">
+      <PromptEdit kind="notes" label={KEEP.text} reach={KEEP.reach} front={{ ...keep, name: "", prompts: { notes: keep } }} save={(_, text) => change({ text })} read={() => void read()} bad={(text) => (text.includes("{file}") ? "" : KEEP.noFile)}>
+        <div data-slot="notes-lines" className="text-xs text-muted-foreground">{KEEP.lines}<ul className="list-disc pl-4">{keep.lines.map((line) => <li key={line}>{line}</li>)}</ul></div>
+      </PromptEdit>
+    </div>}
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </div>
 }
 
 type Archive = { hours: number; choices: number[]; days?: number; dayChoices?: number[]; archived?: number }
@@ -358,6 +402,7 @@ function Chats() {
       </Row>
       <LimitResume />
       <NextMessage />
+      <KeepNotes />
       <Asks />
       <Workers />
       <Front />
