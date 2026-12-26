@@ -279,7 +279,7 @@ test('/next side panel: a merge refused while another tab is in front is said', 
   await page.waitForFunction(() => window.mergeAnswer);
   await file('notes.md'); await fileTextIs(page, 'first\nsecond\n');
   await page.evaluate(() => window.mergeAnswer({ status: 409, body: { error: 'pr-moved' } }));
-  await page.locator('[data-slot="toast"]').getByText('Pull request #13 was not merged').first().waitFor({ timeout: 5000 });
+  await page.locator('[data-slot="toast"]').getByText('Pull request #13: merge not confirmed').first().waitFor({ timeout: 5000 });
   assert.deepEqual(errors, []);
 });
 
@@ -295,5 +295,10 @@ test('/next side panel: Files keeps the folder it shows and its search behind an
   await panel.locator('[data-tab="tree"]').click(); await files.waitFor(); await page.waitForTimeout(300);
   assert.equal(await search.inputValue(), 'app', 'the search');
   await search.fill(''); await tried.waitFor({ timeout: 5000 }); // the folder, still open
+  // Closed by hand, it stays closed.
+  await files.locator('[data-dir="lib"]').click(); await tried.waitFor({ state: 'detached' });
+  await panel.locator('[data-tab="file:notes.md"]').click(); await fileTextIs(page, 'first\nsecond\n');
+  await panel.locator('[data-tab="tree"]').click(); await files.waitFor(); await page.waitForTimeout(300);
+  assert.equal(await tried.count(), 0, 'the folder closed by hand');
   assert.deepEqual(errors, []);
 });

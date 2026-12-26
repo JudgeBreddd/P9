@@ -779,6 +779,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
   const [shown, show] = useShown(openAt)
   const [query, setQuery] = useKept("tree-query", "")
   const [did, setDid] = useKept<typeof shown>("tree-shown", null)
+  const back = React.useRef(did) // the folder already shown when a tab comes back: the tree keeps it as it was left, closed too
   React.useEffect(() => { if (shown && shown !== did) { setDid(shown); setScope("workspace"); setQuery("") } }, [shown]) // a search would hide the folder's files
   const [openName, setOpenName] = React.useState<string | null>(null)
   const [sending, setSending] = React.useState(false), [reads, setReads] = React.useState(0)
@@ -810,7 +811,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
       <Input value={query} onChange={(e) => setQuery(e.target.value)} ref={findRef} placeholder="Search files..." aria-label="Search files" className="h-7 rounded-lg border-border bg-card px-2 text-xs" />
       <p data-slot="files-where" className="truncate font-mono text-xs text-muted-foreground" title={label}>{label}</p>
       <div data-keep-scroll className={cn("next-scroll next-fade-b flex flex-col overflow-y-auto pb-5", inTab ? "min-h-0 flex-1" : "max-h-64")}>
-        {files ? <FileTree key={root + "\0" + (shown?.n ?? "")} reread={reads} files={files} root={root} query={query} current={openName} onOpen={open} opened={scope === "workspace" ? shown?.dir : undefined} show={show} />
+        {files ? <FileTree key={root + "\0" + (shown?.n ?? "")} reread={reads} files={files} root={root} query={query} current={openName} onOpen={open} opened={scope === "workspace" && shown !== back.current ? shown?.dir : undefined} show={show} />
           : <p className="text-xs text-muted-foreground">Files open in the P9 desktop app.</p>}
       </div>
     </div>
