@@ -252,3 +252,21 @@ test("/next Library: a linked machine's archived project keeps its own macros an
   await page.locator('[data-slot="jobs"]').getByRole('button', { name: 'Project' }).or(page.locator('[data-slot="jobs"]').getByRole('combobox', { name: 'Project' })).getByText(/^Barn/).waitFor();
   assert.deepEqual(errors, []);
 });
+
+for (const phone of [false, true]) test(`/next Library: a schedule that was not sent says why in red, and every tab wears the same colour when it is the one open, by ${phone ? 'touch' : 'mouse'}`, { timeout: 90000 }, async (t) => {
+  const w = world(); w.jobs[0].last = '2026-12-03T15:00:00.000Z not sent: agent-not-installed (Claude is not installed on this machine)'; w.prompts[0].last = '2026-12-03T15:00:00.000Z sent';
+  const { page, lib, press, opener, tab, row, errors, fits, shot, settled } = await open(t, { w, phone });
+  await press(opener); await press(tab('schedules'));
+  const why = row('Morning digest').getByText('not sent: agent-not-installed (Claude is not installed on this machine)', { exact: false }).last(); await why.waitFor();
+  const red = await page.evaluate(() => { const el = document.body.appendChild(document.createElement('i')); el.className = 'text-destructive'; const c = getComputedStyle(el).color; el.remove(); return c; });
+  const reds = (r) => r.locator('*').evaluateAll((all, c) => all.filter((el) => getComputedStyle(el).color === c).map((el) => el.textContent), red);
+  assert.match((await reds(row('Morning digest'))).join(), /not sent: agent-not-installed/); assert.deepEqual(await reds(row('Check the frost warning')), [], 'one that was sent has red in it');
+  await press(row('Morning digest').getByRole('button').first()); // the row's own line is cut on a phone: opened, it has all of it
+  const whole = lib.locator('[data-slot="library-open"] .text-destructive'); await whole.waitFor();
+  assert.ok(await whole.evaluate((el) => { const r = el.getBoundingClientRect(), b = el.parentElement.getBoundingClientRect(); return getComputedStyle(el).whiteSpace !== 'nowrap' && r.left >= b.left && r.right <= b.right; }), 'the reason is cut off');
+  await fits(); await shot('failed');
+  const worn = [];
+  for (const id of ['projects', 'schedules', 'macros', 'skills']) { await press(tab(id)); await page.mouse.move(1, 1); await page.waitForTimeout(400); await settled(); worn.push(await tab(id).evaluate((el) => { const s = getComputedStyle(el); return s.color + ' ' + s.backgroundColor; })); } // 400 ms: the fade's own time, and more
+  assert.equal(new Set(worn).size, 1, 'the open tab differs: ' + worn.join(' | '));
+  assert.deepEqual(errors, []);
+});

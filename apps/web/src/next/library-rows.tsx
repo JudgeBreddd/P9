@@ -258,6 +258,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
       {err && <p role="alert" className="pb-1 pl-7 text-xs text-destructive">{err}</p>}
       {open && (
         <div data-slot="library-open" className="flex flex-col gap-2 pt-1 pr-1 pb-3 pl-7 text-xs">
+          {x.bad && <span className="text-destructive wrap-anywhere">{x.bad}</span>}
           {body(x) && <pre tabIndex={0} className="max-h-72 overflow-auto font-mono whitespace-pre-wrap text-foreground wrap-anywhere">{body(x)}</pre>}
           <span className="text-muted-foreground wrap-anywhere">{x.kind === "macro" ? [x.raw.kind === "prompt" ? "Prompt" : "Command", x.raw.key, x.raw.url, x.raw.args?.length && `asks for ${x.raw.args.length} ${x.raw.args.length === 1 ? "input" : "inputs"}`, x.last && "run last"].filter(Boolean).join(" · ")
             : x.kind === "job" ? [x.line, x.raw.start.provider, x.raw.start.model, x.raw.start.effort, x.raw.start.mode].filter(Boolean).join(" · ")
