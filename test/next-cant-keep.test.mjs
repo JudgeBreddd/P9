@@ -1,5 +1,7 @@
 // Every box in /next that takes real writing either keeps its words over an update's restart or names them first
 // (phone-chat.mjs cantKeep). A new box, or a file that stops naming its words, fails here until it is looked at.
+// It counts boxes and looks for one naming call per file, so it does not prove that every box is covered: a file can name one
+// box and miss another, or miss words kept after their box closed. Tests that push the update question prove those.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -14,7 +16,7 @@ const SAFE = {
   'sprint-setup.tsx': [1, 'saves on leaving the box'],
   'agent-sign-in.tsx': [1, 'a code from the browser, asked for again'],
 };
-// file: boxes, all named by that file. NextApp names ask-block's; its own are the quote's comment and a queued message's edit.
+// file: boxes, all named by that file. NextApp names ask-block's; its own are the quote's comment and a queued message's edit (from the store).
 const NAMED = {
   'NextApp.tsx': 2,
   'anymouse.tsx': 1,
