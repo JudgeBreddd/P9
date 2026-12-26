@@ -2004,9 +2004,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const chatShown = snap.focus === "dev" && !isPhone ? devChat : snap.focus === "chat"
   const threadShown = chatShown && !page && !projectPage // a page drawn in the scroller keeps its own place
   // An empty chat greets; on a desktop its message box waits in the middle, under the greeting.
-  const emptyChat = isLive && !!activeChat && !activeChat.loading && !activeChat.loadError && !activeChat.more && !messageCount
-  const boxMiddle = emptyChat && threadShown && isDesktop && !isPhone
-  const { greeting, dock: dockRef } = useWelcome(activeChat?.id ?? "", emptyChat, boxMiddle, movedRef.current)
+  const { empty: emptyChat, middle: boxMiddle, greeting, dock: dockRef } = useWelcome(activeChat?.id ?? "", messageCount,
+    isLive && !!activeChat && !activeChat.loading && !activeChat.loadError && !activeChat.more, !!activeChat?.loading, threadShown && isDesktop && !isPhone, movedRef.current)
   React.useLayoutEffect(() => {
     followRef.current = true
     setFarUp(false)
@@ -3432,7 +3431,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         </div>
 
         {/* Reading column with stable scrollbar gutters and top/bottom gradient fade */}
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div className={cn("relative flex min-h-0 flex-1 flex-col", boxMiddle && "basis-48")}>
           <div
             data-slot="thread-fade-top"
             aria-hidden="true"
@@ -3923,8 +3922,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 ) : null
               })()}
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
-                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
-              {(liveError || !liveReady || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
+                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending….
+                  A chat known to be empty has nothing to load, so its box in the middle stays put. */}
+              {(liveError || !liveReady || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
                   {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
                 </div>
@@ -4201,8 +4201,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </div>
           </div>
         )}
-        {/* As much room under the box as over it. */}
-        {boxMiddle && <div aria-hidden="true" className="flex-1" />}
+        {/* As much room under the box as over it; in a short window this gives way first, so the greeting stays in sight. */}
+        {boxMiddle && <div aria-hidden="true" className="shrink-[999] grow basis-48" />}
       </main>
       {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
 
