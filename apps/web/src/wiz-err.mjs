@@ -1,5 +1,8 @@
 // Each error a Setup step, a restart or a repair can get back, as [cause, fix]. Its own module so /next shares the words
 // without the old Settings code.
+// A refusal's detail that names a program too old for P9 (deps.mjs agentCli): the screen draws Update (updates-popover.tsx TooOld).
+export const TOO_OLD = / is too old for P9, which needs /;
+export const TOO_OLD_FIX = (detail) => 'Press Update' + (/ in a terminal: /.test(detail) ? ', and run the command shown above in a terminal' : '') + ', then ';
 export const WIZ_ERR = {
   'daemon-unavailable': ["P9's background service is not answering.", 'It restarts on its own. Retry in a few seconds.'],
   'daemon-outdated': ["P9's background service is older than this app, so it does not have this step.", 'Update P9 where its background service runs (or restart that service after an update), then try again.'],

@@ -170,15 +170,15 @@ export function setupRoutes(outer) {
   // own Claude Code or Codex), so the answer is that nothing needed fetching, not a 404 it would show as a failed download.
   outer.app.post('/setup/agents-fetch', (c) => outer.reply(c, { status: 200, fetched: [] }));
   // The wizard's Continue for the agents the user picked, one boolean per catalog agent: each picked agent's own
-  // program must be installed (and say its version; for Claude and Codex, new enough). P9 installs none; a missing or old one is named with
-  // its official install or update command (deps.mjs agentCli), which the user runs.
+  // program must be installed (and say its version; for Claude and Codex, new enough). P9 installs none; a missing one is named with
+  // its official install command (deps.mjs agentCli), which the user runs. A too-old one gets the wizard's Update button.
   outer.app.post('/setup/agents', async (c) => {
     const body = await outer.json(c);
     if (!picked(body)) return outer.reply(c, { status: 400, error: 'request-refused' });
     const checks = await Promise.all(AGENTS.filter((agent) => body[agent]).map(async (agent) => [agent,
       await agentCli(agent)]));
     const missing = checks.filter(([, check]) => check.error);
-    if (missing.length) return outer.reply(c, { status: 409, error: 'agents-not-installed', detail: missing.map(([, check]) => check.message).join(' ') });
+    if (missing.length) return outer.reply(c, { status: 409, error: 'agents-not-installed', detail: missing.map(([, check]) => check.short ?? check.message).join(' ') });
     return outer.reply(c, { status: 200, installed: checks.map(([agent]) => agent) });
   });
   // The Updates popover and p9 doctor: each agent program P9 runs (Claude Code, Codex, Antigravity), its version here, the newest,
@@ -190,7 +190,7 @@ export function setupRoutes(outer) {
   const program = async (agent, phone, ask) => {
     const [cli, latest] = await Promise.all([agentCli(agent), ask ? latestCli(agent) : null]);
     const name = CATALOG.find((a) => a.id === agent).name;
-    const message = cli.short ?? (phone ? pathless(cli) : cli.message ?? null);
+    const message = phone ? pathless(cli) : cli.short ?? cli.message ?? null;
     return { id: agent, name, version: cli.version ?? null, latest, error: cli.error ?? null, message,
       install: process.platform === 'win32' ? CLI_OF[agent].installWindows : CLI_OF[agent].install, update: CLI_OF[agent].update };
   };
