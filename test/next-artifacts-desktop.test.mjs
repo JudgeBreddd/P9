@@ -102,6 +102,30 @@ test('/next desktop: the six artifact types render in the sandboxed frame', { ti
   assert.ok(shown > 0 && drawn <= shown * 1.1, `drawn ${drawn} px wide, shown ${shown}`);
 });
 
+test('/next desktop: a Mermaid diagram takes P9\'s colours, and label tags Mermaid would show as typed are taken out', { timeout: 120000 }, async (t) => {
+  const { page, send } = await open(t);
+  // The colours drawn in a diagram, as the browser computes them, for fills and strokes.
+  const colours = (f) => f.locator('pre.mermaid svg').evaluate((el) => [...new Set([...el.querySelectorAll('*')].flatMap((n) => [getComputedStyle(n).fill, getComputedStyle(n).stroke]))]);
+  const draw = async (text) => { const f = await send(text); await f.locator('pre.mermaid svg').waitFor({ timeout: 15000 }); return f; };
+  const css = (f, value) => f.locator('body').evaluate((el, v) => { const d = document.createElement('i'); d.style.color = v; el.append(d); const c = getComputedStyle(d).color; d.remove(); return c; }, value);
+  for (const dark of [true, false]) {
+    const mode = dark ? 'dark' : 'light';
+    await page.emulateMedia({ colorScheme: mode }); await page.evaluate((on) => document.documentElement.classList.toggle('dark', on), dark);
+    const gantt = await draw(`${mode} plan:\n${F}mermaid artifact panel Plan ${mode}\ngantt\n  dateFormat YYYY-MM-DD\n  Code :done, a1, 2026-12-01, 10d\n  Review :active, after a1, 5d\n${F}`);
+    const seen = await colours(gantt);
+    for (const want of ['var(--p9-blue)', `color-mix(in srgb, var(--p9-blue) ${dark ? '60%, black' : '35%, white'})`]) assert.ok(seen.includes(await css(gantt, want)), `${mode} gantt: ${want} in ${seen}`);
+    const er = await draw(`${mode} data:\n${F}mermaid artifact panel Data ${mode}\nerDiagram\n  CHAT ||--o{ MESSAGE : has\n${F}`);
+    assert.deepEqual(await er.locator('pre.mermaid svg circle').evaluateAll((all) => [...new Set(all.map((c) => getComputedStyle(c).fill))]), [dark ? 'rgb(31, 32, 32)' : 'rgb(236, 236, 255)']);
+    const pie = await colours(await draw(`${mode} time:\n${F}mermaid artifact panel Time ${mode}\npie\n  "Build" : 60\n  "Test" : 40\n${F}`));
+    assert.equal(pie.includes('rgb(85, 91, 99)'), dark); assert.ok(!pie.includes('rgb(11, 0, 0)'));
+  }
+  const tags = await draw(`tags:\n${F}mermaid artifact panel Tags\nflowchart LR\n  A["<span style='color:red'>One</span> <code>two()</code>"] --> B["Steps<ul><li>first</li><li>second</li></ul>"]\n${F}`);
+  const said = await tags.locator('pre.mermaid svg').textContent();
+  assert.match(said, /One two\(\).*Steps.*first.*second/s); assert.doesNotMatch(said, /[<>]|firstsecond.*li/);
+  const types = await draw(`types:\n${F}mermaid artifact panel Types\nclassDiagram\n  class Chat {\n    +List<String> names\n  }\n${F}`);
+  assert.match(await types.locator('pre.mermaid svg').textContent(), /List<String> names/);
+});
+
 // The frame's CSP lets inline scripts run (an HTML artifact needs them), so what keeps a diagram's text from running code is
 // Mermaid itself, at the securityLevel P9 sets. The diagram below asks for a looser one twice.
 test('/next desktop: a Mermaid diagram cannot run code or loosen its own security level', { timeout: 120000 }, async (t) => {
@@ -115,6 +139,7 @@ config:
 flowchart LR
   A["Ask <img src=x onerror='window.ran=1'><script>window.ran=1</script>"] --> B[Build] --> C[Check] --> D[Docs]
   A --> E["<iframe srcdoc='<script>parent.ran=1</script>'></iframe>End"]
+  D --> F["<scr<span>ipt>window.ran=1</scr<span>ipt><im<code>g src=x onerror='window.ran=1'>Last"]
   click B "javascript:window.ran=1"
   click C call pwn()
   click D href "https://example.com/docs"
