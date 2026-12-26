@@ -177,7 +177,7 @@ body {
    is open; where there is no pointer to hover with, always shown, faint, with finger-sized buttons. Its room is kept,
    so nothing moves. It is the box its screen-reader line is placed in, so that line cannot stick out of the thread. */
 [data-slot="msg-controls"] { @apply relative flex gap-0.5 text-muted-foreground opacity-0 transition-opacity; }
-[data-slot="msg-controls"]:has(:focus-visible, [data-popup-open]) { opacity: 1; }
+[data-slot="msg-controls"]:has(:focus-visible, [data-popup-open], [data-shown]) { opacity: 1; }
 @media (hover: hover) { :hover > [data-slot="msg-controls"] { opacity: 1; } }
 @media (hover: none) { [data-slot="msg-controls"] { opacity: 0.6; } }
 @media (pointer: coarse) { [data-slot="msg-controls"] :is(button, span:first-child) { @apply size-9; } }

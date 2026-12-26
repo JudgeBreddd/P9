@@ -132,7 +132,7 @@ export function computer({ state, from = 'the default', platform = process.platf
       { timeout: 10000 }, (error, stdout) => resolve(error ? '' : stdout.trimEnd()))),
     // The server's own setup check (workspace, settings, sign-ins, programs): the doctor reads it instead of redoing it.
     setup: () => daemonRequest(state, 'GET', '/setup', undefined, undefined, 8000).then((r) => r.body?.workspace ? r.body : null, () => null),
-    // The agents' own programs (Claude Code, Codex), as the Updates popover reads them: version, npm's newest, the commands.
+    // The agents' own programs (Claude Code, Codex, Antigravity), as the Updates popover reads them: version, the newest, the commands.
     programs: () => daemonRequest(state, 'GET', '/setup/programs', undefined, undefined, 30000).then((r) => (r.status === 200 ? r.body.programs : null), () => null),
     // Server mode: is a P9 on that host (ssh with keys or an agent only, 8 s at most; remote.mjs's own probe).
     probe: (host) => probeServer(host),
