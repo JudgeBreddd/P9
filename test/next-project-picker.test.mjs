@@ -1,5 +1,6 @@
 // The sidebar's project picker: the button beside a project opens its page with no chat of it open, by mouse and by
 // keyboard, and picking the row still only filters. The phone's half is in next-phone.test.mjs.
+// Also the name and description boxes at the top of that page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDist } from './next-live-shared.mjs';
@@ -138,4 +139,81 @@ test('/next: the project picker keeps its order after a search, tells two projec
   await page.getByText('Made elsewhere').first().waitFor();
   assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Kitchen');
   assert.equal(await page.locator('[data-slot="steps-button"], [data-slot="phone-button"], [data-slot="notes-button"], [data-slot="send-remote"]').count(), 0, 'no chat button beside the project\'s name');
+});
+
+test('/next: a project\'s description keeps its line breaks, takes 4,000 characters, waits for a composing keyboard, and shows in full without field-sizing', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const lines = 'Beds by the fence\n\n  - beans\n  - peas', long = 'Plans and notes for the vegetable garden. '.repeat(12).trim();
+  const bad = []; // every fault, so one run shows them all
+  const check = (ok, what) => { if (!ok) bad.push(what); };
+  const open = async (about, old = false) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', (e) => bad.push('page error: ' + e.message));
+    await page.addInitScript(({ about, old }) => {
+      if (old) { const real = CSS.supports.bind(CSS); CSS.supports = (...a) => !a.join(':').includes('field-sizing') && real(...a); }
+      const project = { id: 'p1', name: 'Garden', about, archived: false, work: { kind: 'p9', folder: null }, found: true, agentFiles: [], instructions: '', files: [], sprints: [] };
+      window.saves = [];
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [project] } };
+        if (action === 'project') return { status: 200, body: { project: { ...project } } };
+        if (action === 'updateProject') { const { id, op, ...fields } = body; window.saves.push(fields); Object.assign(project, fields); return { status: 200, body: { project: { ...project } } }; }
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
+        return new Promise(() => {});
+      } };
+    }, { about, old });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    if (old) await page.addStyleTag({ content: 'textarea { field-sizing: fixed !important }' }); // iOS before 26.2
+    await page.getByRole('button', { name: 'Switch project' }).click({ timeout: 15000 });
+    await page.getByRole('button', { name: "Open Garden's page", exact: true }).click();
+    const box = page.getByLabel('What it is about');
+    await page.waitForFunction((v) => document.querySelector('[aria-label="What it is about"]')?.value === v, about);
+    return { page, box, saves: () => page.evaluate(() => window.saves), here: () => box.evaluate((el) => document.activeElement === el) };
+  };
+
+  // 1. A visit saves nothing; an edit keeps the breaks.
+  {
+    const { page, box, saves, here } = await open(lines);
+    await box.focus(); await box.blur(); await page.waitForTimeout(300);
+    check(!(await saves()).length, 'a visit saved ' + JSON.stringify(await saves()));
+    await box.fill(lines + ' '); await box.fill(lines + '\n  - kale '); await box.press('Enter');
+    await page.waitForFunction(() => window.saves.length); await page.waitForTimeout(300);
+    check((await saves()).at(-1).about === lines + '\n  - kale', 'an edit saved ' + JSON.stringify((await saves()).at(-1)));
+    // 3. Enter that accepts a composed word is the keyboard's: Chromium marks it isComposing, Safari only keyCode 229.
+    for (const [label, how] of [['What it is about', { isComposing: true }], ['What it is about', { keyCode: 229 }], ['Project name', { isComposing: true }]]) {
+      const el = page.getByLabel(label); await el.focus();
+      await el.evaluate((n, how) => n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...how })), how);
+      check(await el.evaluate((n) => document.activeElement === n), `Enter while composing left ${label} (${JSON.stringify(how)})`);
+    }
+    await box.focus(); await box.press('Enter');
+    check(!(await here()), 'a plain Enter still leaves the box');
+    await page.close();
+  }
+  // 2. More can be typed past 400 characters.
+  {
+    const { page, box } = await open(long);
+    assert.ok(long.length > 400);
+    await box.press('ControlOrMeta+End'); await box.pressSequentially(' More.');
+    check(await box.inputValue() === long + ' More.', `typing at ${long.length} characters added nothing`);
+    check(await box.getAttribute('maxlength') === '4000', 'the limit is New project\'s and the server\'s');
+    await page.close();
+  }
+  // 4. No field-sizing: the box is as tall as its text, as it is typed and as the page narrows; empty is one line.
+  {
+    const { page, box } = await open(long, true);
+    const at = () => box.evaluate((el) => ({ sizing: getComputedStyle(el).fieldSizing, hidden: el.scrollHeight - el.clientHeight, tall: el.clientHeight }));
+    for (const width of [1440, 390, 360]) {
+      await page.setViewportSize({ width, height: 844 }); await page.waitForTimeout(400);
+      const d = await at();
+      assert.equal(d.sizing, 'fixed', 'the box really has no field-sizing here');
+      check(d.hidden <= 0, `without field-sizing, ${d.hidden}px hidden at ${width}`);
+    }
+    await box.fill(long + ' ' + long);
+    check((await at()).hidden <= 0, 'without field-sizing, typed text is hidden');
+    await box.fill('');
+    check((await at()).tall < 30, 'without field-sizing, an empty box is ' + (await at()).tall + 'px tall');
+    await page.close();
+  }
+  assert.deepEqual(bad, []);
 });

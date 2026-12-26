@@ -85,16 +85,28 @@ function Field({ label, value, placeholder, max = 400, wrap, onSave, className }
   value: string
   placeholder?: string
   max?: number
-  wrap?: boolean // grows to show all of a long value
+  wrap?: boolean // grows to show all of a long value, and keeps its line breaks
   onSave: (v: string) => Promise<boolean>
   className: string
 }) {
   const [v, setV] = React.useState(value)
   const skip = React.useRef(false)
   React.useEffect(() => setV(value), [value])
+  // iOS before 26.2 has no field-sizing, which is what grows the kit's text area: there the box is set to its text's height.
+  const box = React.useRef<HTMLElement | null>(null)
+  React.useLayoutEffect(() => {
+    const el = box.current
+    if (!wrap || !el || CSS.supports("field-sizing", "content")) return
+    const fit = () => { el.style.height = "0"; el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px` }
+    fit()
+    const seen = new ResizeObserver(fit) // a new width wraps it anew
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [wrap, v])
   const Box = wrap ? Textarea : Input
   return (
     <Box
+      ref={(el: HTMLElement | null) => { box.current = el }}
       data-slot="inline-edit" // text until hovered or focused, not the kit's filled field
       aria-label={label}
       title="Click to edit"
@@ -103,12 +115,13 @@ function Field({ label, value, placeholder, max = 400, wrap, onSave, className }
       value={v}
       onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV(e.currentTarget.value)}
       onKeyDown={(e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return // the keyboard's own key: it takes or drops the word (229: Safari)
         if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur() }
         if (e.key === "Escape") { e.stopPropagation(); skip.current = true; setV(value); e.currentTarget.blur() }
       }}
       onBlur={async () => {
         if (skip.current) { skip.current = false; return }
-        const tidy = v.replace(/\s+/g, " ").trim()
+        const tidy = v === value ? v : wrap ? v.trim() : v.replace(/\s+/g, " ").trim()
         setV(tidy)
         if (!(await onSave(tidy))) setV(value)
       }}
@@ -355,7 +368,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>Done</Button>
         {(p || note) && (
           <div className="basis-full md:pl-11">
-            {p && <Field label="What it is about" wrap value={p.about ?? ""} placeholder="What it's for" onSave={(v) => saveField("about", v)} className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" />}
+            {p && <Field label="What it is about" wrap max={4000} value={p.about ?? ""} placeholder="What it's for" onSave={(v) => saveField("about", v)} className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" />}
             {note && <p role="status" className="mt-1 text-xs text-destructive">{note}</p>}
           </div>
         )}
