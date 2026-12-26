@@ -1704,7 +1704,7 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
     for (const label of ['What it is about', 'Skill folder']) { const h = await hint(label); if (!h.text || h.needs > h.has) cut.push({ width, label, ...h }); }
   }
   await about.tap();
-  await about.fill(line);
+  await about.fill(line.replace(', the', ',\nthe')); // pasted on two lines: saved as one
   await about.press('Enter');
   assert.equal(await about.evaluate((el) => document.activeElement === el), false, 'Enter saves and leaves the box');
   for (const width of [360, 390]) {
@@ -1713,6 +1713,18 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
     if (d.text !== line || d.wide > 0 || d.tall > 0) cut.push({ width, label: 'the description', ...d });
   }
   assert.deepEqual(cut, [], 'nothing is cut off at 360 or 390');
+  // A refused save says so under the description, on the screen, and puts the saved text back.
+  await page.setViewportSize({ width: 360, height: 844 });
+  await page.route('**/projects/' + id, (r) => r.request().method() === 'GET' ? r.fallback() : r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"request-refused"}' }));
+  await about.fill('Not kept');
+  await about.press('Enter');
+  const note = page.locator('[data-slot="project-page"] [role="status"]').filter({ hasText: 'Not saved' });
+  await note.waitFor({ timeout: 10000 });
+  const at = await note.boundingBox(), box = await about.boundingBox();
+  assert.ok(at.x >= 0 && at.x + at.width <= 360 && at.y >= box.y + box.height, 'the note is under the description, on the screen: ' + JSON.stringify({ at, box }));
+  assert.equal(await about.inputValue(), line, 'the saved text is back');
+  await page.unroute('**/projects/' + id);
+  await page.setViewportSize({ width: 390, height: 844 });
   const pj = page.locator('[data-slot="project-page"] section[aria-labelledby="pj-instr"]');
   await pj.getByRole('button', { name: 'Edit', exact: true }).tap();
   await pj.getByRole('textbox', { name: 'Instructions' }).fill('Water at dawn.');
