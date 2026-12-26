@@ -420,8 +420,7 @@ test('Server mode preview in the window: a typed address opens; its page reaches
   }), s = await stage(remote), call = macroCall(remote), mcp = await mcpPort(remote);
   const hits = [], other = createServer((req, res) => { hits.push(req.headers.host + req.url); res.setHeader('access-control-allow-origin', '*'); res.end('secret'); });
   await new Promise(resolve => other.listen(0, '0.0.0.0', resolve)); // on this computer's network too
-  const lan = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal)?.address;
-  assert.ok(lan, 'no network address here to try');
+  const lan = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal)?.address ?? '0.0.0.0'; // a box with no network: not loopback to the page either
   const secret = other.address().port, page0 = createServer((req, res) => {
     if (req.url === '/away') { res.writeHead(302, { location: `http://localhost:${secret}/redirect` }); return res.end(); }
     if (req.url === '/frame') { res.writeHead(302, { location: `http://127.0.0.1:${secret}/frame-redirect` }); return res.end(); }
