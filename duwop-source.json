@@ -381,7 +381,7 @@
       "target": "src/styles/typeset.css",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
       "sha256": "04ffbcb22a1bb0cc35956bf69830b8c21745c64d3b4b5fa181ac20e4c2e96675",
-      "customizations": "Written to its own file (shadcn would append the rules to next.css) so it can be pinned; rules verbatim. P9 edit: a Code Block's pre ([data-slot]) keeps its own frame, and blocks inside a reply's [data-run] are spaced like the reply's own; carry back to DUWOP."
+      "customizations": "Written to its own file (shadcn would append the rules to next.css) so it can be pinned; rules verbatim. P9 edit: a Code Block's pre ([data-slot]) keeps its own frame, and blocks inside a reply's [data-run] are spaced like the reply's own; code outside a Code Block (in a list or quote) wraps, and its Copy button has its own row above the text; carry back to DUWOP."
     },
     {
       "registry": "code-block",
