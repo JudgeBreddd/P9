@@ -269,6 +269,8 @@
   "quick-note.test.mjs": 3,
   "ready-row.test.mjs": 8,
   "real-adapter-steering.test.mjs": 3,
+  "real-logins.test.mjs": 2,
+  "real-switch.test.mjs": 1,
   "recovery-prune.test.mjs": 1,
   "release-install.test.mjs": 63,
   "release-state.test.mjs": 2,

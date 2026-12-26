@@ -3833,9 +3833,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const selection = solo ? undefined : { mode: MODES[conversation.provider][body.mode], model: body.model, config: new Map(picks) };
       try { session = await connect(conversation, null, selection); } catch (error) { release(); return unsent(error.status ?? 500, error.reason ?? (error.status === 409 ? 'stopping' : 'adapter-start-failed')); }
       release();
-      // Set when the resume was refused the saved mode and went on in a narrower one: for this message only.
+      // Set when the resume was refused the saved mode and went on in a narrower one: for this message, and those that waited with it.
       const refusedMode = session.refused;
       session.refused = undefined;
+      // The messages that waited over the restart (was) asked for the mode the chat was in then, so they go on in the one it goes
+      // on in, and still do after another restart. A mode picked since is not changed.
+      if (refusedMode) {
+        const from = modeName(conversation.provider, refusedMode), to = modeName(conversation.provider, REFUSED[conversation.provider][refusedMode]);
+        setResuming(id, resumingOf(id).map((i) => (i.was?.length && i.body.mode === from ? { ...i, body: { ...i.body, mode: to } } : i)));
+      }
       // #540 review 11 and 12: every way this start can end before its turn (a Stop, a refused or timed-out setting, a device
       // revoked meanwhile, a throw) leaves through this one exit (finally, below): the chat is back to running, and an Interrupt
       // held meanwhile (sendNow) goes then, not after the chat's next turn. drain checks each held message's own authority, so

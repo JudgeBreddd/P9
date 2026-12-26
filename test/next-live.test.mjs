@@ -15,7 +15,7 @@ import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
 import { fileReadOnly, fileText } from './file-text.mjs';
 
 test('live store: the list comes in newest first, the newest open chat loads, its events become /next messages', async (t) => {
@@ -3477,7 +3477,7 @@ test('/next: the project page lists its skills; one is read before it is switche
   await dialog.getByRole('button', { name: 'Switch on again' }).waitFor();
   const png = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-skills ' + png.toString('base64'));
-  await page.keyboard.press('Escape');
+  await fadesWhole(page, 'skill-window', () => page.keyboard.press('Escape'));
   // deploy: read, then switched on with the digest shown; a change in between is refused, read again, then on.
   await pj.locator('[data-slot="project-skill"]').first().click();
   await dialog.getByText('Run scripts/ship.sh.').waitFor();

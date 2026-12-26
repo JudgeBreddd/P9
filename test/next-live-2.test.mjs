@@ -11,7 +11,7 @@ import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { publicAgents } from '../apps/server/agents.mjs';
 import { MAX_TEXT, quoted, modes } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, T0, bridge, chunk, ev, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
 
 test('live store: during an agent change the old chat stays open and the new one stays out of the list until the box has moved', async (t) => {
   const E = 'chat-s6';
@@ -2304,7 +2304,7 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   const name = page.locator('[data-slot="rename-chat"] input');
   assert.equal(await name.inputValue(), 'Old chat');
   await name.fill('Release notes');
-  await name.press('Enter');
+  await fadesWhole(page, 'rename-chat', () => name.press('Enter'));
   assert.deepEqual(await sent('renameChat'), { id: B, title: 'Release notes' });
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).waitFor();
 
@@ -2398,8 +2398,13 @@ test('/next live: the chat row menu pins, renames, moves with Undo, archives wit
   await ask.getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'deleteChat').length), 0, 'Cancel deletes nothing');
   await menu('Release notes', 'Delete…');
-  await ask.getByRole('button', { name: 'Delete chat' }).click();
+  const go = ask.getByRole('button', { name: 'Delete chat' }), at = await go.boundingBox();
+  await fadesWhole(page, 'delete-chat', () => go.click(), async () => {
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await page.keyboard.press('Enter');
+  });
   assert.deepEqual(await sent('deleteChat'), { id: B }, 'a full delete, not only an empty chat');
+  assert.equal(await page.evaluate(() => window.__calls.filter(c => c[0] === 'deleteChat').length), 1, 'a second press while it fades deletes nothing more');
   await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Release notes' }).waitFor({ state: 'detached' });
 
   // At phone width the menu is in the modal Chats drawer: an action closes it so the note's Undo can be pressed.
