@@ -74,7 +74,7 @@ const AGENT = { claude: 'Claude Code', codex: 'Codex' };
 const relative = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !value.includes('\0') && !path.isAbsolute(value)
   && value.split(/[\\/]/).every((part) => part && part !== '.' && part !== '..');
 
-export function createMove({ db, ledger, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined, owed = () => false }) {
+export function createMove({ db, ledger, chatNotes, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined, owed = () => false }) {
   const moves = ownership && path.join(ownership, 'moves');
   const staged = (name) => path.join(moves, name);
   // An Unrestricted-mode chat's folder is absolute (v0.1.6 U4); resolve keeps it as is.
@@ -230,14 +230,14 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
         // Codex: where the rollout goes on the server, the same day folder and name (no path of this computer's).
         const rollout = conversation.provider === 'codex' ? path.relative(codexSessions(), transcript).split(path.sep).join('/') : undefined;
         // The quick note is not an event, so it travels beside them.
-        const note = ledger.quickNote(id).text;
+        const note = ledger.quickNote(id).text, notes = chatNotes.carry(id); // and the agent's own notes file
         const parts = { transcript: await part(transcript), events: await part(staged(id + '.events')) };
         // A move begun since then has its own staged file.
         if (given()) {
           if (row(id)?.state !== 'moving') await rm(staged(id + '.events'), { force: true });
           return refused(409, 'not-moving');
         }
-        return { status: 200, move, provider: conversation.provider, ...(note && { note }), ...(rollout && { rollout }), session: conversation.session, title: conversation.title, folder: conversation.folder, created: conversation.created, from: cwdOf(conversation), parts, ...files };
+        return { status: 200, move, provider: conversation.provider, ...(note && { note }), ...(notes && { notes }), ...(rollout && { rollout }), session: conversation.session, title: conversation.title, folder: conversation.folder, created: conversation.created, from: cwdOf(conversation), parts, ...files };
       } catch (error) { if (given()) return refused(409, 'not-moving'); console.error(JSON.stringify({ event: 'P9_MOVE_STAGE_FAILED', code: error.code })); return refused(500, 'move-stage-failed'); }
     },
     // One piece of a frozen chat's transcript or history, base64.
@@ -328,7 +328,7 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
       const provider = body?.provider ?? 'claude';
       if (!AGENT[provider] || (provider === 'codex' ? typeof body.rollout !== 'string' || ROLLOUT.exec(body.rollout)?.[4] !== body.session : body.rollout !== undefined)) return refused(400, 'request-refused');
       if (!ID.test(id) || !ID.test(body?.session ?? '') || typeof body.title !== 'string' || body.title.length > 120 || typeof body.folder !== 'string' || body.folder.length > 4096 || body.folder.includes('\0')
-          || (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > NOTE_MAX)) || !fromOk(body.from) || !Number.isSafeInteger(body.created) || !KINDS.every((kind) => part(body.parts?.[kind]))
+          || (body.note !== undefined && (typeof body.note !== 'string' || body.note.length > NOTE_MAX)) || (body.notes !== undefined && !chatNotes.fits(body.notes)) || !fromOk(body.from) || !Number.isSafeInteger(body.created) || !KINDS.every((kind) => part(body.parts?.[kind]))
           || badMove(body.move) || !Array.isArray(body.files) || body.files.length > MAX_FILES || !body.files.every((f) => relative(f?.path) && (f.sha256 === null || HASH.test(f.sha256)))) return refused(400, 'request-refused');
       if (!moves) return refused(503, 'move-unavailable');
       // The copy left behind when this chat moved away from here is not the chat: answering "already here" would leave no live
@@ -408,6 +408,7 @@ export function createMove({ db, ledger, workspace, ownership, row, emit, stopCo
         if (body.move) setPref.run('move-landed:' + id, body.move);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
+      if (body.notes) chatNotes.land(id, body.notes);
       emit(id, 'moved-in', { from: body.from, to: cwd });
       await Promise.all(KINDS.map((kind) => rm(files[kind], { force: true })));
       return { status: 200, conversation: id };

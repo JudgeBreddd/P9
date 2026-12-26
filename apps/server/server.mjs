@@ -808,6 +808,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/front/setting', async (c) => { const b = await json(c).catch(() => null);
     const r = b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on);
     return reply(c, r.error ? r : { status: 200, ...frontNow() }); });
+  // The notes every chat keeps (chat-notes.mjs): { on }, or { text } (null: back to the shipped instructions).
+  const notesNow = () => ({ ...chat.notesSetting(), machine: machine.read().name, machineId: machine.read().id });
+  api.get('/chat-notes', (c) => c.json(notesNow()));
+  api.post('/chat-notes', async (c) => { const r = chat.setNotes(await json(c).catch(() => null)); return reply(c, r.error ? r : { status: 200, ...notesNow() }); });
   // Suggest my next message (chat.mjs nextMessage): { on }, or { codex } for Codex chats.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
   api.post('/next-message', async (c) => { const b = await json(c).catch(() => null);

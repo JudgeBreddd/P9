@@ -4,12 +4,13 @@
 // with every lead message); roles.json (each role's key, provider, model and effort: what Start sprint makes);
 // roles/<key>.instructions.md (sent once, at the worker's start); roles/<key>.rules.md (sent with the sprint rules to
 // that worker); roles/<key>.work.md (the role's work: its first message at Start sprint); notes/<key>.md (the worker
-// keeps it itself: Now and Log); review-trail.md (P9's own: one row per reviewed item, rewritten at each ready and
+// keeps it itself, in the shape every chat's notes have, chat-notes.mjs); review-trail.md (P9's own: one row per reviewed item, rewritten at each ready and
 // verdict; nobody else writes it); hooks.json (the sprint's scripts: P9 runs only the copy the owner approved at Start,
 // sprint-hooks.mjs); hooks.log (P9's own: one line per script run).
 import { linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { TEMPLATE } from './chat-notes.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const KEY = '[a-z0-9][a-z0-9._-]{0,63}'; // open_chat's key rule
@@ -34,7 +35,7 @@ export const MARKED = /^(?:sprint\.md|rules\.md|roles\.json|hooks\.json|roles\/[
 export const seenKey = (sprint, name) => `setup-seen:${sprint}:${name}`;
 export const isPlan = (text) => text === PLAN || text === PLAN_NO_BUDGET || text === PLAN_0_1_8; // P9's own empty plan: nobody wrote it
 // What a worker is told about its notes file, at its start and again after each compaction.
-export const notesLine = (file) => `[P9: your notes file is ${file}. Keep its Now block current (doing, next, blocked on, not yet checked) and add one Log line for each decision, finding and result. After a compaction, read it first.]\n\n`;
+export const notesLine = (file) => `[P9: your notes file is ${file}. Keep only what is true now in it (doing, next, waiting on, decisions) and no log: replace a line that changed, delete one that is done. After a compaction, read it first.]\n\n`;
 // The sprint's budget in US dollars, from the plan's "Budget: $40" line (the first one; "$", thousands commas and a trailing
 // "USD" or "dollars" allowed); null for none or not a positive number. The Sprint View compares spent.costUsd to it.
 export function budgetOf(plan) {
@@ -121,7 +122,6 @@ const LEAD = 'Watching plan use is part of leading this sprint: a window that hi
   + 'Usage is running high: finish the step you are on, write a Next line in your notes and end your turn; I will tell you when to carry on. '
   + 'Log each hold and each release under ## Usage watch."\n'
   + '- A stale reading is no reason to hold or to release: note it and wait for the next one.\n';
-const NOTES = '## Now\nDoing:\nNext:\nBlocked on:\nNot yet checked:\n\n## Log\n';
 
 export function createSprintFiles({ home }) {
   const folderOf = (lead) => (home && typeof lead === 'string' && ID.test(lead) ? path.join(home, lead) : null);
@@ -212,7 +212,7 @@ export function createSprintFiles({ home }) {
   // cannot write them.
   const write = (lead, name, text, expect) => (name === TRAIL || name === LOG ? false : put(lead, name, text, expect));
   // Made once, never over an edited file.
-  const start = (lead, name, text) => { if (read(lead, name) === null && fileOf(lead, name)) write(lead, name, text); };
+  const start = (lead, name, text) => { const file = fileOf(lead, name); if (file && !lstatSync(file, { throwIfNoEntry: false })) write(lead, name, text); };
   return {
     folderOf,
     fileOf,
@@ -227,7 +227,7 @@ export function createSprintFiles({ home }) {
     // too. Returns the notes file's full path.
     ensureWorker(lead, key, roles = true) {
       if (roles) { start(lead, `roles/${key}.instructions.md`, ''); start(lead, `roles/${key}.rules.md`, ''); }
-      start(lead, `notes/${key}.md`, NOTES);
+      start(lead, `notes/${key}.md`, TEMPLATE);
       return fileOf(lead, `notes/${key}.md`);
     },
     // A prep (Start sprint): the plan, the roles file and the lead's and reviewer's role files, before any chat exists.

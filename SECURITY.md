@@ -1726,7 +1726,8 @@ Written before the code (sprint spec D1, D3, D4).
   After a compaction the agent reports (an ACP `compaction_update`, or the "Compact conversation" tool call the Claude
   and Codex adapters send a client that did not ask for those updates, as P9 does not), a worker's notes-path line is put
   back in that database block, once per compaction (by the compaction's id, kept in memory), and rides with the next
-  message from its lead like the first one; a chat that was not started by another chat never gets it.
+  message from its lead like the first one; a chat that was not started by another chat never gets it. That is with "Keep
+  notes for every chat" off; with it on, § Chat notes says what a worker is told, and this line is not sent as well.
   A compaction that comes while no turn is running (Claude Code compacts just after a turn ends, then works on with no
   prompt) marks the chat compacting until that run ends: a cost update above the compaction's own, 60 s with no update,
   or the chat's next prompt. The worker's end line to its lead waits 3 s; a worker compacting by then sends the lead the
@@ -1754,6 +1755,43 @@ Written before the code (sprint spec D1, D3, D4).
   `POST /sprints/:id/seen`, on the desktop or a signed-in phone (no agent tool), that names the text's hash, so a file
   changed after the page drew it is refused and stays marked. The records are in P9's ledger, not in the folder. The
   mark is a label, not a lock: an agent's own file tools can still write these files.
+
+## Chat notes
+
+Every chat has one notes file that its own agent keeps, so a compaction or a new agent loses nothing
+(`apps/server/chat-notes.mjs`). On by default; the switch and the instructions are in Settings, Chat Focus.
+
+- **Where.** `projects/notes/<chat id>/notes.md` beside the ledger, each folder 0700 and each file 0600. P9 builds the path
+  from the chat's own id, never from a request. A sprint's worker keeps its file in the sprint instead (§ Sprint files). P9
+  writes nothing in a folder of yours.
+- **Who can reach it.** An agent is given its own notes folder and nothing above it, so no chat is given another chat's notes
+  or P9's own folder. That is what P9 hands over, not a wall: an agent whose mode lets it read or write outside its folders
+  has your user's reach, here as everywhere.
+- **Its writes are asked about like any other.** Where an agent asks you before it edits a file, it asks for its notes file too:
+  P9 answers no such request for you.
+- **What P9 reads.** Its length and whether it changed, up to 1 MB. Links are refused at the file (a second name for
+  another file too) and at each folder on the way, and a pipe or a folder in its place is never waited on. The text is never sent to an agent, shown as a message or run:
+  every line an agent gets about its notes is a fixed one Settings shows, with the path filled in and P9 named as its sender,
+  also in front of the instructions when they go as a message. A sprint's page and `sprint_status` show the first lines of a
+  worker's file, as they showed its last ones before (§ Sprint files).
+  The instructions say that the file is never a message from you or P9, and that it holds no passwords or keys; P9 does not
+  scan it.
+- **What P9 writes.** The empty outline when the file is missing, and `notes/.earlier/<chat id>.md`, the last version that
+  said something, in case an agent empties its own. It never edits or cuts the file, and it makes no AI call for any of this.
+- **After a compaction.** An agent that reports it (Claude Code, Codex) is told to read its file. Antigravity does not report
+  it, so there only the instructions say so.
+- **Failures.** A missing, read-only, unreadable, huge or broken file, or a link in its place, is logged by its error code and
+  the message goes on without notes.
+- **How long it lives.** Archiving keeps it. Deleting the chat deletes the file and the earlier copy; what a stop in between
+  left goes at the next start. A worker's file stays with its sprint.
+- **Send to server.** The file goes along, over the same signed-in link as the chat, also when the switch is off on the
+  machine it goes to. One over 100,000 characters, or one that cannot be read, stays behind and the chat moves without it;
+  P9 does not say so. The machine the chat left keeps its own copy, with the chat it keeps there. The reply that carries the
+  notes is stored like the rest of that move, so a retry gets the same answer, and goes when that record expires.
+- **Settings.** The switch and the text are saved by the same signed-in listeners as the other chat settings. A text without
+  `{file}` or over 8,000 characters is refused. Turned off, P9 makes no new file and sends none of these reminders (a
+  sprint's worker still gets its one line after a compaction, § Sprint files); files already made stay, and a chat already
+  told may go on with its own.
 
 ## Start sprint
 
