@@ -51,7 +51,9 @@ export const INSTRUCTIONS = 'P9 Mission Control, for this chat. Call describe_mi
   + 'plain SVG is fine for a simple one. To show a local picture in html, give <img> its absolute path: a PNG, JPEG, GIF or WebP '
   + 'up to 5 MB under the chat\'s real folder, its temp folder or its attachments, copied when the turn ends. '
   + 'React may import only react and react-dom. A visual that throws shows its error, '
-  + 'and the error comes back to you as one message; the user\'s comments come back as one message too.';
+  + 'and the error comes back to you as one message; the user\'s comments come back as one message too. '
+  + 'To offer the user a web page, put its full https address, or one on this machine\'s localhost (http://localhost:5173/), alone in a fenced block whose info string is web-page: P9 shows the whole address with a button, '
+  + 'and nothing loads until the user opens it. You cannot open or read that page; never put private text in the address.';
 
 const hashField = { type: 'string', description: 'The file\'s hash from a resource read or the last write. A file changed since is reported as hash-conflict, not overwritten.' };
 const sectionName = 'A space section: its id, or its title while only one section has it (two with the same title are named by id).';
@@ -207,7 +209,7 @@ const FRONT_ONLY = new Set(['ledger', 'hands_off', 'pass_ask', 'worker_goal']), 
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
 const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros', 'read_skill']);
 
-export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, readOnly, protection, useSpace, changeSettings, usage, macros, community, github }) {
+export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, links = null, readOnly, protection, useSpace, changeSettings, usage, macros, community, github }) {
   const inflight = new Map(); // conversation + request ID -> AbortController, for notifications/cancelled
 
   const need = () => { const settings = current(); if (!settings) throw new Error('settings-missing'); return settings; };
@@ -821,7 +823,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
       : result.error ? result : { error: result.reason ?? 'save-failed', code: result.code };
   }
 
-  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay, ...delegateCalls } = createDelegate({ chat, allowed, usage, github }); // ownerDone: the Sprint View's own click (not a tool)
+  const { ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, allSchedules, jobs, ownerAsks, limitResume, scriptSay, linkChats, ...delegateCalls } = createDelegate({ chat, allowed, usage, github, links }); // ownerDone: the Sprint View's own click (not a tool)
   const calls = {
     ...delegateCalls,
     ...(macros && createMacroTools({ chat, macros, allowed, protection })),
@@ -1034,5 +1036,5 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         + (card.frame === false ? ' frame is false, so it draws with no box or title of its own.' : ' It draws in a box under its title.'),
       document: head + html };
   }
-  return { handle, update, patch, move, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, jobs, ownerAsks, limitResume, scriptSay };
+  return { handle, update, patch, move, saveBoard, ownerStart, ownerClose, ownerDone, ownerScripts, ownerPause, ownerResume, ownerSchedules, allSchedules, jobs, ownerAsks, limitResume, scriptSay, linkChats };
 }

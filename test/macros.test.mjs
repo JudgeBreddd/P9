@@ -215,8 +215,7 @@ test('a saved preview address with port 0, taken before it was refused, keeps th
   assert.equal((await macros.save(project, b.id, { name: 'Other 2', kind: 'command', command: 'true' }, b.rev)).status, 200, 'another macro could not be edited');
   assert.equal((await save({ name: 'New' })).status, 200, 'a new macro could not be saved');
   assert.equal((await macros.save(project, a.id, { name: 'Zero', kind: 'command', command: 'true', url: 'http://localhost:0/' }, zero.rev)).error, 'bad-url', 'a save took port 0 again');
-  assert.equal(await macros.previewAllowed('localhost', 0), false);
-  assert.equal(await macros.previewAllowed('localhost', 80), false, 'port 0 counted as the scheme\'s port');
+  assert.equal(previewUrl('http://localhost:0/'), null, 'a preview would open port 0');
   const fixed = await macros.save(project, a.id, { name: 'Zero', kind: 'command', command: 'true', url: 'http://localhost:5173/' }, zero.rev);
   assert.equal(fixed.status, 200, 'the entry could not be corrected');
   await writeFile(file, (await readFile(file, 'utf8')).replace('localhost:5173', 'localhost:0'));

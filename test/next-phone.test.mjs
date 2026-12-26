@@ -9,7 +9,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promise
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
-import { beforeLogin, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
+import { beforeLogin, cantKeep, keepUnsaved, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { csrfToken } from '../apps/web/src/csrf.mjs';
 import { fileImageError } from '../apps/web/src/helpers.mjs';
 import { WIZ_ERR } from '../apps/web/src/wiz-err.mjs';
@@ -73,6 +73,18 @@ test('a phone\'s /next starts without asking the daemon anything it refuses a ph
   await folder;
   assert.deepEqual(refused, [], 'no read the daemon refuses a phone');
   assert.deepEqual(errors, []);
+});
+
+test('before an update: what was kept is not named; a write that failed and what only the user can save are', async () => {
+  const left = [() => 'the commit message you are writing', () => null], keep = [async () => [true, [undefined]], () => undefined];
+  const full = [() => { throw new Error('quota'); }, async () => [true, [false]]];
+  try {
+    for (const k of keep) beforeLogin.add(k);
+    assert.deepEqual(await keepUnsaved(), []);
+    for (const l of left) cantKeep.add(l);
+    assert.deepEqual(await keepUnsaved(), ['the commit message you are writing']);
+    for (const f of full) { beforeLogin.add(f); assert.equal((await keepUnsaved()).length, 2); beforeLogin.delete(f); }
+  } finally { for (const x of [...keep, ...full]) beforeLogin.delete(x); for (const l of left) cantKeep.delete(l); }
 });
 
 test('the phone chat\'s sign-in hands back the chat on screen, only an exact chat id, after what is unsaved is kept', async () => {
@@ -187,6 +199,11 @@ test('a signed-in phone opens /next on the daemon and chats with the real agent'
 });
 
 const shot = async (page, name) => { await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+// Light, then back to dark for the plain name.
+const both = async (page, name) => {
+  await page.evaluate(() => document.documentElement.classList.remove('dark')); await shot(page, name + '-light');
+  await page.evaluate(() => document.documentElement.classList.add('dark')); await shot(page, name);
+};
 
 test('the old phone addresses open /next: a bare /, /phone/ (where the installed app and a sign-in land), and a #chat= link with its chat', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
@@ -418,6 +435,25 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
   await page.waitForFunction((el) => el.getAttribute('aria-checked') !== 'true' && !el.checked, await wake.elementHandle());
   await wake.scrollIntoViewIfNeeded();
   await shot(page, 'phone-front-wake');
+  await page.locator('[data-slot="settings-front-prompt"][data-prompt="front"]').click();
+  const pop = page.locator('[data-slot="front-prompt-pop"]');
+  // A long prompt in a screen the keyboard has halved: the text scrolls, and every button stays on screen.
+  const inView = async (at) => { const b = await at.boundingBox(), v = page.viewportSize(); assert.ok(b && b.y >= 0 && b.x >= 0 && b.y + b.height <= v.height && b.x + b.width <= v.width, `off screen: ${at} ${JSON.stringify(b)}`); };
+  await page.setViewportSize({ width: 390, height: 500 });
+  await pop.locator('textarea').fill(Array.from({ length: 500 }, (_, i) => `Line ${String(i).padStart(4, '0')} of a very long prompt.....`).join('\n').slice(0, 20000));
+  await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  await both(page, 'phone-front-prompt-long-keyboard');
+  for (const b of ['reset', 'discard', 'save']) await inView(pop.locator(`[data-slot="front-prompt-${b}"]`));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pop.locator('textarea').fill('You are my own Capcom. Be brief.');
+  await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  await both(page, 'phone-front-prompt-unsaved');
+  await pop.locator('[data-slot="front-prompt-save"]').click();
+  await pop.locator('[data-has="old"]').waitFor();
+  await both(page, 'phone-front-prompt-reload');
+  await pop.locator('[data-slot="front-prompt-reload"]').click();
+  await pop.locator('[data-has="current"]').waitFor({ timeout: 20000 });
+  await both(page, 'phone-front-prompt-current');
   await page.evaluate(() => document.documentElement.classList.toggle('dark'));
   await shot(page, 'phone-front-wake-other');
   assert.deepEqual(errors, []);
@@ -681,26 +717,15 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   refused.length = 0; // the first load, before the token was set, is not this test's
   const nav = page.locator('[data-slot="phone-nav"]');
   const tab = (name) => nav.getByRole('button', { name, exact: true });
-  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
+  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Library', 'Files', 'Terminal', 'Bento']);
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
   // The bottom tabs are the phone's one way around: no top switcher (and so no Dev), and the Chats drawer's foot holds
-  // Settings, GitHub, Scheduled jobs and Updates only, not Usage, Terminal or Split view again.
+  // Settings, GitHub and Updates only, not Usage, Terminal or Split view again.
   assert.equal(await page.locator('[data-slot="focus-switcher"]').count(), 0, 'no top switcher on a phone');
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   const foot = page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="sidebar-footer"]');
-  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'GitHub', 'Scheduled jobs', 'Updates'], 'the drawer foot is Settings, GitHub, Scheduled jobs and Updates only');
+  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'GitHub', 'Updates'], 'the drawer foot is Settings, GitHub and Updates only');
   await shot(page, 'phone-next-nav-drawer');
-  // Scheduled jobs opens over the drawer, inside the phone's width; with no project yet it says to add one.
-  await foot.getByRole('button', { name: 'Scheduled jobs' }).click();
-  const jobs = page.locator('[data-slot="jobs"]');
-  await jobs.getByText('Add a project first').waitFor();
-  assert.equal(await jobs.getByRole('button', { name: 'Add job' }).isDisabled(), true);
-  await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
-  const box = await jobs.boundingBox();
-  assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0, JSON.stringify(box));
-  await shot(page, 'phone-next-jobs');
-  await page.keyboard.press('Escape');
-  await jobs.waitFor({ state: 'detached' });
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Chats' }).waitFor({ state: 'detached' });
   await shot(page, 'phone-next-nav-top');
@@ -716,6 +741,22 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await page.setViewportSize({ width: 390, height: 844 });
   await nav.waitFor();
   const dock = page.locator('[data-slot="chat-dock"] textarea');
+  // Library: its page, no message box under it, inside the phone's width; with no project a job says to add one first.
+  await tab('Library').click();
+  await page.locator('[data-slot="footer-page"][data-page="library"]').waitFor();
+  assert.equal(await dock.count(), 0, 'no message box under the Library');
+  await page.locator('#ltab-schedules').click();
+  await page.locator('[data-slot="library-empty"]').waitFor();
+  await page.locator('[data-slot="library-new"]').click();
+  const jobs = page.locator('[data-slot="jobs"]');
+  await jobs.getByText('Add a project first').waitFor();
+  assert.equal(await jobs.getByRole('button', { name: 'Add', exact: true }).isDisabled(), true);
+  await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
+  const box = await jobs.boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0, JSON.stringify(box));
+  await shot(page, 'phone-next-jobs');
+  await page.keyboard.press('Escape');
+  await jobs.waitFor({ state: 'detached' });
   // Usage: its page, no message box under it.
   await tab('Usage').click();
   await page.locator('[data-slot="footer-page"][data-page="usage"]').waitFor();
@@ -1638,6 +1679,79 @@ test('a phone\'s /next Add project closes the drawer and opens New project, whic
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s /next opens a project with no chats from the project picker by touch, and saves its instructions', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/projects', 'POST', { name: 'Garden', work: { kind: 'p9' } })).body.project.id;
+  await server.desk('/projects', 'POST', { name: 'A long project name that runs on past the picker\'s width', work: { kind: 'p9' } });
+  const { page, errors } = await phonePage(t, server, 'next-open-project', { hasTouch: true, isMobile: true });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).tap({ timeout: 30000 });
+  const drawer = page.getByRole('dialog', { name: 'Chats' }), pop = page.locator('[data-slot="project-switcher-popover"]');
+  await drawer.getByRole('button', { name: 'Switch project' }).tap();
+  const open = pop.getByRole('button', { name: "Open Garden's page", exact: true });
+  await open.waitFor();
+  assert.equal(await pop.getByRole('button').count(), 2, 'one a project, none on All projects');
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `picker-phone-${dark ? 'dark' : 'light'}`); }
+  for (const b of await pop.getByRole('button').all()) { const r = await b.boundingBox(); assert.ok(r.width >= 44 && r.height >= 44 && r.x + r.width <= 390, 'big enough for a thumb, on the screen: ' + JSON.stringify(r)); }
+  await open.tap();
+  await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'Garden', null, { timeout: 10000 });
+  await pop.waitFor({ state: 'detached' }); await drawer.waitFor({ state: 'detached' });
+  assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Garden', 'the header names the project');
+  // Nothing on the page is cut off: both hints fit their one-line boxes, and a description wraps to be read in full.
+  const about = page.getByLabel('What it is about'), line = 'Plans and notes for the vegetable garden,\nthe compost bins and what to plant after the last frost';
+  const hint = (label) => page.getByLabel(label, { exact: true }).evaluate((el) => {
+    const c = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
+    g.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+    return { text: el.placeholder, needs: Math.ceil(g.measureText(el.placeholder).width), has: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) };
+  });
+  const cut = [];
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const label of ['What it is about', 'Skill folder']) { const h = await hint(label); if (!h.text || h.needs > h.has) cut.push({ width, label, ...h }); }
+  }
+  await about.tap();
+  await about.fill(line); // pasted on two lines: saved as two
+  await about.press('Enter');
+  assert.equal(await about.evaluate((el) => document.activeElement === el), false, 'Enter saves and leaves the box');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const d = await about.evaluate((el) => ({ text: el.value, wide: el.scrollWidth - el.clientWidth, tall: el.scrollHeight - el.clientHeight }));
+    if (d.text !== line || d.wide > 0 || d.tall > 0) cut.push({ width, label: 'the description', ...d });
+  }
+  assert.deepEqual(cut, [], 'nothing is cut off at 360 or 390');
+  // A refused save says so under the description, on the screen, naming the box, and keeps the text in it; Enter on the phone's keyboard sends it again.
+  await page.setViewportSize({ width: 360, height: 844 });
+  await page.route('**/projects/' + id, (r) => r.request().method() === 'GET' ? r.fallback() : r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"request-refused"}' }));
+  await about.fill('Beds, pots and the greenhouse by the shed');
+  await about.press('Enter');
+  const note = page.locator('[data-slot="project-page"] [role="status"]').filter({ hasText: /^Not saved/ });
+  await note.waitFor({ timeout: 10000 });
+  assert.equal(await note.innerText(), 'Not saved. P9 refused that. Check the description and try again.');
+  const at = await note.boundingBox(), box = await about.boundingBox();
+  assert.ok(at.x >= 0 && at.x + at.width <= 360 && at.y >= box.y + box.height, 'the note is under the description, on the screen: ' + JSON.stringify({ at, box }));
+  assert.equal(await about.inputValue(), 'Beds, pots and the greenhouse by the shed', 'the refused text is still in the box');
+  const kept = page.locator('[data-slot="project-kept"]'), keptAt = await kept.boundingBox();
+  assert.ok(keptAt && keptAt.x >= 0 && keptAt.x + keptAt.width <= 360, 'it says the text is not saved yet, on the screen: ' + JSON.stringify(keptAt));
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `project-kept-phone-${dark ? 'dark' : 'light'}`); }
+  await page.unroute('**/projects/' + id);
+  await about.tap(); // Android's Enter: key code 229, then a line break
+  await (await page.context().newCDPSession(page)).send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229, text: '\r' });
+  await kept.waitFor({ state: 'detached' });
+  assert.equal(await note.count(), 0, 'and the refusal is gone');
+  assert.equal(await about.inputValue(), 'Beds, pots and the greenhouse by the shed', 'with no line added');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const pj = page.locator('[data-slot="project-page"] section[aria-labelledby="pj-instr"]');
+  await pj.getByRole('button', { name: 'Edit', exact: true }).tap();
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('Water at dawn.');
+  await pj.getByRole('button', { name: 'Save', exact: true }).tap();
+  await pj.getByText('Water at dawn.', { exact: true }).waitFor({ timeout: 10000 });
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `project-page-phone-${dark ? 'dark' : 'light'}`); }
+  const now = (await server.desk('/projects/' + id)).body.project;
+  assert.equal(now?.instructions, 'Water at dawn.', 'the daemon has the text');
+  assert.equal(now?.about, 'Beds, pots and the greenhouse by the shed', 'and the description that was sent again');
+  assert.equal((await server.desk('/chat')).body.conversations.length, 0, 'no chat was made');
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next drawer lists the chats as one list, pinned first, then by the last message sent, and shows every project', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const make = async (title) => {
@@ -1913,7 +2027,7 @@ test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its vie
   const { page, errors } = await phoneWithChat(t, 'next-terminal-bento');
   const nav = page.locator('[data-slot="phone-nav"]');
   const tab = (name) => nav.getByRole('button', { name, exact: true });
-  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
+  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Library', 'Files', 'Terminal', 'Bento']);
   await tab('Terminal').click();
   assert.equal(await tab('Terminal').getAttribute('aria-current'), 'page');
   const term = page.locator('[data-slot="dev-terminal"]');
@@ -2217,11 +2331,11 @@ test('a phone\'s /next Terminal: the shell gets the phone\'s width, hostile outp
   assert.deepEqual(errors.filter((e) => !/401|403|4408|WebSocket/.test(e)), []);
 });
 
-test('a phone\'s /next bottom nav fits its five tabs at 360 px, no label clipped or wrapped', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next bottom nav fits its six tabs at 360 px, no label clipped or wrapped', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-nav-360');
   await page.setViewportSize({ width: 360, height: 780 });
   const nav = page.locator('[data-slot="phone-nav"]');
-  assert.equal(await nav.getByRole('button').count(), 5);
+  assert.equal(await nav.getByRole('button').count(), 6);
   const bad = await nav.getByRole('button').evaluateAll((tabs) => tabs.flatMap((b) => {
     const r = b.getBoundingClientRect(), text = [...b.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
     const range = document.createRange(); range.selectNodeContents(text);
@@ -2260,6 +2374,14 @@ test('a phone\'s /next shows Comment under a touch selection in a reply, inside 
   await shot(page, 'phone-next-touch-comment');
   await pop.tap();
   const boxIn = page.locator('[data-slot="quote-box"] textarea');
+  // A long comment with the keyboard up: the text scrolls and Add stays on screen.
+  await page.setViewportSize({ width: 390, height: 500 });
+  await boxIn.fill('a long comment line\n'.repeat(100));
+  await page.waitForTimeout(300);
+  await both(page, 'phone-quote-long-prompt-keyboard');
+  const add = await page.locator('[data-slot="quote-box"]').getByRole('button', { name: 'Add', exact: true }).boundingBox();
+  assert.ok(add && add.y >= 0 && add.y + add.height <= 500, 'Add is off screen ' + JSON.stringify(add));
+  await page.setViewportSize({ width: 390, height: 844 });
   await boxIn.fill('why this?');
   await boxIn.press('Enter');
   await page.locator('[data-slot="quote-chip"]').first().waitFor({ timeout: 5000 });

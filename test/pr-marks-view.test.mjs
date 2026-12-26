@@ -201,6 +201,9 @@ test('on a phone the count and the steps fit, small with room to press', { timeo
   await held.page.evaluate(() => window.release()); await held.page.waitForFunction(() => document.querySelector('[data-slot="pr-marks-count"]').innerText === '8 to check');
   for (let i = 0; i < 6; i++) await p.next.click();
   await p.at(KEY); await p.shot('marks-diff-phone');
+  // Deep in the diff the steps are still there to press, under the tabs, and the marked line is clear of them.
+  const [reach, low, line] = await p.strip.evaluate((s) => { const r = s.getBoundingClientRect(); return [[...s.querySelectorAll('button')].map((b) => { const c = b.getBoundingClientRect(); return b.contains(document.elementFromPoint((c.left + c.right) / 2, (c.top + c.bottom) / 2)); }), r.bottom, [...CSS.highlights.get('p9-personal-one')][0].getBoundingClientRect().top]; });
+  assert.deepEqual(reach, [true, true, true], 'Previous, Next and Dismiss are in view'); assert.ok(low <= line, `the strip ends at ${low}, the marked line starts at ${line}`);
   const [widths, wide] = await p.dialog.locator('[data-file="cart.mjs"] [data-kind="add"]').evaluateAll((es) => [[...new Set(es.map((e) => Math.round(e.getBoundingClientRect().width)))], es[0].closest('.overflow-x-auto').scrollWidth]);
   assert.ok(widths.length === 1 && Math.abs(widths[0] - wide) <= 1, `a line's colour runs as far as the longest line: ${widths} of ${wide}`); assert.deepEqual(p.errors, []);
 });

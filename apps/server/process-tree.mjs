@@ -87,7 +87,8 @@ export function windowsArgv(argv, environment = process.env, fileExists = exists
 
 // mode Job: the host waits on the child inside a kill-on-close Job Object (detach: what the child starts leaves it, W1).
 // Console: it starts the child in a new console window and exits at once (a registry terminal button on Windows, D1).
-// Launch: the same with no window, for an app or a page (W2). Both start the child outside the daemon's job.
+// Launch: the same with no window, for an app or a page (W2). Hidden: a console with no window, for a console program.
+// All three start the child outside the daemon's job.
 // line: the caller's own command line after the executable, passed unchanged (a shell's /c line).
 // cap: the job's memory limit in bytes (0 none). status: a file the host rewrites every statusMs with the job's memory
 // now and at its peak, its limit, how long ago it last hit the limit and its CPU time, and once more when the child exits.

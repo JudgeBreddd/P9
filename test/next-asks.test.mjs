@@ -228,7 +228,8 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
     await page.addInitScript(({ LIST, HISTORY, q, qw, B }) => {
       window.__calls = [];
       const ST = { root: '/b', branch: 'feat/x', isDefault: false, defaultBranch: 'main', head: 'abc1234', remote: 'origin', upstream: 'origin/feat/x', upRemote: 'origin', upBranch: 'feat/x', ahead: 0, behind: 0, stamp: 's1', files: [] };
-      window.p9 = { chat: async (action, body) => {
+      window.answers = [];
+      window.p9 = { onUpdateAsk: (cb) => { window.askUpdate = cb; }, updateAnswer: async (...a) => { window.answers.push(a); return true; }, chat: async (action, body) => {
         window.__calls.push([action, body]);
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9', folder: '/w', github: { repo: 'o/r' } }] } };
@@ -270,6 +271,16 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
   const at = await block.evaluate(e => { let p = e.parentElement; while (p && !(p.scrollHeight > p.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(p).overflowY))) p = p.parentElement; return p && [p.scrollTop, p.clientHeight, p.scrollHeight]; });
   assert.ok(at && at[0] + at[1] < at[2] - 40, 'scrolled up from the end: ' + JSON.stringify(at));
   await shot('row-go-ask-landed');
+
+  // An update started on another machine: an answer typed and not sent is named, also with its chat no longer shown.
+  const ask = page.locator('[data-slot="update-ask"]'), push = (id) => page.evaluate((id) => window.askUpdate({ id, at: 1, version: '99.1.0', until: Date.now() }), id);
+  await block.getByLabel('Your answer').fill('Half an answer');
+  await row('Release notes').click(); await block.waitFor({ state: 'detached' });
+  await push('u1'); await ask.getByText('your answer to an Ask').waitFor(); assert.deepEqual(await page.evaluate(() => window.answers), []);
+  await shot('update-ask-unsent-answer');
+  await ask.getByRole('button', { name: 'Later' }).click(); await ask.waitFor({ state: 'detached' });
+  await row('Deploy check').hover(); await go.click(); await block.getByLabel('Your answer').fill('');
+  await push('u2'); await page.waitForFunction(() => window.answers.length === 2); assert.deepEqual(await page.evaluate(() => window.answers), [['u1', 'later'], ['u2', 'now']]);
 
   // B's #7, clicked from A: B opens with its PR view.
   await pr.click();

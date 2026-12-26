@@ -55,7 +55,7 @@ function OutputBlock({
   const lang = /\x1b\[[\d;]*m/.test(code) ? "ansi" : fenced?.[2].trim() || language
   return (
     <div data-slot="output-block" className={className}>
-      <CodeView title={label} code={code} language={lang} size="sm" tone={tone} wrap />
+      <CodeView title={label} code={code} language={lang} size="sm" tone={tone} />
     </div>
   )
 }

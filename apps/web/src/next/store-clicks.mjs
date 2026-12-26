@@ -42,10 +42,11 @@ export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, ed
   async saveGoal(id, g) {
     let r, sent;
     try { do { sent = g.want; r = await call('goalLine', { id, text: sent }); } while (sent !== g.want); } catch { r = null; } finally { g.busy = false; }
-    const c = chats.get(id); if (!c) return;
-    if (r?.status === 200) { c.goalLine = typeof r.body?.goal === 'string' ? r.body.goal : sent; if (refused.get(id)?.startsWith(GOAL_FAIL)) refused.delete(id); }
+    const ok = r?.status === 200, c = chats.get(id); if (!c) return ok;
+    if (ok) { c.goalLine = typeof r.body?.goal === 'string' ? r.body.goal : sent; if (refused.get(id)?.startsWith(GOAL_FAIL)) refused.delete(id); }
     else refused.set(id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${code(r, 'no answer from P9')}).`));
     emit();
+    return ok;
   },
   // stop: the answer to a Stop already sent, else the macro starts. done: frees the store's one request per macro.
   async toggleMacro(s, macroId, m, stop, trigger, done) {
@@ -59,7 +60,7 @@ export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, ed
     if (inputs === null) { clicked.delete(s.id + ':' + macroId); return done(); }
     const r = await call('runMacro', { id: s.id, macro: m.id, rev: m.rev, trigger, ...(inputs && { inputs }) });
     done();
-    if (r?.status === 201) { took(r); macroSaid(s.id, macroId); card.macroList(s); if (m.openPreview && m.url) preview(m); } else { changed(r); fail(r, m.name + ' did not start'); }
+    if (r?.status === 201) { took(r); macroSaid(s.id, macroId); card.macroList(s); if (m.openPreview && m.url) preview(m, s.id); } else { changed(r); fail(r, m.name + ' did not start'); }
   },
   // e: the open edit, its words already marked saving; it may have closed while this loaded.
   async saveHeld(e, held) {

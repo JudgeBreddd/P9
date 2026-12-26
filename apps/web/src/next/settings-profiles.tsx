@@ -2,6 +2,7 @@
 // The daemon keeps the profiles (GET, POST and DELETE /profiles); the list is that daemon's own, whichever machine
 // the open chat is on. reload: the live store reads it too after a change, so the New chat menu shows it at once. Loaded with the page, so startup carries none of it.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -38,6 +39,7 @@ function Form({ was, done, again }: { was: Profile | null; done: (saved: boolean
   const [models, setModels] = React.useState((was?.models ?? []).join("\n"))
   const [key, setKey] = React.useState("")
   const [command, setCommand] = React.useState("")
+  useCantKeep(key || command || name !== (was?.name ?? "") || url !== (was?.baseUrl ?? "") || models !== (was?.models ?? []).join("\n") ? "the provider you are filling in" : null)
   const [note, setNote] = React.useState("")
   const [busy, setBusy] = React.useState(false)
   const save = async () => {

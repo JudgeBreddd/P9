@@ -116,6 +116,8 @@ test('Send to server: a Codex chat moves too, its rollout in the same day folder
 test('Send to server: the chat resumes on the server with the same session, once the edited files have synced', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, move } = await pair(t);
   const { id, session } = await chat(laptop, 'hello', 'edit moved-notes.md');
+  const notes = async (instance) => path.join(instance.directory, (await readdir(instance.directory, { recursive: true })).find((f) => f.endsWith(path.join('notes', id, 'notes.md'))) ?? 'no notes.md'), kept = '## Decisions\n- database (2026-01-02): "Use Postgres"\n';
+  await writeFile(await notes(laptop), kept);
   assert.match(session, /^[0-9a-f-]{36}$/);
   // Syncthing has not brought the edited file yet: the server names it, and the chat stays here, runnable.
   const early = await move(id, { syncWait: 1000 });
@@ -134,6 +136,7 @@ test('Send to server: the chat resumes on the server with the same session, once
   assert.equal(there.length, 1);
   assert.equal(there[0].folder, server.workspace.replace(/[^a-zA-Z0-9]/g, '-'));
   assert.equal(there[0].text, here.text);
+  assert.equal(await readFile(await notes(server), 'utf8'), kept, 'the agent\'s notes came along');
   const row = await listed(server, id);
   assert.equal(row.state, 'stopped');
   assert.equal(row.pinned, undefined); assert.equal((await events(server, id)).some((e) => e.type === 'pinned'), false, 'the pin did not come along');

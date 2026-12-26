@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('Job', 'Daemon', 'Console', 'Launch', 'PipeAcl', 'PipeLock', 'Acl', 'Compile')]
+  [ValidateSet('Job', 'Daemon', 'Console', 'Launch', 'Hidden', 'PipeAcl', 'PipeLock', 'Acl', 'Compile')]
   [string]$Mode,
   [string]$Payload,
   [string]$Pipe,
@@ -51,6 +51,7 @@ public static class P9WindowsHost {
     const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
     const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+    const uint CREATE_NO_WINDOW = 0x08000000;
     const uint STARTF_USESTDHANDLES = 0x00000100;
     const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
     const uint JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800;
@@ -195,12 +196,13 @@ public static class P9WindowsHost {
         entries.Sort(StringComparer.OrdinalIgnoreCase);
         return Marshal.StringToHGlobalUni(String.Join("\0", entries.ToArray()) + "\0\0");
     }
-    static void RestrictDefaultDacl(IntPtr process) {
+    // What others may open of the objects a process makes: only this user, or with system Windows' own services too.
+    static void SetDefaultDacl(IntPtr process, bool system) {
         IntPtr token; Check(OpenProcessToken(process, TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, out token), "OpenProcessToken");
         IntPtr aclMemory = IntPtr.Zero, infoMemory = IntPtr.Zero;
         try {
             string sid = WindowsIdentity.GetCurrent().User.Value;
-            var descriptor = new RawSecurityDescriptor("D:P(A;;GA;;;" + sid + ")");
+            var descriptor = new RawSecurityDescriptor("D:P(A;;GA;;;" + sid + ")" + (system ? "(A;;GA;;;SY)" : ""));
             byte[] acl = new byte[descriptor.DiscretionaryAcl.BinaryLength];
             descriptor.DiscretionaryAcl.GetBinaryForm(acl, 0);
             aclMemory = Marshal.AllocHGlobal(acl.Length); Marshal.Copy(acl, 0, aclMemory, acl.Length);
@@ -255,17 +257,25 @@ public static class P9WindowsHost {
             environment, Environment.CurrentDirectory, ref startup, out process);
     }
     // A terminal button (Console, D1) gets a new console window; an app or a page (Launch) none, like Node's detached spawn.
-    // Either outlives this host and, outside the daemon's job, a daemon restart (W2). No job of its own, no wait.
-    public static int Start(string[] command, IDictionary environment, bool verbatim, bool console) {
+    // Hidden is for a console program nobody sees: a console with no window. PowerShell started by Launch has no console and
+    // exits without running its script. It gets Windows' usual default DACL back, not the daemon's: WMI and the Task
+    // Scheduler answer a process that SYSTEM may not open with access denied, and the installer needs both.
+    // Each outlives this host and, outside the daemon's job, a daemon restart (W2). No job of its own, no wait.
+    public static int Start(string[] command, IDictionary environment, bool verbatim, string mode) {
         string line = Line(command, verbatim);
+        uint window = mode == "Console" ? CREATE_NEW_CONSOLE : mode == "Hidden" ? CREATE_NO_WINDOW : DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
         IntPtr environmentBlock = EnvironmentBlock(environment);
         try {
             var startup = new STARTUPINFOEX(); startup.StartupInfo.cb = (uint)Marshal.SizeOf(typeof(STARTUPINFO));
             PROCESS_INFORMATION process;
-            Check(CreateOutside(command[0], line, false, (console ? CREATE_NEW_CONSOLE : DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP) | CREATE_UNICODE_ENVIRONMENT,
+            Check(CreateOutside(command[0], line, false, window | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
                 environmentBlock, ref startup, out process), "CreateProcess");
-            CloseHandle(process.hThread); CloseHandle(process.hProcess);
-            return 0;
+            try {
+                if (mode == "Hidden") SetDefaultDacl(process.hProcess, true);
+                if (ResumeThread(process.hThread) == 0xffffffff) throw new Win32Exception(Marshal.GetLastWin32Error(), "ResumeThread");
+                return 0;
+            } catch { TerminateProcess(process.hProcess, 1); throw; }
+            finally { CloseHandle(process.hThread); CloseHandle(process.hProcess); }
         } finally { Marshal.FreeHGlobal(environmentBlock); }
     }
     // W3: the task runs conhost, which runs this host. Stopping the task (schtasks /end, Stop-ScheduledTask) ends conhost
@@ -354,7 +364,7 @@ public static class P9WindowsHost {
             Check(detach ? CreateOutside(command[0], line, true, flags, environmentBlock, ref startup, out process)
                 : CreateProcessW(command[0], new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, true, flags,
                 environmentBlock, Environment.CurrentDirectory, ref startup, out process), "CreateProcess");
-            if (mode == "Daemon") { RestrictDefaultDacl(process.hProcess); parent = Parent(); }
+            if (mode == "Daemon") { SetDefaultDacl(process.hProcess, false); parent = Parent(); }
             if (ResumeThread(process.hThread) == 0xffffffff) throw new Win32Exception(Marshal.GetLastWin32Error(), "ResumeThread");
             if (parent != IntPtr.Zero && WaitForMultipleObjects(2, new [] { process.hProcess, parent }, false, INFINITE) == 1) return 1;
             if (String.IsNullOrEmpty(status)) WaitForSingleObject(process.hProcess, INFINITE);
@@ -412,7 +422,7 @@ if ($Log) {
   Add-Content -LiteralPath $Log -Value ((Get-Date -Format o) + ' host started')
 }
 $verbatim = [bool]$decoded.verbatim
-if ($Mode -eq 'Console' -or $Mode -eq 'Launch') { exit [P9WindowsHost]::Start($command, $environment, $verbatim, $Mode -eq 'Console') }
+if ($Mode -in 'Console', 'Launch', 'Hidden') { exit [P9WindowsHost]::Start($command, $environment, $verbatim, $Mode) }
 $code = [P9WindowsHost]::Run($Mode, $command, $environment, $Log, $verbatim, [bool]$decoded.detach, [uint64]$decoded.mem, [string]$decoded.status,
   [uint32]$(if ($decoded.statusMs) { $decoded.statusMs } else { 5000 }))
 # A daemon that ended badly (killed, or dead before it could write) leaves no line of its own: the host writes gone with

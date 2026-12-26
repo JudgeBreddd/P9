@@ -103,7 +103,7 @@ export function createPush({ db, chat, asks, on = () => true, fetch = globalThis
   chat.asked((id, { kind, request }) => raise('needs:' + request, id, 'needs', kind, () => waits(request)));
   asks?.opened((ask) => raise('ask:' + ask.id, ask.chat, 'asks', 'ask', () => waits(ask.id)));
   // A worker's end is its lead's business, and a back lane is in no window.
-  chat.settled((id, ok) => { if (chat.info(id)?.parent || chat.laneOf(id)) return;
+  chat.settled((id, ok) => { const c = chat.info(id); if (c?.parent || c?.far || chat.laneOf(id)) return;
     raise('finished:' + id, id, 'finished', ok ? 'finished' : 'failed', () => { const info = chat.info(id); return Boolean(info) && !info.archived && info.state !== 'turn' && !info.busy; }); });
 
   const shown = (device) => { const row = rowOf(device); return { key: keys().public, on: Boolean(row), waiting: waiting().length,

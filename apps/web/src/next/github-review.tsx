@@ -1,6 +1,7 @@
 // The PR view's own review: the chat that pushed the pull request, and the user's Approve, Request changes or Ask, sent
 // to that chat, to GitHub, or both. The daemon decides everything again (pr-review.mjs); this draws it and asks first.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { cn } from "@/lib/utils"
 import { ChevronDown } from "lucide-react"
 import { FLAT, useKept } from "./view-frame"
@@ -98,6 +99,7 @@ export function GithubReview({ number, repo, head, open, author, chatId, call, u
   const [attempt, setAttempt] = React.useState(0)
   const [verdict, setVerdict] = useKept<Verdict | null>("review-verdict", null)
   const [note, setNote] = useKept("review-note", "")
+  useCantKeep(note.trim() ? "the review note you are writing" : null, "review-note")
   const [toPick, setTo] = React.useState<To | null>(null)
   const [mergePick, setMerge] = React.useState<Merge | null>(null)
   const [methodPick, setMethod] = React.useState<string | null>(null)

@@ -33,6 +33,14 @@ test('live-call: a write the daemon never answers is settled by its deadline as 
   assert.equal(calls, 1, 'nothing was sent again');
 });
 
+test('live-call: Run now waits as long as a prompt does, since it starts an agent', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let answer; const call = liveCall(() => new Promise((res) => { answer = res; }), 'runSchedule', { id: 's1' });
+  t.mock.timers.tick(70000); // past every other action's 60 s
+  answer({ status: 200, body: { action: 'sent' } });
+  assert.equal((await call).r.status, 200, 'a slow start was called unsure while its answer was still on the way');
+});
+
 test('live-call: a link that dropped after the send went out stays unsure, and a plain drop after it does not send it back', async () => {
   const seen = [];
   const answers = [{ status: 503, body: { unsure: true } }, { status: 503, body: {} }, { status: 202, body: { ok: true } }];

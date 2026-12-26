@@ -36,7 +36,9 @@ export const NEXT_ACTIONS = [
   'asksSetting',
   'front',
   'frontSetting',
+  'frontReload',
   'nextMessage',
+  'chatNotes',
   'events',
   'search',
   'notes',
@@ -70,6 +72,7 @@ export const NEXT_ACTIONS = [
   'installAgents',
   'programs',
   'updateProgram',
+  'fleetUpdates',
   'create',
   'deleteChat',
   'profiles',
@@ -134,6 +137,7 @@ export const NEXT_ACTIONS = [
   'saveSchedule',
   'removeSchedule',
   'jobs',
+  'allSchedules', 'runSchedule',
   'createProject',
   'startedIn',
   // The Sprint scripts window (next/sprint-scripts.tsx), the old window's calls.
@@ -190,6 +194,8 @@ export const chatRoutes = (AGENT_IDS) => {
       if (b.ssh === null && k.length === 1) return ['GET', '/machines/links/ssh'];
       if (b.ssh === null) return k.length === 2 && b.cancel === true && ['POST', '/machines/links/ssh/cancel', {}];
       if (typeof b.ssh === 'string') return k.every(x => ['ssh', 'password', 'update'].includes(x)) && ['POST', '/machines/links/ssh', b];
+      // What that machine's agents may do here: read, tasks or full.
+      if (uuid(b.level) && ['read', 'tasks', 'full'].includes(b.to)) return k.length === 2 && ['POST', `/machines/links/${b.level}/level`, { level: b.to }];
       if (k.length !== 1) return false;
       if (typeof b.origin === 'string') return ['POST', '/machines/links/request', { origin: b.origin }];
       if (uuid(b.complete)) return ['POST', '/machines/links/complete', { requestId: b.complete }];
@@ -266,6 +272,9 @@ export const chatRoutes = (AGENT_IDS) => {
     programs: ({ latest, ...rest }) => (latest === undefined || latest === false) && !Object.keys(rest).length && ['GET', latest === false ? '/setup/programs?latest=0' : '/setup/programs'],
     // An agent id's shape only (a phone has no catalog here); the daemon updates only the programs it lists.
     updateProgram: ({ agent, ...rest }) => typeof agent === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(agent) && !Object.keys(rest).length && ['POST', '/setup/programs/update', { agent }],
+    // One press for every linked machine: how each one is, or a product to update (all: every one). The daemon picks the versions.
+    fleetUpdates: ({ product, ...rest }) => !Object.keys(rest).length && (product === undefined ? ['GET', '/machines/updates']
+      : typeof product === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(product) && ['POST', '/machines/updates', { product }]),
     adminTerminal: ({ id, ...rest }) => ['tmux', 'ssh'].includes(id) && !Object.keys(rest).length && ['POST', '/setup/admin-terminal', { id }],
     // A worker's notes file (SECURITY.md § Sprint files): read-only; the daemon builds the name from the chat's parent and key.
     notes: ({ id: chat, ...rest }) => uuid(chat) && !Object.keys(rest).length && ['GET', `/chat/${chat}/notes`],
@@ -308,6 +317,10 @@ export const chatRoutes = (AGENT_IDS) => {
     frontSetting: ({ on, wake, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
       : typeof wake === 'boolean' ? ['POST', '/front/setting', { wake }]
       : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
+    // The notes every chat keeps: {} reads the setting, anything else saves it (the daemon checks the shape).
+    chatNotes: body => !Object.keys(body).length ? ['GET', '/chat-notes'] : ['POST', '/chat-notes', body],
+    // The open front chat goes on with its saved prompt, once it is idle.
+    frontReload: () => ['POST', '/front/reload', {}],
     // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
     nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
     // Resume chats when usage resets: {} reads the switch, on saves it; and one chat's own buttons.

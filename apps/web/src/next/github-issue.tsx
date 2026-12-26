@@ -1,6 +1,7 @@
 // An issue's own managing in the view a #N opens (a chat on it, its words, labels, people, close and reopen), and the
 // GitHub page's New issue box. The daemon decides everything again (issue-manage.mjs); this draws it and asks first
 // before a close.
+import { cantKeep } from "./phone-chat.mjs"
 import * as React from "react"
 import { cn } from "@/lib/utils"
 import { FLAT } from "./view-frame"
@@ -62,6 +63,8 @@ const NEW = "new", drafts = new Map<string, Draft>(), watchers = new Set<() => v
 const watch = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f) } }
 const put = (at: string, d: Draft | null) => { if (d) drafts.set(at, d); else drafts.delete(at); watchers.forEach((f) => f()) }
 const patch = (at: string, part: Partial<Draft>) => { const d = drafts.get(at); if (d) put(at, { ...d, ...part }) }
+// It is in this window's memory only, so an update names it first.
+cantKeep.add(() => ([...drafts.values()].some((d) => (d.title.trim() || d.text.trim()) && !(d.was && d.was.title === d.title && d.was.text === d.text)) ? "the GitHub issue you are writing" : null))
 const useDraft = (at: string) => React.useSyncExternalStore(watch, () => drafts.get(at))
 
 function Fields({ at, d, focus }: { at: string; d: Draft; focus?: boolean }) {

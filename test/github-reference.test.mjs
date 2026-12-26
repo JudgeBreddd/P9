@@ -1354,10 +1354,13 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await page.getByRole('button', { name: linkName(48) }).first().click();
     dialog = refView(page, '#48 PR with many conflict files');
     const list = dialog.locator('[data-slot="pr-conflicts"]'), roomy = async (say) => {
-      const panel = await dialog.getByRole('tabpanel').first().boundingBox(), box = await dialog.boundingBox();
-      // Inside the dialog, not only the window: on desktop the dialog ends above the window's edge.
-      // The side panel's tab scrolls as one instead, its header with it.
-      assert.ok(panel.height >= 120 && (label === 'desktop' || panel.y + panel.height <= box.y + box.height + 1), `${label}, ${say}: the tab's content is ${panel.height}px high at ${panel.y}, in a dialog that ends at ${box.y + box.height}`);
+      // The view scrolls as one, its header with it: at its end the tab's content is inside it.
+      const [panel, end] = await dialog.evaluate((d) => {
+        const v = d.querySelector('[data-slot="pr-scroll"]'), was = v.scrollTop; v.scrollTop = v.scrollHeight;
+        const p = d.querySelector('[role="tabpanel"]').getBoundingClientRect(); v.scrollTop = was;
+        return [{ height: p.height, bottom: p.bottom }, d.getBoundingClientRect().bottom];
+      });
+      assert.ok(panel.height >= 120 && panel.bottom <= end + 1, `${label}, ${say}: the tab's content is ${panel.height}px high and ends at ${panel.bottom}, in a view that ends at ${end}`);
     };
     await list.getByRole('button', { name: 'and 37 more' }).waitFor();
     await dialog.getByText('PR overview details.').waitFor();
@@ -1392,6 +1395,19 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     await page.keyboard.press('Enter');
     await list.getByRole('button', { name: 'and 37 more' }).waitFor();
     await putAway(page, dialog);
+
+    if (label === 'desktop') {
+      // Too narrow for the panel and wider than a phone: a window, whose header gives way so the tab's content keeps its room.
+      await page.setViewportSize({ width: 760, height: 800 });
+      await page.getByRole('button', { name: linkName(48) }).first().click();
+      dialog = page.getByRole('dialog', { name: '#48 PR with many conflict files' });
+      await dialog.getByRole('button', { name: 'Manage' }).waitFor();
+      await dialog.getByRole('button', { name: 'and 37 more' }).click(); await dialog.getByRole('button', { name: 'Show fewer' }).waitFor();
+      const seen = await dialog.evaluate((d) => { const p = d.querySelector('[role="tabpanel"]').getBoundingClientRect(); return { flow: !!d.querySelector('[data-flow]'), height: p.height, under: d.getBoundingClientRect().bottom - p.bottom }; });
+      assert.ok(!seen.flow && seen.height >= 120 && seen.under >= -1, `a window with the list open: ${JSON.stringify(seen)}`);
+      if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log('P9_SHOT pr-view-many-conflicts-window-dark ' + (await page.screenshot()).toString('base64')); }
+      await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' }); await page.setViewportSize(viewport);
+    }
 
     // #51: the read has the first 50 names only; the line says so and points at GitHub.
     await page.getByRole('button', { name: linkName(51) }).first().click();

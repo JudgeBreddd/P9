@@ -2,6 +2,7 @@
 // loads it lazily, on the first Add project. The words and checks are project-rules.mjs's, the same as the old dialog's;
 // the daemon checks again on create.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -36,6 +37,7 @@ export default function NewProject({ store, projects, chats, made, close }: {
 }) {
   const [name, setName] = React.useState("")
   const [about, setAbout] = React.useState("")
+  useCantKeep(name.trim() || about.trim() ? "the new project you are filling in" : null)
   const [w, setW] = React.useState<Where>("p9")
   const [linked, setLinked] = React.useState<string | undefined>(undefined)
   const [parent, setParent] = React.useState("")

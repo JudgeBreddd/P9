@@ -67,7 +67,7 @@ const START = ['[P9: your instructions', '[P9: you lead this sprint', '[P9: your
 const LINES = ['[P9: from the user, in this chat.]\n\n', '[P9: a line from P9 itself, not from the user.]\n\n']; // a sender line as its own block (O109)
 // O231: what cut a call short (a steer, a restart, stop_chat) is P9's line, not the message: it goes to cut.log the same way.
 const CUTS = ['[P9: this message was steered', '[P9: your last turn was cut short', '[P9: this chat was switched', '[P9: this chat is a fork']; // and a switched chat's handover, or the history a fork starts from
-const textOf = (prompt) => prompt.filter((block) => !(block.type === 'text' && (block.text.startsWith(TMP_NOTE) || block.text.startsWith(REPO_NOTE) || CUTS.some((c) => block.text.startsWith(c)) || SPRINT.test(block.text) || block.text.startsWith(FROM) || block.text.startsWith(NOTE) || (block.text.startsWith('[p9] ') && block.text.includes(' ended its turn: ') && block.text.endsWith('\n\n')) || START.some((s) => block.text.startsWith(s)) || LINES.includes(block.text)))).map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[image ' + block.mimeType + ' ' + Buffer.from(block.data, 'base64').length + ']' : block.type === 'resource_link' ? '[file ' + block.name + ' ' + block.uri + ']' : '')).join('');
+const textOf = (prompt) => prompt.filter((block) => !(block.type === 'text' && (kept(block) || block.text.startsWith(TMP_NOTE) || block.text.startsWith(REPO_NOTE) || CUTS.some((c) => block.text.startsWith(c)) || SPRINT.test(block.text) || block.text.startsWith(FROM) || block.text.startsWith(NOTE) || (block.text.startsWith('[p9] ') && block.text.includes(' ended its turn: ') && block.text.endsWith('\n\n')) || START.some((s) => block.text.startsWith(s)) || LINES.includes(block.text)))).map((block) => (block.type === 'text' ? block.text : block.type === 'image' ? '[image ' + block.mimeType + ' ' + Buffer.from(block.data, 'base64').length + ']' : block.type === 'resource_link' ? '[file ' + block.name + ' ' + block.uri + ']' : '')).join('');
 // A real w x h RGB PNG as base64 (a red-green gradient), like the image an agent makes.
 const png = (w, h) => {
   const chunk = (type, data) => { const head = Buffer.alloc(4), tail = Buffer.alloc(4), body = Buffer.concat([Buffer.from(type), data]);
@@ -77,7 +77,13 @@ const png = (w, h) => {
   ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr.set([8, 2, 0, 0, 0], 8);
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 };
-let systemText = 'none'; // #633: the last session/new or session/resume systemPrompt text
+// The notes instructions sent as a message, and P9's reminders about them, are not the message: notes.log, when it exists, gets each.
+const KEPT = ["[P9: about this chat's notes file, not from the user.]", "[P9: this chat's context is about ", '[P9: this chat was just compacted.', '[P9: the user has sent ', "[P9: this chat's notes file is over "];
+const kept = (block) => KEPT.some((k) => block.text.startsWith(k));
+const notesGot = (prompt) => { if (existsSync('notes.log')) for (const block of prompt) if (block.type === 'text' && kept(block)) appendFileSync('notes.log', JSON.stringify(block.text) + '\n'); };
+let systemText = 'none'; // the last session/new or session/resume systemPrompt text
+// The adapter's own form, for a prompt that may change: only with snapshot false does the real Claude take it on a resume.
+const systemOf = ({ systemPrompt, _meta }) => (_meta?.systemPrompt ? (_meta.systemPrompt.snapshot === false ? '[fresh]' : '[recorded]') + _meta.systemPrompt.append : systemPrompt?.content?.map((b) => b.text).join('') ?? 'none');
 const TMP_NOTE = 'P9 gives this chat its own temporary folder: ', REPO_NOTE = "This chat's git repository is ";
 let inflight = 0, squeezes = 0, mode = 'unset', model = process.env.ANTHROPIC_MODEL ?? 'default', cwd = '', mcpServers = null, folder = '';
 // claude-home (Send to server, D14): a transcript where Claude Code keeps one, <home>/.claude/projects/<folder>/<id>.jsonl,
@@ -206,14 +212,14 @@ const connection = acp.connectAgent(stream, {
         await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'got:' + text } });
       }, 300);
       else setTimeout(() => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'got:' + text } }), 300);
-      return { outcome: 'startedNewTurn' };
+      notesGot(params.prompt); return { outcome: 'startedNewTurn' };
     }
     if (!turns.has(params.sessionId)) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
     if (existsSync('slow-steering')) await new Promise((resolve) => setTimeout(resolve, 6000)); // past chat.mjs's 5 s wait
     if (existsSync('steering-refuses')) throw new Error('steering refused');
     // claude-agent-acp publishes a steered /goal too, only once the steer is taken (a refused one changes nothing).
     await goalSays(params.sessionId, firstText(params.prompt));
-    deliver(params.sessionId, textOf(params.prompt));
+    notesGot(params.prompt); deliver(params.sessionId, textOf(params.prompt));
     return { outcome: 'injected' };
   },
   async authenticate() { return {}; },
@@ -222,7 +228,7 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('slow-lists')) await new Promise((resolve) => setTimeout(resolve, Number(readFileSync('slow-lists', 'utf8')) || 2500)); // the file may say how long, in ms
     provider('new', params);
     called('new');
-    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
+    systemText = systemOf(params);
     cwd = 'new:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers; const sessionId = existsSync('uuid-sessions') ? randomUUID() : `fake-${process.argv[2]}-${process.pid}-${Date.now()}`;
     if (projects() && process.argv[2] === 'codex') {
       const now = new Date().toISOString(), dir = path.join(rollouts(), now.slice(0, 4), now.slice(5, 7), now.slice(8, 10));
@@ -249,7 +255,7 @@ const connection = acp.connectAgent(stream, {
       all.length = turns;
     }
     writeFileSync(forkFile(sessionId), JSON.stringify(params.cursorId ? all.slice(0, Number(params.cursorId.slice('after:'.length))) : all));
-    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none';
+    systemText = systemOf(params);
     cwd = 'fork:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers;
     commands(sessionId); return { sessionId, configOptions: configOptions() };
   },
@@ -258,7 +264,7 @@ const connection = acp.connectAgent(stream, {
     if (!params.sessionId.startsWith('fake-') && !existsSync('uuid-sessions')) throw new Error('unknown session');
     if (projects() && !transcript(params.sessionId)) throw new Error('No conversation found with session ID: ' + params.sessionId);
     provider('resume', params);
-    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
+    systemText = systemOf(params);
     cwd = 'resume:' + params.cwd; folder = params.cwd;
     if (existsSync(path.join(folder, 'refuse-resume-settings'))) mode = 'default';
     if (existsSync(path.join(folder, 'report-resume-settings'))) {
@@ -360,7 +366,7 @@ const connection = acp.connectAgent(stream, {
   },
   async turn(params) {
     const { sessionId } = params;
-    sprintRules(params.prompt);
+    notesGot(params.prompt); sprintRules(params.prompt);
     // Every prompt's text blocks, only for a test that put log-prompts in the folder (a chat folder's listing stays its own).
     if (existsSync('log-prompts')) appendFileSync('prompts.log', JSON.stringify(params.prompt.filter((block) => block.type === 'text').map((block) => block.text)) + '\n');
     if (existsSync('log-prompts')) appendFileSync('prompt-kinds.log', JSON.stringify(params.prompt.map((block) => block.type)) + '\n'); // every block's kind, files too
@@ -641,7 +647,7 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     if (text === 'config') { await say('config:' + Object.entries({ model, ...picked }).map(([k, v]) => k + '=' + v).join(',')); return { stopReason: 'end_turn' }; }
-    // #633: the temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
+    // The temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
     if (text === 'tmp') { const note = params.prompt.find((b) => b.type === 'text' && (b.text.startsWith(TMP_NOTE) || b.text.startsWith(REPO_NOTE)))?.text ?? 'none'; await say('tmp:' + JSON.stringify({ tmpdir: process.env.TMPDIR ?? null, temp: process.env.TEMP ?? null, system: systemText, note })); return { stopReason: 'end_turn' }; }
     if (text === 'env') { await say('env:' + Object.keys(process.env).sort().join(',')); return { stopReason: 'end_turn' }; }
     if (text === 'detach') {
@@ -661,8 +667,11 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     if (text === '/compact') { await say('words:/compact'); return { stopReason: 'end_turn' }; }
-    // "fill <n>": the context grows to n tokens.
-    if (/^fill \d+$/.test(text)) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: Number(text.slice(5)), size: 1000 } }); await say('filled'); return { stopReason: 'end_turn' }; }
+    // "fill <n>": the context grows to n tokens; "on": the turn goes on with a tool call.
+    const fill = /^fill (\d+)( on)?$/.exec(text);
+    if (fill) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: Number(fill[1]), size: 1000 } });
+      if (fill[2]) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'fill-on', title: 'Look', kind: 'read', status: 'completed' } }); await new Promise((resolve) => setTimeout(resolve, 500)); }
+      await say('filled'); return { stopReason: 'end_turn' }; }
     // Claude Code after a compaction: the prompt ends, then the agent works on with no prompt open, and only that turn's
     // usage_update with a cost says it stopped.
     // O266, as Claude's adapter does after an automatic compaction: the calls from before it come again with their own ids,
@@ -743,12 +752,13 @@ const connection = acp.connectAgent(stream, {
     }
     // "squeeze": a compaction inside the turn, as P9 sees it from the real adapters (the "Compact conversation" tool call and its
     // update, one id) or, for "squeezeu", as a compaction_update (in progress, then completed); a number after it is the id.
-    const squeeze = /^squeeze(u?)(\d*)/.exec(text);
+    const squeeze = /^(?:\/tidy )?squeeze(u?)(\d*)/.exec(text);
     if (squeeze) {
       const id = 'sq' + (squeeze[2] || ++squeezes);
       if (squeeze[1]) for (const status of ['in_progress', 'completed']) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'compaction_update', compactionId: id, status } });
       else { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: id, title: 'Compact conversation', kind: 'think', status: 'in_progress' } });
-        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' } }); }
+        await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' } });
+        if (existsSync('notes.log')) await new Promise((resolve) => setTimeout(resolve, 500)); } // the turn goes on, so the reminder can join it
       if (text.endsWith('fail')) throw acp.RequestError.authRequired(); // O215 "squeezefail": the turn fails after it compacts
     }
     // O190 "compact-usage": a /compact turn as claude-agent-acp 0.106.0 answers it (seen live): the reply's usage is all 0,

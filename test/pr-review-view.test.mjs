@@ -25,7 +25,8 @@ async function openPr(t, { server, browser }, { review = {}, phone = false, pull
   const history = HISTORY.map(e => e.cursor === 7 ? { ...e, data: { ...e.data, content: { type: 'text', text: 'Look at #13.' } } } : e);
   await page.addInitScript(({ list, history, pull, review }) => {
     window.acts = []; window.ops = {}; window.replies = []; window.review = review; window.pull = pull;
-    window.p9 = { chat: async (action, body) => {
+    window.answers = [];
+    window.p9 = { onUpdateAsk: (cb) => { window.askUpdate = cb; }, updateAnswer: async (...a) => { window.answers.push(a); return true; }, chat: async (action, body) => {
       if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'Card shop', github: { repo: 'example/shop', folder: 'checkout' } }] } };
       if (action === 'events' && body.only) return { status: 200, body: { events: history.filter(e => body.only.includes(e.conversation)), cursor: 8 } };
@@ -304,4 +305,17 @@ test('the project page keeps what Approve does about merging', { timeout: 60000 
   await group.scrollIntoViewIfNeeded();
   await still(page);
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-review-project-desktop ' + (await page.screenshot()).toString('base64'));
+});
+
+test('an update names a review note left in a tab that is not in front, and not one whose tab was closed', { timeout: 60000 }, async (t) => {
+  const p = await openPr(t, await openDist(t)), panel = p.page.locator('[data-slot="side-panel"]'), ask = p.page.locator('[data-slot="update-ask"]');
+  const push = (id) => p.page.evaluate((id) => window.askUpdate({ id, at: 1, version: '99.1.0', until: Date.now() }), id), answers = () => p.page.evaluate(() => window.answers);
+  await p.start('Request changes'); await p.note('Keep the cents');
+  await panel.getByRole('button', { name: 'Open in a new tab' }).click(); await p.page.getByRole('menuitem', { name: 'Files' }).click();
+  await p.dialog.waitFor({ state: 'detached' });
+  await push('u1'); await ask.getByText('the review note you are writing').waitFor(); assert.deepEqual(await answers(), []);
+  await ask.getByRole('button', { name: 'Later' }).click(); await ask.waitFor({ state: 'detached' });
+  await panel.locator('[data-tab="ref:13"]').click({ button: 'middle' }); await panel.locator('[data-tab="ref:13"]').waitFor({ state: 'detached' });
+  await push('u2'); await p.page.waitForFunction(() => window.answers.length === 2); assert.deepEqual(await answers(), [['u1', 'later'], ['u2', 'now']]);
+  assert.deepEqual(p.errors, []);
 });

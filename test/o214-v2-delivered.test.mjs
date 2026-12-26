@@ -32,6 +32,7 @@ async function sprint(t, agent, provider, roles, text) {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', path.join(root, agent)] }));
   const project = (await call(instance, '/projects', 'POST', { name: 'Restart', work: { kind: 'new', parent: '', name: 'restart' } })).body.project.id;
   await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted, as the sprint tests run
+  await call(instance, '/chat-notes', 'POST', { on: false }); // the line a worker gets without them
   const probe = (await call(instance, '/chat', 'POST', { provider })).body.conversation;
   await call(instance, `/chat/${probe}/prompt`, 'POST', { text: provider === 'codex' ? 'fail' : 'config' });
   await until(instance, probe, (e) => ['turn-end', 'error'].includes(e.type));

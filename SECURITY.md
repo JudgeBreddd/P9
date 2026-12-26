@@ -427,7 +427,7 @@ enrollment mutation; a missing or different Origin is 403.
 - **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine,
   on its desktop or a phone signed in to it (6-digit code compared by eye, as for a device), or proves the machine is
   theirs by logging in to it over ssh (next point). Each then holds a link token for the other; the receiver keeps only
-  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
+  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`, `/machines/chats`) accept
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
@@ -455,6 +455,21 @@ enrollment mutation; a missing or different Origin is 403.
     files, folders and the usage ping stay on their machine.
   - The newest change wins, by each machine's clock. A change dated more than a day ahead is refused.
   - Unlinking the last machine turns it off.
+- **Updates (threat model row O712).** **Update** in the Updates popover updates every linked machine, not only this one.
+  - **What crosses.** Which product (P9, or an agent's program), the version numbers that were newest at the press, when,
+    and which machine it was pressed on. Never a command, an address or a file. Machines also tell each other their versions
+    and how their update is going.
+  - **What a linked machine can do with it.** Make this one update to a published P9 release newer than its own, or run an
+    installed agent program's own update command. This machine asks GitHub whether that release exists and downloads it from
+    there itself, checked as its own updates are ([Auto-update](#auto-update)). An older or equal version, a draft and a version
+    that is no release are refused; a program that is not installed is never installed.
+  - **Your work.** An open P9 window asks first, for a minute, and updates when nobody answers. It keeps unsent messages and
+    unsaved file edits, and waits when something cannot be kept. Running chats finish their turn first. A source checkout with
+    changes or commits of its own is skipped.
+  - **A bad release.** One other machine updates first, and the rest start only when it answers on the new version. If it fails
+    or goes back, no other machine is touched. The first machine only shows that P9 starts and answers there.
+  - Only a machine's own window or a phone signed in to it can press Update; a window signed in through a linked machine is
+    refused. The request itself needs the link's token, and one that carries `Origin` (a web page) is refused.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
   let Remote Connect make one), and reaches the P9 there on its owner-only socket (on Windows its named
@@ -1177,6 +1192,9 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   that chat as the person's own queued message, unmarked, with no agent lock check and no place under Workers; an
   archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
+  The Library page reads every chat's schedules (`GET /schedules`) and has Run now (`POST /schedules/:sid/run`), behind the
+  same sign-in, CSRF and op ledger. Run now sends one of the person's own, or a scheduled job, through the same send and
+  checks as its timed run; an agent's own is refused. No tool reaches either route.
 - **Going on after a usage limit.** With the user's switch on (`POST /limit-resume`, off by default), a chat its plan's usage
   limit stopped gets one message when that usage resets. No tool turns the switch on, and no agent can arm, move or send
   a resume; `POST /chat/:id/limit` (now, at the reset, don't) takes the desktop's own sign-in or a paired phone's, like Send.
@@ -1301,7 +1319,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   line: it stops only by the usual rules (Stop, the idle minutes, memory), and until then its agent
   runs the version it started on.
 - **Stopping a parent.** Stop or close on a chat also stops every chat it started, directly or
-  through a worker.
+  through a worker. That includes its workers on linked machines: a stop for a machine that is off is kept and
+  sent when that machine answers.
 - **Who may start one.** `open_chat` asks you in the parent chat first, naming the agent, the mode
   and the task. In Unrestricted mode (agent lock and File protection both off) it does not ask,
   like `run_script`. The same key from the same parent returns the chat it already made and asks
@@ -1451,6 +1470,57 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   never sees the key, but it chooses the task of a chat that can read it.
 - **Not on the phone.** The phone listener has no MCP server, so nothing here is reachable from
   it. The phone shows workers in its chat list like any chat.
+
+## Child chats on a linked machine
+
+An agent can start a worker on a linked machine by the machine's name, and read, message, stop and archive it there
+(`machine` on the Delegate tools). The two daemons talk over the link's own token, on `POST /machines/chats`. Everything in
+§ Delegate that is not said otherwise here holds on each side.
+
+- **What a link allows.** Each machine keeps one level for each machine linked to it: what the agents there may do here. It is
+  one way. The other direction is the other machine's own setting.
+  - **Read only**: list this machine's chats and read any of them.
+  - **Delegated tasks** (what a link starts with, and what a link made before this got): also start workers here, and message, stop,
+    archive and answer the questions of the workers the asking chat started.
+  - **Full**: also message, stop and archive any chat here, and pass on an approval once the user has said yes to it on the
+    asking machine.
+- **Reading is wide.** At every level an agent on a linked machine can read every chat here, in any project. No level turns that
+  off: unlink the machine to stop it.
+- **Who sets a level.** Only this machine's own window raises one. A signed-in phone and a window signed in through a linked machine
+  can lower one, never raise it. No agent tool reaches it, it is not one of the settings linked machines share, and each change is
+  in the device audit. Linking a machine again never brings Full back and keeps Read only.
+  - The level binds agents, not you: a window signed in through a linked machine works here as before (Linked machines, above).
+- **Never wider than its parent.** The parent's machine picks the worker's mode under the parent's own and sends that tier along. The
+  worker's machine holds the mode to that tier again, by its own list of modes, at the start and at each message. Where it has
+  no mode that narrow, it refuses. The daemon fills the tier in, never the agent's arguments. The parent's own mode is read again
+  just before a start is sent, and the lower of the two counts.
+  - The tier, the depth and the parent's id are the other daemon's word. A linked machine that was taken over could claim any, so what
+    bounds it is what is set here: the level, the agent lock, **Who may start workers** set to Off (Ask me first is asked on the
+    parent's machine, not here) and the 20 workers below.
+  - The worker runs under the settings of the machine it is on: that machine's agent lock and File protection, not its parent's.
+  - Depth and the number of workers count across machines. One linked machine also has at most 20 running workers here over all its
+    chats, whatever it says about them, and a message that would start a stopped one again counts.
+- **Approvals.** A worker's approval is answered by the user on the worker's machine. At Full the parent's agent may pass on an answer,
+  after the user agreed in the parent's chat to the approval's own words; if those words have changed since, it is refused. One marked
+  for the user alone is never passed on. The user is not asked for a yes the link could not use. The question is asked in every mode,
+  Unrestricted too, and an agent whose front chat was stopped cannot ask it.
+- **Messages.** A message to a chat the asking chat did not start (Full only) always waits for that chat's turn to end. After 6 of them
+  with no word from the user in either chat, the next is refused until the user writes in one of the two. That count is in memory: a restart clears it.
+- **A machine that is off, unlinked, too old or that refuses** gives a plain refusal, and nothing starts there or on any other
+  machine. The parent's machine asks before it keeps or sends anything. When the answer to a start is lost on the way, the start
+  carries one number, so asking again never makes a second worker, and the agent is told not to start another.
+- **News waits.** A worker's end, question, approval or message to its parent is kept in its own machine's database until the parent's
+  machine says it has it, so a machine that was off gets it when it is back. The parent's machine asks for it; the worker's machine
+  never calls. A stop at the wrong moment can deliver one twice, never lose it. While the parent is archived or has moved, its
+  machine keeps the workers' messages and notes, at most 200 for each linked machine; past that the oldest go.
+- **Stopping the parent** stops its workers there too. They are stopped, not archived, and one on a machine that is off is stopped when
+  that machine answers. Until then it goes on under its own machine's settings.
+- **Their words are data.** A message from there is quoted as any other agent's is and headed as one from an agent on a linked
+  machine. So are the names, end lines and refusals it sends. Its ids and error codes are checked, a note over 20,000 characters is
+  refused, and the words P9 puts around them are written on this machine, so the other cannot write one of P9's lines.
+- **Not carried over:** a worktree, skills, rules, a budget, a goal and a provider profile (its key stays on its machine). A sprint's workers
+  start on the sprint's own machine only, and `ready` is refused in a worker a linked machine started.
+- **Unlinking** drops what each side kept of the other's workers. The worker stays, as an ordinary chat of the machine it runs on.
 
 ## Worker folders
 
@@ -1659,7 +1729,8 @@ Written before the code (sprint spec D1, D3, D4).
   After a compaction the agent reports (an ACP `compaction_update`, or the "Compact conversation" tool call the Claude
   and Codex adapters send a client that did not ask for those updates, as P9 does not), a worker's notes-path line is put
   back in that database block, once per compaction (by the compaction's id, kept in memory), and rides with the next
-  message from its lead like the first one; a chat that was not started by another chat never gets it.
+  message from its lead like the first one; a chat that was not started by another chat never gets it. That is with "Keep
+  notes for every chat" off; with it on, § Chat notes says what a worker is told, and this line is not sent as well.
   A compaction that comes while no turn is running (Claude Code compacts just after a turn ends, then works on with no
   prompt) marks the chat compacting until that run ends: a cost update above the compaction's own, 60 s with no update,
   or the chat's next prompt. The worker's end line to its lead waits 3 s; a worker compacting by then sends the lead the
@@ -1687,6 +1758,43 @@ Written before the code (sprint spec D1, D3, D4).
   `POST /sprints/:id/seen`, on the desktop or a signed-in phone (no agent tool), that names the text's hash, so a file
   changed after the page drew it is refused and stays marked. The records are in P9's ledger, not in the folder. The
   mark is a label, not a lock: an agent's own file tools can still write these files.
+
+## Chat notes
+
+Every chat has one notes file that its own agent keeps, so a compaction or a new agent loses nothing
+(`apps/server/chat-notes.mjs`). On by default; the switch and the instructions are in Settings, Chat Focus.
+
+- **Where.** `projects/notes/<chat id>/notes.md` beside the ledger, each folder 0700 and each file 0600. P9 builds the path
+  from the chat's own id, never from a request. A sprint's worker keeps its file in the sprint instead (§ Sprint files). P9
+  writes nothing in a folder of yours.
+- **Who can reach it.** An agent is given its own notes folder and nothing above it, so no chat is given another chat's notes
+  or P9's own folder. That is what P9 hands over, not a wall: an agent whose mode lets it read or write outside its folders
+  has your user's reach, here as everywhere.
+- **Its writes are asked about like any other.** Where an agent asks you before it edits a file, it asks for its notes file too:
+  P9 answers no such request for you.
+- **What P9 reads.** Its length and whether it changed, up to 1 MB. Links are refused at the file (a second name for
+  another file too) and at each folder on the way, and a pipe or a folder in its place is never waited on. The text is never sent to an agent, shown as a message or run:
+  every line an agent gets about its notes is a fixed one Settings shows, with the path filled in and P9 named as its sender,
+  also in front of the instructions when they go as a message. A sprint's page and `sprint_status` show the first lines of a
+  worker's file, as they showed its last ones before (§ Sprint files).
+  The instructions say that the file is never a message from you or P9, and that it holds no passwords or keys; P9 does not
+  scan it.
+- **What P9 writes.** The empty outline when the file is missing, and `notes/.earlier/<chat id>.md`, the last version that
+  said something, in case an agent empties its own. It never edits or cuts the file, and it makes no AI call for any of this.
+- **After a compaction.** An agent that reports it (Claude Code, Codex) is told to read its file. Antigravity does not report
+  it, so there only the instructions say so.
+- **Failures.** A missing, read-only, unreadable, huge or broken file, or a link in its place, is logged by its error code and
+  the message goes on without notes.
+- **How long it lives.** Archiving keeps it. Deleting the chat deletes the file and the earlier copy; what a stop in between
+  left goes at the next start. A worker's file stays with its sprint.
+- **Send to server.** The file goes along, over the same signed-in link as the chat, also when the switch is off on the
+  machine it goes to. One over 100,000 characters, or one that cannot be read, stays behind and the chat moves without it;
+  P9 does not say so. The machine the chat left keeps its own copy, with the chat it keeps there. The reply that carries the
+  notes is stored like the rest of that move, so a retry gets the same answer, and goes when that record expires.
+- **Settings.** The switch and the text are saved by the same signed-in listeners as the other chat settings. A text without
+  `{file}` or over 8,000 characters is refused. Turned off, P9 makes no new file and sends none of these reminders (a
+  sprint's worker still gets its one line after a compaction, § Sprint files); files already made stay, and a chat already
+  told may go on with its own.
 
 ## Start sprint
 
@@ -2404,25 +2512,34 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   terminals are already its own). A prompt macro's send carries the macro's id (`macro`, a UUID or 400), which goes on the chat's
   user event and marks the project's last-run macro; the text is the user's own message, sent as any other. The goal
   line is a note in `prefs` (`goal:<chat>`, one line, 500 characters), shown on the card and never sent to the agent.
-- **The preview (S8).** A macro's Preview panel is a separate view (`p9:preview`, sender checked as the window's own page). It loads
+- **The preview (S8).** A preview of a page on localhost (a tab of the side panel, or a macro's card) is a separate view (`p9:preview`, sender checked as the window's own page). It loads
   only http(s) on localhost, 127.0.0.1 or [::1] (the store's own check, `previewUrl`), runs with the sandbox on and no
   preload in a non-persist partition of its own open (`p9-preview-<n>`: each new address or Reload gets a fresh one, its
   storage cleared on close and never reused), and denies every permission, `window.open`, downloads and `<webview>`. The
-  main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. Other loads
-  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu. It
-  closes with its panel, a reload or crash of the window's page, and a machine switch; an open still waiting on the tunnel
+  main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. On this computer's own P9 other loads
+  on the page are not filtered; on a remote P9, see S9. It opens on a user's run of a macro with Open preview on run, from the macro menu, on an address the user
+  types (the panel's + menu or Ctrl K), or on the user's click on an agent's offer or in the question about a link (§ Web pages). An agent opens none. A tab is
+  kept with its chat, so its page also loads by itself, without taking the keyboard, when the tab is shown after a window
+  reload or after another preview took its place, but only while P9 runs on the machine it was opened on: on another one it waits for Reload. One page is live at a time. Behind another tab, chat or page of P9 it is
+  hidden and still runs. It
+  closes with its tab or card, when another preview opens, on a reload or crash of the window's page, and on a machine switch; an open still waiting on the tunnel
   when one of those lands is dropped. An address with port 0, which saves took before `previewUrl` refused it, still lists
   and can be corrected or deleted (other macros in the file save as before), but a save refuses it and no preview opens it.
 - **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `pv.sock` (mode 0600, its state
   folder; no name there or in the tunnel is longer than `editor.sock`) is the tunnel's third forward. A connection's first
-  line is `host port`; the daemon joins it only when a saved macro of any project has a preview address of exactly that
-  host and port, and answers `refused` otherwise. It keeps reading the connection while it checks and connects, so one that
-  closes meanwhile never reaches the service. The desktop listens on no saved address: each open's own session gets a
-  SOCKS5 proxy on 127.0.0.1 at a random port, with bypass rules `*,<-loopback>,169.254.0.0/16,fe80::/10`, so only that
-  view's loopback connections go to it and every other host goes direct. The proxy carries a connection only to that open's
-  exact host and port, and only from a socket this OS user owns (Linux, read from `/proc/net/tcp`; Chromium cannot sign in
-  to a SOCKS proxy, so this stands in for a password). Any other program, a browser included, finds nothing on the saved
-  address and is refused by the proxy unless it runs as this user. The view loads the saved address unchanged, a port under
+  line is `host port`; the daemon joins it to any port of its own machine, whether or not a macro names it, and answers `refused` for the rest. So a page the user opens
+  can be any service there, one with no password included; the user chose it, and of that machine's addresses the page gets only that one (below).
+  The host is `localhost`, `127.0.0.1` or `::1` and nothing else, and `localhost` is never looked up (it is those two addresses), so
+  no name, hosts file or redirect leads to the rest of that machine's network. Refused too: the ports this P9 listens on there, its tools (MCP) server
+  and its phone listener, as they are at that moment. Another P9 or an editor there is not known by its port; each
+  asks for its own sign-in (MCP a chat's token and no `Origin`, the phone listener its host name and a passkey, an editor its token). It keeps reading the connection while it checks and connects, so one that
+  closes meanwhile never reaches the service. The desktop listens on no opened address: each open's own session gets a
+  SOCKS5 proxy on 127.0.0.1 at a random port. A page no macro names (typed, offered or a link) has every connection go to it: the opened address goes
+  through the tunnel, and any other host only to a public address, by the check of § Web pages, so another machine's page reaches nothing on this computer or
+  its networks; calls (WebRTC) cannot send past it. A macro's page, whose address was saved, has bypass rules `*,<-loopback>,169.254.0.0/16,fe80::/10`: only its loopback connections
+  go to the proxy and every other host goes direct, this computer's network included, so a dev page's own services there work. The proxy carries a connection through the tunnel only to that open's
+  exact host and port, and takes one only from a socket this OS user owns (Linux, read from `/proc/net/tcp`; Chromium cannot sign in
+  to a SOCKS proxy, so this stands in for a password). Any other program, a browser included, finds nothing on the opened address and is refused by the proxy unless it runs as this user. The view loads the opened address unchanged, a port under
   1024 included. One cancel signal per open: a close (the panel, a reload or crash of the window's page, a machine switch)
   fires it at once, even while the open still waits on the server, and ends the proxy and every connection it carried, at
   both ends. A carried connection that one end only ends (a page that sent its response and closed) is ended at the other
@@ -2473,6 +2590,33 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   run that asked no one because the chat was Unrestricted needs it still Unrestricted. Any change refuses it and acts on
   nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
   entry holds then.
+
+## Web pages
+
+A web page can open in a tab beside the chat (`p9:web-page`, sender checked as the window's own page). The page is not trusted.
+
+- **Its box.** Its own view: sandbox on, no preload, a session of its own that starts empty at each open and is cleared when it ends.
+  One page is live at a time. It ends with its tab, when another opens, and on a reload or crash of the window's page. The page
+  cannot reach P9's window, its bridge, its cookies or its files.
+- **Who opens it.** Only your click loads a web page (a localhost page's tab can also load again by itself, § Macros S8): Open here on an agent's offer, Open beside the chat in the question about a link,
+  Load or Reload in the tab. An agent offers a page with a `web-page` block in its reply. An offer or a link on `localhost`, `127.0.0.1` or `[::1]` opens as a
+  preview instead (§ Macros S8, S9): the localhost of the machine P9 runs on, so it names that machine, has no Open in browser, and does not open from a chat on another linked machine. Text from GitHub offers none. The offer shows the whole address, never a title
+  in its place, and P9 fetches and looks up nothing for it. No agent tool, macro or artifact opens, reads or pictures a page. A web page's tab kept over a
+  window reload comes back unloaded.
+- **What an offer can carry.** An agent can write private text into an address, and opening it sends that to the site. The
+  whole address shows so you can see it first; nothing else stops it.
+- **The address.** For a web page, `https` only, no user or password in it, 2048 characters at most, nothing invisible. P9 draws it above the page, whole, with
+  the site's name in bold and never cut or scrolled away (the rest of a long address scrolls), and it follows every move of the page. A name in another alphabet reads `xn--`. A certificate error stops the page, with no way past it here.
+- **Your home network.** All the page's connections go through a proxy inside P9 (`web-proxy.mjs`, 127.0.0.1, a random port). It looks each name
+  up itself, refuses it if any answer is not a public address, and connects to the address it checked, so a name that changes where it
+  leads gets nowhere. Refused: this computer, private, link-local and Tailscale addresses, every network this computer is on now, and
+  names such as `nas`, `.local` and `.lan`. Calls (WebRTC) cannot send past the proxy.
+- **Refused without a question.** Every permission, full screen, popups, downloads, a page's own message boxes, client certificates, and anything that is not https.
+- **Not covered.** Your router's own public address is not known here, so it is not refused. A page can make this computer look up a name
+  (DNS prefetch, or the setup of a call) without connecting to it. It can open the print dialog and, after a click in it, the file picker:
+  as in any browser it gets only what you choose there. Another program on this computer can use the proxy while a page is open; it
+  reaches only public addresses there.
+- **Where it loads.** Always from the computer you sit at, also on a remote P9. A phone or a browser opens the link in its own browser.
 
 ## Quick note
 - One plain-text note per chat, at most 20,000 characters, in the daemon's own database (`prefs`, key
@@ -3017,7 +3161,10 @@ The switch is kept in `update-channel.json` in the profile folder; anything but 
   in the background, then a box "P9 is ready to update" lists what it changes. Update now (or Settings >
   Maintenance > Updates) closes P9, installs it and opens P9 again. Later, or closing the box without an
   answer, installs nothing: a declined update is only offered again, never applied, and P9 asks at every
-  open until Update now. Quitting P9 never
+  open until Update now. The exception is an update you started on a linked machine, or for all machines here: that press
+  is the yes, and the open window counts down a minute with a Later (Linked machines, Updates).
+  On Windows with no P9 window open, the background service then downloads that release's installer from GitHub itself, runs
+  it only when its sha512 matches that release's `latest.yml`, and opens no window. Quitting P9 never
   installs anything: an installer running on the way out could end a window opened meanwhile. Installing restarts the background service on the new version, which ends a chat turn in
   progress; on Linux the restart happens the next time the AppImage starts.
 - **What the window is told.** So the sidebar's arrow can fill as a download runs, the app sends its window the status

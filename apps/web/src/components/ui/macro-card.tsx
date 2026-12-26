@@ -42,7 +42,7 @@ export function MacroCard({
   onNew?: () => void
   /** A row's edit button (hover or focus): the macro form for that macro. Left out: no edit button. */
   onEdit?: (id: string) => void
-  /** A row with a preview address: its Open preview button opens the Preview panel on it. */
+  /** A row with a preview address: its Open preview button opens the preview's tab or card on it. */
   onPreview?: (id: string) => void
   /** A row with a run: its Output button shows the running run's terminal, or the end of the last run's output. */
   onOutput?: (id: string) => void

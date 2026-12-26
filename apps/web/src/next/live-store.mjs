@@ -241,7 +241,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
 // quiet: stopped or moved before anything was sent (the daemon's sent: false; a row without it is shown), so the list leaves it out until it is opened (the old panel's rule).
 const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && ['stopped', 'moved'].includes(c.state), agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
-  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, prWake: c.prWake, links: c.links ?? [], front: !!c.front, forks: c.forks ?? false, parent: c.parent ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
+  created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, prWake: c.prWake, links: c.links ?? [], front: !!c.front, forks: c.forks ?? false, parent: c.parent ?? null, far: c.far?.chat ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
 const PAGE = 500;
@@ -471,7 +471,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const seenModes = {};
   // macroList: a run started (the card's Last run); usage: a turn reported new plan limits.
   const lastCommands = {};
-  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
+  const on = { deleted: s => { if (swaps.has(s.id)) return void (s.gone = true); chats.delete(s.id); card.forget(s.id); for (const e of edits.values()) if (e.chat === s.id) closeEdit(e); try { localStorage.removeItem(EK + s.id); } catch {} try { localStorage.removeItem('p9-note:' + s.id); } catch {} if (unseen[s.id]) mark(s.id); if (active === s.id) queueMicrotask(() => show(pick())); }, lists: newLists,
     macroList: s => card.macroList(s), usage: () => card.usage(),
     modes: (s, m) => { if (seenModes[s.agent] !== (seenModes[s.agent] = JSON.stringify(m))) loadAgents(); },
     commands: (agent, list) => { lastCommands[agent] = list; } };
@@ -528,7 +528,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const thread = (s, held) => ({
     id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
     projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? null, ...(s.sprint && { sprint: s.sprint }),
+    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? s.far ?? null, ...(s.far && { far: true }), ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -1022,7 +1022,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const NO_CODE = 'this part of P9 did not load; if P9 was updated, reload the page';
   let clickCode = null;
   const clicks = () => { clickCode ??= import('./store-clicks.mjs').then(m => m.storeClicks({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote,
-    emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: m => previewOpen?.(m) })); clickCode.catch(() => { clickCode = null; }); return clickCode; };
+    emit, EDIT, GOAL_FAIL, draw: () => { if (!stopped) emit(); }, gone: s => on.deleted(s), askInputs: m => inputsAsk?.(m), preview: (m, chat) => previewOpen?.(m, chat) })); clickCode.catch(() => { clickCode = null; }); return clickCode; };
   // Why a macro did not start or stop, in the chat's note line; no text: its own words go, not a newer or another message.
   const macroSaid = (id, macro, text) => {
     const [m, was] = failedMacro.get(id) ?? [];
@@ -1575,8 +1575,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     schedules: id => sure(call('schedules', { id })),
     saveSchedule: (id, schedule) => sure(call('saveSchedule', { id, schedule })),
     removeSchedule: (id, schedule, by) => sure(call('removeSchedule', { id, schedule, by })),
-    // The sidebar's Scheduled jobs (next/jobs.tsx): none lists them, an id removes one, fields save one; no answer reads as daemon-unavailable.
+    // Scheduled jobs (next/jobs.tsx): none lists them, an id removes one, fields save one; no answer reads as daemon-unavailable.
     jobs: (job) => sure(call('jobs', { job })),
+    // The Library page's reads and its Run now (next/library-rows.tsx).
+    allSchedules: () => sure(call('allSchedules', {})),
+    runSchedule: (schedule) => sure(call('runSchedule', { schedule })),
+    projectMacros: (id) => sure(call('macros', { id })),
     // The lazy git and pull request views' own calls about a chat (shownChat.call): multi-store.mjs sends each to its machine.
     chatCall: (id, action, body) => call(action, body),
     gitPr() { const s = chats.get(active); if (s?.loaded) card.gitPr(s); },
@@ -1600,12 +1604,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The open chat's goal line: one save at a time per chat, and the newest text always goes; a
     // refused save says why in the chat's note line and keeps the text in the box (goal-line.tsx holds the draft until the saved text comes back).
+    // Answers whether the newest text was saved.
     saveGoal(id, text) {
-      const s = chats.get(id); if (!s?.loaded) return;
+      const s = chats.get(id); if (!s?.loaded) return Promise.resolve(false);
       const g = goals.get(s.id) ?? { busy: false }; g.want = text.trim(); goals.set(s.id, g);
-      if (g.busy) return;
+      if (g.busy) return g.done;
       g.busy = true;
-      clicks().then(c => c.saveGoal(s.id, g), () => { g.busy = false; refused.set(s.id, `${GOAL_FAIL} (${NO_CODE}).`); emit(); });
+      return g.done = clicks().then(c => c.saveGoal(s.id, g), () => { g.busy = false; refused.set(s.id, `${GOAL_FAIL} (${NO_CODE}).`); emit(); return false; });
     },
     // The agent's goal line's buttons (the old screen's data-goal, server chat.mjs setGoal): set sends the stored goal to the
     // agent again, clear clears it here and in the agent. The line follows the agent's report; a refusal goes in the chat's
@@ -1664,6 +1669,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The open edit of a queued message (null: none), its opening (text: the words it starts from) or closing (null), what
     // was typed (no redraw: the box keeps its own), and Enter's save.
     heldEdit(held) { return edits.get(held) ?? null; },
+    // Whether an open edit, in any chat, has changed words.
+    editsLeft: () => [...edits.values()].some(e => e.text !== e.was),
     editHeld(chatId, held, text) {
       if (text != null) edits.set(held, { chat: chatId, held, text, was: text, base: text, saving: null, op: null, lost: null });
       else { const e = edits.get(held); if (e?.saving == null) { if (e) closeEdit(e); editNote(chatId, null); } }
@@ -1698,7 +1705,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The page's server folder picker, for pickFolder when the window says the agent is on the server: a folder, or undefined.
     // The page's inputs ask for a macro with inputs (next/macro-form.tsx MacroInputs): the values in order, or null.
     onAskInputs(fn) { inputsAsk = fn; return () => { if (inputsAsk === fn) inputsAsk = null; }; },
-    // The page's Preview panel (next/preview.tsx), for a macro with Open preview on run once its run has started.
+    // The page's preview tab or card (next/preview.tsx), for a macro with Open preview on run once its run has started.
     onOpenPreview(fn) { previewOpen = fn; return () => { if (previewOpen === fn) previewOpen = null; }; },
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
     // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the

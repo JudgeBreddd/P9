@@ -90,6 +90,12 @@ export function previewUrl(u) {
   if (!x || !['http:', 'https:'].includes(x.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(x.hostname) || x.username || x.password || x.port === '0') return null;
   return { url: x, host: x.hostname.replace(/^\[|\]$/g, ''), port: Number(x.port) || (x.protocol === 'https:' ? 443 : 80) };
 }
+// A web page's address for a tab of the side panel (SECURITY.md § Web pages): https only, no user or password, 2048 characters at
+// most, nothing invisible in it. -> its URL, whose href is what is shown and loaded (a name in another alphabet reads xn--), or null.
+export function pageUrl(u) {
+  let x; try { x = typeof u === 'string' && u.length <= 2048 && !/[\s\p{Cc}\p{Cf}]/u.test(u) && new URL(u); } catch { return null; }
+  return x && x.protocol === 'https:' && !x.username && !x.password && x.port !== '0' ? x : null;
+}
 
 // A program's file kind. Desktop main refuses to hand one to a default app, which would run it, as a second check behind the
 // daemon's own rule (only listed document and media kinds go to a default app); the executable bit is checked there too.

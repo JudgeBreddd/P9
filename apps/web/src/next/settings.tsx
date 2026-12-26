@@ -324,7 +324,7 @@ export function PhoneUpdate() {
 }
 
 // The desktop's P9 row in the Updates popover: main's updater (p9:updates), as the old Settings row read it.
-export function DesktopUpdate() {
+export function DesktopUpdate({ title = "P9" }: { title?: string }) {
   const [u, setU] = React.useState<Updates | null>(null)
   const ask = React.useCallback((a?: object) => p9().updates(...(a ? [a] : [])).then(setU, () => {}), [])
   React.useEffect(() => { if (p9()?.updates) ask() }, [ask])
@@ -336,7 +336,7 @@ export function DesktopUpdate() {
   const shown = u ?? (p9()?.openUpdates ? { state: "off" } : null)
   if (!shown) return null
   return (
-    <Row title="P9" note={updateLine(shown)} bad={shown.state === "error"}>
+    <Row title={title} note={updateLine(shown)} bad={shown.state === "error"}>
       {shown.state === "ready" ? <Button size="sm" onClick={() => ask({ install: true })}>Restart to update</Button>
         : opens(shown) ? <Button variant="outline" size="sm" onClick={() => p9().openUpdates()}>Check now</Button>
         : <>{shown.state === "idle" && !shown.available && <UpToDate />}

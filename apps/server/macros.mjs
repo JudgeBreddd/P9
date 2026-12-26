@@ -589,14 +589,6 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       const results = await Promise.allSettled(liveRows().map((row) => stop(row.chat, row.macro)));
       return results.every((r) => r.status === 'fulfilled' && r.value.status === 200) ? 'stopped' : 'cleanup-failed';
     },
-    // U11 preview (S9): a saved macro of any project has a preview address of exactly this host and port.
-    async previewAllowed(host, port) {
-      for (const id of home ? await readdir(home).catch(() => []) : []) {
-        if (!ID.test(id) || !await record(id)) continue;
-        if ((await read(id).catch(() => ({ macros: [] }))).macros.some((m) => { const u = previewUrl(m.url); return u?.host === host && u.port === port; })) return true;
-      }
-      return false;
-    },
     // The daemon's stop: proc's runs are its children, so each is stopped (and ends stopped); tmux's runs outlive it.
     // No run starts after it: a launch already admitted is waited for, then stopped with the others.
     shutdown() {

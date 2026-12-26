@@ -126,6 +126,16 @@ test('the switches are per device: finished starts off, and it never covers a ch
   assert.deepEqual(s.sent.slice(1).map((x) => x.url), [s.ipad.endpoint], 'the phone keeps "This chat needs your approval"');
 });
 
+test('a worker says nothing when it finishes, also one whose parent is on a linked machine', async (t) => {
+  const s = fake(t);
+  s.save('phone', { finished: true });
+  for (const up of [{ parent: OTHER }, { far: true }]) {
+    s.infos[CHAT] = { title: 'Worker', state: 'idle', archived: false, ...up };
+    s.hooks.settled(CHAT, true);
+    assert.equal(await s.wait(), 0, JSON.stringify(up));
+  }
+});
+
 test('only a known push company is ever called', async (t) => {
   const s = fake(t);
   for (const bad of ['https://example.com/x', 'http://web.push.apple.com/x', 'https://web.push.apple.com.evil.test/x', 'https://evilpush.apple.com/x', 'https://web.push.apple.com:8443/x', 'https://a@web.push.apple.com/x',

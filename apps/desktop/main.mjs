@@ -29,6 +29,7 @@ import { WebSocket } from 'ws';
 import { windowMenu, windowsFullName } from './native.mjs';
 import { startEditorHost, stablePort, stopEditorHost, openInCode, hostWritable, installEditorHost, editorDownload, editorProblem, EDITOR_DIR, EDITOR_COMMIT, EDITOR_DOWNLOADS } from './editor-host.mjs';
 import { offReason, startUpdater, updateAction } from './updater.mjs';
+import { fleetAsk } from './fleet-ask.mjs';
 import { dropFailed, isMac, keepRunning, menuTemplate, previousVersion } from './mac.mjs';
 import { readState, writeState, begin, timedOut, healthy, quit, rolledBack, startHealthy, failedStart, launcherCommand, promoteLauncher, readRollback, markShown,
   rollbackLog, sanitize, reportLink, shareRoot, START_MS } from './rollback.mjs';
@@ -41,6 +42,7 @@ import { PET_NAME, addPet } from './pet-files.mjs';
 import { devErrorPage, inlineHashes, assets, fileOf } from './served-pages.mjs';
 import { sendIpc } from './send-ipc.mjs';
 import { previewIpc } from './preview-ipc.mjs';
+import { webPages } from './web-page.mjs';
 import { petsIpc } from './pets-ipc.mjs';
 import { devIpc } from './dev-ipc.mjs';
 import { changeWorkspace } from './workspace-change.mjs';
@@ -809,7 +811,7 @@ export async function createDesktop({ state, open } = {}) {
     // host: which P9 did not answer, so the page can say so in words (chatFailed in helpers.mjs).
     const where = serverHost ? { host: serverHost } : {};
     if (!state) return { status: 503, body: { error: 'daemon-unavailable', ...where } };
-    const timeoutMs = action === 'prompt' ? AGENT_START_MS : ['moveAway', 'movePart', 'movePut', 'moveLand'].includes(action) ? 120_000 : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubManage', 'githubIssue', 'githubComments', 'githubChecks', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts', 'githubFiles'].includes(action) || action === 'githubReference' || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
+    const timeoutMs = ['prompt', 'runSchedule'].includes(action) ? AGENT_START_MS : ['moveAway', 'movePart', 'movePut', 'moveLand'].includes(action) ? 120_000 : ['startSprint', 'runSprintScript', 'gitAct', 'githubReview', 'githubManage', 'githubIssue', 'githubComments', 'githubChecks', 'updateProgram'].includes(action) ? SPRINT_START_MS : ['gitStatus', 'gitPr', 'githubArtifacts', 'githubFiles'].includes(action) || action === 'githubReference' || action === 'machineLink' && (rest.address !== undefined || rest.origin !== undefined) ? 60_000 : undefined;
     // window-10: Start sprint waits for the lead's agent (up to a minute) and then each chat under it, staggered. The daemon
     // goes on if this gives up first (its route takes no signal); a press meanwhile is refused as sprint-starting.
     // A git status read is several git calls, each up to 10 s: it waits as long as the page's own deadline (60 s), so a
@@ -1188,16 +1190,7 @@ export async function createDesktop({ state, open } = {}) {
     // Only the view in use: a replaced view's end says nothing about the one that took its place (#581 r1).
     const view = devView;
     devView.webContents.on('render-process-gone', () => { if (view !== devView) return; dev = null; devReady = false; devFilesGone(); });
-    // Ctrl/Alt+1/2/3/4 switch focus from inside the editor too: hand the key to the shell. A focus that is off (Bento is
-    // off unless its setting says true) leaves the key to the editor.
-    devView.webContents.on('before-input-event', (event, input) => {
-      const focus = input.type === 'keyDown' && (mac ? input.meta && !input.control && !input.alt : input.control !== input.alt) && !input.shift && { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key];
-      if (focus && settings.focus[focus] === true) {
-        event.preventDefault();
-        window.webContents.focus();
-        window.webContents.send('p9:focus', focus);
-      }
-    });
+    outer.focusKeys(devView.webContents);
     window.contentView.addChildView(devView);
     let config;
     try {
@@ -1369,7 +1362,18 @@ export async function createDesktop({ state, open } = {}) {
     const { width, height } = devView.getBounds(), size = image.getSize();
     return 'data:image/jpeg;base64,' + (size.width > width ? image.resize({ width, height, quality: 'good' }) : image).toJPEG(80).toString('base64');
   });
+  // Ctrl/Alt+1/2/3/4 switch focus from inside the editor or a preview's page too: hand the key to the shell. A focus that is
+  // off (Bento is off unless its setting says true) leaves the key to the page.
+  outer.focusKeys = (contents) => contents.on('before-input-event', (event, input) => {
+    const focus = input.type === 'keyDown' && (mac ? input.meta && !input.control && !input.alt : input.control !== input.alt) && !input.shift && { 1: 'chat', 2: 'dev', 3: 'mission', 4: 'bento' }[input.key];
+    if (focus && settings.focus[focus] === true) {
+      event.preventDefault();
+      window.webContents.focus();
+      window.webContents.send('p9:focus', focus);
+    }
+  });
   previewIpc(outer);
+  webPages(outer);
   // Settings: no argument reads them; one argument is the whole new shape, refused unless checkSettings takes it.
   ipcMain.handle('p9:settings', async (event, ...args) => {
     // The loaded page: /next's Settings (which sends the whole object back).
@@ -1490,6 +1494,8 @@ export async function createDesktop({ state, open } = {}) {
   // reads it now, and it must never install anything, so it goes at each start.
   const channelFile = path.join(app.getPath('userData'), 'update-channel.json');
   rm(path.join(app.getPath('userData'), 'update-pending.json'), { force: true }).catch(() => {});
+  let fleet = null;
+  let ownAsk = null; // closes P9's own update question while it is open
   const updater = startUpdater({ app, version, log: updateLog,
     // The sidebar's Updates arrow fills as a download runs: the status p9:updates reads, pushed, with no reply.
     onChange: state => { if (!window.isDestroyed()) window.webContents.send('p9:update-state', state); }, skip: {
@@ -1500,10 +1506,13 @@ export async function createDesktop({ state, open } = {}) {
     // O24: the update-ready popup (the release's own list of changes), a native dialog, as the rollback notice above.
     // O24b: only Update now installs; Later, or closing the box without an answer, installs nothing, and the next open
     // asks again.
+    // One being asked about for all machines (fleetAsk) has its own question, and closes this one.
     ready: async ({ version: next, notes }) => {
+      if (fleet?.busy()) return 'later';
       // A Mac's window may be closed while P9 runs: the question waits until it is opened again.
       if (mac && !window.isVisible()) await new Promise(resolve => window.once('show', resolve));
-      return (await dialog.showMessageBox(window, { type: 'info', title: 'P9 is ready to update',
+      ownAsk = new AbortController();
+      return (await dialog.showMessageBox(window, { type: 'info', title: 'P9 is ready to update', signal: ownAsk.signal,
       message: `P9 ${next} is ready to install.`,
       detail: (notes.length ? 'What changes:\n' + notes.map(line => '• ' + line).join('\n') + '\n\n' : '')
         + 'Update now closes P9, installs the update and opens P9 again by itself. Later asks again the next time you open P9.'
@@ -1514,6 +1523,19 @@ export async function createDesktop({ state, open } = {}) {
     const action = updateAction(args);
     if (!fromPage(event) || !action) throw new Error('ipc-sender-refused');
     return (await updater)[action](args[0]);
+  });
+  // An update started on another machine: this computer's own daemon says when it waits for this window (fleet-ask.mjs), also
+  // while the window shows a remote.
+  if (localState) {
+    fleet = fleetAsk({ updater: () => updater,
+      post: body => daemonRequest(localState, 'POST', '/update/window', body).then(r => r.status === 200 ? r.body : null, () => null),
+      show: question => { if (question) ownAsk?.abort(); if (!window.isDestroyed()) window.webContents.send('p9:update-ask', question); } });
+    const every = setInterval(fleet.round, 5000);
+    window.on('closed', () => clearInterval(every));
+  }
+  ipcMain.handle('p9:update-answer', async (event, ...args) => {
+    if (!fromPage(event) || args.length !== 2 || !args.every(a => typeof a === 'string')) throw new Error('ipc-sender-refused');
+    return fleet?.answer(...args) ?? false;
   });
   // A link in an agent reply (threat model row 18): one plain http(s) address, checked again here, opens in the browser.
   ipcMain.handle('p9:open-link', async (event, ...args) => {

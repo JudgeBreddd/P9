@@ -383,6 +383,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         ? { status: 200, body: { hits, ...(more && { more }), ...(partial && { partial }) } }
         : (results[0]?.r ?? { status: 503, body: { error: 'daemon-unavailable' } });
     },
+    // Every machine's, not the open chat's machine's alone: the page asks them what an update's restart would lose.
+    allOpenAsks: () => allStores().flatMap(([, st]) => st.allOpenAsks?.() ?? []),
+    editsLeft: () => allStores().some(([, st]) => st.editsLeft?.()),
     // Skills: a project's are on its machine. The ones for all projects are this page's own P9's (id null) or, with a
     // machine's ID, that linked machine's, whichever machine the open chat is on.
     ...Object.fromEntries(['skills', 'addSkill', 'skillText', 'setSkill', 'removeSkill'].map((k) => [k, (id, ...rest) => {
@@ -391,6 +394,11 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     }])),
     // The folder pickers show this page's own P9's folders, so they fit only the skills kept there.
     skillsHere: (id) => !id || (!secondaries.has(id) && resolveProjectStore(id) === primaryStore),
+    // The Library page: each machine with its own store, this page's first. down: linked, and not answering now.
+    machineStores: () => catalog.list().sort((a, b) => Number(b.local) - Number(a.local)).map((m) => {
+      const store = m.local ? primaryStore : storeFor(m.id);
+      return { id: m.id, name: m.name, local: m.local, store, down: !store || !!store.getState(false).live?.offline };
+    }),
     // Settings changes this page's own profiles, whichever machine the open chat is on.
     reloadProfiles: () => primaryStore.reloadProfiles?.(),
     async reload() {

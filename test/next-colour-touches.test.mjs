@@ -156,6 +156,7 @@ async function arrowPage(t, { width = 1440, height = 900, theme = '', reducedMot
     window.p9 = { updates: async () => first, onUpdates: f => { window.push = f; }, chat: async action => {
       if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [] } };
+      if (action === 'fleetUpdates') return { status: 200, body: { machines: [] } };
       if (action === 'programs') return { status: 200, body: { programs: tooOld ? [{ id: 'claude', name: 'Claude Code', version: '1.0.0', latest: null, error: 'too-old', message: 'too old', install: 'i', update: 'u' }] : [] } };
       return new Promise(() => {});
     } };

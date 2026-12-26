@@ -1,6 +1,7 @@
 // The add/edit macro form on /next. NextApp loads it lazily, on the
 // first New or edit. The rules, words and fields are macro-rules.mjs's, shared with the old form; the daemon checks again.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { lazy } from "./lazy"
 import {
   BoltIcon, CheckIcon, CopyIcon, ExternalLinkIcon, FilesIcon, HistoryIcon, PencilIcon, PlayIcon, SearchIcon, SendIcon,
@@ -27,8 +28,10 @@ const ICON: Record<string, typeof PlayIcon> = { play: PlayIcon, bolt: BoltIcon, 
 const SAYS: Record<string, string> = { settle: "stops running when the chat settles" }
 
 // project: the chat's project as the form opened on it; macro: the one to edit (null: a new one). a save says each role it took from
-// another macro in a notice (kind macro, as the old form); run(m): Save and run's run.
-export default function MacroForm({ project, macro, save, remove, run, close }: {
+// another macro in a notice (kind macro, as the old form); run(m): Save and run's run, in the chat it was opened from, or (pickChat) in one the person picks. ask: opened on its Delete question.
+export default function MacroForm({ project, macro, ask, pickChat, save, remove, run, close }: {
+  ask?: boolean
+  pickChat?: boolean
   project: MacroProject
   macro: Macro | null
   save: (id: string, rev: string | undefined, fields: object) => Promise<MacroAnswer>
@@ -46,9 +49,10 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
   const [body, setBody] = React.useState((m.kind === "prompt" ? m.text : m.command) ?? "")
   const [url, setUrl] = React.useState(m.url ?? "")
   const [inputs, setInputs] = React.useState(argsText(m.args))
+  useCantKeep(body !== ((m.kind === "prompt" ? m.text : m.command) ?? "") || inputs !== argsText(m.args) ? "the macro you are writing" : null)
   const [sw, setSw] = React.useState<Record<string, boolean>>(() => Object.fromEntries(SWITCHES.map(([k]: string[]) => [k, !!m[k as keyof Macro]])))
   const [err, setErr] = React.useState("")
-  const [asking, setAsking] = React.useState(false)
+  const [asking, setAsking] = React.useState(!!ask && !!macro)
   // While Save, Save and run or Delete is out the form is shut (every field off, Escape and outside clicks refused), so the
   // answer meets the form that asked and nothing typed meanwhile is lost.
   const [busy, setBusy] = React.useState(false)
@@ -102,8 +106,8 @@ export default function MacroForm({ project, macro, save, remove, run, close }: 
               <Button type="button" variant="outline" size="icon-sm" aria-label="Icon" title="Icon" aria-expanded={icons} onClick={() => setIcons((v) => !v)}>
                 <Ico className="size-4" />
               </Button>
-              <Input name="name" maxLength={60} placeholder="Name" aria-label="Name" autoComplete="off" autoFocus value={name} onChange={(e) => edit(setName)(e.target.value)} />
-              <Button type="button" variant="outline" size="sm" data-slot="macro-save-run" title="Save and run it in this chat" disabled={over}
+              <Input name="name" maxLength={60} placeholder="Name" aria-label="Name" autoComplete="off" autoFocus={!ask} value={name} onChange={(e) => edit(setName)(e.target.value)} />
+              <Button type="button" variant="outline" size="sm" data-slot="macro-save-run" title={pickChat ? "Save it, then pick the chat it runs in" : "Save and run it in this chat"} disabled={over}
                 onClick={async () => { const s = await doSave(); if (s) run(s) }}>
                 <PlayIcon className="size-3.5" />Save and run
               </Button>
@@ -209,6 +213,7 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
 export type MacroArg = string | { label: string; choices: string[] }
 export function MacroInputs({ macro, done }: { macro: { name: string; args: MacroArg[] }; done: (values: string[] | null) => void }) {
   const [vals, setVals] = React.useState(() => macro.args.map((a) => (typeof a === "string" ? "" : a.choices[0] ?? "")))
+  useCantKeep(vals.some((v, i) => typeof macro.args[i] === "string" && v.trim()) ? `what you typed to run ${macro.name}` : null)
   const set = (i: number, v: string) => setVals((all) => all.map((x, j) => (j === i ? v : x)))
   return (
     <Dialog open onOpenChange={(open) => { if (!open) done(null) }}>

@@ -3,7 +3,7 @@ import {
   BotIcon,
   PinIcon,
   ChartNoAxesColumnIcon,
-  CalendarClockIcon,
+  LibraryIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CircleArrowUpIcon,
@@ -319,16 +319,19 @@ export function SidebarNav({
   )
 }
 
-/* Quiet single-row icon footer: Usage, GitHub, Terminal, Split view, Scheduled jobs, Updates, Settings. The buttons shrink
+/* Quiet single-row icon footer: Usage, GitHub, Terminal, Split view, Library, Updates, Settings. The buttons shrink
    together at the narrowest sidebar, so the last one never hangs past its edge. */
-export type SidebarFooterAction = "usage" | "github" | "terminal" | "split" | "jobs" | "updates" | "settings"
+// The page of every project, schedule, macro and skill (next/library.tsx): its name everywhere it is shown.
+export const LIBRARY = "Library"
+
+export type SidebarFooterAction = "usage" | "github" | "terminal" | "split" | "library" | "updates" | "settings"
 
 const FOOTER_ITEMS: { id: SidebarFooterAction; label: string; Icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "usage", label: "Usage", Icon: ChartNoAxesColumnIcon },
   { id: "github", label: "GitHub", Icon: GitPullRequestIcon },
   { id: "terminal", label: "Terminal", Icon: TerminalIcon },
   { id: "split", label: "Split view", Icon: Columns2Icon },
-  { id: "jobs", label: "Scheduled jobs", Icon: CalendarClockIcon },
+  { id: "library", label: LIBRARY, Icon: LibraryIcon },
   { id: "updates", label: "Updates", Icon: CircleArrowUpIcon },
   { id: "settings", label: "Settings", Icon: SettingsIcon },
 ]

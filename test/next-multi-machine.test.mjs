@@ -176,6 +176,34 @@ test('a linked machine that stops answering stays listed as offline, takes no ne
   }
 });
 
+test('what an update would lose is asked of every machine, whichever one the open chat is on', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const edits = { desk: false, peer: false };
+  const store = (name) => { const chats = [{ id: name + '-chat', saidAt: 1, usedAt: 1 }]; let active = chats[0].id; const st = { start: () => st, stop() {}, subscribe: () => () => {},
+    allOpenAsks: () => [{ id: name + '-ask', chat: name + '-chat', state: 'open' }], editsLeft: () => edits[name],
+    getState: () => ({ chats, activeChatId: active, projects: [], archivedProjects: [], openAsks: [], live: { error: null, offline: false, ready: true } }),
+    selectChat: (id) => { active = id; return true; } }; return st; };
+  const catalog = createMachineCatalog({
+    primaryChat: async () => ({ status: 200, body: { id: 'desk', name: 'Desk', protocol: 1 } }),
+    transportFor: () => async () => ({ status: 200, body: { id: 'peer', name: 'Peer', protocol: 1 } }), storage: memStorage(),
+  });
+  catalog.addMachine({ address: 'https://peer.tailnet.ts.net' });
+  const multi = createMultiStore(store('desk'), catalog, { createStore: () => store('peer') });
+  try {
+    catalog.start();
+    t.mock.timers.tick(0); await new Promise((resolve) => setImmediate(resolve));
+    for (const chat of ['peer-chat', 'desk-chat']) {
+      multi.selectChat(chat);
+      assert.equal(multi.getState().activeChatId, chat);
+      assert.deepEqual(multi.allOpenAsks().map((a) => a.id).sort(), ['desk-ask', 'peer-ask'], chat);
+      for (const name of ['desk', 'peer']) { edits[name] = true; assert.equal(multi.editsLeft(), true, name + ' with ' + chat); edits[name] = false; }
+      assert.equal(multi.editsLeft(), false);
+    }
+  } finally {
+    multi.stop();
+  }
+});
+
 test('two real daemons: machine list persistence, version gate, hold switch, merged chats and Asks from every machine', { timeout: 120000 }, async (t) => {
   assert.equal(normalizeAddress('https://alpha.tailnet.ts.net/'), 'https://alpha.tailnet.ts.net');
   assert.equal(normalizeAddress('http://127.0.0.1:4321'), 'http://127.0.0.1:4321');

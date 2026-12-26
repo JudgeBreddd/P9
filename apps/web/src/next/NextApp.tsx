@@ -15,6 +15,7 @@ import {
   FileTextIcon,
   FolderIcon,
   LayoutGridIcon,
+  LibraryIcon,
   MessageCircleQuestionIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
@@ -77,10 +78,11 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
-import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
+import { CHAT_DRAG, LIBRARY, SidebarFooter, SidebarNav, type SidebarFooterAction, type UpdateArrow } from "@/components/ui/sidebar-nav"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
+import { CodeView } from "@/components/ui/code-view"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { KeepPlace, LaneLine } from "./lane-line"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -115,7 +117,8 @@ import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const PhoneUpdates = lazy(() => import("./server-update"), "UpdatesButton")
 const InlineVisual = lazy(() => import("./visual"))
-import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { askDrafts, useCantKeep } from "./cant-keep"
 import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { chosenName, machineLine, machineName, type Machine } from "./machine"
@@ -127,12 +130,11 @@ import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from ".
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
-import { artifactTab, changeTab, fileTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
+import { LOCAL, artifactTab, changeTab, farMachine, fileTab, localTab, panelTabs, previewTab, refTab, treeTab, webTab } from "./panel-tabs.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES } from "../artifact.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
@@ -191,12 +193,13 @@ import { SetupHost, firstStart, openSetup, setupStore } from "./setup-open"
 // The add/edit macro form: loaded on the first New or edit press.
 const MacroForm = lazy(() => import("./macro-form"))
 const ScheduleDialog = lazy(() => import("./schedule"))
-const Jobs = lazy(() => import("./jobs"))
+const Library = lazy(() => import("./library"))
 const Updates = lazy(() => import("./updates-popover"))
 const MsgCopy = lazy(() => import("./msg-copy"))
 const MsgFork = lazy(() => import("./msg-fork"))
 const TooOld = lazy(() => import("./updates-popover"), "TooOld")
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
+const UpdateAsk = lazy(() => import("./update-ask"), "default")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
 const ScheduledSection = lazy(() => import("./schedule"), "ScheduledSection")
@@ -206,6 +209,7 @@ const SprintSetup = lazy(() => import("./sprint-setup"))
 const MacroInputs = lazy(() => import("./macro-form"), "MacroInputs")
 const MacroOutput = lazy(() => import("./macro-form"), "MacroOutput")
 const PreviewPanel = lazy(() => import("./preview"), "PreviewPanel")
+const WebOffer = lazy(() => import("./web-page"), "WebOffer")
 // Dev Focus (the editor view, its files-only width and the terminal drawer): loaded on the first switch to Dev.
 const DevFocus = lazy(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
@@ -214,6 +218,9 @@ const PhoneFiles = lazy(() => loadFiles(), "PhoneFiles")
 const ArtifactShown = lazy(() => import("./artifact-view"), "ArtifactShown")
 const SidePanel = lazy(() => import("./side-panel"), "SidePanel")
 const Terminal = lazy(() => import("./dev"), "TerminalDrawer")
+// The machine a worker runs on, before its title when it is listed under a chat of another machine.
+type OnMachine = { machineIcon?: string; machineKind?: string; machineName?: string }
+const FarIcon = React.lazy<React.ComponentType<{ c: OnMachine }>>(() => import("./machine-icon").then((m) => ({ default: ({ c }) => <m.MachineIcon icon={c.machineIcon} kind={c.machineKind} label={"On " + c.machineName} /> }), () => ({ default: () => null })))
 // Draws nothing, so a load that failed shows nothing either: the next opening tries again.
 const Alerts = React.lazy(() => import("./alerts").then((m) => ({ default: m.Alerts }), () => ({ default: () => null })))
 const PhoneBento = lazy(() => import("./phone-board"), "PhoneBento")
@@ -375,7 +382,7 @@ function parseMarkdown(text: string, colours: string) {
   if (mdCache.size > 400) mdCache.delete(mdCache.keys().next().value!)
   return out
 }
-function Markdown({ text, chat, github }: { text: string; chat?: string; github?: boolean }) {
+function Markdown({ text, chat, github, local }: { text: string; chat?: string; github?: boolean; local?: import("./web-page").LocalAt }) {
   const v = React.useSyncExternalStore(subscribeColours, repliesVersion)
   // a found path only re-marks links; the parse waits for a new text or a late code colour.
   const colours = v.slice(0, v.lastIndexOf("/"))
@@ -386,7 +393,8 @@ function Markdown({ text, chat, github }: { text: string; chat?: string; github?
   return (
     <div data-part data-md>
       {parts.map((p: any, i: number) => p.html === undefined
-        ? <React.Suspense key={i} fallback={<pre className="my-2 overflow-x-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">{p.code}</pre>}><CodeView code={p.code} language={p.lang} closed={p.closed} className="my-2" /></React.Suspense>
+        ? p.lang === "web-page" && p.closed ? <React.Suspense key={i} fallback={null}><WebOffer text={p.code} local={local} /></React.Suspense>
+        : <CodeView key={i} code={p.code} language={p.lang} closed={p.closed} className="my-2" />
         : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)}
     </div>
   )
@@ -461,7 +469,7 @@ function NearView({ children }: { children: () => React.ReactNode }) {
   return near ? <>{children()}</> : <span ref={ref} data-picture-far><Tag className="text-xs">picture</Tag></span>
 }
 
-function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; saving: string | null } }) {
+function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; was: string; saving: string | null } }) {
   const [text, setText] = React.useState(edit.text)
   const saving = edit.saving != null, [touch] = React.useState(touchScreen)
   return (
@@ -508,6 +516,7 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange, box = composerIn }: {
 }) {
   const [open, setOpen] = React.useState(false)
   const [text, setText] = React.useState(start ?? "")
+  useCantKeep(open && text.trim() !== (start ?? "").trim() ? "your comment on a quote" : null)
   const back = React.useRef(false)
   const set = (o: boolean, toBox = false) => { back.current = toBox; setOpen(o); if (o) setText(start ?? ""); onOpenChange?.(o) }
   const add = () => { if (onAdd(text.trim())) set(false, true) }
@@ -519,7 +528,7 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange, box = composerIn }: {
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" data-slot="quote-box" finalFocus={() => (back.current ? box() ?? true : true)} className="w-72 gap-2 p-2">
+      <PopoverContent align="start" sticky data-slot="quote-box" finalFocus={() => (back.current ? box() ?? true : true)} className="max-h-(--available-height) w-72 gap-2 overflow-y-auto p-2">
         <Textarea
           autoFocus
           rows={3}
@@ -588,6 +597,7 @@ type ChatThread = {
   worker?: boolean // live: a sprint worker (it has a parent chat), so it has a notes file
   sprint?: WorkerSprint // live: a worker's review record and work queue, for its row on the card
   parentId?: string | null // live: the chat that started this one; the list puts it right under that chat
+  far?: boolean // live: the chat that started it is on a linked machine
   sprintClosed?: boolean // live: it leads a sprint that was closed
   depth?: number // the list's: how many steps in under its parent (0 for a chat on its own)
   goal: { title: string; label?: string; steps: { id: string; label: string; done: boolean; needs?: string; link?: string }[]; plan?: string; agent?: { status: string; checks: number; lastCheck: string | null; fixed: boolean } } | null // plan: the entries as Markdown (Open)
@@ -656,9 +666,10 @@ const FOCUS_ITEMS: FocusItem[] = [{ id: "chat", label: "Chat", shortcut: keyText
 const onPhone = () => !(window as { p9?: { chat?: unknown } }).p9?.chat && !!document.querySelector('meta[name="p9-remote"]')
 const PHONE_OFF: CardSection[] = ["usage", "dev"]
 // The phone's bottom nav, in order; a tab other than Chat is a footer page.
-const PHONE_TABS: { id: "chat" | "usage" | "files" | "terminal" | "bento"; label: string; Icon: React.ComponentType }[] = [
+const PHONE_TABS: { id: "chat" | "usage" | "library" | "files" | "terminal" | "bento"; label: string; Icon: React.ComponentType }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquareIcon },
   { id: "usage", label: "Usage", Icon: ChartNoAxesColumnIcon },
+  { id: "library", label: LIBRARY, Icon: LibraryIcon },
   { id: "files", label: "Files", Icon: FolderIcon },
   { id: "terminal", label: "Terminal", Icon: SquareTerminalIcon },
   { id: "bento", label: "Bento", Icon: LayoutGridIcon },
@@ -710,10 +721,10 @@ function useMediaQuery(query: string): boolean {
 
 // Settings is its own window (settings.tsx); Files and Bento are the phone's tabs, and a phone's Terminal is its real one.
 // Split view is not a page: it opens a second chat beside the first.
-type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates" | "split" | "jobs"> | "files" | "bento"
+type FooterPage = Exclude<SidebarFooterAction, "settings" | "updates" | "split"> | "files" | "bento"
 // A Mission focus left from before shows Bento, and keeps Bento's terminal.
 const termFocus = (f: string) => (f === "mission" ? "bento" : f)
-const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "github" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, github: github-page.tsx, files: files.tsx
+const PAGE_COPY: Record<Exclude<FooterPage, "usage" | "github" | "library" | "files" | "bento">, { title: string; body: string }> = { // usage: usage-page.tsx, github: github-page.tsx, library: library.tsx, files: files.tsx
   terminal: { title: "Terminal", body: "The terminal opens in the P9 desktop app." },
 }
 
@@ -784,10 +795,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [mobileDrawer, setMobileDrawer] = React.useState<"nav" | null>(null)
   // The side cards' one open state. null = the width's default: open where they float, closed where they would be a drawer.
   const [cardsPref, setCardsPref] = React.useState<boolean | null>(null)
-  // The Preview panel: a macro's preview address, from its row's Open preview or a run with Open preview on run.
+  // The Preview card: a macro's preview address with no room for its tab, from its row's Open preview or a run with Open preview on run.
   // Each open is a new one (n), so a run of the same macro loads its page again.
   const [preview, setPreview] = React.useState<(import("./preview").PreviewAt & { n: number }) | null>(null)
-  const showPreview = (at: import("./preview").PreviewAt) => { showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); showCards() }
   // A window under 1400px at start opens with the cards closed, so the chat has the full width; the header button opens them.
   const [roomy] = React.useState(() => typeof window === "undefined" || window.innerWidth >= 1400)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
@@ -832,12 +842,21 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     panelTabs.show(chat, tab, quiet)
     return true
   }
+  const openSideRef = React.useRef(openSide)
+  openSideRef.current = openSide
   const showCards = () => { panelTabs.shut(storeRef.current.getState().activeChatId); setCardsPref(true) }
   // Files: a tab where there is room, else its card. dir: a folder shown open in it.
   const showTree = (dir?: string) => {
     if (isLive && openSide(treeTab(dir) as SideTab)) return
     if (dir !== undefined) setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 }))
     setShowFiles(true); showCards()
+  }
+  // A tab where there is room, else its card; one at a time. chat: whose run opened it, which may no longer be the one shown.
+  const showPreview = (at: import("./preview").PreviewAt & { id: string }, chat?: string) => {
+    const tab = previewTab(at.id, at.url, at.name) as SideTab
+    if (chat && panelRoom.current && chat !== panelRoom.current) return panelTabs.show(chat, tab)
+    if (openSide(tab)) return setPreview(null)
+    showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); showCards()
   }
   const cardsOpen = !pane && !panelShown && (cardsPref ?? (floatStack && roomy))
   // Moving to Dev or Bento closes the chats sidebar and the cards; moving to Chat opens them
@@ -1035,7 +1054,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           when: (e?: KeyboardEvent) => storeRef.current.getState().focus === "chat" && storeRef.current.getState().chats.some((c: ChatThread) => c.id === chatsSeen.current[1] && !c.archived) && !(e?.target as Element | null)?.closest?.('[data-slot="dev-terminal"]') }],
       ...([["Zoom in", "Equal", 0.1, "="], ["Zoom out", "Minus", -0.1, "-"], ["Reset zoom", "Digit0", 0, "0"]] as const).map(([label, code, step, k]) => [label, () => zoomTo(step ? zoomNow() + step : 1),
         { hint: `Ctrl ${k}`, key: (e: KeyboardEvent) => e.code === code && e.ctrlKey && !e.altKey, when: () => !!(window as any).p9?.setSettings && !!settings.get() }] as const),
-      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ["GitHub", () => { setPage("github"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
+      ["Settings", () => setSettingsOpen(true)], ["Usage", () => { setPage("usage"); showChat() }], ["GitHub", () => { setPage("github"); showChat() }], [LIBRARY, () => { setPage("library"); showChat() }], ...((window as any).p9?.anymouse ? [["Anymouse", () => setAmOpen(true)] as const] : []),
       // Only where Settings has a Stop all to show: none in sample data.
       ...((store as any).stopAll ? [["Stop all sessions", () => { setSettingsAt({ page: "General", id: "session-controls" }); setSettingsOpen(true) }] as const] : []),
       // The Files card on a desktop; a phone's Files page.
@@ -1046,6 +1065,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         if (filesShown.current) return setShowFiles(false)
         showTree()
       }],
+      ...((window as any).p9?.preview ? [["Open a localhost page", () => { if (!openSideRef.current(localTab() as SideTab)) setAttachSay("No room beside the chat. Make the window wider or leave split view.") }] as const] : []),
       // Files open with its search box ready to type in (the old screen's Browse files).
       ["Browse files", () => {
         if (!matchMedia("(min-width: 48rem)").matches) setPage("files"); else showTree()
@@ -1239,14 +1259,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // remote keeps the last remote answer after a switch home; daemon.remote is set only while connected there.
   const slim = !!(daemon?.remote && remote?.slim)
   slimRef.current = slim
-  // The macro form open on a project (macro null: a new one).
-  const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any } | null>(null)
+  // The macro form open on a project (macro null: a new one). ask: on its Delete question; run: Save and run's, from the
+  // Library, where the person picks the chat.
+  const [macroEdit, setMacroEdit] = React.useState<{ project: any; macro: any; ask?: boolean; run?: (m: any) => void } | null>(null)
   // A macro row's Output (live-store macroOutput): an ended run's kept end, a running one's terminal, or why not.
   const [macroOut, setMacroOut] = React.useState<import("./macro-form").MacroOut | null>(null)
   // The schedule dialog for a live chat, started from the box's text (the old card's Schedule a prompt…).
   const [sched, setSched] = React.useState<{ id: string; start: string; editing?: string } | null>(null)
-  const [jobsOpen, setJobsOpen] = React.useState(false)
-  const [schedStamp, setSchedStamp] = React.useState(0) // the card's Scheduled list reads again when the dialog closes
+  // The card's Scheduled list and the Library's rows read again when a form over them closes or a row changed something.
+  const [schedStamp, setSchedStamp] = React.useState(0)
   const openMacro = (id: string | null) => {
     const project = (store as any).macroProject?.()
     if (!project) return
@@ -1399,6 +1420,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     beforeLogin.add(signIn)
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A queued message's changed edit, in any chat, and an answer typed in an Ask still open. One settled elsewhere is no longer the user's to send, so it holds up nothing.
+  React.useEffect(() => {
+    if (pane) return
+    const s = store as unknown as { allOpenAsks?: () => { id: string; state: string }[]; editsLeft?: () => boolean }
+    const left = () => [s.allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null,
+      s.editsLeft?.() ? "your edit of a queued message" : null]
+    cantKeep.add(left)
+    return () => { cantKeep.delete(left) }
+  }, [pane, store])
   // Words typed (or kept) with no chat open go to the chat the first list opens, after its own draft, in the draw that
   // shows it. Once: with none opened (no chats, or a New chat waits for them) they stay in the box of no chat.
   const listDrawn = React.useRef(false)
@@ -1486,6 +1516,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // no preload follows it. A code block's Copy copies the block and says so on the button.
   const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
   const openLink = (href: string) => Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(href)).catch(() => setAttachSay("Link not opened."))
+  // What the side panel's web tab takes (pageUrl, web-page.tsx): https, no user or password in it; or a page on localhost.
+  // The preview reaches the localhost of this window's own P9, so not one named in a chat on another linked machine.
+  const far = farMachine(activeChat, (snap as { machines?: { id: string; local: boolean }[] }).machines), farRef = React.useRef(far)
+  farRef.current = far
+  const elsewhere = (href: string) => LOCAL.test(href) && !!farRef.current
+  const localAt = { host: loadedFrom.current && machineName(machine, loadedFrom.current), far }
+  const besideOk = (href: string) => LOCAL.test(href) ? !!(window as any).p9?.preview && !elsewhere(href) : !!(window as any).p9?.webPage && href.length <= 2048 && /^https:\/\/[^/?#@]+([/?#]|$)/.test(href)
   const answerLink = (a: "no" | "yes" | "never") => {
     const href = linkAsk
     setLinkAsk(null)
@@ -1493,6 +1530,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (a === "never") localStorage.setItem("p9-link-ok", "1")
     openLink(href)
   }
+  // An update started on another machine asks here (update-ask.tsx); main says it again every few seconds while it waits.
+  const [updateAsk, setUpdateAsk] = React.useState<import("./update-ask").Question | null>(null)
+  React.useEffect(() => { if (!pane) (window as any).p9?.onUpdateAsk?.((q: import("./update-ask").Question | null) => setUpdateAsk((was) => (was?.id === q?.id ? was : q))) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
   const [news, setNews] = React.useState<import("./updates-popover").News | null>(null)
@@ -1518,8 +1558,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       if (localStorage.getItem("p9-link-ok")) openLink(a.href)
       else setLinkAsk(a.href)
     }
+    // An agent's offered page (web-page.tsx), opened by the user's click: taken where the side panel has room.
+    const web = (e: Event) => { const url = (e as CustomEvent<string>).detail; if (!elsewhere(url) && openSideRef.current(webTab(url) as SideTab)) e.preventDefault() }
     document.addEventListener("click", click)
-    return () => document.removeEventListener("click", click)
+    addEventListener("p9-web-open", web)
+    return () => { document.removeEventListener("click", click); removeEventListener("p9-web-open", web) }
   }, [])
   // Continue on phone, as the old screen: the daemon's own remote address (missionFiles remoteOrigin; none with remote logins
   // off) and phone-link.mjs's body, loaded the first time Phone is clicked, since it carries the QR code library. A failed load offers Try again.
@@ -1589,7 +1632,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The store keeps one of each of these handlers: the main pane's, which a split view's pane uses too.
   React.useEffect(() => pane ? undefined : (store as { onAskInputs?: (fn: (m: any) => Promise<string[] | null>) => () => void }).onAskInputs?.((macro) => new Promise((done) =>
     setInputsAsk({ macro, done: (v) => { setInputsAsk(null); done(v) } }))), [store])
-  React.useEffect(() => pane ? undefined : (store as { onOpenPreview?: (fn: (m: { url: string; name: string }) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => pane ? undefined : (store as { onOpenPreview?: (fn: (m: { id: string; url: string; name: string }, chat: string) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
   const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
   React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb) => new Promise((done) => setServerFolders({
     // A phone asks its own listener's routes, the ones the window's bridge asks for it.
@@ -1634,14 +1677,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return true
   }
   // a row drawn for a message is drawn again only when the store hands a new message object (live-store.mjs keep)
-  // or Hide steps or the chat changes; React skips a row whose element is the same. Not kept: a row whose drawing reads
+  // or Hide steps, the chat or the machine an offered localhost page is on changes; React skips a row whose element is the same. Not kept: a row whose drawing reads
   // more than its message (an ask, a held message, pictures still loading). Its Quote reads the box as it is now.
   const quoteNow = React.useRef(addQuote)
   quoteNow.current = addQuote
   const rows = React.useRef(new WeakMap<object, { deps: string; el: React.ReactNode }>())
   const keepRow = (msg: { userAsk?: unknown; ask?: unknown; held?: unknown; images?: unknown[] }, draw: () => React.ReactNode) => {
     if (msg.userAsk || msg.ask || msg.held || msg.images?.length) return draw()
-    const deps = `${hideSteps}\n${activeChat?.id}`, was = rows.current.get(msg)
+    const deps = `${hideSteps}\n${activeChat?.id}\n${localAt.host}\n${far}`, was = rows.current.get(msg)
     if (was?.deps === deps) return was.el
     const el = draw()
     rows.current.set(msg, { deps, el })
@@ -2053,6 +2096,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The scroller shows the chat: Chat Focus, or Dev with the chat beside the editor. Mission (and a phone's Dev) draw their
   // page in it, and Dev without the chat hides it; either way the reader's place waits for the chat to show again.
   const chatShown = snap.focus === "dev" && !isPhone ? devChat : snap.focus === "chat"
+  // The project whose page is shown with no chat open: the header names it. An open chat keeps its header, the way back to it.
+  const pageOnly = projectPage && isLive && !page && !snap.activeChatId ? snap.projects.find((x: { id: string }) => x.id === projectPage) : undefined
   const threadShown = chatShown && !page && !projectPage // a page drawn in the scroller keeps its own place
   // An empty chat greets; on a desktop its message box waits in the middle, under the greeting.
   const { empty: emptyChat, middle: boxMiddle, greeting, dock: dockRef } = useWelcome(activeChat?.id ?? "", messageCount,
@@ -2189,7 +2234,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const matchesProject = (c: ChatThread) =>
     snap.selectedProjectId === "all" || c.projectId === snap.selectedProjectId
 
-  const visibleChats = chats.filter(matchesProject) // the top search opens a dropdown (chat-search.tsx); it never filters this list
+  // A worker on a linked machine is in a project there, so it is listed with the chat that started it here.
+  const visibleChats = chats.filter((c) => matchesProject(c) || (c.far && chats.some((p) => p.id === c.parentId && matchesProject(p)))) // the top search opens a dropdown (chat-search.tsx); it never filters this list
   // One list in the store's order (pinned first, then the last message sent). A chat another chat started sits right
   // under it, one step in, so a child is never listed above its parent. A chat
   // whose parent is not listed here (archived, another project, filtered out) stands on its own.
@@ -2230,8 +2276,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...((c.front || resting(c)) && { titleIcon: <>{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
-  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as { machineIcon?: string; machineKind?: string; machineName?: string }), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+    .map((c) => ({ ...c, ...((c.front || resting(c) || (c.far && c.depth)) && { titleIcon: <>{!!c.far && !!c.depth && <React.Suspense fallback={null}><FarIcon c={c as OnMachine} /></React.Suspense>}{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
@@ -2701,6 +2747,38 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setMobileDrawer(null)
     showChat()
   }
+  // A project's page from the picker, the command list or the Library, with no chat of it open; over its sprint's page too.
+  const openProjectPage = (id: string) => { store.setFocus("chat"); setPage(null); setSprintOpen(null); setProjectPage(id); setMobileDrawer(null) }
+  const newChatFor = async (projectId: string) => {
+    store.setFocus("chat"); setPage(null); setProjectPage(null)
+    return (await (store.addChat({ projectId }) as unknown as Promise<string | null> | string | null)) || null
+  }
+  // A macro run from the Library: its chat opens, and once that chat has read its macros the macro runs there as its card's
+  // Run does, with the same questions. Another chat opened first drops it.
+  const [macroWait, setMacroWait] = React.useState<{ chat: string; macro: { id: string; name: string } } | null>(null)
+  const runMacroIn = async (project: string, macro: { id: string; name: string }, chat: string | null) => {
+    if (chat) handleSelectThread(chat)
+    const id = chat ?? (await newChatFor(project)) // not made: the chat screen says why, as for New chat
+    if (id) setMacroWait({ chat: id, macro })
+  }
+  React.useEffect(() => {
+    if (!macroWait) return
+    if (store.getState().activeChatId !== macroWait.chat || store.toggleMacro(macroWait.macro.id, "run")) setMacroWait(null)
+  }, [macroWait, snap, store])
+  React.useEffect(() => {
+    if (!macroWait) return
+    const t = setTimeout(() => { setMacroWait(null); setRowNote({ text: `${macroWait.macro.name} did not run: this chat did not open in time. Run it from the chat's Macros card.` }) }, 20000)
+    return () => clearTimeout(t)
+  }, [macroWait])
+  // What the Library and a project's page read and open. Undefined in sample data, which keeps none of it.
+  const lib: import("./library-rows").Lib | undefined = !isLive || pane || !(page === "library" || projectPage) ? undefined : {
+    machines: (store as any).machineStores?.() ?? [{ id: null, name: "This computer", local: true, store, down: liveOffline }],
+    projects: (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived), archived: archivedProjects,
+    chats: chats as any, skills: skillsApi, stamp: schedStamp, bump: () => setSchedStamp((n) => n + 1),
+    openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) },
+    newChat: (id) => void newChatFor(id), newProject: () => { projectFor.current = null; setNewProject(true) }, archive: (p) => void archiveProject(p, true),
+    macroForm: setMacroEdit, schedForm: (id, editing) => setSched({ id, start: "", editing }), runMacro: (p, m, chat) => void runMacroIn(p, m, chat),
+  }
   // Bento's Omakase: a New chat on that agent (the saved New chats defaults), its prompt sent as the chat box
   // sends one. Not made or not sent: the board offers the prompt to copy (and the chat to paste it in, if there is one).
   const startBoardChat = async ({ text, ...ask }: { agent: string; title: string; text: string; mode?: string }) => {
@@ -2721,7 +2799,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
     // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
     const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
-      .map((p) => [p.name, () => { store.setFocus("chat"); setPage(null); setProjectPage(p.id) }, undefined, "Project"] as import("./command-list").Row) : []
+      .map((p) => [p.name, () => openProjectPage(p.id), undefined, "Project"] as import("./command-list").Row) : []
     return [...cmds.rows(q), ...extra, ...starts, ...macros, ...projects, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
   }
 
@@ -2807,6 +2885,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         value={snap.selectedProjectId}
         projects={snap.projects.map((p: { id: string; name: string; icon?: string; color?: string }) => (p.icon || p.color ? { id: p.id, name: p.name, icon: <ProjectIcon icon={p.icon} color={p.color} className="size-3.5 text-ring" /> } : p))}
         onValueChange={(id) => store.setSelectedProject(id)}
+        onOpenPage={isLive ? openProjectPage : undefined}
         onAddProject={
           isLive
             ? () => { setMobileDrawer(null); setNewProject(true) }
@@ -2855,7 +2934,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         </Collapsible>
       )}
 
-      {/* A phone's drawer foot: Usage and Terminal are its bottom tabs, and it has no room to split. */}
+      {/* A phone's drawer foot: Usage, the Library and Terminal are its bottom tabs, and it has no room to split. */}
       {isPhone ? (
         <div data-slot="sidebar-footer" className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border pt-2.5">
           <Button type="button" variant="ghost" size="sm" data-slot="sidebar-footer-settings" aria-pressed={settingsOpen}
@@ -2863,7 +2942,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             <SettingsIcon />Settings
           </Button>
           <Button variant="ghost" size="sm" data-slot="sidebar-footer-github" onClick={() => { setPage("github"); showChat(); setMobileDrawer(null) }} className="text-muted-foreground">GitHub</Button>
-          <Button variant="ghost" size="sm" data-slot="sidebar-footer-jobs" onClick={() => setJobsOpen(!jobsOpen)} className="text-muted-foreground">Scheduled jobs</Button>
           <React.Suspense fallback={null}><PhoneUpdates fallback={update} aria-pressed={updatesOpen} onClick={() => setUpdatesOpen(!updatesOpen)} /></React.Suspense>
         </div>
       ) : <SidebarFooter
@@ -2873,11 +2951,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           if (action === "settings") setSettingsOpen(true)
           else if (action === "updates") setUpdatesOpen(!updatesOpen)
           else if (action === "split") toggleSplit()
-          else if (action === "jobs") setJobsOpen(!jobsOpen)
           else if (action === "terminal" && termHere) toggleTerm()
           else { setPage((cur) => (cur === action ? null : action)); if (page !== action) showChat() }
-          // The jobs clock and the Updates arrow stay in the page (the narrow window's drawer stays open) so the popover sits on it.
-          action === "jobs" || action === "updates" || setMobileDrawer(null)
+          // The Updates arrow stays in the page (the narrow window's drawer stays open) so the popover sits on it.
+          action === "updates" || setMobileDrawer(null)
         }}
       />}
       {isPhone && <div data-slot="status-bar" className="next-status px-1">{statusLine}</div>}
@@ -3091,7 +3168,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   onSprintView={live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
                 {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
-                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
+                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => Promise<boolean> }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
                 {live && on("note") && snap.activeChatId && (chatId => <React.Suspense fallback={null}><QuickNote key={chatId} chatId={chatId} className="border-t border-border pt-3" phone={isPhone}
                   stamp={noteStamp} call={noteCall(chatId)} onAttach={attachNote} /></React.Suspense>)(snap.activeChatId as string)}
                 {(macrosShown || on("artifacts") || asksShown) && (
@@ -3102,7 +3179,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     onStop={(id) => store.toggleMacro(id, "stop")}
                     onEdit={live ? (id) => openMacro(id) : undefined}
                     onOutput={live ? (id) => void (store as any).macroOutput(id).then((r: import("./macro-form").MacroOut | null) => { if (r) setMacroOut(r) }) : undefined}
-                    onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ url: m.url, name: m.title }) }}
+                    onPreview={(id) => { const m = snap.macros.find((x: { id: string }) => x.id === id) as { title: string; url?: string } | undefined; if (m?.url) showPreview({ id, url: m.url, name: m.title }) }}
                     // Macros belong to a project, so a live chat outside one has no New (it would open nothing).
                     onNew={live && !(activeChat as { projectId?: string } | undefined)?.projectId ? undefined : live ? () => openMacro(null) : () =>
                       store.addMacro({
@@ -3360,6 +3437,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 </Button>
               )}
               <div className="truncate text-[13.5px] font-medium text-foreground">
+                {pageOnly ? <span data-slot="project-crumb">{rowProjectIcon(pageOnly.id)}{pageOnly.name}</span> : <>
                 {isLive && activeChat?.projectId ? (
                   <Button type="button" variant="link" size="xs" title="Open this project's page" onClick={() => { setPage(null); setProjectPage(activeChat.projectId) }} className="h-auto gap-0 p-0 text-sm font-medium text-muted-foreground hover:text-foreground">
                     {rowProjectIcon(activeChat.projectId)}{activeChat.projectName}
@@ -3370,14 +3448,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 <span className="mx-1.5 text-muted-foreground/50">/</span>
                 {activeChat?.front && <HeadsetIcon data-slot="chat-front" className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" role="img" aria-label={front?.name || undefined} />}
                 <span>{activeChat?.title ?? "New chat"}</span>
+                </>}
               </div>
               {/* A phone's narrow header keeps its room for the title: Idle is said only on a wider screen. A moved chat says where instead (away-label). */}
-              {isLive && activeChat && !activeChat.loading && !awayLine && (isDesktop || activeChat.state !== "idle") && (
+              {isLive && activeChat && !pageOnly && !activeChat.loading && !awayLine && (isDesktop || activeChat.state !== "idle") && (
                 <span data-slot="chat-state" data-state={activeChat.state} className={cn("shrink-0 text-xs", activeChat.state === "needs-review" ? "text-(--status-amber)" : activeChat.state === "running" ? "text-ring" : "text-muted-foreground")}>
                   {activeChat.state === "needs-review" ? "Waiting on you" : activeChat.state === "running" ? "Running" : activeChat.state === "stopped" ? "Stopped" : "Idle"}
                 </span>
               )}
-              {awayLine && <span data-slot="away-label" className="shrink-0 text-xs text-muted-foreground">{awayLine}</span>}
+              {awayLine && !pageOnly && <span data-slot="away-label" className="shrink-0 text-xs text-muted-foreground">{awayLine}</span>}
               {activeChat?.state === "stopped" && !isLive && (
                 <Button
                   type="button"
@@ -3389,7 +3468,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   Resume
                 </Button>
               )}
-              {isLive && activeChat?.worker && (
+              {isLive && !pageOnly && activeChat?.worker && (
                 <Button type="button" variant="ghost" size="xs" data-slot="notes-button" title="This worker's notes file, read-only" onClick={() => openNotes(activeChat)} className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   Notes
                 </Button>
@@ -3399,19 +3478,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   PRs
                 </Button>
               )}
-              {activeChat && (
+              {activeChat && !pageOnly && (
                 <Button type="button" variant="ghost" size="xs" data-slot="steps-button" aria-pressed={hideSteps} title="Shows or hides the agent's tool calls and thinking in this chat"
                   onClick={() => setHideSteps((h) => { try { localStorage.setItem("p9-hide-steps", h ? "0" : "1") } catch { /* private window */ } return !h })}
                   className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   {hideSteps ? "Show steps" : "Hide steps"}
                 </Button>
               )}
-              {isLive && activeChat && !isPhone && (
+              {isLive && !pageOnly && activeChat && !isPhone && (
                 <Button type="button" variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                   Phone
                 </Button>
               )}
-              {moveView?.session && moveView.state !== "moved" && moveView.moves && !(moveView.carried && moveView.state === "moving") && (
+              {!pageOnly && moveView?.session && moveView.state !== "moved" && moveView.moves && !(moveView.carried && moveView.state === "moving") && (
                 <Button type="button" variant="ghost" size="xs" data-slot="send-remote" onClick={() => sendAway(activeChat!.id)}
                   disabled={moveView.profile || moveView.leaving || moveView.state !== "moving" && moveView.busy}
                   title={moveView.profile ? "A chat on a provider profile stays on this computer: its key is not sent to a remote" : moveView.leaving ? "Moving this chat to the remote"
@@ -3516,6 +3595,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 addFile={addProjectFile}
                 removeFile={removeProjectFile}
                 skills={skillsApi}
+                lib={lib}
                 onSprint={(lead, prep) => setSprintOpen({ lead, prep })}
                 onScripts={(lead) => setSprintScripts({ project: projectPage, lead })}
                 newSprint={"live" in snap ? (id, title) => (store as unknown as { newSprint: (id: string, t: string) => Promise<{ status?: number; body?: { sprint?: string; error?: string } }> }).newSprint(id, title) : undefined}
@@ -3542,6 +3622,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               <React.Suspense fallback={null}><UsagePage names={usageNames} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "github" ? (
               <React.Suspense fallback={null}><GithubPage projects={snap.projects as any} chats={chats as any} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onIssue={issueChat} onClose={() => setPage(null)} /></React.Suspense>
+            ) : page === "library" ? (
+              <React.Suspense fallback={null}><Library lib={lib ?? null} onClose={() => setPage(null)} /></React.Suspense>
             ) : page === "files" ? (
               <React.Suspense fallback={null}><PhoneFiles openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile}
                 changes={isLive && snap.activeChatId && activeChat ? { chatId: snap.activeChatId, title: activeChat.title, st: gitSnap?.st ?? null, refresh: () => (store as unknown as { gitRead: () => void }).gitRead(),
@@ -3759,8 +3841,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     </div>
                     <div data-reply={msg.ask ? undefined : msg.id} data-cur={msg.cur} className={cn("text-sm leading-relaxed text-foreground", msg.ask && "whitespace-pre-wrap")}>
                       {msg.ask ? msg.text : msg.parts ? msg.parts.map((p, k) => ("artifact" in p ? p.artifact.mode === "inline" ? visual(p.artifact, k, msg.id, msg.pics) : chip(p.artifact, k)
-                        : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo} />))
-                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} />}
+                        : <Markdown key={k} text={p.text} chat={activeChat?.id} github={!!githubRepo} local={localAt} />))
+                        : <Markdown text={msg.text ?? ""} chat={activeChat?.id} github={!!githubRepo} local={localAt} />}
                     </div>
                     {pictures(msg.images, `Picture from ${msg.author ?? "the agent"}`)}
                     {msg.text && !msg.ask && (
@@ -3983,7 +4065,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     {activeChat.cards.map((c) => (
                       <div key={c.id} data-slot="pinned-card" data-card={c.id} className="rounded-xl border border-border bg-panel/95 px-3 py-2 text-sm">
                         <div className="text-xs tracking-wide text-muted-foreground uppercase">{c.id} · {c.kind}</div>
-                        <Markdown text={c.text} chat={activeChat.id} />
+                        <Markdown text={c.text} chat={activeChat.id} local={localAt} />
                       </div>
                     ))}
                   </div>
@@ -4014,7 +4096,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <XIcon />
                       </Button>
                     </div>
-                    {up && <div className="max-h-[45vh] overflow-y-auto px-3 pb-2"><Markdown text={rep.text} chat={activeChat.id} /></div>}
+                    {up && <div className="max-h-[45vh] overflow-y-auto px-3 pb-2"><Markdown text={rep.text} chat={activeChat.id} local={localAt} /></div>}
                   </div>
                 )
               })()}
@@ -4338,7 +4420,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
-        {jobsOpen && <React.Suspense fallback={null}><Jobs store={store as any} projects={snap.projects} project={activeChat?.projectId} close={() => setJobsOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
@@ -4430,9 +4511,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   <React.Suspense fallback={null}>
                     <SidePanel chat={panelChat!} side={side} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null} repo={githubRepo}
                       files={{ at: fileRoot, host: daemon?.remote, send: sendFiles, last: lastRemote, find: findFiles, found: () => setFindFiles(false), ask: askFromFile }}
-                      artifacts={snap.artifacts} changes={changes} plan={planNow}
+                      artifacts={snap.artifacts} changes={changes} plan={planNow} macros={snap.macros as MacroItem[]}
                       full={(a) => setArtifact((v) => ({ a, chat: activeId, open: true, n: (v?.n ?? 0) + 1, full: true, tab: true }))}
-                      send={(text) => !!store.sendMessage(activeId, text)} toBox={() => composerBox()?.focus()} showCards={openCards} />
+                      send={(text) => !!store.sendMessage(activeId, text)} openLink={openLink} toBox={() => composerBox()?.focus()} showCards={openCards} />
                   </React.Suspense>
                 </div>
               </ResizablePanel>
@@ -4463,15 +4544,17 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           ) })()}
         {/* The question before a switch (the live store's switchAsk): loaded at the first one, then kept, so it closes as it opened. */}
         {(switchAsked ||= !!(snap as { switchAsk?: unknown }).switchAsk) && <SwitchPart ask={(snap as { switchAsk?: { title: string; text: string } | null }).switchAsk ?? null} answer={(a) => (store as { answerSwitch?: (a: string) => void }).answerSwitch?.(a)} />}
+        {updateAsk && <React.Suspense fallback={null}><UpdateAsk key={updateAsk.id} q={updateAsk} done={() => setUpdateAsk((was) => (was?.id === updateAsk.id ? null : was))} /></React.Suspense>}
         {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Open this link in your browser?</DialogTitle>
             <DialogDescription className="break-all font-mono text-[12.5px] text-foreground">{linkAsk}</DialogDescription>
             <p className="text-[12px] text-muted-foreground">An agent wrote it. Check the address before you open it.</p>
-            <DialogFooter>
+            <DialogFooter className="flex-wrap">
               <Button variant="outline" autoFocus onClick={() => answerLink("no")}>Cancel</Button>
               <Button variant="outline" onClick={() => answerLink("never")}>Open, don't ask again</Button>
+              {linkAsk && besideOk(linkAsk) && panelRoom.current && <Button variant="outline" onClick={() => { openSide(webTab(linkAsk) as SideTab); setLinkAsk(null) }}>Open beside the chat</Button>}
               <Button onClick={() => answerLink("yes")}>Open</Button>
             </DialogFooter>
           </DialogContent>
@@ -4561,8 +4644,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               macro={macroEdit.macro}
               save={(id, rev, fields) => (store as any).saveMacro(macroEdit.project.id, id, rev, fields)}
               remove={(id, rev) => (store as any).deleteMacro(macroEdit.project.id, id, rev)}
-              run={(m) => store.toggleMacro(m.id, "run")}
-              close={() => setMacroEdit(null)}
+              ask={macroEdit.ask}
+              pickChat={!!macroEdit.run}
+              run={macroEdit.run ?? ((m) => store.toggleMacro(m.id, "run"))}
+              close={() => { setMacroEdit(null); setSchedStamp((n) => n + 1) }}
             />
           </React.Suspense>
         )}

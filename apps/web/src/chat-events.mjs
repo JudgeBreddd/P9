@@ -181,7 +181,7 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'unheld': if (!s.held?.some(h => h.id === d.id)) untake(); /* the turn's own message, handed back */ s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !/^(not|resum|replac|remov|dropp)ed$/.test(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
     case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; if (!into && d.fork != null && s.forks !== 'any') s.forks = d.fork; break; // no word (an older P9's start): the list's stands
     // The model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
-    case 'resumed': if (!into && d.fork != null && s.forks !== 'any') s.forks = d.fork; notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;
+    case 'resumed': if (!into && d.fork != null && s.forks !== 'any') s.forks = d.fork; notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); if (d.prompt) notice('This chat now has the new prompt. The conversation so far is kept.'); s.state = 'running'; s.session = d.session; break;
     // The mode the daemon last set for this chat (the phone's own rule), so after a restart or an update the Mode pill, and
     // the mode each message sends, are the chat's own and not a new chat's. The lock's mode is the lock's, not the chat's.
     // Taken as the daemon gave it, not checked against the catalog (it may not have answered yet, or a remote's
@@ -318,7 +318,7 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'tasks': s.tasks = d.n; s.taskList = Array.isArray(d.list) ? d.list : []; break;
     case 'exited': untake(); settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice('The agent process exited' + (d.code != null ? ' (code ' + d.code + ')' : '') + '. Send again to resume.'); break;
     // ended: what was still running when the Stop came, so the chat says what it ended.
-    case 'stopped': untake(); settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice(d.result !== 'stopped' ? 'Stop could not confirm that everything ended.'
+    case 'stopped': untake(); settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; if (d.by === 'prompt' && d.result === 'stopped') break; /* a reload: the resumed line says it */ notice(d.result !== 'stopped' ? 'Stop could not confirm that everything ended.'
       : 'Stopped' + (d.ended ? ' ' + [d.ended.turn && 'the turn', d.ended.tasks && `${d.ended.tasks} background task${d.ended.tasks === 1 ? '' : 's'}`].filter(Boolean).join(' and ') : '') + '. Everything this session started has ended.'); break;
     case 'interrupted': settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice('Interrupted: the P9 daemon restarted mid-turn. Send again to resume.');
       for (const h of s.held?.splice(0) ?? []) notice('Not sent (the daemon restarted): ' + h.text); break; // held only in the daemon's memory

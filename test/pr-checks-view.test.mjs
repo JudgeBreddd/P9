@@ -50,6 +50,15 @@ async function openChecks(t, { server, browser }, { phone = false, answer, pull 
   const row = (name) => dialog.locator(`[data-check="${name}"]`), get = (k) => page.evaluate((k) => window[k], k);
   return { page, errors, dialog, shot, row, get, confirm: dialog.getByRole('region', { name: 'Confirm Run again' }), log: dialog.locator('[data-slot="check-log"]'), set: (f, x) => page.evaluate(f, x), replies: (...r) => page.evaluate((r) => window.replies.push(...r), r) };
 }
+// Scrolled into a long log, the view's tabs and the log's own buttons both stay, one under the other.
+const tabsClear = async (p, where) => {
+  const seen = await p.dialog.evaluate((d) => {
+    const at = (e) => { const b = e.getBoundingClientRect(), h = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); return e === h || e.contains(h); };
+    return { scrolled: d.querySelector('[data-keep-scroll]').scrollTop, tabs: [...d.querySelectorAll('[role="tab"]')].slice(0, 3).map(at), back: at([...d.querySelectorAll('button')].find((b) => b.textContent === 'All checks')) };
+  });
+  assert.ok(seen.scrolled > 100, `${where}: ${JSON.stringify(seen)}`);
+  assert.deepEqual([seen.tabs, seen.back], [[true, true, true], true], where);
+};
 const button = (at, name) => at.getByRole('button', { name, exact: true });
 
 test('a failed check opens at its failed step, as plain text with its errors marked; the full log is one click away', { timeout: 90000 }, async (t) => {
@@ -79,6 +88,7 @@ test('a failed check opens at its failed step, as plain text with its errors mar
   await button(p.dialog, 'All checks').click(); await p.set(() => { const l = window.logs[71]; window.logs[72] = { step: null, text: l.text, errors: [60], left: 0 }; });
   await button(p.row('Build'), 'Log').click(); await seen(0); await p.log.evaluate((e) => e.lastElementChild.scrollIntoView(false));
   await p.page.waitForFunction(() => document.querySelector('[data-slot="check-log"] [data-error]').getBoundingClientRect().bottom < document.querySelector('[data-slot="github-reference"] [data-keep-scroll]').getBoundingClientRect().top);
+  await tabsClear(p, 'in a tab');
   await button(p.dialog, 'To the error').click(); await seen(0);
   await button(p.dialog, 'All checks').click(); await p.set(() => { window.logs[72] = { step: null, text: 'Error: x\n'.repeat(500), errors: Array.from({ length: 500 }, (_, i) => i), left: 0 }; });
   await button(p.row('Build'), 'Log').click(); await button(p.dialog, 'Next error (1 of the first 500)').waitFor();
@@ -140,5 +150,6 @@ test('on a phone the list, the question and the log fit, and the buttons are sma
   const wrong = [...await smallButtons(button(p.dialog, 'Log'), 24), ...await smallButtons(button(p.row('Lint'), 'Run again'), 24), ...await smallButtons(p.confirm.getByRole('button')), ...await smallButtons(button(p.dialog, 'Run all failed (2)'))];
   await button(p.confirm, 'Cancel').click(); await button(unit, 'Log').click(); await p.log.waitFor(); await p.shot('checks-log-phone'); await fits();
   wrong.push(...await smallButtons(p.dialog.locator('[data-slot="github-check"]').getByRole('button', { name: /^(All checks|Full log|Open on GitHub)/ }), 24)); assert.deepEqual(wrong, []);
+  await p.dialog.locator('[data-keep-scroll]').evaluate((e) => { e.scrollTop = e.scrollHeight; }); await tabsClear(p, 'on a phone'); await p.shot('checks-log-phone-scrolled');
   assert.deepEqual(p.errors, []);
 });
