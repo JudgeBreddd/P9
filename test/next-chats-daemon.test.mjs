@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
+import { welcomeWords } from '../apps/web/src/next/welcome-words.mjs';
 import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
@@ -16,10 +17,11 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: path.
   body: body === undefined ? undefined : JSON.stringify(body) }).then((result) => JSON.parse(result.text || '{}'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function open(t, instance) {
+async function open(t, instance, saved) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-next-chats-')), profile = path.join(home, 'profile');
   t.after(() => rm(home, { recursive: true, force: true }));
   await mkdir(profile, { recursive: true }); await versionSeen(profile);
+  if (saved) await writeFile(path.join(profile, 'p9-settings.json'), JSON.stringify(saved));
   const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   instance.beforeStop(() => closeApp(app)); // before the folder goes: hooks run in registration order
@@ -536,4 +538,129 @@ test('/next desktop: Settings > Chats: Archive unused chats after is read from P
   await sleep(2000);
   assert.equal(await app.evaluate(() => global.__asked) - before, 1, 'Settings asked a P9 without the setting more than once');
   console.log('PASS /next archive: 2 missed checks + the save = 3 bell lines, no toast, none after reload; skipped page, failed read, older P9 each counted once; a P9 without it asked once');
+});
+
+test('an empty chat\'s greeting: the day, the hour and the chat pick it, and it reads well with and without a name', () => {
+  const at = (month, day, hour) => new Date(2026, month - 1, day, hour), seeds = Array.from({ length: 200 }, (_, i) => 'chat-' + i);
+  const all = (when, name) => new Set(seeds.map((s) => welcomeWords(when, name, s)));
+  assert.deepEqual([...all(at(12, 25, 9), 'Sam')], ['Merry Christmas, Sam']);
+  assert.deepEqual([...all(at(1, 1, 9), '')], ['Happy New Year']);
+  for (const [hour, named, bare] of [[4, 'Up late, Sam?', 'Up late?'], [5, 'Good morning, Sam', 'Good morning'], [12, 'Good afternoon, Sam', 'Good afternoon'], [17, 'Good evening, Sam', 'Good evening'], [22, 'Up late, Sam?', 'Up late?']]) {
+    assert.ok(all(at(6, 3, hour), 'Sam').has(named), named); assert.ok(all(at(6, 3, hour), '').has(bare), bare);
+  }
+  assert.ok(all(at(6, 3, 9), 'Sam').has('Back at it, Sam?'));
+  for (const s of all(at(6, 3, 9), '')) assert.match(s, /^[A-Z][A-Za-z ]+\??$/, 'no gap or stray comma without a name');
+  assert.ok(all(at(6, 3, 9), '$&').has('Back at it, $&?'), 'a name is put in as typed');
+  assert.equal(welcomeWords(at(6, 3, 9), 'Sam', 'chat-1'), welcomeWords(at(6, 3, 9), 'Sam', 'chat-1'));
+});
+
+test('/next desktop: an empty chat greets by name over a message box in the middle, which slides down on the first message with its draft, file and focus', { timeout: 120000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  const { app, page, shot } = await open(t, instance, { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, mission: true }, name: 'Sam' });
+  const dock = page.locator('[data-slot="chat-dock"]').first(), box = dock.locator('textarea').first(), hello = page.locator('[data-slot="chat-welcome"] h2');
+  // Where the box comes to rest: a rect read during the slide is still on its way.
+  const under = () => dock.evaluate(async (d) => { await Promise.allSettled(d.getAnimations().map((a) => a.finished)); return Math.round(d.parentElement.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom); });
+  const slides = () => page.evaluate(() => window.__slides);
+  const newest = async () => (await call(instance, '/chat')).conversations.map((c) => c.id);
+  const fresh = async () => {
+    const had = await newest();
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    let id; for (let i = 0; !id && i < 75; i++) { id = (await newest()).find((x) => !had.includes(x)); if (!id) await sleep(200); }
+    await page.locator(`[data-slot="thread-scroll"][data-thread-chat="${id}"]`).waitFor({ timeout: 15000 }); await hello.waitFor({ timeout: 15000 });
+    return id;
+  };
+  // Every slide the box makes: how far up it starts.
+  await page.evaluate(() => { window.__slides = []; const was = Element.prototype.animate; Element.prototype.animate = function (frames, o) { if (this.dataset?.slot === 'chat-dock') window.__slides.push(frames[0].transform); return was.call(this, frames, o); }; });
+
+  // The first chat, made with none open on a plain weekday morning: its words are picked for it, then and there.
+  await page.evaluate(() => { const Real = window.__Date = Date; window.Date = class extends Real { constructor(...a) { a.length ? super(...a) : super(2026, 5, 3, 9); } }; });
+  const first = await fresh();
+  const words = await hello.innerText();
+  await page.evaluate(() => { window.Date = window.__Date; });
+  assert.equal(words, welcomeWords(new Date(2026, 5, 3, 9), 'Sam', first), 'the first chat has words of its own');
+  assert.match(words, /, Sam\??$/, 'Settings\' name is in the greeting');
+  const gap = await under(), room = await page.evaluate(() => document.querySelector('[data-slot="chat-dock"]').parentElement.clientHeight);
+  assert.ok(gap > room / 4 && gap < room / 2, `the box waits near the middle (${gap} of ${room}px under it)`);
+  const [h, d] = [await hello.boundingBox(), await dock.boundingBox()];
+  assert.ok(h.y + h.height <= d.y && d.y - h.y < 200, 'the greeting sits just over the box: ' + JSON.stringify({ h, d, style: await page.locator('[data-slot="thread-column"]').getAttribute('style') }));
+  const b = await dock.locator('[data-slot="composer"]').first().boundingBox();
+  assert.ok(Math.abs(h.x + h.width / 2 - b.x - b.width / 2) < 2, 'on its centre line');
+  await shot('welcome-desktop-dark-empty');
+  await page.evaluate(() => document.documentElement.classList.remove('dark')); await shot('welcome-desktop-light-empty');
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+
+  // The chats read again: the box and the greeting stay where they are, every frame.
+  await page.evaluate(() => { const el = document.querySelector('[data-slot="chat-dock"]'); window.__tops = new Set(); const look = () => { if (!window.__tops) return; window.__tops.add(Math.round(el.getBoundingClientRect().top) + ':' + document.querySelectorAll('[data-slot="chat-welcome"] h2').length); requestAnimationFrame(look); }; look(); });
+  await page.getByRole('button', { name: 'Reload chats', exact: true }).click();
+  await sleep(1500);
+  const tops = await page.evaluate(() => { const t = [...window.__tops]; window.__tops = null; return t; });
+  assert.equal(tops.length, 1, 'a reload moved the box or took the greeting: ' + tops); assert.deepEqual(await slides(), []);
+
+  // A short window: the room under the box goes before the greeting does.
+  await page.setViewportSize({ width: 1280, height: 480 }); await sleep(300);
+  const cut = await hello.evaluate((el) => el.getBoundingClientRect().top - el.closest('[data-slot="thread-scroll"]').getBoundingClientRect().top);
+  assert.ok(cut >= 0, `the greeting is cut off by ${-cut}px`);
+  await page.setViewportSize({ width: 1280, height: 900 }); await sleep(300);
+
+  // A first message P9 refuses: the box slides back up with its words.
+  await app.evaluate(({ ipcMain }) => { const h = global.__chat = ipcMain._invokeHandlers.get('p9:chat'); ipcMain.removeHandler('p9:chat');
+    ipcMain.handle('p9:chat', async (e, action, body) => { if (action !== 'prompt') return h(e, action, body); await new Promise((r) => setTimeout(r, 600)); return { status: 409, body: { error: 'provider-refused' } }; }); });
+  await box.fill('not today'); await box.press('Enter');
+  for (let i = 0; (await slides()).length < 2 && i < 50; i++) await sleep(100);
+  assert.deepEqual((await slides()).map((s) => /\(-/.test(s) ? 'down' : 'up'), ['down', 'up']);
+  await hello.waitFor(); await sleep(400);
+  assert.ok(await under() > room / 4); assert.equal(await box.inputValue(), 'not today');
+  await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('p9:chat'); ipcMain.handle('p9:chat', global.__chat); });
+  await page.evaluate(() => { window.__slides = []; });
+
+  // The chat gets its first message from elsewhere while a draft, a file and the caret are in the box.
+  await box.fill('half a thought');
+  await box.evaluate((el) => {
+    window.__box = el;
+    const data = new DataTransfer(); data.items.add(new File(['words'], 'notes.txt', { type: 'text/plain' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await dock.locator('[data-slot="attach-chip"]').waitFor({ timeout: 10000 });
+  await box.focus(); await box.evaluate((el) => el.setSelectionRange(4, 4));
+  assert.equal(await hello.innerText(), words, 'typing does not change the greeting');
+  // While there is room over it, a taller draft grows the box upward: what is under the pointer on its foot stays there.
+  const foot = await under();
+  await box.fill('one\ntwo\nthree'); await sleep(200);
+  assert.equal(await under(), foot, 'a taller draft moved the foot of the box');
+  await box.fill('half a thought'); await box.evaluate((el) => el.setSelectionRange(4, 4)); await sleep(200);
+  await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'from the desk' });
+  await page.locator('[data-slot="thread-messages"]', { hasText: 'echo:from the desk' }).waitFor({ timeout: 20000 });
+  assert.equal(await hello.count(), 0);
+  assert.ok(Math.abs(await under()) < 2, 'the box is at the bottom');
+  assert.deepEqual(await page.evaluate(() => { const el = document.querySelector('[data-slot="chat-dock"] textarea'); return [el === window.__box, document.activeElement === el, el.value, el.selectionStart]; }), [true, true, 'half a thought', 4], 'the same box, with its focus, draft and caret');
+  assert.equal(await dock.locator('[data-slot="attach-chip"]').count(), 1, 'its file came along');
+  const [slide, ...more] = await slides();
+  assert.match(slide, /^translateY\(-\d/, 'it slid down from the middle'); assert.deepEqual(more, [], 'once');
+
+  // Another chat opened is no slide, either way.
+  await fresh();
+  assert.ok(await under() > room / 4);
+  await page.locator('[data-slot="sidebar-thread-card"]').last().click(); // the older chat, under the new one
+  await page.locator('[data-slot="thread-messages"]', { hasText: 'echo:from the desk' }).waitFor({ timeout: 15000 });
+  assert.ok(Math.abs(await under()) < 2); assert.equal((await slides()).length, 1, 'a switch between chats slid the box');
+
+  // Reduced motion: it is just there. The picture is the moment after the first message.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await fresh();
+  await box.fill('hello there'); await box.press('Enter');
+  await page.locator('[data-slot="thread-messages"]', { hasText: 'echo:hello there' }).waitFor({ timeout: 20000 });
+  assert.ok(Math.abs(await under()) < 2); assert.equal((await slides()).length, 1, 'reduced motion still slid');
+  await shot('welcome-desktop-dark-sent');
+  await page.evaluate(() => document.documentElement.classList.remove('dark')); await shot('welcome-desktop-light-sent');
+
+  // An empty chat in the split view's right pane has its own box in the middle.
+  await fresh();
+  await page.locator('[data-slot="sidebar-thread-card"]').last().click();
+  await page.locator('[data-slot="thread-messages"]', { hasText: 'echo:from the desk' }).waitFor({ timeout: 15000 });
+  await page.locator('[data-slot="sidebar-thread-card"]').first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Split view' }).click();
+  const right = page.locator('[data-slot="split-pane"]');
+  await right.locator('[data-slot="chat-welcome"] h2').waitFor({ timeout: 15000 });
+  const [low, high] = [await under(), await right.locator('[data-slot="chat-dock"]').evaluate((d) => d.parentElement.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom)];
+  assert.ok(Math.abs(low) < 2 && high > room / 4, `left ${low}px, right ${high}px under the box`);
 });
