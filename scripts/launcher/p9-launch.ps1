@@ -70,7 +70,7 @@ if ($Rollback) {
       $launch = Join-Path $PSScriptRoot 'p9-launch.ps1'
       $daemons = { Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'powershell.exe'" | Where-Object {
         if ($_.Name -eq 'node.exe') { $_.ExecutablePath -like ((Join-Path $root 'daemon') + '\*\node.exe') }
-        else { $_.ProcessId -ne $PID -and ([string]$_.CommandLine).Contains($launch) -and $_.CommandLine -like '* -Payload *' } } }
+        else { $_.ProcessId -ne $PID -and ([string]$_.CommandLine).IndexOf($launch, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -like '* -Payload *' } } }
       for ($try = 0; $try -lt 10; $try++) {
         $left = @(& $daemons)
         if (-not $left.Count) { break }
