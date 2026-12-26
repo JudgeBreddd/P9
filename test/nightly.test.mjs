@@ -458,7 +458,7 @@ test('every file the feed job downloads outlives a rerun: kept as long as GitHub
   const steps = yaml.split(/\n\s*- (?=uses:|name:)/);
   const patterns = steps.filter((s) => s.startsWith('uses: actions/download-artifact')).map((s) => s.match(/pattern: (\S+)/)[1]);
   assert.deepEqual(patterns, ['feed-*']);
-  const wanted = new RegExp(`^(${patterns.map((p) => p.replace(/[.]/g, '\\.').replace(/\*/g, '.*')).join('|')})$`);
+  const wanted = new RegExp(`^(${patterns.map((p) => p.replace(/[.\\]/g, '\\$&').replace(/\*/g, '.*')).join('|')})$`);
   const uploads = steps.filter((s) => s.startsWith('uses: actions/upload-artifact')).filter((s) => wanted.test(s.match(/name: (.+)/)[1].trim()));
   assert.equal(uploads.length, 3, 'the Windows feed (per arch), the Linux feed and the Mac feed (per chip)');
   for (const s of uploads) assert.ok(Number(s.match(/retention-days: (\d+)/)?.[1]) >= 30, s.match(/name: (.+)/)[1]);
