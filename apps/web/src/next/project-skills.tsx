@@ -31,18 +31,103 @@ const ERR: Record<string, string> = {
   "unknown-skill": "it was already removed",
   "skill-changed": "its files changed while it was open; read it again",
 }
-const why = (r: Reply) => r.body?.reason ?? ERR[r.body?.error ?? ""] ?? r.body?.error ?? "P9 did not answer"
+export const why = (r: Reply) => r.body?.reason ?? ERR[r.body?.error ?? ""] ?? r.body?.error ?? "P9 did not answer"
+
+// A skill's window: its SKILL.md and files, Switch on or off, Remove. at: the skill it is open on (null: closed); all: every
+// change's answer. Switching on sends the digest of the files shown, so P9 refuses a skill changed since (skill-changed).
+export function SkillWindow({ at, api, close, all }: { at: { id: string | null; skill: Skill; scope: string } | null; api: SkillsApi; close: () => void; all: (skills: Skill[]) => void }) {
+  type Read = { of: Skill; text?: string; files?: string[]; changed?: string[]; digest?: string; failed?: string }
+  const [got, setGot] = React.useState<Read | null>(null)
+  const [note, setNote] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const last = React.useRef(at) // the window's words stay through its own fade-out
+  if (at) last.current = at
+  const shown = at ?? last.current
+  const now = React.useRef(at?.skill); now.current = at?.skill
+  const read = async (id: string | null, of: Skill) => {
+    setGot({ of })
+    const r = await api.text(id, of.name)
+    if (now.current === of) setGot(r.status === 200 ? { of, text: r.body?.text ?? "", files: r.body?.files?.map((f) => f.path), changed: r.body?.changedFiles, digest: r.body?.digest } : { of, failed: why(r) })
+  }
+  React.useEffect(() => { if (at) { setNote(""); void read(at.id, at.skill) } }, [at?.skill]) // eslint-disable-line react-hooks/exhaustive-deps
+  const change = async (on: boolean | "remove") => {
+    if (!at) return
+    const { id, skill } = at, { name } = skill
+    setBusy(true)
+    const r = on === "remove" ? await api.remove(id, name) : await api.set(id, name, on, on ? it?.digest : undefined)
+    setBusy(false)
+    if (r.body?.error === "skill-changed") { setNote(`Not switched on: ${name}: ${why(r)}.`); void read(id, skill); return }
+    if (r.status !== 200) { setNote(`${on === "remove" ? "Not removed" : "Not switched"}: ${name}: ${why(r)}.`); return }
+    if (r.body?.skills) all(r.body.skills)
+    close()
+  }
+  const it = got && got.of === shown?.skill ? got : null
+  return (
+    <Dialog open={!!at} onOpenChange={(v) => { if (!v) close() }}>
+      {shown && (
+        <DialogContent data-slot="skill-window" className="sm:max-w-2xl">
+          <DialogTitle>{shown.skill.name}</DialogTitle>
+          <DialogDescription>
+            {shown.skill.changed ? "Its files changed since it was switched on, so agents are not given it. Read it again, then switch it on."
+              : shown.skill.on ? "On: agents in " + shown.scope + " see its name and description and read it when the work calls for it."
+              : "Off. Read it first: switched on, agents in " + shown.scope + " may follow it and run its scripts under the chat's approvals."}
+          </DialogDescription>
+          <pre data-slot="skill-text" className="max-h-[50vh] overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
+            {it?.failed ? `Could not read SKILL.md: ${it.failed}.` : it?.text ?? "Reading…"}
+          </pre>
+          {!!it?.files?.length && (
+            <p data-slot="skill-files" className="text-xs text-muted-foreground">
+              Files: {it.files.map((f, i) => <React.Fragment key={f}>{i ? ", " : ""}{it.changed?.includes(f) ? <span className="text-destructive">{f} (changed)</span> : f}</React.Fragment>)}
+              {it.changed?.filter((f) => !it.files?.includes(f)).map((f) => <span key={f} className="text-destructive">, {f} (removed)</span>)}
+            </p>
+          )}
+          {note && <p role="status" className="text-xs text-destructive">{note}</p>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={busy} onClick={() => void change("remove")}>Remove</Button>
+            {shown.skill.on && !shown.skill.changed
+              ? <Button type="button" variant="outline" disabled={busy} onClick={() => void change(false)}>Switch off</Button>
+              : <Button type="button" disabled={busy || !it?.digest} onClick={() => void change(true)}>{shown.skill.on ? "Switch on again" : "Switch on"}</Button>}
+          </DialogFooter>
+        </DialogContent>
+      )}
+    </Dialog>
+  )
+}
+
+// Adding a skill: a folder on the computer P9 runs on, browsed to or typed. added: the new list and the one that came in.
+export function AddSkill({ id, api, added }: { id: string | null; api: SkillsApi; added: (skills: Skill[], skill?: Skill) => void }) {
+  const [folder, setFolder] = React.useState("")
+  const [note, setNote] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const add = async (from: string) => {
+    if (!api.add || !from || busy) return
+    setBusy(true)
+    const r = await api.add(id, from)
+    setBusy(false)
+    if (r.status !== 200) { setNote(`Not added: ${why(r)}.`); return }
+    setFolder(""); setNote("")
+    if (r.body?.skills) added(r.body.skills, r.body.skills.find((s) => s.name === r.body?.added))
+  }
+  const browse = async () => {
+    const f = await api.pick?.()
+    if (f === null) setNote("Not added: P9 may browse only the workspace here. Type the folder's full path instead.")
+    else if (f !== undefined) void add(f || ".") // "" is the workspace itself
+  }
+  return (<>
+    <form className="flex flex-wrap items-center gap-2 px-2 pt-1" onSubmit={(e) => { e.preventDefault(); void add(folder.trim()) }}>
+      <Input aria-label="Skill folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}
+        placeholder="Full path, folder or .md" className="h-8 flex-1 basis-48 text-sm" />
+      {api.pick && api.here?.(id) !== false && <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => void browse()}>Browse…</Button>}
+      <Button type="submit" variant="ghost" size="xs" className="text-muted-foreground" disabled={!folder.trim() || busy}><PlusIcon /> Add skill</Button>
+    </form>
+    {note && <p role="status" className="px-2 text-xs text-destructive">{note}</p>}
+  </>)
+}
 
 export default function ProjectSkills({ id, api, initial, scope }: { id: string | null; api: SkillsApi; initial?: Skill[]; scope: string }) {
   const [skills, setSkills] = React.useState<Skill[] | undefined>(initial)
-  const [folder, setFolder] = React.useState("")
-  const [note, setNote] = React.useState("")
-  // digest: of the files the dialog shows; switching on sends it, so P9 refuses a skill changed since (skill-changed).
-  const [open, setOpen] = React.useState<{ skill: Skill; text?: string; files?: string[]; changed?: string[]; digest?: string; failed?: string } | null>(null)
-  const last = React.useRef(open) // the window's words stay through its own fade-out
-  if (open) last.current = open
-  const shown = open ?? last.current
-  const [busy, setBusy] = React.useState(false)
+  const [at, setAt] = React.useState<{ id: string | null; skill: Skill; scope: string } | null>(null)
+  const show = (skill: Skill) => setAt({ id, skill, scope })
 
   React.useEffect(() => {
     if (initial) return
@@ -51,36 +136,6 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
     return () => { live = false }
   }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const take = (r: Reply) => { if (r.body?.skills) setSkills(r.body.skills) }
-  const show = async (skill: Skill) => {
-    setOpen({ skill })
-    const r = await api.text(id, skill.name)
-    setOpen((o) => (o?.skill.name !== skill.name ? o : r.status === 200 ? { skill, text: r.body?.text ?? "", files: r.body?.files?.map((f) => f.path), changed: r.body?.changedFiles, digest: r.body?.digest } : { skill, failed: why(r) }))
-  }
-  const add = async (from: string) => {
-    if (!api.add || !from || busy) return
-    setBusy(true)
-    const r = await api.add(id, from)
-    setBusy(false)
-    if (r.status !== 200) { setNote(`Not added: ${why(r)}.`); return }
-    take(r); setFolder(""); setNote("")
-    const added = r.body?.skills?.find((s) => s.name === r.body?.added)
-    if (added) void show(added) // read it before switching it on
-  }
-  const browse = async () => {
-    const f = await api.pick?.()
-    if (f === null) setNote("Not added: P9 may browse only the workspace here. Type the folder's full path instead.")
-    else if (f !== undefined) void add(f || ".") // "" is the workspace itself
-  }
-  const act = async (name: string, on: boolean | "remove") => {
-    setBusy(true)
-    const r = on === "remove" ? await api.remove(id, name) : await api.set(id, name, on, on ? open?.digest : undefined)
-    setBusy(false)
-    if (r.body?.error === "skill-changed" && open) { setNote(`Not switched on: ${name}: ${why(r)}.`); void show(open.skill); return }
-    if (r.status !== 200) { setNote(`${on === "remove" ? "Not removed" : "Not switched"}: ${name}: ${why(r)}.`); return }
-    take(r); setNote(""); setOpen(null)
-  }
-
   return (
     <section aria-labelledby={"skills-" + (id ?? "all")} data-slot="project-skills" className="flex flex-col gap-1">
       <h2 id={"skills-" + (id ?? "all")} className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -88,7 +143,7 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
       </h2>
       {skills?.length ? skills.map((s) => (
         <Button key={s.name} type="button" variant="ghost" data-slot="project-skill" data-on={s.on || undefined}
-          className="h-auto justify-start gap-3 px-2 py-1 text-left font-normal" onClick={() => { setNote(""); void show(s) }}>
+          className="h-auto justify-start gap-3 px-2 py-1 text-left font-normal" onClick={() => show(s)}>
           <SparklesIcon className={s.on ? "size-4 shrink-0 text-foreground" : "size-4 shrink-0 text-muted-foreground"} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm text-foreground">{s.name}</span>
@@ -100,44 +155,9 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
       )) : skills && (
         <p className="text-sm text-muted-foreground">No skills yet. A skill is a folder holding SKILL.md, or one .md file; agents in {scope} read the ones you switch on.</p>
       )}
-      {api.add && (
-        <form className="flex flex-wrap items-center gap-2 px-2 pt-1" onSubmit={(e) => { e.preventDefault(); void add(folder.trim()) }}>
-          <Input aria-label="Skill folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}
-            placeholder="Full path, folder or .md" className="h-8 flex-1 basis-48 text-sm" />
-          {api.pick && api.here?.(id) !== false && <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => void browse()}>Browse…</Button>}
-          <Button type="submit" variant="ghost" size="xs" className="text-muted-foreground" disabled={!folder.trim() || busy}><PlusIcon /> Add skill</Button>
-        </form>
-      )}
-      {note && !open && <p role="status" className="px-2 text-xs text-destructive">{note}</p>}
-
-      <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null) }}>
-        {shown && (
-          <DialogContent data-slot="skill-window" className="sm:max-w-2xl">
-            <DialogTitle>{shown.skill.name}</DialogTitle>
-            <DialogDescription>
-              {shown.skill.changed ? "Its files changed since it was switched on, so agents are not given it. Read it again, then switch it on."
-                : shown.skill.on ? "On: agents in " + scope + " see its name and description and read it when the work calls for it."
-                : "Off. Read it first: switched on, agents in " + scope + " may follow it and run its scripts under the chat's approvals."}
-            </DialogDescription>
-            <pre data-slot="skill-text" className="max-h-[50vh] overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
-              {shown.failed ? `Could not read SKILL.md: ${shown.failed}.` : shown.text ?? "Reading…"}
-            </pre>
-            {!!shown.files?.length && (
-              <p data-slot="skill-files" className="text-xs text-muted-foreground">
-                Files: {shown.files.map((f, i) => <React.Fragment key={f}>{i ? ", " : ""}{shown.changed?.includes(f) ? <span className="text-destructive">{f} (changed)</span> : f}</React.Fragment>)}
-                {shown.changed?.filter((f) => !shown.files?.includes(f)).map((f) => <span key={f} className="text-destructive">, {f} (removed)</span>)}
-              </p>
-            )}
-            {note && <p role="status" className="text-xs text-destructive">{note}</p>}
-            <DialogFooter>
-              <Button type="button" variant="ghost" className="mr-auto text-destructive" disabled={busy} onClick={() => void act(shown.skill.name, "remove")}>Remove</Button>
-              {shown.skill.on && !shown.skill.changed
-                ? <Button type="button" variant="outline" disabled={busy} onClick={() => void act(shown.skill.name, false)}>Switch off</Button>
-                : <Button type="button" disabled={busy || !shown.digest} onClick={() => void act(shown.skill.name, true)}>{shown.skill.on ? "Switch on again" : "Switch on"}</Button>}
-            </DialogFooter>
-          </DialogContent>
-        )}
-      </Dialog>
+      {/* A skill just added opens, to be read before it is switched on. */}
+      {api.add && <AddSkill id={id} api={api} added={(l, s) => { setSkills(l); if (s) show(s) }} />}
+      <SkillWindow at={at} api={api} close={() => setAt(null)} all={setSkills} />
     </section>
   )
 }

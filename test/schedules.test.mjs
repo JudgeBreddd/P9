@@ -100,3 +100,32 @@ test('O497 schedules: a once prompt cut off mid-send says on the next start that
   assert.equal(s.list('o')[0].last, '2026-12-21T10:00:00.000Z not known if sent: P9 stopped while sending');
   console.log('PASS O497 schedules: cut off mid-send reads "not known if sent" after a restart');
 });
+
+// Run now (the Library page) sends by the timer's own send: a repeat keeps its time and pause, a once prompt goes now instead of
+// later, one not sent stays as it was, and a send under way is never doubled.
+test('schedules: Run now sends once and leaves the rest of the schedule as it was', async () => {
+  const sent = [];
+  let fail = null, hold = null;
+  const fire = async (row) => { sent.push(row.text); if (hold) await hold; return fail ? { error: fail } : { sent: true }; };
+  const s = createSchedules({ db: new DatabaseSync(':memory:'), fire });
+  const later = new Date(Date.now() + 3600_000).toISOString();
+  const daily = s.save('o', { text: 'daily', at: later, every: 1440 }, 'o'), once = s.save('p', { text: 'once', at: later }, 'p');
+  s.save('o', { id: daily.id, paused: true });
+  const row = (id) => s.all().find((x) => x.id === id), was = row(daily.id);
+  assert.deepEqual(s.all().map((x) => x.owner).sort(), ['o', 'p'], 'all: every owner, named');
+  assert.deepEqual(await s.runNow(daily.id), { action: 'sent', id: daily.id });
+  assert.deepEqual([row(daily.id).nextRun, row(daily.id).paused], [was.nextRun, true], 'Run now moved the next run or the pause');
+  assert.match(row(daily.id).last, /^\S+ sent$/);
+  fail = 'agent-not-installed';
+  assert.deepEqual(await s.runNow(once.id), { error: 'not-sent', detail: 'agent-not-installed' });
+  assert.deepEqual([row(once.id).paused, row(once.id).nextRun], [false, once.nextRun], 'a once prompt not sent is not as it was');
+  fail = null;
+  let go; hold = new Promise((r) => { go = r; });
+  const first = s.runNow(once.id);
+  assert.equal((await s.runNow(once.id)).error, 'schedule-busy', 'pressed twice, it was sent twice');
+  go(); await first;
+  assert.equal(row(once.id), undefined, 'a once prompt that went is still listed');
+  assert.equal((await s.runNow(once.id)).error, 'schedule-not-found');
+  s.stop();
+  assert.deepEqual(sent, ['daily', 'once', 'once']);
+});

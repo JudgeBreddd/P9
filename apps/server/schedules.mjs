@@ -27,6 +27,31 @@ export function createSchedules({ db, fire, wait = () => false, now = () => Date
     timer = setTimeout(run, Math.max(0, Math.min(first - now(), CHECK_MS)));
     timer.unref?.();
   }
+  // failed: what a once row's paused is when it was not sent.
+  async function send(row, failed) {
+    const sent = await Promise.resolve(fire(row)).catch((error) => ({ error: error?.message ?? 'send-failed' }));
+    const last = new Date(now()).toISOString() + ' ' + (sent?.error ? 'not sent: ' + sent.error + (sent.reason ? ' (' + sent.reason + ')' : '') : typeof sent?.sent === 'string' ? sent.sent : 'sent');
+    // Read as it is now, not as it was sent: an edit made during the send (a new time, text or repeat) is kept. A
+    // failed once row the timer took is paused again, so a Resume pressed during the send does not retry it at once.
+    if (row.every || sent?.error) db.prepare('UPDATE schedules SET last = ?, paused = CASE WHEN every IS NULL THEN ? ELSE paused END WHERE id = ?').run(last, failed, row.id);
+    else if (!db.prepare('DELETE FROM schedules WHERE id = ? AND every IS NULL AND next = ? AND text = ?').run(row.id, row.next, row.text).changes)
+      db.prepare('UPDATE schedules SET last = ? WHERE id = ?').run(last, row.id);
+    return sent;
+  }
+  // The person's Run now: sent at once by the same send, a repeat's next time and pause unchanged. A once row goes now
+  // instead of later; not sent, it is as it was. One send at a time, so a run the timer has out is never sent twice.
+  async function runNow(id) {
+    const row = db.prepare('SELECT * FROM schedules WHERE id = ?').get(id);
+    if (!row) return { error: 'schedule-not-found' };
+    if (firing) return { error: 'schedule-busy', detail: 'Another scheduled run is being sent. Try again in a moment.' };
+    if (!row.every && wait(row)) return { error: 'schedule-busy', detail: 'Its sprint is being closed.' };
+    firing = true;
+    try {
+      if (!row.every) db.prepare('UPDATE schedules SET paused = 1, last = ? WHERE id = ?').run(new Date(now()).toISOString() + ' sending', row.id);
+      const sent = await send(row, row.paused);
+      return sent?.error ? { error: 'not-sent', detail: sent.detail ?? sent.reason ?? sent.error } : { action: 'sent', id };
+    } finally { firing = false; arm(); }
+  }
   async function run() {
     if (firing) return;
     firing = true;
@@ -48,13 +73,7 @@ export function createSchedules({ db, fire, wait = () => false, now = () => Date
           const step = row.every * MINUTE, missed = Math.floor((now() - row.next) / step) + 1;
           db.prepare('UPDATE schedules SET next = ? WHERE id = ?').run(row.next + missed * step, row.id);
         } else db.prepare('UPDATE schedules SET paused = 1, last = ? WHERE id = ?').run(new Date(now()).toISOString() + ' sending', row.id);
-        const sent = await Promise.resolve(fire(row)).catch((error) => ({ error: error?.message ?? 'send-failed' }));
-        const last = new Date(now()).toISOString() + ' ' + (sent?.error ? 'not sent: ' + sent.error + (sent.reason ? ' (' + sent.reason + ')' : '') : typeof sent?.sent === 'string' ? sent.sent : 'sent');
-        // Read as it is now, not as it was sent: an edit made during the send (a new time, text or repeat) is kept. A
-        // failed once row is paused again, so a Resume pressed during the send does not retry it at once.
-        if (row.every || sent?.error) db.prepare('UPDATE schedules SET last = ?, paused = CASE WHEN every IS NULL THEN 1 ELSE paused END WHERE id = ?').run(last, row.id);
-        else if (!db.prepare('DELETE FROM schedules WHERE id = ? AND every IS NULL AND next = ? AND text = ?').run(row.id, row.next, row.text).changes)
-          db.prepare('UPDATE schedules SET last = ? WHERE id = ?').run(last, row.id);
+        await send(row, 1);
       }
     } finally { firing = false; arm(); }
   }
@@ -91,7 +110,9 @@ export function createSchedules({ db, fire, wait = () => false, now = () => Date
 
   arm();
   return {
-    save,
+    save, runNow,
+    // Every row with its owner: the Library page's list (delegate.mjs allSchedules).
+    all: () => db.prepare('SELECT * FROM schedules ORDER BY next').all().map((row) => ({ ...shown(row), owner: row.owner })),
     list: (owner) => db.prepare('SELECT * FROM schedules WHERE owner = ? ORDER BY next').all(owner).map(shown),
     remove: (owner, id) => {
       if (!get(owner, id)) return { error: 'schedule-not-found' };
