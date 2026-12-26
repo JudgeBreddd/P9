@@ -27,7 +27,7 @@ export const panelTabs = {
   subscribe(fn) { heard.add(fn); return () => { heard.delete(fn); }; },
   of(chat) { load(); return (chat && chats.get(chat)) || NONE; },
   /** Opens a tab, or goes to it when it is there. quiet: an agent opened it, so it never takes the front from an open tab. */
-  open(chat, tab, quiet = false) {
+  show(chat, tab, quiet = false) {
     const was = this.of(chat), old = was.tabs.find((t) => t.id === tab.id), behind = quiet && was.open && was.front !== tab.id;
     const next = { ...old, ...tab, at: (quiet && old ? old.at : tab.at) ?? old?.at, fresh: behind };
     put(chat, { tabs: old ? was.tabs.map((t) => (t === old ? next : t)) : [...was.tabs, next], front: behind ? was.front : tab.id, open: true });

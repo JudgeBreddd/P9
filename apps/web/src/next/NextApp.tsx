@@ -829,7 +829,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!chat || chat !== panelRoom.current) return false
     const at = document.activeElement
     if (!quiet && at?.matches(":focus-visible") && !at.matches("input, textarea, [contenteditable=true]")) panelTabs.wantFocus(tab.id)
-    panelTabs.open(chat, tab, quiet)
+    panelTabs.show(chat, tab, quiet)
     return true
   }
   const showCards = () => { panelTabs.shut(storeRef.current.getState().activeChatId); setCardsPref(true) }

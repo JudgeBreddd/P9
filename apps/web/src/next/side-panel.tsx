@@ -95,9 +95,9 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
   const shown = () => {
     if (tab.kind === "ref" || tab.kind === "refs") {
       if (!p.github) return gone("This chat’s project has no linked GitHub repository now.")
-      return tab.kind === "ref" ? <GithubOne {...p.github} number={tab.n!} close={none} /> : <GithubPulls chat={chat} pick={(n) => panelTabs.open(chat, refTab(n))} />
+      return tab.kind === "ref" ? <GithubOne {...p.github} number={tab.n!} close={none} /> : <GithubPulls chat={chat} pick={(n) => panelTabs.show(chat, refTab(n))} />
     }
-    if (tab.kind === "tree") return <LiveFiles {...p.files} openAt={tab.at?.dir !== undefined ? tab.at as { dir: string; n: number } : null} onClose={none} onOpen={(name) => { panelTabs.open(chat, fileTab(name)); return true }} />
+    if (tab.kind === "tree") return <LiveFiles {...p.files} openAt={tab.at?.dir !== undefined ? tab.at as { dir: string; n: number } : null} onClose={none} onOpen={(name) => { panelTabs.show(chat, fileTab(name)); return true }} />
     if (tab.kind === "file") return <ReplyFile name={tab.path!} line={tab.at?.line} n={tab.at?.n} host={p.files.host} phone={false} onClose={none} ask={p.files.ask} />
     // On a remote P9 the address is the server's own: in this computer's browser it would be another page, or none.
     if (tab.kind === "preview") return <PreviewTab key={tab.at?.n} url={tab.path!} browse={p.files.host || !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? undefined : () => p.openLink(tab.path!)} />
@@ -188,8 +188,8 @@ export function SidePanel(props: Props) {
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Open in a new tab" title="Open in a new tab" className="text-muted-foreground" />}><PlusIcon /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => panelTabs.open(chat, treeTab())}><FolderIcon />Files</DropdownMenuItem>
-            {props.github && <DropdownMenuItem onClick={() => panelTabs.open(chat, refTab(0))}><GitPullRequestIcon />Pull requests</DropdownMenuItem>}
+            <DropdownMenuItem onClick={() => panelTabs.show(chat, treeTab())}><FolderIcon />Files</DropdownMenuItem>
+            {props.github && <DropdownMenuItem onClick={() => panelTabs.show(chat, refTab(0))}><GitPullRequestIcon />Pull requests</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Show the side cards" title="Show the side cards (the tabs stay)" onClick={props.showCards} className="text-muted-foreground"><PanelRightIcon /></Button>
