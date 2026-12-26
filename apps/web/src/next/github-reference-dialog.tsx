@@ -195,7 +195,7 @@ ${fence}`
 
 // On a narrow screen a finding's file may wrap and its words go on their own row under it: beside a long file name they
 // had no width left and broke after every letter.
-const NARROW_FILE = "max-sm:justify-self-start max-sm:min-w-0 max-sm:text-left max-sm:whitespace-normal max-sm:wrap-anywhere"
+const NARROW_FILE = "@max-2xl:justify-self-start @max-2xl:min-w-0 @max-2xl:text-left @max-2xl:whitespace-normal @max-2xl:wrap-anywhere"
 
 // The files in conflict: three, then a count that opens the rest in place. The open list scrolls, so the tabs keep their room,
 // and "Show fewer" stays in view under it. The count is one button open and closed, so it keeps the keyboard's focus.
@@ -227,14 +227,14 @@ function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Com
     </p>
     <div data-pr-text="comments" data-pr-id={c.id} className="contents">{raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <Markdown text={c.body} github />) : <>
       <Markdown text={c.body.split(/\n\s*\n/)[0]} github />
-      <ul aria-label="Review findings" className="flex flex-col">{findings.map((f) => {
+      <ul aria-label="Review findings" className="@container flex flex-col">{findings.map((f) => {
         const done = settled(f, said) ?? "open"
-        return <li key={f.n} className="flex items-baseline gap-2 border-t border-border/60 py-1.5 max-sm:grid max-sm:grid-cols-[1.25rem_minmax(0,1fr)_auto] max-sm:gap-y-0.5">
+        return <li key={f.n} className="flex items-baseline gap-2 border-t border-border/60 py-1.5 @max-2xl:grid @max-2xl:grid-cols-[1.25rem_minmax(0,1fr)_auto] @max-2xl:gap-y-0.5">
           <span className="w-5 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">{f.n}</span>
           {f.file && (jump ? <Button type="button" variant="ghost" size="xs" className={cn("h-auto shrink-0 p-0 font-mono text-link", NARROW_FILE)} onClick={() => jump(f.file!)}>{f.file}</Button>
             : <span className={cn("shrink-0 font-mono text-xs text-link", NARROW_FILE)}>{f.file}</span>)}
-          <span className="min-w-0 flex-1 break-words max-sm:col-span-2 max-sm:col-start-2 max-sm:row-start-2">{f.summary}</span>
-          <span className={cn("shrink-0 font-mono text-xs max-sm:col-start-3 max-sm:row-start-1", done === "fixed" ? "text-success" : "text-muted-foreground")}>{done}</span>
+          <span className="min-w-0 flex-1 break-words @max-2xl:col-span-2 @max-2xl:col-start-2 @max-2xl:row-start-2">{f.summary}</span>
+          <span className={cn("shrink-0 font-mono text-xs @max-2xl:col-start-3 @max-2xl:row-start-1", done === "fixed" ? "text-success" : "text-muted-foreground")}>{done}</span>
         </li>
       })}</ul>
     </>}</div>

@@ -59,7 +59,7 @@ async function open(t, { width = 1440, height = 900 } = {}) {
     file: (p) => reply.locator(`[data-path-link][data-path="${p}"]`).click(),
     artifact: () => page.getByRole('button', { name: 'Open the artifact Price table' }).first().click(),
     chat: (name) => page.locator('[data-slot="sidebar-thread-card"]', { hasText: name }).click(),
-    tabs: () => panel.getByRole('tab').evaluateAll((all) => all.map((e) => (e.ariaSelected === 'true' ? '*' : '') + e.dataset.tab)),
+    tabs: () => panel.locator('[data-slot="side-tab"] [role="tab"]').evaluateAll((all) => all.map((e) => (e.ariaSelected === 'true' ? '*' : '') + e.dataset.tab)),
     shot: async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); } } };
 }
 
@@ -72,12 +72,13 @@ test('/next side panel: each kind opens as one tab beside the chat, the cards hi
   assert.equal(await cards.count(), 0, 'the cards are hidden while it is open');
   assert.equal(await page.getByRole('dialog').count(), 0, 'no window over the chat');
   await shot('side-pr-1440');
-  await file('notes.md'); await fileTextIs(page, 'second');
+  await file('notes.md'); await fileTextIs(page, 'first\nsecond\n');
   await shot('side-file-1440');
   await artifact(); await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Prices' }).waitFor({ timeout: 15000 });
   await shot('side-artifact-1440');
   await panel.getByRole('button', { name: 'Open in a new tab' }).click();
   await page.getByRole('menuitem', { name: 'Files' }).click();
+  await panel.getByRole('button', { name: 'Workspace' }).click();
   await panel.locator('[data-slot="files-panel"] [data-file="notes.md"]').waitFor();
   await shot('side-tree-1440');
   const all = ['ref:13', 'file:notes.md', 'artifact:Price table', '*tree'];
@@ -118,23 +119,23 @@ test('/next side panel: each kind opens as one tab beside the chat, the cards hi
 
 test('/next side panel: unsaved text outlives a tab, a chat and a hidden panel, and closing its tab asks', { timeout: 90000 }, async (t) => {
   const { page, errors, panel, pr, file, chat, tabs, shot } = await open(t);
-  await file('notes.md'); await fileTextIs(page, 'second');
-  const text = page.locator('[data-slot="file-text"] .cm-content'), dot = panel.locator('[data-tab="file:notes.md"] [data-slot="tab-unsaved"]');
+  await file('notes.md'); await fileTextIs(page, 'first\nsecond\n');
+  const text = page.locator('[data-slot="file-text"]'), dot = panel.locator('[data-tab="file:notes.md"] [data-slot="tab-unsaved"]');
   await text.click(); await page.keyboard.press('Control+End'); await page.keyboard.type('third');
   await dot.waitFor();
-  await pr(); await panel.locator('[data-tab="file:notes.md"]').click(); await fileTextIs(page, 'third');
+  await pr(); await panel.locator('[data-tab="file:notes.md"]').click(); await fileTextIs(page, 'first\nsecond\nthird');
   await chat('Old chat'); await panel.waitFor({ state: 'detached' });
-  await chat('Deploy check'); await fileTextIs(page, 'third');
+  await chat('Deploy check'); await fileTextIs(page, 'first\nsecond\nthird');
   await panel.getByRole('button', { name: 'Show the side cards' }).click();
-  await page.getByRole('button', { name: 'Toggle side panel' }).click(); await fileTextIs(page, 'third');
+  await page.getByRole('button', { name: 'Toggle side panel' }).click(); await fileTextIs(page, 'first\nsecond\nthird');
   const ask = page.locator('[data-slot="side-unsaved"]'), x = panel.locator('[data-slot="side-tab"]', { has: page.locator('[data-tab="file:notes.md"]') }).locator('[data-slot="side-tab-close"]');
   await x.click(); await ask.waitFor(); await shot('side-unsaved');
   await ask.getByRole('button', { name: 'Keep editing' }).click(); await ask.waitFor({ state: 'detached' });
-  await fileTextIs(page, 'third'); await dot.waitFor();
+  await fileTextIs(page, 'first\nsecond\nthird'); await dot.waitFor();
   await x.click(); await ask.getByRole('button', { name: 'Discard and close' }).click();
   await page.waitForFunction(() => !document.querySelector('[data-tab="file:notes.md"]'));
   assert.deepEqual(await tabs(), ['*ref:13']);
-  await file('notes.md'); await fileTextIs(page, 'second');
+  await file('notes.md'); await fileTextIs(page, 'first\nsecond\n');
   assert.ok(!(await text.innerText()).includes('third'), 'discarded');
   assert.deepEqual(await page.evaluate(() => window.saves), [], 'nothing saved by itself');
   assert.deepEqual(errors, []);
@@ -192,7 +193,7 @@ test('/next side panel: a narrow window and a phone keep the windows, and wideni
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Open threads sidebar' }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Toggle side panel' }).count(), 0, 'no panel button on a phone');
-  await file('notes.md'); await fileTextIs(page, 'second');
+  await file('notes.md'); await fileTextIs(page, 'first\nsecond\n');
   assert.equal(await panel.count(), 0);
   await shot('side-phone-file');
   await page.keyboard.press('Escape'); await page.locator('[data-slot="file-editor"]').waitFor({ state: 'detached' });

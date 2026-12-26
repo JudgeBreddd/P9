@@ -571,7 +571,7 @@ test('the PR view: a header, tabs, Markdown, review findings, checks with icons,
     await dialog.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)));
     const box = await dialog.boundingBox();
     if (say === 'phone') assert.ok(box.width >= 389 && box.height >= 899, 'phone: full screen ' + JSON.stringify(box));
-    else assert.ok(box.width >= 1000, 'desktop: a large panel ' + JSON.stringify(box));
+    else assert.ok(box.width >= 480 && box.height >= 700, 'desktop: fills the side panel ' + JSON.stringify(box));
     // Tabs, Overview first: the body as the chat's Markdown, its code coloured.
     assert.deepEqual(await dialog.getByRole('tab').allTextContents(), ['Overview', 'Diff', 'Checks4', 'Comments5', `Commits${many.commits.length}`]);
     assert.equal(await dialog.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected'), 'true');
@@ -730,6 +730,7 @@ test('the PR view draws what P9 kept, then GitHub\'s answer: no merge from the k
     // A reference GitHub no longer has: its kept copy goes.
     await putAway(page, dialog);
     await page.getByRole('button', { name: linkName(13) }).click();
+    await dialog.getByRole('tab', { name: 'Overview' }).click(); // the side panel comes back on Diff, as it was left
     await dialog.getByText('Prices.').waitFor();
     await asked();
     await page.evaluate(() => window.answer({ status: 404, body: { error: 'github-reference-unavailable' } }));
@@ -1430,13 +1431,13 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     assert.ok(above.nameCut <= 0 && above.nameOk && above.lineOk && (label !== 'phone' || above.folder > 20), `${label}: of ${above.text} the name is cut ${above.nameCut}px (in its place: ${above.nameOk}), the line in its place: ${above.lineOk}; the folder part is cut ${above.folder}px`);
     // A file name too long for the row on its own is cut next; its line number never is.
     assert.equal(long.line, ':1234');
-    assert.ok(long.lineOk && (label === 'phone' ? long.nameCut > 20 : long.nameCut <= 0), `${label}: of ${long.text} the line is whole and in view: ${long.lineOk}; the name is cut ${long.nameCut}px`);
+    assert.ok(long.lineOk && long.nameCut > 20, `${label}: of ${long.text} the line is whole and in view: ${long.lineOk}; the name is cut ${long.nameCut}px`);
     for (const row of [above, long]) assert.ok(row.file >= 60 && row.say >= 60 && row.out <= 0, `${label}: above the tabs a finding's file is ${row.file}px and its words ${row.say}px, sticking out ${row.out}px`);
     const finding = dialog.getByRole('list', { name: 'Review findings' }).getByRole('listitem').first();
     await finding.waitFor();
     const wide = await finding.evaluate((li) => { const say = li.querySelector('span.flex-1'), r = say.getBoundingClientRect(), all = li.getBoundingClientRect(); return { say: r.width, row: all.width, lines: Math.round(r.height / parseFloat(getComputedStyle(say).lineHeight)), out: li.scrollWidth - li.clientWidth }; });
     if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-long-comment-${label}-dark ` + (await page.screenshot()).toString('base64')); }
-    assert.ok(wide.say >= (label === 'phone' ? 0.85 : 0.4) * wide.row, `${label}: a finding's words are ${wide.say}px of ${wide.row}px`);
+    assert.ok(wide.say >= 0.85 * wide.row, `${label}: a finding's words are ${wide.say}px of ${wide.row}px`);
     assert.ok(wide.lines <= 6 && wide.out <= 0, `${label}: a finding's words take ${wide.lines} lines, and stick out ${wide.out}px`);
     await putAway(page, dialog);
 

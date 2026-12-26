@@ -11,7 +11,7 @@ import type { Artifact } from "./artifact-view"
 import type { GithubOne as One } from "./github-reference-dialog"
 import type { LiveFiles as Tree } from "./files"
 import { dropDraft, drafted, onDrafts } from "./files"
-import { getChatRef, lookupChatRef, RefSymbol, useChatRefs } from "./github-refs-store"
+import { getChatRef, lookupChatRef, readChatRefs, RefSymbol, useChatRefs } from "./github-refs-store"
 import { lazy } from "./lazy"
 import { changeDiff } from "./live-card.mjs"
 import { fileTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
@@ -115,7 +115,8 @@ export function SidePanel(props: Props) {
   const bar = React.useRef<HTMLDivElement>(null)
   const tabAt = (id: string | null) => [...(bar.current?.querySelectorAll<HTMLElement>("[role=tab]") ?? [])].find((el) => el.dataset.tab === id)
   const numbers = props.github ? side.tabs.filter((t) => t.kind === "ref").map((t) => t.n!).join() : ""
-  React.useEffect(() => { for (const n of numbers.split(",").filter(Boolean)) void lookupChatRef(chat, Number(n)) }, [chat, numbers])
+  // The list first: it has most of them, and only one it lacks is asked for by itself.
+  React.useEffect(() => { if (numbers) void readChatRefs(chat).then(() => { for (const n of numbers.split(",")) void lookupChatRef(chat, Number(n)) }) }, [chat, numbers])
   React.useEffect(() => { tabAt(side.front)?.scrollIntoView({ block: "nearest", inline: "nearest" }) }, [side.front])
   React.useEffect(() => { if (side.front && panelTabs.takeFocus(side.front)) tabAt(side.front)?.focus() })
 
@@ -157,7 +158,8 @@ export function SidePanel(props: Props) {
             const on = t === front, { text, title, icon } = label(t), draft = unsaved(t)
             return (
               <div key={t.id} role="presentation" data-slot="side-tab" className={cn("group/tab flex min-w-0 shrink-0 items-center rounded-md", on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50")}
-                onMouseDown={(e) => { if (e.button === 1) e.preventDefault() }} onAuxClick={(e) => { if (e.button === 1) close(t) }}>
+                // On Linux a middle click also pastes the selected text wherever the cursor lands, here the message box: all three stop it.
+                onMouseDown={(e) => { if (e.button === 1) e.preventDefault() }} onMouseUp={(e) => { if (e.button === 1) e.preventDefault() }} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(t) } }}>
                 <Button type="button" variant="ghost" size="sm" role="tab" id={"side-" + t.id} data-tab={t.id} aria-selected={on} aria-controls={on ? "side-tabpanel" : undefined} tabIndex={on ? 0 : -1} title={title}
                   onClick={() => panelTabs.front(chat, t.id)} onKeyDown={(e) => keys(e, t)} className="min-w-0 max-w-48 justify-start gap-1.5 pr-1 hover:bg-transparent">
                   {icon}<span className="truncate">{text}</span>
