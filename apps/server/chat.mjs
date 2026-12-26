@@ -29,7 +29,8 @@ export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because ma
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
-import { joinTyped, typedOk } from './project-memory.mjs';
+import { createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
+import { createProjectPages } from './project-pages.mjs';
 import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
 import { createProjects, IN_P9 } from './projects.mjs';
@@ -1044,7 +1045,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
   const contexted = new WeakSet();
   const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || Boolean(movedNote(db, id) || failedMoveNote(db, id))
-    || typeof keptPref('cut-by:' + id) === 'string' || handoverDue(id) || await projects.note(conversation).then((p) => Boolean(p?.text && p.hash !== lastNoteOf(id)), () => false);
+    || typeof keptPref('cut-by:' + id) === 'string' || handoverDue(id) || await projects.note(conversation).then((p) => Boolean(p?.text && (p.hash !== lastNoteOf(id) || pages.again(id))), () => false) || Boolean((await pages.due(id)).text);
   // A sprint script's note or prompt (script, below): P9 as its sender and the script's first line. Both ride in every copy
   // of a message (a turn's queue, a pause, a restart's records, a parked note), so it needs no mark of its own.
   const SCRIPT = /^\[P9: from sprint script [^\n]*, not from the user\.\]\n\n/;
@@ -1537,15 +1538,28 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     worker: (id) => { const at = notesOf(id); return at && { make: () => sprintFiles.ensureWorker(at.lead, row(id).key ?? id, false) }; },
     skip: (id) => !row(id) || api.hidden(id) || copyOf(id) !== null,
     canWrite: (id) => { const session = live.get(id); return !locked && !!session && tierOf(session.provider, session.mode) > 0; },
-    tell: async (id, text, now) => {
+    tell: (id, text, now) => tellNotes(id, text, now),
+    untell: (id, text) => { const left = waitingFor(id).filter((n) => n.text !== text); if (left.length !== parked.get(id).length) { parked.set(id, left); keepWaiting(id, left); } },
+  });
+  async function tellNotes(id, text, now) {
       if (waitingFor(id).some((n) => n.text === text)) return;
       const body = { text };
       notes.set(body, noteCount += 1); senders.set(body, 'p9');
       const sent = now ? await steer(id, body, []).catch(() => null) : null;
       if (sent?.status !== 202 && row(id)) park(id, body, true);
-    },
-    untell: (id, text) => { const left = waitingFor(id).filter((n) => n.text !== text); if (left.length !== parked.get(id).length) { parked.set(id, left); keepWaiting(id, left); } },
-  });
+  }
+  // What a compaction took from the agent goes again: the instructions and the project's page with its next message, or
+  // into the turn that is going on.
+  const pagesAgain = async (session, id, now) => {
+    pages.lost(id);
+    if (!now || !session.turn || session.solo || copyOf(id) !== null) return;
+    const turn = session.turn, note = await projects.note(row(id)).catch(() => null), due = await pages.due(id), text = (note?.text ?? '') + (due.text ?? '');
+    if (!text || session.turn !== turn || live.get(id) !== session || !pages.again(id)) return;
+    const body = { text: text.trimEnd() };
+    notes.set(body, noteCount += 1); senders.set(body, 'p9');
+    const sent = await steer(id, body, []).catch(() => null);
+    if (sent?.status === 202) pages.sent(id, due.keep);
+  };
   // The agent is told once a compaction is done, not as it starts: at its completed status, or at the turn's end when the
   // agent sent none. A typed /compact is a turn of its own with nothing to go on with, so the line waits for the next message.
   const notesUpdate = (session, id, update) => {
@@ -1562,8 +1576,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     session.squeezing = update.status === 'failed' ? null : key;
     if (update.status === 'completed') notesSqueezed(session, id, !session.typedCompact);
   };
-  const notesSqueezed = (session, id, now) => { session.squeezed = session.squeezing; session.squeezing = null; session.notesDue = false; chatNotes.compacted(id, now); };
-  const notesEnded = (id, turn, solo) => { const session = live.get(id); if (session?.squeezing) notesSqueezed(session, id, false); if (session?.notesDue) { session.notesDue = false; chatNotes.full(id, false); } if (!solo) chatNotes.ended(id); };
+  const notesSqueezed = (session, id, now) => { session.squeezed = session.squeezing; session.squeezing = null; session.notesDue = false; chatNotes.compacted(id, now); pagesAgain(session, id, now); };
+  const notesEnded = (id, turn, solo) => { const session = live.get(id); if (session?.squeezing) notesSqueezed(session, id, false); if (session?.notesDue) { session.notesDue = false; chatNotes.full(id, false); } if (!solo) { chatNotes.ended(id); pages.ended(id); } };
   turnEndedHooks.add(notesEnded); turnFailedHooks.add(notesEnded);
   // A compaction the agent reports (sprint spec D4): a worker is told its notes path again, with its next message from
   // its lead, once per compaction. P9 does not ask for compaction_update, so the Claude and Codex adapters send a
@@ -2972,6 +2986,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
           if (!created) {
             created = await bounded(session.agent.newSession(start));
+            pages.lost(conversation.id); // a session that starts empty was told nothing yet
             if (noted && (fresh || extra.systemPrompt)) { chatNotes.made(conversation.id, noted); if (session.tmpNote === NOTES_FROM + noted) session.tmpNote = null; }
           }
           session.sessionId = created.sessionId;
@@ -3465,9 +3480,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
-    changed: () => { projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
+    everyOn: () => pages.learn() !== 'off', dropped: (id) => pages.dropped(id),
+    changed: (id) => { if (id) pages.touch(id); projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
     stop: (id) => stopConversation(id), restored: (id) => { for (const hook of unarchivedHooks) { try { hook(id); } catch {} } }, settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // The archive's stop waits for the settle macro's claim, or it would cancel it
-      Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+      Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id, was, project) => { bump(id, 'stop'); pages.moved(id, was, project); }, recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       links.drop(id)();
@@ -3482,7 +3498,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
       try { dropTmp(id); } catch {} // #633: a folder left behind never fails the delete
-      chatNotes.remove(id);
+      chatNotes.remove(id); pages.forget(id);
       if (imageDir) for (const hash of unused) if (/^[0-9a-f]{64}$/.test(hash)) for (const ext of new Set(Object.values(EXT))) rmSync(path.join(imageDir, hash + ext), { force: true });
       return usage;
     } });
@@ -3495,6 +3511,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return { model: offered(l?.model?.options, mine.model) ? mine.model : l?.def?.model ?? null,
       pickers: { ...l?.def?.pickers, ...(value && { [effort.id]: value }) } };
   };
+  // The projects' pages, the router and what P9 learned of how the user works (project-pages.mjs).
+  const pages = createProjectPages({
+    home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, db, memory: createProjectMemory({ db }), notes: chatNotes,
+    records: () => projects.records(), filesOf: (id) => path.join(ownership || state, 'projects', id, 'files'),
+    skip: (id) => !row(id) || Boolean(api.hidden(id)), tell: (id, text) => tellNotes(id, text, true),
+  });
   const api = {
     socketPath, // O189: what a sprint script is given to reach its sprint's chats (sprint-hooks.mjs say); undefined without the daemon
     db, // O140: the schedules table (schedules.mjs) lives in the ledger's database
@@ -4007,7 +4029,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (archivedFor(id, body)) { setState(id, conversation.state); release(); return refused(409, 'chat-archived'); }
       if (stills.get(body)?.() === false) { setState(id, conversation.state); release(); return refused(409, 'cancelled'); }
       const lastNote = project && lastNoteOf(id);
-      const projectText = project?.text && project.hash !== lastNote ? project.text : null;
+      const typedCommand = !fromFor(body, id) && TYPED_COMMAND.test(body.text.trimStart()); // nothing P9 owes again goes in front of one
+      let projectText = project?.text && (project.hash !== lastNote || (!typedCommand && pages.again(id))) ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
       emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
@@ -4126,6 +4149,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // MC-15: the folder's state as the turn starts; Shell edits at its end are what changed since (shell-edits.mjs).
       const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set(), runs: new Map() };
       // Taken in dispatch, after the agent the chat left has written its own part (agentHandover); sentAt: this message's event.
+      // The project's page and what P9 learned (project-pages.mjs), read now the session is there: a new one was told nothing.
+      if (project?.text && !bare && !typedCommand && pages.again(id)) projectText = project.text;
+      const paged = solo || bare || typedCommand ? null : pages.due(id);
+      let page = null, pageSent = false;
       const handing = !bare && (!!fromFor(body, id) || !TYPED_COMMAND.test(body.text.trimStart())), sentAt = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor;
       // The agent a switched chat left writes its handover before the prompt goes; a stop or a skip ends the wait.
       let began; const asked = new Promise((resolve) => { began = () => { session.handing = turn; resolve(); }; });
@@ -4157,7 +4184,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let handedOver = null;
       // Built in dispatch, after its last await, so a script's note to a chat archived meanwhile is left out (archivedFor).
       // With notes in front, the message itself says who sent it too: the user's is not left to read as the last note's.
-      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body, id) ? [{ type: 'text', text: lineFor(body, id) }] : []), ...(handedOver ? [{ type: 'text', text: handedOver }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) + (solo ? ASK_NOTE + (copyOf(id) ? COPY_NOTE : '') : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
+      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body, id) ? [{ type: 'text', text: lineFor(body, id) }] : []), ...(handedOver ? [{ type: 'text', text: handedOver }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(page?.text ? [{ type: 'text', text: page.text }] : []), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) + (solo ? ASK_NOTE + (copyOf(id) ? COPY_NOTE : '') : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
@@ -4196,7 +4223,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
       const dispatch = async () => {
         // The mark stays until here, past a writer that ended at once: a steer let through in between would pass this prompt.
-        let waited; try { waited = await ready; } finally { if (session.handing === turn) session.handing = null; }
+        let waited; try { waited = await ready; page = await paged; } finally { if (session.handing === turn) session.handing = null; }
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
         // await from it to the prompt, so a toggle is either seen here or reaches the agent after the prompt.
         if (session.setWaits) await settled(session);
@@ -4221,6 +4248,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
         const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
         const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
+        if (page) { pages.sent(id, page.keep); pageSent = true; }
         return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
       };
       dispatch().then(
@@ -4247,6 +4275,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (handedOver && !handoverDue(id) && agentKey(row(id)?.provider, profileOf(id)) === handedTo) oweHandover(id); // nor the handover, unless the chat was switched again
           if (session.turn === turn && !ended) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
+          if (pageSent) pages.lost(id);
           if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
           if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {

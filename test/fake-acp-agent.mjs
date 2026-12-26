@@ -79,8 +79,14 @@ const png = (w, h) => {
 };
 // The notes instructions sent as a message, and P9's reminders about them, are not the message: notes.log, when it exists, gets each.
 const KEPT = ["[P9: about this chat's notes file, not from the user.]", "[P9: this chat's context is about ", '[P9: this chat was just compacted.', '[P9: the user has sent ', "[P9: this chat's notes file is over "];
-const kept = (block) => KEPT.some((k) => block.text.startsWith(k));
-const notesGot = (prompt) => { if (existsSync('notes.log')) for (const block of prompt) if (block.type === 'text' && kept(block)) appendFileSync('notes.log', JSON.stringify(block.text) + '\n'); };
+// The project's page, the router, what changed in them and the learned rules (project-pages.mjs): pages.log, the same way.
+// The instructions of the project and of every chat go there too, but stay part of the message.
+const PAGES = ['[P9: the page of this project,', "[P9: the user's projects,", '[P9: decided in another chat', '[P9: how the user likes', '[P9: the earlier list of how'], TOLD = [...PAGES, '[P9: this chat is in the project', '[P9: for this chat.'];
+const kept = (block) => [...KEPT, ...PAGES].some((k) => block.text.startsWith(k)), reminder = (block) => KEPT.some((k) => block.text.startsWith(k));
+const notesGot = (prompt) => {
+  if (existsSync('pages.log')) for (const block of prompt) if (block.type === 'text' && TOLD.some((k) => block.text.includes(k))) appendFileSync('pages.log', JSON.stringify(block.text) + '\n');
+  if (existsSync('notes.log')) for (const block of prompt) if (block.type === 'text' && reminder(block)) appendFileSync('notes.log', JSON.stringify(block.text) + '\n');
+};
 let systemText = 'none'; // the last session/new or session/resume systemPrompt text
 // The adapter's own form, for a prompt that may change: only with snapshot false does the real Claude take it on a resume.
 const systemOf = ({ systemPrompt, _meta }) => (_meta?.systemPrompt ? (_meta.systemPrompt.snapshot === false ? '[fresh]' : '[recorded]') + _meta.systemPrompt.append : systemPrompt?.content?.map((b) => b.text).join('') ?? 'none');

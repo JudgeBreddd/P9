@@ -61,7 +61,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 // settled (U11 hooks): called with a chat just archived, for its settle macro; restored, with one brought back; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, restored, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {} }) {
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, restored, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {}, dropped = () => {}, everyOn = () => true }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -88,7 +88,10 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   }
   const instructions = (id) => readFile(path.join(folderOf(id), 'instructions.md'), 'utf8').catch(() => '');
   // changed: a window reading the projects reads them again (a rename shows without a reload).
-  const save = async (value) => { await replace(path.join(folderOf(value.id), 'project.json'), JSON.stringify(value, null, 2) + '\n'); changed(); };
+  const save = async (value) => { await replace(path.join(folderOf(value.id), 'project.json'), JSON.stringify(value, null, 2) + '\n'); changed(value.id); };
+  // The user's instructions for every chat, in a project or not: instructions.md beside the projects' folders.
+  const everyFile = home && path.join(home, 'instructions.md');
+  const everyChat = async () => { const at = home && await lstat(everyFile).catch(() => null); return at?.isFile() ? readFile(everyFile, 'utf8') : ''; };
   async function files(id) {
     const names = await readdir(filesOf(id)).catch(() => []);
     const out = [];
@@ -271,6 +274,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
           catch (error) { throw Object.assign(new Error('folder'), { reply: refused(error.code === 'EEXIST' ? 409 : 400, error.code === 'EEXIST' ? 'folder-exists' : 'folder-refused') }); }
         }
       } catch (error) {
+        dropped(id); // no page is written into it any more
         await rm(folderOf(id), { recursive: true, force: true });
         if (error.reply) return error.reply;
         throw error;
@@ -320,6 +324,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!value) return refused(404, 'unknown-project');
       if (!only(body, [])) return refused(400, 'request-refused');
       const moved = [];
+      dropped(id); // its lines go first, so no chat takes them along
       for (const { id: chat } of db.prepare('SELECT id FROM conversations WHERE project = ?').all(id)) {
         await chats.move(chat, { project: null });
         moved.push(chat);
@@ -501,6 +506,17 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     closed,
     recordClose: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-close:' + sprint, JSON.stringify(value)); },
     record,
+    records: async () => (await Promise.all((home ? await readdir(home).catch(() => []) : []).map(record))).filter(Boolean),
+    everyChat,
+    async setEveryChat(value) {
+      if (!home) return refused(503, 'projects-unavailable');
+      if (!text(value, MAX_INSTRUCTIONS)) return refused(400, 'request-refused');
+      await mkdir(home, { recursive: true, mode: 0o700 });
+      if (!(await lstat(home)).isDirectory()) return refused(409, 'projects-unavailable');
+      stillAuthorized();
+      await replace(everyFile, value);
+      return { status: 200 };
+    },
     lock,
     startFolder,
     filesStart,
@@ -511,16 +527,16 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // The work folder's AGENTS.md or CLAUDE.md is the agent's to read; nothing here opens it.
     // And the skills on for it (skillsFor), name and description only, from the on record (never the skill's own
     // file, which may have changed since it was switched on); the agent reads one with read_skill. A chat outside a
-    // project gets a note only when all-chats skills are on.
+    // project gets a note only when all-chats skills are on, or the user wrote instructions for every chat.
     async note(conversation) {
-      const value = conversation.project ? await record(conversation.project) : null, skills = await skillsFor(conversation);
-      if (!value && !skills.length) return null;
+      const value = conversation.project ? await record(conversation.project) : null, skills = await skillsFor(conversation), every = everyOn() ? (await everyChat()).trim() : '';
+      if (!value && !skills.length && !every) return null;
       const said = value ? (await instructions(value.id)).trim() : '', added = value ? await files(value.id) : [];
-      const body = (said ? '\nProject instructions:\n' + said + '\n' : '')
+      const body = (every ? '\nThe user\'s instructions for every chat:\n' + every + '\n' : '') + (said ? '\nProject instructions:\n' + said + '\n' : '')
         + (added.length ? '\nFiles added to this project:\n' + added.map((file) => '- ' + path.join(filesOf(value.id), file.name)).join('\n') + '\n' : '')
         + (skills.length ? '\nSkills (read one with the read_skill tool when the work calls for it):\n' + skills.map((s) => '- ' + s.name + ': ' + s.description).join('\n') + '\n' : '');
       const hash = createHash('sha256').update((value?.id ?? '') + '\n' + body).digest('hex');
-      return { hash, text: body ? (value ? `[P9: this chat is in the project "${value.name}".\n` : '[P9: skills for this chat.\n') + body + ']\n\n' : null };
+      return { hash, text: body ? (value ? `[P9: this chat is in the project "${value.name}".\n` : every ? '[P9: for this chat.\n' : '[P9: skills for this chat.\n') + body + ']\n\n' : null };
     },
   };
 
@@ -533,8 +549,9 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['project']) || (body.project !== null && (typeof body.project !== 'string' || !ID.test(body.project)))) return refused(400, 'request-refused');
       if (body.project !== null && !await record(body.project)) return refused(404, 'unknown-project');
+      const was = row(id).project ?? null;
       db.prepare('UPDATE conversations SET project = ? WHERE id = ?').run(body.project, id);
-      moved?.(id);
+      moved?.(id, was, body.project);
       emit(id, 'project', { project: body.project });
       return { status: 200, project: body.project };
     },
