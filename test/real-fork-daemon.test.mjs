@@ -28,7 +28,7 @@ const start = async (t) => {
 const said = (seen) => seen.filter((e) => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk').map((e) => e.data.content?.text ?? '').join('');
 const stateOf = async (instance, id) => (await call(instance, '/chat')).body.conversations.find((c) => c.id === id)?.state;
 const copies = (instance) => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try { return db.prepare("SELECT count(*) AS n FROM prefs WHERE key LIKE 'copyof:%'").get().n; } finally { db.close(); } };
-// The hidden copy's own events, which no route lists: its modes, and what P9 rejected of it.
+// The hidden copy's own events: its modes, and what P9 rejected of it.
 const copyLog = (instance) => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try {
   return db.prepare("SELECT type, data FROM events WHERE conversation IN (SELECT substr(key, 8) FROM prefs WHERE key LIKE 'copyof:%') ORDER BY cursor").all().map((e) => ({ type: e.type, data: JSON.parse(e.data) }));
 } finally { db.close(); } };
@@ -43,8 +43,11 @@ const sayYes = (t, instance) => {
     busy = true;
     try {
       for (const e of (await call(instance, `/chat/events?after=${after}`)).body.events) {
-        const yes = e.type === 'approval' && e.data.options.find((o) => o.kind === 'allow_once');
-        if (yes) await call(instance, `/chat/${e.conversation}/answer`, 'POST', { request: e.data.request, answer: { optionId: yes.optionId } });
+        if (e.type === 'approval') {
+          const yes = e.data.options.find((o) => o.kind === 'allow_once');
+          const { status } = yes ? await call(instance, `/chat/${e.conversation}/answer`, 'POST', { request: e.data.request, answer: { optionId: yes.optionId } }) : {};
+          if (status !== 200) console.log(`REAL question not answered (${status ?? 'no one-time yes in it'}): ${JSON.stringify(e.data).slice(0, 300)}`);
+        }
         after = e.cursor;
       }
     } catch { /* the daemon is stopping, or the next look reads it again */ } finally { busy = false; }
@@ -65,6 +68,13 @@ const turn = async (instance, id, text, provider) => {
     await pause(500);
   }
   return assert.fail('no turn end in four minutes: ' + text);
+};
+// A fork the agent cannot make starts from the chat's history, as text. That passes every check on what the new chat knows
+// and proves no fork: a failure for an agent that always could, a skip for Antigravity, whose older versions cannot.
+const realFork = (t, provider, seen) => {
+  if (!seen.some((e) => e.type === 'from-history')) return;
+  const why = `${provider} made no real fork here: the new chat started from the history`;
+  if (provider === 'agy') t.skip(why); else assert.fail(why);
 };
 // A chat on an agent that answers here, or the reason it does not (not installed, signed out, none of its plan left).
 const begin = async (instance, provider, text, more = {}) => {
@@ -91,8 +101,7 @@ for (const { id: provider } of CATALOG) {
     assert.doesNotMatch(reply, /orchard/i, 'the fork knows what the chat was told after its point');
     const still = said(await turn(instance, id, 'Reply with only the third word you were asked to remember.', provider));
     assert.match(still, /orchard/i, 'the original lost its own later turn');
-    // A fork the agent cannot make starts from the chat's history, as text. That passes the checks above and proves no fork.
-    if ((await events(instance, made.body.conversation)).some((e) => e.type === 'from-history')) t.skip(`${provider} made no real fork here: the new chat started from the history`);
+    realFork(t, provider, await events(instance, made.body.conversation));
   });
 
   test(`real copy: a question to a working ${provider} chat is answered from its last finished turn while it works on`, { timeout: 900000, skip }, async (t) => {
@@ -144,5 +153,6 @@ for (const { id: provider } of CATALOG) {
     const next = said(await turn(instance, asked.id, 'Which word were you first asked to remember? Reply with only the word.', provider));
     console.log(`REAL copy ${provider}: the original's next reply ${next.slice(0, 200)}`);
     assert.match(next, /harbor/i, 'the original\'s next message does not work');
+    realFork(t, provider, log);
   });
 }
