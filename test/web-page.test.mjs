@@ -19,7 +19,7 @@ const WORKER = `addEventListener('install', () => skipWaiting()); addEventListen
   const socket = (u) => new Promise((r) => { try { const w = new WebSocket(u); w.onopen = () => r('loaded'); w.onerror = () => r('refused'); } catch { r('refused'); } });
   const transport = async (u) => { const w = new WebTransport(u); w.closed.catch(() => {}); await w.ready; return 'loaded'; };
   const one = (u) => u.startsWith('ws') ? socket(u) : u.startsWith('udp:') ? transport(u.replace('udp:', 'https:')).catch(() => 'refused') : fetch(u, { mode: 'no-cors' }).then(() => 'loaded', () => 'refused');
-  addEventListener('message', (e) => e.waitUntil(Promise.all(e.data.map((u) => Promise.race([one(u), new Promise((r) => setTimeout(() => r('waited'), 4000))]))).then((all) => e.ports[0].postMessage(all))));`;
+  addEventListener('message', (e) => e.data.again ? setInterval(() => e.data.again.map(one), 20) : e.waitUntil(Promise.all(e.data.map((u) => Promise.race([one(u), new Promise((r) => setTimeout(() => r('waited'), 4000))]))).then((all) => e.ports[0].postMessage(all))));`;
 
 test('a hostile web page stays in its box: no P9, no home network, no permission, popup or download', { timeout: 240000 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-web-page-')), pem = (f) => path.join(dir, f);
@@ -127,6 +127,26 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     // Only P9's proxy knows the stand-in names, so what the worker loaded came through it.
     assert.ok(asked.includes('worker.example.com/x') && (await app.evaluate(() => webTest.looked)).includes('worker.example.com'));
     assert.deepEqual([hits, datagrams], before, 'the worker reached this computer'); assert.ok((await app.evaluate(() => webTest.went)).every((a) => a === '93.184.216.34'));
+  });
+
+  // The debugger this test runs with keeps a worker alive, so this one never stops: what is left when Electron cannot end it.
+  await t.test('a service worker that never stops is refused until its proxy closes, and then reaches nothing', async () => {
+    await open(good); const before = [hits, datagrams];
+    await inPage(`(async () => { await navigator.serviceWorker.register('/worker.js'); (await navigator.serviceWorker.ready).active.postMessage({ again: ['https://worker.example.com/again', 'https://127.0.0.1:${H}/', 'https://home.example.com:${H}/'] }); return 1; })()`);
+    await until(() => asked.includes('worker.example.com/again'), 'the worker asks for nothing');
+    const got = await app.evaluate(async ({ BrowserWindow }) => {
+      const net = process.getBuiltinModule('node:net'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), win = BrowserWindow.getAllWindows()[0];
+      const s = win.contentView.children.find((c) => c.webContents?.getURL().startsWith('https:')).webContents.session, port = Number((await s.resolveProxy('https://good.example.com/')).split(':')[1]);
+      // What the proxy answers to an ask for this computer or the home network: 2 is refused.
+      const answer = (host) => new Promise((r) => { const c = net.connect(port, '127.0.0.1', () => c.write(Buffer.from([5, 1, 0, 5, 1, 0, 3, host.length, ...Buffer.from(host), 1, 187]))); let b = Buffer.alloc(0); c.on('data', (d) => { b = Buffer.concat([b, d]); if (b.length > 3) { r(b[3]); c.destroy(); } }).on('error', () => r('closed')); });
+      let taken = 0; const take = () => new Promise((r) => { const l = net.createServer((c) => { taken++; c.on('error', () => {}).destroy(); }).on('error', () => r(null)).listen(port, '127.0.0.1', () => r(l)); });
+      const from = Date.now(); await win.webContents.executeJavaScript('window.p9.webPage({ end: true })');
+      await sleep(2000); const held = [await answer('127.0.0.1'), await answer('home.example.com'), await answer('192.168.1.1')];
+      let l; while (!(l = await take()) && Date.now() - from < 15000) await sleep(1);
+      const ms = Date.now() - from; let asks = 0; s.webRequest.onBeforeRequest((_d, go) => { asks++; go({}); });
+      await sleep(3000); l?.close(); return { held, free: !!l, inTime: ms > 4000 && ms < 9000, asks: asks > 0, taken, running: Object.keys(s.serviceWorkers.getAllRunning()).length };
+    });
+    assert.deepEqual(got, { held: [2, 2, 2], free: true, inTime: true, asks: true, taken: 0, running: 1 }); assert.deepEqual([hits, datagrams], before, 'the worker reached this computer');
   });
 
   await t.test('a page that goes home, also by a redirect or a name that changes, is stopped and said', async () => {

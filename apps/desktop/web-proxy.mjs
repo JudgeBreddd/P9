@@ -77,12 +77,19 @@ export function webProxy(refused) {
   });
 }
 
-/** The end of a page's session (its view already closed): cleared, which stops its service workers, and only then its proxy.
- *  Until the last worker is gone the proxy stays and keeps refusing: a port freed sooner could be another program's by the
- *  worker's next request. */
-export async function endSession(s, proxy) {
-  await s.clearStorageData().catch(() => {});
-  const workers = s.serviceWorkers;
-  const done = () => { if (Object.keys(workers.getAllRunning()).length) return; workers.off('running-status-changed', done); proxy?.close(); };
-  workers.on('running-status-changed', done); done();
+// A proxy that is not there: nothing listens on the broadcast address. This computer's own addresses are asked of it too.
+const NOWHERE = { proxyRules: 'socks5://255.255.255.255:1', proxyBypassRules: '<-loopback>' };
+
+/** The end of a page's session (its view already closed): cleared, which stops its service workers, then sent to NOWHERE, and
+ *  only then its proxy closes: the proxy outlives everything that asks through it, and refuses what it always refuses. A clear
+ *  that never ends or a worker that never stops is waited for no longer than the limit (ms), so the proxy always closes. */
+export async function endSession(s, proxy, limit = 5000) {
+  const workers = s.serviceWorkers; let cleared = false, end;
+  const ended = new Promise((resolve) => { end = resolve; }), timer = setTimeout(end, limit);
+  const check = () => { if (cleared && !Object.keys(workers.getAllRunning()).length) end(); };
+  workers.on('running-status-changed', check);
+  s.clearStorageData().catch(() => {}).then(() => { cleared = true; check(); });
+  await ended; clearTimeout(timer); workers.off('running-status-changed', check);
+  await Promise.race([s.setProxy(NOWHERE).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1000))]);
+  proxy?.close();
 }

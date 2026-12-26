@@ -33,7 +33,7 @@ const open = async (kind) => {
 };
 const end = (kind) => js(kind === 'web' ? 'window.p9.webPage({ end: true })' : 'window.p9.preview({ url: null })');
 const ends = { closed: end, reload: () => win().webContents.reload(), 'window crash': () => win().webContents.forcefullyCrashRenderer(), 'page crash': async (kind, w) => { w.forcefullyCrashRenderer(); await sleep(300); await end(kind); } };
-// Another program that takes the port the page's proxy had, as soon as it is free.
+// Counts what is still asked of the proxy's port once the proxy has closed.
 const taker = (port) => new Promise((done, fail) => { const t = { hits: 0 }; t.server = net.createServer((s) => { t.hits++; s.on('error', () => {}).destroy(); }).on('error', fail).listen(port, '127.0.0.1', () => done(t)); });
 app.whenReady().then(async () => { try {
   await until(win, 'window'); await ready();
@@ -76,7 +76,7 @@ test('a page\'s service worker ends with it: closed, window reloaded, a crash, t
     if (m.at === 'after') Object.assign(g, { running: m.running, asked: beats - was, oldPort: m.hits, early: m.early });
   });
   assert.equal(error, undefined);
-  // early: the workers still running when the proxy's port came free; oldPort: what then came to it. A preview of this computer has no proxy.
+  // early: the workers still running when the proxy closed; oldPort: what was asked of its port after. A preview of this computer has no proxy.
   const all = (kind, oldPort) => ['closed', 'reload', 'window crash', 'page crash'].map((how) => [`${kind}, ${how}`, { before: 'at work', running: 0, asked: 0, oldPort, early: oldPort }]);
   assert.deepEqual(got, Object.fromEntries([...all('preview', null), ...all('web', 0)]));
   for (const last of ['quit', 'close']) {
