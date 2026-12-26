@@ -20,6 +20,7 @@ async function open(t, { width = 1440, desktop = true, history = HISTORY } = {})
     window.asks = []; window.previews = []; window.links = []; window.titles = []; let n = 0, hear = () => {};
     window.tellPage = (m) => hear(m);
     window.p9 = {
+      ...(desktop && { getStatus: async () => { const host = sessionStorage.getItem('machine'); return { status: 'ok', ...(host && { mode: 'server', host }) }; } }),
       openLink: async (u) => { window.links.push(u); },
       ...(desktop && { preview: async (p) => { window.previews.push(p); const on = sessionStorage.getItem('machine') ?? ''; return p.url && !p.reload && p.on !== undefined && p.on !== on ? { error: 'preview-moved' } : { ok: true, on }; }, onWebPage: (fn) => { hear = fn; }, webPage: async (p) => { window.asks.push(p); return p.open ? { n: ++n } : {}; } }),
       chat: async (action, body) => {
@@ -121,7 +122,7 @@ test('/next localhost page: an offer or a link opens it only on the user\'s clic
   const one = offers.first();
   assert.equal(await one.locator('[data-slot="web-address"]').textContent(), 'http://localhost:5173/app');
   assert.deepEqual(await one.getByRole('button').allTextContents(), ['Open here'], 'this computer\'s browser has another localhost');
-  assert.equal(await one.locator('[data-slot="web-offer-host"]').textContent(), 'On this computer');
+  await one.locator('[data-slot="web-offer-host"]').getByText('On this computer', { exact: true }).waitFor();
   for (const n of [1, 2]) assert.equal(await offers.nth(n).getByRole('button').count(), 0, 'neither https nor localhost');
   await offers.evaluateAll((all) => { for (const b of all.flatMap((o) => [...o.querySelectorAll('button')])) b.click(); });
   await page.waitForTimeout(800); assert.deepEqual([await loads(), await panel.count()], [[], 0], 'a script\'s click opened it');
@@ -154,7 +155,7 @@ test('/next localhost page: an offer or a link opens it only on the user\'s clic
   assert.equal(await panel.locator('[data-slot="preview-note"]').count(), 0);
   // P9 runs on another machine now: nothing there loads until the user asks.
   await page.evaluate(() => sessionStorage.setItem('machine', 'nas')); await back();
-  await panel.getByText('This page was opened on another machine.').waitFor(); assert.deepEqual(await loads(), []); await shot('local-moved-1440');
+  await panel.getByText('This page was opened on another machine.').waitFor(); assert.deepEqual(await loads(), []); await one.locator('[data-slot="web-offer-host"]').getByText('On nas', { exact: true }).waitFor(); await panel.locator('[data-slot="preview-host"]').getByText('on nas').waitFor(); await shot('local-moved-1440');
   await panel.getByRole('button', { name: 'Reload' }).click(); await page.waitForFunction(() => window.previews.some((p) => p.reload)); await panel.locator('[data-slot="preview-note"]').waitFor({ state: 'detached' });
   await back(); assert.equal(await panel.locator('[data-slot="preview-note"]').count(), 0, 'opened there: it comes back by itself');
   assert.deepEqual(errors, []);
