@@ -1,7 +1,7 @@
 // The side panel beside the chat: a pull request, a file, the file tree, an artifact or a live preview, each as a tab. The tabs are the
 // chat's own (panel-tabs.mjs); the views are the ones their windows draw (view-frame.tsx). Loaded with the first tab.
 import * as React from "react"
-import { DiffIcon, FileTextIcon, FolderIcon, GitPullRequestIcon, GlobeIcon, PanelRightIcon, PlusIcon, ShapesIcon, XIcon } from "lucide-react"
+import { CircleDashedIcon, DiffIcon, FileTextIcon, FolderIcon, GitPullRequestIcon, GlobeIcon, PanelRightIcon, PlusIcon, ShapesIcon, XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -139,7 +139,7 @@ export function SidePanel(props: Props) {
     if (keyed && next) panelTabs.wantFocus(next)
   }
   const label = (t: SideTab) => {
-    if (t.kind === "ref") { const r = getChatRef(chat, t.n!); return { text: `#${t.n}`, title: r ? `#${t.n} ${r.title}` : `#${t.n}`, icon: r ? <RefSymbol item={r} /> : <GitPullRequestIcon /> } }
+    if (t.kind === "ref") { const r = getChatRef(chat, t.n!); return { text: `#${t.n}`, title: r ? `#${t.n} ${r.title}` : `#${t.n}`, icon: r ? <RefSymbol item={r} /> : <CircleDashedIcon /> } }
     if (t.kind === "refs") return { text: "Pull requests", title: "Pull requests", icon: <GitPullRequestIcon /> }
     if (t.kind === "tree") return { text: "Files", title: "Files", icon: <FolderIcon /> }
     if (t.kind === "artifact") return { text: t.name!, title: t.name!, icon: <ShapesIcon /> }

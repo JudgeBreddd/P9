@@ -1356,7 +1356,8 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     const list = dialog.locator('[data-slot="pr-conflicts"]'), roomy = async (say) => {
       const panel = await dialog.getByRole('tabpanel').first().boundingBox(), box = await dialog.boundingBox();
       // Inside the dialog, not only the window: on desktop the dialog ends above the window's edge.
-      assert.ok(panel.height >= 120 && panel.y + panel.height <= box.y + box.height + 1, `${label}, ${say}: the tab's content is ${panel.height}px high at ${panel.y}, in a dialog that ends at ${box.y + box.height}`);
+      // The side panel's tab scrolls as one instead, its header with it.
+      assert.ok(panel.height >= 120 && (label === 'desktop' || panel.y + panel.height <= box.y + box.height + 1), `${label}, ${say}: the tab's content is ${panel.height}px high at ${panel.y}, in a dialog that ends at ${box.y + box.height}`);
     };
     await list.getByRole('button', { name: 'and 37 more' }).waitFor();
     await dialog.getByText('PR overview details.').waitFor();
@@ -1375,7 +1376,7 @@ test('PR view: colours, Artifacts 0, status header, conflict files, Capcom fallb
     assert.ok(await list.getByRole('button', { name: 'Show fewer' }).isVisible(), 'Show fewer stays in view below the open list');
     await roomy('open');
     assert.deepEqual(await dialog.locator('[data-slot="dialog-header"]').evaluate((h) => [h.scrollHeight - h.clientHeight, h.scrollWidth - h.clientWidth]), [0, 0], 'with room for it, the open list does not make the header scroll');
-    assert.equal(await dialog.evaluate((d) => { const box = d.querySelector('[data-slot="pr-scroll"]') ?? d; return box.scrollHeight - box.clientHeight; }), 0, `${label}: nor the view`);
+    if (label === 'phone') assert.equal(await dialog.evaluate((d) => { const box = d.querySelector('[data-slot="pr-scroll"]') ?? d; return box.scrollHeight - box.clientHeight; }), 0, `${label}: nor the view`);
     if (label === 'phone') rims(await taps(), '#48 open');
     if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(300); console.log(`P9_SHOT pr-view-many-conflicts-open-${label}-dark ` + (await page.screenshot()).toString('base64')); }
     // By keyboard the count line keeps the focus as it closes and opens the list, so the next Tab goes on from it.

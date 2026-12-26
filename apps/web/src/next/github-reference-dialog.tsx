@@ -393,7 +393,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   const [spot, setSpot] = React.useState<HTMLElement | null>(null)
   const error = answer?.body?.error
   const toFix = React.useMemo(() => item?.kind === "pull" && item.state === "OPEN" ? openFindings(item.comments) : [], [item]) // null: there are some, unreadable
-  // Taken: the view closes. A refusal is said in it, or in a toast when it was closed while the send was on its way.
+  // Taken: a window closes, a tab stays. A refusal is said in it, or in a toast when it was closed while the send was on its way.
   const up = React.useRef(true)
   React.useEffect(() => { up.current = true; return () => { up.current = false } }, [])
   const send = (what: "explain" | "extra" | "fix", text: string) => {

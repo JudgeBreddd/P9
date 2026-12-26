@@ -128,7 +128,7 @@ function Picture({ slot, alt, pic, load, view }: { slot: HTMLElement; alt: strin
   React.useEffect(() => {
     if (pic) return
     if (typeof IntersectionObserver === "undefined") return loadRef.current()
-    const o = new IntersectionObserver((hits) => { if (hits.some((h) => h.isIntersecting)) loadRef.current() }, { root: slot.closest('[role="tabpanel"]'), rootMargin: "1000px 0px" })
+    const o = new IntersectionObserver((hits) => { if (hits.some((h) => h.isIntersecting)) loadRef.current() }, { root: slot.closest('[data-keep-scroll]'), rootMargin: "1000px 0px" })
     o.observe(slot)
     return () => o.disconnect()
   }, [slot, !pic]) // eslint-disable-line react-hooks/exhaustive-deps
