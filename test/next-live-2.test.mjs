@@ -1159,10 +1159,12 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
 
 // A long line in a reply's code wraps from the start; the button turns it off and on again, and Copy gives the text as
 // written, with no line breaks from the wrapping. One huge line starts folded, so it does not fill the thread.
+// Code under a numbered step, drawn without the button, wraps too.
 test('/next live: a long code line wraps by default on desktop and phone, Wrap lines turns it off, and Copy adds no line breaks', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const code = `curl -X POST https://example.com/api/orders -H "Content-Type: application/json" -d '{"items":[{"sku":"mug-blue","count":2},{"sku":"plate-white","count":4}]}'\n  echo ${'x'.repeat(200)}`;
-  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Send the order:\n\n```sh\n' + code + '\n```\n\n```json\n' + JSON.stringify(Array(900).fill('mug')) + '\n```'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  const mugs = JSON.stringify(Array(900).fill('mug')), step = 'pnpm exec tool --name ' + 'long-value '.repeat(20) + 'y'.repeat(150);
+  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Send the order:\n\n```sh\n' + code + '\n```\n\n```json\n' + mugs + '\n```\n\n1. Run this:\n\n   ```sh\n   ' + step + '\n   ```'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
   for (const [say, viewport] of [['desktop', { width: 1100, height: 700 }], ['phone', { width: 390, height: 844 }]]) {
     const page = await browser.newPage({ viewport });
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
@@ -1198,6 +1200,19 @@ test('/next live: a long code line wraps by default on desktop and phone, Wrap l
     const more = huge.getByRole('button', { name: 'Show more' }), tall = () => huge.locator('[data-slot="code-block-content"]').evaluate((el) => el.clientHeight);
     await more.waitFor();
     assert.ok(await tall() <= 260, `${say}: one huge line starts folded`);
+    await huge.locator('[data-slot="code-block-copy-button"]').click();
+    await huge.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
+    assert.equal(await page.evaluate(() => window.__copied), mugs, `${say}: Copy on a folded block takes all of it`);
+    const listed = md.locator('li pre'), copy = md.locator('li [data-copycode]');
+    assert.ok(await fits(listed), `${say}: code under a numbered step wraps`);
+    const [button, words] = [await copy.boundingBox(), await listed.locator('code').boundingBox()];
+    assert.ok(button.y + button.height <= words.y + 1, `${say}: its Copy button covers no text`);
+    if (!process.env.GITHUB_ACTIONS) for (const look of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), look === 'dark');
+      await listed.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+      console.log(`P9_SHOT code-list-${say}-${look} ` + (await page.screenshot()).toString('base64'));
+    }
     await more.click();
     assert.ok(await tall() > 400, `${say}: Show more opens it`);
     await huge.getByRole('button', { name: 'Wrap lines' }).click();
