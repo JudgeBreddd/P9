@@ -71,7 +71,7 @@ export function PreviewTab({ url, browse }: { url: string; browse?: () => void }
         {bridge() && <Button variant="ghost" size="xs" data-slot="preview-reload" onClick={again}>Reload</Button>}
         {browse && <Button variant="ghost" size="xs" onClick={browse}>Open in browser</Button>}
       </div>
-      <div ref={area} data-slot="preview-area" className="mx-3 mb-3 flex min-h-0 flex-1 items-center justify-center rounded-lg border border-border bg-background">{note}</div>
+      <div ref={area} data-slot="preview-area" className="flex min-h-0 flex-1 items-center justify-center border-t border-border bg-background">{note}</div>
     </div>
   )
 }
