@@ -2,6 +2,7 @@
 import { parseSettings, createMission } from './mission.mjs';
 import path from 'node:path';
 import { agentDirs } from './limits.mjs';
+import { updatingPrograms } from './fleet-engine.mjs';
 import { CATALOG, CLI as CLI_OF } from './agents.mjs';
 import os from 'node:os';
 import { readdir, access, stat, mkdir, open } from 'node:fs/promises';
@@ -195,19 +196,18 @@ export function setupRoutes(outer) {
       install: process.platform === 'win32' ? CLI_OF[agent].installWindows : CLI_OF[agent].install, update: CLI_OF[agent].update };
   };
   outer.api.get('/setup/programs', async (c) => outer.reply(c, { status: 200, programs: await Promise.all(AGENTS.filter((agent) => CLI_OF[agent]).map((agent) => program(agent, !!c.get('device'), c.req.query('latest') !== '0'))) }));
-  const updating = new Set();
   outer.api.post('/setup/programs/update', async (c) => {
     const body = await outer.json(c);
     if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'agent' || !Object.hasOwn(CLI_OF, body.agent) || !CLI_OF[body.agent]) return outer.reply(c, { status: 400, error: 'request-refused' });
-    if (updating.has(body.agent)) return outer.reply(c, { status: 409, error: 'update-running' });
-    updating.add(body.agent);
+    if (updatingPrograms.has(body.agent)) return outer.reply(c, { status: 409, error: 'update-running' });
+    updatingPrograms.add(body.agent);
     try {
       const done = await updateCli(body.agent);
       const phone = !!c.get('device'), program_ = await program(body.agent, phone, true);
       if (done.error === 'not-installed' || done.error === 'no-version') return outer.reply(c, { status: 409, error: 'agent-not-installed', detail: phone ? pathless(done) : done.message });
       const { path: _, ...answer } = done;
       return outer.reply(c, { status: 200, ...answer, message: program_.message, ...(phone ? { output: undefined } : {}), program: program_ });
-    } finally { updating.delete(body.agent); }
+    } finally { updatingPrograms.delete(body.agent); }
   });
   // Item 15 (threat model row 61): a system package P9 cannot carry, installed with the admin password. The command comes
   // from deps.mjs's table for a dependency that is missing now, typed into a new P9 terminal and never run: the owner reads

@@ -2,6 +2,7 @@
 // main process sends it; the daemon files it as an issue or main opens GitHub's prefilled page. Loaded when first
 // opened, so startup carries only the top bar's button.
 import * as React from "react"
+import { cantKeep } from "./phone-chat.mjs"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -13,6 +14,7 @@ const KINDS: [string, string][] = [["idea", "Idea"], ["bug", "Bug"], ["gripe", "
 // Kept while the page lives, so closing the box keeps the note. sent: the note GitHub got whole, which the next open
 // clears (a cut note, and anything typed since it went, stay).
 const kept = { text: "", sent: "", kind: "idea" }
+cantKeep.add(() => (kept.text.trim() && kept.text !== kept.sent ? "the Anymouse note you are writing" : null))
 
 export default function Anymouse({ open, close, page }: { open: boolean; close: () => void; page: string }) {
   const [text, setText] = React.useState(kept.text)

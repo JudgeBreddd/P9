@@ -15,7 +15,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT_WHY, gitSaid } from "../git-state.mjs"
 import { WRITE_WHY } from "../write-why.mjs"
 import { say } from "./say"
-import { openTab, shownChat } from "./phone-chat.mjs"
+import { useCantKeep } from "./cant-keep"
+import { cantKeep, openTab, shownChat } from "./phone-chat.mjs"
 import { cn } from "@/lib/utils"
 
 // The repository's worktrees, each with the open chats last shown in it (git-actions.mjs worktrees); the list is its own chunk.
@@ -46,10 +47,14 @@ const runOf = (a: Act) => a.action === "merge" ? (a.confirm ? "Merging…" : "As
   : a.action === "open-pr" ? (a.confirm ? "Opening PR…" : "Asking GitHub…") : ({ commit: "Committing…", push: "Pushing…", pull: "Pulling…", "switch-main": "Switching…", "switch-branch": "Switching…" } as Record<string, string>)[a.action]
 // What the Open PR dialog held, per chat, source repository and branch, until a PR is opened or found:
 // a refused or failed one reopens with it, never on another branch's PR.
-const prDrafts = new Map<string, { title: string; body: string; draft: boolean }>()
+// typed: not the words it opened with. out: its call is not answered yet.
+const prDrafts = new Map<string, { title: string; body: string; draft: boolean; typed: boolean; out: boolean }>()
 const draftKey = (chatId: string, x: { source?: unknown; branch?: unknown }) => [chatId, x.source, x.branch].join("\0")
 // What the commit dialog held, per chat, until a commit lands: a refused one reopens with it.
-const drafts = new Map<string, { message: string; nb: string; off: string[] }>()
+const drafts = new Map<string, { message: string; nb: string; off: string[]; out: boolean }>()
+// Refused ones wait here with their dialog closed, and the window's restart would drop them.
+const COMMIT_LEFT = "the commit message you are writing", PR_LEFT = "the pull request you are writing"
+cantKeep.add(() => [[...drafts.values()].some((d) => !d.out && d.message.trim()) ? COMMIT_LEFT : null, [...prDrafts.values()].some((d) => !d.out && d.typed) ? PR_LEFT : null])
 
 // NextApp keys it by chat; an answer's notice shows wherever the person is, as the old card's toasts do.
 export default function GitActions({ chatId, st, run, pr, act, write, wantPr, viewPr, github, toComposer, ask, asked, only, trees, className }: {
@@ -251,6 +256,7 @@ function CommitDialog({ chatId, st: live, close, send, write }: { chatId: string
   const [err, setErr] = React.useState("")
   // Write it fills the message only while it is still empty: it never replaces what was typed meanwhile.
   const typed = React.useRef(message); typed.current = message
+  useCantKeep(message.trim() ? COMMIT_LEFT : null)
   const writeIt = () => {
     const files = st.files.map((f) => f.path).filter((p) => !off.includes(p))
     if (!files.length) { setErr(GIT_WHY["no-files"]); return null }
@@ -262,11 +268,12 @@ function CommitDialog({ chatId, st: live, close, send, write }: { chatId: string
   const submit = (e: { preventDefault: () => void }) => {
     e.preventDefault()
     const files = st.files.map((f) => f.path).filter((p) => !off.includes(p)), n = nb.trim()
-    drafts.set(chatId, { message, nb: n, off })
+    const held = { message, nb: n, off, out: false }
+    drafts.set(chatId, held)
     if (!files.length) return setErr(GIT_WHY["no-files"])
     if (!message.trim()) return setErr(GIT_WHY["bad-message"])
-    close()
-    void send({ action: "commit", root: st.root, branch: st.branch, head: st.head ?? null, stamp: st.stamp, message, files, ...(n ? { newBranch: n } : onDefault(st) ? { confirmDefault: true } : {}) })
+    held.out = true; close()
+    void send({ action: "commit", root: st.root, branch: st.branch, head: st.head ?? null, stamp: st.stamp, message, files, ...(n ? { newBranch: n } : onDefault(st) ? { confirmDefault: true } : {}) }).finally(() => { held.out = false })
   }
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
@@ -318,6 +325,7 @@ function PrDialog({ chatId, ask, close, send, write }: { chatId: string; ask: Pr
   const [err, setErr] = React.useState("")
   // Write it fills the title and description only if neither changed since the press: typing meanwhile wins.
   const now = React.useRef({ title, body }); now.current = { title, body }
+  useCantKeep(title !== c.subject || body !== c.text ? PR_LEFT : null)
   const writeIt = () => {
     const t0 = title, b0 = body
     setErr("")
@@ -330,9 +338,9 @@ function PrDialog({ chatId, ask, close, send, write }: { chatId: string; ask: Pr
     const no = !title.trim() ? "Write a title." : title.length > 256 ? `The title is ${title.length} characters; shorten it to 256.`
       : body.length > 60000 ? `The description is ${body.length} characters; shorten it to 60,000.` : ""
     if (no) return setErr(no)
-    const pr = { title, body, draft }
-    prDrafts.set(draftKey(chatId, c), pr); close()
-    void send({ ...act, confirm: c.token, ...pr })
+    const pr = { title, body, draft }, held = { ...pr, typed: title !== c.subject || body !== c.text, out: true }
+    prDrafts.set(draftKey(chatId, c), held); close()
+    void send({ ...act, confirm: c.token, ...pr }).finally(() => { held.out = false })
   }
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>

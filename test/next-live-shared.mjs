@@ -187,3 +187,16 @@ export async function putAway(page, view = 'file-editor') {
 
 // A pull request's or issue's view, or the list of them, by its title: a window, or the side panel's tab in front.
 export const refView = (page, name) => page.getByRole('dialog', { name }).or(page.locator('[data-slot="side-view"]').filter({ has: page.getByRole('heading', { name }) }));
+
+// The update question of another machine, with no time left: what this window says it cannot keep ([]: nothing, it said yes).
+// updateAskInit: an init script added after the one that sets window.p9.
+export const updateAskInit = () => { const had = window.p9; window.updates = []; window.p9 = { ...had, onUpdateAsk: (cb) => { window.askUpdate = cb; }, updateAnswer: async (...a) => { window.updates.push(a); return true; } }; };
+let updateNo = 0;
+export async function updateNames(page) {
+  const id = 'update-' + ++updateNo, ask = page.locator('[data-slot="update-ask"]');
+  await page.evaluate((id) => window.askUpdate({ id, at: 1, version: '99.1.0', until: Date.now() }), id);
+  await page.waitForFunction((id) => window.updates.some((a) => a[0] === id) || document.querySelector('[data-slot="update-ask"] li'), id, { timeout: 5000 });
+  const names = await ask.locator('li').allInnerTexts();
+  if (names.length) { await ask.getByRole('button', { name: 'Later' }).click(); await ask.waitFor({ state: 'detached' }); }
+  return names;
+}
