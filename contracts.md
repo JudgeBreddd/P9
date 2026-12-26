@@ -79,7 +79,7 @@ reach it.
 adapter version it was captured against, on the ACP version P9 asks that agent for (`ACP_ASK` in `chat.mjs`):
 Claude on 1 (passed through), Codex on 2 (through the translator). The replay sends the recorded `initialize`
 reply whatever P9 asks, so the contract test asks for the version the fixture was recorded on (`P9_ACP_VERSION`).
-codex-acp 2.12.1 and 2.13.0 send a short command's output whole, in the `terminal_update`'s `output`; 2.9.0 and 2.16.0 send a
+codex-acp 2.12.1 and 2.13.0 send a short command's output whole, in the `terminal_update`'s `output`; 2.9.0, 2.16.0 and 2.16.1 send a
 `terminal_output_chunk`; the translator takes both.
 
 To re-record after an upgrade (real logins, a few cents of usage): run a scratch daemon with
