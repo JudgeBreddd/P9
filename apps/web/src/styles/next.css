@@ -416,6 +416,11 @@ body.kbd .next-phone-nav { display: none; }
 }
 /* Beside the side panel they sit above an open file's foot: Run and Save stay clear while a failed save is said. */
 body:has([data-slot="side-panel"]) [data-slot="toast-viewport"] { bottom: 5rem; }
+/* Beside a live preview, whose page would step aside for one reaching over it: left of the panel, above the message box. */
+body:has([data-slot="preview-tab"]) {
+  [data-slot="side-panel"] { anchor-name: --side-panel; }
+  [data-slot="toast-viewport"] { right: calc(anchor(--side-panel left, 0px) + 1rem); bottom: 10rem; }
+}
 /* In the phone's Changes view they sit above its foot: Push is the next press after "Committed". */
 body:has([data-slot="changes"]) [data-slot="toast-viewport"] { bottom: calc(env(safe-area-inset-bottom) + 3.5rem); }
 /* On a phone one fades in and out where it stays, not across the bottom tabs (one swiped away goes with the finger), and

@@ -77,6 +77,6 @@ export const refTab = (n) => (n ? { id: 'ref:' + n, kind: 'ref', n } : { id: 're
 export const fileTab = (path, line) => ({ id: 'file:' + path, kind: 'file', path, ...(line && { at: at({ line }) }) });
 export const treeTab = (dir) => ({ id: 'tree', kind: 'tree', ...(dir !== undefined && { at: at({ dir }) }) });
 export const artifactTab = (a) => ({ id: 'artifact:' + a.title, kind: 'artifact', name: a.title, at: at({ a }) });
-/** A macro's preview address; opened again, its page loads again. */
-export const previewTab = (url, name) => ({ id: 'preview:' + url, kind: 'preview', path: url, name, at: at({}) });
+/** A macro's preview (id: the macro's); opened again, its page loads again. */
+export const previewTab = (id, url, name) => ({ id: 'preview:' + id, kind: 'preview', path: url, name, at: at({}) });
 export const changeTab = (path) => ({ id: 'change:' + path, kind: 'change', path });

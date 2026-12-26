@@ -1,18 +1,29 @@
 // A macro's preview address, as a tab of the side panel or, without room for that, as a card: shown by the desktop's own view
 // laid over the area (apps/desktop/preview-ipc.mjs, p9:preview). Like the old panel's, the view draws above the
 // page, so it steps aside while a dialog is open or a menu, popover or toast reaches over it. Loaded on first open.
+// A tab's page lives as long as the tab: behind another tab, chat or page it is only hidden, so a sign-in or a half-filled
+// form in it stays. There is one live page; another preview replaces it.
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
 import { Panel } from "@/components/ui/panel"
 import { PREVIEW_WHY } from "../macro-rules.mjs"
 import { reachedOver, shown, underDialog } from "./over-view"
+import { panelTabs } from "./panel-tabs.mjs"
 
 export type PreviewAt = { url: string; name: string }
 type Ask = { url: string | null } | { visible: boolean; url?: string; x?: number; y?: number; width?: number; height?: number; reload?: boolean }
 const bridge = () => (window as unknown as { p9?: { preview?: (p: Ask) => Promise<{ error?: string } | undefined> } }).p9?.preview
 
-function usePreview(at: { url: string }) {
+type Tab = { chat: string; id: string; n?: number }
+const end = () => void bridge()?.({ url: null }).catch(() => {})
+// held: the tab whose page is live, shown or hidden. opened: the newest opening that has loaded; a tab only shown again
+// carries an older one (or none, after a window reload), and its page is not loaded over.
+let held: Tab | null = null, opened = 0
+panelTabs.subscribe(() => { if (held && !panelTabs.of(held.chat).tabs.some((t: { id: string }) => t.id === held!.id)) { held = null; end() } })
+
+/** tab: the side panel's tab it is drawn in; without one, the card, whose page ends with it. */
+function usePreview(at: { url: string }, tab?: Tab) {
   const area = React.useRef<HTMLDivElement>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [reloads, setReloads] = React.useState(0)
@@ -20,7 +31,8 @@ function usePreview(at: { url: string }) {
   React.useEffect(() => {
     const el = area.current
     if (!ask || !el || error) return
-    let sent = "", frame = 0, live = true, reload = true // the first ask after opening, or after Reload, loads the page
+    // The first ask after opening, or after Reload, loads the page; any other loads it only if it is not the live one.
+    let sent = "", frame = 0, live = true, reload = !tab || reloads > 0 || (tab.n ?? 0) > opened
     const place = () => {
       const r = shown(el)
       // A dialog the panel is drawn in (the cards' drawer at phone width) does not cover it.
@@ -31,7 +43,7 @@ function usePreview(at: { url: string }) {
       const key = JSON.stringify(p)
       if (key === sent) return // a redraw that moved nothing asks nothing
       sent = reload ? "" : key
-      if (visible) reload = false
+      if (visible) { reload = false; held = tab ?? null; opened = Math.max(opened, tab?.n ?? 0) }
       ask(p).then((a) => a, () => ({ error: "preview-url-refused" })).then((a) => { if (live && a?.error) setError(a.error) })
     }
     const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(place) }
@@ -48,11 +60,11 @@ function usePreview(at: { url: string }) {
       live = false; cancelAnimationFrame(frame); size.disconnect(); page.disconnect()
       window.removeEventListener("resize", soon); window.removeEventListener("scroll", soon, true)
       window.removeEventListener("transitionend", soon, true); window.removeEventListener("animationend", soon, true)
-      void ask({ visible: false }).catch(() => {})
+      if (!tab || held) void ask({ visible: false }).catch(() => {}) // a closed tab's page has already ended
     }
-  }, [ask, at.url, error, reloads])
-  // Closing the panel (or leaving the page) ends the view, its storage and its connections.
-  React.useEffect(() => () => void bridge()?.({ url: null }).catch(() => {}), [])
+  }, [ask, at.url, error, reloads]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Closing the card (or leaving the page) ends the view, its storage and its connections; a tab's ends with the tab, above.
+  React.useEffect(() => tab ? undefined : end, []) // eslint-disable-line react-hooks/exhaustive-deps
   const note = (!ask || error) && (
     <p data-slot="preview-note" className="max-w-60 px-3 text-center text-xs text-muted-foreground">
       {!ask ? "The preview opens in the P9 desktop app." : PREVIEW_WHY[error as keyof typeof PREVIEW_WHY] ?? PREVIEW_WHY["daemon-unavailable"]}
@@ -62,8 +74,8 @@ function usePreview(at: { url: string }) {
 }
 
 /** The page at full height, in the side panel. browse: opens it in the browser; left out where the address is another machine's. */
-export function PreviewTab({ url, browse }: { url: string; browse?: () => void }) {
-  const { area, note, again } = usePreview({ url })
+export function PreviewTab({ url, tab, browse }: { url: string; tab: Tab; browse?: () => void }) {
+  const { area, note, again } = usePreview({ url }, tab)
   return (
     <div data-slot="preview-tab" className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center gap-1 px-3 py-1.5">

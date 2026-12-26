@@ -2376,9 +2376,11 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   preload in a non-persist partition of its own open (`p9-preview-<n>`: each new address or Reload gets a fresh one, its
   storage cleared on close and never reused), and denies every permission, `window.open`, downloads and `<webview>`. The
   main frame stays on the origin it was opened on: a navigation or redirect to another origin is cancelled. Other loads
-  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu, and
-  again when its tab, kept with the chat, comes back to the front or the window is loaded again. It
-  closes with its tab or card, when another tab is in front, a reload or crash of the window's page, and a machine switch; an open still waiting on the tunnel
+  on the page are not filtered. It opens on a user's run of a macro with Open preview on run, or from the macro menu. A tab is
+  kept with its chat, so its page also loads by itself, without taking the keyboard, when the tab is shown after a window
+  reload or after another preview took its place. One page is live at a time. Behind another tab, chat or page of P9 it is
+  hidden and still runs. It
+  closes with its tab or card, when another preview opens, on a reload or crash of the window's page, and on a machine switch; an open still waiting on the tunnel
   when one of those lands is dropped. An address with port 0, which saves took before `previewUrl` refused it, still lists
   and can be corrected or deleted (other macros in the file save as before), but a save refuses it and no preview opens it.
 - **Remote preview (S9).** On a remote P9 the page is the server's. The daemon's `pv.sock` (mode 0600, its state

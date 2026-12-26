@@ -334,8 +334,8 @@ test('Server mode macro preview in the window: the saved address through the pro
   if (process.env.CI !== 'true') console.log('P9_SHOT macro-preview-remote-phone ' + (await page.screenshot()).toString('base64'));
   await size(1400, 900);
   await page.waitForFunction(() => innerWidth === 1400, null, { timeout: 10000 });
-  // The phone layout has no preview, so the view closed at 390. With the room back its tab is there again, and loads it.
-  await until(async () => (await view()) === url, 'the preview did not open again at 1400');
+  // The phone layout has no preview, so the view was hidden at 390. With the room back its tab is there again, on its page.
+  await until(async () => (await view()) === url, 'the preview was not there again at 1400');
   await app.evaluate(({ webContents }, u) => webContents.getAllWebContents().find(w => w.getURL().startsWith(u)).executeJavaScript('location.href = "/go"; 1'), url);
   await until(async () => (await view()) === url + 'landed', 'an absolute redirect back to the saved address was blocked');
   // A port-less address (port 80) opens as itself; nothing here listens on 80. Its server is not up yet (as with

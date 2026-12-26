@@ -51,7 +51,7 @@ export function macroFields({ name, kind, body, icon, key, url, switches, inputs
   return out;
 }
 
-// The Preview panel's refusal words, by the desktop's answer; both screens' panels say these.
+// The preview's refusal words, by the desktop's answer; its tab and its card say these.
 export const PREVIEW_WHY = {
   'preview-port-refused': 'The server only opens a saved macro\'s preview address. Save the macro\'s preview URL, then Reload.',
   'server-old': 'The P9 on the remote is older than the preview. Update P9 there, then Reload.',

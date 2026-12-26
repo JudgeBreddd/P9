@@ -39,6 +39,8 @@ type Props = {
   files: Omit<React.ComponentProps<typeof Tree>, "onClose" | "onOpen" | "openAt" | "className">
   artifacts: { title: string; versions?: Artifact[] }[]
   changes: { path: string; name: string; diffs: unknown[] }[]
+  /** The chat's macros, for a preview's address as it is now. */
+  macros: { id: string; url?: string }[]
   /** The chat's plan as it stands, for its tab after a reload. */
   plan?: Artifact
   full: (a: Artifact) => void
@@ -99,8 +101,12 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
     }
     if (tab.kind === "tree") return <LiveFiles {...p.files} openAt={tab.at?.dir !== undefined ? tab.at as { dir: string; n: number } : null} onClose={none} onOpen={(name) => { panelTabs.show(chat, fileTab(name)); return true }} />
     if (tab.kind === "file") return <ReplyFile name={tab.path!} line={tab.at?.line} n={tab.at?.n} host={p.files.host} phone={false} onClose={none} ask={p.files.ask} />
-    // On a remote P9 the address is the server's own: in this computer's browser it would be another page, or none.
-    if (tab.kind === "preview") return <PreviewTab key={tab.at?.n} url={tab.path!} browse={p.files.host || !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? undefined : () => p.openLink(tab.path!)} />
+    if (tab.kind === "preview") {
+      const url = p.macros.find((m) => "preview:" + m.id === tab.id)?.url || tab.path! // the macro's address may have been changed since
+      // On a remote P9, or in another machine's browser, the address is not this computer's: here it would be another page, or none.
+      const here = !p.files.host && ("p9" in window || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname))
+      return <PreviewTab key={tab.at?.n} url={url} tab={{ chat, id: tab.id, n: tab.at?.n }} browse={here ? () => p.openLink(url) : undefined} />
+    }
     const change = tab.kind === "change" ? p.changes.find((c) => c.path === tab.path) : null
     if (tab.kind === "change" && !change) return gone("This chat has no changes to this file now.")
     const versions = change ? [{ kind: "diff", lang: "diff", mode: "panel", title: change.name, src: changeDiff(change.diffs) } as Artifact] : p.artifacts.find((r) => r.title === tab.name)?.versions ?? []
