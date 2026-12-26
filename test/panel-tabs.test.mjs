@@ -1,0 +1,52 @@
+// The side panel's tabs without a window (apps/web/src/next/panel-tabs.mjs): one tab a thing, what comes to the front, and
+// what is kept on the device.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const box = new Map();
+globalThis.localStorage = { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
+const load = (n) => import('../apps/web/src/next/panel-tabs.mjs?read=' + n); // a new window: read from the device again
+const ids = (v) => v.tabs.map((t) => t.id);
+
+test('side panel tabs: one tab a thing, an agent never takes the front, closing goes to the next one, and all of it is kept', async () => {
+  const { panelTabs: p, refTab, fileTab, treeTab, artifactTab } = await load(1);
+  p.show('a', refTab(12)); p.show('a', fileTab('src/a.ts')); p.show('a', refTab(12));
+  assert.deepEqual([ids(p.of('a')), p.of('a').front], [['ref:12', 'file:src/a.ts'], 'ref:12'], 'opened again: gone to, not doubled');
+  p.show('a', artifactTab({ title: 'Plan', src: 'x' }), true);
+  assert.deepEqual([p.of('a').front, p.of('a').tabs[2].fresh], ['ref:12', true], 'opened by the agent: behind, with a dot');
+  p.front('a', 'artifact:Plan');
+  assert.equal(p.of('a').tabs[2].fresh, false, 'looked at: no dot');
+  p.shut('a'); p.show('a', artifactTab({ title: 'Other' }), true);
+  assert.deepEqual([p.of('a').front, p.of('a').open], ['artifact:Other', true], 'nothing was being read: it comes to the front');
+  p.close('a', 'artifact:Other'); p.close('a', 'ref:12');
+  assert.deepEqual([ids(p.of('a')), p.of('a').front], [['file:src/a.ts', 'artifact:Plan'], 'artifact:Plan'], 'the front stays, or goes to the one beside it');
+  p.show('b', treeTab('src'));
+  assert.ok(!box.get('p9-next-tabs').includes('"at"') && !box.get('p9-next-tabs').includes('fresh'), 'only the tabs are kept');
+  const again = (await load(2)).panelTabs;
+  assert.deepEqual([ids(again.of('a')), again.of('a').front, again.of('a').open], [['file:src/a.ts', 'artifact:Plan'], 'artifact:Plan', true]);
+  assert.deepEqual(ids(again.of('b')), ['tree'], 'each chat its own');
+  again.close('b', 'tree');
+  assert.deepEqual([again.of('b').open, again.of('b').tabs.length], [false, 0], 'the last tab closed closes the panel');
+});
+
+test('side panel tabs: a moved file or folder takes its tabs along, and a replaced chat hands its tabs over', async () => {
+  const { panelTabs: p, fileTab } = await load(3);
+  p.show('m', fileTab('src/a.ts')); p.show('m', fileTab('src-old/b.ts')); p.show('m', fileTab('src/c.ts'));
+  p.keep('m', 'file:src/c.ts').set('scroll:code', 40);
+  p.fileMoved('src', 'lib');
+  assert.deepEqual([ids(p.of('m')), p.of('m').front], [['file:lib/a.ts', 'file:src-old/b.ts', 'file:lib/c.ts'], 'file:lib/c.ts']);
+  assert.equal(p.keep('m', 'file:lib/c.ts').get('scroll:code'), 40, 'its place comes along');
+  p.moveChat('m', 'n');
+  assert.deepEqual([ids(p.of('m')), ids(p.of('n'))], [[], ['file:lib/a.ts', 'file:src-old/b.ts', 'file:lib/c.ts']]);
+});
+
+test('side panel tabs: what the device holds is checked: broken text, unknown kinds, and 30 chats at most', async () => {
+  box.set('p9-next-tabs', '{oops');
+  assert.deepEqual((await load(4)).panelTabs.of('a').tabs, []);
+  box.set('p9-next-tabs', JSON.stringify([['a', { tabs: [{ id: 'x', kind: 'nope' }, { id: 'tree', kind: 'tree' }], front: 'x', open: true }], ['b', { tabs: 5 }], 7]));
+  const { panelTabs: p, refTab } = await load(5);
+  assert.deepEqual([ids(p.of('a')), p.of('a').front, p.of('b').tabs.length], [['tree'], 'tree', 0]);
+  for (let i = 0; i < 40; i++) p.show('c' + i, refTab(i + 1));
+  const rows = JSON.parse(box.get('p9-next-tabs'));
+  assert.deepEqual([rows.length, rows[0][0], rows.at(-1)[0]], [30, 'c10', 'c39']);
+});

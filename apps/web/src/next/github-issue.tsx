@@ -2,6 +2,8 @@
 // GitHub page's New issue box. The daemon decides everything again (issue-manage.mjs); this draws it and asks first
 // before a close.
 import * as React from "react"
+import { cn } from "@/lib/utils"
+import { FLAT } from "./view-frame"
 import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -152,7 +154,7 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat, lin
       {!Object.values(can).some(Boolean) && <span className="text-xs text-muted-foreground">{v.account} may not change this issue.</span>}
       {link}
     </div>
-    {ask && <section aria-label="Confirm close" className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
+    {ask && <section aria-label="Confirm close" className={cn("flex flex-col gap-2 rounded-lg border border-border p-3 text-sm", FLAT)}>
       <p>Close #{ask.number} <span className="wrap-anywhere">{ask.title}</span> in <b>{ask.repo}</b> as <b>{ask.account}</b>, marked {DONE[ask.reason]}?</p>
       <p className="text-xs text-muted-foreground">Everyone who can see it sees it closed. You can reopen it.</p>
       <div className={`flex gap-2 ${TAPS}`}>
@@ -160,7 +162,7 @@ export function GithubIssue({ repo, number, call, stamp, refresh, startChat, lin
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setAsk(null)}>Cancel</Button>
       </div>
     </section>}
-    {d && <section aria-label="Edit issue" className="flex flex-col gap-2 rounded-lg border border-border p-3">
+    {d && <section aria-label="Edit issue" className={cn("flex flex-col gap-2 rounded-lg border border-border p-3", FLAT)}>
       <Fields at={at} d={d} focus={pressed.current} />
       {d.error && <p role="alert" className="text-sm wrap-anywhere text-destructive">{d.error}</p>}
       <div className={`flex flex-wrap items-center gap-2 ${TAPS}`}>

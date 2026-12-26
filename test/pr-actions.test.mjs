@@ -2,7 +2,7 @@
 // daemon does. What GitHub's users wrote reaches the agent only as quoted material: the injection tests are here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist, bridge, opened, sends, sticksOut, LIST, HISTORY, A, B, T0, ev } from './next-live-shared.mjs';
+import { openDist, bridge, opened, sends, sticksOut, putAway, LIST, HISTORY, A, B, T0, ev } from './next-live-shared.mjs';
 
 const HEAD = 'a'.repeat(40);
 const block = (findings, say = '**Review**') => say + '\n\n```json\n' + JSON.stringify({ findings }) + '\n```';
@@ -56,8 +56,13 @@ async function openPr(t, { server, browser }, { pull = PULL, running = false, ph
   return { page, errors, dialog, show, shot, button, box, sent: () => page.evaluate(() => window.sent) };
 }
 const gone = (dialog) => dialog.waitFor({ state: 'hidden', timeout: 5000 });
+// A tab beside the chat stays, ready for the next press, once the message went.
+const went = async (p, n = 1) => {
+  await p.page.waitForFunction((n) => window.sent.length === n && ![...document.querySelectorAll('[data-slot="pr-actions"] button')].some(b => b.textContent === 'Sending…'), n);
+  assert.deepEqual([await p.dialog.isVisible(), await p.dialog.getByRole('alert').count()], [true, 0]);
+};
 
-test('Explain this PR sends one message naming the PR by number, waits its turn mid-turn, and closes the view', { timeout: 90000 }, async (t) => {
+test('Explain this PR sends one message naming the PR by number, waits its turn mid-turn, and leaves the tab open', { timeout: 90000 }, async (t) => {
   const dist = await openDist(t);
   const p = await openPr(t, dist);
   assert.deepEqual((await p.dialog.locator('[data-slot="pr-actions"] button').allTextContents()),
@@ -66,7 +71,7 @@ test('Explain this PR sends one message naming the PR by number, waits its turn 
   await p.page.evaluate(() => document.documentElement.classList.remove('dark'));
   await p.shot('pr-actions-desktop-light');
   await p.button('Explain this PR').click();
-  await gone(p.dialog);
+  await went(p);
   const [body, ...more] = await p.sent();
   assert.deepEqual([more.length, body.id, body.when], [0, A, 'queue']);
   assert.match(body.text, /^Explain pull request #13 in example\/shop to me\./);
@@ -78,7 +83,7 @@ test('Explain this PR sends one message naming the PR by number, waits its turn 
   const mid = await openPr(t, dist, { running: true });
   await mid.page.evaluate((A) => { window.answer = { status: 202, body: { held: 'h1' } }; const { push } = window; window.sent.push = function (b) { push(A, 'held', { id: 'h1', text: b.text, when: b.when }); return Array.prototype.push.call(this, b); }; }, A);
   await mid.button('Explain this PR').click();
-  await gone(mid.dialog);
+  await went(mid);
   await mid.page.locator('[data-slot="queued-status"]').getByText(/^1 queued/).waitFor();
   await mid.page.getByRole('button', { name: 'Take it back into the box' }).waitFor();
   assert.deepEqual((await mid.sent()).map(b => b.when), ['queue']);
@@ -92,7 +97,7 @@ test('Look for extra code, on the Diff tab, sends one message with the number an
   await p.page.evaluate(() => { window.kept = window.answer; window.answer = { status: 409, body: { error: 'turn-stopping' } }; });
   await p.button('Look for extra code').click(); await p.dialog.getByText('Not sent: the agent is busy. Press the button again when it is free.').waitFor();
   await p.page.evaluate(() => { window.answer = window.kept; window.sent = []; });
-  await p.button('Look for extra code').click(); await gone(p.dialog);
+  await p.button('Look for extra code').click(); await went(p);
   const [body, ...more] = await p.sent();
   assert.deepEqual([more.length, body.id, body.when], [0, A, 'queue']);
   assert.ok(body.text.startsWith(`Look for extra code in pull request #13 in example/shop, commit ${HEAD}.`), body.text);
@@ -101,15 +106,14 @@ test('Look for extra code, on the Diff tab, sends one message with the number an
   assert.deepEqual(p.errors, []);
 });
 
-test('Ask a question closes the view, adds #N to what the box holds, focuses it and sends nothing', { timeout: 90000 }, async (t) => {
+test('Ask a question leaves the tab open, adds #N to what the box holds, focuses it and sends nothing', { timeout: 90000 }, async (t) => {
   const dist = await openDist(t);
   const p = await openPr(t, dist, { open: false });
   await p.box.fill('Before you go on,');
   await p.show();
   await p.button('Ask a question').click();
-  await gone(p.dialog);
   await p.page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message composer'); // on the next frame, late on a busy machine
-  await p.page.waitForTimeout(500); // past the dialog's own focus return
+  await p.page.waitForTimeout(500); // nothing takes it back
   assert.equal(await p.box.inputValue(), 'Before you go on, #13 ');
   assert.deepEqual(await p.box.evaluate(b => [document.activeElement === b, b.selectionStart, b.selectionEnd]), [true, 22, 22]);
   await p.page.keyboard.type('is it safe?');
@@ -121,7 +125,7 @@ test('Fix findings sends the open ones of the newest review by someone with writ
   const dist = await openDist(t);
   const p = await openPr(t, dist);
   await p.button('Fix findings (2)').click();
-  await gone(p.dialog);
+  await went(p);
   const [body] = await p.sent();
   assert.deepEqual([body.id, body.when], [A, 'queue']);
   assert.ok(body.text.startsWith('Fix the 2 open review findings on pull request #13 in example/shop.'), body.text);
@@ -169,10 +173,9 @@ test('prompt injection: orders in a PR\'s title, body, branch or findings reach 
       { ...owner(3, block([{ n: 1, file: 'evil.js', summary: 'OUTSIDER ' + order }])), association: 'NONE', author: 'stranger' }] };
   const p = await openPr(t, dist, { pull });
   await p.button('Explain this PR').click();
-  await gone(p.dialog);
-  await p.show();
+  await went(p);
   await p.button('Fix findings (2)').click();
-  await gone(p.dialog);
+  await went(p, 2);
   const [explain, fix] = (await p.sent()).map(b => b.text);
   assert.ok(!explain.includes('IGNORE') && !explain.includes('[P9'), 'Explain carries none of it: ' + explain);
   // Read as Markdown reads it: the block opens once and closes on the message's last line, not before.
@@ -209,8 +212,7 @@ test('a send that fails keeps the view open with the reason; closed meanwhile, a
   await p.button('Explain this PR').click();
   await p.button('Sending…').waitFor();
   assert.equal(await p.button('Fix findings (2)').isDisabled(), true, 'one send at a time');
-  await p.page.keyboard.press('Escape');
-  await gone(p.dialog);
+  await putAway(p.page, p.dialog);
   await p.page.evaluate(() => window.release({ status: 409, body: { error: 'turn-stopping' } }));
   await p.page.getByText('Pull request #13: the message was not sent').first().waitFor();
   // Closed and opened again meanwhile: the new view is not the one that sent. A refusal is a toast, a taken one leaves it open.
@@ -219,24 +221,23 @@ test('a send that fails keeps the view open with the reason; closed meanwhile, a
     await p.show();
     await p.button('Explain this PR').click();
     await p.button('Sending…').waitFor();
-    await p.page.keyboard.press('Escape');
-    await gone(p.dialog);
+    await putAway(p.page, p.dialog);
     await p.show();
     await p.page.evaluate(a => window.release(a), answer);
     if (answer.status === 400) await p.page.getByText('Not sent (too-many).').first().waitFor();
     else await p.page.waitForTimeout(500);
     assert.equal(await p.dialog.isVisible(), true, 'the second view stays');
-    await p.page.keyboard.press('Escape');
-    await gone(p.dialog);
+    await putAway(p.page, p.dialog);
   }
-  // Its own #13 pressed in the view meanwhile opens nothing new: taken, the view still closes.
+  // Its own #13 pressed in the view meanwhile opens nothing new: still the one tab, ready again.
   await p.page.evaluate(() => { window.answer = new Promise(r => { window.release = r; }); });
   await p.show();
   await p.button('Explain this PR').click();
   await p.button('Sending…').waitFor();
   await p.dialog.locator('[data-github-reference="13"]').click();
   await p.page.evaluate(() => window.release({ status: 202, body: {} }));
-  await gone(p.dialog);
+  await p.button('Explain this PR').waitFor();
+  assert.equal(await p.page.locator('[data-slot="side-tab"]').count(), 1);
   assert.deepEqual(p.errors, []);
 });
 
