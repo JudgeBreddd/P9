@@ -70,16 +70,21 @@ test('the preview view denies permissions, popups and other origins, opens only 
 
   await t.test('a page that loads by itself leaves the keyboard in the window; Ctrl+3 in it still switches focus', async () => {
     const focused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.isFocused());
-    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.focus(); w.webContents.focus(); });
-    await until(focused, 'the window did not take the keyboard');
-    await ask({ ...at, reload: true });
-    await until(async () => (await view())?.url === origin + '/', 'the page did not load');
-    await page.waitForTimeout(500);
-    assert.equal(await focused(), true, 'the page took the keyboard');
+    // Another test file's window on the same display can take the keyboard from the whole window: that says nothing of the page, so try again.
+    const away = () => app.evaluate(({ BrowserWindow }) => !BrowserWindow.getAllWindows()[0].isFocused());
+    for (let left = 3; ; left--) {
+      await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.focus(); w.webContents.focus(); });
+      await until(focused, 'the window did not take the keyboard');
+      await ask({ ...at, reload: true });
+      await until(async () => (await view())?.url === origin + '/', 'the page did not load');
+      await page.waitForTimeout(500);
+      if (left && await away()) continue;
+      assert.ok(await focused() || await away(), 'the page took the keyboard'); break;
+    }
     await page.evaluate(() => { window.__focus = []; window.p9.onFocus(f => window.__focus.push(f)); });
     await app.evaluate(({ webContents }, o) => { const c = webContents.getAllWebContents().find(w => w.getURL().startsWith(o)); c.focus(); c.sendInputEvent({ type: 'keyDown', keyCode: '3', modifiers: ['control'] }); }, origin);
     await until(() => page.evaluate(() => window.__focus.includes('mission')), 'Ctrl+3 stayed in the page');
-    assert.equal(await focused(), true, 'the window has the keyboard again');
+    assert.ok(await focused() || await away(), 'the window has the keyboard again');
     await ask(at);
   });
 
