@@ -181,6 +181,7 @@ import { MODAL } from "./over-view"
 import { Bell, restart as restartP9 } from "./bell"
 import { wireRemoteNotices } from "./remote-notices"
 import { ChatSearch, type SearchHit } from "./chat-search"
+import { useWelcome } from "./welcome"
 import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
 import { tellMode } from "./session-mode"
@@ -194,6 +195,7 @@ const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
 const MsgCopy = lazy(() => import("./msg-copy"))
 const MsgFork = lazy(() => import("./msg-fork"))
+const TooOld = lazy(() => import("./updates-popover"), "TooOld")
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
@@ -269,10 +271,11 @@ type ChatMessage = {
   // live: the chat went on with another agent here (live-store toMessages): who to whom, who asked, the mode line when
   // the mode had to narrow, and the handover the new agent is given
   switched?: { from: string; to: string; fromModel?: string; toModel?: string; by: string; mode?: string; handover?: string }
+  tooOld?: boolean // the divider says the agent's program is too old for P9: it has Update (live-store toMessages)
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
-  origin?: { id: string; working: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
+  origin?: { id: string; working: boolean; history?: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
   fork?: boolean // live: a new chat can be forked at this reply (live-store toMessages)
   forkAt?: number // live: where in it, when the agent added to it after its turn ended (chat-events.mjs turn-end); else cur
   text?: string
@@ -551,10 +554,6 @@ function CacheClock({ from }: { from: number | null }) {
     </span>
   )
 }
-
-// L167: an empty chat's greeting, one of a few, picked by the chat's id so it holds still while the chat is open.
-const GREETINGS = ["What are we working on today?", "What are we building today?", "Where should we start?", "What's on the list today?", "What should we tackle first?"]
-const greeting = (id: string) => GREETINGS[[...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % GREETINGS.length]
 
 const NO_NAMES: AtName[] = []
 type ChatThread = {
@@ -985,7 +984,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     })
     if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)
-    return () => clearInterval(t)
+    addEventListener("p9:programs", read) // updated beside a message that said it is too old
+    return () => { clearInterval(t); removeEventListener("p9:programs", read) }
   }, [settingsOpen, updatesOpen])
   const update: UpdateArrow | null | undefined = p9Update === undefined ? undefined
     : p9Update?.state === "downloading" ? { tone: "downloading", label: `Downloading P9 ${p9Update.available}`, percent: p9Update.percent }
@@ -1504,6 +1504,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [news, setNews] = React.useState<import("./updates-popover").News | null>(null)
   // The list is loaded only when there is news: a kilobyte or more of sentences, out of what every start parses.
   React.useEffect(() => { if (!pane) (window as any).p9?.whatsNew?.().then(async (w: any) => { if (!w) return; const { WHATS_NEW } = await import("../whats-new.mjs"); setNews({ ...w, changes: WHATS_NEW.version === w.version ? WHATS_NEW.changes : [] }) }).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => {
+    if (pane) return
+    const follow = (e: Event) => void import("./fleet-window").then((m) => m.follow((e as CustomEvent<number>).detail), () => {})
+    addEventListener("p9-fleet", follow)
+    return () => removeEventListener("p9-fleet", follow)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
   // Split view's pane leaves these to the main pane's: one listener per window, or a click would copy or ask twice.
   React.useEffect(() => {
@@ -2054,6 +2060,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // page in it, and Dev without the chat hides it; either way the reader's place waits for the chat to show again.
   const chatShown = snap.focus === "dev" && !isPhone ? devChat : snap.focus === "chat"
   const threadShown = chatShown && !page && !projectPage // a page drawn in the scroller keeps its own place
+  // An empty chat greets; on a desktop its message box waits in the middle, under the greeting.
+  const { empty: emptyChat, middle: boxMiddle, greeting, dock: dockRef } = useWelcome(activeChat?.id ?? "", messageCount,
+    isLive && !!activeChat && !activeChat.loading && !activeChat.loadError && !activeChat.more, !!activeChat?.loading, threadShown && isDesktop && !isPhone, movedRef.current)
   React.useLayoutEffect(() => {
     followRef.current = true
     setFarUp(false)
@@ -3436,7 +3445,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         </div>
 
         {/* Reading column with stable scrollbar gutters and top/bottom gradient fade */}
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div className={cn("relative flex min-h-0 flex-1 flex-col", boxMiddle && "basis-48")}>
           <div
             data-slot="thread-fade-top"
             aria-hidden="true"
@@ -3464,7 +3473,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               readTopRef.current = restTop(el)
               if (isPhone) setFarUp(gap(el) > 400)
             }}
-            className="next-scroll next-gutter-stable min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8"
+            className={cn("next-scroll min-h-0 flex-1 overflow-y-auto px-3 pt-6 pb-6 md:px-8 md:pt-8 md:pb-8", !boxMiddle && "next-gutter-stable")} // the gutter would put the greeting off the box's centre
           >
           {scrollEl && activeChat && isLive && <React.Suspense fallback={null}>
             <LinkPreview container={chatMainRef.current ?? scrollEl} store={store as PreviewStore} chat={activeChat.id} github={!!githubRepo} />
@@ -3472,6 +3481,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           <div
             ref={threadColMount}
             data-slot="thread-column"
+            data-middle={boxMiddle || undefined}
             className="next-col mx-auto flex w-full max-w-[760px] flex-col gap-5"
             style={page === "github" ? { maxWidth: "none" } : undefined} // computeSteadyColumn sets its width
           >
@@ -3597,11 +3607,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 </Button>
               )}
               {/* An empty live chat says where it works, as the old screen does; outside a project the folder is a button. */}
-              {"live" in snap && activeChat && !activeChat.loading && !activeChat.loadError && activeChat.messages.length === 0 && !activeChat.more && (() => {
+              {emptyChat && activeChat && (() => {
                 const folder = (snap as { workspace?: WorkspaceInfo }).workspace?.folder || "the workspace"
                 return (
-                  <div data-slot="chat-welcome" className="flex max-w-full flex-col items-center gap-1.5 self-center pt-10 text-center">
-                  <h2 className="text-lg font-medium text-foreground">{greeting(activeChat.id)}</h2>
+                  <div data-slot="chat-welcome" className={cn("flex max-w-full flex-col items-center gap-1.5 self-center text-center", boxMiddle ? "mt-auto" : "pt-10")}>
+                  <h2 className={cn("max-w-full font-medium text-balance text-foreground", boxMiddle ? "text-2xl" : "text-lg")}>{greeting || "\u00a0"}</h2>
                   <p data-slot="chat-folder" className="flex max-w-full items-center gap-1 self-center text-[12.5px] text-muted-foreground">
                     <span className="shrink-0">Working directory ·</span>
                     {activeChat.folderPick ? (
@@ -3665,6 +3675,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                         <div data-slot="chat-notice" data-level={msg.level} className={cn("text-center text-xs", msg.level === "error" ? "text-destructive" : msg.level === "warn" ? "text-(--status-amber)" : "text-muted-foreground/80")}>
                           {msg.divider}
                           {msg.signIn && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => openSetup("agents", activeChat?.agentId)}>Sign in</Button>}
+                          {/* Update runs on this window's own P9, so a chat on a linked machine names that machine instead. */}
+                          {msg.tooOld && (far => far ? ` Update it from P9 on ${far.name}.` : <span className="ms-2 inline-block"><React.Suspense fallback={null}><TooOld text={msg.divider} /></React.Suspense></span>)(
+                            (snap as { machines?: { id: string; local: boolean; name: string }[] }).machines?.find((m) => m.id === activeChat?.machineId && !m.local))}
                           {msg.origin && <React.Suspense><MsgFork store={store} from={msg.origin} /></React.Suspense>}
                           {msg.restart && !!(window as { p9?: { restartService?: unknown } }).p9?.restartService && <Button type="button" variant="outline" size="xs" className="ms-2" onClick={() => void restartP9()}>Restart P9</Button>}
                         </div>
@@ -3892,6 +3905,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {/* A phone's Usage and Files tabs are their own screens, as on the old phone page. */}
         {(snap.focus === "chat" || (dev && devChat)) && !(projectPage && isLive && !page) && !(isPhone && page) && (
           <div
+            ref={dockRef}
             data-slot="chat-dock"
             onPaste={onPasteFiles}
             onKeyDown={onDockKey}
@@ -3927,8 +3941,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 ) : null
               })()}
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
-                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending…. */}
-              {(liveError || !liveReady || activeChat?.loadError || activeChat?.loading || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
+                  drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending….
+                  A chat known to be empty has nothing to load, so its box in the middle stays put. */}
+              {(liveError || !liveReady || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
                   {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
                 </div>
@@ -4205,6 +4220,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </div>
           </div>
         )}
+        {/* The room under a box in the middle: a fixed share, so the box grows upward as at the bottom and an open menu on it
+            stays put. In a short window this gives way first, so the greeting stays in sight. */}
+        {boxMiddle && <div aria-hidden="true" className="shrink-[999] basis-2/5" />}
       </main>
       {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
 

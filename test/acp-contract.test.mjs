@@ -27,8 +27,9 @@ for (const provider of ['claude', 'codex']) {
     const created = await call(instance, '/chat', 'POST', { provider });
     assert.equal(created.status, 201, created.text);
     const id = created.body.conversation;
+    // Codex was recorded in Read-only (in its default mode it does not ask), and P9 sends nothing unless the reply confirms the mode.
     const recordedPrompt = fixture.lines.find((l) => l.msg.method === 'session/prompt').msg.params.prompt[0].text;
-    assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: recordedPrompt })).status, 202);
+    assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: recordedPrompt, ...(provider === 'codex' && { mode: 'Read-only' }) })).status, 202);
     const events = []; let after = 0;
     const until = async (type) => {
       for (let i = 0; i < 20 && !events.some((e) => e.type === type); i += 1) {

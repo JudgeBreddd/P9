@@ -3,7 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import net from 'node:net';
 import dns from 'node:dns';
 import tls from 'node:tls';
 import { createServer } from 'node:https';
@@ -19,60 +18,8 @@ import { authority } from '../apps/server/authority.mjs';
 import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
 import { fakeTailscale, STATUS } from './fake-tailscale.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
+import { startPeer } from './link-peers.mjs';
 import { daemon, http, authenticated, passkeyDevice, enrollDevice, remoteSession, fixture, ledgerPath, stopChild } from './helpers.mjs';
-
-const freePort = () => new Promise((resolve, reject) => {
-  const s = net.createServer();
-  s.once('error', reject);
-  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
-});
-
-async function startPeer(t, label, fixed = null) {
-  let port, origin, host, instance;
-  for (let attempt = 0; ; attempt++) {
-    port = fixed ?? await freePort();
-    origin = `http://${label}.p9.localhost:${port}`;
-    host = `${label}.p9.localhost:${port}`;
-    const tmux = 'p9t-' + randomUUID().slice(0, 8);
-    try {
-      instance = await daemon(t, undefined, false, async () => ({
-        args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux],
-        env: { P9_LINK_SYNC_MS: '1000' },
-      }));
-      break;
-    } catch (error) {
-      const lostPort = /^Error: daemon-exit-/.test(String(error)) && String(error).includes('P9_START_FAILED_CODE EADDRINUSE');
-      if (attempt >= 2 || !lostPort) throw error;
-    }
-  }
-  const desk = async (route, method = 'GET', body) => {
-    const result = await http({
-      socketPath: instance.credentials.socketPath,
-      route,
-      method,
-      headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    let parsed;
-    try { parsed = JSON.parse(result.text); } catch {}
-    return { ...result, body: parsed };
-  };
-  instance.beforeStop(() => desk('/stop-all', 'POST').catch(() => {}));
-  const remote = async (route, { method = 'GET', session, body, headers = {}, omitOrigin = false } = {}) => {
-    const base = {
-      host,
-      ...(omitOrigin ? {} : { origin }),
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      ...(session ? { cookie: 'p9s=' + session.token, 'x-p9-csrf': session.csrf } : {}),
-      ...headers,
-    };
-    const result = await http({ port, route, method, headers: base, body: body === undefined ? undefined : JSON.stringify(body) });
-    let parsed;
-    try { parsed = JSON.parse(result.text); } catch {}
-    return { ...result, body: parsed };
-  };
-  return { ...instance, port, origin, host, desk, remote };
-}
 
 test('tailnetRpId and parsePeerOrigin enforce tailnet PSL and origin rules', () => {
   assert.equal(tailnetRpId('server.tail1234.ts.net'), 'tail1234.ts.net');

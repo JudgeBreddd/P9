@@ -246,6 +246,11 @@ test('chat-events: /next marks a repeat, a command\'s exit and a not-signed-in e
   assert.equal(m[1].steps[0].label, 'exit 2 · Run make');
   assert.deepEqual(m.slice(2).map((x) => [x.divider, !!x.signIn]), [['Codex is not signed in on this computer. Sign in from Settings.', true], ['Something else failed.', false]]);
   assert.deepEqual(m.slice(2).map((x) => x.level), ['error', 'error'], 'an error line is coloured as one');
+  // A program too old for P9 has Update, on the newest such error only; one stored before the wording changed counts too.
+  const old = chat();
+  for (const [at, message] of [[1, 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer. Update it in a terminal: codex update Then try again.'],
+    [2, 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.'], [3, 'Something else failed.']]) applyEvent(old, { conversation: 'c1', type: 'error', data: { message }, at });
+  assert.deepEqual(toMessages(old).map((x) => !!x.tooOld), [false, true, false]);
   applyEvent(s, { conversation: 'c1', type: 'restart-request', data: { reason: 'the new MCP tool' }, at: 5 });
   const asked = toMessages(s).at(-1);
   assert.deepEqual([asked.divider, asked.level, asked.restart], ['The agent asks you to restart P9: the new MCP tool', 'notice', true], 'an agent\'s restart notice has Restart P9');
@@ -547,6 +552,20 @@ test('chat-events: Fork is marked on a reply the agent gave a point for and on t
   // A note under the newest reply starts no turn, and the daemon can still cut there.
   applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'A worker finished.', from: 'p9' }, at: 1 });
   assert.deepEqual(marks(s), [['first', true], ['second', false], ['third', true]], 'a note after the newest reply keeps its Fork');
+  // A daemon that starts a fork from the history where the agent cannot (any): the last reply before each message, whatever the agent.
+  const any = build('any');
+  assert.deepEqual(marks(any), [['first', true], ['second', true], ['third', false]]);
+  applyEvent(any, { conversation: 'c1', type: 'switched', data: { from: 'claude', to: 'codex', mode: 'Ask', by: 'user' }, at: 1, cursor: 8 });
+  assert.deepEqual(marks(end(any)), [['first', true], ['second', true], ['third', true]], 'also above a switch');
+  // Such a fork's line says so, or a later line when the agent refused at its first message; a copied reply keeps its agent's name.
+  const h = chat(); h.agent = 'codex';
+  applyEvent(h, { conversation: 'c1', type: 'user', data: { text: 'one', _meta: { 'p9/fork': true } }, at: 1, cursor: 1 }); applyEvent(h, { conversation: 'c1', type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'first' }, _meta: { 'p9/fork': true, 'p9/by': 'claude' } }, at: 1, cursor: 2 });
+  applyEvent(h, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', history: true }, at: 1, cursor: 3 }); say(h, 'mine', 5);
+  assert.deepEqual(toMessages(h).map((m) => m.author ?? m.origin?.history).filter(Boolean), ['Claude', true, 'Codex']);
+  applyEvent(h, { conversation: 'c1', type: 'from-history', data: { handover: 'x' }, at: 1 });
+  assert.equal(toMessages(h).filter((m) => m.divider).length, 1, 'said once');
+  applyEvent(h, { conversation: 'c1', type: 'from-history', data: { handover: 'x', late: true }, at: 1 });
+  assert.match(toMessages(h).at(-1).divider, /^The agent could not fork its own session, so it got the history above as text/);
   const f = chat();
   applyEvent(f, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', working: true }, at: 1 });
   assert.deepEqual(toMessages(f).map((m) => [m.divider, m.origin]), [['Forked from "Plans".', { id: 'c0', working: true }]]);

@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { REPO } from '../apps/server/anymouse.mjs';
 import { bundleDaemon } from './bundle-daemon.mjs';
+import { carryEditor } from './carry-editor.mjs';
+import { EDITOR_DOWNLOADS } from '../apps/desktop/editor-host.mjs';
 import { pingAddress } from '../apps/desktop/ping.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -70,6 +72,8 @@ await copyFile(nodeLicense, path.join(licenses, 'node-LICENSE'));
 const fonts = Object.keys(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).devDependencies).filter((name) => name.startsWith('@fontsource'));
 for (const font of fonts) await copyFile(path.join(root, 'node_modules', font, 'LICENSE'), path.join(licenses, 'fonts', font.slice(1).replace('/', '-') + '-LICENSE'));
 if (process.env.P9_PREPARE_ONLY === '1') process.exit(0);
+// The x64 server for both: Windows on Arm runs it under emulation (editor-host.mjs EDITOR_DOWNLOADS).
+await carryEditor(build, EDITOR_DOWNLOADS['win32-' + arch]);
 // The daemon's copies of teh.mjs (doctor) and package.json come from .build: electron-builder leaves any file an
 // extraResources entry names out of app.asar, and the app needs both (CI 2026-10-22: "package.json" not found in app.asar).
 const daemonExtra = path.join(build, 'daemon-extra');

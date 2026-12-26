@@ -2,7 +2,7 @@
 // answers 1, or refuses the ask, runs on v1. The fake here speaks recorded v2 shapes as raw JSON-RPC.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { daemon, http, authenticated, root } from './helpers.mjs';
 import { acpAsk, askReason, askText, helloCapabilities, formSpec } from '../apps/server/chat.mjs';
@@ -434,4 +434,29 @@ test('fork: an ACP 2 agent is asked for its fork points, its fork capability is 
   assert.deepEqual((await read.read()).value.result.agentCapabilities.sessionCapabilities.fork, {});
   await write.write({ jsonrpc: '2.0', id: 2, method: 'session/fork', params: { sessionId: 's', cursorId: 'c', cwd: '/w', mcpServers: [{ name: 'p9', command: 'node', args: [], env: [] }] } });
   assert.equal((await sent.read()).value.params.mcpServers[0].type, 'stdio');
+});
+
+test('a Codex command reaches P9 without the shell around it: tool row and approval card show it once', async () => {
+  const toAgent = new TransformStream(), fromAgent = new TransformStream();
+  const p9 = v1Stream({ readable: fromAgent.readable, writable: toAgent.writable });
+  const write = p9.writable.getWriter(), agent = fromAgent.writable.getWriter(), read = p9.readable.getReader();
+  await write.write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities: {} } });
+  await (await toAgent.readable.getReader()).read();
+  agent.write({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 2, info: { name: 'x' }, capabilities: {} } });
+  await read.read();
+  const ask = JSON.parse(await readFile(path.join(root, 'test/fixtures/acp/codex.json'), 'utf8'));
+  const recorded = (Array.isArray(ask) ? ask : ask.lines ?? ask.messages).map((line) => line.msg).find((msg) => msg?.method === 'session/request_permission');
+  assert.match(recorded.params.subject.toolCall.rawInput.command, /^\/bin\/bash -lc '/, 'the recording still has the wrapped command');
+  agent.write(recorded);
+  const { toolCall } = (await read.read()).value.params;
+  assert.equal(toolCall.rawInput.command, 'curl -sI https://example.com');
+  assert.equal(askText(toolCall).input, undefined, 'the card does not repeat its title');
+  let id = 0;
+  for (const [command, want] of [
+    ["/bin/bash -lc 'cat a.md'", 'cat a.md'], ['/usr/bin/zsh -lc pwd', 'pwd'], ['bash -c "echo \\"\\$HOME\\" it\'s"', 'echo "$HOME" it\'s'],
+    ['bash deploy.sh', 'bash deploy.sh'], ['git status', 'git status'], ["ssh host bash -lc 'ls'", "ssh host bash -lc 'ls'"],
+  ]) {
+    agent.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'tool_call_update', toolCallId: 't' + (id += 1), title: "Read file 'a.md'", rawInput: { command, cwd: '/w' } } } });
+    assert.deepEqual((await read.read()).value.params.update.rawInput, { command: want, cwd: '/w' });
+  }
 });

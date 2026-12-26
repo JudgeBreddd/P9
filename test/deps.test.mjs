@@ -185,7 +185,8 @@ test('agentCli: a too-old answer is asked again, a message for the phone has no 
   assert.equal(old.error, 'too-old');
   // What reaches a phone (a chat's error, the phone's sign-in) drops the path; the desktop's message keeps it.
   assert.ok(old.message.includes(' at ' + codex), old.message);
-  assert.equal(pathless(old), old.message.replace(' at ' + codex, ''));
+  assert.equal(pathless(old), old.short, 'the app draws Update beside it: no command');
+  assert.match(old.message, /Update it in a terminal: codex update /, 'p9 doctor and the log keep it');
   assert.ok(!pathless(old).includes(bin), pathless(old));
   await says('0.180.0'); await utimes(codex, mtime, mtime);
   assert.deepEqual(await agentCli('codex', options), { path: codex, version: '0.180.0' }, 'the same mtime and size, a new version');

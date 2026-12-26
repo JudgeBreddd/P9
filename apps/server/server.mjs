@@ -70,6 +70,7 @@ import { linkPreviews } from './link-preview.mjs';
 import { webLink } from '../../packages/protocol/web-link.mjs';
 import { createMachine } from './machine.mjs';
 import { createMachineLinks } from './machine-links.mjs';
+import { createFleetSettings, fleetList } from './fleet-settings.mjs';
 import { createLinkOverSsh } from './link-over-ssh.mjs';
 import { tailnet } from './tailnet.mjs';
 import { sshHosts } from '../desktop/remote.mjs';
@@ -368,6 +369,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     headers.append('vary', 'Accept-Encoding');
     c.res = new Response(gz, { status: res.status, headers });
   });
+  // Same settings on all my machines: a setting this request changed goes to the linked machines at once.
+  api.use('*', async (c, next) => {
+    await next();
+    if (c.req.method !== 'GET' && fleet.on() && fleet.scan()) void links.broadcastSync().catch(() => { /* the next round tries again */ });
+  });
   // F2: health hides the workspace path from phones. Row 24 separately exposes a chat's starting path to authenticated phones.
   // savedWorkspace: the folder the task or unit names, when it was not there at start and this run uses the default (main.mjs).
   // version: the daemon's own; the installed app counts a start healthy only when it matches its own (AU5, rollback.mjs).
@@ -411,6 +417,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // SECURITY.md § A pull request's news. An answered Ask takes the news held for it along.
   const prWake = createPrWake({ db: ledger.db, chat, link: chat.macroLink, find: prReview.find, gate: (id) => mcp.ownerAsks?.gate(id, true) ?? null, askOpen: (id) => Boolean(mcp.ownerAsks?.unanswered(id)) });
   mcp.ownerAsks?.onAnswered((id) => prWake.along(id));
+  // Same settings on all my machines (fleet-settings.mjs): carried by the links' own sync, both ways.
+  let fleetTurn = Date.now(); // counts up at each change another machine made here, so an open window reads its settings again; from the clock, so no start of P9 repeats a count
+  const fleetHas = fleetList({ db: ledger.db, chat, asks: () => mcp.ownerAsks, limitResume: () => mcp.limitResume, prWake, protection: () => protection(), protect: (on) => protect(on) });
+  const fleet = createFleetSettings({ db: ledger.db, self: () => machine.read().id, keys: fleetHas.keys, find: fleetHas.find, changed: () => { fleetTurn++; chat.wakeAll(); } });
+  links.shareSettings(fleet);
   // Alerts on paired devices (SECURITY.md § Alerts): sent only while a device can reach this P9.
   const push = createPush({ db: ledger.db, chat, asks: mcp.ownerAsks, on: () => Boolean(auth) });
   // Dev Focus's second root (threat model row 41): a folder outside the workspace, set only by the desktop (POST /dev/root),
@@ -764,7 +775,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const headCursor = ledger.db.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
   api.get('/chat', (c) => {
     const cursor = Number(headCursor.get().n);
-    return c.json({ cursor, conversations: chat.list().filter((row) => !chat.laneOf(row.id)), lists: chat.lists(c.req.query('lists') === 'fresh') });
+    return c.json({ cursor, conversations: chat.list().filter((row) => !chat.hidden(row.id)), lists: chat.lists(c.req.query('lists') === 'fresh') });
   });
   // Each provider profile's id, name and model names, for New chat in a window whose own P9 is
   // older than /profiles below on this listener.
@@ -795,7 +806,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     // so a screen whose feed now names another knows P9 restarted. health: every reading that went wrong or came back,
     // by name, for /next to say each once (memory-guard.mjs health()).
     const health = memory.health();
-    return reply(c, read.status === 200 ? { ...read, boot: boot.started, github: github.changes(), ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
+    return reply(c, read.status === 200 ? { ...read, boot: boot.started, fleet: fleetTurn, github: github.changes(), ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
   // The slice's memory now and its last 24 h, a reading a minute (memory-guard.mjs), for p9 doctor and a report.
   api.get('/memory', (c) => c.json({ state: memory.state(), history: memory.history() }));
   // P8: a signed-out Codex has no plan figure (its old sessions would show one months old) and is named signed out. Claude
@@ -1301,13 +1312,16 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // unless it is still that one, so Settings' put-back (security.mjs changeFree) never undoes a newer change from another
   // device or switch. Same on POST /agent-lock (chat.mjs setLock).
   let protectRev = randomUUID();
+  const protect = (on) => {
+    ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('file-protection', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off');
+    setProtection(on); protectRev = randomUUID();
+  };
   api.get('/file-protection', (c) => c.json({ on: protection(), rev: protectRev }));
   api.post('/file-protection', async (c) => {
     const body = await json(c), { on, rev, ...rest } = body && typeof body === 'object' ? body : {};
     if (typeof on !== 'boolean' || Object.keys(rest).length || (rev !== undefined && typeof rev !== 'string')) return c.json({ error: 'request-refused' }, 400);
     if (rev !== undefined && rev !== protectRev) return c.json({ on: protection(), rev: protectRev });
-    ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('file-protection', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off');
-    setProtection(on); protectRev = randomUUID();
+    protect(on);
     return c.json({ on: protection(), rev: protectRev });
   });
   // Bento's board needs the settings: with none, it answers 503 as every Mission route does.
@@ -1371,6 +1385,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'), actor(c))));
   api.post('/machines/links/requests/:id/cancel', async (c) => reply(c, await links.cancelRequest(c.req.param('id'))));
   api.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'), actor(c))));
+  // The switch and what only a window keeps (WINDOW). { on } is the user's switch; { window: { name.. } } a window's own values.
+  const fleetNow = () => ({ on: fleet.on(), window: fleetHas.window() });
+  api.get('/machines/links/settings', (c) => c.json(fleetNow()));
+  api.post('/machines/links/settings', async (c) => {
+    const body = await json(c), key = body && typeof body === 'object' && Object.keys(body).join();
+    if (key === 'on') {
+      if (body.on === true && !links.list().links.length) return c.json({ error: 'no-links' }, 409);
+      const { status, ...done } = fleet.turn(body.on);
+      if (status !== 200) return c.json(done, status);
+      void links.broadcastSync();
+    } else if (key !== 'window' || !fleetHas.setWindow(body.window)) return c.json({ error: 'request-refused' }, 400);
+    return c.json(fleetNow());
+  });
   api.post('/machines/links/sync', async (c) => { await links.broadcastSync(); return c.json({ ok: true }); });
   app.route('/', api);
 
@@ -1424,6 +1451,14 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // a machine was off or unreachable still arrives (a change here also pushes at once, through onDeviceChange).
   const linkSync = () => { void links?.broadcastSync().catch(() => { /* the next round tries again */ }); };
   archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
+  // While settings are shared, sooner: a machine that was asleep follows within 30 s, and one no other can call (it has no
+  // address of its own) asks every 10. A change some other way than a request (POST below) is found here too.
+  let fleetTick = 0, fleetBusy = false;
+  archiveTimers.push(setInterval(() => {
+    if (fleetBusy || !fleet.on() || !(fleet.scan() || !remote?.origin || ++fleetTick % 3 === 0)) return;
+    fleetBusy = true;
+    void links.broadcastSync().catch(() => { /* the next round tries again */ }).finally(() => { fleetBusy = false; });
+  }, Math.min(10_000, P9_LINK_SYNC_MS)));
   archiveTimers.forEach((timer) => timer.unref());
   server.on('close', () => { archiveTimers.forEach(clearTimeout); memory.close(); push.stop(); });
   // The phone listener: made here, bound on 127.0.0.1 by main.mjs (the start-up flags) or address.mjs. It opens and closes
