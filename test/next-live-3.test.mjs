@@ -1189,7 +1189,9 @@ test('/next: a live preview is a full-height tab with the desktop view over its 
   assert.ok(await page.evaluate(() => window.asks.some(a => a.url === 'http://localhost:9000/' && a.reload)), 'the new address is loaded');
   assert.equal((await last()).visible, false, 'a refused page leaves no view over the panel');
   await side.getByRole('tab', { name: 'Docs' }).press('Delete');
-  await side.getByRole('tab', { name: 'Serve', selected: true }).waitFor();
+  await side.getByRole('tab', { name: 'Files', selected: true }).waitFor();
+  await side.getByRole('tab', { name: 'Serve' }).click();
+  await panel.waitFor();
   await side.getByRole('tab', { name: 'Serve' }).press('Delete');
   await ended();
   // No room for the side panel: the card, at the top of the stack, so a stack scrolled down to its last macro comes up to show it.

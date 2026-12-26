@@ -334,9 +334,7 @@ test('Server mode macro preview in the window: the saved address through the pro
   if (process.env.CI !== 'true') console.log('P9_SHOT macro-preview-remote-phone ' + (await page.screenshot()).toString('base64'));
   await size(1400, 900);
   await page.waitForFunction(() => innerWidth === 1400, null, { timeout: 10000 });
-  // The phone layout has no preview, so the view closed at 390. With the room back its tab is there again; the macro row opens it too.
-  await cardsOn(page);
-  await page.locator(`[data-macro-id="${macro}"] [data-slot="macro-preview"]`).click({ timeout: 30000 });
+  // The phone layout has no preview, so the view closed at 390. With the room back its tab is there again, and loads it.
   await until(async () => (await view()) === url, 'the preview did not open again at 1400');
   await app.evaluate(({ webContents }, u) => webContents.getAllWebContents().find(w => w.getURL().startsWith(u)).executeJavaScript('location.href = "/go"; 1'), url);
   await until(async () => (await view()) === url + 'landed', 'an absolute redirect back to the saved address was blocked');
