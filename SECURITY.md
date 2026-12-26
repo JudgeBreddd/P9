@@ -1721,6 +1721,8 @@ Every chat has one notes file that its own agent keeps, so a compaction or a new
   scan it.
 - **What P9 writes.** The empty outline when the file is missing, and `notes/.earlier/<chat id>.md`, the last version that
   said something, in case an agent empties its own. It never edits or cuts the file, and it makes no AI call for any of this.
+- **After a compaction.** An agent that reports it (Claude Code, Codex) is told to read its file. Antigravity does not report
+  it, so there only the instructions say so.
 - **Failures.** A missing, read-only, unreadable, huge or broken file, or a link in its place, is logged by its error code and
   the message goes on without notes.
 - **How long it lives.** Archiving keeps it. Deleting the chat deletes the file and the earlier copy; what a stop in between
