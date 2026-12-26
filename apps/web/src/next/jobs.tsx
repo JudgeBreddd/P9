@@ -3,6 +3,7 @@
 // it was set up with, and sends its prompt there as the person's own. NextApp loads it lazily. The daemon keeps and
 // sends them (delegate.mjs jobs, schedules.mjs) and checks every field again.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle } from "@/components/ui/popover"
 import { Input } from "@/components/ui/input"
@@ -36,6 +37,7 @@ export default function Jobs({ store, projects: all, project, close }: { store: 
   // The form: null shows the list; "new" or the job being edited.
   const [form, setForm] = React.useState<Job | "new" | null>(null)
   const [text, setText] = React.useState("")
+  useCantKeep(form && text !== (form === "new" ? "" : form.text) ? "the scheduled job you are writing" : null)
   const [proj, setProj] = React.useState("")
   const [at, setAt] = React.useState("")
   const [every, setEvery] = React.useState(0)
