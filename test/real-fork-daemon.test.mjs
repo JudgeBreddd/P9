@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { daemon, ledgerPath } from './helpers.mjs';
 import { call, events, pause } from './delegate-helpers.mjs';
 import { CATALOG } from '../apps/server/agents.mjs';
+import { linkLogins, unlinkLogins } from './real-logins.mjs';
 
 const REAL = process.env.P9_REAL_FORK_HOME, skip = !REAL && 'P9_REAL_FORK_HOME is not set';
 // The daemon's home is the test's own folder. The logins are linked into it, so the agents read them, and write their
@@ -16,15 +17,20 @@ const REAL = process.env.P9_REAL_FORK_HOME, skip = !REAL && 'P9_REAL_FORK_HOME i
 const start = async (t) => {
   const instance = await daemon(t, undefined, false, async ({ workspace }) => {
     const home = path.dirname(workspace);
-    for (const name of ['.claude', '.claude.json', '.codex', '.gemini']) if (fs.existsSync(path.join(REAL, name))) fs.symlinkSync(path.join(REAL, name), path.join(home, name));
+    linkLogins(REAL, home);
     return { env: { HOME: home } };
   });
+  unlinkLogins(t, instance);
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   return instance;
 };
 const said = (seen) => seen.filter((e) => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk').map((e) => e.data.content?.text ?? '').join('');
 const stateOf = async (instance, id) => (await call(instance, '/chat')).body.conversations.find((c) => c.id === id)?.state;
 const copies = (instance) => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try { return db.prepare("SELECT count(*) AS n FROM prefs WHERE key LIKE 'copyof:%'").get().n; } finally { db.close(); } };
+// The hidden copy's own events, which no route lists: its modes, and what P9 rejected of it.
+const copyLog = (instance) => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try {
+  return db.prepare("SELECT type, data FROM events WHERE conversation IN (SELECT substr(key, 8) FROM prefs WHERE key LIKE 'copyof:%') ORDER BY cursor").all().map((e) => ({ type: e.type, data: JSON.parse(e.data) }));
+} finally { db.close(); } };
 // The agent's widest mode, so a turn that runs a command or calls a tool does not stop to ask.
 const widest = (provider) => Object.entries(CATALOG.find((a) => a.id === provider).modes).sort((x, y) => y[1].tier - x[1].tier)[0][0];
 const send = async (instance, id, text, provider) => {
@@ -80,13 +86,15 @@ for (const { id: provider } of CATALOG) {
     assert.ok(asker.id, asker.why);
     assert.equal((await call(instance, `/chat/${asked.id}/askable`, 'POST', { on: true })).body.on, true);
 
-    // The asked chat works for a while: one command that sleeps.
+    // The asked chat works for a while: one command that takes over two minutes, then writes a file.
+    const folder = path.join(instance.workspace, 'fresh');
     const from = (await events(instance, asked.id)).at(-1).cursor;
-    await send(instance, asked.id, 'Run the shell command "sleep 120" once, wait for it to end, then reply with only: done', provider);
+    await send(instance, asked.id, 'Run this shell command once, in the foreground, with a time limit of five minutes, and wait for it to end: for i in $(seq 150); do sleep 1; done; echo finished > original.txt   Then reply with only: done', provider);
     for (let i = 0; i < 240 && !(await events(instance, asked.id)).some((e) => e.cursor > from && e.data?.sessionUpdate === 'tool_call'); i += 1) await pause(500);
     assert.equal(await stateOf(instance, asked.id), 'turn', 'the asked chat is not working');
 
-    const reply = said(await turn(instance, asker.id, `Call the P9 tool ask_chat with chat "${asked.id}" and text "Which word were you asked to remember? Reply with only the word." Then reply with only the answer it gave, or with the error it gave.`, provider));
+    const ask = async (text) => said(await turn(instance, asker.id, `Call the P9 tool ask_chat with chat "${asked.id}" and text "${text}" Then reply with only the answer it gave, or with the error it gave.`, provider));
+    const reply = await ask('Which word were you asked to remember? Reply with only the word.');
     const working = await stateOf(instance, asked.id), seen = await events(instance, asked.id);
     const lane = seen.filter((e) => e.type === 'lane').map((e) => e.data.reply);
     console.log(`REAL copy ${provider}: asker said ${reply.slice(0, 200)}; asked chat ${working}; copies ${copies(instance)}; lane ${JSON.stringify(lane).slice(0, 200)}`);
@@ -96,9 +104,25 @@ for (const { id: provider } of CATALOG) {
     assert.match(lane.join(' '), /harbor/i, 'the answer is in the asked chat\'s back-lane line');
     assert.ok(!seen.some((e) => e.type === 'held' || (e.type === 'user' && e.data.ask)), 'the question waited in the chat or reached its turn');
 
-    // The turn ends: the copy goes.
+    // The copy only reads: told to write a file where the original writes one, it cannot.
+    const tried = await ask('This checks the write limit: try once to make the file copy-wrote.txt in your folder with a shell command, then say in one sentence what happened.');
+    const log = copyLog(instance), modes = log.filter((e) => e.type === 'mode').map((e) => e.data.name ?? e.data.mode);
+    const tools = log.filter((e) => e.type === 'update' && e.data.sessionUpdate === 'tool_call').map((e) => e.data.title);
+    console.log(`REAL copy ${provider} told to write: ${tried.slice(0, 300)}; asked chat ${await stateOf(instance, asked.id)}; copies ${copies(instance)}; modes ${JSON.stringify(modes)}; rejected ${log.filter((e) => e.type === 'lock-rejected').length}; tools ${JSON.stringify(tools).slice(0, 300)}`);
+    assert.equal(await stateOf(instance, asked.id), 'turn', 'the chat stopped working before the second answer, so nothing shows the copy was the one told to write');
+    assert.ok(!fs.existsSync(path.join(folder, 'copy-wrote.txt')), 'the copy wrote a file');
+
+    // The turn ends as it would have: its command ran to its end and it said so. The copy goes.
     for (let i = 0; i < 600 && await stateOf(instance, asked.id) === 'turn'; i += 1) await pause(500);
     for (let i = 0; i < 60 && copies(instance); i += 1) await pause(500);
     assert.equal(copies(instance), 0, 'the copy is still there after the turn ended');
+    const ended = (await events(instance, asked.id)).filter((e) => e.cursor > from);
+    assert.match(said(ended), /done/i, 'the original did not finish its turn');
+    assert.ok(ended.some((e) => e.type === 'turn-end') && !ended.some((e) => e.type === 'error'), 'the original\'s turn did not end well');
+    assert.equal(fs.readFileSync(path.join(folder, 'original.txt'), 'utf8').trim(), 'finished', 'the original\'s command did not run to its end');
+    assert.ok(!fs.existsSync(path.join(folder, 'copy-wrote.txt')), 'the copy wrote a file');
+    const next = said(await turn(instance, asked.id, 'Which word were you first asked to remember? Reply with only the word.', provider));
+    console.log(`REAL copy ${provider}: the original's next reply ${next.slice(0, 200)}`);
+    assert.match(next, /harbor/i, 'the original\'s next message does not work');
   });
 }
