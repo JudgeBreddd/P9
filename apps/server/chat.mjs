@@ -28,6 +28,7 @@ export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because ma
   + 'large can slow this Mac down and make P9 stop answering. Watch it in Activity Monitor, and press Stop on the chat to end it.';
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
+import { createChatNotes } from './chat-notes.mjs';
 import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
 import { createProjects, IN_P9 } from './projects.mjs';
@@ -1526,6 +1527,39 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A worker's notes file, found from its stored parent and key (a worker without a key: its chat ID), never from a request.
   const notesOf = (id) => { const c = row(id); return c?.parent && ID.test(c.parent) ? { lead: c.parent, name: `notes/${c.key ?? id}.md` } : null; };
   const lineOf = (id) => { const at = notesOf(id), file = at && sprintFiles.fileOf(at.lead, at.name); return file ? notesLine(file) : null; };
+  // Every chat's notes file and its reminders (chat-notes.mjs).
+  const chatNotes = createChatNotes({
+    home: (ownership || state) && path.join(ownership || state, 'projects'), db,
+    worker: (id) => { const at = notesOf(id); return at && { make: () => sprintFiles.ensureWorker(at.lead, row(id).key ?? id, false) }; },
+    skip: (id) => !row(id) || api.hidden(id) || copyOf(id) !== null,
+    canWrite: (id) => { const session = live.get(id); return !locked && !!session && tierOf(session.provider, session.mode) > 0; },
+    tell: async (id, text, now) => {
+      if (waitingFor(id).some((n) => n.text === text)) return;
+      const body = { text };
+      notes.set(body, noteCount += 1); senders.set(body, 'p9');
+      const sent = now ? await steer(id, body, []).catch(() => null) : null;
+      if (sent?.status !== 202 && row(id)) park(id, body, true);
+    },
+    untell: (id, text) => { const left = waitingFor(id).filter((n) => n.text !== text); if (left.length !== parked.get(id).length) { parked.set(id, left); keepWaiting(id, left); } },
+  });
+  // The agent is told once a compaction is done, not as it starts: at its completed status, or at the turn's end when the
+  // agent sent none. A typed /compact is a turn of its own with nothing to go on with, so the line waits for the next message.
+  const notesUpdate = (session, id, update) => {
+    const kind = update?.sessionUpdate;
+    if (kind === 'usage_update') {
+      const share = update.size > 0 ? update.used / update.size : 0;
+      if (share < 0.5) session.notesFull = false;
+      else if (!session.notesFull && !session.squeezing) session.notesFull = chatNotes.full(id, share);
+      return;
+    }
+    const key = kind === 'compaction_update' ? update.compactionId : (kind === 'tool_call' && update.title === 'Compact conversation') || (kind === 'tool_call_update' && update.toolCallId === session.squeezing) ? update.toolCallId : null;
+    if (typeof key !== 'string' || key === session.squeezed) return;
+    session.squeezing = update.status === 'failed' ? null : key;
+    if (update.status === 'completed') notesSqueezed(session, id, !session.typedCommand);
+  };
+  const notesSqueezed = (session, id, now) => { session.squeezed = session.squeezing; session.squeezing = null; session.notesFull = false; chatNotes.compacted(id, now); };
+  const notesEnded = (id, turn, solo) => { const session = live.get(id); if (session?.squeezing) notesSqueezed(session, id, false); if (!solo) chatNotes.ended(id); };
+  turnEndedHooks.add(notesEnded); turnFailedHooks.add(notesEnded);
   // A compaction the agent reports (sprint spec D4): a worker is told its notes path again, with its next message from
   // its lead, once per compaction. P9 does not ask for compaction_update, so the Claude and Codex adapters send a
   // "Compact conversation" tool call instead; both are read. A start block still unsent already has the line.
@@ -2748,6 +2782,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
         compacted.seen(session, conversation.id, update);
         compacted(session, conversation.id, update);
+        notesUpdate(session, conversation.id, update);
         if (repeated(session, update)) return;
         const g = goalSaid(update);
         if (g !== undefined) { goals.set(conversation.id, g); session.goalHeld = !!g; } // O265: this run's agent has it (api.setGoal)
@@ -2844,13 +2879,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // And its temp folder, so writing there never asks (the agent is told to use it).
         // The chat's git repository, when the user set one other than its folder: given to the agent and told with the temp folder.
         const repo = await repoDir(conversation.id);
-        const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : []), ...(repo ? [repo] : [])] } : {};
+        // Its notes file, told and given to the agent (chat-notes.mjs).
+        const noted = chatNotes.text(conversation.id);
+        const extra = attachDir ? { additionalDirectories: [filesOf(conversation.id), ...(tmp ? [tmp] : []), ...(repo ? [repo] : []), ...(noted && chatNotes.folder(conversation.id) ? [chatNotes.folder(conversation.id)] : [])] } : {};
         // A set folder that is gone, or one cleared while stopped, is told too: a resumed history names the old one.
         const gone = !repo && (repoOf(conversation.id) !== null || repoCleared.delete(conversation.id));
-        const told = [api.front(conversation.id) && api.capcomPrompt('front'), api.laneOf(conversation.id) && api.capcomPrompt('lane'), tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED].filter(Boolean).join('\n');
+        const told = [api.front(conversation.id) && api.capcomPrompt('front'), api.laneOf(conversation.id) && api.capcomPrompt('lane'), tmp && tmpText(tmp, !!pool), repo ? repoText(repo) : gone && CLEARED, noted].filter(Boolean).join('\n');
         // The temp folder is told through the connection (ACP systemPrompt, append) when the agent takes it; else once, in its first prompt.
-        if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
-        else if (told) session.tmpNote = told;
+        if (told && init.agentCapabilities?.sessionCapabilities?.systemPrompt) {
+          extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
+          // An agent keeps the system prompt a session was made with, so a session made without these notes is told in a message.
+          if (noted && chatNotes.owed(conversation.id, noted)) session.tmpNote = noted;
+        } else if (told) session.tmpNote = told;
         // A chat with a mode of its own (a resume, a fork) starts in P9's, quietly, and carry then asks for the chat's.
         // Refused, only a chat that goes on in another mode does: carry asks for that one, and the agent must name it. An
         // agent that is signed out says so instead (agentError).
@@ -2910,7 +2950,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           }
           // A fork an older P9 kept has no text with it: its own copied events are the same history.
           const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
-          created ??= await bounded(session.agent.newSession(start));
+          if (!created) {
+            created = await bounded(session.agent.newSession(start));
+            if (noted && extra.systemPrompt) { chatNotes.made(conversation.id, noted); session.tmpNote = null; }
+          }
           session.sessionId = created.sessionId;
           if (pool && session.stopping) await closeLate();
           if (pool) joinPool(pool, session);
@@ -3162,6 +3205,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     tellOnce();
     if (held?.length) crashAt('steer-taken');
     emit(id, 'user', user());
+    if (!senders.has(body)) chatNotes.heard(id);
     // CP8: Codex started a turn of its own that P9 never prompted, so no end comes for it. ponytail: it is taken as
     // ended after 10 s with no update from the agent and no tool call open.
     if (result.outcome === 'startedNewTurn' && !session.ghost) session.ghost = setTimeout(function ended() {
@@ -3389,6 +3433,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
       try { dropTmp(id); } catch {} // #633: a folder left behind never fails the delete
+      chatNotes.remove(id);
       if (imageDir) for (const hash of unused) if (/^[0-9a-f]{64}$/.test(hash)) for (const ext of new Set(Object.values(EXT))) rmSync(path.join(imageDir, hash + ext), { force: true });
       return usage;
     } });
@@ -4048,6 +4093,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
       // answers another chat, nor in front of a slash command (an adapter reads one only from the first text): they wait for the
       // chat's own next message.
+      if (!solo && !bare && !senders.has(body)) chatNotes.heard(id);
+      session.typedCommand = bare || TYPED_COMMAND.test(body.text.trimStart());
       let told = solo || bare || (!fromFor(body, id) && /^\/[\w-]+(\s|$)/.test(body.text.trimStart())) ? [] : waitingFor(id).splice(0);
       if (told.length) keepWaiting(id);
       const cutLine = bare ? null : takeCut(id);
@@ -4809,6 +4856,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('prompt:' + kind, text);
       return api.frontSetting();
     },
+    // Settings > Chats: the notes every chat keeps, their switch and the instructions as sent.
+    notesSetting: () => chatNotes.setting(),
+    setNotes: (body) => (chatNotes.save(body) ? chatNotes.setting() : refused(400, 'request-refused')),
     frontSetting() { return { on: api.frontOn(), wake: api.frontWakes(), name: FRONT_NAME, open: api.openFront(),
       prompts: Object.fromEntries(Object.keys(PROMPTS).map((k) => [k, { text: api.capcomPrompt(k), shipped: PROMPTS[k], changed: api.capcomPrompt(k) !== PROMPTS[k] }])) }; },
     handedOff,
@@ -5107,7 +5157,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     stopAll,
     projects,
     ...(() => {
-      const move = createMove({ db, ledger, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose, owed: handoverDue,
+      const move = createMove({ db, ledger, chatNotes, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose, owed: handoverDue,
         idleDone: (id) => (idling.has(id) ? stops.get(id)?.catch(() => {}) : undefined) });
       // O48: the key does not travel, so a profile chat stays on this computer.
       const PROFILE = 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.', keyed = (id) => ID.test(id) && profileOf(id);
@@ -5182,6 +5232,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
   };
   try { sweepTmp(); } catch {} // #633: never stops P9 starting
+  chatNotes.sweep((id) => !!row(id));
   try { sweepStages(); } catch {} // never stops P9 starting either
   setInterval(() => { try { sweepTmp(); } catch {} try { sweepStages(); } catch {} },process.env.P9_TEST_HOME && Number(process.env.P9_TMP_SWEEP_MS) > 0 ? Number(process.env.P9_TMP_SWEEP_MS) : 60 * 60 * 1000).unref(); // tests: sooner
   return api;

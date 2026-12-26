@@ -37,6 +37,7 @@ export const NEXT_ACTIONS = [
   'front',
   'frontSetting',
   'nextMessage',
+  'chatNotes',
   'events',
   'search',
   'notes',
@@ -308,6 +309,8 @@ export const chatRoutes = (AGENT_IDS) => {
     frontSetting: ({ on, wake, prompt, text }) => (typeof on === 'boolean' ? ['POST', '/front/setting', { on }]
       : typeof wake === 'boolean' ? ['POST', '/front/setting', { wake }]
       : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
+    // The notes every chat keeps: {} reads the setting, anything else saves it (the daemon checks the shape).
+    chatNotes: body => !Object.keys(body).length ? ['GET', '/chat-notes'] : ['POST', '/chat-notes', body],
     // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).
     nextMessage: body => !Object.keys(body).length ? ['GET', '/next-message'] : ['POST', '/next-message', body],
     // Resume chats when usage resets: {} reads the switch, on saves it; and one chat's own buttons.

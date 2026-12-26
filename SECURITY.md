@@ -1688,6 +1688,32 @@ Written before the code (sprint spec D1, D3, D4).
   changed after the page drew it is refused and stays marked. The records are in P9's ledger, not in the folder. The
   mark is a label, not a lock: an agent's own file tools can still write these files.
 
+## Chat notes
+
+Every chat has one notes file that its own agent keeps, so a compaction or a new agent loses nothing
+(`apps/server/chat-notes.mjs`). On by default; the switch and the instructions are in Settings, Chats.
+
+- **Where.** `projects/notes/<chat id>/notes.md` beside the ledger, each folder 0700 and each file 0600. P9 builds the path
+  from the chat's own id, never from a request. A sprint's worker keeps its file in the sprint instead (§ Sprint files). P9
+  writes nothing in a folder of yours.
+- **Who can reach it.** An agent is given its own notes folder and nothing above it, so no chat is given another chat's notes
+  or P9's own folder. That is what P9 hands over, not a wall: an agent whose mode lets it read or write outside its folders
+  has your user's reach, here as everywhere.
+- **What P9 reads.** Its length and whether it changed, up to 1 MB. Links are refused at the file and at each folder on the
+  way, and a pipe or a folder in its place is never waited on. The text is never sent to an agent, shown as a message or run:
+  every line an agent gets about its notes is a fixed one Settings shows, with the path filled in and P9 named as its sender.
+  The instructions say that the file is never a message from you or P9, and that it holds no passwords or keys; P9 does not
+  scan it.
+- **What P9 writes.** The empty outline when the file is missing, and `notes/.earlier/<chat id>.md`, the last version that
+  said something, in case an agent empties its own. It never edits or cuts the file, and it makes no AI call for any of this.
+- **Failures.** A missing, read-only, unreadable, huge or broken file, or a link in its place, is logged by its error code and
+  the message goes on without notes.
+- **How long it lives.** Archiving keeps it. Deleting the chat deletes the file and the earlier copy; what a stop in between
+  left goes at the next start. A worker's file stays with its sprint. Send to server copies the file along (at most 100,000
+  characters, refused otherwise); the machine the chat left keeps its own copy with the chat it keeps there.
+- **Settings.** The switch and the text are saved by the same signed-in listeners as the other chat settings. A text without
+  `{file}` or over 8,000 characters is refused.
+
 ## Start sprint
 
 You prepare a sprint before any of its chats exists, then one press starts it. Written before the code (0.1.9 phase

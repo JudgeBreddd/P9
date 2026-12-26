@@ -24,7 +24,7 @@ test('Sprint files: fixed names only, no links, whole writes, made once and neve
   assert.match(files.read(LEAD, 'sprint.md'), /^# Plan\n\nGoal:[\s\S]*## Items[\s\S]*## What I will need from you/);
   const notes = files.ensureWorker(LEAD, 'w1');
   assert.equal(notes, path.join(home, LEAD, 'notes', 'w1.md'));
-  assert.match(fs.readFileSync(notes, 'utf8'), /^## Now\nDoing:\nNext:\nBlocked on:\nNot yet checked:\n\n## Log\n$/);
+  assert.match(fs.readFileSync(notes, 'utf8'), /^## Goal\n\n## Now\nDoing:\nNext:\n\n## Waiting on\n(?![^]*## Log)/);
   assert.equal(files.read(LEAD, 'roles/w1.instructions.md'), '');
   // Made once: an edit stays.
   assert.equal(files.write(LEAD, 'sprint.md', 'mine'), true);
@@ -142,7 +142,7 @@ test('Sprint files: open_chat makes the plan and a keyed worker\'s files; rules.
   const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
   // No instructions yet: the first message carried the rules and the notes path, after them, and the agent saw only "hello".
   assert.equal(log().length, 1);
-  assert.match(log()[0], /^\[P9: sprint rules[\s\S]*\]\n\n\[P9: your notes file is [^\n]*notes[\\/]w1\.md\. Keep its Now block current/);
+  assert.match(log()[0], /^\[P9: sprint rules[\s\S]*\]\n\n\[P9: your notes file is [^\n]*notes[\\/]w1\.md\. Keep only what is true now in it/);
   assert.ok(!log()[0].includes('your instructions'));
   assert.equal((await a.done(first.chat)).last, 'echo:hello');
   // set_rules writes rules.md; an edit of rules.md is what the next message carries, with this worker's role rules.

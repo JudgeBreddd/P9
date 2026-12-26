@@ -193,23 +193,26 @@ const FRONT = {
   changed: 'Differs from the shipped prompt.',
 }
 type Prompt = { text: string; shipped: string; changed: boolean }
-// One prompt's button and its popover: the text to edit, Save, and Reset to the shipped one.
-function PromptEdit({ kind, name, prompt, save }: { kind: string; name: string; prompt: Prompt; save: (kind: string, text: string | null) => Promise<boolean> }) {
+// One prompt's button and its popover: the text to edit, Save, and Reset to the shipped one. bad: why a text can't be saved.
+function PromptEdit({ kind, label, reach, prompt, save, max = 20000, bad, children }: { kind: string; label: string; reach: string; prompt: Prompt; save: (kind: string, text: string | null) => Promise<boolean>; max?: number; bad?: (text: string) => string; children?: React.ReactNode }) {
   const [open, setOpen] = React.useState(false), [text, setText] = React.useState(prompt.text), [busy, setBusy] = React.useState(false)
   React.useEffect(() => { if (open) setText(prompt.text) }, [open, prompt.text])
   const go = async (t: string | null) => { setBusy(true); const ok = await save(kind, t); setBusy(false); if (ok) setOpen(false) }
+  const wrong = bad?.(text)
   return (
     <Popover open={open} onOpenChange={(o) => { if (!busy) setOpen(o) }}>
       <PopoverTrigger render={<Button type="button" variant="outline" size="xs" data-slot="settings-front-prompt" data-prompt={kind} />}>
-        {FRONT.prompts[kind](name)}{prompt.changed && " (edited)"}
+        {label}{prompt.changed && " (edited)"}
       </PopoverTrigger>
       <PopoverContent align="start" data-slot="front-prompt-pop" className="w-[min(36rem,calc(100vw-2rem))] gap-2 p-2">
-        <p className="text-xs text-muted-foreground">{FRONT.reach[kind](name)}{prompt.changed && ' ' + FRONT.changed}</p>
-        <Textarea rows={14} value={text} maxLength={20000} aria-label={FRONT.prompts[kind](name)} onChange={(e) => setText(e.target.value)} className="min-h-40 font-mono text-xs" />
+        <p className="text-xs text-muted-foreground">{reach}{prompt.changed && ' ' + FRONT.changed}</p>
+        <Textarea rows={14} value={text} maxLength={max} aria-label={label} onChange={(e) => setText(e.target.value)} className="min-h-40 font-mono text-xs" />
+        {wrong && <p role="alert" className="text-xs text-destructive">{wrong}</p>}
+        {children}
         <div className="flex justify-end gap-1.5">
           <Button type="button" variant="ghost" size="xs" disabled={busy || (!prompt.changed && text === prompt.shipped)} data-slot="front-prompt-reset" onClick={() => go(null)}>Reset to default</Button>
           <Button type="button" variant="ghost" size="xs" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
-          <Button type="button" size="xs" disabled={busy || !text.trim() || text === prompt.text} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
+          <Button type="button" size="xs" disabled={busy || !!wrong || !text.trim() || text === prompt.text} data-slot="front-prompt-save" onClick={() => go(text)}>Save</Button>
         </div>
       </PopoverContent>
     </Popover>
@@ -237,10 +240,43 @@ function Front() {
   return <>
     {front && <div data-slot="settings-front"><Box title={front.name} note={FRONT.front(front.name)} on={front.on} busy={false} change={(on) => turn({ on })} />
       {front.wake !== undefined && <Box title={`Let ${front.name} wake stopped chats`} note={FRONT.wake(front.name)} on={front.wake} busy={false} change={(wake) => turn({ wake })} />}
-      {front.prompts && <div className="flex flex-wrap gap-1.5 px-3 pb-2">{Object.entries(front.prompts).map(([k, p]) => <PromptEdit key={k} kind={k} name={front.name} prompt={p} save={savePrompt} />)}</div>}
+      {front.prompts && <div className="flex flex-wrap gap-1.5 px-3 pb-2">{Object.entries(front.prompts).map(([k, p]) => <PromptEdit key={k} kind={k} label={FRONT.prompts[k](front.name)} reach={FRONT.reach[k](front.name)} prompt={p} save={savePrompt} />)}</div>}
     </div>}
     {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
   </>
+}
+
+// The notes file every chat's agent keeps (the daemon's GET and POST /chat-notes): its switch, and every line P9 adds for it.
+const KEEP = {
+  on: "Each chat's agent keeps one short file of what is true now: the goal, what is next, what you decided. After its context is compacted, or when a new agent takes over, it reads that file. P9 makes no AI call for it and writes nothing in your folders. Off: no new files and no reminders. Files already made stay, and a chat already told may go on with its own.",
+  text: 'What every chat is told',
+  reach: "Added to each chat's instructions. {file} stands for the chat's own notes file. An edit reaches a chat at its next start.",
+  noFile: "This text can't be saved without {file}: the agent would not know which file is its own.",
+  lines: 'P9 also sends these, each only when it is true:',
+  none: 'Keep notes for every chat: the P9 this window is on does not have it yet.',
+  failed: 'Keep notes for every chat: P9 did not answer. Open Settings again to retry.',
+}
+type Keep = Prompt & { on: boolean; lines: string[]; max: number }
+const keepCall = (body: { on?: boolean; text?: string | null } = {}): Promise<any> => ownCall("chatNotes", body)
+function KeepNotes() {
+  const [keep, setKeep] = React.useState<Keep | null>(null), [note, setNote] = React.useState("")
+  React.useEffect(() => {
+    keepCall().then((r: any) => { if (r?.status === 200) setKeep(r.body); else setNote(r?.status === 404 ? KEEP.none : KEEP.failed) }, () => setNote(KEEP.failed))
+  }, [])
+  const change = async (body: { on?: boolean; text?: string | null }) => {
+    const r = await keepCall(body).catch(() => null), ok = r?.status === 200
+    if (ok) { setKeep(r.body); setNote("") } else setNote(CHATS.notSaved)
+    return ok
+  }
+  return <div data-slot="settings-notes">
+    <Box title="Keep notes for every chat" note={KEEP.on} on={keep?.on === true} busy={keep === null} change={(on) => change({ on })} />
+    {keep?.on && <div className="px-3 pb-2">
+      <PromptEdit kind="notes" label={KEEP.text} reach={KEEP.reach} prompt={keep} max={keep.max} save={(_, text) => change({ text })} bad={(text) => (text.includes("{file}") ? "" : KEEP.noFile)}>
+        <div data-slot="notes-lines" className="text-xs text-muted-foreground">{KEEP.lines}<ul className="list-disc pl-4">{keep.lines.map((line) => <li key={line}>{line}</li>)}</ul></div>
+      </PromptEdit>
+    </div>}
+    {note && <Note alert={note === CHATS.notSaved}>{note}</Note>}
+  </div>
 }
 
 type Archive = { hours: number; choices: number[]; days?: number; dayChoices?: number[]; archived?: number }
@@ -309,6 +345,7 @@ function Chats() {
       </Row>
       <LimitResume />
       <NextMessage />
+      <KeepNotes />
       <Asks />
       <Workers />
       <Front />
