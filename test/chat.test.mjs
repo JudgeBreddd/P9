@@ -823,6 +823,7 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   const b64 = (text) => Buffer.from(text).toString('base64');
   const attachments = path.join(instance.directory, '.local', 'state', 'p9-foundation', 'attachments'), mine = path.join(attachments, id);
   const tmp = path.join(path.dirname(attachments), 'tmp', id.replace(/-/g, '').slice(0, 12)); // #633: its temp folder too
+  const notes = path.join(path.dirname(attachments), 'projects', 'notes', id); // and its own notes folder, no other chat's
   const send = (chat, body) => json(call(instance, `/chat/${chat}/prompt`, 'POST', { text: '', ...body }));
   assert.equal((await send(id, { text: 'take', files: [{ name: 'notes.txt', data: b64('hello') }, { name: 'empty.bin', data: '' }] })).status, 202);
   let { hit, seen, cursor } = await until(instance, said(id, 'echo:'));
@@ -831,7 +832,7 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   assert.equal(await readFile(path.join(mine, 'notes.txt'), 'utf8'), 'hello');
   if (process.platform !== 'win32') assert.deepEqual([(await stat(mine)).mode & 0o777, (await stat(path.join(mine, 'notes.txt'))).mode & 0o777], [0o700, 0o600]);
   const dirs = (await readFile(path.join(instance.workspace, 'dirs.log'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
-  assert.deepEqual(dirs.find((d) => d.what === 'new' && d.dirs?.[0] === mine)?.dirs, [mine, tmp], 'the agent may open and save there');
+  assert.deepEqual(dirs.find((d) => d.what === 'new' && d.dirs?.[0] === mine)?.dirs, [mine, tmp, notes], 'the agent may open and save there');
   cursor = (await until(instance, (event) => event.type === 'turn-end' && event.conversation === id, cursor - 1)).cursor;
   // The same name again, and a name the agent made a link to a file outside: neither is overwritten or followed.
   await writeFile(path.join(instance.directory, 'outside.txt'), 'keep');
@@ -866,7 +867,7 @@ test('files: any file is saved in the chat folder and reaches the agent as a lin
   const back = await until(second, said(id, 'echo:after'), 0);
   assert.equal(back.hit.data.content.text, `echo:after[file later.txt ${pathToFileURL(path.join(mine, 'later.txt')).href}]`);
   const resumed = (await readFile(path.join(instance.workspace, 'dirs.log'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((d) => d.what === 'resume');
-  assert.deepEqual(resumed.at(-1)?.dirs, [mine, tmp]);
+  assert.deepEqual(resumed.at(-1)?.dirs, [mine, tmp, notes]);
   console.log('PASS files: saved 0600 in a 0700 chat folder, sent as links, clash and link renamed, 13 bad shapes 400, 8 MiB+ 413 plainly, delete took only its chat folder, resume carried the folder');
 });
 
