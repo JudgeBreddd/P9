@@ -201,6 +201,8 @@ test('/next Library: a damaged macros file and one that does not answer say so a
   await row('Water timer').waitFor(); await row('Sharpen').waitFor();
   await lib.locator('[data-slot="library-say"]').getByText(/^Garden: some entries in its macros file could not be read/).waitFor();
   await lib.getByText("Still reading Kitchen's macros.").waitFor(); await shot('damaged');
+  const font = (el) => el.evaluate((x) => getComputedStyle(x).fontFamily);
+  assert.equal(await font(lib), await font(page.locator('body')), 'the page is in another font than the app');
   w.damaged.clear(); w.hang.clear();
   w.projects = Array.from({ length: 20 }, (_, p) => project(uid(100 + p), 'Project ' + p));
   w.macros = Object.fromEntries(w.projects.map((p, i) => [p.id, Array.from({ length: 50 }, (_, n) => macro(uid(1000 + i * 50 + n), `Macro ${i}-${n}`))]));

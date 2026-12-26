@@ -31,7 +31,7 @@ export default function Library({ lib, onClose }: { lib: Lib | null; onClose: ()
   }
   const only = lib?.projects.some((p) => p.id === project) ? project : "" // archived or deleted meanwhile: all of them
   return (
-    <div data-slot="footer-page" data-page="library" className="mt-6 rounded-2xl border border-border bg-panel p-5 font-mono max-sm:mt-2 max-sm:p-3">
+    <div data-slot="footer-page" data-page="library" className="mt-6 rounded-2xl border border-border bg-panel p-5 max-sm:mt-2 max-sm:p-3">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-sm font-medium text-foreground">{LIBRARY}</h1>
         <Button type="button" variant="ghost" size="xs" onClick={onClose}>Done</Button>
