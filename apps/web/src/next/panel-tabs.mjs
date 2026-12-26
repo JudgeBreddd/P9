@@ -48,6 +48,8 @@ export const panelTabs = {
   moveChat(from, to) { const was = this.of(from); if (was === NONE) return; this.forget(from); put(to, was); },
   /** What a tab's view keeps while another is in front (view-frame.tsx useKept): for as long as the tab is open. */
   keep(chat, id) { const k = chat + '\0' + id; if (!kept.has(k)) kept.set(k, new Map()); return kept.get(k); },
+  /** What is typed in any open tab and gone with the window, in words (cant-keep.ts useCantKeep). */
+  unsaved() { return [...kept.values()].flatMap((store) => [...store]).filter(([name, what]) => name.startsWith('cant-keep:') && what).map(([, what]) => what); },
   /** A renamed or moved file, or folder, in the workspace: its tabs follow. */
   fileMoved(from, to) {
     load();

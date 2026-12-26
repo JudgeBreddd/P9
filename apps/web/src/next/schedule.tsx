@@ -3,6 +3,7 @@
 // schedule-rules.mjs's, shared with the old card; the daemon keeps and sends them (schedules.mjs) and checks again.
 // ScheduledSection is the same list on the Workspace card, as the old card's Scheduled rows; its Edit opens the dialog on that row.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -94,6 +95,7 @@ export function ScheduledSection({ chatId, calls, stamp, edit, add, pending, cla
 export default function ScheduleDialog({ chatId, start, calls, close, editing }: { chatId: string; start: string; calls: ScheduleCalls; close: (sent: boolean) => void; editing?: string }) {
   const [edit, setEdit] = React.useState<Sched | null>(null)
   const [text, setText] = React.useState(start)
+  useCantKeep(text !== (edit ? edit.text : start) ? "the scheduled prompt you are writing" : null)
   const [repeat, setRepeat] = React.useState(false)
   const [at, setAt] = React.useState(() => local(Date.now() + 3600000))
   const [every, setEvery] = React.useState("60")

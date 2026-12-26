@@ -79,7 +79,8 @@ export async function readKept() {
 // left gets its write in at once, even while a big photo is still being stored). Transactions on a store run in the order
 // they were made, so a later write lands after an earlier one. Words and files are written apart: a file over the quota
 // never loses the words beside it. Failed words are written again with the next change; a failed files list is not tried
-// again until the box's files change (each try would copy every photo again).
+// again until the box's files change (each try would copy every photo again): it is marked lost, and each write until then
+// answers false for it. Resolves to one answer per write, false for what storage did not take.
 // ponytail: a files list that failed for another reason (the page closing mid-write) also waits for the next files change.
 export function writeKept(drafts) {
   const writes = [];
@@ -95,11 +96,13 @@ export function writeKept(drafts) {
       continue;
     }
     const words = was?.words !== sig.words, files = (was?.files ?? null) !== sig.files;
+    if (!files && was?.lost) writes.push(false);
     if (!words && !files) continue;
-    last.set(id, { words: sig.words, files: sig.files });
+    last.set(id, { words: sig.words, files: sig.files, ...(!files && was?.lost && { lost: true }) });
     if (words) writes.push(store(STORE, 'readwrite', (s) => s.put({ text: sig.text, chips: [], ...(sig.quotes.length && { quotes: sig.quotes }), ...(sig.names.length && { names: sig.names }) }, id))
-      .then((ok) => { const now = last.get(id); if (!ok && now?.words === sig.words) now.words = null; }));
-    if (files) writes.push(store(FILES, 'readwrite', (f) => (sig.files ? f.put(strip(sig.files), id) : f.delete(id))));
+      .then((ok) => { const now = last.get(id); if (!ok && now?.words === sig.words) now.words = null; return ok; }));
+    if (files) writes.push(store(FILES, 'readwrite', (f) => (sig.files ? f.put(strip(sig.files), id) : f.delete(id)))
+      .then((ok) => { const now = last.get(id); if (!ok && now?.files === sig.files) now.lost = true; return ok; }));
   }
   return Promise.all(writes);
 }

@@ -15,7 +15,7 @@ import { startMode, LOOSEST } from '../apps/web/src/security.mjs';
 import { TAIL_MAX } from '../packages/protocol/index.mjs';
 import { MAX_TEXT, quoted } from '../apps/web/src/helpers.mjs';
 import { storeContract } from './next-store-contract.mjs';
-import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, waitFor } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, LONG, N0, N1, T0, bridge, chunk, ev, fadesWhole, mine, openDist, opened, root, sends, sticksOut, swapBridge, until, updateAskInit, updateNames, waitFor } from './next-live-shared.mjs';
 import { fileReadOnly, fileText } from './file-text.mjs';
 
 test('live store: the list comes in newest first, the newest open chat loads, its events become /next messages', async (t) => {
@@ -2423,6 +2423,7 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
     } };
   }, { LIST: [{ ...LIST[0], state: 'turn' }, ...LIST.slice(1)], HISTORY, A, T0 });
   const shot = async name => { const png = await page.screenshot(); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+  await page.addInitScript(updateAskInit);
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('then fix the docs', { exact: true }).first().waitFor({ timeout: 15000 });
   const box = page.getByRole('textbox', { name: 'Message composer' });
@@ -2462,6 +2463,11 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   // An edit open when its message is taken back: the box gets the edited words, not the old ones.
   await editBtn.first().click();
   await editor.fill('then fix the docs now');
+  // Changed and left open: an update names it, also with another chat shown.
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Old chat' }).click(); await editor.waitFor({ state: 'detached' });
+  assert.deepEqual(await updateNames(page), ['your edit of a queued message']);
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Deploy check' }).click(); await editor.waitFor();
+  assert.equal(await editor.inputValue(), 'then fix the docs now');
   await page.getByRole('button', { name: 'Take it back into the box' }).first().click();
   await page.waitForFunction(() => window.unholds.length === 1);
   await page.waitForFunction(() => document.querySelector('[aria-label="Message composer"]')?.value === 'then fix the docs now');
@@ -2470,6 +2476,7 @@ test('/next: a waiting message can be taken back into the box, dropped or sent n
   await page.waitForFunction(() => window.unholds.length === 2);
   await page.getByText('and the e2e tests', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.unholds), ['h1', 'h2:drop']);
+  assert.deepEqual(await updateNames(page), [], 'no edit is left');
   assert.equal(await box.inputValue(), 'then fix the docs now', 'the dropped one did not go in the box');
   await page.getByRole('button', { name: 'Send this now' }).click();
   await page.getByText('from a worker', { exact: true }).waitFor({ state: 'detached' });
