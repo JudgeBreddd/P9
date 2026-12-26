@@ -319,7 +319,14 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
   await page.setViewportSize({ width: 1280, height: 900 });
-  const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); } };
+  const shot = async (name) => {
+    if (process.env.GITHUB_ACTIONS) return;
+    for (const look of name.includes('prompt') ? ['light', 'dark'] : ['dark']) {
+      await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark');
+      await page.waitForTimeout(400);
+      console.log('P9_SHOT ' + name + (look === 'light' ? '-light ' : ' ') + (await page.screenshot({ type: 'png' })).toString('base64'));
+    }
+  };
   await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });
   await page.locator('[data-slot="sidebar-thread-card"]', { has: page.locator('[data-slot="thread-title-icon"]') }).first().click();
   const bar = page.locator('[data-slot="goal-bar"]');
