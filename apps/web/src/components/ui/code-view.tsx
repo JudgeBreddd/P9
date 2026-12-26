@@ -37,7 +37,7 @@ function CodeLogo({ lang }: { lang: string }) {
  * toggle, Copy that keeps the colours, and Show more past FOLD lines. closed=false (a fence still streaming in) draws
  * it plain, so it is highlighted once, when it is whole. Highlighting loads Shiki with the first block shown.
  */
-export function CodeView({ code, language, closed = true, title, size, tone, wrap: wrapFirst = false, fold = true, className }: {
+export function CodeView({ code, language, closed = true, title, size, tone, wrap: wrapFirst = true, fold = true, className }: {
   code: string
   /** A name before the language, as a tool step's Input or Output. */
   title?: string

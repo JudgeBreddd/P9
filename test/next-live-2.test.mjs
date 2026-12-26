@@ -1094,13 +1094,6 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   await cb.getByRole('button', { name: 'Language: Plain text' }).click();
   await page.getByRole('menuitemradio', { name: 'JavaScript' }).click();
   await cb.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 5000 });
-  // Wrap: a wide line scrolls sideways until Wrap lines is on, then wraps.
-  const content = cb.locator('[data-slot="code-block-content"]');
-  await content.evaluate((pre) => pre.querySelector('[data-slot="code-block-line-content"]').append(' ' + 'x'.repeat(600)));
-  assert.ok(await content.evaluate((pre) => pre.scrollWidth > pre.clientWidth), 'a wide line scrolls');
-  await cb.getByRole('button', { name: 'Wrap lines' }).click();
-  assert.equal(await cb.getByRole('button', { name: 'Wrap lines' }).getAttribute('aria-pressed'), 'true');
-  await page.waitForFunction(() => { const pre = document.querySelector('[data-reply] [data-slot="code-block-content"]'); return pre.scrollWidth <= pre.clientWidth; });
   // A long block starts folded with Show more; the short one has none.
   const long = blocks.nth(1), more = long.getByRole('button', { name: 'Show more' });
   assert.equal(await cb.getByRole('button', { name: 'Show more' }).count(), 0);
@@ -1162,6 +1155,52 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.match(said, /n0 = 0\n(> )?n1 = 1/, 'the code lines stay two lines: ' + said);
   assert.equal(await page.evaluate(() => window.__pwned), undefined);
   assert.deepEqual(errors, []);
+});
+
+// A long line in a reply's code wraps from the start, also in the plain block shown while the Code Block loads; the button
+// turns it off and on again, and Copy gives the text as written, with no line breaks from the wrapping.
+test('/next live: a long code line wraps by default on desktop and phone, Wrap lines turns it off, and Copy adds no line breaks', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const code = `curl -X POST https://example.com/api/orders -H "Content-Type: application/json" -d '{"items":[{"sku":"mug-blue","count":2},{"sku":"plate-white","count":4}]}'\n  echo ${'x'.repeat(200)}`;
+  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Send the order:\n\n```sh\n' + code + '\n```'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  for (const [say, viewport] of [['desktop', { width: 1100, height: 700 }], ['phone', { width: 390, height: 844 }]]) {
+    const page = await browser.newPage({ viewport });
+    const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(({ LIST, history }) => {
+      Object.defineProperty(navigator, 'clipboard', { value: { write: async ([it]) => { window.__copied = await (await it.getType('text/plain')).text(); } } });
+      // The plain block drawn while the Code Block loads is gone in a moment: its wrapping is read as it is added.
+      window.__plain = [];
+      new MutationObserver(() => { for (const pre of document.querySelectorAll('[data-reply] [data-md] pre:not([data-slot])')) window.__plain.push(getComputedStyle(pre).whiteSpaceCollapse + ' ' + getComputedStyle(pre).textWrapMode); }).observe(document, { childList: true, subtree: true });
+      window.p9 = { chat: async (action, body) => {
+        if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'events' && body.only) return { status: 200, body: { events: history.filter((e) => body.only.includes(e.conversation)), cursor: 3 } };
+        return new Promise(() => {});
+      } };
+    }, { LIST, history });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const md = page.locator('[data-reply] [data-md]'), fits = (pre) => pre.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth);
+    const block = md.locator('[data-slot="code-block"]'), pre = block.locator('[data-slot="code-block-content"]'), wrap = block.getByRole('button', { name: 'Wrap lines' });
+    await block.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 15000 });
+    assert.equal(await wrap.getAttribute('aria-pressed'), 'true');
+    assert.ok(await fits(pre), `${say}: a long line wraps`);
+    assert.deepEqual(await page.evaluate(() => [...new Set(window.__plain)]), ['preserve wrap'], `${say}: the block shown while loading wraps`);
+    if (!process.env.GITHUB_ACTIONS) for (const look of ['dark', 'light']) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), look === 'dark');
+      await page.waitForTimeout(500); // the colours fade over
+      console.log(`P9_SHOT code-wrap-${say}-${look} ` + (await page.screenshot()).toString('base64'));
+    }
+    await block.locator('[data-slot="code-block-copy-button"]').click();
+    await block.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
+    assert.equal(await page.evaluate(() => window.__copied), code, `${say}: Copy gives the text as written`);
+    await wrap.click();
+    assert.equal(await wrap.getAttribute('aria-pressed'), 'false');
+    assert.ok(!await fits(pre), `${say}: with the button off, the line scrolls sideways`);
+    await wrap.click();
+    assert.ok(await fits(pre), `${say}: and wraps again`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });
 
 test('/next quotes a reply or the part selected, with a comment, and sends it as quoted lines', { timeout: 60000 }, async (t) => {

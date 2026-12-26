@@ -386,7 +386,7 @@ function Markdown({ text, chat, github }: { text: string; chat?: string; github?
   return (
     <div data-part data-md>
       {parts.map((p: any, i: number) => p.html === undefined
-        ? <React.Suspense key={i} fallback={<pre className="my-2 overflow-x-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">{p.code}</pre>}><CodeView code={p.code} language={p.lang} closed={p.closed} className="my-2" /></React.Suspense>
+        ? <React.Suspense key={i} fallback={<pre className="my-2 wrap-anywhere whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">{p.code}</pre>}><CodeView code={p.code} language={p.lang} closed={p.closed} className="my-2" /></React.Suspense>
         : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)}
     </div>
   )

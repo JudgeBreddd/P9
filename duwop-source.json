@@ -151,7 +151,7 @@
       "source": "_engine/registry/ui/tool-steps.tsx",
       "target": "src/components/ui/tool-steps.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "75e7ff662eacfb326bc9050608a6f5aa5291199898f584850557ef3305b336a6",
+      "sha256": "9e631ecb4cf4a501419c2ae111666ad295ce24723ad8bc40640ffa9b5872a56a",
       "origin": "deeplethe/solid-glass/tool-steps",
       "customizations": "No longer matches source at commit: the two folds are the Collapsible part, and a row can carry a body drawn when it is opened. Not in DUWOP yet; carry over."
     },
@@ -395,7 +395,7 @@
       "registry": "code-view",
       "source": "P9 (composed from code-block)",
       "target": "src/components/ui/code-view.tsx",
-      "sha256": "69976334cbb140b67ac1107f34436e1dd5ce326e579876c16ccbe5d16d894007",
+      "sha256": "cd2f3469bebb37f5900655bd792987811037fe060711f0ec5d3cb1d18e57ef43",
       "origin": "p9/composed/code-view",
       "customizations": "Not in DUWOP yet; carry over."
     },
