@@ -623,6 +623,11 @@ test('/next desktop: an empty chat greets by name over a message box in the midd
   await dock.locator('[data-slot="attach-chip"]').waitFor({ timeout: 10000 });
   await box.focus(); await box.evaluate((el) => el.setSelectionRange(4, 4));
   assert.equal(await hello.innerText(), words, 'typing does not change the greeting');
+  // While there is room over it, a taller draft grows the box upward: what is under the pointer on its foot stays there.
+  const foot = await under();
+  await box.fill('one\ntwo\nthree'); await sleep(200);
+  assert.equal(await under(), foot, 'a taller draft moved the foot of the box');
+  await box.fill('half a thought'); await box.evaluate((el) => el.setSelectionRange(4, 4)); await sleep(200);
   await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'from the desk' });
   await page.locator('[data-slot="thread-messages"]', { hasText: 'echo:from the desk' }).waitFor({ timeout: 20000 });
   assert.equal(await hello.count(), 0);

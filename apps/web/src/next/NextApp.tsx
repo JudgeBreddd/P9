@@ -4201,8 +4201,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </div>
           </div>
         )}
-        {/* As much room under the box as over it; in a short window this gives way first, so the greeting stays in sight. */}
-        {boxMiddle && <div aria-hidden="true" className="shrink-[999] grow basis-48" />}
+        {/* The room under a box in the middle: a fixed share, so the box grows upward as at the bottom and an open menu on it
+            stays put. In a short window this gives way first, so the greeting stays in sight. */}
+        {boxMiddle && <div aria-hidden="true" className="shrink-[999] basis-2/5" />}
       </main>
       {splitShown && splitStore && <NextApp key={split.key ?? split.id} pane={{ store: splitStore, clear: floatStack && hasRightPanel, drafts: [drafts, setDrafts] }} />}
 
