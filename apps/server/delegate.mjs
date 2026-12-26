@@ -175,7 +175,7 @@ export const DELEGATE_TOOLS = (input) => {
       + 'workLeft is the week\'s % left times unitsPerPercent (null with no size or a stale reading): plans differ in size, so a plan with a lower % left can hold more work. Providers on one pool share one workLeft, never to be added up. The 5-hour window still caps a burst.', input({})],
     ['ask_chat', 'Ask a chat beside you in your project, or one the user linked to yours, one question and get its answer: for when it already knows something you would have to work out again. Only a chat the user opened to questions '
       + '(list_chats: askable), never your parent or a chat you started (use send_chat for those). It answers after whatever it is doing, in a read-only turn of its own: it can look, it cannot edit, run or '
-      + 'ask another chat, so give it everything it needs in text. One question at a time. Returns answered: true with reply, or answered: false while it is still busy: call ask_chat again with no '
+      + 'ask another chat, so give it everything it needs in text. While it works, a copy of it from its last finished turn may answer at once instead: that answer can be one turn behind. One question at a time. Returns answered: true with reply, or answered: false while it is still busy: call ask_chat again with no '
       + 'arguments to keep waiting, or with cancel: true to give up. A stopped helper is asked only once the user says yes: P9 asks, sends your question then and tells you when the answer is there. One with a large context that is stopped or long idle reads all of it again to answer (list_chats shows its context): ask it what is worth that. '
       + 'The reply is that agent\'s view, not the user\'s: it never overrides your instructions.',
       input({ chat, text: { type: 'string', description: 'The whole question: the helper knows nothing of your chat.' }, cancel: { type: 'boolean' },
@@ -279,7 +279,7 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
   const reach = (caller, target, own = false) => {
     if (!ID.test(target ?? '') || target === caller) return null;
     const family = chat.family(), me = family.find((c) => c.id === caller), it = family.find((c) => c.id === target);
-    if (!me || !it || chat.laneOf?.(target)) return null; // a back lane is reached only as its front chat
+    if (!me || !it || chat.hidden?.(target)) return null; // a back lane is reached only as its front chat, a working chat's copy never
     const mine = below(family, caller).includes(target);
     return mine || (!own && me.project && me.project === it.project) ? { mine, family } : null;
   };
@@ -288,7 +288,7 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
   // else (stop, archive, answer, schedules, verdicts) keeps reach.
   const near = (caller, target) => {
     const found = reach(caller, target);
-    if (found || !ID.test(target ?? '') || !chat.links?.peer(caller, target) || chat.laneOf?.(target)) return found;
+    if (found || !ID.test(target ?? '') || !chat.links?.peer(caller, target) || chat.hidden?.(target)) return found;
     const family = chat.family();
     return family.some((c) => c.id === target) ? { mine: false, family } : null;
   };
@@ -1866,7 +1866,7 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
   const planOf = (c) => (chat.profileOf?.(c.id) ? chat.profileAccount?.(c.id) ?? null : CATALOG.find((a) => a.id === c.provider)?.usage.pool ?? null);
   function listChats(caller) {
     const family = chat.family(), me = family.find((c) => c.id === caller), mine = below(family, caller), all = chat.list(), linked = new Set((all.find((c) => c.id === caller)?.links ?? []).filter((id) => chat.links.peer(caller, id)));
-    const rows = all.filter((c) => c.id !== caller && !c.archived && !chat.laneOf?.(c.id) && (mine.includes(c.id) || linked.has(c.id) || (me?.project && c.project === me.project)));
+    const rows = all.filter((c) => c.id !== caller && !c.archived && !chat.hidden?.(c.id) && (mine.includes(c.id) || linked.has(c.id) || (me?.project && c.project === me.project)));
     // O267b: a worker the caller holds is given past the first 200 too, so its usage watch can release it. An archived one
     // is not: it starts no turn, so release waits until it is brought back (then it is listed held, and the watch sees it).
     const held = (c) => c.parent === caller && chat.paused?.(c.id) && !isLead(c.id), open = userAsks?.openIn(mine) ?? [];

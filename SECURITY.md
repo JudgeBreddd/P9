@@ -1356,6 +1356,19 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     leads to a second one. The helper's own mode is not changed in the window, and comes back
     before its next message is sent: that message sets the mode itself, and is not sent if the
     set fails.
+  - **A working helper is not stopped for it.** While the helper works, and its agent gave a
+    point to fork from at the end of its last finished turn, P9 makes a copy of the helper from
+    that turn, in no chat list and reachable by no agent, and the copy answers in the same
+    no-write turn: its approvals are rejected whatever mode the helper is in, and it has seen
+    nothing of the turn still running, which the question tells it. One copy serves every
+    question of that turn. For as long as it lives the copy stays in the no-write mode, P9's
+    changing tools refuse it, and a question its agent asks the user is cancelled. What the
+    helper's agent reads of it later is P9's line with the asker's words quoted. It is removed
+    with its agent process when the helper's turn ends or its agent stops (once it has answered
+    what it holds), at once when the helper is deleted, and at P9's next start. Where no
+    copy can be made, or the copy fails, the question waits for the turn's end as above: an
+    answer only ever comes from the helper or its copy. What the copy used is counted on the
+    helper. A sprint worker's chat is never copied.
   - **What it costs.** A helper that is stopped or has sat unused, and holds a large context,
     reads all of it again to answer. A stopped one is woken only as "Stopped chats" below says;
     one that is only idle answers without asking you, and closing it to questions stops that cost.
@@ -1366,6 +1379,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
     every chat of its project.
   - **You can read it.** The question is in the helper's chat, marked as a question from the
     asking chat, and the answer is the helper's reply there; the asker's tool call holds both.
+    A copy's question and answer are one entry in the helper's back-lane line instead, and the
+    helper's agent reads the same words with its next message.
   Not covered: a question the helper's agent raises to you during that turn stays open, and a
   background task the helper starts and that outlives the turn runs in the helper's own mode.
 - **Linked chats.** You can link two chats, in any two projects, by naming one with `@` in a message to the other. Their

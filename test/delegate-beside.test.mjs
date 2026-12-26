@@ -2,6 +2,8 @@
 // waits for the turn's end, behind the user's, and its note is kept for the target's next message, as a row of its own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { restart } from './helpers.mjs';
 import { start, call, pause, until, events, agent, connect } from './delegate-helpers.mjs';
 
 test('a chat beside a working chat: its message waits behind the user\'s, its note is a row of its own read with the next message; lead and worker are as before', { timeout: 180000 }, async (t) => {
@@ -67,4 +69,35 @@ test('a chat beside a working chat: its message waits behind the user\'s, its no
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'slow', mode: 'Auto' });
   await until(instance, (e) => e.conversation === a.conversation && e.data?.content?.text === 'working', again);
   assert.equal((await kid.tool('send_chat', { chat: a.conversation, text: 'done here', when: 'note' })).sent, 'as a note: into its running turn');
+});
+
+test('a note kept from a chat beside a working chat survives a P9 restart and is read once, with the next message', { timeout: 240000 }, async (t) => {
+  let instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
+  const a = await agent(t, instance, { project, title: 'Asker' }), b = await agent(t, instance, { project });
+  const B = b.conversation;
+  const state = async (id) => (await call(instance, '/chat')).body.conversations.find((c) => c.id === id).state;
+  const quiet = async (id) => { for (let i = 0; i < 100 && await state(id) === 'turn'; i += 1) await pause(100); assert.notEqual(await state(id), 'turn'); };
+  const replies = async () => (await events(instance, B)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string').join('');
+  await quiet(B); await quiet(a.conversation);
+  const start0 = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
+  await until(instance, (e) => e.conversation === a.conversation && String(e.data?.content?.text ?? '').startsWith('mode:'), start0);
+  await quiet(a.conversation);
+  const fresh = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  await call(instance, `/chat/${B}/prompt`, 'POST', { text: 'slow', mode: 'Auto' });
+  await until(instance, (e) => e.conversation === B && e.data?.content?.text === 'working', fresh);
+  assert.equal((await a.tool('send_chat', { chat: B, text: 'kept over the restart', when: 'note' })).sent, 'as a note: it reads it with its next message');
+  instance.child.kill('SIGTERM');
+  await once(instance.child, 'exit');
+  instance = await restart(t, instance, 'beside-2');
+  assert.doesNotMatch(await replies(), /kept over the restart/, 'the note was read before any message');
+  for (const text of ['hello again', 'and again']) {
+    const mark = (await call(instance, '/chat/events?after=0')).body.cursor;
+    await call(instance, `/chat/${B}/prompt`, 'POST', { text, mode: 'Auto' });
+    await until(instance, (e) => e.conversation === B && e.type === 'turn-end', mark);
+  }
+  assert.equal((await replies()).split('note:kept over the restart').length - 1, 1, await replies());
+  assert.equal((await events(instance, B)).filter((e) => e.type === 'note' && e.data.from === a.conversation).length, 1, 'the note has more or fewer than one row');
 });
