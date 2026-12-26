@@ -133,8 +133,8 @@ test('/next desktop: a Mermaid diagram takes P9\'s colours, and label tags Merma
   const said = await tags.locator('pre.mermaid svg').textContent();
   assert.match(said, /One two\(\).*Steps.*first.*second/s); assert.doesNotMatch(said, /[<>]|firstsecond.*li/);
   // A label that names a tag keeps it, and the diagram still draws.
-  const named = await draw(`named:\n${F}mermaid artifact panel Named\nflowchart TD\n  U["<ul>"] --> L["<li>"] --> V["</ul>"] --> E["<code></code>"]\n${F}`);
-  assert.match(await named.locator('pre.mermaid svg').textContent(), /<ul>.*<li>.*<\/ul>.*<code><\/code>/s);
+  const named = await draw(`named:\n${F}mermaid artifact panel Named\nflowchart TD\n  U["<ul>"] --> L["<li>"] --> V["</ul>"] --> E["<code></code>"]\n  E --> G[<ol>] --> H[</ol>]\n${F}`);
+  assert.match(await named.locator('pre.mermaid svg').textContent(), /<ul>.*<li>.*<\/ul>.*<code><\/code>.*<ol>.*<\/ol>/s);
   const login = await draw(`login:\n${F}mermaid artifact panel Login\nsequenceDiagram\n  App->>Server: GET /callback?code=<code>\n  Server->>App: done\n${F}`);
   assert.match(await login.locator('pre.mermaid svg').textContent(), /code=<code>/);
   const types = await draw(`types:\n${F}mermaid artifact panel Types\nclassDiagram\n  class Chat {\n    +List<String> names\n  }\n${F}`);

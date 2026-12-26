@@ -17,16 +17,16 @@ const fail = "e => parent.postMessage({ p9: 'frame', kind: 'error', text: String
 const struck = html => html.replace(/(<input checked="" disabled="" type="checkbox">\s*)([\s\S]*?)(?=<\/li>|<\/p>|<(?:ul|ol|pre|p|blockquote|table|h[1-6]|hr|div)\b)/g,
   (_, box, label) => label.trim() ? `${box}<s>${label}</s>` : box + label);
 // Tags agents write in diagram labels that Mermaid 13 shows as typed: taken out, a list item starting a new line. Only a pair
-// in one label (the same quotes, or the same line outside quotes) with text in it, so a label that names a tag ("<ul>") keeps it
+// in one label (the same quotes, or the same line and brackets outside quotes) with text in it, so a label that names a tag ("<ul>") keeps it
 // and none ends up empty. Lower case and this list only, so a class diagram's List<String> stays. What is left is escaped and
 // goes through Mermaid's strict level.
 const plainTags = src => {
-  const parts = String(src).split(/(<\/?(?:span|code|small|ul|ol|li|font|mark|kbd)(?:\s[^<>]*)?\/?>|["\n])/); // odd ones: a tag, a quote or a line end
+  const parts = String(src).split(/(<\/?(?:span|code|small|ul|ol|li|font|mark|kbd)(?:\s[^<>]*)?\/?>|["\n[\]{}|])/); // odd ones: a tag, or what can end a label
   let open = [], quoted = false, texts = 0;
   parts.forEach((part, i) => {
     if (i % 2 === 0) { if (part.trim()) texts++; return; }
     if (part === '"') { quoted = !quoted; open = []; return; }
-    if (part === '\n') { if (!quoted) open = []; return; }
+    if (part.length === 1) { if (!quoted) open = []; return; }
     const name = part.match(/\w+/)[0];
     if (part[1] !== '/') { open.push({ name, i, texts }); return; }
     const at = open.findLastIndex(o => o.name === name);
