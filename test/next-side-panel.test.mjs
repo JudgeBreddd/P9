@@ -347,6 +347,56 @@ test('/next: on a phone, turning it or a late row keeps the line being read, and
   assert.ok(await line.count()); assert.deepEqual(errors.filter((e) => !e.includes('503')), []);
 });
 
+test('/next: on a phone turned right after another tab was picked, the line in view there stays, not the tab’s top', { timeout: 60000 }, async (t) => {
+  const { page, errors, pr } = await open(t);
+  await busy(page);
+  await page.evaluate(() => { const read = window.busy; window.busy = (body) => { const r = read(body); return { ...r, comments: [...r.comments, ...Array.from({ length: 40 }, (_, i) => ({ id: 10 + i, author: 'builder', at: '2026-12-02T12:00:00Z', body: `Note ${i}` }))] }; }; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).waitFor();
+  const dialog = page.locator('[data-slot="github-reference"]'), view = dialog.locator('[data-slot="pr-scroll"]'), tab = (name) => dialog.getByRole('tab', { name });
+  await pr(); await tab('Diff').click(); await dialog.locator('[data-file="src/list.js"]').waitFor(); // read once, so its rows are there at the next click
+  await tab('Comments').click(); await dialog.getByText('Note 39').waitFor();
+  await view.evaluate((v) => { v.scrollTop = 900; }); await page.waitForTimeout(400); // the scroll rests: the place in Comments is kept
+  await page.evaluate(() => { window.scrolls = 0; document.addEventListener('scroll', () => { window.scrolls++; }, true); });
+  await tab('Diff').click(); await dialog.locator('[data-file="src/list.js"]').waitFor(); await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => window.scrolls), 0, 'nothing scrolled since the tab was picked');
+  const under = () => page.evaluate(() => {
+    const d = document.querySelector('[data-slot="github-reference"]'), edge = d.querySelector('[role="tablist"]').getBoundingClientRect().bottom;
+    window.line ??= [...d.querySelectorAll('[data-line]')].find((l) => l.getBoundingClientRect().top >= edge);
+    return { at: window.line.getBoundingClientRect().top - edge, line: window.line.dataset.line, there: window.line.isConnected };
+  });
+  const was = await under(); assert.ok(was.at < 40 && Number(was.line) > 3, 'a line in the middle of the diff is read: ' + JSON.stringify(was));
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForFunction(() => !document.querySelector('[data-slot="github-reference"] [data-flow]')); await page.waitForTimeout(400);
+  const now = await under(); assert.ok(now.there && Math.abs(now.at - was.at) <= 40, `the line went from ${JSON.stringify(was)} to ${JSON.stringify(now)}`);
+  assert.deepEqual(errors, []);
+});
+
+test('/next side panel: a preview tab whose macro was deleted opens nothing and says so, and waits while the macros are read', { timeout: 60000 }, async (t) => {
+  const { page, errors, panel } = await open(t);
+  await page.addInitScript((chat) => {
+    const { p9 } = window, was = p9.chat, read = new Promise((r) => { window.macrosAre = (macros) => r({ status: 200, body: { macros } }); });
+    window.opened = []; p9.preview = async (p) => { if (p.url) window.opened.push(p.url); return { ok: true }; };
+    p9.chat = (action, body) => action === 'macros' ? read : was(action, body);
+    localStorage.setItem('p9-next-tabs', JSON.stringify([[chat, { open: true, front: 'preview:m-serve', tabs: [
+      { id: 'preview:m-serve', kind: 'preview', path: 'http://127.0.0.1:5173/', name: 'Serve', at: { n: 1 } },
+      { id: 'preview:http://localhost:3000/', kind: 'preview', path: 'http://localhost:3000/', name: 'localhost:3000', at: { n: 2 } }] }]]));
+  }, A);
+  const opened = () => page.evaluate(() => window.opened), gone = panel.locator('[data-slot="side-gone"]'), tab = (name) => panel.getByRole('tab', { name });
+  const again = async () => { await page.reload(); await tab('Serve').waitFor({ timeout: 15000 }); await page.waitForTimeout(500); };
+  await again();
+  assert.deepEqual(await opened(), [], 'nothing is opened before the macros are read'); await gone.getByText('Loading…').waitFor();
+  await page.evaluate(() => window.macrosAre([]));
+  await gone.getByText('This macro is gone, or has no preview address now.').waitFor(); assert.deepEqual(await opened(), []);
+  // A localhost page has no macro behind it.
+  await tab('localhost:3000').click(); await panel.locator('[data-slot="preview-tab"]').waitFor();
+  await page.waitForFunction(() => window.opened.includes('http://localhost:3000/')); assert.ok(!(await opened()).includes('http://127.0.0.1:5173/'));
+  await again();
+  await page.evaluate(() => window.macrosAre([{ id: 'm-serve', rev: 'r1', name: 'Serve', kind: 'command', command: 'pnpm dev', url: 'http://127.0.0.1:5173/' }]));
+  await page.waitForFunction(() => window.opened.includes('http://127.0.0.1:5173/')); assert.equal(await gone.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('/next side panel: with another linked repository, a pull request tab reads its number there', { timeout: 60000 }, async (t) => {
   const { page, errors, panel, pr } = await open(t);
   await pr();
