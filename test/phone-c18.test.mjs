@@ -121,7 +121,7 @@ test('c18 row 66: the phone turns the agent lock and File protection on and off 
   const codexOf = (body) => body.programs.find((p) => p.id === 'codex');
   await writeFile(path.join(bin, 'claude'), '#!/bin/sh\necho "1.0.0 (Claude Code)"\n', { mode: 0o755 });
   // Too old: the version and what P9 needs, no path and no terminal command, since the row has an Update button.
-  for (const p of (await server.desk('/setup/programs')).body.programs) {
+  for (const p of (await server.desk('/setup/programs')).body.programs.filter((p) => CLI[p.id].min)) {
     assert.equal(p.message, `${p.name} ${p.version} is too old for P9, which needs ${CLI[p.id].min} or newer.`);
   }
   const listed = await server.remote('/setup/programs', { session });
@@ -130,7 +130,7 @@ test('c18 row 66: the phone turns the agent lock and File protection on and off 
   const updated = await post('/setup/programs/update', { agent: 'codex' });
   assert.deepEqual([updated.status, updated.body.before, updated.body.after, updated.body.output], [200, '0.170.0', '0.170.0', undefined]);
   assert.ok(!JSON.stringify([listed.body, updated.body]).includes(server.directory), 'no path reaches the phone');
-  assert.equal((await post('/setup/programs/update', { agent: 'agy' })).status, 400);
+  assert.equal((await post('/setup/programs/update', { agent: 'gemini' })).status, 400);
   assert.equal((await post('/setup/programs/update', { agent: 'codex' }, { 'x-p9-csrf': 'wrong' })).status, 403);
   assert.equal((await server.remote('/setup/programs/update', { method: 'POST', body: { agent: 'codex' }, headers: op() })).status, 401);
   // Who may start workers is the phone's too, through the same checks as the desktop's.

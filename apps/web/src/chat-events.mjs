@@ -49,6 +49,8 @@ export function prependPage(s, old) {
   // What was written for a switch at this page's end goes on its divider (case 'handing'), and on no older page's.
   if (s.wrote) { const sw = old.events.findLast(e => e.t === 'switched'); if (sw) sw.wrote = s.wrote; }
   s.wrote = old.wrote;
+  s.switchedAt = Math.max(s.switchedAt ?? 0, old.switchedAt ?? 0); // the newest switch
+  s.owed ??= old.owed;
   // One plan, the newest: a page's older plan goes when the drawn part has one (a cleared one too).
   if (s.events.some(e => e.t === 'plan')) old.events = old.events.filter(e => e.t !== 'plan');
   s.events = [...old.events, ...s.events];
@@ -154,8 +156,11 @@ export function applyEvent(s, ev, into, on = {}) {
   const settle = () => { s.working = s.prompted = false; s.turnAt = s.pending = null; if (s.events.some(e => e.t === 'approval' || e.t === 'question')) s.events = s.events.filter(e => e.t !== 'approval' && e.t !== 'question'); };
   // The guess at the user's next message (session_info_update below) is spent once anything newer is said here.
   if (s.guess && (['user', 'note', 'uncapped'].includes(ev.type) || (ev.type === 'update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(d.sessionUpdate)))) s.guess = null;
+  // A message takes the handover an agent switched to is owed (case 'switched'), and gives it back when it failed or never
+  // reached the agent, as the daemon does (oweHandover). A steer or a typed command takes none.
+  const untake = () => { if (s.took) { s.owed = s.took.was; s.took = null; } };
   switch (ev.type) {
-    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); if (typeof d.woken === 'string') notice('Woken: ' + d.woken); else s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (!s.profile?.gone) s.state = 'running'; s.turnAt = s.prompted && s.turnAt || ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
+    case 'user': if (mine(d) && !d.held?.length) s.said = Math.max(s.said || 0, ev.at); if (typeof d.note === 'string') notice('P9 told the agent: ' + d.note.trim()); if (!d.steered && !/^\s*\/[\w-]+(\s|$)/.test(d.text ?? '')) { s.took = { was: s.owed }; s.owed = false; } if (typeof d.woken === 'string') s.events.push({ t: 'notice', text: 'Woken: ' + d.woken, woken: true }); else s.events.push({ t: 'user', text: d.text, images: d.images, files: d.files, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(d.ask && { ask: d.from ?? true }), ...(d.info && { info: d.from ?? true }), ...(d.from && { from: d.from, fromTitle: d.fromTitle }), ...(d.repeat === true && { repeat: true }) }); if (d._meta?.['p9/fork']) break; if (!s.profile?.gone) s.state = 'running'; s.turnAt = s.prompted && s.turnAt || ev.at; s.working = s.prompted = s.sent = true; if (!into) on.turn?.(s);
       if (Array.isArray(d.held)) s.held = s.held?.filter(h => !d.held.includes(h.id)); if (typeof d.macro === 'string') on.macroList?.(s, d.macroProject); break; // a macro's message recorded marks the last run
     // A message the daemon holds for this turn (composer.mjs), and its going back: taken back with its x or by a
     // cancel (loadChat puts the text back in the box), or not sent at all.
@@ -173,10 +178,10 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'lane': s.events.push({ t: 'lane', events: Array.isArray(d.events) ? d.events : [], reply: d.reply ?? '', at: ev.at }); break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
     case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;
-    case 'unheld': s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !/^(not|resum|replac|remov|dropp)ed$/.test(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
-    case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; break;
+    case 'unheld': if (!s.held?.some(h => h.id === d.id)) untake(); /* the turn's own message, handed back */ s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !/^(not|resum|replac|remov|dropp)ed$/.test(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
+    case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; if (!into && typeof d.fork === 'boolean') s.forks = d.fork; break; // no word (an older P9's start): the list's stands
     // The model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
-    case 'resumed': notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;
+    case 'resumed': if (!into && typeof d.fork === 'boolean') s.forks = d.fork; notice('Resumed natively (session/resume)' + (typeof d.model === 'string' ? ' on ' + d.model : '')); if (Array.isArray(d.restoreNotice) && d.restoreNotice.length) notice('Could not restore ' + d.restoreNotice.join(', ')); s.state = 'running'; s.session = d.session; break;
     // The mode the daemon last set for this chat (the phone's own rule), so after a restart or an update the Mode pill, and
     // the mode each message sends, are the chat's own and not a new chat's. The lock's mode is the lock's, not the chat's.
     // Taken as the daemon gave it, not checked against the catalog (it may not have answered yet, or a remote's
@@ -188,6 +193,8 @@ export function applyEvent(s, ev, into, on = {}) {
     // the divider away. The event is kept whole (its handover text is what the new agent is given). An older page (into)
     // only draws its dividers.
     case 'switched': {
+      s.owed = !!d.handover; // nor while the new agent has not read its handover: a typed command does not take it (the daemon's handoverDue)
+      s.switchedAt = ev.cursor; // Fork is offered only after the newest switch, one switched straight back included: the daemon cuts nothing above it (forkPoint)
       const undo = last?.t === 'switched' && agentKey(last.from, last.fromProfile) === agentKey(d.to, d.profile);
       if (undo) s.events.pop();
       else s.events.push({ ...d, t: 'switched', at: ev.at, ...(!into && { kept: SWITCHED.map(k => s[k]) }) });
@@ -207,6 +214,9 @@ export function applyEvent(s, ev, into, on = {}) {
     // The boundary between a moved chat's imported history and this computer: the daemon takes it in stopped, in no project
     // and not archived (move.mjs), so a project or archive from the other computer's history ends here; later events apply.
     case 'moved-in': s.state = 'stopped'; s.project = null; s.archived = false; notice('Moved here from another computer. Send a message to carry on where it left off.'); break;
+    // The line where a fork begins, after its copied history: where it came from. origin: that chat, and whether it was working then (msg-fork.tsx says the
+    // rest: the files are shared, and the way back).
+    case 'forked': s.events.push({ t: 'notice', text: 'Forked from "' + String(d.title ?? '') + '".', origin: { id: d.from, working: !!d.working } }); break;
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? ''), at: ev.at }); break; // pin_card and unpin_card, pinned above the composer
     // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.
@@ -234,7 +244,7 @@ export function applyEvent(s, ev, into, on = {}) {
       if (d.sessionUpdate === 'agent_message_chunk' || d.sessionUpdate === 'agent_thought_chunk') {
         const t = d.sessionUpdate === 'agent_message_chunk' ? 'agent' : 'thought', text = d.content?.type === 'text' ? d.content.text : '', img = t === 'agent' && imgSrc(d.content), warn = t === 'agent' && agentWarning(text);
         if (warn) s.events.push({ t: 'warn', text: warn }); // the adapter's warning, a notice line above the reply (helpers.mjs)
-        else { const prev = last?.t === 'lane' && (t === 'thought' || d.messageId == null) ? s.events.findLast(e => e.t !== 'lane') : last, to = prev?.t === t ? prev : t === 'agent' && sameReply(s.events, d.messageId); if (to) { to.text += text; if (img) (to.images ||= []).push(img); } else s.events.push({ t, text, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(img && { images: [img] }), ...(t === 'agent' && d.messageId != null && { mid: d.messageId }) }); }
+        else { const prev = last?.t === 'lane' && (t === 'thought' || d.messageId == null) ? s.events.findLast(e => e.t !== 'lane') : last, to = prev?.t === t ? prev : t === 'agent' && sameReply(s.events, d.messageId); if (to) { if (to.ended) { to.ended = to.fork = false; to.forkAt = ev.cursor; } to.text += text; if (img) (to.images ||= []).push(img); } else s.events.push({ t, text, at: ev.at, ...(ev.cursor != null && { cur: ev.cursor }), ...(img && { images: [img] }), ...(t === 'agent' && d.messageId != null && { mid: d.messageId }) }); }
       } else if (d.sessionUpdate === 'tool_call' && d.toolCallId != null && toolsOf(s.events).has(d.toolCallId)) { /* after a compaction the adapter sends earlier calls again, pending, each followed by its update: the row it has is kept, not drawn twice and left pending */ }
       else if (d.sessionUpdate === 'tool_call') { const tool = { t: 'tool', id: d.toolCallId, at: ev.at, status: typeof d.status === 'string' ? d.status : 'pending', title: String(d.title || 'Tool call'), kind: d.kind, diff: toolDiff(d.content), output: toolText(d.content), input: inputText(d.rawInput), images: toolImages(d.content), plan: planText(d), ...(d._meta?.claudeCode?.parentToolUseId && { sub: true }) }; tool.files = editFiles(d, tool); s.events.push(tool); if (tool.id != null) toolsOf(s.events).set(tool.id, tool);
         const l = s.loose?.get(d.toolCallId); if (l) { s.loose.delete(d.toolCallId); putLoose(tool, l); } }
@@ -261,6 +271,8 @@ export function applyEvent(s, ev, into, on = {}) {
         const air = d._meta?.jetbrains?.air, g = air && typeof air === 'object' && Object.hasOwn(air, 'goal') ? air.goal : undefined;
         if (g === null) s.goal = null; else if (typeof g?.objective === 'string' && g.objective.trim()) s.goal = { objective: g.objective.trim().slice(0, 2000), status: typeof g.status === 'string' && g.status ? g.status.slice(0, 20) : 'active', ...(Number.isInteger(g.iterations) && g.iterations > 0 && { iterations: g.iterations }), ...(typeof g.lastReason === 'string' && g.lastReason.trim() && { lastReason: g.lastReason.trim().slice(0, 500) }) }; }
       else if (d.sessionUpdate === 'usage_update' && d.size > 0) { s.context = { used: Number(d.used) || 0, size: Number(d.size) }; if (d._meta?.['_claude/rateLimit']) on.usage?.(); }
+      // The agent's fork point: the reply before it, with no tool call or message between, is one a fork can be cut at.
+      else if (d.sessionUpdate === 'cursor_update' && d.capabilities?.fork) { const e = s.events.findLast(x => x.t === 'agent' || x.t === 'tool' || x.t === 'user' || x.woken); if (e?.t === 'agent') e.fork = true; }
       else if (d.sessionUpdate === 'plan') { const entries = (Array.isArray(d.entries) ? d.entries : []).map(x => { const m = x?._meta, needs = typeof m?.['p9/needs'] === 'string' ? m['p9/needs'].slice(0, 200) : null, link = typeof m?.['p9/link'] === 'string' && /^https:\/\//.test(m['p9/link']) ? m['p9/link'] : null; /* the front chat's Status bar: what a worker needs from the user, and its PR */ return needs || link ? [String(x?.status), String(x?.content ?? ''), { ...(needs && { needs }), ...(link && { link }) }] : [String(x?.status), String(x?.content ?? '')]; }), plan = s.events.find(e => e.t === 'plan'); if (plan) plan.entries = entries; else s.events.push({ t: 'plan', entries }); }
       break;
     case 'approval': s.events.push({ ...d, t: 'approval', at: ev.at, title: d.toolCall?.title || 'Tool call', diff: toolDiff(d.toolCall?.content) || [], options: d.options.map(o => [o.optionId, o.name, o.kind]), plan: planText(d.toolCall) }); s.pending = 'approval'; break;
@@ -281,11 +293,12 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'auto-allowed': case 'lock-rejected': notice((ev.type === 'auto-allowed' ? `P9 answered Yes (${d.by === 'bypass' ? 'Bypass permissions' : "a read in this project's files"}): ` : d.ask ? 'Answering another chat (read-only): rejected ' : 'Agent lock: rejected ') + (d.toolCall?.title || 'a tool call')); break;
     case 'restart-request': s.events.push({ t: 'notice', text: 'The agent asks you to restart P9: ' + d.reason, restart: true }); break; // with a Restart button
     case 'steer-lost': notice('This message may not have reached the agent: ' + d.text); break;
-    case 'turn-end': settle(); s.lastEnd = ev.at; on.usage?.(); on.queue?.(); if (d.stopReason !== 'end_turn') notice(stopSaid(d, ': ')); return s;
+    // Text the agent adds after this is drawn in the same reply, but the daemon forks it as a later one: forkAt, where it begins.
+    case 'turn-end': { s.took = null; const said = s.events.findLast(e => e.t === 'agent'); if (said) said.ended = true; } settle(); s.lastEnd = ev.at; on.usage?.(); on.queue?.(); if (d.stopReason !== 'end_turn') notice(stopSaid(d, ': ')); return s;
     // An error that ends a prompt (ends: the daemon's prompt-error and refused-setting paths, which send no
     // turn-end) closes the turn the same way. Any other (a refused hand-off mid-turn) keeps the turn and its ask; it clears
     // Working as before, which the agent's next output sets again, and an older ledger's errors (no ends) still clear it.
-    case 'error': s.events.push({ t: 'error', text: d.message, ...(d.ends && { ends: true }) }); s.working = false; if (d.ends) { s.turnAt = null; if (s.prompted && !into) { settle(); return s; } } break;
+    case 'error': if (d.ends) untake(); s.events.push({ t: 'error', text: d.message, ...(d.ends && { ends: true }) }); s.working = false; if (d.ends) { s.turnAt = null; if (s.prompted && !into) { settle(); return s; } } break;
     // The daemon's word on a chat's project, title, archive and removal, for every window (apps/server/projects.mjs).
     case 'project': s.project = d.project ?? null; s.folderAsked = false; break;
     case 'folder': if (folderTakes(ev.cursor, s.folderAt)) { s.folderAt = ev.cursor; s.cwd = d.folder ?? 'Folder unavailable'; s.branch = d.branch ?? null; } break;
@@ -301,9 +314,9 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'deleted': if (!into) on.deleted?.(s); break;
     // Background work still running past the turn (the daemon's count); the header Stop shows while there is any.
     case 'tasks': s.tasks = d.n; s.taskList = Array.isArray(d.list) ? d.list : []; break;
-    case 'exited': settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice('The agent process exited' + (d.code != null ? ' (code ' + d.code + ')' : '') + '. Send again to resume.'); break;
+    case 'exited': untake(); settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice('The agent process exited' + (d.code != null ? ' (code ' + d.code + ')' : '') + '. Send again to resume.'); break;
     // ended: what was still running when the Stop came, so the chat says what it ended.
-    case 'stopped': settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice(d.result !== 'stopped' ? 'Stop could not confirm that everything ended.'
+    case 'stopped': untake(); settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice(d.result !== 'stopped' ? 'Stop could not confirm that everything ended.'
       : 'Stopped' + (d.ended ? ' ' + [d.ended.turn && 'the turn', d.ended.tasks && `${d.ended.tasks} background task${d.ended.tasks === 1 ? '' : 's'}`].filter(Boolean).join(' and ') : '') + '. Everything this session started has ended.'); break;
     case 'interrupted': settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice('Interrupted: the P9 daemon restarted mid-turn. Send again to resume.');
       for (const h of s.held?.splice(0) ?? []) notice('Not sent (the daemon restarted): ' + h.text); break; // held only in the daemon's memory
