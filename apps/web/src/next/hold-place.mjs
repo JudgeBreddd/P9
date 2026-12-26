@@ -4,14 +4,16 @@
 import { gap, restTop } from './stick.mjs';
 
 // What is in view, in order, each with its place in the content: a card reaching out over the top is looked into, so the
-// marks are the rows being read and not the card around them. A row taller than the view is a mark itself.
-function marksIn(el, stack) {
+// marks are the rows being read and not the card around them. A row taller than the view is a mark itself. What sticks to
+// the top is no mark: it stays where it is whatever moves under it.
+export function marksIn(el, stack) {
   const { top, bottom } = el.getBoundingClientRect(), marks = [];
   const walk = (box) => {
     const had = marks.length;
     for (const node of box.children) {
       const r = node.getBoundingClientRect();
       if (!r.height || r.bottom <= top || r.top >= bottom) continue;
+      if (getComputedStyle(node).position === 'sticky') continue;
       if (r.top < top && walk(node)) continue;
       marks.push({ node, y: r.top - top + el.scrollTop });
     }
