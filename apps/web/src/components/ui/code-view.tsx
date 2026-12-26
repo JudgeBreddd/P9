@@ -1,4 +1,5 @@
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { ChevronDown, Database, WrapText } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -7,9 +8,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { useHighlightedCode } from "@/hooks/use-highlighted-code"
 import { codeLanguage, codeLanguages } from "@/lib/code-languages"
 
-// ponytail: a block longer than this many lines starts folded to max-h-64 with Show more. While lines wrap, so does one
-// with more characters than FOLD_CHARS, since one minified line can fill many rows; counted, not measured.
-const FOLD = 16, FOLD_CHARS = 1500
+// A block that takes more rows than this starts folded to this many, with Show more. One number for both, so a block that
+// is still streaming in grows to the fold and stops there.
+const FOLD = 16
 
 /** Copies the drawn lines with each colour written in, so a paste into rich text keeps the highlighting. */
 const richCopy = (pre: HTMLElement | null) => {
@@ -56,7 +57,20 @@ export function CodeView({ code, language, closed = true, title, size, tone, fol
   const lines = useHighlightedCode(code, closed ? lang : "text")
   const pre = React.useRef<HTMLPreElement>(null)
   const id = React.useId()
-  const folds = fold && (lines.length > FOLD || (wrap && code.length > FOLD_CHARS))
+  // The rows as drawn, wrapped ones too. The <code> keeps its full height inside a folded block, so this reads the same
+  // open or folded. Both run before the paint: new text (the effect) and a new width (the observer) never show unfolded.
+  const [folds, setFolds] = React.useState(false)
+  React.useLayoutEffect(() => {
+    const el = fold ? pre.current?.querySelector("code") : null
+    if (!el) return setFolds(false)
+    const count = () => {
+      if (el.offsetHeight) setFolds(el.offsetHeight > FOLD * parseFloat(getComputedStyle(el).lineHeight) + 1) // 0: not on screen
+    }
+    count()
+    const seen = new ResizeObserver(() => flushSync(count))
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [fold, lines, wrap])
   const label = codeLanguages.find(([k]) => k === lang)?.[1] ?? "Plain text"
 
   return (
@@ -80,7 +94,8 @@ export function CodeView({ code, language, closed = true, title, size, tone, fol
           <CodeBlockCopyButton value={code.replace(/\n$/, "")} html={() => richCopy(pre.current)} />
         </CodeBlockActions>
       </CodeBlockHeader>
-      <CodeBlockContent ref={pre} id={id} wrap={wrap} className={folds && !open ? "max-h-64 scroll-fade-y overflow-y-hidden" : undefined}>
+      <CodeBlockContent ref={pre} id={id} wrap={wrap} className={folds && !open ? "scroll-fade-y overflow-y-hidden" : undefined}
+        style={folds && !open ? { maxHeight: `calc(${FOLD}lh + 1.25rem)` } : undefined /* the rows and the padding of a block with no footer */}>
         {lines.map((line, i) => <CodeBlockLine key={i}>{line}</CodeBlockLine>)}
       </CodeBlockContent>
       {folds && (
