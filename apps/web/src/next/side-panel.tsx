@@ -43,6 +43,8 @@ type Props = {
   changes: { path: string; name: string; diffs: unknown[] }[]
   /** The chat's macros, for a preview's address as it is now. */
   macros: { id: string; url?: string }[]
+  /** False while the macros are still being read. */
+  macrosRead: boolean
   /** The chat's plan as it stands, for its tab after a reload. */
   plan?: Artifact
   full: (a: Artifact) => void
@@ -96,7 +98,11 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
   if (ofRepo(tab) && p.repo && keep.get("repo") !== p.repo) { keep.clear(); keep.set("repo", p.repo) }
   useScrollKept(box, keep, tab.at?.n)
   // A preview's address may have been changed since: the tab keeps the macro's own, so after a window reload it never loads the old one first.
-  const url = tab.kind === "preview" ? p.macros.find((m) => "preview:" + m.id === tab.id)?.url || tab.path! : null
+  // Until the macros are read it waits, unless it was found before; a localhost page (its id is its address) has no macro.
+  const macro = tab.kind === "preview" && tab.id !== "preview:new" && tab.id !== "preview:" + tab.path
+  const found = macro ? p.macros.find((m) => "preview:" + m.id === tab.id)?.url : undefined
+  const url = !macro ? tab.kind === "preview" ? tab.path! : null : found || (!p.macrosRead && keep.has("macro") ? tab.path! : null)
+  React.useEffect(() => { if (found) keep.set("macro", true) }, [found, keep])
   React.useEffect(() => { if (url && url !== tab.path) panelTabs.show(chat, { ...tab, path: url }) }, [url, tab, chat])
   const gone = (text: string) => <p role="status" data-slot="side-gone" className="m-auto max-w-sm p-6 text-center text-sm text-muted-foreground">{p.loading ? "Loading…" : text}</p>
   const shown = () => {
@@ -111,6 +117,7 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
       const here = !p.files.host && ("p9" in window || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname))
       return <PreviewTab key={tab.at?.n} url={url} tab={{ chat, id: tab.id, n: tab.at?.n, on: tab.on }} host={p.files.host} browse={here ? () => p.openLink(url) : undefined} />
     }
+    if (macro) return p.macrosRead ? gone("This macro is gone, or has no preview address now.") : gone("Loading…")
     if (tab.kind === "preview") return <LocalAddress host={p.files.host} pick={(to) => { panelTabs.show(chat, localTab(to) as SideTab); panelTabs.close(chat, tab.id) }} />
     if (tab.kind === "web") return <WebTab tab={{ chat, id: tab.id, url: tab.path!, name: tab.name, n: tab.at?.n }} openLink={p.openLink} />
     const change = tab.kind === "change" ? p.changes.find((c) => c.path === tab.path) : null
