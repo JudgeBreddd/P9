@@ -44,7 +44,7 @@ export function useSamePlace(flow: boolean, panel: React.RefObject<HTMLElement |
     }
     const soon = () => { window.clearTimeout(wait.current); wait.current = window.setTimeout(read, 100) }
     const onScroll = (e: Event) => { if (e.target === scroller()) soon() }
-    const sized = new ResizeObserver(soon) // it also tells the first size, so once for each tab
+    const sized = new ResizeObserver(soon) // it also tells the first size, so once for each tab picked; the tab first shown is not drawn yet here, and scrolls first
     if (panel.current) sized.observe(panel.current)
     document.addEventListener("scroll", onScroll, { capture: true, passive: true })
     return () => { window.clearTimeout(wait.current); sized.disconnect(); document.removeEventListener("scroll", onScroll, true) }

@@ -377,7 +377,7 @@ test('/next side panel: a preview tab whose macro was deleted opens nothing and 
   await page.addInitScript((chat) => {
     const { p9 } = window, was = p9.chat, read = new Promise((r) => { window.macrosAre = (macros) => r({ status: 200, body: { macros } }); });
     window.opened = []; p9.preview = async (p) => { if (p.url) window.opened.push(p.url); return { ok: true }; };
-    p9.chat = (action, body) => action === 'macros' ? read : was(action, body);
+    p9.chat = async (action, body) => { if (action === 'macros') return read; if (action === 'events' && body.only?.includes(chat)) await window.held; return was(action, body); };
     localStorage.setItem('p9-next-tabs', JSON.stringify([[chat, { open: true, front: 'preview:m-serve', tabs: [
       { id: 'preview:m-serve', kind: 'preview', path: 'http://127.0.0.1:5173/', name: 'Serve', at: { n: 1 } },
       { id: 'preview:http://localhost:3000/', kind: 'preview', path: 'http://localhost:3000/', name: 'localhost:3000', at: { n: 2 } }] }]]));
@@ -395,6 +395,13 @@ test('/next side panel: a preview tab whose macro was deleted opens nothing and 
   await again();
   await page.evaluate(() => window.macrosAre([{ id: 'm-serve', rev: 'r1', name: 'Serve', kind: 'command', command: 'pnpm dev', url: 'http://127.0.0.1:5173/' }]));
   await page.waitForFunction(() => window.opened.includes('http://127.0.0.1:5173/')); assert.equal(await gone.count(), 0);
+  // Reload chats empties the card until the chat is read again: the page that is open stays, the same one, not opened again.
+  const drawn = panel.locator('[data-slot="preview-tab"]'), before = await opened();
+  await drawn.evaluate((e) => { e.dataset.same = '1'; window.held = new Promise((r) => { window.letGo = r; }); });
+  await page.getByRole('button', { name: 'Reload chats', exact: true }).click(); await page.getByText('Loading this chat…').first().waitFor();
+  assert.deepEqual([await gone.count(), await drawn.getAttribute('data-same')], [0, '1'], 'the open page went while its chat was read again');
+  await page.evaluate(() => window.letGo()); await page.getByText('Loading this chat…').first().waitFor({ state: 'detached' });
+  assert.deepEqual([await gone.count(), await drawn.getAttribute('data-same'), await opened()], [0, '1', before]);
   assert.deepEqual(errors, []);
 });
 
