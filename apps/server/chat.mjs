@@ -4457,9 +4457,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const text = historyOf(id, { through: cut.through, max: HANDOVER_MAX - AGENT_MAX, leaving: old ? agentLabel(old.from, old.fromProfile) : agentLabel(now.provider, profile), chat: copy ? null : fork, after: 0 });
       db.exec('BEGIN');
       try {
-        ledger.copy(id, fork, cut.through);
-        // The copied model, effort and mode are the agent's the chat left: the ones it has now go after them.
-        if (old) for (const type of ['config', 'mode']) { const now = lastOf(id, type); if (now) ledger.append(fork, type, now); }
+        ledger.copy(id, fork, cut.through, now.provider);
+        // The copied model, effort and mode are the agent's the chat left: the ones it has now replace them, none if it has not started.
+        if (old) for (const type of ['config', 'mode']) { db.prepare('DELETE FROM events WHERE conversation = ? AND type = ?').run(fork, type); const now = lastOf(id, type); if (now) ledger.append(fork, type, now); }
         const since = db.prepare('SELECT MAX(cursor) AS c FROM events WHERE conversation = ?').get(fork).c;
         db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: now.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }), ...(cut.history && { history: true }), text, since }));
         if (repo) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('repo:' + fork, repo);
@@ -4467,7 +4467,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
       if (!copy) {
         // After the copied history, where the new chat begins: above it, a long history would hide that the files are shared.
-        emit(fork, 'forked', { from: id, title: conversation.title, ...(working && { working: true }), ...(cut.history && { history: true }), ...(old && { by: old.from }) });
+        emit(fork, 'forked', { from: id, title: conversation.title, ...(working && { working: true }), ...(cut.history && { history: true }) });
         indexLater();
         wakeAll('update', fork);
       }

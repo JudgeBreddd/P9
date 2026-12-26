@@ -168,10 +168,13 @@ test('fork and switch: a reply from before a switch starts from the history on t
   assert.ok(!prompt.includes('kite'), 'and nothing from after the cut');
 
   assert.equal((await call(instance, `/chat/${id}/switch`, 'POST', { provider: 'codex' })).status, 200);
+  // Before the new agent's first start: the fork keeps nothing of the old agent's model.
+  const early2 = (await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor })).body.conversation;
+  assert.equal((await events(instance, early2)).filter((e) => e.type === 'config').length, 0, 'no model of the agent the chat left');
   const third = await turn(instance, id, 'pear');
   for (const [reply, has, not] of [[first, ['plum'], ['kite', 'pear']], [second, ['plum', 'kite'], ['pear']]]) {
     const old = (await call(instance, `/chat/${id}/fork`, 'POST', { at: reply.cursor })).body.conversation;
-    assert.equal((await events(instance, old)).find((e) => e.type === 'forked').data.by, 'claude', 'the copied replies are the first agent\'s');
+    assert.equal((await events(instance, old)).find((e) => e.data.sessionUpdate === 'agent_message_chunk').data._meta['p9/by'], 'claude', 'the copied replies are the first agent\'s');
     await fromHistory(instance, old, prompts(instance), { has: [...has, 'Historical Claude'], not });
     assert.equal((await call(instance, '/chat')).body.conversations.find((c) => c.id === old).provider, 'codex');
   }
@@ -207,11 +210,16 @@ test('a fork\'s copied events: marked, with nothing spent, and passed by where t
   ledger.append('a', 'held', { id: 'h1', text: 'queued' });
   const end = ledger.append('a', 'turn-end', { stopReason: 'end_turn', usage: { inputTokens: 9 }, counted: { inputTokens: 9 } });
   ledger.append('a', 'user', { text: 'later' });
-  assert.equal(ledger.copy('a', 'b', end), 3);
+  assert.equal(ledger.copy('a', 'b', end, 'claude'), 3);
   const of = (id, where = '1') => ledger.db.prepare(`SELECT type, data FROM events WHERE conversation = ? AND ${where} ORDER BY cursor`).all(id).map((row) => [row.type, JSON.parse(row.data)]);
   assert.deepEqual(of('b'), [['user', { text: 'the "p9/fork":true marker, typed by a person', _meta: { 'p9/fork': true } }],
-    ['update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' }, _meta: { kept: 1, 'p9/fork': true } }],
+    ['update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' }, _meta: { kept: 1, 'p9/by': 'claude', 'p9/fork': true } }],
     ['turn-end', { stopReason: 'end_turn', _meta: { 'p9/fork': true } }]]);
+  // Each copied reply names the agent that wrote it, across two switches and in a fork of a fork.
+  const says = (text) => ledger.append('m', 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+  says('one'); ledger.append('m', 'switched', { from: 'claude', to: 'codex' }); says('two'); ledger.append('m', 'switched', { from: 'codex', to: 'agy' });
+  ledger.copy('m', 'n', says('three'), 'agy'); ledger.copy('n', 'o', Number.MAX_SAFE_INTEGER, 'claude');
+  for (const id of ['n', 'o']) assert.deepEqual(of(id).map(([, d]) => [d.content.text, d._meta['p9/by']]), [['one', 'claude'], ['two', 'codex'], ['three', 'agy']]);
   assert.equal(of('b', NOT_COPIED).length, 0, 'no copy is counted');
   assert.equal(of('a', NOT_COPIED).length, 8, 'and every event of the original still is, a typed marker included');
 });

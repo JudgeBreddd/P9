@@ -36,17 +36,17 @@ function fold(rows, leaving) {
   for (const row of [...rows].reverse()) { names.push(by); if (row.type === 'switched') by = agentLabel(row.data.from, row.data.fromProfile); }
   names.reverse();
   rows.forEach((row, i) => {
-    const u = row.data ?? {};
+    const u = row.data ?? {}, who = u._meta?.['p9/by'] ? agentLabel(u._meta['p9/by']) : names[i]; // p9/by: a fork's copy (ledger.mjs)
     if (row.type === 'switched') { reply = null; return; }
     if (row.type === 'user') { reply = null; if (typeof u.text === 'string' && !u.command) items.push({ kind: 'user', cursor: row.cursor, text: u.text, ...(typeof u.from === 'string' && { from: u.from }), files: [...(u.images ?? []), ...(u.files ?? [])].map((f) => f?.name).filter(Boolean) }); return; }
     if (u.sessionUpdate === 'plan' && Array.isArray(u.entries)) { plan = u.entries; return; }
     if (u.sessionUpdate === 'agent_message_chunk' && typeof u.content?.text === 'string') {
-      if (reply) reply.text += u.content.text; else items.push(reply = { kind: 'reply', cursor: row.cursor, by: names[i], text: u.content.text });
+      if (reply) reply.text += u.content.text; else items.push(reply = { kind: 'reply', cursor: row.cursor, by: who, text: u.content.text });
       return;
     }
     if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return;
     let tool = tools.get(u.toolCallId);
-    if (!tool) { if (u.sessionUpdate !== 'tool_call') return; reply = null; items.push(tool = { kind: 'tool', cursor: row.cursor, by: names[i], title: '', output: '', paths: [] }); tools.set(u.toolCallId, tool); }
+    if (!tool) { if (u.sessionUpdate !== 'tool_call') return; reply = null; items.push(tool = { kind: 'tool', cursor: row.cursor, by: who, title: '', output: '', paths: [] }); tools.set(u.toolCallId, tool); }
     if (u.title) tool.title = String(u.title);
     if (typeof u.kind === 'string') tool.edit = u.kind === 'edit';
     if (typeof u.rawInput?.command === 'string') tool.command = u.rawInput.command;

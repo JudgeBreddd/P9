@@ -557,10 +557,10 @@ test('chat-events: Fork is marked on a reply the agent gave a point for and on t
   assert.deepEqual(marks(any), [['first', true], ['second', true], ['third', false]]);
   applyEvent(any, { conversation: 'c1', type: 'switched', data: { from: 'claude', to: 'codex', mode: 'Ask', by: 'user' }, at: 1, cursor: 8 });
   assert.deepEqual(marks(end(any)), [['first', true], ['second', true], ['third', true]], 'also above a switch');
-  // Such a fork's line says so, or a later line when the agent refused at its first message; replies older than a switch keep their agent's name.
+  // Such a fork's line says so, or a later line when the agent refused at its first message; a copied reply keeps its agent's name.
   const h = chat(); h.agent = 'codex';
-  applyEvent(h, { conversation: 'c1', type: 'user', data: { text: 'one', _meta: { 'p9/fork': true } }, at: 1, cursor: 1 }); say(h, 'first', 2);
-  applyEvent(h, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', history: true, by: 'claude' }, at: 1, cursor: 3 }); say(h, 'mine', 5);
+  applyEvent(h, { conversation: 'c1', type: 'user', data: { text: 'one', _meta: { 'p9/fork': true } }, at: 1, cursor: 1 }); applyEvent(h, { conversation: 'c1', type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'first' }, _meta: { 'p9/fork': true, 'p9/by': 'claude' } }, at: 1, cursor: 2 });
+  applyEvent(h, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', history: true }, at: 1, cursor: 3 }); say(h, 'mine', 5);
   assert.deepEqual(toMessages(h).map((m) => m.author ?? m.origin?.history).filter(Boolean), ['Claude', true, 'Codex']);
   applyEvent(h, { conversation: 'c1', type: 'from-history', data: { handover: 'x' }, at: 1 });
   assert.equal(toMessages(h).filter((m) => m.divider).length, 1, 'said once');

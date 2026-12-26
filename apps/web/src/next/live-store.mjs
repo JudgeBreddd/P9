@@ -123,8 +123,8 @@ export const laneStart = (events, from) => from === null ? 0 : Math.min(events.f
 export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   const out = [], lane = [];
   // A reply is named by the agent that wrote it: in a switched chat, the ones above a divider by the agent it left.
-  // A fork's copied history, when it is older than a switch, by the agent that wrote it (by).
-  const own = s.events.find(e => e.t === 'switched')?.from ?? s.agent, first = s.events.find(e => e.t === 'switched' || e.origin?.by)?.origin?.by ?? own;
+  // A fork's copied reply says its agent itself (by).
+  const first = s.events.find(e => e.t === 'switched')?.from ?? s.agent;
   let author = NAMES[first] ?? first;
   let ending = null; // the newest reply since the last message: where any reply can be forked (s.forks 'any'), the last one before each message is offered
   let front = null; // the chat agent's newest reply, where the back lane's line goes
@@ -193,7 +193,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
       const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && REPEAT].filter(Boolean).join(' · ') || null;
       out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
-    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = newest = ending = { id, role: 'assistant', author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(e.fork && s.forks && e.cur > (s.switchedAt ?? 0) && !s.owed && { fork: true }), ...(e.forkAt != null && { forkAt: e.forkAt }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
+    } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = newest = ending = { id, role: 'assistant', author: e.by ? NAMES[e.by] ?? e.by : author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(e.fork && s.forks && e.cur > (s.switchedAt ?? 0) && !s.owed && { fork: true }), ...(e.forkAt != null && { forkAt: e.forkAt }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
     // A worker report stays in the chat as a message under its own name, drawn as Markdown (the old screen's report block).
@@ -203,7 +203,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     // level colours it (an error red, a warning amber); restart: an agent asked for a restart of P9 (request_restart).
     // A switch to another agent: one line where it happened. div: its words (switch-store.mjs divider), once that has loaded.
     else if (e.t === 'switched') { author = NAMES[e.to] ?? e.to; if (div) out.push({ id, role: 'steps', switched: div(e), ...(e.at && stamp(e.at)) }); }
-    else if (['notice', 'warn', 'error'].includes(e.t)) { if (e.origin?.by) author = NAMES[own] ?? own; out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.origin && { origin: e.origin }), ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e === tooOld && { tooOld: true }), ...(e.t === 'notice' && e.restart && { restart: true }) }); }
+    else if (['notice', 'warn', 'error'].includes(e.t)) out.push({ id, role: 'steps', divider: e.text, level: e.t, ...(e.origin && { origin: e.origin }), ...(e.t === 'error' && / is not signed in on this computer\./.test(e.text) && { signIn: true }), ...(e === tooOld && { tooOld: true }), ...(e.t === 'notice' && e.restart && { restart: true }) });
     // An ask's ID names its request, not its place, so a card clicked after Show earlier answers the request it showed.
     // What an approval asks to approve shows above its buttons: Claude's plan, else the edit's diff (the old card's marks).
     // ponytail: as plain text, not a drawn diff; Claude's plan also opens as Markdown in the Plan view (ask.plan).
