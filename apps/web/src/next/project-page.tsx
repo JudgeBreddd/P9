@@ -1,4 +1,6 @@
 import * as React from "react"
+import { cantKeep } from "./phone-chat.mjs"
+import { useCantKeep } from "./cant-keep"
 import { lazy } from "./lazy"
 import { AlertTriangleIcon, FileIcon, FolderIcon, PinIcon, PlusIcon, XIcon } from "lucide-react"
 
@@ -64,6 +66,7 @@ const STATE: Record<string, string> = { running: "Working", "needs-review": "Nee
 // Instructions typed and refused by the daemon, per project: kept for the session and sent again, so a refusal never
 // loses text (the old page's instrDrafts).
 const drafts = new Map<string, string>()
+cantKeep.add(() => (drafts.size ? "a project's instructions, not saved yet" : null))
 // Each project's instructions saves still out (the leave-save, a timer save), so its next visit reads the project after
 // they land, not before.
 const leaving = new Map<string, Promise<unknown>>()
@@ -278,6 +281,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   }
   // Clone from and Setup command, saved together with Save.
   const [spSet, setSpSet] = React.useState<{ id: string; source: string; setup: string } | null>(null)
+  useCantKeep(spSet ? "a project's sprint settings, not saved yet" : null)
   const [spSaved, setSpSaved] = React.useState(false)
   const set = p?.sprint && (spSet?.id === p.id ? spSet : { id: p.id, ...p.sprint })
   const saveSprintSet = async () => {

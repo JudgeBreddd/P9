@@ -2,6 +2,7 @@
 // run P9 starts a new chat in its project, on the agent, model, effort and mode it was set up with, and sends its prompt
 // there as the person's own. The daemon keeps and sends them (delegate.mjs jobs, schedules.mjs) and checks every field again.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -28,6 +29,7 @@ const defaults = (a: string) => { const m = (listMark as Record<string, any>)[a]
 export default function JobForm({ projects, project, job, close }: { projects: { id: string; name: string; store: JobStore }[]; project?: string | null; job: Job | null; close: (saved: boolean) => void }) {
   const last = (id: string) => { const all = projects.find((p) => p.id === id)?.store.startable() ?? []; return all.find((a) => a.id === localStorage.getItem("p9-agent-last"))?.id ?? all[0]?.id ?? "" }
   const [text, setText] = React.useState(job?.text ?? "")
+  useCantKeep(text !== (job?.text ?? "") ? "the scheduled job you are writing" : null)
   const [proj, setProj] = React.useState(() => job?.start.project ?? (projects.some((p) => p.id === project) ? project! : projects[0]?.id ?? ""))
   const [at, setAt] = React.useState(() => local(job ? job.nextRun : Date.now() + 3600000))
   const [every, setEvery] = React.useState(job?.everyMinutes ?? 0)

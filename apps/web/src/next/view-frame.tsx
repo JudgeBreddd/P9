@@ -19,6 +19,7 @@ export const UNDER = "in-data-flow:top-7 in-data-flow:z-5 max-sm:in-data-flow:to
 /** The same for a strip about what is being read, with nothing behind it showing through. */
 export const STAY = "in-data-flow:sticky in-data-flow:top-7 in-data-flow:z-5 in-data-flow:-mx-4 in-data-flow:bg-background in-data-flow:px-4 in-data-flow:py-1 max-sm:in-data-flow:top-9 max-sm:in-data-flow:bg-popover"
 export const useInTab = () => React.useContext(Tab) !== null
+export const useTabStore = () => React.useContext(Tab)
 
 const PHONE = "(width < 40rem)" // Tailwind's max-sm, where a window fills the screen
 const watchPhone = (tell: () => void) => { const m = window.matchMedia(PHONE); m.addEventListener("change", tell); return () => m.removeEventListener("change", tell) }

@@ -9,7 +9,8 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
-export async function startPeer(t, label, fixed = null) {
+// more: a setup's own answer beside it, { args, env, path } (helpers.mjs daemon).
+export async function startPeer(t, label, fixed = null, more = {}) {
   let port, origin, host, instance;
   for (let attempt = 0; ; attempt++) {
     port = fixed ?? await freePort();
@@ -17,9 +18,9 @@ export async function startPeer(t, label, fixed = null) {
     host = `${label}.p9.localhost:${port}`;
     const tmux = 'p9t-' + randomUUID().slice(0, 8);
     try {
-      instance = await daemon(t, undefined, false, async () => ({
-        args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux],
-        env: { P9_LINK_SYNC_MS: '1000' },
+      instance = await daemon(t, undefined, false, async () => ({ ...more,
+        args: ['--remote-port', String(port), '--remote-origin', origin, '--tmux-socket', tmux, ...(more.args ?? [])],
+        env: { P9_LINK_SYNC_MS: '1000', ...more.env },
       }));
       break;
     } catch (error) {

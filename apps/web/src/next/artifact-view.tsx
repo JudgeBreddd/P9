@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 import { commentsText, noteKind } from "../artifact.mjs"
 import { MAX_TEXT } from "../helpers.mjs"
 import { artSig } from "./live-card.mjs"
+import { cantKeep } from "./phone-chat.mjs"
 import { FLAT, useInTab, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
 
 export type Artifact = { kind: string; lang: string; mode: string; title: string; src: string }
@@ -93,6 +94,7 @@ function ArtifactNotes({ notes, set, onSend }: { notes: ArtNotes; set: (f: (n: A
 
 const BLANK: ArtNotes = { comments: [], sel: "", draft: "", say: "" }
 const kept = new Map<string, ArtNotes>(), heard = new Set<() => void>()
+cantKeep.add(() => ([...kept.values()].some((n) => n.comments.length || n.draft.trim()) ? "your comments on an artifact" : null))
 const listen = (fn: () => void) => { heard.add(fn); return () => { heard.delete(fn) } }
 const setNotes = (key: string, f: (n: ArtNotes) => ArtNotes) => {
   const n = f(kept.get(key) ?? BLANK)
