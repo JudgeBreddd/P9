@@ -104,11 +104,11 @@ test('an open window is asked first; its yes, its later and its closing each cou
   await a.desk('/machines/updates', 'POST', { product: 'p9' });
   const asked = await until(() => window(b), 'the window is asked');
   assert.deepEqual([asked.version, asked.pressed], [NEXT, false]); assert.equal(p9(await updates(b)).state, 'asking'); assert.equal(downloads.length, 0);
-  await window(b, { state: 'later' });
+  await window(b, { at: asked.at, state: 'later' });
   // Later passes the turn on: this machine, with nobody else to go first, updates.
   await until(async () => p9(await updates(a)).state === 'restarting', 'the pressed machine goes on');
   assert.equal(p9(await updates(b)).state, 'later');
-  assert.equal(await window(b, { state: 'yes' }), null);
+  assert.equal(await window(b, { at: asked.at, state: 'yes' }), null);
   await until(async () => p9(await updates(b)).state === 'restarting', 'its yes lets the daemon update');
 });
 
