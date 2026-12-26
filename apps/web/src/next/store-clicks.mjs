@@ -42,10 +42,11 @@ export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, ed
   async saveGoal(id, g) {
     let r, sent;
     try { do { sent = g.want; r = await call('goalLine', { id, text: sent }); } while (sent !== g.want); } catch { r = null; } finally { g.busy = false; }
-    const c = chats.get(id); if (!c) return;
-    if (r?.status === 200) { c.goalLine = typeof r.body?.goal === 'string' ? r.body.goal : sent; if (refused.get(id)?.startsWith(GOAL_FAIL)) refused.delete(id); }
+    const ok = r?.status === 200, c = chats.get(id); if (!c) return ok;
+    if (ok) { c.goalLine = typeof r.body?.goal === 'string' ? r.body.goal : sent; if (refused.get(id)?.startsWith(GOAL_FAIL)) refused.delete(id); }
     else refused.set(id, GOAL_FAIL + (r?.status === 400 ? ': ' + MACRO_WHY['goal-refused'] : ` (${code(r, 'no answer from P9')}).`));
     emit();
+    return ok;
   },
   // stop: the answer to a Stop already sent, else the macro starts. done: frees the store's one request per macro.
   async toggleMacro(s, macroId, m, stop, trigger, done) {

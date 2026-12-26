@@ -6,6 +6,7 @@
 // are its Setup (onSetup). Each chat's Details, what you can do to it and its Model or effort are ChatRow's; Clean up worker
 // folders is the header's. NextApp loads it lazily, on the desktop and a phone.
 import * as React from "react"
+import { useCantKeep } from "./cant-keep"
 import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
@@ -41,6 +42,7 @@ function ChatRow({ call, w, s, end, doneWord, onOpenChat }: { call: ReturnType<t
   const [rsaid, setRsaid] = React.useState("")
   const [st, word] = stands(w), q = w.work, pct = ctxPct(w.context), L = w.look, mine = lookItems(w, s) as string[][]
   const name = w.key ?? w.title ?? "this chat"
+  useCantKeep(text.trim() ? `your message to ${name}` : null)
   const go = (a: string, b: object): Promise<Answer> => call(a, { id: w.chat, ...b })
   // While one press is out the others wait, so two answers never cross in the line beside them.
   const act = async (a: string) => {

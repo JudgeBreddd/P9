@@ -116,7 +116,8 @@ import { SpaceArt } from "./space-art"
 const AskBlock = lazy(() => import("./ask-block"), "AskBlock")
 const PhoneUpdates = lazy(() => import("./server-update"), "UpdatesButton")
 const InlineVisual = lazy(() => import("./visual"))
-import { beforeLogin, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, shownChat } from "./phone-chat.mjs"
+import { askDrafts, useCantKeep } from "./cant-keep"
 import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
 import { chosenName, machineLine, machineName, type Machine } from "./machine"
@@ -197,6 +198,7 @@ const MsgCopy = lazy(() => import("./msg-copy"))
 const MsgFork = lazy(() => import("./msg-fork"))
 const TooOld = lazy(() => import("./updates-popover"), "TooOld")
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
+const UpdateAsk = lazy(() => import("./update-ask"), "default")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
 const ScheduledSection = lazy(() => import("./schedule"), "ScheduledSection")
@@ -463,7 +465,7 @@ function NearView({ children }: { children: () => React.ReactNode }) {
   return near ? <>{children()}</> : <span ref={ref} data-picture-far><Tag className="text-xs">picture</Tag></span>
 }
 
-function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; saving: string | null } }) {
+function HeldEdit({ store, chat, held, edit }: { store: HeldEdits; chat: string; held: string; edit: { text: string; was: string; saving: string | null } }) {
   const [text, setText] = React.useState(edit.text)
   const saving = edit.saving != null, [touch] = React.useState(touchScreen)
   return (
@@ -510,6 +512,7 @@ function QuoteBox({ trigger, start, onAdd, onOpenChange, box = composerIn }: {
 }) {
   const [open, setOpen] = React.useState(false)
   const [text, setText] = React.useState(start ?? "")
+  useCantKeep(open && text.trim() !== (start ?? "").trim() ? "your comment on a quote" : null)
   const back = React.useRef(false)
   const set = (o: boolean, toBox = false) => { back.current = toBox; setOpen(o); if (o) setText(start ?? ""); onOpenChange?.(o) }
   const add = () => { if (onAdd(text.trim())) set(false, true) }
@@ -1409,6 +1412,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     beforeLogin.add(signIn)
     return () => { on = false; beforeLogin.delete(signIn); document.removeEventListener("visibilitychange", now); window.removeEventListener("pagehide", left) }
   }, [keepDrafts]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A queued message's changed edit, in any chat, and an answer typed in an Ask still open. One settled elsewhere is no longer the user's to send, so it holds up nothing.
+  React.useEffect(() => {
+    if (pane) return
+    const s = store as unknown as { allOpenAsks?: () => { id: string; state: string }[]; editsLeft?: () => boolean }
+    const left = () => [s.allOpenAsks?.().some((a) => a.state === "open" && (askDrafts.get(a.id)?.text?.trim() || askDrafts.get(a.id)?.picked?.length)) ? "your answer to an Ask" : null,
+      s.editsLeft?.() ? "your edit of a queued message" : null]
+    cantKeep.add(left)
+    return () => { cantKeep.delete(left) }
+  }, [pane, store])
   // Words typed (or kept) with no chat open go to the chat the first list opens, after its own draft, in the draw that
   // shows it. Once: with none opened (no chats, or a New chat waits for them) they stay in the box of no chat.
   const listDrawn = React.useRef(false)
@@ -1505,6 +1517,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (a === "never") localStorage.setItem("p9-link-ok", "1")
     openLink(href)
   }
+  // An update started on another machine asks here (update-ask.tsx); main says it again every few seconds while it waits.
+  const [updateAsk, setUpdateAsk] = React.useState<import("./update-ask").Question | null>(null)
+  React.useEffect(() => { if (!pane) (window as any).p9?.onUpdateAsk?.((q: import("./update-ask").Question | null) => setUpdateAsk((was) => (was?.id === q?.id ? was : q))) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
   const [news, setNews] = React.useState<import("./updates-popover").News | null>(null)
@@ -3111,7 +3126,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   onSprintView={live && activeChat?.projectId ? () => { const pid = activeChat.projectId as string; sprintWith.current = pid; setProjectPage(pid); setSprintOpen({ lead: activeChat.id, prep: false }) } : undefined} /></React.Suspense>}
                 {live && shows("goal", !!snap.goal) && typeof snap.goal === "string" && snap.activeChatId && (chatId => <React.Suspense fallback={null}><GoalLine key={chatId} chatId={chatId} className="border-t border-border pt-3" goal={snap.goal}
                   // key: each chat its own box, so a draft never moves to another chat; the save names the chat it was typed in.
-                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => void }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
+                  onSave={(t) => (store as unknown as { saveGoal: (id: string, t: string) => Promise<boolean> }).saveGoal(chatId, t)} /></React.Suspense>)(snap.activeChatId as string)}
                 {live && on("note") && snap.activeChatId && (chatId => <React.Suspense fallback={null}><QuickNote key={chatId} chatId={chatId} className="border-t border-border pt-3" phone={isPhone}
                   stamp={noteStamp} call={noteCall(chatId)} onAttach={attachNote} /></React.Suspense>)(snap.activeChatId as string)}
                 {(macrosShown || on("artifacts") || asksShown) && (
@@ -4485,6 +4500,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           ) })()}
         {/* The question before a switch (the live store's switchAsk): loaded at the first one, then kept, so it closes as it opened. */}
         {(switchAsked ||= !!(snap as { switchAsk?: unknown }).switchAsk) && <SwitchPart ask={(snap as { switchAsk?: { title: string; text: string } | null }).switchAsk ?? null} answer={(a) => (store as { answerSwitch?: (a: string) => void }).answerSwitch?.(a)} />}
+        {updateAsk && <React.Suspense fallback={null}><UpdateAsk key={updateAsk.id} q={updateAsk} done={() => setUpdateAsk((was) => (was?.id === updateAsk.id ? null : was))} /></React.Suspense>}
         {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
