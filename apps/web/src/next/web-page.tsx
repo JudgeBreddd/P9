@@ -105,7 +105,7 @@ export function WebOffer({ text }: { text: string }) {
     <div data-slot="web-offer" data-no-quote className="my-2 grid gap-2 rounded-lg bg-muted/40 p-3">
       <Address url={url} />
       <div className="flex flex-wrap items-center gap-2">
-        {(local ? p9()?.preview : p9()?.webPage) && <Button size="sm" variant="secondary" onClick={here}>Open here</Button>}
+        {!!(local ? p9()?.preview : p9()?.webPage) && <Button size="sm" variant="secondary" onClick={here}>Open here</Button>}
         {/* This computer's browser would open its own localhost, not the one of the machine P9 runs on. */}
         {!local && <Button size="sm" variant="ghost" onClick={out}>Open in browser</Button>}
         {local && !p9()?.preview && <span className="text-xs text-muted-foreground">Opens in the P9 desktop app.</span>}

@@ -202,7 +202,7 @@ export function SidePanel(props: Props) {
           <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Open in a new tab" title="Open in a new tab" className="text-muted-foreground" />}><PlusIcon /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onClick={() => panelTabs.show(chat, treeTab())}><FolderIcon />Files</DropdownMenuItem>
-            {(window as unknown as { p9?: { preview?: unknown } }).p9?.preview && <DropdownMenuItem onClick={() => panelTabs.show(chat, localTab() as SideTab)}><GlobeIcon />Localhost page</DropdownMenuItem>}
+            {!!(window as unknown as { p9?: { preview?: unknown } }).p9?.preview && <DropdownMenuItem onClick={() => panelTabs.show(chat, localTab() as SideTab)}><GlobeIcon />Localhost page</DropdownMenuItem>}
             {props.github && <DropdownMenuItem onClick={() => panelTabs.show(chat, refTab(0))}><GitPullRequestIcon />Pull requests</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
