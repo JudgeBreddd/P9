@@ -191,6 +191,7 @@ const Jobs = lazy(() => import("./jobs"))
 const Updates = lazy(() => import("./updates-popover"))
 const MsgCopy = lazy(() => import("./msg-copy"))
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
+const UpdateAsk = lazy(() => import("./update-ask"), "default")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
 const ScheduledSection = lazy(() => import("./schedule"), "ScheduledSection")
@@ -1451,6 +1452,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (a === "never") localStorage.setItem("p9-link-ok", "1")
     openLink(href)
   }
+  // An update started on another machine asks here (update-ask.tsx); main says it again every few seconds while it waits.
+  const [updateAsk, setUpdateAsk] = React.useState<import("./update-ask").Question | null>(null)
+  React.useEffect(() => { if (!pane) (window as any).p9?.onUpdateAsk?.((q: import("./update-ask").Question | null) => setUpdateAsk((was) => (was?.id === q?.id ? was : q))) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // After an update, the old screen's What's new: main answers once per start, so a reload does not show it again. The list
   // ships with the app (only when it is this version's); Full list of changes opens the release's page.
   const [news, setNews] = React.useState<import("./updates-popover").News | null>(null)
@@ -4419,6 +4423,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           ) })()}
         {/* The question before a switch (the live store's switchAsk): loaded at the first one, then kept, so it closes as it opened. */}
         {(switchAsked ||= !!(snap as { switchAsk?: unknown }).switchAsk) && <SwitchPart ask={(snap as { switchAsk?: { title: string; text: string } | null }).switchAsk ?? null} answer={(a) => (store as { answerSwitch?: (a: string) => void }).answerSwitch?.(a)} />}
+        {updateAsk && <React.Suspense fallback={null}><UpdateAsk key={updateAsk.id} q={updateAsk} done={() => setUpdateAsk((was) => (was?.id === updateAsk.id ? null : was))} /></React.Suspense>}
         {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">

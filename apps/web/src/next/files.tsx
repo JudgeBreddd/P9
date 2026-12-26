@@ -424,6 +424,9 @@ function takeKept(): string | null {
   return typeof kept.shown === "string" ? kept.shown : null
 }
 
+// A computer's window has no Files tab to open on them: they are back as unsaved drafts, marked in its list.
+if ((window as any).p9?.chat) takeKept()
+
 // The modal editor for name: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
 // read-only, and so is a project's own file or one files.readOnly names. Preview draws a Markdown file rendered and a code file as a Code Block, Edit goes back; readMd: a Markdown file opens in Preview (the phone's).
 // line: open with the cursor on that line, scrolled to it (a `file:line` path from a reply), once per open.

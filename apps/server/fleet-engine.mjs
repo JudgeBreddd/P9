@@ -14,7 +14,7 @@ import { toolPath } from './update.mjs';
 
 // A window says every 5 s that it is open. One that said it is installing is gone while it does.
 const OPEN_MS = 20_000, INSTALL_MS = 15 * 60_000;
-const WINDOW = new Set(['asking', 'later', 'yes', 'downloading', 'restarting', 'failed']);
+const WINDOW = new Set(['asking', 'later', 'yes', 'downloading', 'ready', 'restarting', 'failed']);
 const CODE = /^[a-z][a-z0-9-]{0,59}$/;
 
 // Work in the checkout that the update's swap would put aside: changed or new files, or commits no remote has.
@@ -29,8 +29,8 @@ export async function checkoutHasWork(root) {
 // update: update.mjs. installer: { start(version), state(version) } or null.
 export function createFleetEngine({ db, update, root, installer = null, now = Date.now }) {
   db.exec('CREATE TABLE IF NOT EXISTS fleet_window (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)');
-  let window = null; // the open window's last word: { seen, state, error, for }
-  let doing = null; // { version, at, pressed, by: 'window' | 'daemon' | 'installer' | 'open', since }
+  let window = null; // the open window's last word: { seen, state, error }
+  let doing = null; // { version, at, pressed, by: 'window' | 'daemon' | 'installer' | 'open' }, and for a window: { turns, went }
   let known = null; // update.status(), read before each round
   const open = () => !!window && now() - window.seen < OPEN_MS;
   const daemon = async (version, at) => {
@@ -42,14 +42,26 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
       return null;
     }
     if (installer) { doing = { ...doing, version, at, by: 'installer' }; const done = await installer.start(version); if (done?.error) { doing = null; return done; } return null; }
+    if (open()) return { error: 'no-way-to-update' };
     doing = { ...doing, version, at, by: 'open' };
     return null;
   };
+  // The window has the update downloaded: it installs once the running turns ended, with new ones held until then.
+  const settleTurns = (d) => {
+    d.turns = 0;
+    const on = () => doing === d && open() && window.state === 'ready';
+    void update.turnsEnd((n) => { d.turns = n; }, on).then((ended) => {
+      if (ended && on()) d.went = now();
+      else { if (ended) update.letGo(); if (on()) { window.state = 'failed'; window.error = 'turn-never-ended'; } delete d.turns; }
+    });
+  };
+  // An install that did not come, or was put off: new turns may start again.
+  const back = () => { if (doing?.went) { update.letGo(); delete doing.went; delete doing.turns; } };
   const engine = {
     quiet: () => !open() && !!(known?.supported || installer),
     async refresh() { known = await update.status(); },
     async start(version, pressed, at) {
-      doing = { version, at, pressed, by: null, since: now() };
+      doing = { version, at, pressed, by: null };
       if (!open()) return daemon(version, at);
       // This window already went off to install this one and an older P9 came back: it is not asked again and again.
       if (db.prepare('SELECT at FROM fleet_window').get()?.at === at) { doing = null; return { error: 'install-not-finished' }; }
@@ -63,9 +75,11 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
       if (r && !r.ok && r.version === version && r.at >= at) return { state: 'rolled-back', error: CODE.test(r.reason ?? '') ? r.reason : 'swap-failed' };
       if (doing?.version !== version || doing.at !== at) return null;
       if (doing.by === 'window') {
-        if (window.state === 'restarting' && now() - window.seen < INSTALL_MS) return { state: 'restarting' };
-        if (!open()) { doing = null; return null; } // closed: nobody to ask, so it starts over without the window
+        if (doing.went && now() - doing.went > INSTALL_MS) { back(); return { state: 'failed', error: 'install-not-finished' }; }
+        if (window.state === 'restarting') return { state: 'restarting' };
+        if (!open()) { back(); doing = null; return null; } // closed: nobody to ask, so it starts over without the window
         if (window.state === 'failed') return { state: 'failed', error: window.error ?? 'install-failed' };
+        if (window.state === 'ready') return doing.went ? { state: 'restarting' } : { state: 'waiting-turns', turns: doing.turns ?? 0 };
         return { state: window.state === 'yes' ? 'downloading' : window.state };
       }
       if (doing.by === 'open') { if (open()) { doing = null; return null; } return { state: 'waiting-open' }; }
@@ -76,22 +90,25 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
       if (job.phase === 'waiting-turns') return { state: 'waiting-turns', turns: job.turns };
       return { state: { checking: 'downloading', downloading: 'downloading', building: 'building', restarting: 'restarting' }[job.phase] ?? 'building' };
     },
-    // The desktop's window, every 5 s: { state?, error?, installs }. -> what it is to do: ask, install, or nothing (null).
-    // installs: it can install a version by itself; if not, its yes is this daemon's.
+    // The desktop's window, every 5 s: { at?, state?, error?, installs }. -> what it is to do (go: install now), or nothing (null).
+    // at: the approval its state is about. installs: it can install a version by itself; if not, or if this daemon updates its own
+    // checkout, its yes is this daemon's.
     async window(body) {
-      const { state, error, installs, ...rest } = body && typeof body === 'object' && !Array.isArray(body) ? body : { x: 1 };
-      if (Object.keys(rest).length || typeof installs !== 'boolean' || (state !== undefined && !WINDOW.has(state)) || (error !== undefined && !CODE.test(error))) return { status: 400, error: 'request-refused' };
+      const { at: about, state, error, installs, ...rest } = body && typeof body === 'object' && !Array.isArray(body) ? body : { x: 1 };
+      if (Object.keys(rest).length || typeof installs !== 'boolean' || (state !== undefined && !WINDOW.has(state)) || (error !== undefined && !CODE.test(error)) || (about !== undefined && !Number.isSafeInteger(about))) return { status: 400, error: 'request-refused' };
       const mine = doing?.by === 'window';
-      window = { seen: now(), state: (mine && state) || (mine ? window?.state : null), error: error ?? null };
+      const said = mine && about === doing.at && state;
+      window = { seen: now(), state: said || (mine ? window?.state : null), error: said ? error ?? null : window?.error ?? null };
       if (!mine) return { status: 200, update: null };
       if (window.state === 'restarting') db.prepare('INSERT OR REPLACE INTO fleet_window (id, at) VALUES (1, ?)').run(doing.at);
-      if (window.state === 'yes' && !installs) {
+      if (window.state === 'ready') { if (doing.turns === undefined) settleTurns(doing); } else if (window.state !== 'restarting') back();
+      if (window.state === 'yes' && (known?.supported || !installs)) {
         const { version, at } = doing;
         const refused = await daemon(version, at);
         if (refused?.error) { doing = { version, at, by: 'window' }; Object.assign(window, { state: 'failed', error: refused.error }); }
         return { status: 200, update: null };
       }
-      return { status: 200, update: { version: doing.version, at: doing.at, pressed: doing.pressed === true } };
+      return { status: 200, update: { version: doing.version, at: doing.at, pressed: doing.pressed === true, ...(doing.went ? { go: true } : {}) } };
     },
   };
   return engine;

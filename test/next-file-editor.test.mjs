@@ -23,7 +23,9 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
   await page.addInitScript(({ list, history, disk, P }) => {
     window.saves = []; window.runs = []; window.term = [];
     const found = (p) => p === 'locked.py' ? { type: 'text', rel: p, project: true } : { type: 'text', rel: p.split(':')[0], ...(p.includes(':') && { line: Number(p.split(':')[1]) }) };
+    window.answers = [];
     window.p9 = {
+      onUpdateAsk: (cb) => { window.askUpdate = cb; }, updateAnswer: async (...a) => { window.answers.push(a); return true; },
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: list, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [{ id: P, name: 'Plans', work: { kind: 'p9', folder: null } }] } };
@@ -651,5 +653,32 @@ test('/next Files editor: on a phone held sideways the key row stays above a key
   const row = await keys.boundingBox(), lines = await ed.locator('.cm-scroller').boundingBox();
   assert.ok(row.y >= 0 && row.y + row.height <= 210, 'the row ends above the keyboard: ' + JSON.stringify(row));
   assert.ok(lines.height >= 40, 'and leaves room for text: ' + JSON.stringify(lines));
+  assert.deepEqual(errors, []);
+});
+
+// An update started on another machine (update-ask.tsx): a minute to answer, and what is typed is back after the restart.
+test('/next update question: it counts down once, keeps a half-typed message and an unsaved file edit, and stops for what it cannot keep', { timeout: 90000 }, async (t) => {
+  const { page, link, ed, text, errors, settled, shot, close } = await open(t);
+  const box = page.locator('textarea[data-slot="composer-input"], [data-slot="composer"] textarea').first(), ask = page.locator('[data-slot="update-ask"]');
+  const push = (id, ms) => page.evaluate(([id, ms]) => window.askUpdate({ id, version: '99.1.0', until: Date.now() + ms }), [id, ms]), answers = () => page.evaluate(() => window.answers);
+  await link('small.py').click(); await text.waitFor(); await text.click(); await page.keyboard.press('Control+End'); await page.keyboard.type('# half an edit'); await close();
+  await box.fill('Half a messa');
+  await push('q1', 60000); await ask.getByText(/P9 updates to 99\.1\.0 in \d+ s/).waitFor(); await settled(); await shot('update-ask-dark');
+  await page.evaluate(() => document.documentElement.classList.remove('dark')); await settled(); await shot('update-ask-light'); await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await push('q1', 1000); await new Promise((r) => setTimeout(r, 1500));
+  assert.deepEqual(await answers(), [], 'the same question said again does not start the count again');
+  await ask.getByRole('button', { name: 'Later' }).click(); await ask.waitFor({ state: 'detached' }); assert.deepEqual(await answers(), [['q1', 'later']]);
+  // No room to keep it: the count stops and names it.
+  await page.evaluate(() => { window.realSet = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('quota'); }; });
+  await push('q2', 1000); await ask.getByText('Save this before P9 updates').waitFor(); await settled(); await shot('update-ask-unsaved');
+  assert.equal((await answers()).length, 1);
+  await page.evaluate(() => { Storage.prototype.setItem = window.realSet; });
+  await ask.getByRole('button', { name: 'Check again' }).click(); await ask.waitFor({ state: 'detached' }); assert.deepEqual((await answers())[1], ['q2', 'now']);
+  // The press on this machine, or the go: nothing to ask, kept at once.
+  await push('q3', 0); await page.waitForFunction(() => window.answers.length === 3); assert.equal(await ask.count(), 0);
+  await page.reload(); await link('small.py').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((b) => b.value === 'Half a messa'));
+  await link('small.py').click(); await text.waitFor(); await page.waitForFunction(() => document.querySelector('[data-slot="file-text"]').textContent.includes('# half an edit'));
+  await shot('update-ask-back');
   assert.deepEqual(errors, []);
 });

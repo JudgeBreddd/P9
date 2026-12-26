@@ -172,6 +172,19 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       async (error, stdout, stderr) => { await log('$ ' + [command, ...args].join(' ') + '\n' + stdout + stderr + '-> exit ' + (error ? error.code ?? error.signal ?? 'error' : 0) + '\n'); resolve({ ok: !error, stdout }); }));
   }
 
+  // Waits for the running turns, telling how many, then holds new starts: true, or false after turnLimit or once on() is false.
+  async function turnsEnd(tell, keeps = false, on = () => true) {
+    for (const end = Date.now() + turnLimit; on() && Date.now() <= end; await new Promise((resolve) => setTimeout(resolve, TURN_POLL_MS))) {
+      const turns = chat.turning(keeps);
+      tell(turns);
+      if (turns) continue;
+      lifecycle.hold('updating');
+      if (!chat.turning(keeps)) return true;
+      lifecycle.release('updating');
+    }
+    return false;
+  }
+
   // Unpack, check, build, check dependencies, wait for turns, hand over to the swap. Any failure before the swap removes
   // the new tree; the running checkout was never touched.
   async function prepare(archiveFile) {
@@ -221,17 +234,7 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       // ask_chat answer, a chat with no scope of its own).
       const keeps = chat.holders?.enabled === true;
       job.phase = 'waiting-turns';
-      for (const end = Date.now() + turnLimit; ;) {
-        job.turns = chat.turning(keeps);
-        if (!job.turns) {
-          lifecycle.hold('updating');
-          job.turns = chat.turning(keeps);
-          if (!job.turns) break;
-          lifecycle.release('updating');
-        }
-        if (Date.now() > end) return fail('turn-never-ended');
-        await new Promise((resolve) => setTimeout(resolve, TURN_POLL_MS));
-      }
+      if (!await turnsEnd((n) => { job.turns = n; }, keeps)) return fail('turn-never-ended');
       job.phase = 'restarting';
       await rm(path.join(folder, 'result.json'), { force: true });
       // The one-time pass: until the swap ends (it removes the pass) the agents outlive this daemon. Written last, so no
@@ -351,6 +354,9 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       const release = await response.json().catch(() => null);
       return release ? release.tag_name === 'v' + target && release.draft !== true : null;
     },
+    // The same wait for an update this module does not install (fleet-engine.mjs), and its end.
+    turnsEnd: (tell, on) => turnsEnd(tell, false, on),
+    letGo: () => lifecycle.release?.('updating'),
     // For the phone's Mission tab: what it says while the server is updating.
     brief: () => (active() ? { phase: job.phase, version: job.version, turns: job.turns } : null),
   };

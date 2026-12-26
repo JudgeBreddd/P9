@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   openUpdates: () => ipcRenderer.invoke('p9:open-updates'),
   whatsNew: () => ipcRenderer.invoke('p9:whats-new'),
   updates: (ask) => ipcRenderer.invoke('p9:updates', ...(ask === undefined ? [] : [ask])),
+  onUpdateAsk: (callback) => { ipcRenderer.on('p9:update-ask', (_event, question) => callback(question)); },
+  updateAnswer: (id, what) => ipcRenderer.invoke('p9:update-answer', id, what),
   onUpdates: (callback) => { ipcRenderer.on('p9:update-state', (_event, state) => callback(state)); },
   openPetdex: () => ipcRenderer.invoke('p9:open-petdex'),
   openLink: (href) => ipcRenderer.invoke('p9:open-link', href),

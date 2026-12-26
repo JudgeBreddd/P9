@@ -9,7 +9,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promise
 import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice, root } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
-import { beforeLogin, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
+import { beforeLogin, cantKeep, keepUnsaved, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { csrfToken } from '../apps/web/src/csrf.mjs';
 import { fileImageError } from '../apps/web/src/helpers.mjs';
 import { WIZ_ERR } from '../apps/web/src/wiz-err.mjs';
@@ -73,6 +73,18 @@ test('a phone\'s /next starts without asking the daemon anything it refuses a ph
   await folder;
   assert.deepEqual(refused, [], 'no read the daemon refuses a phone');
   assert.deepEqual(errors, []);
+});
+
+test('before an update: what was kept is not named; a write that failed and what only the user can save are', async () => {
+  const left = [() => 'the commit message you are writing', () => null], keep = [async () => [true, [undefined]], () => undefined];
+  const full = [() => { throw new Error('quota'); }, async () => [true, [false]]];
+  try {
+    for (const k of keep) beforeLogin.add(k);
+    assert.deepEqual(await keepUnsaved(), []);
+    for (const l of left) cantKeep.add(l);
+    assert.deepEqual(await keepUnsaved(), ['the commit message you are writing']);
+    for (const f of full) { beforeLogin.add(f); assert.equal((await keepUnsaved()).length, 2); beforeLogin.delete(f); }
+  } finally { for (const x of [...keep, ...full]) beforeLogin.delete(x); for (const l of left) cantKeep.delete(l); }
 });
 
 test('the phone chat\'s sign-in hands back the chat on screen, only an exact chat id, after what is unsaved is kept', async () => {

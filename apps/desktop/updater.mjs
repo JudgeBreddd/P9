@@ -128,9 +128,10 @@ export async function startUpdater({ app, version, log, resources = process.reso
   // files (nightly.yaml), and releases before the Mac app have none: said in words.
   updater.on('error', error => set('error', { reason: platform === 'darwin' && error?.code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND'
     ? 'the newest version has no Mac download yet' : String(error?.message ?? error).split('\n')[0].slice(0, 200) }));
-  const check = () => {
-    // A download under way or done needs no new check; electron-updater would only find the same version.
-    if (status.state !== 'downloading' && status.state !== 'ready') {
+  const check = ask => {
+    // A download under way or done needs no new check; electron-updater would only find the same version. again (fleet-ask.mjs):
+    // a newer one than the downloaded one is known to be out.
+    if (status.state !== 'downloading' && (status.state !== 'ready' || ask?.again)) {
       set('checking');
       updater.checkForUpdates().catch(() => {}); // a failure also arrives as 'error'
     }

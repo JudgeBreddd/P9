@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { quickAction, menuItems, onDefault, prRow, prTask, failText, METHOD, GIT_WHY, gitSaid } from "../git-state.mjs"
 import { WRITE_WHY } from "../write-why.mjs"
 import { say } from "./say"
-import { openTab, shownChat } from "./phone-chat.mjs"
+import { cantKeep, openTab, shownChat } from "./phone-chat.mjs"
 import { cn } from "@/lib/utils"
 
 // The repository's worktrees, each with the open chats last shown in it (git-actions.mjs worktrees); the list is its own chunk.
@@ -44,6 +44,11 @@ export type GitPr = { pr: { number: number; title: string; url: string; isDraft?
 // What an action says while it is out.
 const runOf = (a: Act) => a.action === "merge" ? (a.confirm ? "Merging…" : "Asking GitHub…") : a.action === "ready" ? "Marking ready…"
   : a.action === "open-pr" ? (a.confirm ? "Opening PR…" : "Asking GitHub…") : ({ commit: "Committing…", push: "Pushing…", pull: "Pulling…", "switch-main": "Switching…", "switch-branch": "Switching…" } as Record<string, string>)[a.action]
+// A dialog's text is gone with the window, so an update names it first.
+function useCantKeep(what: string | null) {
+  const now = React.useRef(what); now.current = what
+  React.useEffect(() => { const left = () => now.current; cantKeep.add(left); return () => { cantKeep.delete(left) } }, [])
+}
 // What the Open PR dialog held, per chat, source repository and branch, until a PR is opened or found:
 // a refused or failed one reopens with it, never on another branch's PR.
 const prDrafts = new Map<string, { title: string; body: string; draft: boolean }>()
@@ -251,6 +256,7 @@ function CommitDialog({ chatId, st: live, close, send, write }: { chatId: string
   const [err, setErr] = React.useState("")
   // Write it fills the message only while it is still empty: it never replaces what was typed meanwhile.
   const typed = React.useRef(message); typed.current = message
+  useCantKeep(message.trim() ? "the commit message you are writing" : null)
   const writeIt = () => {
     const files = st.files.map((f) => f.path).filter((p) => !off.includes(p))
     if (!files.length) { setErr(GIT_WHY["no-files"]); return null }
@@ -318,6 +324,7 @@ function PrDialog({ chatId, ask, close, send, write }: { chatId: string; ask: Pr
   const [err, setErr] = React.useState("")
   // Write it fills the title and description only if neither changed since the press: typing meanwhile wins.
   const now = React.useRef({ title, body }); now.current = { title, body }
+  useCantKeep(title !== c.subject || body !== c.text ? "the pull request you are writing" : null)
   const writeIt = () => {
     const t0 = title, b0 = body
     setErr("")
