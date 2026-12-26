@@ -1,6 +1,8 @@
 import * as React from "react"
+import { useCommandState } from "cmdk"
 import {
   CheckIcon,
+  ChevronRightIcon,
   ChevronsUpDownIcon,
   FolderIcon,
   LayersIcon,
@@ -30,11 +32,40 @@ export type SwitcherProject = {
   icon?: React.ReactNode // the project's own icon (its picked one); the folder without it
 }
 
+// A finger gets a row, and the page button on it, tall enough to hit.
+const ROW = "gap-2 rounded-lg px-2 py-1.5 text-[12.5px] pointer-coarse:min-h-11"
+
+// Opens a project's page. Beside its row, not in it, so a press does not also pick the row. Tab from the search box reaches
+// the highlighted row's button only; any other key there goes back to the search box, which moves and filters the rows.
+function OpenPage({ name, onOpen }: { name: string; onOpen: () => void }) {
+  const at = useCommandState((s) => s.value === name)
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      data-slot="project-open-page"
+      aria-label={`Open ${name}'s page`}
+      title="Open this project's page"
+      tabIndex={at ? 0 : -1}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") e.stopPropagation() // the list would pick the row
+        else if (!["Tab", "Shift", "Escape"].includes(e.key)) e.currentTarget.closest("[cmdk-root]")?.querySelector("input")?.focus()
+      }}
+      className="text-muted-foreground pointer-coarse:size-11"
+    >
+      <ChevronRightIcon />
+    </Button>
+  )
+}
+
 export function ProjectSwitcher({
   value,
   projects,
   onValueChange,
   onAddProject,
+  onOpenPage,
   className,
 }: {
   value: string
@@ -42,6 +73,8 @@ export function ProjectSwitcher({
   onValueChange: (projectId: string) => void
   // No Add project row without it (the live chats, until it is wired to the daemon).
   onAddProject?: () => void
+  // No page button on the projects without it (sample chats have no project page).
+  onOpenPage?: (projectId: string) => void
   className?: string
 }) {
   const [open, setOpen] = React.useState(false)
@@ -97,7 +130,7 @@ export function ProjectSwitcher({
                     onAddProject()
                     setOpen(false)
                   }}
-                  className="gap-2 rounded-lg px-2 py-1.5 text-[12.5px] text-ring"
+                  className={cn(ROW, "text-ring")}
                 >
                   <PlusIcon className="size-3.5 shrink-0" />
                   <span>Add project</span>
@@ -112,7 +145,7 @@ export function ProjectSwitcher({
                   onValueChange("all")
                   setOpen(false)
                 }}
-                className="gap-2 rounded-lg px-2 py-1.5 text-[12.5px]"
+                className={ROW}
               >
                 <LayersIcon className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate">All projects</span>
@@ -121,19 +154,30 @@ export function ProjectSwitcher({
               {projects.map((p) => {
                 const selected = value === p.id
                 return (
-                  <CommandItem
-                    key={p.id}
-                    value={p.name}
-                    onSelect={() => {
-                      onValueChange(p.id)
-                      setOpen(false)
-                    }}
-                    className="gap-2 rounded-lg px-2 py-1.5 text-[12.5px]"
-                  >
-                    {p.icon ?? <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />}
-                    <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                    {selected && <CheckIcon className="size-3.5 shrink-0 text-ring" />}
-                  </CommandItem>
+                  // A row the search leaves out draws nothing, and its button goes with it.
+                  <div key={p.id} className="hidden items-center has-[[cmdk-item]]:flex">
+                    <CommandItem
+                      value={p.name}
+                      onSelect={() => {
+                        onValueChange(p.id)
+                        setOpen(false)
+                      }}
+                      className={cn(ROW, "min-w-0 flex-1")}
+                    >
+                      {p.icon ?? <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />}
+                      <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                      {selected && <CheckIcon className="size-3.5 shrink-0 text-ring" />}
+                    </CommandItem>
+                    {onOpenPage && (
+                      <OpenPage
+                        name={p.name}
+                        onOpen={() => {
+                          setOpen(false)
+                          onOpenPage(p.id)
+                        }}
+                      />
+                    )}
+                  </div>
                 )
               })}
             </CommandGroup>

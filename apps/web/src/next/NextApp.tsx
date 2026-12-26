@@ -2715,6 +2715,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const sent = store.sendMessage(chat, text) as unknown as Promise<string | null> | null
     return sent && !(await sent) ? { how: "sent" as const, chat } : { how: "copy" as const, chat }
   }
+  // A project's page from the picker or the command list, with no chat of it open; over its sprint's page too.
+  const openProjectPage = (id: string) => { store.setFocus("chat"); setPage(null); setSprintOpen(null); setProjectPage(id); setMobileDrawer(null) }
   // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
   const commandRows = (q: string, extra: import("./command-list").Row[] = []) => {
     const open = chats.filter((c) => !c.archived), hit = q ? open.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 20) : open.slice(0, 5)
@@ -2727,7 +2729,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
     // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
     const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
-      .map((p) => [p.name, () => { store.setFocus("chat"); setPage(null); setProjectPage(p.id) }, undefined, "Project"] as import("./command-list").Row) : []
+      .map((p) => [p.name, () => openProjectPage(p.id), undefined, "Project"] as import("./command-list").Row) : []
     return [...cmds.rows(q), ...extra, ...starts, ...macros, ...projects, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
   }
 
@@ -2813,6 +2815,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         value={snap.selectedProjectId}
         projects={snap.projects.map((p: { id: string; name: string; icon?: string; color?: string }) => (p.icon || p.color ? { id: p.id, name: p.name, icon: <ProjectIcon icon={p.icon} color={p.color} className="size-3.5 text-ring" /> } : p))}
         onValueChange={(id) => store.setSelectedProject(id)}
+        onOpenPage={isLive ? openProjectPage : undefined}
         onAddProject={
           isLive
             ? () => { setMobileDrawer(null); setNewProject(true) }
