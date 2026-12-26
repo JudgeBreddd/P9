@@ -66,8 +66,10 @@ const LINES = Object.freeze({
 });
 const fill = (text, file) => text.replaceAll('{file}', () => file);
 const hashOf = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+// The text without its hints (comments), also one over several lines.
+export const noHints = (text) => text.replace(/<!--[^]*?(?:-->|$)/g, '');
 // Whether anything is written under the headings.
-const says = (text) => text.replace(/<!--[^]*?(?:-->|$)/g, '').replace(/^(?:#.*|(?:Doing|Next):[ \t]*)$/gm, '').trim() !== '';
+const says = (text) => noHints(text).replace(/^(?:#.*|(?:Doing|Next):[ \t]*)$/gm, '').trim() !== '';
 
 // worker(id): { make }, which makes a worker's sprint file and gives its path, or null. skip(id): a chat that keeps none (a hidden copy, a back
 // lane). canWrite(id): its agent may change files now. tell(id, text, now): a P9 line, into the running turn when now,

@@ -34,7 +34,7 @@ function rig() {
   git(repo, 'init', '-q', '-b', 'sprint/s/build'); fs.writeFileSync(path.join(repo, 'a.txt'), 'a'); git(repo, 'add', 'a.txt'); git(repo, 'commit', '-qm', 'one');
   fs.writeFileSync(path.join(repo, 'new.txt'), 'n');
   const folders = { [EA]: null, [EB]: repo, [EC]: plain, [ED]: null }, keys = { [EB]: 'build', [EC]: 'docs', [ED]: null };
-  const r = { repo, closed: null, notes: { 'notes/build.md': '## Goal\n\n## Now\nDoing: B4\nNext:\n\x1b[31mred\x1b[0m line\n\n## Waiting on\n<!-- what, since when -->\n\n## Decisions\n' + Array.from({ length: 20 }, (_, i) => `- Decision ${i}`).join('\n') + '\n\n## Ideas\n<!-- none -->\n' },
+  const r = { repo, closed: null, notes: { 'notes/build.md': '## Goal\n\n## Now\nDoing: B4\nNext:\n\x1b[31mred\x1b[0m line\n\n## Waiting on\n<!-- what,\nsince when -->\n\n## Decisions\n' + Array.from({ length: 20 }, (_, i) => `- Decision ${i}`).join('\n') + '\n\n## Ideas\n<!-- none -->\n' },
     replies: { [EB]: 'Pushed B4. Done.', [EC]: '' }, gauges: {}, modes: {} };
   const info = (c) => (c in folders ? { title: c.slice(0, 2), provider: 'fake' } : null);
   const chat = { lock: () => ({ on: false }), info, family: () => [{ id: EA }, ...[EB, EC, ED].map((id) => ({ id, parent: EA, key: keys[id] }))], list: () => [],
