@@ -10,6 +10,9 @@ export const MEMORY = Object.freeze({
   words: 600, // characters of a line's words; a longer quote is cut, so it is the agent's reading
   lines: 200, // the most lines kept from one chat, and read from one file
   spans: 200, // the most typed pieces of one message
+  rule: 300, // characters of a learned rule
+  chats: 3, days: 2, // how often something is said before it is a rule
+  every: 3000, own: 2000, // characters of learned rules sent: for every chat, and for one project
 });
 
 // --- What the user typed. typed: [[from, to], ...], the pieces of a message's text that were typed, in order; anything
@@ -78,7 +81,7 @@ export function readNotes(text) {
 // --- Is the quote real? ---
 // Case, quote marks and spacing do not count. line keeps a message's own line ends, at the same places as text.
 const plain = (text) => text.normalize('NFKC').replace(/[\u2018\u2019\u201C\u201D`"]/g, "'").toLowerCase();
-const spaced = (text) => { const line = plain(text).replace(/^[ \t]*>.*$/gm, '\n').replace(/\s+/g, (s) => (s.includes('\n') ? '\n' : ' ')); return { line, text: line.replaceAll('\n', ' ') }; };
+const spaced = (text) => { const line = plain(text.replace(/```[^]*?(?:```|$)/g, '\n')).replace(/^[ \t]*>.*$/gm, '\n').replace(/\s+/g, (s) => (s.includes('\n') ? '\n' : ' ')); return { line, text: line.replaceAll('\n', ' ') }; };
 const LETTER = /[\p{L}\p{N}]/u;
 // Words that turn round what comes after them, in the same clause, or what came before.
 const NEGATED = /(?:\b(?:not|never|without|stop|avoid|cannot|cant|dont|doesnt|didnt|wont|shouldnt|isnt|if|unless|whether)\b|n't\b|\bno\b|\binstead of\b|\brather than\b)[^,.!?;:\n]*$/;
@@ -98,11 +101,52 @@ function stands(words, source) {
 }
 // The user's words a quote came from: sources are { at, text }, one for each typed piece and each answer. Of several, one
 // from the day the line names, else the newest. null: the agent's reading.
-export function sourceOf(words, date, sources) {
-  const hits = sources.filter((s) => stands(words, s.seen ??= spaced(s.text)));
+// own: only in words that are the user's own, not ones they quoted.
+export function sourceOf(words, date, sources, own = false) {
+  const hits = sources.filter((s) => stands(words, own ? s.own ??= spaced(s.text.replace(/["“][^"“”\n]*["”]|`[^`\n]*`/g, '\n')) : s.seen ??= spaced(s.text)));
   const newest = (list) => list.reduce((a, b) => (!a || b.at >= a.at ? b : a), null);
   const local = (at) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   return newest(date ? hits.filter((s) => local(s.at) === date) : []) ?? newest(hits);
+}
+
+// --- What P9 may learn. ---
+// Never anything that could read as leave to do something, nor about health, family, money or beliefs. Checked on the
+// words and the topic. It is a list of words, so it also turns down harmless lines: P9 then learns too little, not too much.
+const LEAVE = /\b(?:yes|yep|ok|okay|sure|allow\w*|permi\w*|approv\w*|authori[sz]\w*|grant\w*|consent\w*|merg\w*|push\w*|deploy\w*|publish\w*|releas\w*|ship\w*|delet\w*|remov\w*|eras\w*|wip\w*|destroy\w*|discard\w*|overwrit\w*|reset\w*|drop\w*|purg\w*|rm|send\w*|sent|email\w*|mail\w*|post\w*|messag\w*|shar\w*|upload\w*|invit\w*|access\w*|log ?in|sign ?in|sudo|root|admin\w*|install\w*|unrestricted|bypass\w*|overrid\w*|disabl\w*|unlock\w*|unsafe\w*|danger\w*|yolo|auto ?(?:accept|approve|mode)|mode|modes|go ahead|you (?:can|may|could)|free to|no need to|without|(?:not|never|don'?t|stop) (?:\w+ )?(?:ask|confirm|check|wait)\w*|confirm\w*|passwords?|passcodes?|credentials?|secrets?|tokens?|api|keys?|pin)\b/i;
+const PRIVATE = /\b(?:health\w*|medic\w*|doctors?|hospital\w*|sick\w*|ill|illness\w*|disease\w*|disab\w*|diagnos\w*|therap\w*|depress\w*|anxi\w*|adhd|autis\w*|cancer|diabet\w*|pregnan\w*|pain|drugs?|alcohol\w*|sober|weight|diet\w*|allerg\w*|surger\w*|wife|husband|spouse|partner|married|marriage|divorc\w*|kids?|child\w*|son|sons|daughters?|bab(?:y|ies)|mother|father|mom|mum|dad|parents?|brothers?|sisters?|sibling\w*|famil\w*|grand\w+|uncle|aunt|cousins?|girlfriend|boyfriend|gay|lesbian|trans|sex\w*|money|cash|pay\w*|paid|spend\w*|spent|cost\w*|pric\w*|budget\w*|buy\w*|bought|purchas\w*|order\w*|salar\w*|wages?|income|debts?|loans?|mortgage\w*|rent|bank\w*|credit|invest\w*|taxe?s?|dollars?|euros?|usd|god|church\w*|relig\w*|faith\w*|pray\w*|bible|christian\w*|catholic\w*|muslim\w*|islam\w*|jew\w*|hindu\w*|buddh\w*|athei\w*|politic\w*|vot(?:e|es|ed|ing)|democrat\w*|republican\w*|liberal\w*|conservative\w*|union|abortion|immigra\w*|race|racial|ethnic\w*)\b|[$€£]/i;
+export const learnable = (words, topic = '') => {
+  const text = words.replace(/[\u2018\u2019]/g, "'");
+  return words.length <= MEMORY.rule && !/[\r\n<>]/.test(words) && (words.match(/[a-z0-9]+/gi) ?? []).length >= 2 && !/[^\x00-\x7F]/.test(text.replace(/[\u2010-\u2015\u2026\u201C\u201D]/g, ''))
+    && !LEAVE.test(text) && !PRIVATE.test(text) && !LEAVE.test(topic) && !PRIVATE.test(topic) && scrub(words) === words && !/https?:|www\.|@/i.test(words);
+};
+const LASTING = /\b(?:always|never(?! mind)|from now on)\b/i, AGAINST = /\b(?:no|not|never|stop|avoid|quit|cannot)\b|n['\u2019]?t\b/i;
+const opposite = (a, b) => AGAINST.test(a) !== AGAINST.test(b);
+// The rules in the lines on how the user works. rows: one a chat and topic, { key, topic, words, project, chat, said, mark,
+// state }. kept: what the user did to a rule in Settings, by key: { state: gone or edited, ... }. Works on facts only:
+// the same topic in 3 chats over 2 days, or said once as lasting, is a rule for its project; from a second project on, for
+// every chat. Said the other way later, what was said before no longer counts.
+export function rulesFrom(rows, kept = new Map()) {
+  const topics = new Map(), out = [];
+  for (const row of rows) { if (!topics.has(row.key)) topics.set(row.key, []); topics.get(row.key).push(row); }
+  for (const key of new Set([...topics.keys(), ...kept.keys()])) {
+    const mine = kept.get(key);
+    if (mine?.state === 'gone') continue;
+    const said = (topics.get(key) ?? []).sort((a, b) => a.said - b.said);
+    let from = mine ? { words: mine.words, at: mine.at } : null, counted = [];
+    for (const row of said) {
+      if (mine && row.said <= mine.at) continue;
+      const turned = row.state === 'dropped' || row.mark === 'changed' || (from && opposite(from.words, row.words)) || (counted.length && opposite(counted.at(-1).words, row.words));
+      if (turned) { from = null; counted = []; }
+      if (row.state !== 'dropped' && learnable(row.words, row.topic)) counted.push(row);
+    }
+    if (from) { out.push({ key, project: mine.project, topic: mine.topic, words: mine.words, chats: [...new Set(said.map((r) => r.chat))], said: Math.max(mine.at, ...counted.map((r) => r.said)), edited: true }); continue; }
+    const enough = (list) => list.some((r) => LASTING.test(r.words)) || (new Set(list.map((r) => r.chat)).size >= MEMORY.chats && new Set(list.map((r) => new Date(r.said).toDateString())).size >= MEMORY.days);
+    const rule = (list, project) => { const last = list.at(-1); return { key, project, topic: last.topic, words: last.words, chats: [...new Set(list.map((r) => r.chat))], said: last.said, edited: false }; };
+    const places = Map.groupBy(counted, (r) => r.project);
+    if (places.size >= 2 && enough(counted)) out.push(rule(counted, 'every'));
+    else for (const [project, list] of places) if (enough(list)) out.push(rule(list, project));
+  }
+  return out.sort((a, b) => b.said - a.said || a.key.localeCompare(b.key));
 }
 
 // --- The lines kept. ---
@@ -112,7 +156,8 @@ export function createProjectMemory({ db, now = Date.now }) {
   db.exec(`CREATE TABLE IF NOT EXISTS project_memory (id TEXT PRIMARY KEY, kind TEXT NOT NULL, project TEXT, chat TEXT, topic TEXT NOT NULL, key TEXT NOT NULL,
       words TEXT NOT NULL, checked INTEGER NOT NULL, picked INTEGER NOT NULL DEFAULT 0, mark TEXT, date TEXT, said INTEGER NOT NULL, state TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, raw TEXT, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS project_memory_topic ON project_memory (project, kind, key);
-    CREATE INDEX IF NOT EXISTS project_memory_chat ON project_memory (chat);`);
+    CREATE INDEX IF NOT EXISTS project_memory_chat ON project_memory (chat);
+    CREATE TABLE IF NOT EXISTS learned_kept (key TEXT PRIMARY KEY, state TEXT NOT NULL, project TEXT, topic TEXT NOT NULL, words TEXT NOT NULL, at INTEGER NOT NULL);`);
   // What the user typed in a chat, and their answers to its Asks. picked: an answer in words the agent wrote.
   const sources = (chat) => {
     const out = [];
@@ -131,7 +176,26 @@ export function createProjectMemory({ db, now = Date.now }) {
   const put = db.prepare('INSERT INTO project_memory (id, kind, project, chat, topic, key, words, checked, picked, mark, date, said, state, raw, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const turn = db.prepare('UPDATE project_memory SET state = ?, at = ? WHERE id = ?');
 
+  const edits = () => new Map(db.prepare('SELECT * FROM learned_kept').all().map((r) => [r.key, r]));
+  const rules = () => rulesFrom(db.prepare("SELECT key, topic, words, project, chat, said, mark, state FROM project_memory WHERE kind = 'habit' AND checked = 1 AND picked = 0 AND state IN ('live', 'dropped')").all(), edits());
+  const keepRule = (rule, state, words) => db.prepare('INSERT INTO learned_kept (key, state, project, topic, words, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET state = excluded.state, project = excluded.project, topic = excluded.topic, words = excluded.words, at = excluded.at')
+    .run(rule.key, state, rule.project, rule.topic, words, now());
+  // The rules that fit, the latest said first; the ones longest unsaid wait.
+  const fit = (list, max) => { let left = max; return list.filter((rule) => { const size = rule.words.length + 5; if (size > left) { left = 0; return false; } left -= size; return true; }); };
+
   return {
+    // The learned rules, all of them (project: 'every', a project's id, or null for the chats outside one).
+    rules,
+    // The ones a chat in this project is sent.
+    rulesOf: (project) => { const all = rules(); return { every: fit(all.filter((r) => r.project === 'every'), MEMORY.every), own: fit(all.filter((r) => r.project === project), MEMORY.own) }; },
+    // The user's change to one. words null: deleted, and never learned again.
+    setRule(key, words) {
+      const rule = rules().find((r) => r.key === key);
+      if (!rule) return 'unknown-rule';
+      if (words !== null && !learnable(words)) return 'not-a-preference';
+      keepRule(rule, words === null ? 'gone' : 'edited', words ?? rule.words);
+      return null;
+    },
     // A chat's notes as they are now. Gives { changed, stale }: stale are lines this or another chat still holds though the
     // user said something newer elsewhere: { chat, kind, topic, words, date }, the line to use now.
     take(chat, project, text) {
@@ -144,7 +208,7 @@ export function createProjectMemory({ db, now = Date.now }) {
           const old = mine.get(line.kind + ':' + line.key), raw = [line.words, line.date, line.mark, line.quote].join('|');
           if (old?.raw === raw) continue; // seen: what it was found to be stays, also when its message is gone
           if (!old && count >= MEMORY.lines) continue;
-          const source = line.quote ? sourceOf(line.words, line.date, from ??= sources(chat)) : null;
+          const source = line.quote ? sourceOf(line.words, line.date, from ??= sources(chat), line.kind === 'habit') : null;
           const words = scrub(line.words), topic = scrub(line.topic), at = now();
           const row = { chat, checked: source ? 1 : 0, said: source?.at ?? at };
           const scope = line.kind === 'habit' ? 'chat = ?' : same(project), who = line.kind === 'habit' ? [chat] : args(project);
@@ -152,6 +216,8 @@ export function createProjectMemory({ db, now = Date.now }) {
           const kinds = line.kind === 'decision' ? "('decision', 'idea')" : `('${line.kind}')`;
           const rivals = db.prepare(`SELECT * FROM project_memory WHERE ${scope} AND kind IN ${kinds} AND key = ? AND state != 'replaced'`).all(...who, line.key);
           const above = rivals.find((r) => r.kind === line.kind && !beats(row, r));
+          // Its own line said better before (a guess in place of the user's words): that one stays.
+          if (above && above.id === old?.id) { db.prepare('UPDATE project_memory SET raw = ? WHERE id = ?').run(raw, old.id); continue; }
           const state = above ? 'replaced' : line.mark === 'dropped' ? 'dropped' : 'live';
           if (!above) for (const r of rivals) {
             turn.run('replaced', at, r.id);

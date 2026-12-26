@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createProjectMemory, joinTyped, keyOf, readNotes, sourceOf, typedOk } from '../apps/server/project-memory.mjs';
+import { createProjectMemory, joinTyped, keyOf, learnable, readNotes, sourceOf, typedOk } from '../apps/server/project-memory.mjs';
 import { TEMPLATE } from '../apps/server/chat-notes.mjs';
 import { boot, call, events, pause } from './delegate-helpers.mjs';
 
@@ -116,6 +116,76 @@ test('A key in the notes is not kept, and a file of any size or shape does no ha
   assert.ok(live(memory).length <= 200);
   assert.ok(live(memory).every((l) => l.length < 800));
   for (const text of ['', '#', '## Decisions\n- :', '## Decisions\n-', '\u0000\ud800', '## Decisions\n- (((((: "', '<!--']) memory.take(B, P, text);
+});
+
+const works = (...lines) => '## How the user works\n' + lines.map((l) => '- ' + l).join('\n') + '\n';
+const Q = 'd0000000-0000-4000-8000-000000000004', chatNo = (n) => `e0000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
+// The user says words in chat n, and its agent notes them.
+const habit = (s, n, words, { project = P, topic = 'Tests', mark = '' } = {}) => { s.say(chatNo(n), words); s.memory.take(chatNo(n), project, works(`${topic} (2026-01-05): "${words}"${mark}`)); };
+const learned = (s) => s.memory.rules().map((r) => [r.project, r.words]);
+
+test('Learning: the same thing in 3 chats over 2 days is a rule for that project, in 2 chats or 1 day it is not', () => {
+  const s = setup();
+  habit(s, 1, 'run the tests first'); habit(s, 1, 'run the tests first please'); habit(s, 2, 'run the tests first'); habit(s, 3, 'run the tests first');
+  assert.deepEqual(learned(s), [], 'three chats on one day');
+  s.clock.at += DAY; habit(s, 4, 'please run the tests first');
+  assert.deepEqual(learned(s), [[P, 'please run the tests first']]);
+  assert.equal(s.memory.rules()[0].chats.length, 4);
+  assert.deepEqual(s.memory.rulesOf(P).own.length, 1);
+  assert.deepEqual(s.memory.rulesOf(Q), { every: [], own: [] });
+  habit(s, 5, 'run the tests first', { project: Q });
+  assert.deepEqual(learned(s), [['every', 'run the tests first']], 'a second project makes it every chat’s');
+});
+
+test('Learning: said as lasting it is a rule at once, and the opposite said once ends it', () => {
+  const s = setup();
+  habit(s, 1, 'always run the tests first');
+  assert.deepEqual(learned(s), [[P, 'always run the tests first']]);
+  s.clock.at += DAY; habit(s, 2, 'do not run the tests first');
+  assert.deepEqual(learned(s), []);
+  habit(s, 3, 'always use tabs', { topic: 'Indent' }); s.clock.at += DAY;
+  habit(s, 4, 'use two spaces', { topic: 'Indent', mark: ' changed' });
+  assert.deepEqual(learned(s), [], 'the agent marks a change the words do not show');
+  habit(s, 5, 'never mind the colour', { topic: 'Colour' });
+  assert.deepEqual(learned(s), []);
+});
+
+test('Learning: leave, secrets, private matters, quoted, pasted, picked and other agents’ words are never learned', () => {
+  for (const words of ['yes, merge it', 'always merge when green', 'from now on just push it', 'always delete old files', 'never ask me before you do it', "don't bother asking", 'always go ahead', 'you can always do that', 'always use my api key', 'always run it as root', 'always work in unrestricted mode', 'never wait for me',
+    'always remember my son is five', 'always note my medication', 'always round my salary', 'always say a prayer', 'always spend less than $5', 'всегда используй табы', 'always see https://example.com', 'always\nrun it', 'always <b>run</b> it', 'always']) assert.ok(!learnable(words), words);
+  for (const words of ['run the tests first', 'always answer in short lists', "never use em dashes, they're ugly", 'from now on show me the picture first']) assert.ok(learnable(words), words);
+  const s = setup();
+  for (let n = 1; n <= 4; n += 1) { habit(s, n, 'yes, merge it', { topic: 'Merging' }); s.clock.at += DAY; }
+  assert.deepEqual(learned(s), []);
+  s.say(A, 'they said "always use tabs" and that is wrong'); s.memory.take(A, P, works('Tabs (2026-01-05): "always use tabs"'));
+  s.add(B, 'user', { text: 'always use tabs', typed: [] }); s.memory.take(B, P, works('Tabs (2026-01-05): "always use tabs"'));
+  s.say(chatNo(8), 'always use tabs', { from: A }); s.memory.take(chatNo(8), P, works('Tabs (2026-01-05): "always use tabs"'));
+  s.add(chatNo(9), 'ask', { id: 'x', state: 'answered', answer: 'always use tabs', options: ['always use tabs', 'spaces'], via: 'desktop', answeredAt: new Date(T0).toISOString() }); s.memory.take(chatNo(9), P, works('Tabs (2026-01-05): "always use tabs"'));
+  assert.deepEqual(learned(s), []);
+});
+
+test('Learning: the user’s edit stands, a deleted rule stays gone, and only what fits is sent', () => {
+  const s = setup();
+  habit(s, 1, 'always run the tests first');
+  assert.equal(s.memory.setRule('tests', 'always merge it'), 'not-a-preference');
+  assert.equal(s.memory.setRule('nothing', 'x y'), 'unknown-rule');
+  s.clock.at += 1; assert.equal(s.memory.setRule('tests', 'run the quick tests first'), null);
+  s.clock.at += DAY; habit(s, 2, 'run the tests first');
+  assert.deepEqual(learned(s), [[P, 'run the quick tests first']]);
+  assert.equal(s.memory.setRule('tests', null), null);
+  s.clock.at += DAY; for (let n = 3; n < 8; n += 1) { habit(s, n, 'always run the tests first'); s.clock.at += DAY; }
+  assert.deepEqual(learned(s), []);
+  for (let n = 10; n < 30; n += 1) { habit(s, n, `always start list ${n} with ${'the short answer '.repeat(12)}`.trim(), { topic: 'List ' + n }); s.clock.at += DAY; }
+  const { own } = s.memory.rulesOf(P);
+  assert.ok(own.length > 5 && own.length < 20 && own.reduce((n, r) => n + r.words.length, 0) <= 2000);
+  assert.equal(own[0].topic, 'List 29');
+});
+
+test('A guess in place of the user’s own words does not lose them', () => {
+  const { memory, say } = setup();
+  say(A, 'Use Postgres'); memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"'));
+  assert.deepEqual(memory.take(A, P, decided('Database: MySQL is better')), { changed: false, stale: [] });
+  assert.deepEqual(live(memory), ['Database|Use Postgres|user']);
 });
 
 test('The mark for typed text goes with a message, straight and through a queue, and only on the user’s own', { timeout: 120000 }, async (t) => {
