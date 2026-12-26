@@ -391,6 +391,11 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     }])),
     // The folder pickers show this page's own P9's folders, so they fit only the skills kept there.
     skillsHere: (id) => !id || (!secondaries.has(id) && resolveProjectStore(id) === primaryStore),
+    // The Library page: each machine with its own store, this page's first. down: linked, and not answering now.
+    machineStores: () => catalog.list().sort((a, b) => Number(b.local) - Number(a.local)).map((m) => {
+      const store = m.local ? primaryStore : storeFor(m.id);
+      return { id: m.id, name: m.name, local: m.local, store, down: !store || !!store.getState(false).live?.offline };
+    }),
     // Settings changes this page's own profiles, whichever machine the open chat is on.
     reloadProfiles: () => primaryStore.reloadProfiles?.(),
     async reload() {

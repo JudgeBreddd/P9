@@ -251,7 +251,7 @@
       "source": "_engine/registry/ui/sidebar-nav.tsx",
       "target": "src/components/ui/sidebar-nav.tsx",
       "commit": "aadae429d884d898f27d9549e704ba14a0ea55d9",
-      "sha256": "1ad7088973c48a0754d2b592fc9df0d8dd5b9d22620a71fe348ec4f6ee7c6030",
+      "sha256": "a1fdd4d0f09767c983c9a28e173d243135917140ac295862262d7eb9bde5e493",
       "origin": "p9/composed/sidebar-nav"
     },
     {

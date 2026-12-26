@@ -318,7 +318,7 @@ test('O487: a scheduled prompt with start runs in a new chat, in the mode picked
   console.log('PASS O487: each run made its own chat, titled "mode", in Plan (picked) and Auto (New chats start in)');
 });
 
-// A scheduled job (the sidebar's Scheduled jobs) is set in no chat: each run starts a new chat in its project, on the agent
+// A scheduled job is set in no chat: each run starts a new chat in its project, on the agent
 // and mode it was set up with; a model the agent does not offer falls back to Settings' default, as New chat does.
 test('O494: a scheduled job starts a new chat in its project, in its mode, at each run', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
@@ -358,10 +358,43 @@ test('O494: a scheduled job starts a new chat in its project, in its mode, at ea
   for (let i = 0; i < 20; i++) assert.equal((await call(instance, '/jobs', 'POST', { text: 'n' + i, at: soon(3600), start: { provider: 'claude', project } })).status, 200);
   const full = await call(instance, '/jobs', 'POST', { text: 'one more', at: soon(3600), start: { provider: 'claude', project } });
   assert.match(full.body.detail, /^At most 20 jobs: remove one first\.$/, JSON.stringify(full.body));
-  // The desktop window's routes for the popover's one store call: what the store sends each reaches only its route.
+  // The desktop window's routes for the form's one store call: what the store sends each reaches only its route.
   const routes = projectRoutes((v) => /^[0-9a-f-]{36}$/.test(v ?? ''));
   assert.deepEqual([routes.jobs({ job: undefined }), routes.jobs({ job: { text: 'x' } }), routes.jobs({ job: later.id })],
     [['GET', '/jobs'], ['POST', '/jobs', { text: 'x' }], ['DELETE', '/jobs/' + later.id]]);
   assert.deepEqual([routes.jobs({ job: 'x' }), routes.jobs({ job: '../x' }), routes.jobs({ job: [] }), routes.jobs({ job: {}, id: 'x' })], [false, false, false, false]);
   console.log('PASS O494: the job ran once in a new chat in its project, titled "job run", in Plan');
+});
+
+// The Library page's two routes: every chat's prompts in one list, each with its chat and whose it is, and Run now on the
+// person's own and on a job, never on an agent's own.
+test('the Library lists every chat\'s scheduled prompts and runs the person\'s own now, never an agent\'s', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const project = (await call(instance, '/projects', 'POST', { name: 'Lib', work: { kind: 'new', parent: '', name: 'lib' } })).body.project.id;
+  const a = (await call(instance, '/chat', 'POST', { provider: 'claude', title: 'Alpha', project })).body, b = (await call(instance, '/chat', 'POST', { provider: 'claude', title: 'Beta' })).body;
+  const at = new Date(Date.now() + 3600_000).toISOString(), url = (c) => '/chat/' + c.conversation + '/schedules';
+  const mine = (await call(instance, url(a), 'POST', { text: 'mine', at, every: 60 })).body;
+  await call(instance, url(b), 'POST', { text: 'beta', at });
+  const job = (await call(instance, '/jobs', 'POST', { text: 'a job', at, start: { provider: 'claude', project } })).body;
+  const list = async () => (await call(instance, '/schedules')).body.schedules;
+  assert.deepEqual((await list()).map((x) => [x.text, x.by, x.home, x.title, x.project]).sort(),
+    [['beta', 'you', b.conversation, 'Beta', null], ['mine', 'you', a.conversation, 'Alpha', project]], 'a job is in GET /jobs, not here');
+  const said = async (text) => (await call(instance, '/chat/events?after=0')).body.events.filter((e) => e.type === 'user' && e.data.text === text);
+  assert.equal((await call(instance, '/schedules/' + mine.id + '/run', 'POST', {})).status, 200);
+  for (let i = 0; !(await said('mine')).length && i < 300; i += 1) await pause(100);
+  assert.deepEqual((await said('mine')).map((e) => [e.conversation, e.data.from ?? null]), [[a.conversation, null]], 'it did not reach its own chat as the person\'s');
+  assert.equal((await list()).find((x) => x.id === mine.id).nextRun, mine.nextRun, 'Run now moved its next run');
+  assert.equal((await call(instance, '/schedules/' + job.id + '/run', 'POST', {})).status, 200);
+  for (let i = 0; !(await said('a job')).length && i < 300; i += 1) await pause(100);
+  assert.equal((await said('a job')).length, 1);
+  assert.deepEqual((await call(instance, '/jobs')).body.jobs, [], 'a once job run now is still listed');
+  assert.equal((await call(instance, '/schedules/' + job.id + '/run', 'POST', {})).status, 404);
+  const g = await agent(t, instance), own = await g.tool('schedule_prompt', { text: 'agents own', at });
+  assert.equal((await list()).find((x) => x.id === own.id)?.by, 'agent');
+  assert.equal((await call(instance, '/schedules/' + own.id + '/run', 'POST', {})).status, 400, 'an agent\'s own was run');
+  assert.deepEqual(await said('agents own'), []);
+  const routes = projectRoutes((v) => /^[0-9a-f-]{36}$/.test(v ?? ''));
+  assert.deepEqual([routes.allSchedules({}), routes.runSchedule({ schedule: job.id })], [['GET', '/schedules'], ['POST', '/schedules/' + job.id + '/run']]);
+  assert.deepEqual([routes.runSchedule({ schedule: '../x' }), routes.runSchedule({}), routes.runSchedule({ schedule: job.id, id: 'x' }), routes.allSchedules({ id: 'x' })], [false, false, false, false]);
 });

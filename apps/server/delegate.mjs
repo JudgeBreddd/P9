@@ -1249,7 +1249,7 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
   // O141 review 5: a one-shot due while its sprint is being closed waits in place (schedules.mjs), checked before it is taken.
   // A prompt the person scheduled on the Macro card (owner USER + its chat) goes as their own queued message, not marked
   // as P9's: no agent lock or worker place, as when they press Send; a closed sprint's or archived chat gets none.
-  // JOBS: the person's scheduled jobs (the sidebar's Scheduled jobs), set in no chat: each run is a new chat, set up in full.
+  // JOBS: the person's scheduled jobs (on the Library page), set in no chat: each run is a new chat, set up in full.
   const USER = 'user:', JOBS = 'jobs:';
   const schedules = chat.db ? createSchedules({ db: chat.db, wait: (s) => s.owner !== JOBS && Boolean(asleep(s.chat)?.again || (!s.owner.startsWith(USER) && asleep(s.owner)?.again)), fire: async (s) => {
     if (s.owner === JOBS) return startRun(s);
@@ -1361,7 +1361,7 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     },
     remove: (id, sid, by) => (!chat.info(id) ? { status: 404, error: 'unknown-conversation' } : schedules ? schedules.remove(ownerOf(id, by), sid) : NO_SCHEDULES),
   };
-  // The sidebar's Scheduled jobs: each a project, a time, a repeat, and the agent, model, effort and mode its new chat
+  // Scheduled jobs: each a project, a time, a repeat, and the agent, model, effort and mode its new chat
   // starts on, the same at every run until it is changed or removed. Model and effort are checked against the agent's
   // lists when it runs (one it no longer offers: Settings' default), so here only their shape.
   const word = (v) => typeof v === 'string' && v.length > 0 && v.length <= 200;
@@ -1376,6 +1376,22 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
       return schedules ? schedules.save(JOBS, args, '') : NO_SCHEDULES;
     },
     remove: (sid) => (schedules ? schedules.remove(JOBS, sid) : NO_SCHEDULES),
+  };
+  // The Library page: every chat's scheduled prompts in one list, each with the chat it is kept in (home), its title and
+  // project; a deleted chat's are left out. run: Run now on a job or one of the person's own; an agent's own is theirs only to
+  // pause, resume or remove, as on the Macro card.
+  const allSchedules = {
+    list: () => (!schedules ? NO_SCHEDULES : { schedules: schedules.all().flatMap(({ owner, ...x }) => {
+      const by = owner.startsWith(USER) ? 'you' : 'agent', home = by === 'you' ? owner.slice(USER.length) : owner, at = owner !== JOBS && chat.info(home);
+      return at ? [{ ...x, by, home, title: at.title, project: at.project ?? null }] : [];
+    }) }),
+    run: async (sid) => {
+      const row = schedules?.all().find((x) => x.id === sid);
+      if (!schedules) return NO_SCHEDULES;
+      if (!row) return { error: 'schedule-not-found' };
+      if (row.owner !== JOBS && !row.owner.startsWith(USER)) return { error: 'request-refused', detail: 'Its agent set it: pause, resume or remove it.' };
+      return schedules.runNow(sid);
+    },
   };
   function schedulePrompt(caller, args) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
@@ -2353,7 +2369,7 @@ export function createDelegate({ chat, allowed, usage, github = null, prState = 
     // Not tools: the project page's Pause and Resume, the owner's press.
     ownerPause: (sprint) => press(() => pauseSprint(sprint, true)),
     // Not tools: the Macro card's scheduled prompts, the person's own.
-    ownerSchedules,
+    ownerSchedules, allSchedules,
     jobs,
     // Not tools: the Asks list's answer, dismiss and Settings switch (server.mjs /asks).
     ownerAsks: userAsks,

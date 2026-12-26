@@ -12,9 +12,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Textarea } from "@/components/ui/textarea"
 import { ERR } from "../project-rules.mjs"
 import type { Skill, SkillsApi } from "./project-skills"
+import type { Lib } from "./library-rows"
 
 const FolderSprints = lazy(() => import("./folder-sprints"))
 const ProjectSkills = lazy(() => import("./project-skills"))
+const ProjectItems = lazy(() => import("./library-rows"), "ProjectItems")
 
 // A project's page on /next: its name and line, where its chats start, its instructions and its chats. The daemon's
 // record (GET /projects/:id) as the old page reads it; the chats are the store's own
@@ -112,7 +114,7 @@ function Field({ label, value, placeholder, max = 400, onSave, className }: {
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, onSprint, onScripts, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, lib, onSprint, onScripts, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -120,6 +122,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   addFile: (id: string, name: string, data: string) => Promise<Read>
   removeFile: (id: string, name: string) => Promise<Read>
   skills?: SkillsApi // the Skills block beside Instructions and Files
+  lib?: Lib // the Schedules and Macros blocks: the Library page's rows for this project
   onSprint: (lead: string, prep: boolean) => void // a sprint's Setup (prep) or page here
   onScripts: (lead: string) => void // the Sprint scripts window (sprint-scripts.tsx)
   // New sprint and the project's sprint settings: missing in the demo.
@@ -493,6 +496,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
           </section>
 
           {skills && <React.Suspense fallback={null}><ProjectSkills id={id} api={skills} initial={p.skills} scope="this project" /></React.Suspense>}
+
+          {lib && <React.Suspense fallback={null}><ProjectItems lib={lib} project={p} tab="schedules" /><ProjectItems lib={lib} project={p} tab="macros" /></React.Suspense>}
 
           <section aria-labelledby="pj-chats" className="flex flex-col gap-1">
             <h2 id="pj-chats" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">

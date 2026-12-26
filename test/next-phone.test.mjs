@@ -705,26 +705,15 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   refused.length = 0; // the first load, before the token was set, is not this test's
   const nav = page.locator('[data-slot="phone-nav"]');
   const tab = (name) => nav.getByRole('button', { name, exact: true });
-  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
+  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Library', 'Files', 'Terminal', 'Bento']);
   assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
   // The bottom tabs are the phone's one way around: no top switcher (and so no Dev), and the Chats drawer's foot holds
-  // Settings, GitHub, Scheduled jobs and Updates only, not Usage, Terminal or Split view again.
+  // Settings, GitHub and Updates only, not Usage, Terminal or Split view again.
   assert.equal(await page.locator('[data-slot="focus-switcher"]').count(), 0, 'no top switcher on a phone');
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   const foot = page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="sidebar-footer"]');
-  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'GitHub', 'Scheduled jobs', 'Updates'], 'the drawer foot is Settings, GitHub, Scheduled jobs and Updates only');
+  assert.deepEqual(await foot.getByRole('button').allInnerTexts(), ['Settings', 'GitHub', 'Updates'], 'the drawer foot is Settings, GitHub and Updates only');
   await shot(page, 'phone-next-nav-drawer');
-  // Scheduled jobs opens over the drawer, inside the phone's width; with no project yet it says to add one.
-  await foot.getByRole('button', { name: 'Scheduled jobs' }).click();
-  const jobs = page.locator('[data-slot="jobs"]');
-  await jobs.getByText('Add a project first').waitFor();
-  assert.equal(await jobs.getByRole('button', { name: 'Add job' }).isDisabled(), true);
-  await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
-  const box = await jobs.boundingBox();
-  assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0, JSON.stringify(box));
-  await shot(page, 'phone-next-jobs');
-  await page.keyboard.press('Escape');
-  await jobs.waitFor({ state: 'detached' });
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Chats' }).waitFor({ state: 'detached' });
   await shot(page, 'phone-next-nav-top');
@@ -740,6 +729,22 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await page.setViewportSize({ width: 390, height: 844 });
   await nav.waitFor();
   const dock = page.locator('[data-slot="chat-dock"] textarea');
+  // Library: its page, no message box under it, inside the phone's width; with no project a job says to add one first.
+  await tab('Library').click();
+  await page.locator('[data-slot="footer-page"][data-page="library"]').waitFor();
+  assert.equal(await dock.count(), 0, 'no message box under the Library');
+  await page.locator('#ltab-schedules').click();
+  await page.locator('[data-slot="library-empty"]').waitFor();
+  await page.locator('[data-slot="library-new"]').click();
+  const jobs = page.locator('[data-slot="jobs"]');
+  await jobs.getByText('Add a project first').waitFor();
+  assert.equal(await jobs.getByRole('button', { name: 'Add', exact: true }).isDisabled(), true);
+  await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
+  const box = await jobs.boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0, JSON.stringify(box));
+  await shot(page, 'phone-next-jobs');
+  await page.keyboard.press('Escape');
+  await jobs.waitFor({ state: 'detached' });
   // Usage: its page, no message box under it.
   await tab('Usage').click();
   await page.locator('[data-slot="footer-page"][data-page="usage"]').waitFor();
@@ -1937,7 +1942,7 @@ test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its vie
   const { page, errors } = await phoneWithChat(t, 'next-terminal-bento');
   const nav = page.locator('[data-slot="phone-nav"]');
   const tab = (name) => nav.getByRole('button', { name, exact: true });
-  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Files', 'Terminal', 'Bento']);
+  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Library', 'Files', 'Terminal', 'Bento']);
   await tab('Terminal').click();
   assert.equal(await tab('Terminal').getAttribute('aria-current'), 'page');
   const term = page.locator('[data-slot="dev-terminal"]');
@@ -2241,11 +2246,11 @@ test('a phone\'s /next Terminal: the shell gets the phone\'s width, hostile outp
   assert.deepEqual(errors.filter((e) => !/401|403|4408|WebSocket/.test(e)), []);
 });
 
-test('a phone\'s /next bottom nav fits its five tabs at 360 px, no label clipped or wrapped', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next bottom nav fits its six tabs at 360 px, no label clipped or wrapped', { timeout: 120000 }, async (t) => {
   const { page, errors } = await phoneWithChat(t, 'next-nav-360');
   await page.setViewportSize({ width: 360, height: 780 });
   const nav = page.locator('[data-slot="phone-nav"]');
-  assert.equal(await nav.getByRole('button').count(), 5);
+  assert.equal(await nav.getByRole('button').count(), 6);
   const bad = await nav.getByRole('button').evaluateAll((tabs) => tabs.flatMap((b) => {
     const r = b.getBoundingClientRect(), text = [...b.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
     const range = document.createRange(); range.selectNodeContents(text);

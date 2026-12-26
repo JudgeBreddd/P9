@@ -2170,6 +2170,7 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
       if (action === 'schedules') return { status: 200, body: { schedules: SCHEDS } };
       if (action === 'saveSchedule' || action === 'removeSchedule') return { status: 200, body: {} };
       if (action === 'jobs') return { status: 200, body: body.job ? {} : { jobs: window.JOBS || [] } };
+      if (action === 'allSchedules') return { status: 200, body: { schedules: [] } };
       return new Promise(() => {});
     } };
   }, { LIST, HISTORY, SCHEDS });
@@ -2247,56 +2248,36 @@ test('/next live: the clock beside the paperclip schedules the box\'s text with 
   await dlg.waitFor({ state: 'detached' });
   assert.equal(agentId, 'Claude', 'the agent does not start on the one New chat would pick');
   assert.deepEqual((await calls('saveSchedule')).at(-1), { id: A, schedule: { text: 'Nightly check', start: { provider: 'claude', mode: modeName }, every: 60 } });
-  // The sidebar's Scheduled jobs: the clock in its foot opens the popover; Add job sets the project, time, repeat, agent and
-  // permissions, and saves them all with the job.
-  await page.locator('[data-slot="sidebar-footer-jobs"]').click();
-  const jobs = page.locator('[data-slot="jobs"]');
-  await jobs.getByText('No jobs yet.').waitFor();
-  await jobs.getByRole('button', { name: 'Add job' }).click();
+  // A scheduled job, on the Library page: New job sets the project, time, repeat, agent and permissions, and saves them all
+  // with the job. The page itself is next-library.test.mjs's.
+  await page.locator('[data-slot="sidebar-footer-library"]').click();
+  await page.locator('#ltab-schedules').click();
+  await page.locator('[data-slot="library-empty"]').waitFor();
+  const jobs = page.locator('[data-slot="jobs"]'), row = page.locator('[data-slot="library-row"][data-kind="job"]');
+  await page.locator('[data-slot="library-new"]').click();
   await jobs.locator('textarea[name="text"]').fill('Morning digest');
   await jobs.getByRole('button', { name: 'Every day' }).click();
   await jobs.getByRole('button', { name: 'Permissions' }).click();
   await page.getByRole('menuitemradio', { name: 'Free' }).click();
   await jobs.getByRole('note').waitFor();
-  assert.equal(await jobs.count(), 1, 'picking from a menu closed the popover');
+  assert.equal(await jobs.count(), 1, 'picking from a menu closed the form');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-form ' + (await page.screenshot()).toString('base64'));
+  await page.evaluate(() => { window.JOBS = [{ id: 'j1', text: 'Morning digest', paused: false, nextRun: new Date(Date.now() + 3600000).toISOString(), everyMinutes: 1440, start: { provider: 'claude', project: 'p1', mode: 'Free' } }]; });
   await jobs.getByRole('button', { name: 'Add', exact: true }).click();
-  await jobs.getByText('No jobs yet.').waitFor();
+  await jobs.waitFor({ state: 'detached' });
   const job = (await calls('jobs')).filter((c) => c.job).at(-1).job;
   assert.deepEqual([job.text, job.every, job.start], ['Morning digest', 1440, { provider: 'claude', project: 'p1', mode: 'Free' }], JSON.stringify(job));
   assert.ok(Date.parse(job.at) > Date.now(), job.at);
-  await page.evaluate(() => { window.JOBS = [{ id: 'j1', text: 'Morning digest', paused: false, nextRun: new Date(Date.now() + 3600000).toISOString(), everyMinutes: 1440, start: { provider: 'claude', project: 'p1', mode: 'Free' } }]; });
-  await page.locator('[data-slot="sidebar-footer-jobs"]').click();
-  await jobs.waitFor({ state: 'detached' });
-  await page.locator('[data-slot="sidebar-footer-jobs"]').click();
-  await jobs.locator('[data-slot="job-row"]').getByText(/every day · next .* · P9 · Event Horizon · Claude · Free/).waitFor();
-  await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-list ' + (await page.screenshot()).toString('base64'));
+  await row.getByText(/every day · next /).waitFor();
   // An edit that leaves the time alone sends none, so the daemon keeps the job's next run.
-  await jobs.locator('[data-slot="job-row"]').getByRole('button', { name: 'Edit' }).click();
+  await row.getByRole('button', { name: 'Edit: Morning digest' }).click();
   await jobs.locator('textarea[name="text"]').fill('Evening digest');
   await jobs.getByRole('button', { name: 'Save', exact: true }).click();
-  await jobs.locator('textarea[name="text"]').waitFor({ state: 'detached' });
+  await jobs.waitFor({ state: 'detached' });
   const edited = (await calls('jobs')).filter((c) => c.job).at(-1).job;
   assert.deepEqual([edited.id, edited.text, 'at' in edited], ['j1', 'Evening digest', false], JSON.stringify(edited));
-  await page.keyboard.press('Escape');
-  await jobs.waitFor({ state: 'detached' });
-  // A narrow desktop window: the sidebar is a drawer, and it stays open so the popover sits on its clock.
-  await page.setViewportSize({ width: 700, height: 800 });
-  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
-  const drawer = page.getByRole('dialog', { name: 'Chats' }), clock = drawer.locator('[data-slot="sidebar-footer-jobs"]');
-  await clock.click();
-  await jobs.locator('[data-slot="job-row"]').waitFor();
-  await jobs.evaluate(e => Promise.all(e.getAnimations({ subtree: true }).map(a => a.finished)));
-  const [cb, jb] = [await clock.boundingBox(), await jobs.boundingBox()];
-  assert.ok(cb && Math.abs(jb.y + jb.height - (cb.y + cb.height)) < 120 && jb.x < cb.x + cb.width + 40, JSON.stringify({ cb, jb }));
-  assert.equal(await drawer.count(), 1, 'the drawer closed under the popover');
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT jobs-narrow ' + (await page.screenshot()).toString('base64'));
-  await page.keyboard.press('Escape');
-  await jobs.waitFor({ state: 'detached' });
-  await page.mouse.click(680, 400); // beside the drawer
-  await drawer.waitFor({ state: 'detached' });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.locator('[data-page="library"]').waitFor({ state: 'detached' });
   // The foot's button sits where the phone's toasts stack; a pointer left there holds them open over the box.
   await page.mouse.move(700, 100);
   await page.setViewportSize({ width: 390, height: 844 });
