@@ -6,7 +6,9 @@
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Panel } from "@/components/ui/panel"
+import { previewUrl } from "../../../../packages/protocol/index.mjs"
 import { PREVIEW_WHY } from "../macro-rules.mjs"
 import { placeOf, watchPlace } from "./over-view"
 import { panelTabs } from "./panel-tabs.mjs"
@@ -69,6 +71,27 @@ export function PreviewTab({ url, tab, browse }: { url: string; tab: Tab; browse
       </div>
       <div ref={area} data-slot="preview-area" className="flex min-h-0 flex-1 items-center justify-center border-t border-border bg-background">{note}</div>
     </div>
+  )
+}
+
+/** What was typed as the address it opens: a port alone, or an address with or without http://. Null: not on localhost. */
+function typed(text: string): string | null {
+  const s = text.trim(), port = /^:?(\d+(?:[/?#].*)?)$/.exec(s)?.[1]
+  return previewUrl(port ? "http://localhost:" + port : /^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : "http://" + s)?.url.href ?? null
+}
+
+/** The tab where the user types an address on localhost. host: the remote P9's name; its localhost is the one meant. */
+export function LocalAddress({ host, open }: { host?: string | null; open: (url: string) => void }) {
+  const [text, setText] = React.useState(""), [bad, setBad] = React.useState(false)
+  return (
+    <form data-slot="local-address" className="grid gap-2 p-3" onSubmit={(e) => { e.preventDefault(); const url = typed(text); if (url) open(url); else setBad(true) }}>
+      <label htmlFor="local-address" className="text-xs text-muted-foreground">Port or address on {host || "this computer"}</label>
+      <div className="flex items-center gap-2">
+        <Input id="local-address" autoFocus autoComplete="off" spellCheck={false} placeholder="localhost:5173" value={text} aria-invalid={bad || undefined} aria-describedby={bad ? "local-address-why" : undefined} onChange={(e) => { setText(e.target.value); setBad(false) }} />
+        <Button type="submit" size="sm">Open</Button>
+      </div>
+      {bad && <p id="local-address-why" role="alert" className="text-xs text-destructive">Only a page on localhost, 127.0.0.1 or [::1] opens here.</p>}
+    </form>
   )
 }
 

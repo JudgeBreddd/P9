@@ -4,15 +4,15 @@
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
-import { pageUrl } from "../../../../packages/protocol/index.mjs"
+import { pageUrl, previewUrl } from "../../../../packages/protocol/index.mjs"
 import { placeOf, watchPlace } from "./over-view"
-import { panelTabs } from "./panel-tabs.mjs"
+import { LOCAL, panelTabs } from "./panel-tabs.mjs"
 import { openTab } from "./phone-chat.mjs"
 
 type State = "loading" | "open" | "home" | "certificate" | "failed" | "address"
 type Said = "popup" | "download" | "address"
 type Msg = { n: number; url: string; state?: State; said?: Said }
-type Bridge = { webPage?: (p: object) => Promise<{ n?: number | null; error?: State } | undefined>; onWebPage?: (fn: (m: Msg) => void) => void; openLink?: (url: string) => Promise<unknown> }
+type Bridge = { preview?: unknown; webPage?: (p: object) => Promise<{ n?: number | null; error?: State } | undefined>; onWebPage?: (fn: (m: Msg) => void) => void; openLink?: (url: string) => Promise<unknown> }
 const p9 = () => (window as unknown as { p9?: Bridge }).p9
 
 const WHY: Partial<Record<State, string>> = {
@@ -94,10 +94,10 @@ export function WebTab({ tab, openLink }: { tab: Tab; openLink: (url: string) =>
   )
 }
 
-/** A page an agent offers (a ```web-page block): its whole address and what opens it. Nothing is fetched or looked up for it. */
+/** A page an agent offers (a ```web-page block), on the web or on the localhost of the machine P9 runs on: its whole address and what opens it. Nothing is fetched or looked up for it. */
 export function WebOffer({ text }: { text: string }) {
   const [room, setRoom] = React.useState(true)
-  const url = pageUrl(text.trim())?.href
+  const url = (pageUrl(text.trim()) ?? previewUrl(text.trim())?.url)?.href, local = !!url && LOCAL.test(url)
   if (!url) return <p data-slot="web-offer" className="my-2 text-xs text-muted-foreground">An offered web page was left out: its address is not a plain https one.</p>
   const here = (e: React.MouseEvent) => { if (e.isTrusted) setRoom(!dispatchEvent(new CustomEvent("p9-web-open", { detail: url, cancelable: true }))) }
   const out = (e: React.MouseEvent) => { if (e.isTrusted) void Promise.resolve().then(() => (p9()?.openLink ?? openTab)(url)).catch(() => {}) }
@@ -105,9 +105,11 @@ export function WebOffer({ text }: { text: string }) {
     <div data-slot="web-offer" data-no-quote className="my-2 grid gap-2 rounded-lg bg-muted/40 p-3">
       <Address url={url} />
       <div className="flex flex-wrap items-center gap-2">
-        {p9()?.webPage && <Button size="sm" variant="secondary" onClick={here}>Open here</Button>}
-        <Button size="sm" variant="ghost" onClick={out}>Open in browser</Button>
-        <span role="status" className="text-xs text-muted-foreground">{room ? "" : "No room beside the chat. Make the window wider or leave split view."}</span>
+        {(local ? p9()?.preview : p9()?.webPage) && <Button size="sm" variant="secondary" onClick={here}>Open here</Button>}
+        {/* This computer's browser would open its own localhost, not the one of the machine P9 runs on. */}
+        {!local && <Button size="sm" variant="ghost" onClick={out}>Open in browser</Button>}
+        {local && !p9()?.preview && <span className="text-xs text-muted-foreground">Opens in the P9 desktop app.</span>}
+        <span role="status" className="text-xs text-muted-foreground">{room ? "" : local ? "Not opened: there is no room beside the chat, or this chat is on another machine." : "No room beside the chat. Make the window wider or leave split view."}</span>
       </div>
     </div>
   )

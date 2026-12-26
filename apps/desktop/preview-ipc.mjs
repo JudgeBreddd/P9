@@ -2,7 +2,7 @@
 // no preload, every permission, popup and download denied, and the page held to the origin it was
 // opened on. Only http(s) on this machine loads (previewUrl). On a remote P9 the page is the server's: the open's own session
 // gets a SOCKS5 proxy (preview-sock.mjs previewProxy) that carries its loopback connections over the tunnel's pv.sock
-// forward (remote.mjs), so the view loads the saved address unchanged and nothing else on this computer goes through it.
+// forward (remote.mjs), so the view loads the opened address unchanged and nothing else on this computer goes through it.
 // Each open, a new address or a Reload, owns its view, a fresh non-persist partition, its proxy and one cancel signal; a close
 // fires the signal and ends all of them at once, even while the open still waits on the server: storage cleared, every
 // carried connection cut. A reload or crash of the window's page, or a machine switch (main.mjs, outer.closePreview), closes
@@ -56,7 +56,7 @@ export function previewIpc(outer) {
     outer.window.contentView.addChildView(view);
     return view;
   };
-  // On a remote P9, the proxy that carries the saved address from this open's session (null on this computer). The proxy
+  // On a remote P9, the proxy that carries the opened address from this open's session (null on this computer). The proxy
   // cannot ask for a password, so it checks the connecting socket's OS user, which only Linux shows (/proc/net/tcp);
   // elsewhere a remote page is not opened. Windows also has no pv.sock forward (remote.mjs).
   const proxyFor = async (at, signal) => {
@@ -97,7 +97,7 @@ export function previewIpc(outer) {
       if (got?.error) return { error: got.error };
       proxy = got; asked = p.url; origin = at.url.origin; loaded = at.url.href; tries = 0;
       const v = makeView();
-      // Never loaded without its proxy: the saved address would reach this computer's port, not the server's.
+      // Never loaded without its proxy: the address would reach this computer's port, not the server's.
       if (proxy && !await s.setProxy({ proxyRules: 'socks5://127.0.0.1:' + proxy.port, proxyBypassRules: BYPASS }).then(() => true, () => false)) { close(); return { error: 'daemon-unavailable' }; }
       if (signal.aborted) return { ok: true };
       v.webContents.loadURL(loaded).catch(() => {}); // a page that does not answer shows its own error; Reload tries again

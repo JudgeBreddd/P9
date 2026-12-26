@@ -70,6 +70,8 @@ export const panelTabs = {
 };
 globalThis.window?.addEventListener?.('p9-file-moved', (e) => panelTabs.fileMoved(e.detail.from, e.detail.to));
 
+// The addresses previewUrl takes, told from a web page's without loading it.
+export const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|$)/;
 let asked = Date.now();
 /** What a tab is asked to show; n tells one asking from the last, so the same line or folder is gone to again. */
 const at = (what) => ({ ...what, n: ++asked });
@@ -79,6 +81,8 @@ export const treeTab = (dir) => ({ id: 'tree', kind: 'tree', ...(dir !== undefin
 export const artifactTab = (a) => ({ id: 'artifact:' + a.title, kind: 'artifact', name: a.title, at: at({ a }) });
 /** A macro's preview (id: the macro's); opened again, its page loads again. */
 export const previewTab = (id, url, name) => ({ id: 'preview:' + id, kind: 'preview', path: url, name, at: at({}) });
+/** A page on localhost, on the machine P9 runs on: a preview tab, with no macro behind it. No url: the tab where one is typed. */
+export const localTab = (url) => ({ id: 'preview:' + (url || 'new'), kind: 'preview', path: url ?? '', name: url ? new URL(url).host : 'Localhost', ...(url && { at: at({}) }) });
 /** A web page: at is there only from the click that opened it, so a tab kept over a window reload loads nothing by itself. */
-export const webTab = (url) => ({ id: 'web:' + url, kind: 'web', path: url, name: new URL(url).hostname, at: at({}) });
+export const webTab = (url) => LOCAL.test(url) ? localTab(url) : ({ id: 'web:' + url, kind: 'web', path: url, name: new URL(url).hostname, at: at({}) });
 export const changeTab = (path) => ({ id: 'change:' + path, kind: 'change', path });

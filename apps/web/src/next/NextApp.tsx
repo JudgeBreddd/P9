@@ -128,7 +128,7 @@ import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from ".
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
-import { artifactTab, changeTab, fileTab, panelTabs, previewTab, refTab, treeTab, webTab } from "./panel-tabs.mjs"
+import { LOCAL, artifactTab, changeTab, fileTab, localTab, panelTabs, previewTab, refTab, treeTab, webTab } from "./panel-tabs.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
@@ -1056,6 +1056,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         if (filesShown.current) return setShowFiles(false)
         showTree()
       }],
+      ...((window as any).p9?.preview ? [["Open a localhost page", () => { if (!openSideRef.current(localTab() as SideTab)) setAttachSay("No room beside the chat. Make the window wider or leave split view.") }] as const] : []),
       // Files open with its search box ready to type in (the old screen's Browse files).
       ["Browse files", () => {
         if (!matchMedia("(min-width: 48rem)").matches) setPage("files"); else showTree()
@@ -1496,8 +1497,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // no preload follows it. A code block's Copy copies the block and says so on the button.
   const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
   const openLink = (href: string) => Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(href)).catch(() => setAttachSay("Link not opened."))
-  // What the side panel's web tab takes (pageUrl, web-page.tsx): https, no user or password in it.
-  const besideOk = (href: string) => !!(window as any).p9?.webPage && href.length <= 2048 && /^https:\/\/[^/?#@]+([/?#]|$)/.test(href)
+  // What the side panel's web tab takes (pageUrl, web-page.tsx): https, no user or password in it; or a page on localhost.
+  // The preview reaches the localhost of this window's own P9, so not one named in a chat on another linked machine.
+  const elsewhere = (href: string) => {
+    const s = storeRef.current.getState() as any, id = LOCAL.test(href) && s.chats.find((c: ChatThread) => c.id === s.activeChatId)?.machineId
+    return !!id && !!s.machines?.some((m: { id: string; local: boolean }) => m.id === id && !m.local)
+  }
+  const besideOk = (href: string) => LOCAL.test(href) ? !!(window as any).p9?.preview && !elsewhere(href) : !!(window as any).p9?.webPage && href.length <= 2048 && /^https:\/\/[^/?#@]+([/?#]|$)/.test(href)
   const answerLink = (a: "no" | "yes" | "never") => {
     const href = linkAsk
     setLinkAsk(null)
@@ -1531,7 +1537,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       else setLinkAsk(a.href)
     }
     // An agent's offered page (web-page.tsx), opened by the user's click: taken where the side panel has room.
-    const web = (e: Event) => { if (openSideRef.current(webTab((e as CustomEvent<string>).detail) as SideTab)) e.preventDefault() }
+    const web = (e: Event) => { const url = (e as CustomEvent<string>).detail; if (!elsewhere(url) && openSideRef.current(webTab(url) as SideTab)) e.preventDefault() }
     document.addEventListener("click", click)
     addEventListener("p9-web-open", web)
     return () => { document.removeEventListener("click", click); removeEventListener("p9-web-open", web) }
