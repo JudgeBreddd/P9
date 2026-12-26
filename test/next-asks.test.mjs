@@ -3,7 +3,7 @@
 // block on a narrow screen. The page runs on the built /next with the window's bridge answering as the daemon does.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDist } from './next-live-shared.mjs';
+import { openDist, putAway, refView } from './next-live-shared.mjs';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { linkName, root } from './helpers.mjs';
@@ -289,8 +289,7 @@ test('/next rows: Go to the Ask scrolls to it, the PR number opens the PR view, 
   assert.deepEqual((await calls('githubReference')).filter(b => !b.kept && !b.diff).map(b => [b.id, b.number]), [[B, 7]]);
   await page.waitForFunction(() => document.querySelector('[data-slot="sidebar-thread-card"][data-active="true"]')?.textContent.includes('Release notes'));
   await shot('row-pr-view');
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
+  await putAway(page, view);
 
   // The row menu: Go to the Ask on A, Open PR #7 on B (no Stop the turn: no turn runs there).
   await row('Deploy check').hover();
@@ -547,12 +546,11 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     }, { LIST, HISTORY, OPEN });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     const reads = () => page.evaluate(() => window.__calls.filter(c => c[0] === 'githubReference' && !c[1].kept && !c[1].diff && !c[1].summary).map(c => ({ id: c[1].id, number: c[1].number })));
-    const view = n => page.getByRole('dialog', { name: `#${n} Phone settings` });
+    const view = n => refView(page, `#${n} Phone settings`);
     // Escape goes to whatever has focus, and the view takes it a moment after it shows (over a phone's drawer too).
     const shut = async n => {
-      await page.waitForFunction(() => document.activeElement?.closest('[data-slot="github-reference"]'));
-      await page.keyboard.press('Escape');
-      await view(n).waitFor({ state: 'hidden' });
+      if (phone) await page.waitForFunction(() => document.activeElement?.closest('[data-slot="github-reference"]'));
+      await putAway(page, view(n));
     };
 
     // In the chat: the question's and the why's numbers are links; the answer buttons are as they were.
@@ -612,13 +610,13 @@ test('/next Asks: #N in an Ask opens that pull request\'s view, from the chat an
     await list.getByRole('button', { name: linkName(15) }).click();
     await view(15).waitFor();
     await view(15).getByRole('button', { name: 'Ask a question' }).click();
-    await view(15).waitFor({ state: 'hidden' });
-    if (phone) await list.waitFor({ state: 'hidden' });
-    else assert.ok(await list.isVisible());
+    if (phone) { await view(15).waitFor({ state: 'hidden' }); await list.waitFor({ state: 'hidden' }); }
+    else assert.ok(await view(15).isVisible(), 'in the side panel it stays beside the box');
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-slot="chat-dock"] textarea'), r = el.getBoundingClientRect();
       return el.value === '#15 ' && document.activeElement === el && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
     }, null, { timeout: 5000 });
+    if (!phone) await putAway(page, view(15));
     await showList();
     assert.equal(await box('Close #22').isChecked(), true, 'the tick is still there');
 

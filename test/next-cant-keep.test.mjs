@@ -14,7 +14,7 @@ const SAFE = {
   'sprint-setup.tsx': [1, 'saves on leaving the box'],
   'agent-sign-in.tsx': [1, 'a code from the browser, asked for again'],
 };
-// file: boxes, all named by that file. NextApp names ask-block's and artifact-view's; its own are the quote's comment and a queued message's edit.
+// file: boxes, all named by that file. NextApp names ask-block's; its own are the quote's comment and a queued message's edit.
 const NAMED = {
   'NextApp.tsx': 2,
   'anymouse.tsx': 1,
@@ -49,5 +49,5 @@ test('every box for real writing keeps its words over an update or names them', 
     if (/\bcantKeep\.add\(|\buseCantKeep\(/.test(text)) naming.add(name);
   }
   assert.deepEqual(found, { ...NAMED, ...Object.fromEntries(Object.entries(SAFE).map(([k, [n]]) => [k, n])) });
-  for (const name of Object.keys(NAMED)) assert.ok(naming.has(['ask-block.tsx', 'artifact-view.tsx'].includes(name) ? 'NextApp.tsx' : name), name + ' names what is typed in it');
+  for (const name of Object.keys(NAMED)) assert.ok(naming.has(name === 'ask-block.tsx' ? 'NextApp.tsx' : name), name + ' names what is typed in it');
 });

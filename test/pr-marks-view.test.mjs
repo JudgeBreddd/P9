@@ -57,7 +57,7 @@ async function openPull(t, { server, browser }, { phone = false, pull = {}, talk
   const marked = async (name = 'p9-personal') => { await page.waitForFunction((name) => [...CSS.highlights.get(name) ?? []].every(String), name); return page.evaluate((name) => [...CSS.highlights.get(name) ?? []].map(String), name); };
   // The one the strip is at: marked, and inside the part of the tab that shows.
   const at = (text) => page.waitForFunction((text) => { const r = [...CSS.highlights.get('p9-personal-one') ?? []][0]; if (!r || String(r) !== text) return false;
-    const a = r.getBoundingClientRect(), b = document.querySelector('[data-slot="github-reference"] [role="tabpanel"]').getBoundingClientRect(); return a.height > 0 && a.top >= b.top && a.bottom <= b.bottom && a.left < b.right; }, text);
+    const a = r.getBoundingClientRect(), b = document.querySelector('[data-slot="github-reference"] [data-keep-scroll]').getBoundingClientRect(); return a.height > 0 && a.top >= b.top && a.bottom <= b.bottom && a.left < b.right; }, text);
   const shot = async (name) => { await still(page); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
   return { page, errors, dialog, strip, count, show, press: (name) => strip.getByRole('button', { name, exact: true }).click(), marked, at, shot, next: strip.getByRole('button', { name: 'Next thing to check' }), back: strip.getByRole('button', { name: 'Previous thing to check' }),
     tab: () => dialog.getByRole('tab', { selected: true }).innerText(), get: (k) => page.evaluate((k) => window[k], k) };

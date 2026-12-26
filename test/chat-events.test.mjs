@@ -552,6 +552,20 @@ test('chat-events: Fork is marked on a reply the agent gave a point for and on t
   // A note under the newest reply starts no turn, and the daemon can still cut there.
   applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'A worker finished.', from: 'p9' }, at: 1 });
   assert.deepEqual(marks(s), [['first', true], ['second', false], ['third', true]], 'a note after the newest reply keeps its Fork');
+  // A daemon that starts a fork from the history where the agent cannot (any): the last reply before each message, whatever the agent.
+  const any = build('any');
+  assert.deepEqual(marks(any), [['first', true], ['second', true], ['third', false]]);
+  applyEvent(any, { conversation: 'c1', type: 'switched', data: { from: 'claude', to: 'codex', mode: 'Ask', by: 'user' }, at: 1, cursor: 8 });
+  assert.deepEqual(marks(end(any)), [['first', true], ['second', true], ['third', true]], 'also above a switch');
+  // Such a fork's line says so, or a later line when the agent refused at its first message; a copied reply keeps its agent's name.
+  const h = chat(); h.agent = 'codex';
+  applyEvent(h, { conversation: 'c1', type: 'user', data: { text: 'one', _meta: { 'p9/fork': true } }, at: 1, cursor: 1 }); applyEvent(h, { conversation: 'c1', type: 'update', data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'first' }, _meta: { 'p9/fork': true, 'p9/by': 'claude' } }, at: 1, cursor: 2 });
+  applyEvent(h, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', history: true }, at: 1, cursor: 3 }); say(h, 'mine', 5);
+  assert.deepEqual(toMessages(h).map((m) => m.author ?? m.origin?.history).filter(Boolean), ['Claude', true, 'Codex']);
+  applyEvent(h, { conversation: 'c1', type: 'from-history', data: { handover: 'x' }, at: 1 });
+  assert.equal(toMessages(h).filter((m) => m.divider).length, 1, 'said once');
+  applyEvent(h, { conversation: 'c1', type: 'from-history', data: { handover: 'x', late: true }, at: 1 });
+  assert.match(toMessages(h).at(-1).divider, /^The agent could not fork its own session, so it got the history above as text/);
   const f = chat();
   applyEvent(f, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', working: true }, at: 1 });
   assert.deepEqual(toMessages(f).map((m) => [m.divider, m.origin]), [['Forked from "Plans".', { id: 'c0', working: true }]]);

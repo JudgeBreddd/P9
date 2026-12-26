@@ -1,0 +1,205 @@
+// The side panel beside the chat: a pull request, a file, the file tree or an artifact, each as a tab. The tabs are the
+// chat's own (panel-tabs.mjs); the views are the ones their windows draw (view-frame.tsx). Loaded with the first tab.
+import * as React from "react"
+import { CircleDashedIcon, DiffIcon, FileTextIcon, FolderIcon, GitPullRequestIcon, PanelRightIcon, PlusIcon, ShapesIcon, XIcon } from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import type { Artifact } from "./artifact-view"
+import type { GithubOne as One } from "./github-reference-dialog"
+import type { LiveFiles as Tree } from "./files"
+import { dropDraft, drafted, onDrafts } from "./files"
+import { getChatRef, lookupChatRef, readChatRefs, RefSymbol, useChatRefs } from "./github-refs-store"
+import { lazy } from "./lazy"
+import { changeDiff } from "./live-card.mjs"
+import { fileTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
+import { InTab } from "./view-frame"
+
+export type SideTab = { id: string; kind: "ref" | "refs" | "file" | "tree" | "artifact" | "change"; name?: string; path?: string; n?: number; at?: { n: number; line?: number; dir?: string; a?: Artifact }; fresh?: boolean }
+export type SideTabs = { tabs: SideTab[]; front: string | null; open: boolean }
+
+const GithubOne = lazy(() => import("./github-reference-dialog"), "GithubOne")
+const GithubPulls = lazy(() => import("./github-reference-dialog"), "GithubPulls")
+const LiveFiles = lazy(() => import("./files"), "LiveFiles")
+const ReplyFile = lazy(() => import("./files"), "ReplyFile")
+const ArtifactShown = lazy(() => import("./artifact-view"), "ArtifactShown")
+
+type Props = {
+  chat: string
+  side: SideTabs
+  /** The chat's messages are still being read, so a thing not found yet may still come. */
+  loading: boolean
+  /** What the pull request views take; null with no linked repository. */
+  github: Omit<React.ComponentProps<typeof One>, "number" | "close" | "back" | "carryOn"> | null
+  /** The linked repository: with another one, a pull request tab reads its number again there. */
+  repo?: string
+  files: Omit<React.ComponentProps<typeof Tree>, "onClose" | "onOpen" | "openAt" | "className">
+  artifacts: { title: string; versions?: Artifact[] }[]
+  changes: { path: string; name: string; diffs: unknown[] }[]
+  /** The chat's plan as it stands, for its tab after a reload. */
+  plan?: Artifact
+  full: (a: Artifact) => void
+  send: (text: string) => boolean
+  toBox: () => void
+  showCards: () => void
+}
+
+const base = (path: string) => path.replace(/\/+$/, "").split(/[\\/]/).pop() || path
+const none = () => {}
+/** No spaces: aria-labelledby reads one as the next id. */
+const domId = (t: SideTab) => "side-" + encodeURIComponent(t.id)
+
+const SCROLLS = "[data-keep-scroll], .cm-scroller"
+// A tab back in front is where it was scrolled to: its views load again, so the place is put back as their content grows,
+// for 3 seconds at most and never against the reader's own hand. n: a new asking (a line, a folder) goes there instead.
+function useScrollKept(ref: React.RefObject<HTMLElement | null>, keep: Map<string, unknown>, n?: number) {
+  React.useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const nameOf = (s: Element) => "scroll:" + ((s as HTMLElement).dataset.keepScroll ?? "code")
+    const want = new Map([...keep].filter(([k]) => k.startsWith("scroll:")) as [string, number][])
+    if (keep.get("asked") !== n) want.clear()
+    keep.set("asked", n)
+    let frame = 0
+    const until = performance.now() + 3000
+    const stop = () => { want.clear(); cancelAnimationFrame(frame) }
+    const put = () => {
+      for (const s of el.querySelectorAll(SCROLLS)) {
+        const top = want.get(nameOf(s))
+        if (top === undefined) continue
+        if (s.scrollHeight - s.clientHeight >= top) { s.scrollTop = top; want.delete(nameOf(s)) }
+      }
+      if (want.size && performance.now() < until) frame = requestAnimationFrame(put); else want.clear()
+    }
+    put()
+    const scrolled = (e: Event) => { const s = e.target as Element; if (s.matches?.(SCROLLS) && !want.has(nameOf(s))) keep.set(nameOf(s), s.scrollTop) }
+    const hands = ["wheel", "pointerdown", "keydown"] as const
+    el.addEventListener("scroll", scrolled, true)
+    for (const h of hands) el.addEventListener(h, stop, { capture: true, passive: true })
+    return () => { stop(); el.removeEventListener("scroll", scrolled, true); for (const h of hands) el.removeEventListener(h, stop, true) }
+  }, [ref, keep, n])
+}
+
+const ofRepo = (t: SideTab) => t.kind === "ref" || t.kind === "refs"
+
+function TabView({ tab, ...p }: Props & { tab: SideTab }) {
+  const { chat } = p, box = React.useRef<HTMLDivElement>(null), keep = panelTabs.keep(chat, tab.id)
+  // What was kept (a half-written note) was for the other repository's pull request.
+  if (ofRepo(tab) && p.repo && keep.get("repo") !== p.repo) { keep.clear(); keep.set("repo", p.repo) }
+  useScrollKept(box, keep, tab.at?.n)
+  const gone = (text: string) => <p role="status" data-slot="side-gone" className="m-auto max-w-sm p-6 text-center text-sm text-muted-foreground">{p.loading ? "Loading…" : text}</p>
+  const shown = () => {
+    if (tab.kind === "ref" || tab.kind === "refs") {
+      if (!p.github) return gone("This chat’s project has no linked GitHub repository now.")
+      return tab.kind === "ref" ? <GithubOne {...p.github} number={tab.n!} close={none} /> : <GithubPulls chat={chat} pick={(n) => panelTabs.show(chat, refTab(n))} />
+    }
+    if (tab.kind === "tree") return <LiveFiles {...p.files} openAt={tab.at?.dir !== undefined ? tab.at as { dir: string; n: number } : null} onClose={none} onOpen={(name) => { panelTabs.show(chat, fileTab(name)); return true }} />
+    if (tab.kind === "file") return <ReplyFile name={tab.path!} line={tab.at?.line} n={tab.at?.n} host={p.files.host} phone={false} onClose={none} ask={p.files.ask} />
+    const change = tab.kind === "change" ? p.changes.find((c) => c.path === tab.path) : null
+    if (tab.kind === "change" && !change) return gone("This chat has no changes to this file now.")
+    const versions = change ? [{ kind: "diff", lang: "diff", mode: "panel", title: change.name, src: changeDiff(change.diffs) } as Artifact] : p.artifacts.find((r) => r.title === tab.name)?.versions ?? []
+    const a = tab.at?.a ?? (tab.name === "Plan" && !versions.length ? p.plan : undefined)
+    if (!a && !versions.length) return gone("This artifact is no longer in the chat.")
+    return <ArtifactShown chat={chat} a={a} n={tab.at?.n} versions={versions} close={none} setFull={p.full} send={p.send} />
+  }
+  return (
+    <InTab value={keep}>
+      <div ref={box} role="tabpanel" id="side-tabpanel" aria-labelledby={domId(tab)} data-slot="side-view" className="min-h-0 flex-1 overflow-hidden">
+        <React.Suspense fallback={<p role="status" className="p-6 text-center text-sm text-muted-foreground">Loading…</p>}>{shown() ?? null}</React.Suspense>
+      </div>
+    </InTab>
+  )
+}
+
+export function SidePanel(props: Props) {
+  const { chat, side } = props
+  const front = side.tabs.find((t) => t.id === side.front) ?? side.tabs[0]
+  useChatRefs(props.github ? chat : null) // the pull requests' names and marks, as they are read
+  const [, redraw] = React.useReducer((n: number) => n + 1, 0)
+  React.useEffect(() => onDrafts(redraw), [])
+  const [asking, setAsking] = React.useState<SideTab | null>(null)
+  const bar = React.useRef<HTMLDivElement>(null)
+  const tabAt = (id: string | null) => [...(bar.current?.querySelectorAll<HTMLElement>("[role=tab]") ?? [])].find((el) => el.dataset.tab === id)
+  const numbers = props.github ? side.tabs.filter((t) => t.kind === "ref").map((t) => t.n!).join() : ""
+  // The list first: it has most of them, and only one it lacks is asked for by itself.
+  React.useEffect(() => { if (numbers) void readChatRefs(chat).then(() => { for (const n of numbers.split(",")) void lookupChatRef(chat, Number(n)) }) }, [chat, numbers, props.repo])
+  React.useEffect(() => { tabAt(side.front)?.scrollIntoView({ block: "nearest", inline: "nearest" }) }, [side.front])
+  React.useEffect(() => { if (side.front && panelTabs.takeFocus(side.front)) tabAt(side.front)?.focus() })
+
+  const unsaved = (t: SideTab) => t.kind === "file" && drafted("", t.path!)
+  // keyed: closed from the keyboard, which goes on to the tab that comes to the front, or to the message box after the last.
+  const close = (t: SideTab, keyed = false) => {
+    if (unsaved(t)) { panelTabs.front(chat, t.id); return setAsking(t) }
+    shut(t, keyed)
+  }
+  const shut = (t: SideTab, keyed: boolean) => {
+    if (keyed && side.tabs.length === 1) props.toBox()
+    panelTabs.close(chat, t.id)
+    const next = panelTabs.of(chat).front
+    if (keyed && next) panelTabs.wantFocus(next)
+  }
+  const label = (t: SideTab) => {
+    if (t.kind === "ref") { const r = getChatRef(chat, t.n!); return { text: `#${t.n}`, title: r ? `#${t.n} ${r.title}` : `#${t.n}`, icon: r ? <RefSymbol item={r} /> : <CircleDashedIcon /> } }
+    if (t.kind === "refs") return { text: "Pull requests", title: "Pull requests", icon: <GitPullRequestIcon /> }
+    if (t.kind === "tree") return { text: "Files", title: "Files", icon: <FolderIcon /> }
+    if (t.kind === "artifact") return { text: t.name!, title: t.name!, icon: <ShapesIcon /> }
+    return { text: base(t.path!), title: t.kind === "change" ? `Changes to ${t.path}` : t.path!, icon: t.kind === "change" ? <DiffIcon /> : <FileTextIcon /> }
+  }
+  const keys = (e: React.KeyboardEvent, t: SideTab) => {
+    const i = side.tabs.indexOf(t), last = side.tabs.length - 1
+    const to = e.key === "ArrowRight" ? (i === last ? 0 : i + 1) : e.key === "ArrowLeft" ? (i ? i - 1 : last) : e.key === "Home" ? 0 : e.key === "End" ? last : -1
+    if (to >= 0) { e.preventDefault(); tabAt(side.tabs[to].id)?.focus() }
+    if (e.key === "Delete") { e.preventDefault(); close(t, true) }
+  }
+  if (!front) return null
+  return (
+    <section aria-label="Side panel" data-slot="side-panel" className="flex h-full min-w-0 flex-col overflow-hidden border-l border-border"
+      onKeyDown={(e) => {
+        const at = e.target as Element // a window opened from a tab is drawn elsewhere, and a terminal takes its own Escape
+        if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(at) && !at.closest(".xterm")) { e.preventDefault(); props.toBox() }
+      }}>
+      <div className="flex shrink-0 items-center gap-1 p-1.5">
+        <div ref={bar} role="tablist" aria-label="Side panel tabs" className="next-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {side.tabs.map((t) => {
+            const on = t === front, { text, title, icon } = label(t), draft = unsaved(t)
+            return (
+              <div key={t.id} role="presentation" data-slot="side-tab" className={cn("group/tab flex min-w-0 shrink-0 items-center rounded-md", on ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50")}
+                // On Linux a middle click also pastes the selected text wherever the cursor lands, here the message box: all three stop it.
+                onMouseDown={(e) => { if (e.button === 1) e.preventDefault() }} onMouseUp={(e) => { if (e.button === 1) e.preventDefault() }} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(t) } }}>
+                <Button type="button" variant="ghost" size="sm" role="tab" id={domId(t)} data-tab={t.id} aria-selected={on} aria-controls={on ? "side-tabpanel" : undefined} tabIndex={on ? 0 : -1} title={title}
+                  onClick={() => panelTabs.front(chat, t.id)} onKeyDown={(e) => keys(e, t)} className="min-w-0 max-w-48 justify-start gap-1.5 pr-1 hover:bg-transparent">
+                  {icon}<span className="truncate">{text}</span>
+                  {(draft || t.fresh) && <><span aria-hidden="true" data-slot={draft ? "tab-unsaved" : "tab-fresh"} className={cn("size-1.5 shrink-0 rounded-full", draft ? "bg-(--status-amber)" : "bg-ring")} /><span className="sr-only">{draft ? ", not saved" : ", new"}</span></>}
+                </Button>
+                {/* For the pointer: from the keyboard, Delete closes the tab. */}
+                <Button type="button" variant="ghost" size="icon-xs" tabIndex={-1} aria-hidden="true" data-slot="side-tab-close" title="Close tab (Delete)" onMouseDown={(e) => e.preventDefault()} onClick={() => close(t)}
+                  className={cn(!on && "opacity-0 group-hover/tab:opacity-100")}><XIcon /></Button>
+              </div>
+            )
+          })}
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Open in a new tab" title="Open in a new tab" className="text-muted-foreground" />}><PlusIcon /></DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => panelTabs.show(chat, treeTab())}><FolderIcon />Files</DropdownMenuItem>
+            {props.github && <DropdownMenuItem onClick={() => panelTabs.show(chat, refTab(0))}><GitPullRequestIcon />Pull requests</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="Show the side cards" title="Show the side cards (the tabs stay)" onClick={props.showCards} className="text-muted-foreground"><PanelRightIcon /></Button>
+      </div>
+      <TabView key={chat + front.id + (ofRepo(front) ? props.repo : "")} {...props} tab={front} />
+      <Dialog open={!!asking} onOpenChange={(on) => { if (!on) setAsking(null) }}>
+        <DialogContent data-slot="side-unsaved">
+          <DialogTitle>Close without saving?</DialogTitle>
+          <DialogDescription>{asking && base(asking.path!)} has changes that are not saved.</DialogDescription>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAsking(null)}>Keep editing</Button>
+            <Button variant="destructive" onClick={() => { const t = asking!; setAsking(null); dropDraft("", t.path!); shut(t, false) }}>Discard and close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  )
+}

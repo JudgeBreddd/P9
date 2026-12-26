@@ -3,8 +3,10 @@
 // and asks first where it cannot be taken back.
 import * as React from "react"
 import { useCantKeep } from "./cant-keep"
+import { cn } from "@/lib/utils"
 import { createPortal } from "react-dom"
 import { ChevronDown } from "lucide-react"
+import { FLAT, useKept } from "./view-frame"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
@@ -90,9 +92,9 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
 }) {
   const [answer, setAnswer] = React.useState<ManageAnswer | null>(null)
   const [attempt, setAttempt] = React.useState(0)
-  const [box, setBox] = React.useState<"" | "chat" | "more">(carryOn ? "chat" : "")
-  const [words, setWords] = React.useState<string | null>(null) // as edited
-  useCantKeep(words?.trim() ? "the message to a pull request's chat" : null)
+  const [box, setBox] = useKept<"" | "chat" | "more">("manage-box", carryOn ? "chat" : "")
+  const [words, setWords] = useKept<string | null>("manage-words", null) // as edited
+  useCantKeep(words?.trim() ? "the message to a pull request's chat" : null, "manage-words")
   const [ask, setAsk] = React.useState<Confirm | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")
@@ -156,7 +158,7 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
       {open && <Button type="button" variant="outline" size="sm" aria-expanded={box === "chat"} onClick={() => toggle("chat")}>{chat ? "Continue…" : "Start a chat…"}</Button>}
       <Button type="button" variant="outline" size="sm" aria-expanded={box === "more"} onClick={() => toggle("more")}>Manage<ChevronDown aria-hidden="true" /></Button>
     </div>
-    {ask && <section aria-label={ask.act === "close" ? "Confirm close" : "Confirm update"} className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
+    {ask && <section aria-label={ask.act === "close" ? "Confirm close" : "Confirm update"} className={cn("flex flex-col gap-2 rounded-lg border border-border p-3 text-sm", FLAT)}>
       {ask.act === "close" ? <p>Close #{ask.number} <span className="wrap-anywhere">{ask.title}</span> in <b>{ask.repo}</b> as <b>{ask.account}</b>, without merging it?</p>
         : <p>{ask.method === "REBASE" ? <>Rebase #{ask.number} onto <b>{ask.base}</b></> : <>Merge <b>{ask.base}</b> into #{ask.number}</>} in <b>{ask.repo}</b> as <b>{ask.account}</b>? It is {commits(ask.behind ?? 0)} behind.</p>}
       <p className="text-xs text-muted-foreground">{ask.act === "close" ? "Everyone who can see it sees it closed. You can reopen it while its branch exists."
@@ -166,7 +168,7 @@ export function GithubManage({ repo, head, state, carryOn, call, unarchive, open
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setAsk(null)}>Cancel</Button>
       </div>
     </section>}
-    {box === "chat" && open && <section aria-label="Continue" className="flex max-h-[50dvh] flex-col gap-2 overflow-y-auto rounded-lg border border-border p-3 text-sm">
+    {box === "chat" && open && <section aria-label="Continue" className={cn("flex max-h-[50dvh] flex-col gap-2 overflow-y-auto rounded-lg border border-border p-3 text-sm", FLAT)}>
       {!chat ? <>
         <p>No chat was found for this pull request. A new one starts on its branch, in its own folder.</p>
         <div className={`flex gap-2 ${TAPS}`}><Button type="button" size="sm" disabled={!startChat} onClick={startChat}>{startChat ? "Start a chat" : "Making the folder…"}</Button></div>

@@ -2,7 +2,7 @@
 // phone's speed, read-only, with Find open, and with the file's own line ends. The panels it opens from are next-live-3's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { A, LIST, chunk, ev, fadesWhole, openDist } from './next-live-shared.mjs';
+import { A, LIST, chunk, ev, fadesWhole, openDist, putAway } from './next-live-shared.mjs';
 import { fileReadOnly, fileText, fileTextIs } from './file-text.mjs';
 
 const LINES = 5000;
@@ -64,7 +64,7 @@ async function open(t, { width = 1440, height = 900, touch = false, dark = true 
   return { page, link, ed, text, errors, context,
     settled: () => page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished))),
     shot: async (name) => { if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); },
-    close: async () => { await page.keyboard.press('Escape'); await ed.waitFor({ state: 'detached' }); } };
+    close: () => putAway(page) };
 }
 
 // Ctrl K's own row, which opens the cards too where they are closed; it would close a Files pane that shows.
@@ -196,7 +196,7 @@ test('/next Files editor: colours each language while typing, indents by the fil
   assert.deepEqual(errors, []);
 });
 
-test('/next Files editor: a read-only file takes no typing, Escape closes Find before the file, and a file\'s own line ends are saved', { timeout: 60000 }, async (t) => {
+test('/next Files editor: a read-only file takes no typing, Escape closes Find and then goes to the message box, and a file\'s own line ends are saved', { timeout: 60000 }, async (t) => {
   const { page, link, ed, text, errors, settled, shot, close } = await open(t);
   await link('locked.py').click();
   await fileTextIs(page, 'x = 1\n');
@@ -207,7 +207,7 @@ test('/next Files editor: a read-only file takes no typing, Escape closes Find b
   await page.keyboard.press('Tab');
   assert.equal(await text.evaluate((e) => document.activeElement === e), false, 'Tab leaves a read-only file');
   await close();
-  // Find and replace: Escape closes only Find, then the file.
+  // Find and replace: Escape closes only Find; the next one goes to the message box, the file still open.
   await link('crlf.txt').click();
   await fileTextIs(page, 'one\ntwo\nthree\n');
   await text.press('ControlOrMeta+f');
@@ -231,6 +231,9 @@ test('/next Files editor: a read-only file takes no typing, Escape closes Find b
   await go.waitFor({ state: 'detached' });
   await settled();
   assert.equal(await ed.count(), 1, 'the file stays open after Go to line too');
+  await text.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message composer');
+  assert.equal(await ed.count(), 1, 'the file stays open beside the chat');
   // Written with \r\n: saved with them.
   await text.press('Control+s');
   await ed.getByText('saved', { exact: true }).waitFor();
@@ -336,7 +339,7 @@ test('/next Files editor: a phone\'s key row sits above the keyboard, types as a
   assert.deepEqual(errors, []);
 });
 
-test('/next Files editor: Ask the agent puts the selected lines in the message box, closes the file and sends nothing', { timeout: 60000 }, async (t) => {
+test('/next Files editor: Ask the agent puts the selected lines in the message box, leaves the file open beside it and sends nothing', { timeout: 60000 }, async (t) => {
   const { page, link, ed, text, errors, settled, shot } = await open(t);
   const ask = ed.getByRole('button', { name: 'Ask the agent' }), box = page.getByRole('textbox', { name: 'Message composer' });
   await box.fill('Why this?');
@@ -350,7 +353,7 @@ test('/next Files editor: Ask the agent puts the selected lines in the message b
   await settled();
   await shot('desktop-editor-ask');
   await ask.click();
-  await ed.waitFor({ state: 'detached' });
+  assert.equal(await ed.count(), 1, 'the file stays open beside the box');
   assert.equal(await box.inputValue(), 'Why this?\n`small.py` lines 1-2:\n```python\ndef step(count):\n    return count\n```\n');
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message composer');
   // One whole line selected down to the start of the next is that line; an edit not saved is said; a fence in the text gets a longer one.
@@ -361,12 +364,12 @@ test('/next Files editor: Ask the agent puts the selected lines in the message b
   await page.keyboard.type('```');
   await text.press('Home'); await text.press('Shift+ArrowDown');
   await ask.click();
-  await ed.waitFor({ state: 'detached' });
+  assert.equal(await ed.count(), 1, 'the file stays open beside the box');
   assert.equal(await box.inputValue(), '`note.md` line 1 (with changes not saved yet):\n````markdown\n```# Title\n````\n');
   // A read-only file can be asked about too.
   await box.fill('');
   await link('locked.py').click();
-  await text.waitFor();
+  await page.locator('[data-slot="file-text"][aria-readonly="true"]').waitFor();
   await text.press('ControlOrMeta+a');
   await ask.click();
   assert.match(await box.inputValue(), /^`locked\.py` line/);
@@ -376,10 +379,11 @@ test('/next Files editor: Ask the agent puts the selected lines in the message b
   const files = page.locator('[data-slot="files-panel"]');
   await files.getByRole('button', { name: 'Current project' }).click();
   await files.getByText('notes.py').click();
+  await ed.getByText('notes.py').first().waitFor();
   await text.waitFor();
   await text.press('ControlOrMeta+a');
   await ask.click();
-  await ed.waitFor({ state: 'detached' });
+  assert.equal(await ed.count(), 1, 'the file stays open beside the box');
   assert.match(await box.inputValue(), /^`notes\.py` line 1 \(a file of this project\):\n/);
   // The app's own shortcut works from the text, as it did from the plain box.
   await link('small.py').click();
@@ -438,8 +442,7 @@ test('/next Files editor: Run saves first, runs nothing after a save that failed
   await shows('output of t2');
   // Closing the file leaves it running, and opening the file shows it.
   await foot.getByText('saved', { exact: true }).click();
-  await ed.getByRole('button', { name: 'Close', exact: true }).click();
-  await ed.waitFor({ state: 'detached' });
+  await putAway(page);
   await link('small.py').click();
   await shows('output of t2');
   await pane.getByRole('button', { name: 'Stop', exact: true }).click();
@@ -463,8 +466,7 @@ test('/next Files editor: Run saves first, runs nothing after a save that failed
   await says(/small\.py changed on disk since you opened it\. What you typed is kept/);
   assert.match(await text.innerText(), /y = 2/);
   // Terminal opens on the shell that was in use, not on the newer run.
-  await ed.getByRole('button', { name: 'Close', exact: true }).click();
-  await ed.waitFor({ state: 'detached' });
+  await putAway(page);
   await page.keyboard.press('Control+Backquote');
   await page.waitForFunction(() => window.term.includes('open mine'), null, { timeout: 15000 });
   assert.deepEqual(errors, []);
@@ -480,8 +482,7 @@ test('/next Files: a renamed file takes its run with it, and a new file under th
   await file('small.py').click();
   await run.click();
   await shows();
-  await ed.getByRole('button', { name: 'Close', exact: true }).click();
-  await ed.waitFor({ state: 'detached' });
+  await putAway(page);
   await file('small.py').hover();
   await files.getByRole('button', { name: 'More for small.py' }).click();
   await page.getByRole('menuitem', { name: 'Rename…' }).click();
@@ -592,7 +593,7 @@ test('/next Files editor: Ask the agent from the Files card shows the message bo
     await ed.locator('.cc-keyword').first().waitFor();
     await text.press('ControlOrMeta+Home'); await text.press('Shift+End');
     await ed.getByRole('button', { name: 'Ask the agent' }).click();
-    await ed.waitFor({ state: 'detached' });
+    if (where !== 'chat') await ed.waitFor({ state: 'detached' }); // a tab stays open beside the box
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message composer', null, { timeout: 5000 })
       .catch(() => assert.fail(where + ': the message box did not get the cursor'));
     await settled();
@@ -605,6 +606,7 @@ test('/next Files editor: Ask the agent from the Files card shows the message bo
     await box.fill('');
   };
   await askFrom('chat');
+  for (const id of ['file:small.py', 'tree']) await page.locator(`[data-tab="${id}"]`).click({ button: 'middle' }); // so none comes back with Chat
   await page.keyboard.press('Control+3');
   await box.waitFor({ state: 'hidden' });
   await askFrom('bento');
@@ -629,7 +631,7 @@ test('/next Files editor: a shorter window leaves the text where it was scrolled
   await ed.locator('.cm-line').first().click();
   const scroller = ed.locator('.cm-scroller'), top = () => scroller.evaluate((e) => e.scrollTop);
   await scroller.evaluate((e) => { e.scrollTop = 8000; });
-  await ed.locator('.cm-line', { hasText: '# line 402' }).waitFor();
+  await ed.locator('.cm-line', { hasText: /# line [2-9]\d\d$/ }).first().waitFor();
   await settled();
   const was = await top(), tall = (await scroller.boundingBox()).height;
   await page.setViewportSize({ width: 1440, height: 500 });

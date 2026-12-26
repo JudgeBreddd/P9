@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { closeApp, daemon, http, authenticated, root, versionSeen } from './helpers.mjs';
+import { putAway } from './next-live-shared.mjs';
 
 const fake = path.join(root, 'test/fake-acp-agent.mjs');
 const F = '```';
@@ -52,7 +53,7 @@ async function open(t, turns = [], before) {
   const view = page.locator('[data-slot="artifact-view"]');
   const shot = async (name) => { if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT ' + name + ' ' + (await page.screenshot({ type: 'png' })).toString('base64')); } };
   const send = async (text) => {
-    if (await view.count()) { await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); }
+    if (await view.count()) { await putAway(page, 'artifact-view'); }
     await box.fill(text.startsWith(F) ? 'Here:\n' + text : text); await box.press('Enter'); // the echo's fence starts a line
     // A miss says what the daemon did with the send: the chat's events after the last reply (user, held, steer-lost, ...).
     await view.waitFor({ timeout: 20000 }).catch(async (e) => {
@@ -179,7 +180,7 @@ test('/next desktop: the Changes tab counts, labels and shows each changed file 
   assert.equal(await page.frameLocator('[data-slot="artifact-view"] iframe').locator('[contenteditable], textarea, input').count(), 0, 'nothing in the diff is editable');
   assert.equal(await view.getByRole('button', { name: /Apply/ }).count(), 0, 'no Apply');
   await shot('next-changes-diff');
-  await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' });
+  await putAway(page, 'artifact-view');
   if (!await rows.first().isVisible()) { await list(); await changes.click(); }
   assert.match(await (await diff('moved.md')).innerText({ timeout: 15000 }), /^Renamed from was\.md\n@@ -1 \+1 @@\n- a\n\+ b/);
 });
@@ -209,11 +210,11 @@ test('/next desktop: the list shows one row per title with its versions; a re-se
   const { page, shot, send, list, view, turn } = await open(t);
   const md = (title, body) => `${F}markdown artifact panel ${title}\n${body}\n${F}`;
   // The same artifact sent again opens nothing by itself (each opens once), so it goes from the daemon; r1, r2 tell the replies apart.
-  const again = async (n, text) => { if (await view.count()) { await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); } await turn(n + '\n' + text, `echo:${n}\n`); await page.getByText(`echo:${n}`).waitFor(); }; // on screen: the list has re-sorted
+  const again = async (n, text) => { if (await view.count()) { await putAway(page, 'artifact-view'); } await turn(n + '\n' + text, `echo:${n}\n`); await page.getByText(`echo:${n}`).waitFor(); }; // on screen: the list has re-sorted
   await send(md('P9 checklist', '# One')); await again('r1', md('P9 checklist', '# One')); await send(md('P9 checklist', '# Two')); await send(md('Other notes', '# Other'));
   const frame = page.frameLocator('[data-slot="artifact-view"] iframe');
   const pick = async (title) => {
-    if (await view.count()) { await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' }); }
+    if (await view.count()) { await putAway(page, 'artifact-view'); }
     const rows = (await list()).getByRole('tabpanel').getByRole('button').filter({ hasText: title });
     await rows.first().waitFor({ timeout: 10000 });
     const texts = await rows.allInnerTexts();
@@ -238,9 +239,9 @@ test('/next desktop: the list shows one row per title with its versions; a re-se
 });
 
 // An open artifact stays open through replies in its chat and another, and through a new version while a comment is being
-// typed on it; the user's Pin keeps it pinned through a turn's end,
-// the agent sending it again unpinned, and a trip to another chat, where it is not shown.
-test('/next desktop: an open artifact stays through replies; the user\'s Pin holds and shows only in its own chat', { timeout: 150000 }, async (t) => {
+// typed on it; its tab stays through a turn's end, takes the version the agent sends again, and is there after a trip to
+// another chat, where it is not shown.
+test('/next desktop: an open artifact stays through replies, and its tab shows only in its own chat', { timeout: 150000 }, async (t) => {
   const { page, shot, send, view, turn, extra: other } = await open(t, [], async (instance) => {
     const other = (await call(instance, '/chat', 'POST', { provider: 'claude' })).conversation;
     await call(instance, `/chat/${other}/prompt`, 'POST', { text: 'title Other' }); // no reply; the card shows the title
@@ -260,23 +261,19 @@ test('/next desktop: an open artifact stays through replies; the user\'s Pin hol
   assert.equal(await comment.inputValue(), 'Half typed', 'the typed comment is kept');
   await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Panel', exact: true }).waitFor({ timeout: 5000 });
   await comment.fill('');
-  await view.getByRole('button', { name: 'Pin', exact: true }).click();
-  const pinned = page.locator('[data-slot="artifact-pinned"]');
-  await pinned.waitFor();
-  await view.waitFor({ state: 'detached', timeout: 5000 }); // pinned: no dialog over the chat
   await turn('a turn without an artifact', 'echo:a turn');
-  assert.equal(await pinned.isVisible(), true, 'still pinned after a turn ends');
+  assert.equal(await view.isVisible(), true, 'still open after a turn ends');
   const again = `Again:\n${F}html artifact panel Box stays\n<h1>Panel, again</h1>\n${F}`;
   await turn(again, 'echo:' + again);
-  await page.frameLocator('[data-slot="artifact-pinned"] iframe').getByRole('heading', { name: 'Panel, again' }).waitFor({ timeout: 15000 });
-  assert.equal(await view.count(), 0, 'the agent sending it again unpinned: the user\'s Pin wins');
+  await page.frameLocator('[data-slot="artifact-view"] iframe').getByRole('heading', { name: 'Panel, again' }).waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-slot="side-tab"]').count(), 1, 'its new version is the same tab');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Other' }).click();
-  await pinned.waitFor({ state: 'detached' });
-  await shot('next-pinned-other-chat');
+  await view.waitFor({ state: 'detached' });
+  await shot('next-tab-other-chat');
   await page.locator('[data-slot="sidebar-thread-card"]', { hasText: 'Artifacts' }).click();
-  await pinned.waitFor();
-  await shot('next-pinned-back');
-  assert.match(await pinned.innerText(), /^Box stays/);
+  await view.waitFor();
+  await shot('next-tab-back');
+  assert.match(await view.getByRole('heading').innerText(), /^Box stays/);
 });
 
 // Send to chat puts a changed file in the box as a chip of its name (its path on hover, no reply to jump to, the box
@@ -390,7 +387,7 @@ test('/next desktop: the plan bar opens the Plan; its comments are text, kept on
   assert.equal(await notes.locator('b').count(), 0, 'a comment is text');
   assert.match(await notes.locator('li').first().innerText(), /Do <b>this<\/b> first\./);
   await comment.fill('Kept draft.');
-  await view.getByRole('heading').focus(); await page.keyboard.press('Escape'); await view.waitFor({ state: 'detached' });
+  await putAway(page, 'artifact-view');
   await openPlan();
   assert.deepEqual([await notes.locator('li').count(), await comment.inputValue()], [1, 'Kept draft.'], 'the comment and the draft are kept on reopen');
   await shot('next-plan-comments');
@@ -446,8 +443,7 @@ test('/next desktop: a visual reply draws inline with Show all and full screen; 
   await log.getByRole('button', { name: 'Full screen: Tall log' }).click();
   await page.locator('[data-slot="artifact-view"][data-full]').waitFor({ timeout: 10000 });
   await page.frameLocator('[data-slot="artifact-view"] iframe').locator('#end').waitFor({ timeout: 15000 });
-  await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
+  await putAway(page, 'artifact-view');
   assert.equal(await visuals.count(), 3, 'still in the reply');
   // Light: the page's theme switch re-themes the drawn frames in place.
   await page.evaluate(() => document.documentElement.classList.remove('dark'));

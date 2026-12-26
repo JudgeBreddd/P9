@@ -7,6 +7,7 @@ import * as React from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { TOP } from "./view-frame"
 import { TAP } from "./github-review"
 import { finder, linesOf } from "./personal-info.mjs"
 import { ownCall } from "./phone-chat.mjs"
@@ -153,7 +154,8 @@ export function PersonalMarks({ repo, number, children, body, comments, waiting,
       if (!one || goTo.current !== hit.key) return
       goTo.current = ""
       const middle = (a: number, size: number, b: number, whole: number) => a + size / 2 - b - whole / 2
-      for (let e = one.startContainer.parentElement; e && root.contains(e); e = e.parentElement) {
+      const scroller = root.closest("[data-keep-scroll]") ?? root // in a tab of the side panel, the whole view
+      for (let e = one.startContainer.parentElement; e && scroller.contains(e); e = e.parentElement) {
         const r = one.getBoundingClientRect(), b = e.getBoundingClientRect()
         e.scrollTop += middle(r.top, r.height, b.top, b.height)
         if (r.right > b.right || r.left < b.left) e.scrollLeft += middle(r.left, r.width, b.left, b.width)
@@ -182,7 +184,7 @@ export function PersonalMarks({ repo, number, children, body, comments, waiting,
   const not = [diffCut && "The diff is longer than P9 reads, so the rest of it was not checked.", diffFailed && "The diff could not be read, so it was not checked.",
     old && "Newer comments could not be read, so they were not checked.", textCut && "Some comments, or the end of a long text, were not read, so they were not checked.", noWords && "Your own words could not be read, so they were not checked.", keeps === "failed" && "What you dismissed could not be read, so all of it shows."].filter(Boolean).join(" ")
   return <>
-    <div className="flex shrink-0 items-center gap-2 border-b border-border">
+    <div className={cn("flex shrink-0 items-center gap-2 border-b border-border", TOP)}>
       {children}
       {open.length > 0 && <Button type="button" variant="ghost" size="xs" data-slot="pr-marks-count" title="Likely personal info: show it" onClick={() => { setBack(false); go((!over && hit) || open[0]) }}
         className={cn("shrink-0 px-0 hover:bg-transparent", TAP)}>

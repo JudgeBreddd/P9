@@ -23,7 +23,7 @@ export const beforeLogin = new Set();
 export const cantKeep = new Set();
 export async function keepUnsaved() {
   const kept = await Promise.all([...beforeLogin].map(async (keep) => keep()).map((p) => p.catch(() => false)));
-  return [...(kept.flat(Infinity).includes(false) ? ['your unsent messages and unsaved file edits (this window has no room to keep them)'] : []), ...[...cantKeep].map((left) => left()).filter(Boolean)];
+  return [...(kept.flat(Infinity).includes(false) ? ['your unsent messages and unsaved file edits (this window has no room to keep them)'] : []), ...new Set([...cantKeep].flatMap((left) => left()).filter(Boolean))];
 }
 // The chat on screen (NextApp sets it): the login page hands it back (#chat=<uuid>), so the sign-in returns to it.
 // call: one daemon call about a chat or a project, answered by the machine it is on (the store's chatCall).

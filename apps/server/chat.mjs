@@ -48,8 +48,8 @@ import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
-import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, agentLabel, handover, unanswered } from './handover.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS, FORKS } from './agents.mjs';
+import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, agentLabel, handover, unanswered } from './handover.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -1674,7 +1674,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const handoverDue = (id) => keptPref('handover:' + id) !== null;
   const TYPED_COMMAND = /^\/[\w-]+(\s|$)/, LOST_ROOM = 600;
   const oweHandover = (id) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('handover:' + id, 'true');
-  const lastSwitch = (id) => { const e = db.prepare("SELECT cursor, data FROM events WHERE conversation = ? AND type = 'switched' ORDER BY cursor DESC LIMIT 1").get(id); try { return e ? { ...JSON.parse(e.data), cursor: e.cursor } : null; } catch { return null; } };
+  // The event that owes it: the chat's newest switch, or (history) the start of a fork whose agent got no session to cut (connect).
+  const lastSwitch = (id) => { const e = db.prepare("SELECT cursor, type, data FROM events WHERE conversation = ? AND type IN ('switched', 'from-history') ORDER BY cursor DESC LIMIT 1").get(id); try { return e ? { ...JSON.parse(e.data), cursor: e.cursor, history: e.type === 'from-history' } : null; } catch { return null; } };
   // What the new agent reads: the handover the agent it took over from wrote, if it did (agentHandover), P9's own record
   // from the switch's event, then any message sent since that no turn answered. before: the cursor of the message taking it.
   const takeHandover = (id, before = Infinity) => {
@@ -1684,10 +1685,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (typeof d?.handover !== 'string' || !d.handover) return null;
     let own; try { own = JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'handover' AND cursor > ? ORDER BY cursor DESC LIMIT 1").get(id, d.cursor)?.data ?? 'null'); } catch { own = null; }
     const from = agentLabel(d.from, d.fromProfile);
-    const lost = db.prepare("SELECT data ->> '$.text' AS text, data ->> '$.from' AS \"from\" FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? AND cursor < ? AND json_valid(data) AND data ->> '$.command' IS NULL AND NOT EXISTS (SELECT 1 FROM events u WHERE u.conversation = events.conversation AND u.type = 'unheld' AND u.cursor > events.cursor AND json_valid(u.data) AND u.data ->> '$.text' = events.data ->> '$.text') ORDER BY cursor").all(id, d.cursor, before === Infinity ? Number.MAX_SAFE_INTEGER : before).filter((m) => typeof m.text === 'string' && m.text.trim() && !TYPED_COMMAND.test(m.text.trimStart())); // a typed command took no handover, and it ran
+    const lost = db.prepare("SELECT data ->> '$.text' AS text, data ->> '$.from' AS \"from\" FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? AND cursor < ? AND json_valid(data) AND data ->> '$.command' IS NULL AND NOT EXISTS (SELECT 1 FROM events u WHERE u.conversation = events.conversation AND u.type = 'unheld' AND u.cursor > events.cursor AND json_valid(u.data) AND u.data ->> '$.text' = events.data ->> '$.text') ORDER BY cursor").all(id, d.since ?? d.cursor, before === Infinity ? Number.MAX_SAFE_INTEGER : before).filter((m) => typeof m.text === 'string' && m.text.trim() && !TYPED_COMMAND.test(m.text.trimStart())); // a typed command took no handover, and it ran
     // The agent's text gives up a little of its room when a message is owed its line, so a long handover never drops one.
     const wrote = (typeof own?.text === 'string' ? own.text : '').slice(0, AGENT_MAX - (lost.length ? LOST_ROOM : 0));
-    const more = lost.length ? '\n\n' + quoted(unanswered(lost, AGENT_MAX - wrote.length - 100)) : '';
+    const more = lost.length ? '\n\n' + quoted(unanswered(lost, AGENT_MAX - wrote.length - 100, d.history ? 'fork' : 'switch')) : '';
+    if (d.history) return HISTORY(SHORT[row(id)?.provider] ?? 'its agent') + d.handover + more + HANDOVER_END;
     return HANDOVER(from, agentLabel(d.to, d.profile)) + (wrote ? HANDOVER_BY(from) + wrote + HANDOVER_OWN : '') + d.handover + more + HANDOVER_END;
   };
   // The agent a switched chat left writes a handover of its own, when it can: its kept session is resumed in a hidden
@@ -1698,7 +1700,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const HAND_MS = process.env.P9_TEST_HOME && Number(process.env.P9_HANDOVER_MS) > 0 ? Number(process.env.P9_HANDOVER_MS) : 120_000, writing = new Map();
   async function agentHandover(id, cwd, stopped, began) {
     const d = handoverDue(id) && lastSwitch(id);
-    if (!d) return;
+    if (!d || d.history) return; // a fork from history: no agent left it
     const after = (type) => db.prepare('SELECT 1 FROM events WHERE conversation = ? AND type = ? AND cursor > ? LIMIT 1').get(id, type, d.cursor);
     if (after('handover')) return;
     const kept = keptPref('sessions:' + id)?.[agentKey(d.from, d.fromProfile)]?.session;
@@ -1716,6 +1718,21 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     } finally { clearInterval(poll); writing.delete(id); }
     return true; // the prompt waited on the writer: a stop meanwhile hands its message back (dispatch)
   }
+  // A chat's history as the text another agent session reads: its events after `since` and up to `through`, trimmed (handover.mjs)
+  // and quoted, so nothing in it passes as a line of P9's; shortened until the event that keeps it is one event.
+  const historyOf = (id, { since = 0, through = Number.MAX_SAFE_INTEGER, max: most, ...rest }) => {
+    const parsed = (e) => { try { return { cursor: e.cursor, type: e.type, data: JSON.parse(e.data) }; } catch { return null; } };
+    const read = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? AND cursor <= ? AND (type IN ('user', 'switched') OR (type = 'update'
+      AND CASE WHEN json_valid(data) THEN data ->> '$.sessionUpdate' END IN ('agent_message_chunk', 'tool_call', 'tool_call_update', 'plan'))) ORDER BY cursor DESC LIMIT ?`).all(id, since, through, HANDOVER_ROWS + 1);
+    const earlier = read.length > HANDOVER_ROWS, rows = read.slice(0, HANDOVER_ROWS).reverse().map(parsed).filter(Boolean);
+    const first = since ? null : parsed(db.prepare("SELECT cursor, type, data FROM events WHERE conversation = ? AND type = 'user' AND cursor <= ? ORDER BY cursor LIMIT 1").get(id, through) ?? { data: '' });
+    let text = '';
+    for (let max = most; max >= 2000; max = Math.floor(max / 2)) {
+      text = quoted(handover({ rows, first, since, earlier, ...rest, max }));
+      if (Buffer.byteLength(JSON.stringify(text)) <= MAX_EVENT - 2048) break;
+    }
+    return text;
+  };
   let sweeping = 0; // Stop All is running: a hidden writer that ends now was stopped
   const takeCut = (id) => { const by = keptPref('cut-by:' + id); db.prepare('DELETE FROM prefs WHERE key = ?').run('cut-by:' + id); return typeof by === 'string' ? by : null; };
   const approved = (sprint, name, raw) => typeof raw === 'string' && typeof keptPref('sprint-start:' + sprint)?.files?.[name] === 'string' && keptPref('sprint-start:' + sprint).files[name] === hashOf(raw);
@@ -2068,48 +2085,52 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     } catch { return null; }
   };
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
-  // A chat made by Fork that has not started yet: { from, session, through, cursorId? }, the original's session, the last
-  // event the fork holds and the agent's point to cut at.
+  // A chat made by Fork that has not started yet: { from, session, through, cursorId?, history?, text, since }: the original's session,
+  // the last event the fork holds, the agent's point to cut at, whether P9 knows already that the agent cannot (history), the
+  // history as text for when it cannot (historyOf), and the fork's own newest event as it was made.
+  const forkedAt = (id) => db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'forked' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
-  // Whether Fork is offered in this chat: its agent says it can, and the chat is one a fork can stand beside (fork, below).
+  // Whether the chat's agent can fork its session, in a chat a fork can stand beside (fork, below).
   const forkable = (conversation, init) => !!init?.agentCapabilities?.sessionCapabilities?.fork && conversation.folder !== WORKER && !api.hidden(conversation.id);
-  // The same, kept for the chat list (forks:<chat>): a window reads it there, since a long chat's page of events no
-  // longer holds the start that said so. 'off' is the agent's own no; nothing kept is a chat last started by a P9 that
-  // did not ask, and the list goes by the agent (FORKS).
+  // The same, kept under forks:<chat>, so a fork the agent cannot make is known, and labelled, as it is made ('off'). The answer
+  // is what the window is told: any reply can be forked, from the chat's history where the agent cannot cut its session there.
   const keepForkable = (conversation, init) => {
     const yes = forkable(conversation, init);
     db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('forks:' + conversation.id, yes ? 'on' : 'off');
-    return yes;
+    return conversation.folder !== WORKER && !api.hidden(conversation.id) && 'any';
   };
+  const keptForks = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('forks:' + id)?.value;
   // Whether a chat got a message, a reply or a tool call after event `through`.
   const wentOn = (id, through) => !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND (type = 'user' OR (type = 'update' AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'tool_call'))) LIMIT 1").get(id, through ?? 0);
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
   // agent's fork point that follows it with no tool call and no message between, and the last event that still belongs
-  // to that reply (through). A reply with no point forks only when it is the newest and no turn runs: the agent then
-  // cuts at the end. null: not here, as for a reply from before the chat's newest switch to another agent (api.switch):
-  // that reply is another agent's, and the session to cut is not.
+  // to that reply (through). A reply with no point is cut by the agent only when it is the newest and no turn runs: at the
+  // end. history: the agent cannot cut there (no point, no session, it cannot fork, or the reply is from before the chat's newest
+  // switch and so another agent's), and the fork starts from the text. null: not a reply, or one still being written.
   const forkPoint = (conversation, at) => {
-    if (at <= switchedAt(conversation.id) || handoverDue(conversation.id)) return null;
     const first = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'update'").get(at, conversation.id);
     let data; try { data = JSON.parse(first?.data ?? 'null'); } catch { data = null; }
     if (data?.sessionUpdate !== 'agent_message_chunk') return null;
+    const other = at <= switchedAt(conversation.id); // another agent's: its history ends at that switch
     let cursorId, through = at, last = true, ended = false;
     for (const event of db.prepare('SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? ORDER BY cursor').iterate(conversation.id, at)) {
       let update; try { update = event.type === 'update' ? JSON.parse(event.data) : null; } catch { update = null; }
       // Reply text after the turn's end is a later reply (the agent answering by itself), not a piece of this one.
-      if (event.type === 'user' || update?.sessionUpdate === 'tool_call' || (ended && update?.sessionUpdate === 'agent_message_chunk')) { last = false; break; }
+      if (event.type === 'user' || event.type === 'switched' || update?.sessionUpdate === 'tool_call' || (ended && update?.sessionUpdate === 'agent_message_chunk')) { last = false; break; }
       if (event.type === 'turn-end') ended = true;
       if (cursorId === undefined && update?.sessionUpdate === 'cursor_update' && update.capabilities?.fork && typeof update.cursorId === 'string') cursorId = update.cursorId;
       through = event.cursor;
     }
-    return cursorId !== undefined ? { cursorId, through } : last && conversation.state !== 'turn' ? { through } : null;
+    if (last && cursorId === undefined && conversation.state === 'turn') return null;
+    if (!conversation.session || other || handoverDue(conversation.id) || keptForks(conversation.id) === 'off') return { through, history: true };
+    return cursorId !== undefined ? { cursorId, through } : last ? { through } : { through, history: true };
   };
-  // The point after a chat's last finished turn, or null: its agent gave none there, or the turn had no reply.
+  // Where a chat's last finished turn ended: the agent's point there, or its history up to there when it gave none. null: no turn has finished.
   const lastPoint = (conversation) => {
     const newest = (where, ...args) => db.prepare('SELECT cursor FROM events WHERE conversation = ? AND ' + where + ' ORDER BY cursor DESC LIMIT 1').get(conversation.id, ...args)?.cursor;
     const end = newest("type = 'turn-end'"), at = end && newest("cursor < ? AND type = 'update' AND data ->> '$.sessionUpdate' = 'agent_message_chunk'", end);
     const cut = at ? forkPoint(conversation, at) : null;
-    return cut?.cursorId !== undefined && cut.through >= end ? { at, through: cut.through } : null;
+    return !end ? null : cut?.cursorId !== undefined && cut.through >= end ? cut : { through: end, history: true };
   };
   // A working chat's hidden copy, which answers other chats' questions for it (api.ask): chat -> { through, id, open, line, gone }.
   // id: a promise of the copy's chat, null when it could not be made; open: the questions it still holds; line: the
@@ -2131,6 +2152,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     copy.gone = true;
     if (!copy.open) removeCopy(copy);
   };
+  // In front of the answer of a copy that started from the chat's history: the asker, the chat and the user all read it.
+  const FROM_HISTORY = '(Answered from this chat\'s history as P9 recorded it, not from its agent\'s full memory.)\n\n';
   const COPY_NOTE = '[P9: you are a copy of this chat, made from its last finished turn. The chat itself is working on a newer message you have not seen, so your answer may be one turn behind: say so where it matters.]\n\n';
   const restoreFailed = (name) => new Error('The agent could not restore ' + name + ' mode. Nothing was sent. Send your message again to retry, or choose another mode.');
   const carry = async (session, conversation, options, { config: was, mode: savedMode }, selection) => {
@@ -2859,15 +2882,24 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (session.models) emit(conversation.id, 'config', configOf(session));
         } else {
           // A fork's first start: the agent makes this chat's session out of the original's, cut at the kept point, where any
-          // other chat gets a new one. Everything else about the start is the same.
+          // other chat gets a new one. Where it cannot, or refuses, the fork gets a new one too, and its first message carries the
+          // history as text (from-history, below). Everything else about the start is the same.
           const fork = forkOf(conversation.id), was = fork && lastPicks(conversation.id);
           session.forking = !!fork;
-          if (fork && !init.agentCapabilities?.sessionCapabilities?.fork) throw new Error(SHORT[conversation.provider] + ' cannot fork a chat.');
+          const start = { cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) };
           // With no point from the agent the cut is the end of the original's session, which is only this fork's history while
           // the original has not gone on.
-          if (fork && !fork.cursorId && wentOn(fork.from, fork.through)) throw new Error('The original chat has gone on since, and ' + SHORT[conversation.provider] + ' gave no point to cut it at. Delete this chat and fork the original again.');
-          const start = { cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) };
-          const created = await bounded(fork ? session.agent.forkSession({ sessionId: fork.session, ...(fork.cursorId && { cursorId: fork.cursorId }), ...start }) : session.agent.newSession(start));
+          let created = null;
+          if (fork && !fork.history && init.agentCapabilities?.sessionCapabilities?.fork && (fork.cursorId || !wentOn(fork.from, fork.through))) {
+            // Its own no only (an ACP error): no answer in time, a dead process or a missing sign-in fails the start, and the next message tries again.
+            created = await bounded(session.agent.forkSession({ sessionId: fork.session, ...(fork.cursorId && { cursorId: fork.cursorId }), ...start })).catch((error) => {
+              if (session.stopping || !Number.isInteger(error?.code) || error.code === -32000) throw error;
+              return null;
+            });
+          }
+          // A fork an older P9 kept has no text with it: its own copied events are the same history.
+          const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
+          created ??= await bounded(session.agent.newSession(start));
           session.sessionId = created.sessionId;
           if (pool && session.stopping) await closeLate();
           if (pool) joinPool(pool, session);
@@ -2902,9 +2934,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           }
           // Kept only now: a session that never had a turn cannot be resumed (Claude), so a start that stopped here starts a new one,
           // or makes the fork again.
-          db.exec('BEGIN');
-          try { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); db.exec('COMMIT'); }
-          catch (error) { db.exec('ROLLBACK'); throw error; }
+          const keep = () => { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); };
+          if (fromHistory) {
+            // late: the fork's own line did not say so yet, so the chat says it here.
+            if (!emit(conversation.id, 'from-history', { handover: fromHistory, since: fork.since ?? forkedAt(conversation.id), ...(!fork.history && { late: true }) }, () => { keep(); oweHandover(conversation.id); }, true)) throw new Error('P9 could not save the start of this fork.');
+          } else {
+            db.exec('BEGIN');
+            try { keep(); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; }
+          }
           emit(conversation.id, 'connected', { session: session.sessionId, fork: keepForkable(conversation, init) });
           if (session.models) emit(conversation.id, 'config', configOf(session));
         }
@@ -3489,7 +3526,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const turnAt = running ? (turnAtStmt.get(c.id)?.turnAt ?? null) : null;
         const session = live.get(c.id);
         const repo = prefMap.get('repo:' + c.id) ?? null;
-        const forks = prefMap.get('forks:' + c.id) ?? (started && FORKS[c.provider] && c.folder !== WORKER && !prefMap.has('lane:' + c.id) ? 'on' : 'off');
         const paused = prefMap.has('paused:' + c.id) || (c.parent && prefMap.has('paused:' + c.parent));
         return {
           ...c, ...s, ...(queue && { queue }),
@@ -3505,7 +3541,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(prefMap.has('pr-wake-off:' + c.id) && { prWake: false }),
           ...(linkMap.has(c.id) && { links: linkMap.get(c.id) }),
           ...(prefMap.get('prime:' + c.id) === 'on' && { front: true }),
-          ...(forks === 'on' && !['moving', 'moved'].includes(c.state) && { forks: true }),
+          ...(c.folder !== WORKER && !prefMap.has('lane:' + c.id) && !['moving', 'moved'].includes(c.state) && { forks: 'any' }),
           ...(prefMap.get('pinned:' + c.id) === 'on' && { pinned: true }),
           ...(repo !== null && { repo }),
           ...(paused && { paused: true }),
@@ -3980,7 +4016,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // MC-15: the folder's state as the turn starts; Shell edits at its end are what changed since (shell-edits.mjs).
       const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set(), runs: new Map() };
       // Taken in dispatch, after the agent the chat left has written its own part (agentHandover); sentAt: this message's event.
-      const handing = !bare && !TYPED_COMMAND.test(body.text.trimStart()), sentAt = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor;
+      const handing = !bare && (!!fromFor(body, id) || !TYPED_COMMAND.test(body.text.trimStart())), sentAt = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor;
       // The agent a switched chat left writes its handover before the prompt goes; a stop or a skip ends the wait.
       let began; const asked = new Promise((resolve) => { began = () => { session.handing = turn; resolve(); }; });
       const ready = handing ? shellFrom.then(() => agentHandover(id, session.cwd, () => session.cut === turn || live.get(id) !== session || session.stopping, began)) : shellFrom;
@@ -4336,19 +4372,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         else if (sessions[fromKey]?.session !== c.session) delete sessions[fromKey];
         const kept = sessions[toKey], session = typeof kept?.session === 'string' && Number.isSafeInteger(kept.seen) ? kept.session : null;
         if (!session) delete sessions[toKey];
-        const parsed = (e) => { try { return { cursor: e.cursor, type: e.type, data: JSON.parse(e.data) }; } catch { return null; } };
-        const since = session ? kept.seen : 0;
-        const read = db.prepare(`SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? AND (type IN ('user', 'switched') OR (type = 'update'
-          AND CASE WHEN json_valid(data) THEN data ->> '$.sessionUpdate' END IN ('agent_message_chunk', 'tool_call', 'tool_call_update', 'plan'))) ORDER BY cursor DESC LIMIT ?`).all(id, since, HANDOVER_ROWS + 1);
-        const earlier = read.length > HANDOVER_ROWS, rows = read.slice(0, HANDOVER_ROWS).reverse().map(parsed).filter(Boolean);
-        const first = since ? null : parsed(db.prepare("SELECT cursor, type, data FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor LIMIT 1").get(id) ?? { data: '' });
         const at = notesOf(id), notes = at && sprintFiles.fileOf(at.lead, at.name);
-        // Quoted, so nothing in the history passes as a line of P9's; shortened until the event that keeps it is one event.
-        let text = '';
-        for (let max = HANDOVER_MAX - AGENT_MAX; max >= 2000; max = Math.floor(max / 2)) {
-          text = quoted(handover({ rows, first, since, earlier, leaving: agentLabel(c.provider, was), goal: goalNow(id), notes, chat: id, max }));
-          if (Buffer.byteLength(JSON.stringify(text)) <= MAX_EVENT - 2048) break;
-        }
+        const text = historyOf(id, { since: session ? kept.seen : 0, max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(c.provider, was), goal: goalNow(id), notes, chat: id });
         const model = lastOf(id, 'config')?.model, fromModel = model?.options?.find?.((o) => o.value === model.current)?.name ?? model?.current;
         // The agent the chat leaves writes its own handover at the next message (agentHandover), unless it cannot: it has no
         // session that saw this chat to its end, or it is signed out or out of plan, which only this reading knows.
@@ -4406,13 +4431,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // record of where to cut (fork:<chat>); its agent's session is made at its first start (connect), so the original
     // is never touched, running or not.
     // ponytail: a sprint worker's chat is not forked: its folder is found through its parent and key, which a fork has not.
-    // copy (api.ask only, never a body field): the chat made is this one's hidden copy, in no list and with no line of its own.
+    // Where the agent cannot cut its session at that reply, the new chat starts from its history as text, and its line says so.
+    // copy (api.ask only, never a body field): the point to cut at (lastPoint); the chat made is this one's hidden copy, in no
+    // list and with no line of its own.
     async fork(id, body, copy) {
       await recovered;
       const conversation = ID.test(id) && row(id);
       if (!conversation) return refused(404, 'unknown-conversation');
-      if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'at' || !Number.isSafeInteger(body.at)) return refused(400, 'request-refused');
-      const point = conversation.session && conversation.folder !== WORKER && !['moving', 'moved'].includes(conversation.state) && !api.hidden(id) && forkPoint(conversation, body.at);
+      if (!copy && (!body || typeof body !== 'object' || Object.keys(body).join() !== 'at' || !Number.isSafeInteger(body.at))) return refused(400, 'request-refused');
+      const point = conversation.folder !== WORKER && !['moving', 'moved'].includes(conversation.state) && !api.hidden(id) && (copy ?? forkPoint(conversation, body.at));
       if (!point) return refused(409, 'fork-unavailable');
       const profile = profileOf(id);
       const made = await api.create({ provider: conversation.provider, title: ((copy ? 'Copy of ' : 'Fork of ') + conversation.title).slice(0, 120), folder: conversation.folder,
@@ -4421,20 +4448,26 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const fork = made.conversation;
       // Read again: a turn may have started while the chat was made.
       flushChunks(id);
-      const now = row(id), cut = now && forkPoint(now, body.at);
+      const now = row(id), cut = now && (copy ?? forkPoint(now, body.at));
       if (!cut) { await projects.chats.delete(fork); return refused(409, 'fork-unavailable'); }
       const repo = repoOf(id);
       const working = row(id).state === 'turn';
+      // The agent that wrote the reply: the one the next switch left, when that reply is older than a switch.
+      const old = cut.through <= switchedAt(id) ? JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'switched' AND cursor > ? ORDER BY cursor LIMIT 1").get(id, cut.through)?.data ?? 'null') : null;
+      const text = historyOf(id, { through: cut.through, max: HANDOVER_MAX - AGENT_MAX, leaving: old ? agentLabel(old.from, old.fromProfile) : agentLabel(now.provider, profile), chat: copy ? null : fork, after: 0 });
       db.exec('BEGIN');
       try {
-        ledger.copy(id, fork, cut.through);
-        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: conversation.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }) }));
+        ledger.copy(id, fork, cut.through, now.provider);
+        // The copied model, effort and mode are the agent's the chat left: the ones it has now replace them, none if it has not started.
+        if (old) for (const type of ['config', 'mode']) { db.prepare('DELETE FROM events WHERE conversation = ? AND type = ?').run(fork, type); const now = lastOf(id, type); if (now) ledger.append(fork, type, now); }
+        const since = db.prepare('SELECT MAX(cursor) AS c FROM events WHERE conversation = ?').get(fork).c;
+        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: now.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }), ...(cut.history && { history: true }), text, since }));
         if (repo) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('repo:' + fork, repo);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
       if (!copy) {
         // After the copied history, where the new chat begins: above it, a long history would hide that the files are shared.
-        emit(fork, 'forked', { from: id, title: conversation.title, ...(working && { working: true }) });
+        emit(fork, 'forked', { from: id, title: conversation.title, ...(working && { working: true }), ...(cut.history && { history: true }) });
         indexLater();
         wakeAll('update', fork);
       }
@@ -4638,8 +4671,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     // A working chat does not stop for it: a hidden copy of the chat, forked at its last finished turn, answers in the
     // same read-only turn, and the chat gets one entry in its back-lane line and reads the same words with its next
-    // message. The copy is used until that turn ends. Where no copy can be had (the agent gave no fork point, the fork
-    // failed, a sprint worker's folder) the question waits for the turn's end as before: the asker's answer only ever
+    // message. The copy is used until that turn ends. Where the agent cannot fork there, the copy starts from the chat's
+    // history as text, and its answer says so. Where no copy can be had (it failed, no turn has finished, a sprint worker's folder) the question waits for the turn's end as before: the asker's answer only ever
     // comes from the chat or its copy.
     ask(id, text, from, still) {
       let end;
@@ -4653,7 +4686,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const point = lastPoint(conversation);
         if (!point) return self();
         if (copies.get(id) && copies.get(id).through !== point.through) dropCopy(id);
-        const copy = copies.get(id) ?? { through: point.through, open: 0, id: api.fork(id, { at: point.at }, true).then((made) => made.conversation ?? null, () => null) };
+        const copy = copies.get(id) ?? { through: point.through, open: 0, id: api.fork(id, null, point).then((made) => made.conversation ?? null, () => null) };
         copies.set(id, copy);
         copy.open += 1;
         // The copy gave no answer: it is removed, and this question and the turn's later ones wait for the turn's end.
@@ -4663,6 +4696,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const back = (outcome) => {
           // The copy broke while the asker still waits: the chat answers. A question taken back or refused just ends.
           if (outcome?.reply === undefined && ['stopped', 'failed', 'cancelled'].includes(outcome?.error) && still?.() !== false) return void Promise.resolve(failed(made)).then((sent) => { if (sent.status !== 202) end({ error: sent.error ?? 'failed' }); }, () => end({ error: 'failed' }));
+          if (outcome?.reply !== undefined && db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'from-history' LIMIT 1").get(made)) outcome = { ...outcome, reply: FROM_HISTORY + outcome.reply };
           copy.open -= 1;
           if (copy.gone && !copy.open) removeCopy(copy);
           const who = titleOf(from) ?? 'A chat', line = who + ' asked: ' + text.slice(0, 2000), reply = outcome?.reply?.slice(0, 4000);

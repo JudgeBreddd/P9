@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { openDist, smallButtons, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
+import { openDist, putAway, smallButtons, sticksOut, LIST, HISTORY, A, B } from './next-live-shared.mjs';
 
 const HEAD = 'a'.repeat(40), MOVED = 'b'.repeat(40);
 const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://github.com/example/shop/pull/13', title: 'Fix card checkout', state: 'OPEN', draft: false, author: 'sam',
@@ -268,7 +268,7 @@ test('menus are solid in every theme: no text shows through "Choose a chat" or a
   assert.deepEqual(p.errors, []);
 
   const d = await openPr(t, await openDist(t));
-  await d.page.keyboard.press('Escape'); await d.dialog.waitFor({ state: 'hidden' });
+  await putAway(d.page, d.dialog);
   const row = d.page.locator('[data-slot="sidebar-thread"]').first();
   await row.hover(); await row.locator('[aria-haspopup="menu"]').click();
   await solid(d.page.locator('[data-slot="thread-menu"]'), 'a chat row\'s menu');

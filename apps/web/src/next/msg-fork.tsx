@@ -10,12 +10,13 @@ import { Spinner } from "@/components/ui/spinner"
 type Answer = { status?: number; body?: { conversation?: string; title?: string; error?: string; detail?: string } }
 type Store = { fork?: (chat: string, at: number) => Promise<Answer>; selectChat: (id: string) => boolean; getState: () => { activeChatId: string | null } }
 
-export default function MsgFork({ store, chat, at, from }: { store: unknown; chat?: string; at?: number; from?: { id: string; working: boolean } }) {
+export default function MsgFork({ store, chat, at, from }: { store: unknown; chat?: string; at?: number; from?: { id: string; working: boolean; history?: boolean } }) {
   const s = store as Store
   const [said, setSaid] = React.useState("")
   const [busy, setBusy] = React.useState(false)
   const [made, setMade] = React.useState("")
   if (from) return (<>
+    {from.history && " The agent could not fork its own session here, so it gets the history above as text, shortened if it is long, not its full memory."}
     {" The files are not copied: both chats work in the same folder."}
     {from.working && " The original chat was working in this folder when this fork was made, so both may change the same files."}
     {said

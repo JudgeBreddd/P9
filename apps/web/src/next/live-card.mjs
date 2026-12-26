@@ -2,6 +2,7 @@
 // plan windows and the context meter, the chat's folder and git status, and the artifacts its replies carry. The reads are
 // the old card's through the same bridge actions; the rows are the fake
 // store's shapes, so NextApp draws either. Reads start when the card is drawn (view), as the old card's do.
+import { panelTabs } from './panel-tabs.mjs';
 import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL, NEED_TMUX } from '../macro-words.mjs';
@@ -281,7 +282,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
       for (const pid of lists.keys()) listStale.add(pid); planAt = 0; readPlan(); emit();
     },
     // A deleted chat's kept artifacts go from memory and this window's storage (else storage fills and other saves fail).
-    forget(id) { kept.delete(id); try { globalThis.localStorage?.removeItem('p9-artifacts:' + id); } catch {} },
+    forget(id) { kept.delete(id); panelTabs.forget(id); try { globalThis.localStorage?.removeItem('p9-artifacts:' + id); } catch {} },
     stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
     // A git action on a chat's folder: one at a time; the answer's status replaces the shown one and the
     // folder is read again. Resolves with the daemon's answer, or null when one is already out.

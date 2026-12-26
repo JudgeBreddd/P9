@@ -20,6 +20,7 @@ import {
   MoreHorizontalIcon,
   PanelLeftIcon,
   PanelRightIcon,
+  AppWindowIcon,
   Columns2Icon,
   PaperclipIcon,
   PencilIcon,
@@ -47,7 +48,8 @@ import {
 import { cn } from "@/lib/utils"
 import { AskCard } from "@/components/ui/ask-card"
 import type { QuestionField } from "./question-form"
-import type { ArtNotes, Artifact } from "./artifact-view"
+import type { Artifact } from "./artifact-view"
+import type { SideTab, SideTabs } from "./side-panel"
 const QuestionForm = lazy(() => import("./question-form"), "QuestionForm")
 const QUEUED_HINT = "A message sent now waits on this phone and goes once you answer this."
 import { Button } from "@/components/ui/button"
@@ -126,12 +128,13 @@ import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from ".
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
+import { artifactTab, changeTab, fileTab, panelTabs, refTab, treeTab } from "./panel-tabs.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
 const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
-import { KIND_NAMES, commentsText, noteKind } from "../artifact.mjs"
+import { KIND_NAMES } from "../artifact.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
 // A switch to another agent: its divider, the handover line above the box and the question before it (switch-ui.tsx).
@@ -210,7 +213,8 @@ const DevFocus = lazy(() => import("./dev"), "DevFocus")
 const loadFiles = () => import("./files")
 const LiveFiles = lazy(() => loadFiles(), "LiveFiles")
 const PhoneFiles = lazy(() => loadFiles(), "PhoneFiles")
-const ArtifactView = lazy(() => import("./artifact-view"), "ArtifactView")
+const ArtifactShown = lazy(() => import("./artifact-view"), "ArtifactShown")
+const SidePanel = lazy(() => import("./side-panel"), "SidePanel")
 const Terminal = lazy(() => import("./dev"), "TerminalDrawer")
 // Draws nothing, so a load that failed shows nothing either: the next opening tries again.
 const Alerts = React.lazy(() => import("./alerts").then((m) => ({ default: m.Alerts }), () => ({ default: () => null })))
@@ -241,6 +245,8 @@ const SIDEBAR_DEFAULT = 256
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 420
 const READING_MAX_WIDTH = 760
+const SIDE_STORAGE_KEY = "p9-next-side-width"
+const SIDE_MIN = 360, STAGE_MIN = 420 // the side panel's own least width, and the chat's beside it
 const GITHUB_MAX_WIDTH = 1080 // the GitHub page: its rows have a column on the right
 
 type FileNode = {
@@ -271,7 +277,7 @@ type ChatMessage = {
   signIn?: boolean // the divider says the agent is not signed in here: it has Sign in (live-store toMessages)
   level?: "notice" | "warn" | "error" // the divider's kind: an error is red, a warning amber
   restart?: boolean // an agent asked for a restart of P9: the divider has Restart P9
-  origin?: { id: string; working: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
+  origin?: { id: string; working: boolean; history?: boolean } // the line where a fork begins: the chat it was forked from, and whether that one was working then
   fork?: boolean // live: a new chat can be forked at this reply (live-store toMessages)
   forkAt?: number // live: where in it, when the agent added to it after its turn ended (chat-events.mjs turn-end); else cur
   text?: string
@@ -679,6 +685,13 @@ function writeCardHidden(ids: CardSection[]) {
   } catch {}
 }
 
+function readSavedSideWidth(): number {
+  if (typeof window === "undefined") return SIDE_MIN
+  let saved = 0
+  try { saved = Number(window.localStorage.getItem(SIDE_STORAGE_KEY)) } catch {}
+  return saved >= SIDE_MIN ? Math.round(saved) : Math.round(Math.max(SIDE_MIN, Math.min(720, window.innerWidth * 0.36)))
+}
+
 function writeSavedSidebarWidth(px: number) {
   if (typeof window === "undefined") return
   try {
@@ -778,7 +791,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The Preview panel: a macro's preview address, from its row's Open preview or a run with Open preview on run.
   // Each open is a new one (n), so a run of the same macro loads its page again.
   const [preview, setPreview] = React.useState<(import("./preview").PreviewAt & { n: number }) | null>(null)
-  const showPreview = (at: import("./preview").PreviewAt) => { showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); setCardsPref(true) }
+  const showPreview = (at: import("./preview").PreviewAt) => { showTop(); setPreview((p) => ({ url: at.url, name: at.name, n: (p?.n ?? 0) + 1 })); showCards() }
   // A window under 1400px at start opens with the cards closed, so the chat has the full width; the header button opens them.
   const [roomy] = React.useState(() => typeof window === "undefined" || window.innerWidth >= 1400)
   // The side cards float only while the chat keeps its 300px minimum beside them; otherwise they open as a drawer.
@@ -791,7 +804,46 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setPrevFloat(floatStack)
     if (!floatStack && cardsPref) setCardsPref(null)
   }
-  const cardsOpen = !pane && (cardsPref ?? (floatStack && roomy))
+  // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
+  // A phone back from a sign-in with drafts kept opens on Files, where they come back (files.tsx KEPT; not imported, files.tsx loads on first use).
+  const [page, setPage] = React.useState<FooterPage | null>(() => (isPhone && (localStorage.getItem("p9-next-file-drafts") || oldFileDraft()) ? "files" : null))
+  // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
+  const [projectPage, setProjectPage] = React.useState<string | null>(null)
+  const chats = snap.chats as ChatThread[]
+  // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
+  // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
+  // them (pane.clear), so neither column runs under them.
+  // next: the chat that replaces it (another agent picked while it was empty), shown once the list has it; key: the pane
+  // stays the same one through that, its open menu too.
+  const [splitAt, setSplit] = React.useState<{ on: boolean; id: string | null; next?: string; key?: string | null }>({ on: false, id: null })
+  const split = chats.some((c) => c.id === splitAt.next) ? { ...splitAt, id: splitAt.next! } : splitAt
+  const splitShown = !pane && isDesktop && !isPhone && snap.focus === "chat" && split.on && chats.some((c) => c.id === split.id)
+  // The side panel (side-panel.tsx): the open chat's tabs beside it, on a desktop in Chat with room for both. Without that
+  // room, in split view and under a page, what would open there opens in its window. While it shows, the side cards are
+  // hidden, not closed: they come back as they were.
+  const panelChat = !pane && isDesktop && !isPhone && snap.focus === "chat" && !splitShown && !page && !projectPage && chats.some((c) => c.id === snap.activeChatId) ? snap.activeChatId as string : null
+  const side = React.useSyncExternalStore(panelTabs.subscribe, () => panelTabs.of(panelChat)) as SideTabs
+  const [panelFits, setPanelFits] = React.useState(true)
+  const panelShown = !!panelChat && panelFits && side.open && side.tabs.length > 0
+  const [sideWidth, setSideWidth] = React.useState(readSavedSideWidth), sideRef = React.useRef<HTMLDivElement>(null), stageRef = React.useRef(0)
+  const panelRoom = React.useRef<string | null>(null) // read by listeners made once
+  panelRoom.current = panelFits ? panelChat : null
+  // Whether the panel took it. quiet: an agent opened it. From the keyboard, focus goes to its tab.
+  const openSide = (tab: SideTab, quiet?: boolean, chat = panelRoom.current) => {
+    if (!chat || chat !== panelRoom.current) return false
+    const at = document.activeElement
+    if (!quiet && at?.matches(":focus-visible") && !at.matches("input, textarea, [contenteditable=true]")) panelTabs.wantFocus(tab.id)
+    panelTabs.show(chat, tab, quiet)
+    return true
+  }
+  const showCards = () => { panelTabs.shut(storeRef.current.getState().activeChatId); setCardsPref(true) }
+  // Files: a tab where there is room, else its card. dir: a folder shown open in it.
+  const showTree = (dir?: string) => {
+    if (isLive && openSide(treeTab(dir) as SideTab)) return
+    if (dir !== undefined) setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 }))
+    setShowFiles(true); showCards()
+  }
+  const cardsOpen = !pane && !panelShown && (cardsPref ?? (floatStack && roomy))
   // Moving to Dev or Bento closes the chats sidebar and the cards; moving to Chat opens them
   // (the cards as on first open: closed on a narrow window). Each still opens and closes there by its button.
   const lastFocus = React.useRef(snap.focus)
@@ -805,7 +857,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setCardsPref((p) => (chat ? p || null : false))
   }, [snap.focus])
   // Ctrl K's Toggle files pane reads it (its rows are made once).
-  const filesShown = React.useRef(false)
+  const filesShown = React.useRef<"tab" | boolean>(false)
   const navOpen = mobileDrawer === "nav" && !isDesktop
   const cardsDrawer = cardsOpen && !floatStack
   const drawerOpen = navOpen || cardsDrawer
@@ -871,17 +923,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const searchChats = (store as { searchChats?: React.ComponentProps<typeof ChatSearch>["search"] }).searchChats
   const [fileQuery, setFileQuery] = React.useState("")
   const [openFolders, setOpenFolders] = React.useState<Record<string, boolean>>({ apps: true, scripts: false })
-  // Footer pages: Settings, Usage, Terminal and Split view open in the reading column; real pages wire in Part 2.
-  // A phone back from a sign-in with drafts kept opens on Files, where they come back (files.tsx KEPT; not imported, files.tsx loads on first use).
-  const [page, setPage] = React.useState<FooterPage | null>(() => (isPhone && (localStorage.getItem("p9-next-file-drafts") || oldFileDraft()) ? "files" : null))
   // The desktop terminal, as the old screen's: each focus remembers whether it shows it, and Chat and Bento float it
   // until it is docked (Dev docks it only). A browser has no terminal, so its footer Terminal stays the page that says so.
   const termHere = !isPhone && !pane && !!(window as { p9?: { terminalOpen?: unknown } }).p9?.terminalOpen
   const [term, setTerm] = React.useState<Record<string, boolean>>({}), [termDocked, setTermDocked] = React.useState<Record<string, boolean>>({})
   const toggleTerm = () => { const f = termFocus(storeRef.current.getState().focus); setTerm((t) => ({ ...t, [f]: !t[f] })) }
   const usageNames = React.useMemo(() => ({ claude: "Claude", codex: "Codex", ...Object.fromEntries((snap.agents as ModelAgent[]).map((a) => [a.id, a.name])) }), [snap.agents])
-  // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
-  const [projectPage, setProjectPage] = React.useState<string | null>(null)
   const [sprintScripts, setSprintScripts] = React.useState<{ project: string; lead: string | null } | null>(null)
   // The sprint whose Setup (prep: not started yet; setup: a started one's, opened from its page) or page shows in the
   // project page's place; leaving or changing the project page leaves it too.
@@ -999,12 +1046,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       // Files counts as open only while the cards show it: else the row opens both.
       ["Toggle files pane", () => {
         if (!matchMedia("(min-width: 48rem)").matches) return setPage("files")
+        if (filesShown.current === "tab") return panelTabs.close(panelRoom.current, "tree")
         if (filesShown.current) return setShowFiles(false)
-        setShowFiles(true); setCardsPref(true)
+        showTree()
       }],
       // Files open with its search box ready to type in (the old screen's Browse files).
       ["Browse files", () => {
-        if (!matchMedia("(min-width: 48rem)").matches) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
+        if (!matchMedia("(min-width: 48rem)").matches) setPage("files"); else showTree()
         setFindFiles(true)
       }],
       ["Toggle chat split", () => splitRef.current(), { when: () => storeRef.current.getState().focus === "chat" && matchMedia("(min-width: 48rem)").matches }])
@@ -1036,7 +1084,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
-  filesShown.current = showFiles && cardsOpen
+  filesShown.current = panelShown ? side.front === "tree" && "tab" : showFiles && cardsOpen
   const [showArtifacts, setShowArtifacts] = React.useState(false)
   // ponytail: the Artifacts/Changes tab is one choice for every chat and resets on reload (the old screen kept it per chat in
   // localStorage p9-chat-files:<id>); keep it per chat if switching chats on the wrong tab turns out to cost clicks.
@@ -1106,7 +1154,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const dockColRef = React.useRef<HTMLDivElement>(null)
   const colAnimTimer = React.useRef<number | null>(null)
 
-  const chats = snap.chats as ChatThread[]
   // The live store's word on the daemon (live-store.mjs): set while it cannot be reached.
   const liveError = (snap as { live?: { error: string | null } }).live?.error ?? null
   // Live: false until the daemon's first chat list is in, so an empty list is not drawn as "no chats".
@@ -1149,10 +1196,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const chat = a.dataset.pathChat ?? "", project = (store.getState().chats as { id: string; projectId?: string }[]).find((c) => c.id === chat)?.projectId
       void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => {
         if (!open) return
-        if (!("dir" in open)) return setReplyFile({ ...open, chat })
-        setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 }))
+        if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line) as SideTab, false, chat)) setReplyFile({ ...open, chat }); return }
         // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
-        if (isPhone) setPage("files"); else { setShowFiles(true); setCardsPref(true) }
+        if (!isPhone) return showTree(open.dir)
+        setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 })); setPage("files")
       })
     }
     document.addEventListener("click", go); document.addEventListener("keydown", go)
@@ -1296,31 +1343,22 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => { cancelAnimationFrame(f); clearTimeout(t) }
   }, [activeChat?.id, activeChat?.loading, messageCount > 0, drawnWhole]) // not the count: each new row would put the full draw off
   // One switch hides or restores the whole stack; the per-card flags keep what it holds
-  // An artifact opened from its chip or the Artifacts panel; it stays while the dialog fades out.
-  // Pinned, it stays at the top of the side stack (under an open preview) beside its own chat; full, the view fills the window; list, it was opened
-  // from the Artifacts panel, so Back to list returns there. Stepping versions of the open artifact keeps all three.
-  const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean; pinned?: boolean; full?: boolean; list?: boolean } | null>(null)
-  const artPinned = !!artifact?.open && !!artifact.pinned && artifact.chat === activeChat?.id
-  const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview || artPinned
+  // An artifact in its own window: one its fence names full, or any without room for the side panel. It stays while the
+  // window fades out. n: which opening it is; list: opened from the Artifacts panel, so Back to list returns there; tab: it
+  // is a tab of the side panel too, shown full screen.
+  const [artifact, setArtifact] = React.useState<{ a: Artifact; chat: string; open: boolean; n: number; full?: boolean; list?: boolean; tab?: boolean } | null>(null)
+  const anyCard = showFiles || showArtifacts || showAsks || showWorkspace || !!preview
   const hasRightPanel = cardsOpen && floatStack && anyCard
-  // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
-  // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
-  // them (pane.clear), so neither column runs under them.
-  // next: the chat that replaces it (another agent picked while it was empty), shown once the list has it; key: the pane
-  // stays the same one through that, its open menu too.
-  const [splitAt, setSplit] = React.useState<{ on: boolean; id: string | null; next?: string; key?: string | null }>({ on: false, id: null })
-  const split = chats.some((c) => c.id === splitAt.next) ? { ...splitAt, id: splitAt.next! } : splitAt
-  const splitShown = !pane && isDesktop && !isPhone && snap.focus === "chat" && split.on && chats.some((c) => c.id === split.id)
   const clearCards = !pane && floatStack && hasRightPanel && !splitShown
   // The plan windows are read only while the card's usage section is drawn, floating or in the drawer (watchUsage).
   const usageShown = cardsOpen && showWorkspace && !cardHidden.includes("usage") && !isPhone
   React.useEffect(() => (usageShown ? store.watchUsage?.() : undefined), [usageShown, store])
   // Every control opens and closes the cards through these two, so the drawer and the floating stack never disagree
   const openCards = () => {
-    setCardsPref(true)
+    showCards()
     if (!anyCard) setShowWorkspace(true)
   }
-  const closeCards = () => setCardsPref(false)
+  const closeCards = () => { if (!panelShown) setCardsPref(false) } // under the side panel they are hidden already
   const activeId = activeChat?.id ?? ""
   const draft = drafts[activeId]?.text ?? ""
   const chips = drafts[activeId]?.chips ?? []
@@ -1580,7 +1618,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const move = (all: Record<string, Draft>) => { const { [old]: was, ...rest } = all; return was ? { ...rest, [id]: was } : all }
     draftsRef.current = move(draftsRef.current)
     setDrafts(move)
-    movedRef.current.set(old, id)
+    movedRef.current.set(old, id); panelTabs.moveChat(old, id)
   }), [store])
   const quoteNo = React.useRef(0)
   // One that would put the box over a limit waits whole behind it (waiting), as does every one after it.
@@ -2093,7 +2131,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const vw = window.innerWidth
     // 300px reading minimum + 2x32 padding + 320px card column, measured on the whole stage: in Dev Focus with the chat off
     // the chat is hidden, and the cards float beside the editor.
-    setStackFits(!besideRef.current && (el.parentElement ?? el).getBoundingClientRect().width >= 684)
+    const stage = (el.parentElement ?? el).getBoundingClientRect().width + (sideRef.current?.getBoundingClientRect().width ?? 0) // the side panel's share too
+    stageRef.current = stage
+    setStackFits(!besideRef.current && stage >= 684)
+    setPanelFits(stage >= STAGE_MIN + SIDE_MIN)
     if (vw < 768) {
       for (const c of cols) {
         c.style.width = ""
@@ -2211,46 +2252,20 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [renaming, setRenaming] = React.useState<{ id: string; title: string } | null>(null)
   // A picture shown full size, with the chat's others to step through; it stays while the dialog fades out.
   const [picture, setPicture] = React.useState<PictureAt | null>(null)
-  // Its comments (the old screen's one comment state): the same chat and text keep them, as a Plan and its Markdown copy do.
-  const [notes, setNotes] = React.useState<ArtNotes | null>(null)
-  useCantKeep(notes?.comments.length || notes?.draft.trim() ? "your comments on an artifact" : null)
-  // auto: a turn's end opened it, not a press, so the cards someone is reading stay where they are.
+  // auto: a turn's end opened it, not a press, so it never takes the place of a tab someone is reading.
   const openArtifact = (a: Artifact, list?: boolean, auto?: boolean) => {
-    if (a.mode === "pinned" && !auto) showTop()
-    const chat = activeChat?.id ?? "", key = `${chat}\n${noteKind(a.kind)}\n${a.src}`
-    setNotes((n) => (n?.key === key ? { ...n, say: "" } : { key, comments: [], sel: "", draft: "", say: "" }))
-    // Pinned shows in the side cards, so they open as Pin's button opens them.
-    if (a.mode === "pinned" && !(artifact?.open && artifact.chat === chat && artifact.a.title === a.title)) setCardsPref(true)
-    setArtifact((v) => {
-      const same = !!v?.open && v.chat === chat && v.a.title === a.title // still open: a version step, or its chip while pinned
-      // A new one opens in the mode its fence names (panel, pinned or full), as the old screen did; a version step keeps the view.
-      return { a, chat, open: true, pinned: same ? !!v.pinned : a.mode === "pinned", full: same ? !!v.full : a.mode === "full", list: list ?? (same && v.list) }
-    })
+    if (a.mode !== "full" && openSide(artifactTab(a) as SideTab, auto)) return setArtifact((v) => v && { ...v, open: false })
+    setArtifact((v) => ({ a, chat: activeChat?.id ?? "", open: true, n: (v?.n ?? 0) + 1, full: a.mode === "full", list }))
   }
   // The Plan view: kind plan is Markdown whose finished entries are struck (artifact.mjs), sharing a Markdown copy's comments.
   const planView = (src: string): Artifact => ({ kind: "plan", lang: "md", mode: "panel", title: "Plan", src })
   const workerHint = (from?: string) => from && <p data-ask-from className="mt-1.5 text-xs text-muted-foreground">Asked by the worker “{from}”. Your answer goes to it.</p>
-  const setNote = (f: (n: ArtNotes) => ArtNotes) => setNotes((n) => n && f(n))
-  // The open artifact's versions (the same title sent again in its chat, oldest first): the view steps between them.
-  const versions = (artifact && artifact.chat === activeChat?.id && (snap.artifacts as { title: string; versions?: Artifact[] }[]).find((r) => r.title === artifact.a.title)?.versions) || []
-  const versionAt = versions.length > 1 ? versions.findIndex((v) => artSig(v) === artSig(artifact!.a)) : -1
-  // The old artifact view's modes: Back to list (opened from the Artifacts panel), Pin, Full screen. Leaving full screen by
-  // closing or Pin keeps `full`, so the window fades out at its size; the next opening sets it afresh (openArtifact).
-  const artifactModes = (inPanel: boolean) => artifact && (
-    <>
-      {artifact.list && !inPanel && <Button type="button" variant="ghost" size="xs" className="shrink-0" onClick={() => { setArtifact({ ...artifact, open: false }); setShowArtifacts(true) }}>Back to list</Button>}
-      <Button type="button" variant={artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.pinned} className="shrink-0"
-        title={artifact.pinned ? "Back into its own window" : "Keep it open beside this chat"}
-        onClick={() => { if (!artifact.pinned) { setCardsPref(true); showTop() } setArtifact({ ...artifact, open: true, full: artifact.full && !artifact.pinned, pinned: !artifact.pinned }) }}>Pin</Button>
-      <Button type="button" variant={artifact.full && !artifact.pinned ? "secondary" : "ghost"} size="xs" aria-pressed={!!artifact.full && !artifact.pinned} className="shrink-0"
-        onClick={() => setArtifact({ ...artifact, open: true, pinned: false, full: artifact.pinned || !artifact.full })}>Full screen</Button>
-    </>
-  )
+  const versionsOf = (title?: string) => (snap.artifacts as { title: string; versions?: Artifact[] }[]).find((r) => r.title === title)?.versions ?? []
   // A turn of the chat on screen ended: the newest artifact of its reply opens by itself (else its chip waits). Each artifact
   // opens once: every other time the chat is looked at (opened, its history read, a turn ending off screen) its artifacts
-  // count as seen, but those of a turn still going (running or waiting on an answer). An open artifact view is left as it
-  // is (its comments not sent yet stay); the new one waits as a chip. A new version of the open one (a checklist re-sent each
-  // turn) takes its place in the same mode, the user's Pin kept, unless comments wait to be sent.
+  // count as seen, but those of a turn still going (running or waiting on an answer). An open artifact window is left
+  // as it is, and so is the side panel's front tab: the new one waits as a chip, or as a tab with a dot. A new version of the
+  // one shown (a checklist re-sent each turn) takes its place, unless comments wait to be sent (artifact-view.tsx).
   // A turn ended on screen: seen going and now not, or a new message of the user's with the chat not going (a quick turn whose
   // start and end came in one update). A reply drawn after its turn's end still opens: open waits until something opened
   // or the next message of the user's. Earlier messages put in front (Show earlier) only count as seen.
@@ -2268,19 +2283,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!ended) return void arts(going ? msgs.slice(0, from) : msgs).forEach((a) => seen.add(artSig(a)))
     const found = arts(msgs.slice(from)).filter((a) => !seen.has(artSig(a)))
     found.forEach((a) => seen.add(artSig(a)))
-    const last = found.at(-1), mine = artifact?.open && artifact.chat === c.id
-    if (last && (!artifact?.open || (mine && artifact.a.title === last.title && !notes?.comments.length && !notes?.draft.trim() && !notes?.sel))) { openArtifact(last, undefined, true); turnSeen.current.open = false }
+    const last = found.at(-1)
+    if (last && !artifact?.open) { openArtifact(last, undefined, true); turnSeen.current.open = false }
   }, [activeChat?.id, activeChat?.state, activeChat?.loading, activeChat?.messages?.[0], activeChat?.messages?.at(-1)]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Taken by the chat (a live one answers later; a refusal then comes back in the box, as any send's does): the list clears.
-  const sendNotes = () => {
-    if (!artifact || !notes?.comments.length) return
-    const text = commentsText(artifact.a.title, notes.comments)
-    if (text.length > MAX_TEXT) return setNote((n) => ({ ...n, say: `Not sent: over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`, sent: false }))
-    const sent = store.sendMessage(artifact.chat, text)
-    setNote((n) => (sent ? { ...n, comments: [], sel: "", say: "Sent to the chat.", sent: true } : { ...n, say: "Not sent: that chat takes no messages now.", sent: false }))
-  }
-  // Focus starts on its title, not in the frame: a key pressed in the frame goes to the frame's page, so Esc would not close it.
-  const artifactTitle = React.useRef<HTMLHeadingElement>(null)
   // A visual reply (no placement word): inline at full width; its full-screen button opens the artifact view full screen.
   // A visual that fails in the newest reply of a finished turn tells the agent, as one message, so it can fix it. Once per
   // chat and visual on this device (a reload or a second look sends nothing), and never for a reply to such a report, so a
@@ -3031,17 +3036,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             <React.Suspense fallback={null}><PreviewPanel key={preview.n} at={preview} onClose={() => setPreview(null)} className={panelClass} /></React.Suspense>
           </div>
         )}
-        {/* A pinned artifact, beside its own chat only; it comes back when that chat is opened again. */}
-        {artifact && artPinned && (
-          <div className={wrapClass}>
-            <Panel data-slot="artifact-pinned" title={artifact.a.title} actions={artifactModes(true)} onClose={() => setArtifact({ ...artifact, open: false, pinned: false })} className={panelClass}>
-              <div className="flex h-[60svh] flex-col gap-2 px-3 pb-3">
-                <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>
-              </div>
-            </Panel>
-          </div>
-        )}
-
         {showWorkspace && (
           <ContextMenu>
             {/* select-text: the card's text (a branch name) stays selectable inside the right-click area. */}
@@ -3060,7 +3054,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 // Project scripts are the Macros below, so the card never shows its own scripts list.
                 hidden={["scripts", ...(["machine", "dev", "tasks", "git"] as const).filter((id) => !shows(id, id === "tasks" && snap.tasks.some((t: { status: string }) => t.status === "running")))] as WorkspaceSection[]}
                 // A phone has no side panel for Files: its Files tab.
-                onOpenFolder={isPhone ? () => { closeCards(); setPage("files") } : () => setShowFiles((v) => !v)}
+                onOpenFolder={isPhone ? () => { closeCards(); setPage("files") } : () => { if (!isLive || !openSide(treeTab() as SideTab)) setShowFiles((v) => !v) }}
                 // A live chat's git actions; the preview's fake rows have none.
                 git={gitActions({ ask: gitAsk, asked: () => setGitAsk(null),
                   trees: { chats, openChat: (id) => { store.selectChat(id); setPage(null); setProjectPage(null) } } })}
@@ -3177,7 +3171,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {showFiles && isLive && (
           <div className={wrapClass}>
             <React.Suspense fallback={null}>
-              <LiveFiles at={(snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} />
+              <LiveFiles at={fileRoot} host={daemon?.remote} send={sendFiles} last={lastRemote} onClose={() => setShowFiles(false)} className={panelClass} openAt={filesAt} find={findFiles} found={() => setFindFiles(false)} ask={askFromFile} onOpen={(name) => openSide(fileTab(name) as SideTab)} />
             </React.Suspense>
           </div>
         )}
@@ -3258,7 +3252,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   {changes.length ? changes.map((c) => (
                     <div key={c.id} className="flex flex-col">
                       <PanelRow title={`Show the changes to ${c.name} (read-only)`} className="items-center justify-between gap-2 py-1.5"
-                        onClick={() => openArtifact({ kind: "diff", lang: "diff", mode: "panel", title: c.name, src: changeDiff(c.diffs) })}>
+                        onClick={() => openSide(changeTab(c.path) as SideTab) || openArtifact({ kind: "diff", lang: "diff", mode: "panel", title: c.name, src: changeDiff(c.diffs) })}>
                         <span className="flex min-w-0 items-center gap-2">
                           <Tag className="shrink-0">Diff</Tag>
                           <span className="truncate text-sm font-medium">{c.name}</span>
@@ -3345,7 +3339,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         // The cards float over the stage's right side: the board keeps clear of them, as the chat column does.
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto" style={clearCards ? { paddingRight: 300 } : undefined}>
           <React.Suspense fallback={null}><DeskBento openChat={handleSelectThread} startChat={startBoardChat}
-            openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); setCardsPref(true) }} /></React.Suspense>
+            openFolder={(dir) => { store.setFocus("chat"); setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 })); setShowFiles(true); showCards() }} /></React.Suspense>
         </div>
       )}
       <main
@@ -3555,7 +3549,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 onOpenFolder={(dir) => {
                   setFilesAt((was) => ({ dir, n: (was?.n ?? 0) + 1 }))
                   // As a reply's folder link opens: the Files page on a phone (it takes the page), the Files pane beside the page here.
-                  if (isPhone) { setProjectPage(null); setPage("files") } else { setShowFiles(true); setCardsPref(true) }
+                  if (isPhone) { setProjectPage(null); setPage("files") } else { setShowFiles(true); showCards() }
                 }}
               /></React.Suspense>
             ) : page === "usage" ? (
@@ -4263,20 +4257,28 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
   // The PR view and its list. What its buttons send goes to this chat, queued behind a turn or an open ask; Ask a question
   // adds #N to what the box holds and sends nothing.
+  const fileRoot = (snap as { fileRoot?: { root: string; label: string } }).fileRoot ?? { root: "", label: "Workspace" }
+  // The plan as the chat holds it now, for its tab after a reload.
+  const planSrc = panelShown ? activeChat?.goal?.plan ?? activeChat?.messages?.findLast((m) => m.ask?.plan || (m.steps as { plan?: string }[] | undefined)?.some((x) => x.plan)) : undefined
+  const planText = typeof planSrc === "object" ? planSrc.ask?.plan ?? (planSrc.steps as { plan?: string }[]).findLast((x) => x.plan)?.plan : planSrc
+  const planNow = planText ? planView(planText) : undefined
+  const githubPlace = {
+    chat: activeId, project: activeChat?.projectId, store, openLink, Markdown, onChat: handleSelectThread, onIssue: issueChat, pane: !!pane,
+    say: async (text: string) => {
+      const sent = store.sendMessage(activeId, text, "user", { when: "queue", ...(isPhone && { phone: true }) }) as Promise<string | null> | null
+      if (!sent) return "Not sent: this chat takes no messages now."
+      const why = await sent
+      if (!why && activeIdRef.current === activeId) followRef.current = true
+      return why
+    },
+    ask: (n: number) => {
+      if (!floatStack) closeCards() // opened from the Asks drawer, the box it writes into is under it
+      patchDraft((d) => ({ ...d, text: `${d.text}${/\S$/.test(d.text) ? " " : ""}#${n} ` }))
+      requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
+    },
+  }
   const githubView = githubRepo && activeId && <React.Suspense fallback={null}>
-    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} chat={activeId} project={activeChat?.projectId} store={store} openLink={openLink} Markdown={Markdown} onChat={handleSelectThread} onIssue={issueChat} pane={!!pane}
-      say={async (text) => {
-        const sent = store.sendMessage(activeId, text, "user", { when: "queue", ...(isPhone && { phone: true }) }) as Promise<string | null> | null
-        if (!sent) return "Not sent: this chat takes no messages now."
-        const why = await sent
-        if (!why && activeIdRef.current === activeId) followRef.current = true
-        return why
-      }}
-      ask={(n) => {
-        if (!floatStack) closeCards() // opened from the Asks drawer, the box it writes into is under it
-        patchDraft((d) => ({ ...d, text: `${d.text}${/\S$/.test(d.text) ? " " : ""}#${n} ` }))
-        requestAnimationFrame(() => { const box = composerBox(); box?.focus(); box?.setSelectionRange(box.value.length, box.value.length) })
-      }} />
+    <GithubReferences key={activeId + githubRepo} first={rowPr} took={() => setRowGo(null)} take={pane ? undefined : (n) => openSide(refTab(n) as SideTab)} {...githubPlace} />
   </React.Suspense>
 
   // Split view's pane is this shell without the top bar, banners and status bar: the chat stage and the dialogs its chat opens.
@@ -4356,6 +4358,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
           stop={(store as { stopAll?: () => void }).stopAll} /></React.Suspense>}
+        {panelChat && panelFits && side.tabs.length > 0 && (
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Toggle side panel" aria-pressed={panelShown} title="Side panel: this chat's tabs"
+            onClick={() => panelTabs.shut(panelChat, !panelShown)} className="size-8 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground">
+            <AppWindowIcon className="size-4" />
+          </Button>
+        )}
         <Button
           type="button"
           variant="ghost"
@@ -4386,10 +4394,13 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   writeSavedSidebarWidth(w)
                   setSidebarWidth(Math.round(w)) // the panel remounts after a phone-width trip; keep the dragged width
                 }
+                const sw = Math.round(sideRef.current?.getBoundingClientRect().width ?? 0)
+                if (sw) { setSideWidth(sw); try { localStorage.setItem(SIDE_STORAGE_KEY, String(sw)) } catch {} }
               }
               computeSteadyColumn()
             }}
-            className="h-full w-full"
+            // A drag over a tab's page or artifact would end in its frame.
+            className="h-full w-full has-[[data-separator=active]]:[&_iframe]:pointer-events-none"
           >
             {!sidebarShut && (
               <ResizablePanel
@@ -4409,7 +4420,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 className="w-1.5 bg-transparent transition-colors hover:bg-ring/30"
               />
             )}
-            <ResizablePanel id="next-main" minSize={420} className="flex h-full min-w-0">
+            <ResizablePanel id="next-main" minSize={STAGE_MIN} className="flex h-full min-w-0">
               {sidebarShut && isLive && stripThreads.length > 0 && (
                 <nav data-slot="bots-strip" aria-label="Chats going" className="next-scroll flex shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-border px-1.5 py-3">
                   {stripThreads.map((c) => (
@@ -4426,6 +4437,20 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               )}
               <div className="h-full min-w-0 flex-1">{renderChatStage()}</div>
             </ResizablePanel>
+            {panelShown && <ResizableHandle withHandle aria-label="Resize side panel" className="w-1.5 bg-transparent transition-colors hover:bg-ring/30" />}
+            {panelShown && (
+              <ResizablePanel id="next-side" defaultSize={Math.max(SIDE_MIN, Math.min(sideWidth, stageRef.current - STAGE_MIN - 6))} minSize={SIDE_MIN} className="h-full">
+                <div ref={sideRef} className="h-full">
+                  <React.Suspense fallback={null}>
+                    <SidePanel chat={panelChat!} side={side} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null} repo={githubRepo}
+                      files={{ at: fileRoot, host: daemon?.remote, send: sendFiles, last: lastRemote, find: findFiles, found: () => setFindFiles(false), ask: askFromFile }}
+                      artifacts={snap.artifacts} changes={changes} plan={planNow}
+                      full={(a) => setArtifact((v) => ({ a, chat: activeId, open: true, n: (v?.n ?? 0) + 1, full: true, tab: true }))}
+                      send={(text) => !!store.sendMessage(activeId, text)} toBox={() => composerBox()?.focus()} showCards={openCards} />
+                  </React.Suspense>
+                </div>
+              </ResizablePanel>
+            )}
           </ResizablePanelGroup>
         ) : (
           <>
@@ -4487,20 +4512,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
-        <Dialog open={!!artifact?.open && !artifact.pinned} onOpenChange={(open) => { if (!open) setArtifact((v) => v && { ...v, open: false }) }}>
-          <DialogContent data-slot="artifact-view" data-full={artifact?.full || undefined} initialFocus={artifactTitle}
-            className={cn("flex flex-col gap-3", artifact?.full ? "h-svh w-screen max-w-none rounded-none sm:max-w-none" : "h-[85svh] w-[96vw] max-w-5xl sm:max-w-5xl")}>
-            <div className="flex min-w-0 items-center gap-2 pr-8">
-              <DialogTitle ref={artifactTitle} tabIndex={-1} className="min-w-0 truncate leading-normal outline-none">{artifact?.a.title}{versionAt >= 0 ? ` · version ${versionAt + 1} of ${versions.length}` : ""}</DialogTitle>
-              {versionAt > 0 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt - 1])}>Older version</Button>}
-              {versionAt >= 0 && versionAt < versions.length - 1 && <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => openArtifact(versions[versionAt + 1])}>Newer version</Button>}
-              <span className="flex-1" />
-              {artifactModes(false)}
-            </div>
-            <DialogDescription className="sr-only">The artifact, drawn in its own sandboxed frame. Select text in it to comment on it.</DialogDescription>
-            {artifact && <React.Suspense fallback={null}><ArtifactView artifact={artifact.a} notes={notes} set={setNote} onSend={sendNotes} /></React.Suspense>}
-          </DialogContent>
-        </Dialog>
+        {artifact && <React.Suspense fallback={null}><ArtifactShown chat={artifact.chat} a={artifact.a} n={artifact.n} versions={artifact.chat === activeChat?.id ? versionsOf(artifact.a.title) : []} open={artifact.open}
+          close={() => setArtifact((v) => v && { ...v, open: false })} full={artifact.full} send={(text) => !!store.sendMessage(artifact.chat, text)}
+          toList={artifact.list ? () => { setArtifact({ ...artifact, open: false }); setShowArtifacts(true); showCards() } : undefined}
+          // Out of full screen it goes to its tab, or without room for the side panel to the smaller window.
+          setFull={(now) => setArtifact({ ...artifact, full: !artifact.full, ...(artifact.full && (artifact.tab || openSide(artifactTab(now) as SideTab, false, artifact.chat)) && { open: false, full: true }) })} /></React.Suspense>}
         {carried && <React.Suspense fallback={null}><CarryDialog store={store as never} chat={carried} onClose={(sent) => { setCarried(null); if (sent) handleSelectThread(carried.id) }} /></React.Suspense>}
         {rowNote && (
           <div data-slot="row-note" role="status" className="fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-3 rounded-lg border border-border bg-popover px-3 py-2 text-[12.5px] text-popover-foreground shadow-md">
