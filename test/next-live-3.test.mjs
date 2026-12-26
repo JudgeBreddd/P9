@@ -1231,6 +1231,8 @@ test('/next: a live preview is a full-height tab with the desktop view over its 
   await panel.getByText('http://127.0.0.1:5173/new').waitFor();
   await page.waitForFunction(() => window.loads.at(-1) === 'http://127.0.0.1:5173/new');
   assert.equal(await side.getByRole('tab', { name: 'Serve' }).count(), 1);
+  // The new address is the one kept, so a window reload never loads the old one first.
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('p9-next-tabs')).some(([, v]) => v.tabs.some(t => t.id === 'preview:m-serve' && t.path === 'http://127.0.0.1:5173/new')));
   // The window loaded again: the tab in front is still there, and loads its page once.
   await page.reload();
   await side.getByRole('tab', { name: 'Serve', selected: true }).waitFor({ timeout: 15000 });

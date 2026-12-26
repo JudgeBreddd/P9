@@ -93,6 +93,9 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
   // What was kept (a half-written note) was for the other repository's pull request.
   if (ofRepo(tab) && p.repo && keep.get("repo") !== p.repo) { keep.clear(); keep.set("repo", p.repo) }
   useScrollKept(box, keep, tab.at?.n)
+  // A preview's address may have been changed since: the tab keeps the macro's own, so after a window reload it never loads the old one first.
+  const url = tab.kind === "preview" ? p.macros.find((m) => "preview:" + m.id === tab.id)?.url || tab.path! : null
+  React.useEffect(() => { if (url && url !== tab.path) panelTabs.show(chat, { ...tab, path: url }) }, [url, tab, chat])
   const gone = (text: string) => <p role="status" data-slot="side-gone" className="m-auto max-w-sm p-6 text-center text-sm text-muted-foreground">{p.loading ? "Loading…" : text}</p>
   const shown = () => {
     if (tab.kind === "ref" || tab.kind === "refs") {
@@ -101,8 +104,7 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
     }
     if (tab.kind === "tree") return <LiveFiles {...p.files} openAt={tab.at?.dir !== undefined ? tab.at as { dir: string; n: number } : null} onClose={none} onOpen={(name) => { panelTabs.show(chat, fileTab(name)); return true }} />
     if (tab.kind === "file") return <ReplyFile name={tab.path!} line={tab.at?.line} n={tab.at?.n} host={p.files.host} phone={false} onClose={none} ask={p.files.ask} />
-    if (tab.kind === "preview") {
-      const url = p.macros.find((m) => "preview:" + m.id === tab.id)?.url || tab.path! // the macro's address may have been changed since
+    if (url) {
       // On a remote P9, or in another machine's browser, the address is not this computer's: here it would be another page, or none.
       const here = !p.files.host && ("p9" in window || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname))
       return <PreviewTab key={tab.at?.n} url={url} tab={{ chat, id: tab.id, n: tab.at?.n }} browse={here ? () => p.openLink(url) : undefined} />
