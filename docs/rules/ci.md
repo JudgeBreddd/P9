@@ -50,7 +50,6 @@ The one place for these rules. Workflow and script comments say only what their 
   is green, main's last full Tests run is green, and it is ahead of the last published nightly. A full run is the scheduled one
   or one run by hand from main with evidence on and no files, bare or windows (both have the editor host); a red one pauses
   nightlies until a full run is green, so after a fix on main, run Tests by hand that way, then the nightly. Deploying stays by hand.
-- **A release's tag comes last.** GitHub's releases feed lists a tag that has no published release, and an installed nightly
-  then asks it for an update file that is not there. A nightly makes its tag by publishing its draft; a failed one leaves only
-  the draft, which holds its number. For a release by hand, make the draft with its commit as the target and no tag, run
-  Installers with the tag's name and that commit as ref, then publish the draft.
+- **A nightly's tag comes last.** GitHub's releases feed lists a tag that has no published release, and an installed nightly
+  then asks it for an update file that is not there. The publish step pushes the tag right before the release goes public; a
+  failed nightly leaves only its draft, which holds its number.

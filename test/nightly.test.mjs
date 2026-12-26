@@ -167,10 +167,11 @@ test('waits for head\'s Tests run until it finishes or, for a Markdown-only head
   assert.equal(testsPoll({ ...green, status: 'queued' }, true), 'wait');
 });
 
-test('a nightly\'s tag is made only by publishing it: no step before or after makes one, and every build takes main\'s commit', async () => {
+test('a nightly\'s tag is made only in the publish step, and every build takes main\'s commit', async () => {
   // GitHub's releases feed lists a tag with no published release, and an installed nightly then asks it for an update file.
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
-  assert.doesNotMatch(yaml, /git push[^\n]*refs\/tags|git\/refs|git tag /);
+  const pushes = /git push[^\n]*refs\/tags|git\/refs|git tag /;
+  assert.deepEqual(yaml.split(/\n(?= {2}[a-z]+:\n)/).filter(job => pushes.test(job)).map(job => /^ {2}([a-z]+):/.exec(job)?.[1]), ['publish']);
   assert.match(yaml, /\n  installers:\n(?: {4}.*\n)*? {6}ref: \$\{\{ needs\.gate\.outputs\.head \}\}\n/);
   const builds = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
   const refs = [...builds.matchAll(/uses: actions\/checkout@.*\n {8}with:\n(?: {10}.*\n)*? {10}ref: (.*)/g)].map(m => m[1]);
@@ -189,8 +190,10 @@ test('a rerun finds the draft it made: a draft with no tag is kept, a public rel
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
   assert.deepEqual(await go({ STATE: '' }), [0, 1]);
-  assert.deepEqual(await go({ STATE: 'true' }), [0, 0]);
-  assert.deepEqual(await go({ STATE: 'false' }), [1, 0]);
+  assert.deepEqual(await go({ STATE: `true ${head}` }), [0, 0]);
+  assert.deepEqual(await go({ STATE: `false ${head}` }), [1, 0]);
+  // Its number was used again after its draft was deleted: the draft there is a newer run's.
+  assert.deepEqual(await go({ STATE: `true ${old}` }), [1, 0]);
   assert.deepEqual(await go({ API_DOWN: '1' }), [1, 0]);
 });
 
@@ -333,12 +336,15 @@ const fakeGh = async dir => {
   await writeFile(path.join(dir, 'gh'), `#!/bin/bash
 echo "$*" >> "${dir}/calls"
 case "$*" in
-  "release view"*isDraft,url*) echo "$DRAFT https://example.invalid/$3" ;;
-  "release view"*) echo "$DRAFT" ;;
+  "release view"*isDraft,url*) echo "$DRAFT https://example.invalid/$3 $TARGET" ;;
+  "release view"*isDraft,targetCommitish*) echo "$DRAFT $TARGET" ;;
+  "release view"*) [ "$AFTER" != unreadable ] || exit 1; echo "$AFTER" ;;
+  "release edit"*) [ -z "$EDIT_FAILS" ] || exit 1 ;;
   "release list"*) echo "$RELEASES" ;;
   api*releases?per_page*) [ -z "$API_DOWN" ] || exit 1; echo "$STATE" ;;
   api*...main*) echo "$ON_MAIN" ;;
   api*compare*) echo "$COMPARE" ;;
+  api*/commits/*) echo "$BASE" ;;
 esac
 `);
   await chmod(path.join(dir, 'gh'), 0o755);
@@ -353,14 +359,15 @@ test('a retry never writes to a published nightly: each upload checks its releas
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-upload-'));
     try {
       await fakeGh(dir);
-      const go = (env) => run('bash', ['-ec', block.split('\n').filter(l => /^if \[ -n "\$NOTES|gh release upload/.test(l)).join('\n')],
+      const go = (env) => run('bash', ['-ec', block.split('\n').filter(l => /^if \[ -n "\$REF"|gh release upload/.test(l)).join('\n')],
         { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', P9_ARCH: 'x64', REF: '', ...env } });
-      await assert.rejects(go({ NOTES: '[]', DRAFT: 'false' }), error => /is not a draft/.test(error.stdout), block);
-      await assert.rejects(go({ NOTES: '[]', DRAFT: '' }), /is not a draft/, 'an unreadable release counts as not a draft');
+      const nightly = { REF: head, TARGET: head };
+      await assert.rejects(go({ ...nightly, DRAFT: 'false' }), error => /is not a draft/.test(error.stdout), block);
+      await assert.rejects(go({ ...nightly, DRAFT: '' }), /is not a draft/, 'an unreadable release counts as not a draft');
+      await assert.rejects(go({ ...nightly, DRAFT: 'true', TARGET: old }), /is not a draft of/, 'another run\'s draft under the same number');
       assert.ok(!(await calls(dir)).some(call => call.startsWith('release upload')), block);
-      await go({ NOTES: '[]', DRAFT: 'true' });
-      await assert.rejects(go({ NOTES: '', REF: head, DRAFT: 'false' }), /is not a draft/, 'a commit given by hand is for a draft too');
-      await go({ NOTES: '', DRAFT: 'false' });
+      await go({ ...nightly, DRAFT: 'true' });
+      await go({ DRAFT: 'false' });
       assert.deepEqual((await calls(dir)).filter(call => call.startsWith('release upload')).length, 2 * block.split('gh release upload').slice(1).length, 'a nightly draft and a tag build upload');
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
@@ -378,24 +385,23 @@ test('a nightly goes out without the Mac when a Mac build is missing, with both 
       const put = async (name, files) => { await mkdir(path.join(dir, 'feed', name), { recursive: true }); for (const file of files) await writeFile(path.join(dir, 'feed', name, file), `version: 1.0.0\nfiles:\n  - url: ${name}\npath: ${name}\n`); };
       await put('feed-windows-x64', ['latest.yml']); await put('feed-windows-arm64', ['latest.yml']); await put('feed-linux-x64', ['latest-linux.yml']);
       for (const chip of chips) await put('feed-mac-' + chip, ['latest-mac.yml', chip + '.dmg', chip + '.zip', chip + '.zip.blockmap', 'SHA256SUMS-mac-' + chip]);
-      const result = await run('bash', ['-ec', block], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', DRAFT: 'true', NOTES, REF: '', GITHUB_OUTPUT: path.join(dir, 'output') } }).then(r => ({ ...r, code: 0 }), error => error);
-      return { code: result.code, stdout: result.stdout, uploads: (await calls(dir)).filter(call => call.startsWith('release upload')).join('\n'), attached: await readFile(path.join(dir, 'output'), 'utf8').catch(() => '') };
+      const result = await run('bash', ['-ec', block], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', DRAFT: 'true', NOTES, REF: NOTES && head, TARGET: head } }).then(r => ({ ...r, code: 0 }), error => error);
+      return { code: result.code, stdout: result.stdout, uploads: (await calls(dir)).filter(call => call.startsWith('release upload')).join('\n') };
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
   const both = await go(['x64', 'arm64'], '["a"]');
   for (const file of ['x64.dmg', 'arm64.dmg', 'x64.zip ', 'arm64.zip ', 'x64.zip.blockmap', 'arm64.zip.blockmap', 'SHA256SUMS-mac-x64', 'SHA256SUMS-mac-arm64', 'out/latest.yml', 'out/latest-linux.yml', 'out/latest-mac.yml']) assert.ok(both.uploads.includes(file), file);
-  assert.deepEqual([both.code, both.attached], [0, 'attached=true\n']);
+  assert.equal(both.code, 0);
   for (const chips of [[], ['x64'], ['arm64']]) {
     const nightly = await go(chips, '["a"]');
-    assert.deepEqual([nightly.code, nightly.attached, nightly.uploads], [0, 'attached=true\n', 'release upload v1.0.0 out/latest-linux.yml out/latest.yml --clobber']);
+    assert.deepEqual([nightly.code, nightly.uploads], [0, 'release upload v1.0.0 out/latest-linux.yml out/latest.yml --clobber']);
     assert.match(nightly.stdout, /::warning::v1\.0\.0 goes out for Windows and Linux only/);
     const stable = await go(chips, '');
-    assert.deepEqual([stable.code, stable.attached, stable.uploads], [1, '', '']);
+    assert.deepEqual([stable.code, stable.uploads], [1, '']);
   }
   // What GitHub reads, proven on GitHub: neither a failed nor a machineless Mac job may skip the feeds, the publish or mark the run failed.
   const feed = yaml.slice(yaml.indexOf('\n  feed:'));
   assert.match(feed, /if: \$\{\{ !cancelled\(\) && .*needs\.installer\.result == 'success' && needs\.appimage\.result == 'success' \}\}/);
-  assert.match(yaml, /value: \$\{\{ jobs\.feed\.outputs\.attached \}\}/);
   const nightly = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
   // A Mac job that got no machine ends the installers job "abandoned", and its outputs are lost: publish may ask it nothing.
   assert.match(nightly, /\n  publish:\n    needs: \[gate, release, installers\]\n    if: \$\{\{ !cancelled\(\) && needs\.release\.result == 'success' \}\}/);
@@ -407,7 +413,7 @@ test('publish: an already public release is only checked; a draft goes out only 
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
   const [block] = runBlocks(yaml, 'publish-check');
   const releases = list => JSON.stringify(list.map(([tagName, isDraft]) => ({ tagName, isDraft })));
-  const go = async ({ tagged = false, ...env }) => {
+  const go = async ({ tagged, ...env }) => {
     // The step commits and pushes, so it runs in a scratch repo with a bare origin.
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-publish-')), work = path.join(dir, 'work'), origin = path.join(dir, 'origin.git');
     const git = (...args) => run('git', args, { cwd: work }).then(r => r.stdout.trim());
@@ -421,18 +427,22 @@ test('publish: an already public release is only checked; a draft goes out only 
       await writeFile(path.join(work, 'apps/web/src/whats-new.mjs'), 'export const WHATS_NEW = {};\n');
       await git('add', '.'); await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'main');
       await git('remote', 'add', 'origin', origin);
-      // An earlier nightly's commit is on the reused ref, and is overwritten.
-      await git('push', '-q', 'origin', 'HEAD:refs/nightly/next');
-      if (tagged) await git('push', '-q', 'origin', 'HEAD:refs/tags/v0.1.9-beta.23');
-      const main = await git('rev-parse', 'HEAD');
-      const result = await run('bash', ['-ec', block], { cwd: work, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', VERSION: '0.1.9-beta.23', NOTES: '["One change"]',
-        STAMP: 'nightly version commit for', RUNNER_TEMP: dir, HEAD_SHA: head, GITHUB_REPOSITORY: 'o/r', ON_MAIN: 'ahead', COMPARE: 'ahead', ...env } })
-        .then(r => ({ ...r, code: 0 }), error => error);
+      const main = await git('rev-parse', 'HEAD'), tag = 'refs/tags/v0.1.9-beta.23';
+      await git('push', '-q', 'origin', 'HEAD:refs/heads/main');
+      if (tagged === 'main') await git('push', '-q', 'origin', `HEAD:${tag}`);
+      if (tagged === 'version') { // what a try cut off between its push and its publish leaves
+        await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'version');
+        await git('push', '-q', 'origin', `HEAD:${tag}`); await git('checkout', '-q', main);
+      }
       const at = (...args) => run('git', ['-C', origin, ...args]).then(r => r.stdout.trim());
-      const next = await at('rev-parse', 'refs/nightly/next');
-      return { ...result, main, next, parent: next === main ? null : await at('rev-parse', next + '^'), tags: await at('tag'), subject: await at('log', '-1', '--format=%s', next),
-        version: JSON.parse(await at('show', next + ':package.json')).version, whatsNew: await at('show', next + ':apps/web/src/whats-new.mjs'),
-        edits: (await calls(dir)).filter(call => call.startsWith('release edit')) };
+      const before = await at('for-each-ref', '--format=%(objectname)', tag);
+      const result = await run('bash', ['-ec', block], { cwd: work, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, TAG: 'v0.1.9-beta.23', VERSION: '0.1.9-beta.23', NOTES: '["One change"]',
+        STAMP: 'nightly version commit for', RUNNER_TEMP: dir, HEAD_SHA: main, TARGET: main, BASE: main, GITHUB_REPOSITORY: 'o/r', ON_MAIN: 'ahead', COMPARE: 'ahead', ...env } })
+        .then(r => ({ ...r, code: 0 }), error => error);
+      const after = await at('for-each-ref', '--format=%(objectname)', tag);
+      return { ...result, main, before, after, edits: (await calls(dir)).filter(call => call.startsWith('release edit')),
+        ...after && after !== before && { parent: await at('rev-parse', after + '^'), subject: await at('log', '-1', '--format=%s', after),
+          version: JSON.parse(await at('show', after + ':package.json')).version, whatsNew: await at('show', after + ':apps/web/src/whats-new.mjs') } };
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
   // A retry after the feed check failed: nothing is written, and the job goes on to the feed check.
@@ -442,15 +452,30 @@ test('publish: an already public release is only checked; a draft goes out only 
   const late = await go({ DRAFT: 'true', COMPARE: 'behind', RELEASES: releases([['v0.1.9-beta.22', false], ['v0.1.9', false], ['v0.1.9-beta.23', true]]) });
   assert.equal(late.code, 1); assert.deepEqual(late.edits, []);
   assert.match(late.stdout, /::error::Draft v0\.1\.9-beta\.23 \(https:\/\/example\.invalid\/v0\.1\.9-beta\.23\) stays unpublished: v0\.1\.9, newer than v0\.1\.9-beta\.23, is already published\. Nothing was deleted\./);
-  const fresh = await go({ DRAFT: 'true', RELEASES: releases([['v0.1.9-beta.22', false], ['v0.1.9-beta.23', true]]) });
-  assert.equal(fresh.code, 0); assert.deepEqual(fresh.edits, [`release edit v0.1.9-beta.23 -R o/r --draft=false --target ${fresh.next}`]);
-  // What it publishes on: one commit on main's, with the version and the update list written in, and no tag pushed.
-  assert.deepEqual([fresh.parent, fresh.version, fresh.subject, fresh.tags], [fresh.main, '0.1.9-beta.23', 'nightly version commit for v0.1.9-beta.23', '']);
+  const draft = { DRAFT: 'true', RELEASES: releases([['v0.1.9-beta.22', false], ['v0.1.9-beta.23', true]]) }, edit = ['release edit v0.1.9-beta.23 -R o/r --draft=false'];
+  // Its number was used again: the draft there is a newer run's.
+  const other = await go({ ...draft, TARGET: old });
+  assert.equal(other.code, 1); assert.deepEqual(other.edits, []); assert.match(other.stdout, /it is another run's/);
+  for (const stopped of [retry, late, other]) assert.equal(stopped.after, '', 'a build that does not go out gets no tag');
+  const fresh = await go(draft);
+  assert.equal(fresh.code, 0); assert.deepEqual(fresh.edits, edit);
+  // Its tag: one commit on main's, with the version and the update list written in.
+  assert.deepEqual([fresh.parent, fresh.version, fresh.subject], [fresh.main, '0.1.9-beta.23', 'nightly version commit for v0.1.9-beta.23']);
   assert.match(fresh.whatsNew, /One change/);
-  for (const stopped of [retry, late]) assert.equal(stopped.next, stopped.main, 'a build that does not go out pushes nothing');
-  // GitHub would publish on a tag that is there already, whatever commit it is on.
-  const taken = await go({ tagged: true, DRAFT: 'true', RELEASES: releases([['v0.1.9-beta.22', false], ['v0.1.9-beta.23', true]]) });
-  assert.equal(taken.code, 1); assert.deepEqual(taken.edits, []); assert.match(taken.stdout, /Tag v0\.1\.9-beta\.23 exists while its release is a draft/);
+  // Publishing failed: the tag comes off a release that is still a draft, and stays on one that went public or can't be read.
+  const refused = await go({ ...draft, EDIT_FAILS: '1', AFTER: 'true' });
+  assert.deepEqual([refused.code, refused.after], [1, '']); assert.match(refused.stdout, /its tag was taken off again/);
+  const lost = await go({ ...draft, EDIT_FAILS: '1', AFTER: 'false' });
+  assert.equal(lost.code, 0); assert.ok(lost.after);
+  const unknown = await go({ ...draft, EDIT_FAILS: '1', AFTER: 'unreadable' });
+  assert.equal(unknown.code, 1); assert.ok(unknown.after); assert.match(unknown.stdout, /its state could not be read, so its tag stays/);
+  // A rerun after a try cut off in between publishes on the tag it left; a tag on any other commit stops it.
+  const cut = await go({ ...draft, tagged: 'version' });
+  assert.equal(cut.code, 0); assert.equal(cut.after, cut.before); assert.deepEqual(cut.edits, edit);
+  for (const wrong of [{ tagged: 'main' }, { tagged: 'version', BASE: old }]) {
+    const taken = await go({ ...draft, ...wrong });
+    assert.equal(taken.code, 1); assert.deepEqual(taken.edits, []); assert.equal(taken.after, taken.before); assert.match(taken.stdout, /Tag v0\.1\.9-beta\.23 is on /);
+  }
 });
 
 test('every file the feed job downloads outlives a rerun: kept as long as GitHub allows one (30 days)', async () => {

@@ -4,10 +4,9 @@
 # builds each installer as a run artifact, attached nowhere, then runs the install, update and uninstall steps below; run
 # it on a release branch before its tag. The Windows unit tests run on every push in test.yaml's windows job. The repo is
 # public, so the runs cost nothing.
-# A release (AU3): create the GitHub release first, as a draft with its commit as the target and no tag, then run this by
-# hand (Actions -> Installers -> Run workflow) with the tag's name and that commit as ref. Publishing the draft makes the
-# tag. A v* tag pushed before that builds too, but GitHub's releases feed lists it at once, and an installed nightly
-# asks it for an update file that is not there yet. It builds that commit (or tag), attaches the installers, their .blockmap and SHA256SUMS-x64, -arm64 and -linux-x64, and only then the update feeds
+# A release (AU3): create the GitHub release first (a draft is fine, and keeps it from apps until every file is there),
+# then push its v* tag, or run this by hand (Actions -> Installers -> Run workflow) with the tag. It builds that tag,
+# attaches the installers, their .blockmap and SHA256SUMS-x64, -arm64 and -linux-x64, and only then the update feeds
 # (latest.yml, latest-linux.yml, latest-mac.yml), so an app is never offered a version whose files are not all there. One installer
 # failing attaches no feed, but a nightly goes out without the Mac when a Mac build fails (the feed job).
 # Installed apps take only a published release that is not a pre-release (Stable channel),
@@ -17,7 +16,7 @@
 # this run only and never committed; it attaches nothing. Installed, it is offered the release it leads to.
 # A nightly (nightly.yaml calls this): its tag's name (made only when it is published), main's commit as ref, its <x.y.z>-beta.<n> version and the update list for its what's-new. A tag
 # built by hand or by a tag push must be the source's own version (scripts/candidate-version.mjs), so a nightly's tag is
-# never rebuilt with other feeds. A nightly uploads only to its draft: each upload first checks it is still one.
+# never rebuilt with other feeds. A nightly uploads only to its draft: each upload first checks it is still one, for the same commit.
 # only=rollback (Run workflow, no tag): the x64 build, the local-feed update and the rollback check, nothing else.
 name: Installers
 
@@ -28,10 +27,6 @@ on:
     inputs:
       tag:
         description: Release tag to build and attach the installers to (the release must exist). Empty runs the check on the chosen branch
-        required: false
-        default: ''
-      ref:
-        description: The commit to build for that release while its tag is not made yet, the same one the draft targets. Empty builds the tag
         required: false
         default: ''
       version:
@@ -64,10 +59,6 @@ on:
     secrets:
       P9_PING_URL:
         required: false
-    outputs:
-      attached:
-        description: "'true' once every Windows and Linux file and the update feeds are on the release"
-        value: ${{ jobs.feed.outputs.attached }}
 
 permissions:
   contents: write
@@ -131,10 +122,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ inputs.notes }}
           REF: ${{ inputs.ref }}
         run: |
-          if [ -n "$NOTES$REF" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: files built from a commit instead of the release's tag go on a draft only, never onto a public release"; exit 1; fi
+          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
           cat dist/windows/SHA256SUMS-$P9_ARCH
           gh release upload "$TAG" dist/windows/*-$P9_ARCH.exe dist/windows/*-$P9_ARCH.exe.blockmap dist/windows/SHA256SUMS-$P9_ARCH --clobber
       # This runner's latest.yml names only its own installer: the feed job merges both and attaches it last. Kept 30 days, as long as GitHub allows a rerun: a feed retry reuses it.
@@ -1223,10 +1213,9 @@ jobs:
         if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ inputs.notes }}
           REF: ${{ inputs.ref }}
         run: |
-          if [ -n "$NOTES$REF" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: files built from a commit instead of the release's tag go on a draft only, never onto a public release"; exit 1; fi
+          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
           gh release upload "$TAG" dist/linux/*.AppImage dist/linux/SHA256SUMS-linux-x64 --clobber
       - uses: actions/upload-artifact@v7
         if: env.TAG != ''
@@ -1321,8 +1310,6 @@ jobs:
     if: ${{ !cancelled() && (inputs.tag != '' || github.ref_type == 'tag') && needs.installer.result == 'success' && needs.appimage.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    outputs:
-      attached: ${{ steps.attach.outputs.attached }}
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
@@ -1338,13 +1325,12 @@ jobs:
           pattern: feed-*
           path: feed
       - name: Attach the Mac files and the update feeds
-        id: attach
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}
           REF: ${{ inputs.ref }}
         run: |
-          if [ -n "$NOTES$REF" ] && [ "$(gh release view "$TAG" --json isDraft -q .isDraft)" != true ]; then echo "::error::$TAG is not a draft: files built from a commit instead of the release's tag go on a draft only, never onto a public release"; exit 1; fi
+          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
           mkdir -p out
           node scripts/merge-latest.mjs out/latest.yml feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
           cp feed/feed-linux-x64/latest-linux.yml out/
@@ -1358,4 +1344,3 @@ jobs:
           fi
           cat out/*.yml
           gh release upload "$TAG" out/*.yml --clobber
-          echo "attached=true" >> "$GITHUB_OUTPUT"

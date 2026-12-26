@@ -1,7 +1,7 @@
 # The nightly cuts itself with no version PR when a maintainers' timer dispatches it (its times: AGENTS.md section 9), and by hand
 # (Actions -> Nightly -> Run workflow, from main only). It builds main's head as it is when the run starts, and cuts only when that commit's Tests push
 # run is green (waited on up to an hour), main's last full Tests run is green, and it is ahead of the last published nightly. Order: the draft pre-release, then every installer built with that version and attached, the merged feeds, a check that every
-# file is on the draft, publish (asked again live first, so a rerun never puts an older build out after a newer nightly), which also makes its tag,
+# file is on the draft, publish (asked again live first, so a rerun never puts an older build out after a newer nightly), which pushes its tag first,
 # and a check that the update feeds answer with the new version. A failure before
 # publish leaves the draft unpublished and no tag: GitHub's releases feed lists a bare tag too, and every installed nightly
 # would ask it for an update file that is not there. The draft keeps the number, so the next run takes the next one. Deploying to a server
@@ -136,9 +136,11 @@ jobs:
       - name: The draft pre-release
         run: |
           # The list (it holds drafts): an API error stops the step instead of reading as "missing" and making a second draft.
-          state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | .draft")
+          state=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | \"\(.draft) \(.target_commitish)\"")
           if [ -n "$state" ]; then
-            test "$state" = true || { echo "::error::$TAG is already published; a rerun never touches it"; exit 1; }
+            test "${state%% *}" = true || { echo "::error::$TAG is already published; a rerun never touches it"; exit 1; }
+            # A number is used again once its draft is deleted by hand, so an old run can meet a newer run's draft.
+            test "$state" = "true $HEAD_SHA" || { echo "::error::Draft $TAG is for ${state#* }, not for $HEAD_SHA: it is another run's"; exit 1; }
             echo "Draft $TAG is already there"
           else
             node scripts/nightly.mjs body "$NOTES" "$HEAD_SHA" > "$RUNNER_TEMP/body.md"
@@ -196,13 +198,15 @@ jobs:
       # Already public (a retry after the feed check failed): nothing is written, and the feed check below runs.
       # The tag is one commit on top of main's head that writes the version (and the update list) in, as the installers
       # built it. A server updating itself downloads the tag's source and refuses one whose package.json names another
-      # version (apps/server/update.mjs). Main itself is not changed. The commit goes up under refs/nightly/next, which is
-      # no tag and is overwritten each time; publishing the draft with it as the target makes the tag, so the releases feed
-      # never lists the tag without its files. A tag made with this run's token starts no other workflow.
+      # version (apps/server/update.mjs). Main itself is not changed. A tag pushed with this run's token starts no other
+      # workflow. It goes up right before the release does, so the releases feed lists it without files for seconds only,
+      # and it comes off again when the release is still a draft after that.
       - name: Publish, unless a newer release went out or main moved past this build
         run: |
-          state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,url -q '"\(.isDraft) \(.url)"')
-          if [ "${state%% *}" = false ]; then echo "::notice::$TAG (${state#* }) is already published; only its feeds are checked"; exit 0; fi
+          state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,url,targetCommitish -q '"\(.isDraft) \(.url) \(.targetCommitish)"')
+          read -r draft url target <<< "$state"
+          if [ "$draft" = false ]; then echo "::notice::$TAG ($url) is already published; only its feeds are checked"; exit 0; fi
+          test "$target" = "$HEAD_SHA" || { echo "::error::Draft $TAG ($url) is for $target, not for $HEAD_SHA: it is another run's"; exit 1; }
           releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
           newest=$(node scripts/nightly.mjs newest "$releases")
           compare=''
@@ -212,22 +216,36 @@ jobs:
           fi
           on_main=$(gh api "repos/$GITHUB_REPOSITORY/compare/$HEAD_SHA...main" -q .status)
           if ! refusal=$(node scripts/nightly.mjs publish-check "$TAG" "$HEAD_SHA" "$releases" "$compare" "$on_main"); then
-            echo "::error::Draft $TAG (${state#* }) stays unpublished: ${refusal:-the check failed}. Nothing was deleted."
+            echo "::error::Draft $TAG ($url) stays unpublished: ${refusal:-the check failed}. Nothing was deleted."
             exit 1
           fi
-          # Publishing would use a tag that is there already, whatever commit it is on. An unreadable answer stops the step.
+          # An unreadable answer stops the step. A tag that is there was left by a try cut off below: it is used when it is this commit's.
           at=$(git ls-remote origin "refs/tags/$TAG")
-          test -z "$at" || { echo "::error::Tag $TAG exists while its release is a draft, so $TAG stays unpublished"; exit 1; }
-          npm pkg set "version=$VERSION"
-          if [ -n "$NOTES" ]; then
-            node scripts/nightly.mjs whats-new "$VERSION" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
-            mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
+          at=${at%%[[:space:]]*}
+          if [ -n "$at" ]; then
+            base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$at" -q "$ON_MAIN")
+            if [ "$at" = "$HEAD_SHA" ] || [ "$base" != "$HEAD_SHA" ]; then echo "::error::Tag $TAG is on $at, not on $HEAD_SHA's version commit, so $TAG stays unpublished"; exit 1; fi
+          else
+            npm pkg set "version=$VERSION"
+            if [ -n "$NOTES" ]; then
+              node scripts/nightly.mjs whats-new "$VERSION" "$NOTES" > "$RUNNER_TEMP/whats-new.mjs"
+              mv "$RUNNER_TEMP/whats-new.mjs" apps/web/src/whats-new.mjs
+            fi
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -qam "$STAMP $TAG"
+            test "$(git show HEAD:package.json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).version)')" = "$VERSION"
+            git push -q origin "HEAD:refs/tags/$TAG"
           fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -qam "$STAMP $TAG"
-          test "$(git show HEAD:package.json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0)).version)')" = "$VERSION"
-          git push -q --force origin HEAD:refs/nightly/next
-          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --target "$(git rev-parse HEAD)"
+          if ! gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false; then
+            # The error can come after it went public, and a public release's tag is never taken off.
+            draft=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft) || draft=''
+            if [ "$draft" = true ]; then
+              git push -q origin ":refs/tags/$TAG" && tag='was taken off again' || tag='could not be taken off'
+              echo "::error::Draft $TAG ($url) could not be published; its tag $tag. Rerun the failed jobs"; exit 1
+            elif [ "$draft" != false ]; then
+              echo "::error::Publishing $TAG ($url) failed and its state could not be read, so its tag stays. Rerun the failed jobs"; exit 1
+            fi
+          fi
       # What an installed app reads: the releases feed's newest entry, then that release's feed files. GitHub's cache can
       # lag a minute or two, so each URL gets up to 20 tries, each request cut off at 30 s and 15 s apart (about 15 min
       # for one URL at worst). They all share the job's 25 min limit.
@@ -256,7 +274,7 @@ jobs:
           echo "::notice::$TAG published $(( ($(date +%s) - $(date -d "$started" +%s)) / 60 )) minutes after the run started"
 
   # Prints each job's result and the release state it read (or that it could not read it). The draft alone holds the number
-  # (the allocator reads tags and drafts); no tag is made for it, since the releases feed would list it.
+  # (the allocator reads tags and drafts); it gets no tag, since the releases feed would list it.
   failed:
     needs: [gate, release, installers, publish]
     if: ${{ !cancelled() && needs.publish.result != 'success' && (needs.gate.result != 'success' || needs.gate.outputs.go == 'true') }}
