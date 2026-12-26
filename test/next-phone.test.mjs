@@ -1643,24 +1643,23 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
   const id = (await server.desk('/projects', 'POST', { name: 'Garden', work: { kind: 'p9' } })).body.project.id;
   await server.desk('/projects', 'POST', { name: 'A long project name that runs on past the picker\'s width', work: { kind: 'p9' } });
   const { page, errors } = await phonePage(t, server, 'next-open-project', { hasTouch: true, isMobile: true });
-  await page.evaluate(() => document.documentElement.classList.add('dark'));
   await page.getByRole('button', { name: 'Open threads sidebar' }).tap({ timeout: 30000 });
   const drawer = page.getByRole('dialog', { name: 'Chats' }), pop = page.locator('[data-slot="project-switcher-popover"]');
   await drawer.getByRole('button', { name: 'Switch project' }).tap();
   const open = pop.getByRole('button', { name: "Open Garden's page", exact: true });
   await open.waitFor();
   assert.equal(await pop.getByRole('button').count(), 2, 'one a project, none on All projects');
-  await shot(page, 'picker-phone-dark');
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `picker-phone-${dark ? 'dark' : 'light'}`); }
   for (const b of await pop.getByRole('button').all()) { const r = await b.boundingBox(); assert.ok(r.width >= 44 && r.height >= 44 && r.x + r.width <= 390, 'big enough for a thumb, on the screen: ' + JSON.stringify(r)); }
   await open.tap();
   await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'Garden', null, { timeout: 10000 });
   await pop.waitFor({ state: 'detached' }); await drawer.waitFor({ state: 'detached' });
-  const pj = page.locator('[data-slot="project-page"]');
+  const pj = page.locator('[data-slot="project-page"] section[aria-labelledby="pj-instr"]');
   await pj.getByRole('button', { name: 'Edit', exact: true }).tap();
   await pj.getByRole('textbox', { name: 'Instructions' }).fill('Water at dawn.');
   await pj.getByRole('button', { name: 'Save', exact: true }).tap();
   await pj.getByText('Water at dawn.', { exact: true }).waitFor({ timeout: 10000 });
-  await shot(page, 'project-page-phone-dark');
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `project-page-phone-${dark ? 'dark' : 'light'}`); }
   const now = (await server.desk('/projects/' + id)).body.project;
   assert.equal(now?.instructions, 'Water at dawn.', 'the daemon has the text');
   assert.equal((await server.desk('/chat')).body.conversations.length, 0, 'no chat was made');

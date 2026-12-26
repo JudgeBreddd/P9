@@ -347,7 +347,7 @@
       "source": "_engine/registry/ui/project-switcher.tsx",
       "target": "src/components/ui/project-switcher.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "4003bf6d059818ce2177189033e0b295da2fe5f96224aee70fce29c1b2aafabc",
+      "sha256": "3c2a965cb56629eb0fc64e76cb9f130b9d78d82c7cab7dbf0de1929c6c40a661",
       "origin": "p9/composed/project-switcher"
     },
     {

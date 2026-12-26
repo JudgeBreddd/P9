@@ -46,7 +46,7 @@ function OpenPage({ name, onOpen }: { name: string; onOpen: () => void }) {
       size="icon"
       data-slot="project-open-page"
       aria-label={`Open ${name}'s page`}
-      title="Open this project's page"
+      title={`Open ${name}'s page`}
       tabIndex={at ? 0 : -1}
       onClick={onOpen}
       onKeyDown={(e) => {
