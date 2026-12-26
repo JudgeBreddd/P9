@@ -190,6 +190,8 @@ export const chatRoutes = (AGENT_IDS) => {
       if (b.ssh === null && k.length === 1) return ['GET', '/machines/links/ssh'];
       if (b.ssh === null) return k.length === 2 && b.cancel === true && ['POST', '/machines/links/ssh/cancel', {}];
       if (typeof b.ssh === 'string') return k.every(x => ['ssh', 'password', 'update'].includes(x)) && ['POST', '/machines/links/ssh', b];
+      // What that machine's agents may do here: read, tasks or full.
+      if (uuid(b.level) && ['read', 'tasks', 'full'].includes(b.to)) return k.length === 2 && ['POST', `/machines/links/${b.level}/level`, { level: b.to }];
       if (k.length !== 1) return false;
       if (typeof b.origin === 'string') return ['POST', '/machines/links/request', { origin: b.origin }];
       if (uuid(b.complete)) return ['POST', '/machines/links/complete', { requestId: b.complete }];

@@ -427,7 +427,7 @@ enrollment mutation; a missing or different Origin is 403.
 - **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine,
   on its desktop or a phone signed in to it (6-digit code compared by eye, as for a device), or proves the machine is
   theirs by logging in to it over ssh (next point). Each then holds a link token for the other; the receiver keeps only
-  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`) accept
+  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`, `/machines/chats`) accept
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
@@ -1451,6 +1451,47 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   never sees the key, but it chooses the task of a chat that can read it.
 - **Not on the phone.** The phone listener has no MCP server, so nothing here is reachable from
   it. The phone shows workers in its chat list like any chat.
+
+## Child chats on a linked machine
+
+An agent can start a worker on a linked machine by the machine's name, and read, message, stop and archive it there
+(`machine` on the Delegate tools). The two daemons talk over the link's own token, on `POST /machines/chats`. Everything in
+§ Delegate that is not said otherwise here holds on each side.
+
+- **What a link allows.** Each machine keeps one level for each machine linked to it: what the agents there may do here. It is
+  one way. The other direction is the other machine's own setting.
+  - **Read only**: list this machine's chats and read any of them.
+  - **Delegated tasks** (what a link starts with, and what a link made before this got): also start workers here, and message, stop,
+    archive and answer the questions of the workers the asking chat started.
+  - **Full**: also message, stop and archive any chat here, and pass on an approval once the user has said yes to it on the
+    asking machine.
+- **Reading is wide.** At every level an agent on a linked machine can read every chat here, in any project. No level turns that
+  off: unlink the machine to stop it.
+- **Who sets a level.** Only this machine's own window raises one. A signed-in phone and a window signed in through a linked machine
+  can lower one, never raise it. No agent tool reaches it, it is not one of the settings linked machines share, and each change is
+  in the device audit. Linking a machine again never brings Full back and keeps Read only.
+  - The level binds agents, not you: a window signed in through a linked machine works here as before (Linked machines, above).
+- **Never wider than its parent.** The parent's machine picks the worker's mode under the parent's own and sends that tier along. The
+  worker's machine holds the mode to that tier again, by its own list of modes, at the start and at each message. Where it has
+  no mode that narrow, it refuses. The daemon fills the tier in, never the agent's arguments.
+  - The tier is the other daemon's word. A linked machine that was taken over could claim any, so what bounds it is what is set
+    here: the level, the agent lock, **Who may start workers** and the worker limits.
+  - The worker runs under the settings of the machine it is on: that machine's agent lock and File protection, not its parent's.
+  - Depth and the number of workers count across machines.
+- **Approvals.** A worker's approval is answered by the user on the worker's machine. At Full the parent's agent may pass on an answer,
+  after the user agreed in the parent's chat to the approval's own words; if those words have changed since, it is refused. One marked
+  for the user alone is never passed on. The user is not asked for a yes the link could not use.
+- **A machine that is off, unlinked, too old or that refuses** gives a plain refusal, and nothing starts there or on any other
+  machine. The parent's machine asks before it keeps or sends anything. When the answer to a start is lost on the way, the start
+  carries one number, so asking again never makes a second worker, and the agent is told not to start another.
+- **News waits.** A worker's end, question, approval or message to its parent is kept in its own machine's database until the parent's
+  machine says it has it, so a machine that was off gets it when it is back. The parent's machine asks for it; the worker's machine
+  never calls. A stop at the wrong moment can deliver one twice, never lose it.
+- **Their words are data.** A message from there is quoted as any other agent's is and headed as one from an agent on a linked
+  machine. The words P9 puts around a worker's end are written on the parent's machine, so the other cannot write one of P9's lines.
+- **Not carried over:** a worktree, skills, rules, a budget, a goal and a provider profile (its key stays on its machine). A sprint's workers
+  start on the sprint's own machine only.
+- **Unlinking** drops what each side kept of the other's workers. The worker stays, as an ordinary chat of the machine it runs on.
 
 ## Worker folders
 

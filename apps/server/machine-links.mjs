@@ -34,6 +34,10 @@ function equal(a, b) {
 // are, a phone would read them as its own session here ending. A P9 too old to link answers 401 to every such call.
 const peerRefusal = (res, error) => ({ status: res.status < 400 || [401, 423].includes(res.status) ? 502 : res.status, error: res.body?.error ?? error });
 
+// What the agents of a linked machine may do here (SECURITY.md § Child chats on a linked machine), lowest first. Each
+// machine keeps the level it gives the other, so a link is one-way in effect until both owners raise it.
+export const LEVELS = ['read', 'tasks', 'full'];
+
 export function createMachineLinks({ db, machine, remote = null, auth = null, now = Date.now, fetch: customFetch = null }) {
   // Plain-http peers (http://*.localhost) only when this daemon itself serves http, which only a test daemon does, so a
   // real daemon never sends a link token or the device list to a local port.
@@ -60,6 +64,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       state TEXT NOT NULL,
       created INTEGER NOT NULL,
       approved INTEGER);`);
+  if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'level')) db.exec("ALTER TABLE machine_links ADD COLUMN level TEXT NOT NULL DEFAULT 'tasks'");
 
   // Who changed a link, in the device audit. Without auth (the private https address is off) only the desktop could have.
   const record = (event, id, by = 'desktop') => auth?.record(event, null, id + ' by ' + by);
@@ -186,7 +191,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     const t = now();
     const existing = db.prepare('SELECT * FROM machine_links WHERE machine_id = ?').get(machineId);
     if (existing) {
-      db.prepare(`UPDATE machine_links SET name = ?, origin = ?, outbound_token = ?, inbound_hash = ?, state = 'active', updated = ? WHERE machine_id = ?`).run(
+      db.prepare(`UPDATE machine_links SET name = ?, origin = ?, outbound_token = ?, inbound_hash = ?, state = 'active', updated = ?,
+        level = CASE level WHEN 'read' THEN 'read' ELSE 'tasks' END WHERE machine_id = ?`).run( // linking again never raises it, nor brings Full back
         name, origin ?? null, outboundToken ?? null, inboundHash ?? null, t, machineId);
     } else {
       db.prepare(`INSERT INTO machine_links (machine_id, name, origin, outbound_token, inbound_hash, state, created, updated) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`).run(
@@ -196,9 +202,10 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     return db.prepare('SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE machine_id = ?').get(machineId);
   }
 
+  const endedHooks = new Set(); // link-chats.mjs: what a link kept ends with it
   // Ends a link on this side and its desktop sessions here at once.
   function dropLink(machineId) {
-    try { return endLink(machineId); } finally { if (!db.prepare("SELECT 1 FROM machine_links WHERE state = 'active'").get()) fleet?.reset(); }
+    try { for (const hook of endedHooks) hook(machineId); return endLink(machineId); } finally { if (!db.prepare("SELECT 1 FROM machine_links WHERE state = 'active'").get()) fleet?.reset(); }
   }
   function endLink(machineId) {
     db.prepare("UPDATE machine_links SET state = 'unlinked', outbound_token = NULL, inbound_hash = NULL, updated = ? WHERE machine_id = ?").run(now(), machineId);
@@ -515,6 +522,36 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       return { status: 200, result: 'unlinked', peerNotified };
     },
 
+    // What the agents of that machine may do here. Only this machine's own window raises it: a phone may lower it, and no
+    // agent tool reaches it.
+    setLevel(machineId, level, by = 'desktop') {
+      const row = db.prepare("SELECT level FROM machine_links WHERE machine_id = ? AND state = 'active'").get(String(machineId));
+      if (!row) return { status: 404, error: 'unknown-link' };
+      if (!LEVELS.includes(level)) return { status: 400, error: 'request-refused' };
+      if (by !== 'desktop' && LEVELS.indexOf(level) > LEVELS.indexOf(row.level)) return { status: 403, error: 'desktop-only' };
+      if (level !== row.level) {
+        db.prepare("UPDATE machine_links SET level = ?, updated = ? WHERE machine_id = ? AND state = 'active'").run(level, now(), String(machineId));
+        record('link-level-' + level, String(machineId), by);
+      }
+      return { status: 200, level };
+    },
+    levelOf: (machineId) => db.prepare("SELECT level FROM machine_links WHERE machine_id = ? AND state = 'active'").get(String(machineId))?.level ?? null,
+    onEnded: (hook) => { endedHooks.add(hook); },
+    self: () => { const { id, name } = machine.read(); return { id, name }; },
+    // One call of link-chats.mjs to a linked machine. It answers 200 with a result or an error of its own; anything else
+    // is the way there: off, unlinked on its side, or a P9 from before this route (which asks such a call to log in).
+    async chats(machineId, body, ms = 10_000) {
+      const row = db.prepare("SELECT * FROM machine_links WHERE machine_id = ? AND state = 'active'").get(String(machineId));
+      if (!row) return { error: 'machine-not-linked' };
+      if (!row.origin || !row.outbound_token) return { error: 'machine-no-address' };
+      const res = await peerCall(row.origin, '/machines/chats', { payload: JSON.stringify(body), bearer: row.outbound_token, ms });
+      if (res.status === 200 && res.body && typeof res.body === 'object') return res.body;
+      if (res.status === 401 && res.body?.error === 'unauthorized') return { error: 'machine-not-linked' };
+      if ([401, 403, 404, 405].includes(res.status)) return { error: 'machine-too-old' };
+      if (res.status === 413) return { error: 'request-refused', detail: 'The message is too long for another machine. Nothing was sent.' };
+      return { error: 'machine-offline' };
+    },
+
     // Ask a linked peer for a one-time pass (used by phone POST /machines/pass-for and desktop POST /machines/links/:id/pass).
     async requestPassFor(machineId, { kind, deviceId, sessionCreated }) {
       const row = db.prepare("SELECT * FROM machine_links WHERE machine_id = ? AND state = 'active'").get(String(machineId));
@@ -531,7 +568,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     list() {
       expire();
       return {
-        links: db.prepare("SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE state = 'active' ORDER BY created").all(),
+        links: db.prepare("SELECT machine_id AS machineId, name, origin, state, level, created, updated FROM machine_links WHERE state = 'active' ORDER BY created").all(),
         requests: db.prepare("SELECT id, machine_id AS machineId, name, origin, code, claim_hash AS claimHash, state, created, COALESCE(approved, created) + ? AS expires FROM link_requests WHERE state IN ('pending', 'approved') ORDER BY created").all(APPROVAL_MS),
         outbound: waiting().map(([id, v]) => ({ id, code: v.code, peerName: v.peerName, peerOrigin: v.peerOrigin, expires: v.expires })),
       };
