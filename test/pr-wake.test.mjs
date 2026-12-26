@@ -467,7 +467,7 @@ test('the daemon wakes the chat on the branch, idle or stopped by a quit, never 
   assert.deepEqual([first.data.from, first.data.woken], ['p9', 'checks passed on #13']);
   assert.match(first.data.text, /not the user's approval/);
   const shown = { events: [] }; applyEvent(shown, first, true);
-  assert.deepEqual(shown.events, [{ t: 'notice', text: 'Woken: checks passed on #13' }], 'one quiet line, not a bubble');
+  assert.deepEqual(shown.events, [{ t: 'notice', text: 'Woken: checks passed on #13', woken: true }], 'one quiet line, not a bubble');
   await ended(first);
   await more(3);
   assert.equal((await wakes()).length, 1, 'the same news wakes once');

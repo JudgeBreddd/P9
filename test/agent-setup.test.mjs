@@ -286,30 +286,33 @@ test('/next: a chat\'s Sign in opens the agents step as Sign-in expired; Sign in
 // agents picked are installed (P9 ships none); one missing says why with its install command, and Retry checks again. Codex
 // signs in with its one-time code (codex login --device-auth): the code shows, OpenAI's page opens only
 // when asked, and a codex without code sign-in is named. The page sends two booleans and nothing else.
-// The Updates popover's routes: each agent program's version here and npm's newest (a stand-in registry), and Update runs
+// The Updates popover's routes: each agent program's version here and the newest (a stand-in registry and release address), and Update runs
 // the program's own update command, then reads the version again rather than trusting its exit code.
 test('/setup/programs names each agent program with its version, the newest and its commands; Update runs its own update and reads the version again', { skip: !linux, timeout: 60000 }, async (t) => {
   const { createServer } = await import('node:http');
   let asked = 0;
   const registry = createServer((q, s) => {
     asked++;
-    const version = { '/@openai/codex/latest': '0.180.0', '/@anthropic-ai/claude-code/latest': '2.1.400' }[q.url];
+    const agy = `/agy/linux_${process.arch === 'x64' ? 'amd64' : process.arch}.json`; // the file Antigravity's installer reads here
+    const version = { '/@openai/codex/latest': '0.180.0', '/@anthropic-ai/claude-code/latest': '2.1.400', [agy]: '1.6.4' }[q.url];
     s.writeHead(version ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify(version ? { version } : {}));
   });
   await new Promise((r) => registry.listen(0, '127.0.0.1', r));
   t.after(() => registry.close());
-  const { instance } = await start(t, [], { env: { P9_NPM_REGISTRY: `http://127.0.0.1:${registry.address().port}`, https_proxy: 'http://proxy.test:3128', NO_PROXY: '127.0.0.1' } });
-  for (const body of [{}, { agent: 'agy' }, { agent: 'constructor' }, { agent: 'codex', x: 1 }, { agent: 1 }, []]) {
+  const at = `http://127.0.0.1:${registry.address().port}`;
+  const { instance } = await start(t, [], { env: { P9_NPM_REGISTRY: at, P9_AGENT_RELEASES: at + '/agy', https_proxy: 'http://proxy.test:3128', NO_PROXY: '127.0.0.1' } });
+  for (const body of [{}, { agent: 'gemini' }, { agent: 'constructor' }, { agent: 'codex', x: 1 }, { agent: 1 }, []]) {
     const r = await call(instance, '/setup/programs/update', 'POST', body);
     assert.deepEqual([r.status, r.error], [400, 'request-refused'], JSON.stringify(body));
   }
-  // The sidebar arrow's read (?latest=0) does not ask npm.
+  // The sidebar arrow's read (?latest=0) asks for no newest version.
   let r = await call(instance, '/setup/programs?latest=0');
-  assert.deepEqual([r.programs.map((p) => p.latest), asked], [[null, null], 0], 'npm is not asked');
+  assert.deepEqual([r.programs.map((p) => p.latest), asked], [[null, null, null], 0], 'npm and the release address are not asked');
   r = await call(instance, '/setup/programs');
   assert.deepEqual(r.programs.map((p) => [p.id, p.name, p.version, p.latest, p.error, p.install, p.update]), [
     ['claude', 'Claude Code', null, '2.1.400', 'not-installed', 'curl -fsSL https://claude.ai/install.sh | bash', 'claude update'],
-    ['codex', 'Codex', null, '0.180.0', 'not-installed', 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', 'codex update']]);
+    ['codex', 'Codex', null, '0.180.0', 'not-installed', 'curl -fsSL https://chatgpt.com/codex/install.sh | sh', 'codex update'],
+    ['agy', 'Antigravity', null, '1.6.4', 'not-installed', 'curl -fsSL https://antigravity.google/cli/install.sh | bash', 'agy update']]);
   r = await call(instance, '/setup/programs/update', 'POST', { agent: 'codex' });
   assert.deepEqual([r.status, r.error], [409, 'agent-not-installed'], 'P9 installs nothing');
   assert.match(r.detail, /^Codex is not installed on this computer\./);
@@ -318,8 +321,11 @@ test('/setup/programs names each agent program with its version, the newest and 
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'codex'), `#!/bin/sh\nif [ "$1" = update ]; then printf '#!/bin/sh\\necho "codex-cli 0.180.0"\\n' > "$0"; echo "updated via $https_proxy"; exit 0; fi\necho "codex-cli 0.170.0"\n`, { mode: 0o755 });
   await writeFile(path.join(dir, 'claude'), '#!/bin/sh\nif [ "$1" = update ]; then sleep 2; echo "Successfully updated"; exit 0; fi\necho "2.1.357 (Claude Code)"\n', { mode: 0o755 });
+  await writeFile(path.join(dir, 'agy'), `#!/bin/sh\nif [ "$1" = update ]; then printf '#!/bin/sh\\necho 1.6.4\\n' > "$0"; echo "Update successful"; exit 0; fi\necho 1.5.0\n`, { mode: 0o755 });
   r = await call(instance, '/setup/programs');
-  assert.deepEqual(r.programs.map((p) => [p.id, p.version, p.error]), [['claude', '2.1.357', null], ['codex', '0.170.0', 'too-old']]);
+  assert.deepEqual(r.programs.map((p) => [p.id, p.version, p.error]), [['claude', '2.1.357', null], ['codex', '0.170.0', 'too-old'], ['agy', '1.5.0', null]], 'Antigravity has no oldest version, so it is never too old');
+  r = await call(instance, '/setup/programs/update', 'POST', { agent: 'agy' });
+  assert.deepEqual([r.status, r.before, r.after, r.failed, r.output, r.program.version, r.program.latest], [200, '1.5.0', '1.6.4', false, 'Update successful', '1.6.4', '1.6.4']);
   r = await call(instance, '/setup/programs/update', 'POST', { agent: 'codex' });
   assert.deepEqual([r.status, r.before, r.after, r.failed, r.output, r.program.version, r.program.error], [200, '0.170.0', '0.180.0', false, 'updated via http://proxy.test:3128', '0.180.0', null], 'the updater gets the proxy settings');
   // One update per agent at a time: a second press while the first runs is told so.
