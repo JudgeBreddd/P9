@@ -4,6 +4,7 @@ const WHY = {
   'local-changes': 'its source folder has changes of its own', 'not-a-release': 'that version is not on GitHub Releases', 'turn-never-ended': 'a running chat did not finish in time',
   'no-answer': 'it stopped answering', 'install-not-finished': 'the install did not finish', 'nothing-changed': 'its update command changed nothing', 'update-failed': 'its update command failed',
   'no-way-to-update': 'P9 cannot update itself there', 'download-failed': 'the download failed', 'not-offered': 'its updater did not find that version', 'update-running': 'another update is running there',
+  'swap-failed': 'the new version could not be put in place', 'start-failed': 'the new version did not start', 'rollback-failed': 'the old version could not be put back', 'rollback-start-failed': 'neither version starts',
 };
 const why = (code) => WHY[code] ?? (code ? code.replaceAll('-', ' ') : 'no reason given');
 const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -13,7 +14,7 @@ const BUSY = new Set(['waiting', 'downloading', 'building', 'waiting-turns', 're
 function machineRow(m, id, view, going) {
   const s = m.products[id], pressed = !!view.approved[id], held = id === 'p9' && view.press, was = s?.version ? ` (has ${s.version})` : '';
   const say = (text, tone = 'plain', more = {}) => ({ id: m.id, name: m.here ? 'This machine' : m.name, text, tone, ...more });
-  if (m.old) return say(id === 'p9' ? 'Too old for this. Update P9 on it once.' : 'Its P9 is too old for this.');
+  if (m.old) return say(id === 'p9' ? 'Its P9 is too old. Update it on that machine once.' : 'Its P9 is too old for this.');
   if (!m.on) return s?.state === 'current' && !s.behind ? say('Offline, up to date') : say(pressed && held?.phase !== 'stopped' ? "Offline. Updates when it's back." : 'Offline');
   if (!s) return say('No answer yet');
   if (s.state === 'not-installed') return say('Not installed');
@@ -45,9 +46,8 @@ export function fleetLines(view) {
     const nightly = id === 'p9' && (behind.length ? behind : have).some((m) => m.products.p9.nightly) ? view.newest?.nightly : null, to = nightly ?? newest;
     const busy = going || rows.some((r) => r.tone === 'busy'), bad = rows.some((r) => r.tone === 'bad');
     const stopped = id === 'p9' && view.press?.phase === 'stopped' && behind.length;
-    const machines = count(have.length, 'machine');
     const note = stopped ? `P9 ${to ?? ''} stopped after the first machine. No other machine was touched.`
-      : behind.length ? `${name} ${to} is out. ${behind.length} of ${machines} need${behind.length === 1 ? 's' : ''} it.`
+      : behind.length ? `${name} ${to} is out. ${count(behind.length, 'machine')} need${behind.length === 1 ? 's' : ''} it.`
       : busy ? `${name} is updating.`
       : !to ? `Could not check for a newer ${name}.`
       : `${name} ${to} is the newest.`;

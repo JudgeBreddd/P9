@@ -24,10 +24,10 @@ const going = { phase: 'rest', first: 'm1' };
 
 test('each product is one line with how many machines need it, and each machine says how it is', () => {
   const out = view([waits, waits, at('current'), null, 'old']);
-  assert.deepEqual([line(out).note, line(out).action, line(out).need], [`P9 ${NEW} is out. 2 of 3 machines need it.`, 'Update', 2]);
-  assert.deepEqual(texts(out), [`Has ${OLD}`, `Has ${OLD}`, 'Up to date', 'Offline', 'Too old for this. Update P9 on it once.']);
+  assert.deepEqual([line(out).note, line(out).action, line(out).need], [`P9 ${NEW} is out. 2 machines need it.`, 'Update', 2]);
+  assert.deepEqual(texts(out), [`Has ${OLD}`, `Has ${OLD}`, 'Up to date', 'Offline', 'Its P9 is too old. Update it on that machine once.']);
   const one = view([at('current'), waits]);
-  assert.equal(line(one).note, `P9 ${NEW} is out. 1 of 2 machines needs it.`);
+  assert.equal(line(one).note, `P9 ${NEW} is out. 1 machine needs it.`);
 
   const under = view([at('waiting'), at('waiting-turns', { turns: 1 }), at('building'), null, at('restarting')], { press: going });
   assert.deepEqual(texts(under), ['Updates last', 'Waiting for 1 chat', 'Updating…', "Offline. Updates when it's back.", 'Restarting…']);
@@ -37,7 +37,7 @@ test('each product is one line with how many machines need it, and each machine 
     ['Up to date', 'Asking on that machine', 'Put off there. Asks again within the hour.', 'Updates when P9 is opened there']);
 
   const failed = view([at('current'), at('failed', { error: 'build-failed' }), at('rolled-back', { error: 'swap-failed' }), at('skipped', { error: 'local-changes' })], { press: { phase: 'done', first: 'm1' } });
-  assert.deepEqual(texts(failed), ['Up to date', 'Did not update: build failed', `Went back to ${OLD}: swap failed`, 'Skipped: its source folder has changes of its own']);
+  assert.deepEqual(texts(failed), ['Up to date', 'Did not update: build failed', `Went back to ${OLD}: the new version could not be put in place`, 'Skipped: its source folder has changes of its own']);
   assert.deepEqual(line(failed).rows.map((r) => !!r.retry), [false, true, true, true]);
 });
 
@@ -56,7 +56,7 @@ test('nothing to do shows no machines; a machine that was off when Update was pr
   assert.equal(line({ ...v, newest: null }).note, 'Could not check for a newer P9.');
   // On Nightly the version named is Nightly's.
   const beta = view([at('current', { nightly: true, version: OLD, behind: true }), at('current')]);
-  assert.equal(line({ ...beta, newest: { stable: NEW, nightly: '0.2.2-beta.1' } }).note, 'P9 0.2.2-beta.1 is out. 1 of 2 machines needs it.');
+  assert.equal(line({ ...beta, newest: { stable: NEW, nightly: '0.2.2-beta.1' } }).note, 'P9 0.2.2-beta.1 is out. 1 machine needs it.');
 });
 
 test('a page may ask how the machines are, or name a product, and nothing more', () => {
@@ -117,6 +117,14 @@ test('the desktop\'s Updates popover: one press for all machines, Try again, and
   await pop.getByRole('button', { name: 'Try again', exact: true }).first().click();
   assert.deepEqual(pressed, ['p9']);
   await pictures(page, pop, 'desktop', async (v) => { now = v; await reopen(); });
+  // More rows than the window is high: the list stays inside it and scrolls, Update all included.
+  await page.setViewportSize({ width: 1440, height: 420 });
+  now = PICTURES[0][1]; await reopen();
+  const box = await pop.boundingBox();
+  assert.ok(box.y >= 0 && box.y + box.height <= 420, JSON.stringify(box));
+  assert.ok(await pop.evaluate((e) => e.scrollHeight > e.clientHeight), 'it scrolls');
+  for (const name of ['Update Antigravity', 'Update all']) { const b = pop.getByRole('button', { name, exact: true }); if (await b.count()) { await b.scrollIntoViewIfNeeded(); await b.click({ trial: true }); } }
+  await page.setViewportSize({ width: 1440, height: 900 });
   now = { ...view([waits]) };
   await reopen();
   await pop.getByRole('button', { name: 'Check now', exact: true }).waitFor();
@@ -144,7 +152,7 @@ test('a signed-in phone has the same list, from its real daemon, and loads again
   assert.deepEqual((await (await said).json()).machines.map((m) => m.name ?? null), [null, 'Studio Rig']);
   await pictures(page, pop, 'phone', async (v) => { now = v; await page.reload(); await open(); });
   now = view([waits, at('current')]);
-  await page.reload(); await open(); await pop.getByText('1 of 2 machines needs it', { exact: false }).waitFor();
+  await page.reload(); await open(); await pop.getByText('1 machine needs it', { exact: false }).waitFor();
   const loads = page.waitForEvent('load', { timeout: 20000 });
   now = view([at('current'), at('current')]);
   await loads;
