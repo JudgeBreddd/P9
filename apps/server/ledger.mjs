@@ -241,7 +241,9 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     after: db.prepare('SELECT cursor, conversation, type, data, at FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?'),
     top: db.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events'),
     copy: db.prepare(`INSERT INTO events (conversation, type, data, at)
-      SELECT ?1, type, json_set(json_remove(data, '$.usage', '$.counted'), '$._meta."p9/fork"', json('true')), at FROM events
+      SELECT ?1, type, json_set(json_remove(CASE type WHEN 'update' THEN json_set(data, '$._meta."p9/by"', COALESCE(data ->> '$._meta."p9/by"',
+        (SELECT s.data ->> '$.from' FROM events s WHERE s.conversation = ?2 AND s.type = 'switched' AND s.cursor > events.cursor AND json_valid(s.data) ORDER BY s.cursor LIMIT 1), ?4)) ELSE data END,
+        '$.usage', '$.counted'), '$._meta."p9/fork"', json('true')), at FROM events
       WHERE conversation = ?2 AND cursor <= ?3 AND type IN ('user', 'update', 'turn-end', 'interrupted', 'error', 'note', 'config', 'mode') AND json_valid(data)
         AND NOT (type = 'update' AND data ->> '$.sessionUpdate' IN ('usage_update', 'cursor_update', 'session_info_update')) ORDER BY cursor`),
     of: db.prepare('SELECT cursor, conversation, type, data, at FROM events WHERE cursor > ? AND cursor <= ? AND conversation IN (SELECT value FROM json_each(?)) ORDER BY cursor LIMIT ?'),
@@ -412,9 +414,10 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     // A fork's history: one chat's shown events up to a cursor, written again under another chat with their own times.
     // What it leaves out is what must not be there twice or belongs to the first chat's session: what was spent (usage
     // rows, a turn's usage), its fork points and its session's title. Each copy is marked (NOT_COPIED, checkpoint.mjs), so a reader that
-    // counts turns or learns from them (telemetry.mjs, memory.mjs) passes it by.
-    copy(from, to, through) {
-      return Number(statements.copy.run(to, from, through).changes);
+    // counts turns or learns from them (telemetry.mjs, memory.mjs) passes it by. What an agent did names that agent (p9/by),
+    // since the switches are not copied. by: the agent the chat has now.
+    copy(from, to, through, by) {
+      return Number(statements.copy.run(to, from, through, by).changes);
     },
     after(cursor, limit = 500) {
       return statements.after.all(cursor, limit).map(parsed);
