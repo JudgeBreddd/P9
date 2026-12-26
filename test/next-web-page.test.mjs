@@ -22,7 +22,7 @@ async function open(t, { width = 1440, desktop = true, history = HISTORY } = {})
     window.p9 = {
       ...(desktop && { getStatus: async () => { const host = sessionStorage.getItem('machine'); return { status: 'ok', ...(host && { mode: 'server', host }) }; } }),
       openLink: async (u) => { window.links.push(u); },
-      ...(desktop && { preview: async (p) => { window.previews.push(p); const on = sessionStorage.getItem('machine') ?? ''; return p.url && !p.reload && p.on !== undefined && p.on !== on ? { error: 'preview-moved' } : { ok: true, on }; }, onWebPage: (fn) => { hear = fn; }, webPage: async (p) => { window.asks.push(p); return p.open ? { n: ++n } : {}; } }),
+      ...(desktop && { preview: async (p) => { window.previews.push(p); if (p.reload) await window.hold; const on = sessionStorage.getItem('machine') ?? ''; return p.url && !p.reload && p.on !== undefined && p.on !== on ? { error: 'preview-moved' } : { ok: true, on }; }, onWebPage: (fn) => { hear = fn; }, webPage: async (p) => { window.asks.push(p); return p.open ? { n: ++n } : {}; } }),
       chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 3 } };
@@ -158,6 +158,22 @@ test('/next localhost page: an offer or a link opens it only on the user\'s clic
   await panel.getByText('This page may have been opened on another machine.').waitFor(); assert.deepEqual(await loads(), []); await one.locator('[data-slot="web-offer-host"]').getByText('On nas', { exact: true }).waitFor(); await panel.locator('[data-slot="preview-host"]').getByText('on nas').waitFor(); await shot('local-moved-1440');
   await panel.getByRole('button', { name: 'Reload' }).click(); await page.waitForFunction(() => window.previews.some((p) => p.reload)); await panel.locator('[data-slot="preview-note"]').waitFor({ state: 'detached' });
   await back(); assert.equal(await panel.locator('[data-slot="preview-note"]').count(), 0, 'opened there: it comes back by itself');
+  // A tab refused for its machine does not own the live page: closing it ends nothing.
+  const note = panel.locator('[data-slot="preview-note"]'), tab = (name) => panel.getByRole('tab', { name, exact: true });
+  await tab('localhost:3001').click(); await note.waitFor();
+  await page.keyboard.press('Delete'); await tab('localhost:3001').waitFor({ state: 'detached' });
+  await tab('[::1]:3002').click(); await page.waitForTimeout(300);
+  assert.deepEqual([await page.evaluate(() => window.previews.filter((p) => p.url === null).length), await note.count()], [0, 0], 'the live page ended with a refused tab');
+  // Left and shown again before its page has opened: it waits for that, and is not taken for another machine's.
+  await page.evaluate(() => { window.hold = new Promise((r) => { window.release = r; }); });
+  await add(); const there = panel.getByLabel('Port or address on nas'); await there.fill('3005'); await there.press('Enter');
+  const asked = () => page.evaluate(() => window.previews.filter((p) => p.url === 'http://localhost:3005/').map((p) => [!!p.reload, p.on]));
+  await page.waitForFunction(() => window.previews.some((p) => p.url === 'http://localhost:3005/'));
+  await tab('[::1]:3002').click(); await page.waitForTimeout(300); const before = (await asked()).length;
+  await tab('localhost:3005').click(); await page.waitForTimeout(300);
+  assert.deepEqual([(await asked()).length, await note.count()], [before, 0], 'asked before its page had opened');
+  await page.evaluate(() => window.release()); await page.waitForFunction((n) => window.previews.filter((p) => p.url === 'http://localhost:3005/').length > n, before);
+  assert.deepEqual([(await asked()).at(-1), await note.count()], [[false, 'nas'], 0]);
   assert.deepEqual(errors, []);
 });
 

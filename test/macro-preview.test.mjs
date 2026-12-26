@@ -68,18 +68,20 @@ test('the preview view denies permissions, popups and other origins, opens only 
     await until(async () => (await view())?.url === origin + '/', 'back did not go back');
   });
 
-  await t.test('a page that loads by itself leaves the keyboard in the window; Ctrl+3 in it still switches focus', async () => {
+  await t.test('a page that loads by itself leaves the keyboard in the window; Ctrl+3 in it still switches focus', async (k) => {
     const focused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.isFocused());
-    // Another test file's window on the same display can take the keyboard from the whole window: that says nothing of the page, so try again.
+    // Another test file's window on the same display can take the keyboard from the whole window: that says nothing of the page, so try again, and say so when no try had it throughout.
     const away = () => app.evaluate(({ BrowserWindow }) => !BrowserWindow.getAllWindows()[0].isFocused());
     for (let left = 3; ; left--) {
+      if (left < 0) return k.skip('another window on this display kept the keyboard');
       await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.focus(); w.webContents.focus(); });
       await until(focused, 'the window did not take the keyboard');
+      if (await away()) { await page.waitForTimeout(500); continue; }
       await ask({ ...at, reload: true });
       await until(async () => (await view())?.url === origin + '/', 'the page did not load');
       await page.waitForTimeout(500);
-      if (left && await away()) continue;
-      assert.ok(await focused() || await away(), 'the page took the keyboard'); break;
+      if (await away()) continue;
+      assert.equal(await focused(), true, 'the page took the keyboard'); break;
     }
     await page.evaluate(() => { window.__focus = []; window.p9.onFocus(f => window.__focus.push(f)); });
     await app.evaluate(({ webContents }, o) => { const c = webContents.getAllWebContents().find(w => w.getURL().startsWith(o)); c.focus(); c.sendInputEvent({ type: 'keyDown', keyCode: '3', modifiers: ['control'] }); }, origin);

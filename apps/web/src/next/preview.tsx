@@ -15,15 +15,20 @@ import { panelTabs } from "./panel-tabs.mjs"
 
 export type PreviewAt = { url: string; name: string }
 type Ask = { url: string | null } | { visible: boolean; url?: string; x?: number; y?: number; width?: number; height?: number; reload?: boolean; macro?: boolean; on?: string | null }
-const bridge = () => (window as unknown as { p9?: { preview?: (p: Ask) => Promise<{ error?: string; on?: string } | undefined> } }).p9?.preview
+const bridge = () => (window as unknown as { p9?: { preview?: (p: Ask) => Promise<Answer> } }).p9?.preview
 
 // on: the machine its page was last opened on (panelTabs.openedOn).
 type Tab = { chat: string; id: string; n?: number; on?: string }
+type Answer = { error?: string; on?: string } | undefined
 const end = () => void bridge()?.({ url: null }).catch(() => {})
 // held: the tab whose page is live, shown or hidden. opened: the newest opening that has loaded; a tab only shown again
 // carries an older one (or none, after a window reload), and its page is not loaded over.
 let held: Tab | null = null, opened = 0
-panelTabs.subscribe(() => { if (held && !panelTabs.of(held.chat).tabs.some((t: { id: string }) => t.id === held!.id)) { held = null; end() } })
+const kept = (tab: Tab): Tab | undefined => panelTabs.of(tab.chat).tabs.find((t: { id: string }) => t.id === tab.id)
+const drop = () => { if (held && !kept(held)) { held = null; end() } }
+panelTabs.subscribe(drop)
+// Tabs whose page is still being opened: one shown again meanwhile waits for that answer, which says its machine.
+const opening = new Map<string, Promise<Answer>>()
 
 /** tab: the side panel's tab it is drawn in; without one, the card, whose page ends with it. */
 function usePreview(at: { url: string }, tab?: Tab) {
@@ -39,16 +44,29 @@ function usePreview(at: { url: string }, tab?: Tab) {
     // null for a tab that comes back by itself without one.
     const macro = !tab || !/^preview:https?:/.test(tab.id)
     let sent = "", live = true, reload = !tab || reloads > 0 || (tab.n ?? 0) > opened
-    let on = reload ? undefined : tab!.on ?? null
-    const stop = watchPlace(el, () => {
+    let on: string | null | undefined, stop = () => {}
+    const key0 = tab ? tab.chat + " " + tab.id : "", first = reload ? undefined : opening.get(key0)
+    const start = () => { on = reload ? undefined : kept(tab!)?.on ?? null; stop = watchPlace(el, () => {
       const { visible, ...where } = placeOf(el)
       const p: Ask = visible ? { visible, url: at.url, macro, ...where, ...(reload && { reload }) } : { visible }
       const key = JSON.stringify(p)
       if (key === sent) return // a redraw that moved nothing asks nothing
       sent = reload ? "" : key
+      const loads = reload, was = held
       if (visible) { reload = false; held = tab ?? null; opened = Math.max(opened, tab?.n ?? 0) }
-      ask(visible && on !== undefined ? { ...p, on } : p).then((a) => a, () => ({ error: "preview-url-refused" })).then((a: { error?: string; on?: string } | undefined) => { if (a?.on !== undefined) on = a.on; if (tab && a?.on !== undefined) panelTabs.openedOn(tab.chat, tab.id, a.on); if (live && a?.error) setError(a.error) })
-    })
+      const answer: Promise<Answer> = ask(visible && on !== undefined ? { ...p, on } : p).then((a) => a, () => ({ error: "preview-url-refused" })).then((a: Answer) => {
+        if (opening.get(key0) === answer) opening.delete(key0)
+        if (a?.on !== undefined) on = a.on
+        if (tab && a?.on !== undefined) panelTabs.openedOn(tab.chat, tab.id, a.on)
+        // Refused, so the live page is still the one of the tab that had it.
+        if (tab && a?.error === "preview-moved" && held === tab) { held = was; drop() }
+        if (live && a?.error) setError(a.error)
+        return a
+      })
+      if (tab && visible && loads) opening.set(key0, answer)
+    }) }
+    if (first) void first.then((a) => { if (live) { if (a?.error) setError(a.error); else start() } })
+    else start()
     return () => {
       live = false; stop()
       if (!tab || held) void ask({ visible: false }).catch(() => {}) // a closed tab's page has already ended
