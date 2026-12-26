@@ -1278,15 +1278,21 @@ test('/next live: a streaming code block never gets shorter as it folds, stays o
     await block.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 15000 });
     const seen = await page.evaluate(() => window.heights);
     assert.equal(seen.length, 1, `${is}: a finished block is drawn folded at once (${seen})`);
+    const shots = async (name) => {
+      if (!process.env.GITHUB_ACTIONS) for (const theme of ['dark', 'light']) {
+        await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+        await page.waitForTimeout(500);
+        console.log(`P9_SHOT ${name}-${theme} ` + (await page.screenshot()).toString('base64'));
+      }
+    };
+    if (say === 'desktop') await shots(`fold-desktop-${kind.split(' ')[0]}`); // before the Copy click, which scrolls up to the button
     await block.locator('[data-slot="code-block-copy-button"]').click();
     await block.locator('[data-slot="code-block-copy-button"][aria-label="Copied"]').waitFor();
     assert.equal(await page.evaluate(() => window.__copied), piece.repeat(count).replace(/\n$/, ''), `${is}: Copy on the folded block takes all of it`);
     if (say === 'phone' && kind === 'one long line') {
-      if (!process.env.GITHUB_ACTIONS) for (const [name, height] of [['fold-phone', 844], ['fold-phone-keyboard', 508]]) {
+      for (const [name, height] of [['fold-phone', 844], ['fold-phone-keyboard', 508]]) {
         await page.setViewportSize({ width: 390, height });
-        await page.evaluate(() => document.documentElement.classList.add('dark'));
-        await page.waitForTimeout(500);
-        console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64'));
+        await shots(name);
       }
       await page.setViewportSize({ width: 1900, height: 900 });
       await more.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
@@ -1294,11 +1300,6 @@ test('/next live: a streaming code block never gets shorter as it folds, stays o
       assert.equal(await more.count() > 0, rows > 16, `a wider window counts the rows again (${rows})`);
       await page.setViewportSize({ width: 390, height: 844 });
       await more.waitFor({ timeout: 5000 });
-    }
-    if (say === 'desktop' && !process.env.GITHUB_ACTIONS) {
-      await page.evaluate(() => document.documentElement.classList.add('dark'));
-      await page.waitForTimeout(500);
-      console.log(`P9_SHOT fold-desktop-${kind.split(' ')[0]} ` + (await page.screenshot()).toString('base64'));
     }
     assert.deepEqual(errors, []);
     await page.close();
