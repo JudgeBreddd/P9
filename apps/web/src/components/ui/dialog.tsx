@@ -8,7 +8,7 @@ import { XIcon } from "lucide-react"
 const Closing = React.createContext(false)
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  // A window drawn already open and taken away while open (`{at && <Dialog open>}`) never closes, so its own return of the
+  // A window drawn as `{at && <Dialog open>}` is taken away while it is open and never closes, so its own return of the
   // focus does not run: the keyboard goes back to where it was, unless something else has it by then.
   const [from] = React.useState(() => (props.open ? (document.activeElement as HTMLElement | null) : null))
   React.useEffect(() => () => {

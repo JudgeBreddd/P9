@@ -291,7 +291,7 @@
       "source": "_engine/registry/ui/dialog.tsx",
       "target": "src/components/ui/dialog.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "f024035b4fac9f2a5e2c29c8cca3a00843e3990205eaeef2cd1431d5e27ba2d7",
+      "sha256": "17642b82925d14f4357519d56cd91e378f35e1c7e0164976eb23e8f9527da4fe",
       "origin": "shadcn/base-nova/dialog",
       "customizations": "No longer matches source at commit: windows fade with no zoom, keep their content, inert, while they close, and give the focus back when taken away while open. Not in DUWOP yet; carry over."
     },
