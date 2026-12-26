@@ -1192,6 +1192,9 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   that chat as the person's own queued message, unmarked, with no agent lock check and no place under Workers; an
   archived chat or a closed sprint's chat does not send it, and a closed sprint takes no new or resumed one. The card
   lists the agent's schedules beside the person's and may pause, resume or remove them, never change their text or time.
+  The Library page reads every chat's schedules (`GET /schedules`) and has Run now (`POST /schedules/:sid/run`), behind the
+  same sign-in, CSRF and op ledger. Run now sends one of the person's own, or a scheduled job, through the same send and
+  checks as its timed run; an agent's own is refused. No tool reaches either route.
 - **Going on after a usage limit.** With the user's switch on (`POST /limit-resume`, off by default), a chat its plan's usage
   limit stopped gets one message when that usage resets. No tool turns the switch on, and no agent can arm, move or send
   a resume; `POST /chat/:id/limit` (now, at the reset, don't) takes the desktop's own sign-in or a paired phone's, like Send.
