@@ -81,6 +81,7 @@ import { CHAT_DRAG, SidebarFooter, SidebarNav, type SidebarFooterAction, type Up
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tag } from "@/components/ui/tag"
 import { Textarea } from "@/components/ui/textarea"
+import { CodeView } from "@/components/ui/code-view"
 import { StepGroup, type Step } from "@/components/ui/tool-steps"
 import { KeepPlace, LaneLine } from "./lane-line"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -132,7 +133,6 @@ import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
 import { onCodeColours, codeColoursVersion } from "../code-colours.mjs"
-const CodeView = lazy(() => import("@/components/ui/code-view"), "CodeView")
 import { KIND_NAMES } from "../artifact.mjs"
 import { commands } from "../commands.mjs"
 const GoalBar = lazy(() => import("@/components/ui/goal-bar"), "GoalBar")
@@ -388,7 +388,7 @@ function Markdown({ text, chat, github }: { text: string; chat?: string; github?
     <div data-part data-md>
       {parts.map((p: any, i: number) => p.html === undefined
         ? p.lang === "web-page" && p.closed ? <React.Suspense key={i} fallback={null}><WebOffer text={p.code} /></React.Suspense>
-        : <React.Suspense key={i} fallback={<pre className="my-2 overflow-x-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">{p.code}</pre>}><CodeView code={p.code} language={p.lang} closed={p.closed} className="my-2" /></React.Suspense>
+        : <CodeView key={i} code={p.code} language={p.lang} closed={p.closed} className="my-2" />
         : <div key={i} data-run className="contents" dangerouslySetInnerHTML={{ __html: p.html }} />)}
     </div>
   )
