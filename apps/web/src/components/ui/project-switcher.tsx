@@ -52,7 +52,7 @@ function OpenPage({ id, name, onOpen }: { id: string; name: string; onOpen: () =
       onClick={onOpen}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") e.stopPropagation() // the list would pick the row
-        else if (!e.ctrlKey && !e.altKey && !e.metaKey && !["Tab", "Shift", "Escape", "Control", "Alt", "Meta"].includes(e.key)) e.currentTarget.closest("[cmdk-root]")?.querySelector("input")?.focus()
+        else if (!["Tab", "Shift", "Escape", "Control", "Alt", "Meta"].includes(e.key)) e.currentTarget.closest("[cmdk-root]")?.querySelector("input")?.focus()
       }}
       className="text-muted-foreground pointer-coarse:size-11"
     >

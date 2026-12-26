@@ -124,6 +124,12 @@ test('/next: the project picker keeps its order after a search, tells two projec
   await page.keyboard.press('Control');
   await page.waitForTimeout(100);
   assert.equal(await on(), 'project-open-page', 'Ctrl alone leaves the button focused');
+  // Ctrl+P moves the list too, so focus goes back to the search box, never left on a row that is no longer lit.
+  await page.keyboard.press('Control+p');
+  await until(lit, [3], 'Ctrl+P moves up one row');
+  assert.equal(await search.evaluate((el) => document.activeElement === el), true, 'and the search box has focus');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Tab');
+  await until(on, 'project-open-page', 'Tab goes to the button again');
   await page.keyboard.press('Enter');
   await page.locator('[data-slot="project-page"]').getByText('Text of p3', { exact: true }).waitFor();
 
