@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { createFleetSettings } from '../apps/server/fleet-settings.mjs';
+import { createFleetSettings, fleetList } from '../apps/server/fleet-settings.mjs';
 import { createProfiles } from '../apps/server/profiles.mjs';
 import { startPeer, restartPeer, linkPeers } from './link-peers.mjs';
 import { stopChild } from './helpers.mjs';
@@ -61,6 +61,31 @@ test('a setting an older P9 does not know is kept and passed on', () => {
   const a = machine('a', { later: 3 }), b = machine('b', {}), c = machine('c', { later: 1 });
   a.fleet.turn(true); sync(a, b); sync(b, c);
   assert.equal(c.values.later, 3);
+});
+
+test('a setting this P9 learns in an update takes the shared value, not its own default over everyone', () => {
+  const a = machine('a', { later: 3 }), b = machine('b', {});
+  a.fleet.turn(true); sync(a, b);
+  b.clock = 5000; b.values.later = 1; b.fleet.scan(); sync(b, a);
+  assert.deepEqual([a.values.later, b.values.later], [3, 3]);
+  b.values.later = 4; sync(b, a);
+  assert.equal(a.values.later, 4, 'and a change made there later counts');
+});
+
+test('a new link between a machine that is on and one that was turned off later: on, for both and those behind them', () => {
+  const a = machine('a', { idle: 1 }), b = machine('b', { idle: 2 }), c = machine('c', { idle: 3 });
+  a.fleet.turn(true);
+  b.clock = c.clock = 2000; b.fleet.turn(true); sync(b, c); b.fleet.turn(false); sync(b, c);
+  a.clock = b.clock = c.clock = 3000; a.fleet.linked(); b.fleet.linked();
+  sync(b, a); sync(a, b); sync(b, c);
+  assert.deepEqual([a, b, c].map((m) => [m.fleet.on(), m.values.idle]), [[true, 1], [true, 1], [true, 1]]);
+});
+
+test('a time Settings does not offer is refused', () => {
+  const set = [], keep = (v) => set.push(v);
+  const list = fleetList({ db: null, chat: { notices: () => ({}), newChatDefaults: () => ({}), setArchiveAfter: keep, setDeleteAfter: keep, setStopAfter: keep } });
+  for (const key of ['archive-after', 'delete-after', 'stop-after']) { assert.throws(() => list.find(key).set(1), /setting-refused/); list.find(key).set(0); }
+  assert.deepEqual(set, [0, 0, 0]);
 });
 
 test('a malformed or far-future row changes nothing', () => {

@@ -986,6 +986,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const loadProfiles = async () => { for (;;) { const r = await call('profiles', {}); if (stopped) return;
     if (r?.status === 200 && Array.isArray(r.body?.profiles)) { profiles = r.body.profiles; emit(); return; }
     if (r?.status && r.status < 500 && r.body?.error !== 'outcome-unknown') return; await pause(3000); } };
+  const onShared = () => void loadProfiles(); // another machine may have changed them (fleet-window.ts)
+  if (!peer) globalThis.addEventListener?.('p9:shared', onShared);
   // An empty chat's change to another agent, profile, folder or project: a new chat is made where it was and the empty
   // one goes (switch-store.mjs replace, which says how). Its start is here, in the click's own tick, so a message sent
   // meanwhile waits in the box and a second pick starts nothing; the rest loads with the switch. created: a create
@@ -1789,7 +1791,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // The saved New chats defaults, read once so the menus can mark what a new chat starts on ("(Default)").
     start() { run(); call('newChatDefaults', {}).then(d => { if (!stopped && !starts && d?.status === 200 && d.body && typeof d.body === 'object') { starts = d.body; emit(); } }, () => {}); return this; },
-    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('storage', onMarks); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
+    stop() { stopped = true; newWait?.res(null); newWait = null; card.stop(); globalThis.removeEventListener?.('hashchange', onHash); globalThis.removeEventListener?.('storage', onMarks); globalThis.removeEventListener?.('focus', onFocus); globalThis.removeEventListener?.('p9:front', readFront); globalThis.removeEventListener?.('p9:next-message', readGuesses); globalThis.removeEventListener?.('online', onWake); globalThis.removeEventListener?.('p9-new-chat-defaults', onStarts); globalThis.removeEventListener?.('p9:shared', onShared); globalThis.removeEventListener?.('online', drainAll); globalThis.removeEventListener?.('offline', onOffline); globalThis.document?.removeEventListener?.('visibilitychange', onWake); wake?.(WOKE); },
   };
 }
 // The sentence around a pick at [at, at + n) of a reply's text: what is before it back to the last sentence end (or the

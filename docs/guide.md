@@ -391,6 +391,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 **Same settings on all my machines** (off until you turn it on) appears once a machine is linked. Turned on, your other machines take the settings of the one you turned it on at. After that, a setting changed on any of them changes on all: online ones within seconds, one that was off when it is back.
 
 - **What follows:** how agents work and how P9 behaves, for example Security, New chats start in, prompts, notices, times to archive, delete and stop, the Git writer, your name, the focus modes and **Nightly builds**. A provider profile follows without its key: type the key on each machine.
+- **Archived chats:** the delete time follows too, so a machine that kept its archived chats longer deletes the older ones. The question before it turns on says after how many days.
 - **What stays:** settings that say **This machine only** or **This screen only**, such as the memory limit and the theme. Your skills, scripts, Bento files and favourite models stay too.
 - **Changed on two machines while they were apart?** The newest change wins.
 - **A model or agent one machine doesn't have?** That machine keeps what it can use, and takes the shared setting once it has it.
@@ -508,10 +509,10 @@ Four switches in one group, on the desktop and on a paired phone. The defaults a
 
 - **Agent lock** (off by default): agents can read and answer but cannot edit files or run anything that asks permission. See [Agent lock](#agent-lock).
 - **File protection** (on by default): the editor cannot open or change secrets, `.env` files, `_private`, `.git` or P9's own files. See [File protection](#file-protection). Turning it off asks first.
-- **Warn before Full access and Bypass permissions** (on by default): a red warning before a chat switches to one of those modes. This is stored on the device you change it on.
+- **Warn before Full access and Bypass permissions** (on by default): a red warning before a chat switches to one of those modes. This is stored on the device you change it on, unless your machines [share settings](#your-machines).
 - **Unrestricted mode**: turns the lock, File protection and the warnings off in one step, and makes new chats started on this device start in Codex Full access and Claude Bypass permissions. It asks once. Turning it off puts File protection and the warnings back on and removes those two start modes (a mode you picked by hand stays); the lock stays off. While it is on, Dev Focus and Bento may open any folder, including your home folder and `/` (P9's own state and recovery folders stay closed); a folder outside the workspace asks **Trust this folder?** with **Don't ask again** (remembered per machine, this computer or each remote, and only while the mode is on); and the `p9` tools `run_script`, `answer_needs_you` and `allow_folder` run without asking in the chat.
 
-The lock and File protection belong to P9, so one setting covers the desktop and every phone. The warnings and the start modes belong to the device.
+The lock and File protection belong to P9, so one setting covers the desktop and every phone. The warnings and the start modes belong to the device, unless **Same settings on all my machines** is on: then all of these are the same on every linked machine.
 
 ### Bento files
 

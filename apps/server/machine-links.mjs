@@ -192,6 +192,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       db.prepare(`INSERT INTO machine_links (machine_id, name, origin, outbound_token, inbound_hash, state, created, updated) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`).run(
         machineId, name, origin ?? null, outboundToken ?? null, inboundHash ?? null, t, t);
     }
+    fleet?.linked();
     return db.prepare('SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE machine_id = ?').get(machineId);
   }
 
@@ -233,7 +234,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     if (typeof res.body?.name === 'string' && NAME.test(res.body.name) && res.body.name !== row.name) {
       db.prepare('UPDATE machine_links SET name = ?, updated = ? WHERE machine_id = ?').run(res.body.name, now(), row.machine_id);
     }
-    if (applied + received(res.body) > 0) void broadcastSync(row.machine_id);
+    // Unlinked while this was out: its settings are no longer taken.
+    const news = isLinkActive(row.machine_id) ? received(res.body) : 0;
+    if (applied + news > 0) void broadcastSync(row.machine_id);
     return { ok: true, status: 200 };
   }
 

@@ -8,6 +8,10 @@
 // `seen`: it is passed on as it is, and tried again at each round.
 // Order: the row is written before the setting. A stop in between leaves seen behind value, which the next round applies.
 // A new setting belongs in fleetList below unless it describes one machine or one screen; its PR then says why.
+import { ARCHIVE_HOURS } from './auto-archive.mjs';
+import { STOP_MINUTES } from './idle-stop.mjs';
+import { DELETE_DAYS } from './retention.mjs';
+
 const SWITCH = 'switch', DAY = 86_400_000;
 const KEY = /^[a-z][\w:.-]{0,119}$/i, BY = /^[\w-]{1,64}$/;
 const VALUE_MAX = 130_000, UNKNOWN_MAX = 32_000; // one value; all the values of settings this P9 does not know
@@ -34,7 +38,7 @@ export function createFleetSettings({ db, self, keys, find, changed = () => {}, 
     for (const key of new Set([...keys(), ...had.keys()])) {
       if (key === SWITCH) continue;
       const value = read(key), was = had.get(key);
-      if (value === undefined || value.length > VALUE_MAX || (was && value === was.seen)) continue;
+      if (value === undefined || value.length > VALUE_MAX || (was && (value === was.seen || was.seen === null))) continue; // seen null: never applied here, so no edit of it either
       put(key, value, was ? stamp(was.at) : first, self(), value);
       found++;
     }
@@ -102,6 +106,8 @@ export function createFleetSettings({ db, self, keys, find, changed = () => {}, 
       changed();
       return { status: 200, on: value };
     },
+    // A new link: a switch that is on counts as pressed now, so one turned off earlier on the other side does not end it.
+    linked() { if (on()) put(SWITCH, 'true', stamp(row(SWITCH).at), self(), null); },
     // The last link is gone: nothing to share with, and a machine linked later starts from off.
     reset() { if (!row(SWITCH)) return; db.prepare('DELETE FROM fleet_settings').run(); changed(); },
   };
@@ -124,7 +130,7 @@ export function fleetList({ db, chat, asks, limitResume, prWake, protection, pro
   const write = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
   const ok = (test, set) => (v) => { if (!test(v)) throw new Error('setting-refused'); return set(v); };
   const shown = (key) => ({ get: () => pref(key) !== 'off', set: ok(bool, (v) => write(key, v ? 'on' : 'off')) }); // on unless hidden
-  const count = (v) => Number.isInteger(v) && v >= 0;
+  const offered = (list) => (v) => list.includes(v);
   const fixed = {
     'agent-lock': { get: () => chat.lock().on, set: ok(bool, (v) => { void Promise.resolve(chat.setLock({ on: v })).catch(() => {}); }) },
     'file-protection': { get: protection, set: ok(bool, protect) },
@@ -142,9 +148,9 @@ export function fleetList({ db, chat, asks, limitResume, prWake, protection, pro
     'git-style': { get: () => chat.gitWriter().style, set: (v) => chat.setGitWriter({ style: v }) },
     'git-writer': { get: () => { const { style, ...who } = chat.gitWriter(); return who; }, set: (v) => chat.setGitWriter({ provider: v.provider, model: v.model, effort: v.effort }) },
     // The checks of these run at their own times, not at once as after a press in Settings.
-    'archive-after': { get: () => chat.archiveAfter(), set: ok(count, (v) => chat.setArchiveAfter(v)) },
-    'delete-after': { get: () => chat.deleteAfter(), set: ok(count, (v) => chat.setDeleteAfter(v)) },
-    'stop-after': { get: () => chat.stopAfter(), set: ok(count, (v) => chat.setStopAfter(v)) },
+    'archive-after': { get: () => chat.archiveAfter(), set: ok(offered(ARCHIVE_HOURS), (v) => chat.setArchiveAfter(v)) },
+    'delete-after': { get: () => chat.deleteAfter(), set: ok(offered(DELETE_DAYS), (v) => chat.setDeleteAfter(v)) },
+    'stop-after': { get: () => chat.stopAfter(), set: ok(offered(STOP_MINUTES), (v) => chat.setStopAfter(v)) },
     'terminal-greeting': shown('terminal-greeting'),
     'telemetry-tab': shown('telemetry-tab'),
   };

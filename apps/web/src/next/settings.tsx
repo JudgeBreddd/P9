@@ -182,15 +182,23 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
   const [busy, setBusy] = React.useState(false)
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
   const phone = onPhone(), hasLock = phone || !!p9()?.chat, hasProtect = phone || !!p9()?.fileProtection
+  const writes = React.useRef(0) // a read that was out during a press shows nothing: the press's answer is newer
   React.useEffect(() => {
-    if (hasLock) read("lock").then((b) => setState((s) => ({ ...s, lock: onOf(b) })))
-    if (hasProtect) read("protect").then((b) => setState((s) => ({ ...s, protect: onOf(b) })))
+    const load = () => {
+      const n = writes.current, show = (key: Key) => read(key).then((b) => { if (n === writes.current) setState((s) => ({ ...s, [key]: onOf(b) ?? s[key] ?? null })) })
+      if (hasLock) void show("lock")
+      if (hasProtect) void show("protect")
+      redraw()
+    }
+    load()
+    addEventListener("p9:shared", load) // another machine changed a shared setting (fleet-window.ts)
+    return () => removeEventListener("p9:shared", load)
   }, [hasLock, hasProtect])
   // One switch: what the daemon answers is shown; a refusal or no answer keeps what was there (the old screen's rule).
   // A phone asks before protection goes off, in the desktop's warning words (on the desktop, main's own warning asks).
   const one = async (key: Key, on: boolean) => {
     if (phone && key === "protect" && !on && !confirm("Turn off file protection?\n\n" + FILE_PROTECTION_RISK)) return redraw()
-    setBusy(true)
+    setBusy(true); writes.current++
     const b = await write(key, on)
     setBusy(false)
     setState((s) => ({ ...s, [key]: onOf(b) ?? s[key] }))
@@ -200,7 +208,7 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
     if (on && freeLocked(lock ?? null, protect ?? null)) return redraw()
     // With protection already off, main's own warning never shows, so this asks once itself.
     if (on && (protect === false || phone) && !confirm("Turn on Unrestricted mode?\n\n" + SECURITY.unrestricted[1] + (phone ? OPEN_TOO_PHONE + "\n\n" + FILE_PROTECTION_RISK : OPEN_TOO))) return redraw()
-    setBusy(true)
+    setBusy(true); writes.current++
     const r = await changeFree(on, { lock, protect }, write, read)
     setState({ lock: r.state.lock, protect: r.state.protect })
     setBusy(false)

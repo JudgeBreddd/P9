@@ -444,6 +444,8 @@ enrollment mutation; a missing or different Origin is 403.
   Security switches: the agent lock, File protection, the warnings, the link question and the mode new chats start in.
   So a linked machine can loosen these here. That is inside the trust zone above (code running as you on one machine can
   already get a session on the other), but it now happens with no session here, so link only machines you trust alike.
+  - The time to delete archived chats is shared too, so turning the switch on can delete older ones on another machine. The
+    question before it says after how many days.
   - The switch travels too: a linked machine can turn it on or off here. In P9's screens only this machine's own window
     or a phone signed in to it can press it; a window signed in through a linked machine is refused.
   - What crosses is a fixed list of keys in `apps/server/fleet-settings.mjs`. Each value goes through the same checks as
@@ -2673,7 +2675,7 @@ answers whichever screen the window loaded (https or http only).
 - **Pull request marks.** The pull request view marks likely personal info (home folders, email addresses, private network
   addresses, phone numbers, keys and your own words) in its description, comments and the diff's added lines. It is a
   hint, never a promise: it blocks nothing and says "It can miss things", and what was cut or not read is named as not
-  checked. The check runs in the page. Your words are kept on this machine (prefs `pr-words`, `GET`/`POST /pr-words`,
+  checked. The check runs in the page. Your words are kept on this machine, and on your linked machines while they share settings (prefs `pr-words`, `GET`/`POST /pr-words`,
   desktop and phone, at most 5,000 characters): no agent tool reads them, no log has them and GitHub is never sent them.
   Dismiss stops one mark counting in that pull request, on every device that opens this P9. P9 keeps only a SHA-256 of the mark and
   its whole line (prefs `pr-dismissed:<repo>#<number>`, `GET`/`POST /pr-dismissed`, the newest 2,000), so a changed line

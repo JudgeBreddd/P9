@@ -418,7 +418,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const prWake = createPrWake({ db: ledger.db, chat, link: chat.macroLink, find: prReview.find, gate: (id) => mcp.ownerAsks?.gate(id, true) ?? null, askOpen: (id) => Boolean(mcp.ownerAsks?.unanswered(id)) });
   mcp.ownerAsks?.onAnswered((id) => prWake.along(id));
   // Same settings on all my machines (fleet-settings.mjs): carried by the links' own sync, both ways.
-  let fleetTurn = 0; // counts up at each change another machine made here, so an open window reads its settings again
+  let fleetTurn = Date.now(); // counts up at each change another machine made here, so an open window reads its settings again; from the clock, so no start of P9 repeats a count
   const fleetHas = fleetList({ db: ledger.db, chat, asks: () => mcp.ownerAsks, limitResume: () => mcp.limitResume, prWake, protection: () => protection(), protect: (on) => protect(on) });
   const fleet = createFleetSettings({ db: ledger.db, self: () => machine.read().id, keys: fleetHas.keys, find: fleetHas.find, changed: () => { fleetTurn++; chat.wakeAll(); } });
   links.shareSettings(fleet);

@@ -31,30 +31,35 @@ const take = (key: string, v: any): unknown => key === "name" || key === "focus"
   : key === "ask-links" ? keep("p9-link-ok", !v && "1")
   : keep(START + key.slice(MODE.length), v)
 
-// press: the user turns the switch on here, so what this page has goes to the daemon first, whatever that had.
+// press: the user turns the switch on here. In the computer's own window what this page has goes to the daemon first,
+// whatever that had; a phone takes the daemon's, which are the computer's.
 async function look(press = false) {
   const [now, starts] = await Promise.all([ownCall("machineLink", { settings: null }), ownCall("newChatDefaults", {})])
   if (now?.status !== 200 || !now.body?.window) return false
   const on = press || now.body.on === true
   if (!on && !p9()?.chat) { localStorage.removeItem(SEEN); return true }
-  const own = await mine(on), seen = asIs(localStorage.getItem(SEEN)), window_: Values = {}, set: Record<string, { mode: string }> = {}
+  // Modes are not told while off, so one seen before would make a pick made meanwhile look like an edit once it is on again.
+  const seen = Object.fromEntries(Object.entries(asIs(localStorage.getItem(SEEN))).filter(([key]) => on || !key.startsWith(MODE)))
+  const own = await mine(on), taken: string[] = [], window_: Values = {}, set: Record<string, { mode: string }> = {}
   const theirs: Values = { ...now.body.window }
   if (starts?.status === 200) for (const a of Object.keys(modes)) theirs[MODE + a] = starts.body?.[a]?.mode ?? ""
   for (const [key, v] of Object.entries(own)) {
     const isMode = key.startsWith(MODE), was = seen[key]
     if (isMode && starts?.status !== 200) { delete own[key]; continue }
     if (text(v) === text(theirs[key])) continue
-    if (!on || theirs[key] === undefined || (press && !(isMode && v === "")) || (was !== undefined && text(was) !== text(v))) {
+    if (!on || theirs[key] === undefined || (press && p9()?.chat && !(isMode && v === "")) || (was !== undefined && text(was) !== text(v))) {
       if (isMode) set[key.slice(MODE.length)] = { mode: v as string }; else window_[key] = v
-    } else await take(key, theirs[key])
+    } else { await take(key, theirs[key]); taken.push(key) }
   }
   const sent = await Promise.all([Object.keys(window_).length ? ownCall("machineLink", { window: window_ }) : null, Object.keys(set).length ? ownCall("newChatDefaults", { set }) : null])
   if (sent.some((r) => r && r.status !== 200)) return false
-  // Read again, not what was asked for: a value this page could not take is then no edit of its own.
-  localStorage.setItem(SEEN, text({ ...seen, ...await mine(on) }))
+  // What was sent, so an edit made meanwhile is still one. A taken value is read again: one this page could not take is no edit.
+  const after = taken.length ? await mine(on) : {}
+  for (const key of taken) own[key] = after[key]
+  localStorage.setItem(SEEN, text({ ...seen, ...own }))
   // The open chats' menus and buttons show what the daemon has.
   if (on && starts?.status === 200) dispatchEvent(new CustomEvent("p9-new-chat-defaults", { detail: sent[1]?.body ?? starts.body }))
-  if (on) for (const name of ["p9:front", "p9:next-message"]) dispatchEvent(new Event(name))
+  if (on) for (const name of ["p9:front", "p9:next-message", "p9:shared"]) dispatchEvent(new Event(name))
   return true
 }
 
