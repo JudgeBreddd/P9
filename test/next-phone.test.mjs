@@ -1691,16 +1691,40 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
   await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'Garden', null, { timeout: 10000 });
   await pop.waitFor({ state: 'detached' }); await drawer.waitFor({ state: 'detached' });
   assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Garden', 'the header names the project');
-  // The hint under the name has to fit beside New chat and Done: a one-line box cuts what does not.
+  // Nothing on the page is cut off: both hints fit their one-line boxes, and a description wraps to be read in full.
+  const about = page.getByLabel('What it is about'), line = 'Plans and notes for the vegetable garden, the compost bins and what to plant after the last frost';
+  const hint = (label) => page.getByLabel(label, { exact: true }).evaluate((el) => {
+    const c = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
+    g.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+    return { text: el.placeholder, needs: Math.ceil(g.measureText(el.placeholder).width), has: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) };
+  });
+  const cut = [];
   for (const width of [360, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    const hint = await page.getByLabel('What it is about').evaluate((el) => {
-      const c = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
-      g.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
-      return { text: el.placeholder, needs: Math.ceil(g.measureText(el.placeholder).width), has: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) };
-    });
-    assert.ok(hint.text && hint.needs <= hint.has, `the hint under the name fits at ${width}: ${JSON.stringify(hint)}`);
+    for (const label of ['What it is about', 'Skill folder']) { const h = await hint(label); if (!h.text || h.needs > h.has) cut.push({ width, label, ...h }); }
   }
+  await about.tap();
+  await about.fill(line.replace(', the', ',\nthe')); // pasted on two lines: saved as one
+  await about.press('Enter');
+  assert.equal(await about.evaluate((el) => document.activeElement === el), false, 'Enter saves and leaves the box');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const d = await about.evaluate((el) => ({ text: el.value, wide: el.scrollWidth - el.clientWidth, tall: el.scrollHeight - el.clientHeight }));
+    if (d.text !== line || d.wide > 0 || d.tall > 0) cut.push({ width, label: 'the description', ...d });
+  }
+  assert.deepEqual(cut, [], 'nothing is cut off at 360 or 390');
+  // A refused save says so under the description, on the screen, and puts the saved text back.
+  await page.setViewportSize({ width: 360, height: 844 });
+  await page.route('**/projects/' + id, (r) => r.request().method() === 'GET' ? r.fallback() : r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"request-refused"}' }));
+  await about.fill('Not kept');
+  await about.press('Enter');
+  const note = page.locator('[data-slot="project-page"] [role="status"]').filter({ hasText: 'Not saved' });
+  await note.waitFor({ timeout: 10000 });
+  const at = await note.boundingBox(), box = await about.boundingBox();
+  assert.ok(at.x >= 0 && at.x + at.width <= 360 && at.y >= box.y + box.height, 'the note is under the description, on the screen: ' + JSON.stringify({ at, box }));
+  assert.equal(await about.inputValue(), line, 'the saved text is back');
+  await page.unroute('**/projects/' + id);
+  await page.setViewportSize({ width: 390, height: 844 });
   const pj = page.locator('[data-slot="project-page"] section[aria-labelledby="pj-instr"]');
   await pj.getByRole('button', { name: 'Edit', exact: true }).tap();
   await pj.getByRole('textbox', { name: 'Instructions' }).fill('Water at dawn.');
@@ -1709,6 +1733,7 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
   for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `project-page-phone-${dark ? 'dark' : 'light'}`); }
   const now = (await server.desk('/projects/' + id)).body.project;
   assert.equal(now?.instructions, 'Water at dawn.', 'the daemon has the text');
+  assert.equal(now?.about, line, 'and the description');
   assert.equal((await server.desk('/chat')).body.conversations.length, 0, 'no chat was made');
   assert.deepEqual(errors, []);
 });
