@@ -49,9 +49,9 @@ test('Windows full name: read from net user; a blank or missing one gives the lo
   assert.equal(windowsFullName(''), '');
 });
 
-// E3: Mission Control "Fix with Claude" and a first chat prompt wait for the agent to start (up to 45 s, chat.mjs START_MS); the
+// E3: Mission Control "Fix with Claude", a first chat prompt and a schedule's Run now wait for the agent to start (up to 45 s, chat.mjs START_MS); the
 // other daemon calls keep 10 s. A slow daemon here answers after 400 ms, so a 100 ms limit fails and a 3 s limit succeeds.
-test('daemonRequest: the timeout is the caller\'s; main.mjs gives only Fix and the chat prompt the agent-start wait', async (t) => {
+test('daemonRequest: the timeout is the caller\'s; main.mjs gives only Fix, the chat prompt and a schedule\'s Run now the agent-start wait', async (t) => {
   const { createServer } = await import('node:http');
   const { mkdtemp, writeFile, readFile } = await import('node:fs/promises');
   const { default: os } = await import('node:os');
@@ -67,7 +67,7 @@ test('daemonRequest: the timeout is the caller\'s; main.mjs gives only Fix and t
   assert.ok(AGENT_START_MS >= 45_000 + 5_000 * 8, 'covers the 45 s start plus the mode, model and six effort settings');
   const main = await readFile(new URL('../apps/desktop/main.mjs', import.meta.url), 'utf8');
   assert.match(main, /action === 'fix' \? AGENT_START_MS/);
-  assert.match(main, /action === 'prompt' \? AGENT_START_MS/);
+  assert.match(main, /\['prompt', 'runSchedule'\]\.includes\(action\) \? AGENT_START_MS/);
   assert.match(main, /\['gitStatus', 'gitPr', 'githubArtifacts', 'githubFiles'\]\.includes\(action\)[^\n]* \? 60_000/, 'a picture the daemon is still fetching is not given up on');
   assert.equal(main.match(/AGENT_START_MS/g).length, 3, 'import plus the two routes; no other call gets the long wait');
 });
