@@ -173,7 +173,8 @@ test('a worker\'s approval: the user answers it there at tasks, and at full only
   const p = await agent(t, a);
   const made = await p.tool('open_chat', { machine: 'Bravo', text: 'hi', title: 'Asker' });
   await p.done(made.chat);
-  for (const peer of [a, b]) assert.equal((await peer.desk('/file-protection', 'POST', { on: true })).status, 200);
+  // Only bravo asks before it acts. Alpha stays Unrestricted: its user is asked all the same before a yes goes to bravo.
+  assert.equal((await b.desk('/file-protection', 'POST', { on: true })).status, 200);
   const waiting = async (text) => {
     const sent = await p.tool('send_chat', { chat: made.chat, text });
     assert.ok(!sent.error, JSON.stringify(sent));
@@ -310,8 +311,93 @@ test('the parent\'s machine is off while the worker ends and writes: each arrive
   const idB = (await b2.desk('/machine')).body.id;
   assert.equal((await a2.desk(`/machines/links/${idB}/unlink`, 'POST')).status, 200);
   await eventually('no rows', async () => [a2, b2].every((peer) => { const db = new DatabaseSync(ledgerPath(peer), { readOnly: true });
-    const n = ['link_children', 'link_outbox', 'link_workers', 'link_seen'].reduce((sum, table) => sum + db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 0); db.close(); return n === 0; }));
+    const n = ['link_children', 'link_outbox', 'link_workers', 'link_seen', 'link_kept'].reduce((sum, table) => sum + db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n, 0); db.close(); return n === 0; }));
   const row = (await rows(b2)).find((c) => c.id === made.chat);
   assert.ok(row); assert.equal(row.far, undefined);
   assert.ok(idA);
+});
+
+test('what a worker wrote still arrives: archived at once, a long note, and while its parent waits on it', async (t) => {
+  const { a, b } = await pair(t);
+  const p = await agent(t, a);
+  const open = async (title) => { const made = await p.tool('open_chat', { machine: 'Bravo', text: 'mcp', title }); assert.ok(made.chat && !made.error, JSON.stringify(made)); return { id: made.chat, ...await connect(t, b, made.chat) }; };
+  const inParent = (part) => eventually(part.slice(0, 40), async () => (await seen(a, p.conversation)).includes(part));
+
+  // A note over the length a note may have is refused with the limit, never cut.
+  const one = await open('First');
+  await p.done(one.id);
+  const long = 'n'.repeat(15_000) + ' the last words';
+  for (const [from, to] of [[p, one.id], [one, p.conversation]]) {
+    assert.ok(!(await from.tool('send_chat', { chat: to, text: long, when: 'note' })).error);
+    const no = await from.tool('send_chat', { chat: to, text: 'n'.repeat(20_001), when: 'note' });
+    assert.equal(no.error, 'request-refused'); assert.match(no.detail, /at most 20000 characters/);
+  }
+  await inParent('the last words');
+  await call(b, `/chat/${one.id}/prompt`, 'POST', { text: 'hi' });
+  await eventually('the whole note', async () => (await seen(b, one.id)).includes('the last words'));
+  await p.done(one.id);
+
+  // The end wait_chat returned is not told twice; the next one is.
+  await call(b, `/chat/${one.id}/prompt`, 'POST', { text: 'mcp' });
+  await inParent('ended its turn: mcp:');
+
+  // Its last words, and archived before they were fetched.
+  assert.ok(!(await one.tool('send_chat', { chat: p.conversation, text: 'last words of the first' })).error);
+  assert.equal((await p.tool('archive_chat', { chat: one.id })).action, 'archived');
+  await inParent('last words of the first');
+
+  // One worker is waited on and writes; the other ends meanwhile. Neither holds the other up.
+  const two = await open('Second'), three = await open('Third');
+  for (const it of [two, three]) await p.done(it.id);
+  assert.ok(!(await p.tool('send_chat', { chat: two.id, text: 'slow' })).error);
+  const waited = p.tool('wait_chat', { chat: two.id, timeoutMs: 45_000 });
+  let open_ = true; void waited.then(() => { open_ = false; });
+  await pause(500);
+  assert.ok(!(await two.tool('send_chat', { chat: p.conversation, text: 'said while waited on' })).error);
+  await call(b, `/chat/${three.id}/prompt`, 'POST', { text: 'mcp' });
+  await inParent('said while waited on');
+  await eventually('the third one\'s end', async () => /Third \(on Bravo\) ended its turn/.test(await seen(a, p.conversation)), 30_000);
+  assert.equal(open_, true, 'both arrived with the wait still open');
+  await p.tool('stop_chat', { chat: two.id });
+  await waited;
+});
+
+test('at full, a chat it did not start: never into the user\'s running turn, and only so often', async (t) => {
+  const { a, b, idA } = await pair(t);
+  const p = await agent(t, a), user = await agent(t, b);
+  assert.equal((await level(b, idA, 'full')).status, 200);
+  await call(b, `/chat/${user.conversation}/prompt`, 'POST', { text: 'slow' });
+  await eventually('its turn', async () => (await rows(b)).find((c) => c.id === user.conversation).state === 'turn');
+  const send = (when) => p.tool('send_chat', { machine: 'Bravo', chat: user.conversation, text: 'from alpha', ...(when && { when }) });
+  for (const when of [undefined, 'steer', 'now', undefined, 'queue', 'steer']) assert.match((await send(when)).sent ?? '', /^held/, String(when));
+  await pause(1500);
+  assert.equal((await rows(b)).find((c) => c.id === user.conversation).state, 'turn', 'the user\'s turn went on');
+  // The loop guard two linked chats have: then the user's word opens it again.
+  assert.equal((await send()).error, 'waiting-for-user');
+  await call(b, `/chat/${user.conversation}/cancel`, 'POST', {});
+  await eventually('idle', async () => (await rows(b)).find((c) => c.id === user.conversation).state !== 'turn');
+  assert.equal((await send()).error, 'waiting-for-user', 'its own turns do not open it');
+  await call(b, `/chat/${user.conversation}/prompt`, 'POST', { text: 'the user goes on' });
+  assert.ok(!(await send()).error);
+});
+
+test('stopping a parent stops its workers there, also one whose machine was off', async (t) => {
+  const { a, b } = await pair(t);
+  const p = await agent(t, a);
+  const made = await p.tool('open_chat', { machine: 'Bravo', text: 'slow' });
+  assert.ok(made.chat && !made.error, JSON.stringify(made));
+  const state = async (peer) => (await rows(peer)).find((c) => c.id === made.chat);
+  assert.equal((await call(a, `/chat/${p.conversation}/stop`, 'POST', { close: true })).status, 200);
+  await eventually('it is stopped', async () => (await state(b)).state === 'stopped');
+  assert.ok(!(await state(b)).archived, 'as a worker here: stopped, not archived');
+
+  const q = await agent(t, a), other = await q.tool('open_chat', { machine: 'Bravo', text: 'hi' });
+  await q.done(other.chat);
+  await stopChild(b.child);
+  assert.equal((await call(a, `/chat/${q.conversation}/stop`, 'POST', { close: true })).status, 200);
+  const marks = () => { const db = new DatabaseSync(ledgerPath(a), { readOnly: true }); const { n } = db.prepare('SELECT count(*) AS n FROM link_workers WHERE stopping = 1').get(); db.close(); return n; };
+  await pause(1500);
+  assert.equal(marks(), 1, 'kept while that machine is off');
+  await restartPeer(t, b, 'state-b2');
+  await eventually('the stop arrives', () => marks() === 0);
 });

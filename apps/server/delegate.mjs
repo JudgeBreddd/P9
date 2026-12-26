@@ -703,7 +703,7 @@ export function createDelegate({ chat, allowed, usage, github = null, links = nu
     if (no) return no;
     if (running(caller, chat.family()) + holding.get(caller).length - 1 >= MAX_CHILDREN) return tooMany(caller);
     const again = modeFor(caller, { provider, mode: null }, startMode(caller, provider, args.mode));
-    return again.error ? again : again.mode !== mode ? { error: 'not-allowed', detail: 'This chat\'s mode changed while the user was asked. Call open_chat again.' } : null;
+    return again.error ? again : again.mode !== mode ? { error: 'not-allowed', detail: 'This chat\'s mode changed while the user was asked. Call open_chat again.' } : { ceiling: again.ceiling };
   };
 
   // Start sprint (SECURITY.md § Start sprint): one press makes the lead's chat (its id is the sprint's) and, staggered,
@@ -1353,6 +1353,7 @@ export function createDelegate({ chat, allowed, usage, github = null, links = nu
     const place = mayStart(id);
     return place?.error ? { hold: place.error } : place;
   }, news: (id, words, how) => {
+    far?.limitNews(id, words, how);
     const child = chat.info(id), parent = child?.parent && chat.info(child.parent), line = `[p9] ${child?.title} ${words}`;
     if (!parent || shelved(parent.id) || !up(parent.id) || asleep(id)) return; // asleep: its sprint is closed, or closing
     // Stopped along with its parent: only the front chat's status for it changes, so its lane does not start again.
@@ -2357,12 +2358,12 @@ export function createDelegate({ chat, allowed, usage, github = null, links = nu
   // What a worker's end says to a parent on another machine (chat.settled above, for one on this machine), or null.
   const endWords = (id, ok) => {
     const limit = limitResume?.view(id);
-    if (limit) return { text: limitNews(limit), limit: true };
+    if (limit) return { text: limitNews(limit), limit: true, waiting: Boolean(limit.waiting) };
     const said = ok ? lastLine(chat.reply(id)).slice(0, 400) : '';
     return ok && NOTHING_FOR.test(said) ? null : { text: said };
   };
   far = chat.db && links ? createLinkChats({ db: chat.db, chat, links, d: { TIER, TOO_LONG, MAX_DEPTH, MAX_CHILDREN, WAIT_MS, END_HOLD_MS, WAKE_AFTER_MS, tierOf, runsIn, under, stateOf, unsettled, below, shelve, shelved, pick,
-    noRoomFor: async (provider) => noRoom((await Promise.resolve().then(() => usage?.()).catch(() => null))?.limits ?? null, provider), readPage, waitView, endWords, startFar, stillFar, allowed, up, wake, notify } }) : null;
+    noRoomFor: async (provider) => noRoom((await Promise.resolve().then(() => usage?.()).catch(() => null))?.limits ?? null, provider), readPage, waitView, endWords, startFar, stillFar, take, up, wake, notify, toLane, laneFor, NOTE_MAX, CROSS_CHAT } }) : null;
   chat.setFar?.(far);
   // A call that names a linked machine, or a chat started there, goes there; any other is this machine's own.
   const either = (tool, here) => (args, caller, signal, conversation) => {

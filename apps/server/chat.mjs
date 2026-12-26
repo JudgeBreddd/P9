@@ -1244,7 +1244,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Another chat that neither started this one nor was started by it, at any depth. Its message never enters a turn running here.
   // A front chat's back lane stands in for it, so its workers reach the lane as they would reach their lead.
   const links = createLinks({ db, chatOf: row, emit });
-  const beside = (lane, from, id = api.laneOf(lane) ?? lane) => ID.test(from ?? '') && from !== id && !links.above(id, from) && !links.above(from, id);
+  const beside = (lane, from, id = api.laneOf(lane) ?? lane) => (FAR.test(from ?? '') ? !far?.near(from, id) : ID.test(from ?? '') && from !== id && !links.above(id, from) && !links.above(from, id));
   // A chat handed to Remote Control (handoff) runs in a terminal from then on. Its newest hand-off mark says which:
   // handed-off, until the user takes it back here on purpose (prompt's takeBack writes taken-back).
   const handedOff = (id) => db.prepare("SELECT type FROM events WHERE conversation = ? AND type IN ('handed-off', 'taken-back') ORDER BY cursor DESC LIMIT 1").get(id)?.type === 'handed-off';
@@ -3786,7 +3786,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // The user's word: what linked chats sent each other counts from 0 again. Not a macro's (a hook may run it) nor the front chat's answer.
       // Past the refusals above; a turn being stopped takes nothing (turn-stopping, below), so that message links nothing.
       const halting = conversation.state === 'turn' && live.get(id)?.turn && live.get(id).halt === live.get(id).turn;
-      if (own && !halting && body.macro === undefined && !relayed.has(body)) links.word(id);
+      if (own && !halting && body.macro === undefined && !relayed.has(body)) { links.word(id); far?.word(id); }
       // A chat that is gone, archived, a back lane or this one is left out: the message goes on without that link.
       for (const other of new Set(halting ? [] : body.links ?? [])) { const it = other !== id && row(other); if (it && !it.archived && !api.hidden(other) && !api.hidden(id)) { link(id, other); links.grant(id, other); } }
       delete body.links; // once: a held or kept message is sent again from this body
@@ -4315,6 +4315,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       }
       const no = busy?.(id); if (no) return { status: 409, refused: no };
       const result = await stopConversation(id);
+      far?.stopped([id, ...started]); // and those it started on linked machines, as each answers
       if (body?.close) emit(id, 'closed');
       return { status: result === 'stopped' ? 200 : 500, result };
     },
