@@ -1654,7 +1654,7 @@ test('a phone\'s /next opens a project with no chats from the project picker by 
   await open.tap();
   await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'Garden', null, { timeout: 10000 });
   await pop.waitFor({ state: 'detached' }); await drawer.waitFor({ state: 'detached' });
-  assert.equal((await page.locator('[data-slot="chat-crumb"]').innerText()).trim(), 'Garden', 'the header names the project');
+  assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Garden', 'the header names the project');
   const pj = page.locator('[data-slot="project-page"] section[aria-labelledby="pj-instr"]');
   await pj.getByRole('button', { name: 'Edit', exact: true }).tap();
   await pj.getByRole('textbox', { name: 'Instructions' }).fill('Water at dawn.');

@@ -41,7 +41,7 @@ test('/next: a project with no chats opens its page from the picker, by mouse an
   await named('Kitchen');
   await pop.waitFor({ state: 'detached' });
   assert.match(await trigger.innerText(), /All projects/, 'the press did not also pick the row');
-  assert.equal((await page.locator('[data-slot="chat-crumb"]').innerText()).trim(), 'Kitchen', 'the header names the project, not New chat');
+  assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Kitchen', 'the header names the project, not New chat');
   await pj.getByRole('button', { name: 'Edit', exact: true }).click();
   await pj.getByRole('textbox', { name: 'Instructions' }).fill('Measure twice.');
   await pj.getByRole('button', { name: 'Save', exact: true }).click();

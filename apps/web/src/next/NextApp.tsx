@@ -3370,8 +3370,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   <PanelLeftIcon className="size-4" />
                 </Button>
               )}
-              <div data-slot="chat-crumb" className="truncate text-[13.5px] font-medium text-foreground">
-                {pageOnly ? <span>{rowProjectIcon(pageOnly.id)}{pageOnly.name}</span> : <>
+              <div className="truncate text-[13.5px] font-medium text-foreground">
+                {pageOnly ? <span data-slot="project-crumb">{rowProjectIcon(pageOnly.id)}{pageOnly.name}</span> : <>
                 {isLive && activeChat?.projectId ? (
                   <Button type="button" variant="link" size="xs" title="Open this project's page" onClick={() => { setPage(null); setProjectPage(activeChat.projectId) }} className="h-auto gap-0 p-0 text-sm font-medium text-muted-foreground hover:text-foreground">
                     {rowProjectIcon(activeChat.projectId)}{activeChat.projectName}
