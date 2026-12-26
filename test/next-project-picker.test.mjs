@@ -1,0 +1,141 @@
+// The sidebar's project picker: the button beside a project opens its page with no chat of it open, by mouse and by
+// keyboard, and picking the row still only filters. The phone's half is in next-phone.test.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openDist } from './next-live-shared.mjs';
+
+test('/next: a project with no chats opens its page from the picker, by mouse and by keyboard, and its instructions save; a row still filters', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(10000);
+  const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    const projects = ['Garden', 'Kitchen', 'Workshop'].map((name, i) => ({ id: 'p' + (i + 1), name, archived: false, work: { kind: 'p9', folder: null }, found: true, agentFiles: [], instructions: '', files: [], sprints: [] }));
+    window.saves = []; window.made = 0;
+    window.p9 = { chat: async (action, body) => {
+      const project = projects.find((p) => p.id === body?.id);
+      if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects } };
+      if (action === 'project') return { status: 200, body: { project } };
+      if (action === 'updateProject') { const { id, op, ...fields } = body; window.saves.push([id, fields]); Object.assign(project, fields); return { status: 200, body: { project } }; }
+      if (action === 'create') window.made++;
+      if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
+      return new Promise(() => {});
+    } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const trigger = page.getByRole('button', { name: 'Switch project' }), pop = page.locator('[data-slot="project-switcher-popover"]');
+  const search = page.getByRole('combobox', { name: 'Search projects' }), pj = page.locator('[data-slot="project-page"]');
+  const opens = (name) => pop.getByRole('button', { name: `Open ${name}'s page`, exact: true });
+  const named = (name) => page.waitForFunction((n) => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === n, name, { timeout: 10000 });
+  const shot = async (name) => { await page.waitForTimeout(400); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); };
+  const focused = (l) => l.evaluate((el) => new Promise((ok) => { const end = Date.now() + 5000, look = () => (document.activeElement === el || Date.now() > end ? ok(document.activeElement === el) : setTimeout(look, 30)); look(); }));
+
+  // Mouse: one button a project, none on All projects or Add project; a press opens the page and picks nothing.
+  await trigger.click({ timeout: 15000 });
+  await opens('Kitchen').waitFor();
+  assert.equal(await pop.getByRole('option').count(), 5, 'Add project, All projects and three projects');
+  assert.deepEqual(await pop.getByRole('button').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label'))), ["Open Garden's page", "Open Kitchen's page", "Open Workshop's page"], 'only projects have the button');
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(`picker-desktop-${dark ? 'dark' : 'light'}`); }
+  await opens('Kitchen').click();
+  await named('Kitchen');
+  await pop.waitFor({ state: 'detached' });
+  assert.match(await trigger.innerText(), /All projects/, 'the press did not also pick the row');
+  assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Kitchen', 'the header names the project, not New chat');
+  await pj.getByRole('button', { name: 'Edit', exact: true }).click();
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('Measure twice.');
+  await pj.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForFunction(() => window.saves.some(([id, f]) => id === 'p2' && f.instructions === 'Measure twice.'));
+  await pj.getByText('Measure twice.', { exact: true }).waitFor();
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(`project-page-desktop-${dark ? 'dark' : 'light'}`); }
+
+  // Keyboard, from the page of another project: the arrows and the search pick the row, Tab goes to its button, Enter opens.
+  await trigger.focus(); await page.keyboard.press('Enter');
+  assert.ok(await focused(search), 'the search box is ready');
+  for (const key of ['ArrowDown', 'ArrowDown', 'Tab']) await page.keyboard.press(key);
+  assert.ok(await focused(opens('Garden')), 'Tab goes to the highlighted row\'s button');
+  await page.keyboard.press('ArrowDown');
+  assert.ok(await focused(search), 'an arrow there goes on in the list');
+  await page.keyboard.press('Tab');
+  assert.ok(await focused(opens('Kitchen')), 'and it moved one row');
+  await page.keyboard.press('w');
+  assert.ok(await focused(search), 'a letter there goes on searching');
+  assert.equal(await search.inputValue(), 'w');
+  await opens('Garden').waitFor({ state: 'hidden' });
+  await page.keyboard.press('Tab');
+  assert.ok(await focused(opens('Workshop')), 'the search\'s row has its button');
+  await page.keyboard.press('Enter');
+  await named('Workshop');
+  await pop.waitFor({ state: 'detached' });
+  assert.match(await trigger.innerText(), /All projects/, 'Enter on the button did not also pick the row');
+  await trigger.focus(); await page.keyboard.press('Enter');
+  assert.ok(await focused(search));
+  for (const key of ['ArrowDown', 'ArrowDown', 'Tab', 'Space']) await page.keyboard.press(key);
+  await named('Garden');
+
+  // The row itself filters, by a click and by Enter, and leaves the page that is open alone.
+  await trigger.click();
+  await pop.getByRole('option', { name: 'Kitchen' }).click();
+  await pop.waitFor({ state: 'detached' });
+  assert.match(await trigger.innerText(), /Kitchen/);
+  await trigger.click(); assert.ok(await focused(search));
+  await search.fill('works'); await page.keyboard.press('Enter');
+  await pop.waitFor({ state: 'detached' });
+  assert.match(await trigger.innerText(), /Workshop/);
+  assert.equal(await pj.locator('[aria-label="Project name"]').inputValue(), 'Garden', 'picking a row opens no page');
+  assert.equal(await page.evaluate(() => window.made), 0, 'no chat was made');
+  assert.deepEqual(errors, []);
+});
+
+test('/next: the project picker keeps its order after a search, tells two projects of one name apart, and a page with no chat has no chat buttons', { timeout: 90000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(10000);
+  await page.addInitScript(() => {
+    const projects = ['Garden', 'Kitchen', 'Kitchen', 'Workshop'].map((name, i) => ({ id: 'p' + (i + 1), name, archived: false, work: { kind: 'p9', folder: null }, found: true, agentFiles: [], instructions: 'Text of p' + (i + 1), files: [], sprints: [] }));
+    window.p9 = { chat: async (action, body) => {
+      if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+      if (action === 'projects') return { status: 200, body: { projects } };
+      if (action === 'project') return { status: 200, body: { project: projects.find((p) => p.id === body.id) } };
+      if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 8 } };
+      if (action === 'events') return new Promise((ok) => { window.answer = (events) => ok({ status: 200, body: { events, cursor: 9 } }); });
+      return new Promise(() => {});
+    } };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const trigger = page.getByRole('button', { name: 'Switch project' }), pop = page.locator('[data-slot="project-switcher-popover"]');
+  const search = page.getByRole('combobox', { name: 'Search projects' });
+  const order = () => pop.getByRole('option').evaluateAll((all) => all.map((o) => o.textContent.trim()));
+  const lit = () => pop.locator('[role="option"][aria-selected="true"]').evaluateAll((all) => all.map((o) => [...document.querySelectorAll('[data-slot="project-switcher-popover"] [role="option"]')].indexOf(o)));
+  const until = async (read, want, why) => { let got; for (let i = 0; i < 60; i++) { got = await read(); try { assert.deepEqual(got, want); return; } catch { await page.waitForTimeout(50); } } assert.deepEqual(got, want, why); };
+  const all = ['Add project', 'All projects', 'Garden', 'Kitchen', 'Kitchen', 'Workshop'];
+  await trigger.click({ timeout: 15000 });
+  await until(order, all, 'every project shows');
+  await search.pressSequentially('ga');
+  await until(order, ['Garden'], 'the search looks at names only');
+  await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace');
+  await until(order, all, 'a cleared search puts the list back in order');
+  await until(lit, [0], 'and lights its first row');
+  // Down through the two of one name: one row at a time, and each opens its own page.
+  for (let row = 1; row <= 5; row++) { await page.keyboard.press('ArrowDown'); await until(lit, [row], `one row is lit, row ${row}`); }
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('Tab');
+  const on = () => page.evaluate(() => document.activeElement?.getAttribute('data-slot'));
+  await until(on, 'project-open-page', 'Tab goes to the button');
+  await page.keyboard.press('Control');
+  await page.waitForTimeout(100);
+  assert.equal(await on(), 'project-open-page', 'Ctrl alone leaves the button focused');
+  // Ctrl+P moves the list too, so focus goes back to the search box, never left on a row that is no longer lit.
+  await page.keyboard.press('Control+p');
+  await until(lit, [3], 'Ctrl+P moves up one row');
+  assert.equal(await search.evaluate((el) => document.activeElement === el), true, 'and the search box has focus');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Tab');
+  await until(on, 'project-open-page', 'Tab goes to the button again');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-slot="project-page"]').getByText('Text of p3', { exact: true }).waitFor();
+
+  // A chat made elsewhere arrives: the page stays, and the header has no button that acts on that chat.
+  await page.evaluate(() => window.answer([{ cursor: 9, conversation: 'c1', type: 'created', data: { provider: 'claude', title: 'Made elsewhere' }, at: Date.now() }]));
+  await page.getByText('Made elsewhere').first().waitFor();
+  assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Kitchen');
+  assert.equal(await page.locator('[data-slot="steps-button"], [data-slot="phone-button"], [data-slot="notes-button"], [data-slot="send-remote"]').count(), 0, 'no chat button beside the project\'s name');
+});

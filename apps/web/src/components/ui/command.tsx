@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Command as CommandPrimitive } from "cmdk"
+import { defaultFilter, useCommandState, Command as CommandPrimitive } from "cmdk"
 import { cn } from "@/lib/utils"
 
 import {
@@ -191,4 +191,6 @@ export {
   CommandItem,
   CommandShortcut,
   CommandSeparator,
+  defaultFilter,
+  useCommandState,
 }

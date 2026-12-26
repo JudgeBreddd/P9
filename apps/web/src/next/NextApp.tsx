@@ -2090,6 +2090,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The scroller shows the chat: Chat Focus, or Dev with the chat beside the editor. Mission (and a phone's Dev) draw their
   // page in it, and Dev without the chat hides it; either way the reader's place waits for the chat to show again.
   const chatShown = snap.focus === "dev" && !isPhone ? devChat : snap.focus === "chat"
+  // The project whose page is shown with no chat open: the header names it. An open chat keeps its header, the way back to it.
+  const pageOnly = projectPage && isLive && !page && !snap.activeChatId ? snap.projects.find((x: { id: string }) => x.id === projectPage) : undefined
   const threadShown = chatShown && !page && !projectPage // a page drawn in the scroller keeps its own place
   // An empty chat greets; on a desktop its message box waits in the middle, under the greeting.
   const { empty: emptyChat, middle: boxMiddle, greeting, dock: dockRef } = useWelcome(activeChat?.id ?? "", messageCount,
@@ -2739,6 +2741,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setMobileDrawer(null)
     showChat()
   }
+  // A project's page from the picker, the command list or the Library, with no chat of it open; over its sprint's page too.
   const openProjectPage = (id: string) => { store.setFocus("chat"); setPage(null); setSprintOpen(null); setProjectPage(id); setMobileDrawer(null) }
   const newChatFor = async (projectId: string) => {
     store.setFocus("chat"); setPage(null); setProjectPage(null)
@@ -2790,7 +2793,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
     // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
     const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
-      .map((p) => [p.name, () => { store.setFocus("chat"); setPage(null); setProjectPage(p.id) }, undefined, "Project"] as import("./command-list").Row) : []
+      .map((p) => [p.name, () => openProjectPage(p.id), undefined, "Project"] as import("./command-list").Row) : []
     return [...cmds.rows(q), ...extra, ...starts, ...macros, ...projects, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
   }
 
@@ -2876,6 +2879,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         value={snap.selectedProjectId}
         projects={snap.projects.map((p: { id: string; name: string; icon?: string; color?: string }) => (p.icon || p.color ? { id: p.id, name: p.name, icon: <ProjectIcon icon={p.icon} color={p.color} className="size-3.5 text-ring" /> } : p))}
         onValueChange={(id) => store.setSelectedProject(id)}
+        onOpenPage={isLive ? openProjectPage : undefined}
         onAddProject={
           isLive
             ? () => { setMobileDrawer(null); setNewProject(true) }
@@ -3427,6 +3431,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 </Button>
               )}
               <div className="truncate text-[13.5px] font-medium text-foreground">
+                {pageOnly ? <span data-slot="project-crumb">{rowProjectIcon(pageOnly.id)}{pageOnly.name}</span> : <>
                 {isLive && activeChat?.projectId ? (
                   <Button type="button" variant="link" size="xs" title="Open this project's page" onClick={() => { setPage(null); setProjectPage(activeChat.projectId) }} className="h-auto gap-0 p-0 text-sm font-medium text-muted-foreground hover:text-foreground">
                     {rowProjectIcon(activeChat.projectId)}{activeChat.projectName}
@@ -3437,14 +3442,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 <span className="mx-1.5 text-muted-foreground/50">/</span>
                 {activeChat?.front && <HeadsetIcon data-slot="chat-front" className="mr-1 inline size-3.5 align-[-2px] text-muted-foreground" role="img" aria-label={front?.name || undefined} />}
                 <span>{activeChat?.title ?? "New chat"}</span>
+                </>}
               </div>
               {/* A phone's narrow header keeps its room for the title: Idle is said only on a wider screen. A moved chat says where instead (away-label). */}
-              {isLive && activeChat && !activeChat.loading && !awayLine && (isDesktop || activeChat.state !== "idle") && (
+              {isLive && activeChat && !pageOnly && !activeChat.loading && !awayLine && (isDesktop || activeChat.state !== "idle") && (
                 <span data-slot="chat-state" data-state={activeChat.state} className={cn("shrink-0 text-xs", activeChat.state === "needs-review" ? "text-(--status-amber)" : activeChat.state === "running" ? "text-ring" : "text-muted-foreground")}>
                   {activeChat.state === "needs-review" ? "Waiting on you" : activeChat.state === "running" ? "Running" : activeChat.state === "stopped" ? "Stopped" : "Idle"}
                 </span>
               )}
-              {awayLine && <span data-slot="away-label" className="shrink-0 text-xs text-muted-foreground">{awayLine}</span>}
+              {awayLine && !pageOnly && <span data-slot="away-label" className="shrink-0 text-xs text-muted-foreground">{awayLine}</span>}
               {activeChat?.state === "stopped" && !isLive && (
                 <Button
                   type="button"
@@ -3456,7 +3462,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   Resume
                 </Button>
               )}
-              {isLive && activeChat?.worker && (
+              {isLive && !pageOnly && activeChat?.worker && (
                 <Button type="button" variant="ghost" size="xs" data-slot="notes-button" title="This worker's notes file, read-only" onClick={() => openNotes(activeChat)} className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   Notes
                 </Button>
@@ -3466,19 +3472,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   PRs
                 </Button>
               )}
-              {activeChat && (
+              {activeChat && !pageOnly && (
                 <Button type="button" variant="ghost" size="xs" data-slot="steps-button" aria-pressed={hideSteps} title="Shows or hides the agent's tool calls and thinking in this chat"
                   onClick={() => setHideSteps((h) => { try { localStorage.setItem("p9-hide-steps", h ? "0" : "1") } catch { /* private window */ } return !h })}
                   className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground">
                   {hideSteps ? "Show steps" : "Hide steps"}
                 </Button>
               )}
-              {isLive && activeChat && !isPhone && (
+              {isLive && !pageOnly && activeChat && !isPhone && (
                 <Button type="button" variant="ghost" size="xs" data-slot="phone-button" title="Open this chat on your phone" onClick={() => openPhone(activeChat.id)} className="h-7 shrink-0 px-2 text-[12px] text-muted-foreground hover:text-foreground">
                   Phone
                 </Button>
               )}
-              {moveView?.session && moveView.state !== "moved" && moveView.moves && !(moveView.carried && moveView.state === "moving") && (
+              {!pageOnly && moveView?.session && moveView.state !== "moved" && moveView.moves && !(moveView.carried && moveView.state === "moving") && (
                 <Button type="button" variant="ghost" size="xs" data-slot="send-remote" onClick={() => sendAway(activeChat!.id)}
                   disabled={moveView.profile || moveView.leaving || moveView.state !== "moving" && moveView.busy}
                   title={moveView.profile ? "A chat on a provider profile stays on this computer: its key is not sent to a remote" : moveView.leaving ? "Moving this chat to the remote"
