@@ -204,9 +204,10 @@ function PromptEdit({ kind, label, reach, prompt, save, max = 20000, bad, childr
       <PopoverTrigger render={<Button type="button" variant="outline" size="xs" data-slot="settings-front-prompt" data-prompt={kind} />}>
         {label}{prompt.changed && " (edited)"}
       </PopoverTrigger>
-      <PopoverContent align="start" data-slot="front-prompt-pop" className="w-[min(36rem,calc(100vw-2rem))] gap-2 p-2">
+      {/* As tall as the screen at most: the text shrinks and scrolls, so the buttons always show. */}
+      <PopoverContent align="start" data-slot="front-prompt-pop" className="max-h-(--available-height) w-[min(36rem,calc(100vw-2rem))] gap-2 overflow-y-auto p-2">
         <p className="text-xs text-muted-foreground">{reach}{prompt.changed && ' ' + FRONT.changed}</p>
-        <Textarea rows={14} value={text} maxLength={max} aria-label={label} onChange={(e) => setText(e.target.value)} className="min-h-40 font-mono text-xs" />
+        <Textarea rows={14} value={text} maxLength={max} aria-label={label} onChange={(e) => setText(e.target.value)} className="min-h-24 font-mono text-xs" />
         {wrong && <p role="alert" className="text-xs text-destructive">{wrong}</p>}
         {children}
         <div className="flex justify-end gap-1.5">

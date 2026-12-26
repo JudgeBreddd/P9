@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { restart } from './helpers.mjs';
+import { restart, versionSeen } from './helpers.mjs';
 import { boot, call, until, events, rows, pause } from './delegate-helpers.mjs';
 import { NOTES, NOTES_TEXT } from '../apps/server/chat-notes.mjs';
 
@@ -200,4 +200,52 @@ test('Chat notes: the text is the user\'s to change, never without {file}, and R
   instance.child.kill('SIGKILL'); await new Promise((r) => instance.child.once('exit', r));
   const again = await restart(t, instance, 'state-2');
   assert.equal((await call(again, '/chat-notes')).body.text, 'Kept {file}'); assert.ok((await rows(again)).some((c) => c.id === id));
+});
+
+test('Chat notes in Settings: the switch, every line as it is sent, a text without {file} refused, an edit and Reset, on a desktop and a phone width', { timeout: 240000, skip }, async (t) => {
+  const instance = await start(t), { _electron } = await import('@playwright/test');
+  const profile = path.join(instance.directory, 'notes-profile');
+  fs.mkdirSync(profile, { recursive: true }); await versionSeen(profile);
+  const env = { ...process.env, P9_NEXT: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const app = await _electron.launch({ args: [path.join(import.meta.dirname, '..', 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
+  const proc = app.process();
+  t.after(async () => { await Promise.race([app.close(), pause(15000)]); proc.kill(); });
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const shot = async (name) => {
+    if (process.env.GITHUB_ACTIONS) return;
+    for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.waitForTimeout(400); console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot({ type: 'png' })).toString('base64')); }
+  };
+  await page.locator('[data-slot="chat-dock"] textarea').first().waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  const win = page.locator('[data-slot="settings-window"]'), row = win.locator('[data-slot="settings-notes"]'), pop = page.locator('[data-slot="front-prompt-pop"]');
+  await win.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  const button = row.locator('[data-prompt="notes"]'), setting = async () => (await call(instance, '/chat-notes')).body;
+  await button.scrollIntoViewIfNeeded(); await shot('notes-switch');
+  await button.click();
+  assert.equal(await pop.locator('textarea').inputValue(), NOTES_TEXT);
+  assert.deepEqual(await pop.locator('li').allTextContents(), (await setting()).lines);
+  await shot('notes-text');
+  await pop.locator('textarea').fill('Keep notes.');
+  await pop.getByRole('alert').waitFor();
+  assert.ok(await pop.locator('[data-slot="front-prompt-save"]').isDisabled());
+  await shot('notes-refused');
+  await pop.locator('textarea').fill('Mine: {file}');
+  await pop.locator('[data-slot="front-prompt-save"]').click();
+  await pop.waitFor({ state: 'hidden' });
+  assert.equal((await setting()).text, 'Mine: {file}');
+  await button.click(); await pop.locator('[data-slot="front-prompt-reset"]').click(); await pop.waitFor({ state: 'hidden' });
+  assert.deepEqual([(await setting()).text, (await setting()).changed], [NOTES_TEXT, false]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button.scrollIntoViewIfNeeded(); await shot('notes-phone-switch');
+  await button.click(); await pop.waitFor(); await page.waitForTimeout(300);
+  const box = await pop.boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, JSON.stringify(box));
+  await shot('notes-phone-text');
+  const last = await pop.locator('[data-slot="front-prompt-save"]').boundingBox();
+  assert.ok(last.y + last.height <= box.y + box.height, 'Save shows without scrolling');
+  await pop.getByRole('button', { name: 'Cancel' }).click(); await pop.waitFor({ state: 'hidden' });
+  await row.getByRole('checkbox').or(row.getByRole('switch')).first().click();
+  await wait(async () => !(await setting()).on, 'off');
+  await button.waitFor({ state: 'detached' }); await shot('notes-phone-off');
 });
