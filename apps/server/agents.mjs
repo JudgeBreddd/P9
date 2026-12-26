@@ -21,11 +21,12 @@
 // env (optional): set in the agent's environment at every chat start (chat.mjs). Claude's turns on the SDK's checklist
 // tools, which claude-agent-acp sends as the plan the strip above the composer draws (O311).
 // effortDefaultFrom (optional): another agent's saved effort to use when this agent has no saved effort.
-// binary: the agent's own program, found on this computer (deps.mjs locate); P9 ships none. cli (an agent with an
-// adapter): env, the adapter's environment name that points it at that program; min, the oldest version the adapter
-// works with; install and installWindows, the official install command a missing program is named with; update, the
+// binary: the agent's own program, found on this computer (deps.mjs locate); P9 ships none. cli: env (an agent
+// with an adapter), the adapter's environment name that points it at that program; min, the oldest version the adapter
+// works with, if any; install and installWindows, the official install command a missing program is named with; update, the
 // program's own update command; exeOnly, on Windows only a native .exe will do (claude-agent-acp refuses npm's claude.cmd);
-// npm, the package its releases are published as (the Updates popover's newest version).
+// the Updates popover's newest version comes from npm, the package its releases are published as, or from releases, the
+// address its own installer reads one JSON file per system from (its version field).
 const STALE = 15 * 60 * 1000;
 const entry = (agent) => Object.freeze({ ...agent, ...(agent.cli && { cli: Object.freeze(agent.cli) }), modes: Object.freeze(agent.modes), usage: Object.freeze(agent.usage), env: Object.freeze({ ...agent.env }), ...(agent.ladder && { ladder: Object.freeze(agent.ladder) }) });
 export const CATALOG = Object.freeze([
@@ -58,6 +59,7 @@ export const CATALOG = Object.freeze([
     why: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",
     short: 'Codex', pick: 'Codex, by OpenAI. Needs a ChatGPT account (Plus, Pro or Business) or an API key.', account: 'A ChatGPT account. P9 shows a one-time code to enter on OpenAI\'s sign-in page.' }),
   entry({ id: 'agy', name: 'Antigravity', effortDefaultFrom: 'claude', adapter: null, binary: 'agy', acpArgs: ['acp'],
+    cli: { releases: 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests', install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', installWindows: 'irm https://antigravity.google/cli/install.ps1 | iex', update: 'agy update' },
     login: { args: [], command: 'agy' },
     signIn: { kind: 'external', dir: 'agyDir', file: 'antigravity-oauth-token' },
     modes: { Plan: { value: 'plan', tier: 0 }, Default: { value: 'default', tier: 1 },
