@@ -28,7 +28,7 @@ export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because ma
   + 'large can slow this Mac down and make P9 stop answering. Watch it in Activity Monitor, and press Stop on the chat to end it.';
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
-import { createChatNotes } from './chat-notes.mjs';
+import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
 import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
 import { createProjects, IN_P9 } from './projects.mjs';
@@ -1547,18 +1547,19 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const notesUpdate = (session, id, update) => {
     const kind = update?.sessionUpdate;
     if (kind === 'usage_update') {
-      const share = update.size > 0 ? update.used / update.size : 0;
-      if (share < 0.5) session.notesFull = false;
-      else if (!session.notesFull && !session.squeezing) session.notesFull = chatNotes.full(id, share);
+      session.notesDue = !session.squeezing && update.size > 0 && chatNotes.due(id, update.used / update.size);
       return;
     }
+    // Told at the next tool call, so the turn is going on: one steered in as a turn ends can start another (Codex). At the
+    // turn's end it waits for the next message.
+    if (session.notesDue && session.turn && kind === 'tool_call' && update.title !== 'Compact conversation') { session.notesDue = false; chatNotes.full(id, true); }
     const key = kind === 'compaction_update' ? update.compactionId : (kind === 'tool_call' && update.title === 'Compact conversation') || (kind === 'tool_call_update' && update.toolCallId === session.squeezing) ? update.toolCallId : null;
     if (typeof key !== 'string' || key === session.squeezed) return;
     session.squeezing = update.status === 'failed' ? null : key;
-    if (update.status === 'completed') notesSqueezed(session, id, !session.typedCommand);
+    if (update.status === 'completed') notesSqueezed(session, id, !session.typedCompact);
   };
-  const notesSqueezed = (session, id, now) => { session.squeezed = session.squeezing; session.squeezing = null; session.notesFull = false; chatNotes.compacted(id, now); };
-  const notesEnded = (id, turn, solo) => { const session = live.get(id); if (session?.squeezing) notesSqueezed(session, id, false); if (!solo) chatNotes.ended(id); };
+  const notesSqueezed = (session, id, now) => { session.squeezed = session.squeezing; session.squeezing = null; session.notesDue = false; chatNotes.compacted(id, now); };
+  const notesEnded = (id, turn, solo) => { const session = live.get(id); if (session?.squeezing) notesSqueezed(session, id, false); if (session?.notesDue) { session.notesDue = false; chatNotes.full(id, false); } if (!solo) chatNotes.ended(id); };
   turnEndedHooks.add(notesEnded); turnFailedHooks.add(notesEnded);
   // A compaction the agent reports (sprint spec D4): a worker is told its notes path again, with its next message from
   // its lead, once per compaction. P9 does not ask for compaction_update, so the Claude and Codex adapters send a
@@ -1571,7 +1572,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (seen.has(key)) return;
     seen.add(key);
     if (!session.turn) compacting(session, id);
-    const line = lineOf(id);
+    const line = chatNotes.tells(id) ? null : lineOf(id); // told by chatNotes, unless its switch is off
     if (!line) return;
     // O215: the block still on its way was read before this compaction: the line follows once it is confirmed.
     const now = db.prepare('SELECT value FROM prefs WHERE key = ?').get('start:' + id)?.value;
@@ -1942,6 +1943,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       }
     }
     emit(id, 'auto-allowed', { toolCall: trim(call) });
+    return { outcome: { outcome: 'selected', optionId: allow.optionId } };
+  };
+  // Claude's Write or Edit of the chat's own notes file, and only that (chat-notes.mjs isWrite), is answered Yes: P9 asked
+  // for it, and a turn must not wait on the user for it. Never with the lock on, in a mode that changes nothing, in a solo turn,
+  // while a mode set is in flight, or when the ask gives a reason (a hook's, the user's own ask rule).
+  const ownNotes = (id, session, request) => {
+    const allow = request?.options?.find((o) => o?.kind === 'allow_once');
+    if (locked || session.solo || session.setWaits || session.provider !== 'claude' || askReason(request) || request?._meta?.claudeCode?.matchedAskRule || typeof allow?.optionId !== 'string' || !chatNotes.isWrite(id, request.toolCall)) return null;
+    emit(id, 'auto-allowed', { toolCall: trim(request.toolCall) });
     return { outcome: { outcome: 'selected', optionId: allow.optionId } };
   };
   // A chat in Bypass permissions answers Yes to an ask that gives no reason: Claude Code's own bypass did not cover
@@ -2819,7 +2829,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       },
       requestPermission: async (request) => {
         if (session.warm) { session.warm.tool = true; return { outcome: { outcome: 'cancelled' } }; }
-        return (await ownRead(conversation.id, request).catch(() => null)) ?? bypassed(conversation.id, session, request) ?? session.approve(request);
+        return (await ownRead(conversation.id, request).catch(() => null)) ?? ownNotes(conversation.id, session, request) ?? bypassed(conversation.id, session, request) ?? session.approve(request);
       },
       createElicitation: async (request) => {
         if (session.warm) { session.warm.tool = true; return { action: 'cancel' }; }
@@ -2898,8 +2908,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         else if (told && takes) {
           extra.systemPrompt = { mode: 'append', content: [{ type: 'text', text: told }] };
           // An agent keeps the system prompt a session was made with, so a session made without these notes is told in a message.
-          if (noted && chatNotes.owed(conversation.id, noted)) session.tmpNote = noted;
-        } else if (told) session.tmpNote = told;
+          if (noted && chatNotes.owed(conversation.id, noted)) session.tmpNote = NOTES_FROM + noted;
+        } else if (told) session.tmpNote = noted ? told.slice(0, -noted.length) + NOTES_FROM + noted : told;
         // A chat with a mode of its own (a resume, a fork) starts in P9's, quietly, and carry then asks for the chat's.
         // Refused, only a chat that goes on in another mode does: carry asks for that one, and the agent must name it. An
         // agent that is signed out says so instead (agentError).
@@ -2962,7 +2972,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
           if (!created) {
             created = await bounded(session.agent.newSession(start));
-            if (noted && (fresh || extra.systemPrompt)) { chatNotes.made(conversation.id, noted); session.tmpNote = null; }
+            if (noted && (fresh || extra.systemPrompt)) { chatNotes.made(conversation.id, noted); if (session.tmpNote === NOTES_FROM + noted) session.tmpNote = null; }
           }
           session.sessionId = created.sessionId;
           if (pool && session.stopping) await closeLate();
@@ -4135,7 +4145,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // answers another chat, nor in front of a slash command (an adapter reads one only from the first text): they wait for the
       // chat's own next message.
       if (!solo && !bare && !senders.has(body)) chatNotes.heard(id);
-      session.typedCommand = bare || TYPED_COMMAND.test(body.text.trimStart());
+      session.typedCompact = /^\/compact(\s|$)/.test(body.text.trimStart());
       let told = solo || bare || (!fromFor(body, id) && /^\/[\w-]+(\s|$)/.test(body.text.trimStart())) ? [] : waitingFor(id).splice(0);
       if (told.length) keepWaiting(id);
       const cutLine = bare ? null : takeCut(id);

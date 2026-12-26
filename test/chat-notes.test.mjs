@@ -7,12 +7,13 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { restart, versionSeen } from './helpers.mjs';
 import { boot, call, until, events, rows, pause } from './delegate-helpers.mjs';
-import { NOTES, NOTES_TEXT } from '../apps/server/chat-notes.mjs';
+import { NOTES, NOTES_FROM, NOTES_TEXT } from '../apps/server/chat-notes.mjs';
 
 const skip = process.platform === 'win32' ? 'POSIX links, modes and pipes' : false;
 const wait = async (check, what) => { for (let i = 0; i < 150; i += 1) { const got = await check(); if (got) return got; await pause(100); } assert.fail('timed out: ' + what); };
 // The instructions and reminders the agent got as messages, in order.
 const told = (instance) => { try { return fs.readFileSync(path.join(instance.workspace, 'notes.log'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l).trim()); } catch { return []; } };
+const TEXT = NOTES_FROM + "This chat's notes file is "; // the instructions when they go as a message
 const set = (instance, body) => call(instance, '/chat-notes', 'POST', body);
 const start = async (t, ...markers) => { const instance = await boot(t); for (const name of ['notes.log', ...markers]) fs.writeFileSync(path.join(instance.workspace, name), ''); return instance; };
 const open = async (instance, provider = 'claude', more = {}) => { const made = await call(instance, '/chat', 'POST', { provider, ...more }); assert.ok(made.body.conversation, JSON.stringify(made)); return made.body.conversation; };
@@ -70,10 +71,10 @@ test('Chat notes: an agent that takes no system prompt is told in its first mess
   const note = JSON.parse((await say(instance, id, 'tmp')).slice(4));
   assert.equal(note.system, 'none');
   const file = pathIn(note.note);
-  assert.ok(file && note.note.includes(NOTES_TEXT.replaceAll('{file}', file)), note.note);
+  assert.ok(file && note.note.includes(NOTES_FROM + NOTES_TEXT.replaceAll('{file}', file)), note.note);
   await say(instance, id, 'squeeze1');
   const line = await wait(() => told(instance)[0], 'the line');
-  assert.ok(line.startsWith('[P9: this chat was just compacted.') && line.includes(NOTES_TEXT.replaceAll('{file}', file)), line);
+  assert.ok(line.startsWith('[P9: this chat was just compacted.') && line.includes(NOTES_FROM + NOTES_TEXT.replaceAll('{file}', file)), line);
 });
 
 test('Chat notes: a chat made before them, or a changed text, is told once in a message at its next start', { timeout: 180000, skip }, async (t) => {
@@ -85,9 +86,9 @@ test('Chat notes: a chat made before them, or a changed text, is told once in a 
   await set(instance, { on: true });
   await call(instance, `/chat/${id}/stop`, 'POST', {});
   await say(instance, id, 'hello');
-  assert.equal(told(instance).filter((l) => l.startsWith("This chat's notes file is ")).length, 1);
+  assert.equal(told(instance).filter((l) => l.startsWith(TEXT)).length, 1);
   await say(instance, id, 'hello');
-  assert.equal(told(instance).filter((l) => l.startsWith("This chat's notes file is ")).length, 1, 'once a start');
+  assert.equal(told(instance).filter((l) => l.startsWith(TEXT)).length, 1, 'once a start');
   assert.ok(fileOf(instance, id));
 });
 
@@ -102,7 +103,7 @@ test('Chat notes: a fork starts with an empty file of its own, and is told that 
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const fork = made.body.conversation;
   await say(instance, fork, 'hello');
-  const file = fileOf(instance, fork), line = told(instance).find((l) => l.startsWith("This chat's notes file is "));
+  const file = fileOf(instance, fork), line = told(instance).find((l) => l.startsWith(TEXT));
   assert.ok(file && !fs.readFileSync(file, 'utf8').includes('Postgres'));
   assert.equal(pathIn(line), file);
   assert.ok(!told(instance).some((l) => l.includes(id)), 'never the first chat\'s path');
@@ -117,9 +118,14 @@ test('Chat notes: context 75% full, five messages with no change, and a long fil
   await say(instance, id, 'fill 760'); await say(instance, id, 'fill 800');
   await wait(() => count(FULL) === 1, 'full'); await pause(500);
   assert.equal(count(FULL), 1, 'once for this fill');
+  await call(instance, `/chat/${id}/stop`, 'POST', {});
+  await say(instance, id, 'fill 800'); await say(instance, id, 'hello');
+  assert.equal(count(FULL), 1, 'nor after its agent starts again');
   await say(instance, id, '/compact');
   await say(instance, id, 'fill 760'); await say(instance, id, 'hello');
   await wait(() => count(FULL) === 2, 'full again after a compaction');
+  await say(instance, id, 'fill 300'); await say(instance, id, 'fill 760 on');
+  assert.equal(count(FULL), 3, 'in the running turn when it goes on');
   fs.writeFileSync(file, page(DECIDED));
   const was = count(BEHIND);
   for (let i = 0; i <= NOTES.messages; i += 1) { assert.equal(count(BEHIND), was, 'message ' + i); await say(instance, id, 'hello'); }
@@ -132,7 +138,35 @@ test('Chat notes: context 75% full, five messages with no change, and a long fil
   assert.equal(count(LONG), 2, 'and again after it was cut');
 });
 
-test('Chat notes: no state of the file stops or delays a message, and nothing is read or written through a link', { timeout: 240000, skip }, async (t) => {
+test('Chat notes: a slash command\'s turn that compacts on its way is told in that turn', { timeout: 180000, skip }, async (t) => {
+  const instance = await start(t), id = await open(instance);
+  await say(instance, id, '/tidy squeeze');
+  assert.equal(told(instance).filter((l) => l.startsWith('[P9: this chat was just compacted.')).length, 1);
+});
+
+test('Chat notes: its agent writes its own file without asking the user, and any other write is still asked', { timeout: 180000, skip }, async (t) => {
+  const instance = await start(t), id = await open(instance), other = await open(instance);
+  await say(instance, id, 'hello'); await say(instance, other, 'hello');
+  const file = fileOf(instance, id), theirs = fileOf(instance, other), folder = path.dirname(file);
+  // Whether P9 answered a request alone; one that reached the user is answered No.
+  const alone = async (name, at, more = {}) => {
+    const from = (await events(instance, id)).length;
+    const sent = await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'perm-json ' + JSON.stringify({ name, kind: 'edit', title: name, rawInput: { file_path: at }, locations: [{ path: at }], ...more }) });
+    assert.equal(sent.status, 202);
+    const got = await wait(async () => (await events(instance, id)).slice(from).find((e) => ['approval', 'auto-allowed'].includes(e.type)), 'an answer');
+    if (got.type === 'approval') await call(instance, `/chat/${id}/answer`, 'POST', { request: got.data.request, answer: { optionId: 'reject' } });
+    await wait(async () => (await events(instance, id)).slice(from).some((e) => e.type === 'turn-end'), 'the end');
+    return got.type === 'auto-allowed';
+  };
+  assert.deepEqual([await alone('Write', file), await alone('Edit', file)], [true, true]);
+  for (const [what, ...ask] of [['another chat\'s', 'Write', theirs], ['a second file', 'Write', path.join(folder, 'more.md')], ['a way round', 'Write', `${folder}/../${id}/notes.md`], ['a command', 'Bash', file],
+    ['two places', 'Edit', file, { locations: [{ path: file }, { path: theirs }] }], ['no path', 'Write', undefined], ['a reason given', 'Write', file, { requestMeta: { claudeCode: { matchedAskRule: 'Write' } } }]]) assert.equal(await alone(...ask), false, what);
+  fs.rmSync(file); fs.linkSync(theirs, file); assert.equal(await alone('Write', file), false, 'one file under two names');
+  fs.rmSync(file); fs.symlinkSync(theirs, file); assert.equal(await alone('Write', file), false, 'a link');
+  fs.rmSync(file); await set(instance, { on: false }); assert.equal(await alone('Write', file), false, 'switched off');
+});
+
+test('Chat notes: no state of the file stops or delays a message, and P9 reads and writes nothing through a link', { timeout: 240000, skip }, async (t) => {
   const instance = await start(t), id = await open(instance);
   await say(instance, id, 'hello');
   const file = fileOf(instance, id), folder = path.dirname(file), outside = path.join(instance.directory, 'outside.md');
@@ -153,6 +187,9 @@ test('Chat notes: no state of the file stops or delays a message, and nothing is
   fs.writeFileSync(file, Buffer.from([0xff, 0xfe, 0, 0, 0xc3, 0x28])); await fine('broken');
   fs.rmSync(file); fs.symlinkSync(outside, file); await fine('a link');
   assert.ok(!(await system(instance, id)).includes('outside'));
+  fs.writeFileSync(outside, page(['not yours'])); fs.rmSync(file); fs.linkSync(outside, file); await fine('a second name for another file');
+  assert.ok(!fs.readdirSync(path.join(path.dirname(folder), '.earlier')).some((f) => fs.readFileSync(path.join(path.dirname(folder), '.earlier', f), 'utf8').includes('not yours')), 'its text was not kept');
+  fs.writeFileSync(outside, 'not yours\n');
   fs.rmSync(file); execFileSync('mkfifo', [file]); await fine('a pipe');
   fs.rmSync(file); fs.mkdirSync(file); await fine('a folder');
   fs.rmSync(folder, { recursive: true }); fs.symlinkSync(instance.directory, folder); await fine('a linked folder');
@@ -197,9 +234,12 @@ test('Chat notes: the text is the user\'s to change, never without {file}, and R
   assert.deepEqual((await set(instance, { text: null })).body.text, NOTES_TEXT);
   // It is kept over a restart of P9, and so is the file.
   await set(instance, { text: 'Kept {file}' });
+  await say(instance, id, 'hello');
+  const earlier = path.join(path.dirname(path.dirname(fileOf(instance, id))), '.earlier'), gone = '11111111-1111-4111-8111-111111111111';
+  fs.mkdirSync(earlier, { recursive: true }); for (const name of [gone + '.md', gone + '.txt', 'mine.md']) fs.writeFileSync(path.join(earlier, name), 'x');
   instance.child.kill('SIGKILL'); await new Promise((r) => instance.child.once('exit', r));
   const again = await restart(t, instance, 'state-2');
-  assert.equal((await call(again, '/chat-notes')).body.text, 'Kept {file}'); assert.ok((await rows(again)).some((c) => c.id === id));
+  assert.equal((await call(again, '/chat-notes')).body.text, 'Kept {file}'); assert.deepEqual(fs.readdirSync(earlier).sort(), [gone + '.txt', 'mine.md'], 'only a gone chat\'s copy goes'); assert.ok((await rows(again)).some((c) => c.id === id));
 });
 
 test('Chat notes: a front chat gets the text once, in the prompt it takes fresh at every start, and an edit at its next one', { timeout: 180000, skip }, async (t) => {

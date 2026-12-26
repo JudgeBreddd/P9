@@ -237,6 +237,7 @@ test('Sprint files: a worker\'s instructions and notes path wait for a message t
 
 test('Sprint files: after a compaction the worker is told its notes path again, once per compaction; a worker\'s notes read through its chat', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  await call(instance, '/chat-notes', 'POST', { on: false }); // the line a worker gets without them
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
@@ -280,8 +281,27 @@ test('Sprint files: after a compaction the worker is told its notes path again, 
   console.log('PASS Sprint files: notes path again after a compaction, notes read through the chat');
 });
 
+test('Sprint files: with notes kept for every chat, a worker is told once after a compaction, in the turn it goes on with; a huge notes file is never read for it', { timeout: 180000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  await call(instance, '/delegation', 'POST', { start: 'agent' });
+  await call(instance, '/file-protection', 'POST', { on: false });
+  const a = await agent(t, instance), at = (name) => path.join(instance.workspace, name), lines = (name) => fs.readFileSync(at(name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const w = await a.tool('open_chat', { text: 'hello', title: 'One', key: 'w1' });
+  await a.done(w.chat);
+  fs.writeFileSync(at('notes.log'), ''); fs.writeFileSync(at('start.log'), '');
+  const send = async (text) => { await a.tool('send_chat', { chat: w.chat, text }); await a.done(w.chat); };
+  await send('squeeze'); await send('after'); await send('again');
+  const file = path.join(w.sprint, 'notes/w1.md');
+  assert.deepEqual(lines('notes.log').map((l) => l.trim()), [`[P9: this chat was just compacted. Read your notes file first: ${file}]`]);
+  assert.deepEqual(lines('start.log'), [], 'the older line does not come too');
+  fs.truncateSync(file, 3 * 1024 ** 3); // more than one read can hold; it takes no room on the disk
+  await send('still here');
+  assert.equal(fs.statSync(file).size, 3 * 1024 ** 3, 'left as it is');
+});
+
 test('Sprint files: O215 a compaction inside the turn that carries the start block tells the notes path again with the next message', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  await call(instance, '/chat-notes', 'POST', { on: false }); // the line a worker gets without them
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
@@ -303,6 +323,7 @@ test('Sprint files: O215 a compaction inside the turn that carries the start blo
 
 test('Sprint files: O215 a start turn that compacts and then fails keeps its start block, notes line once, for the next message', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  await call(instance, '/chat-notes', 'POST', { on: false }); // the line a worker gets without them
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
@@ -339,6 +360,7 @@ test('Sprint files: a chat with no parent is not told a notes path', { timeout: 
 
 test('Sprint files: notes path told once per compaction, not with every message after it', { timeout: 180000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
+  await call(instance, '/chat-notes', 'POST', { on: false }); // the line a worker gets without them
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);

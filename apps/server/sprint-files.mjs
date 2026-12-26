@@ -212,7 +212,7 @@ export function createSprintFiles({ home }) {
   // cannot write them.
   const write = (lead, name, text, expect) => (name === TRAIL || name === LOG ? false : put(lead, name, text, expect));
   // Made once, never over an edited file.
-  const start = (lead, name, text) => { if (read(lead, name) === null && fileOf(lead, name)) write(lead, name, text); };
+  const start = (lead, name, text) => { const file = fileOf(lead, name); if (file && !lstatSync(file, { throwIfNoEntry: false })) write(lead, name, text); };
   return {
     folderOf,
     fileOf,

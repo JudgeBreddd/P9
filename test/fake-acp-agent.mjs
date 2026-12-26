@@ -78,7 +78,7 @@ const png = (w, h) => {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 };
 // The notes instructions sent as a message, and P9's reminders about them, are not the message: notes.log, when it exists, gets each.
-const KEPT = ["This chat's notes file is ", "[P9: this chat's context is about ", '[P9: this chat was just compacted.', '[P9: the user has sent ', "[P9: this chat's notes file is over "];
+const KEPT = ["[P9: about this chat's notes file, not from the user.]", "[P9: this chat's context is about ", '[P9: this chat was just compacted.', '[P9: the user has sent ', "[P9: this chat's notes file is over "];
 const kept = (block) => KEPT.some((k) => block.text.startsWith(k));
 const notesGot = (prompt) => { if (existsSync('notes.log')) for (const block of prompt) if (block.type === 'text' && kept(block)) appendFileSync('notes.log', JSON.stringify(block.text) + '\n'); };
 let systemText = 'none'; // the last session/new or session/resume systemPrompt text
@@ -667,8 +667,11 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     if (text === '/compact') { await say('words:/compact'); return { stopReason: 'end_turn' }; }
-    // "fill <n>": the context grows to n tokens.
-    if (/^fill \d+$/.test(text)) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: Number(text.slice(5)), size: 1000 } }); await say('filled'); return { stopReason: 'end_turn' }; }
+    // "fill <n>": the context grows to n tokens; "on": the turn goes on with a tool call.
+    const fill = /^fill (\d+)( on)?$/.exec(text);
+    if (fill) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: Number(fill[1]), size: 1000 } });
+      if (fill[2]) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'fill-on', title: 'Look', kind: 'read', status: 'completed' } }); await new Promise((resolve) => setTimeout(resolve, 500)); }
+      await say('filled'); return { stopReason: 'end_turn' }; }
     // Claude Code after a compaction: the prompt ends, then the agent works on with no prompt open, and only that turn's
     // usage_update with a cost says it stopped.
     // O266, as Claude's adapter does after an automatic compaction: the calls from before it come again with their own ids,
@@ -749,7 +752,7 @@ const connection = acp.connectAgent(stream, {
     }
     // "squeeze": a compaction inside the turn, as P9 sees it from the real adapters (the "Compact conversation" tool call and its
     // update, one id) or, for "squeezeu", as a compaction_update (in progress, then completed); a number after it is the id.
-    const squeeze = /^squeeze(u?)(\d*)/.exec(text);
+    const squeeze = /^(?:\/tidy )?squeeze(u?)(\d*)/.exec(text);
     if (squeeze) {
       const id = 'sq' + (squeeze[2] || ++squeezes);
       if (squeeze[1]) for (const status of ['in_progress', 'completed']) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'compaction_update', compactionId: id, status } });

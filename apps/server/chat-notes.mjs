@@ -5,7 +5,7 @@
 //   <home>/notes/.earlier/<id>.md     the last text that said something, in case an agent empties its file
 // A worker keeps its file in its sprint instead (sprint-files.mjs). Every call here is safe to fail: the chat goes on
 // without notes.
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -13,9 +13,11 @@ import path from 'node:path';
 // Every number of the notes, in one place.
 export const NOTES = Object.freeze({
   percent: 75, // context use at which the agent is asked to bring its notes up to date
+  again: 50, // context use under which that may be asked again
   messages: 5, // the user's messages with no change to the file before it is told they are behind
   characters: 8000, // the length over which it is told to cut
   readBytes: 1_000_000, // the most P9 reads of a file; a larger one only counts as too long
+  moveMax: 100_000, // the longest file, in characters, that goes along when a chat is sent to another machine
   textMax: 8000, // the longest instructions the user may save
 });
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -53,6 +55,8 @@ When two things disagree:
 3. Your own conclusion never beats the user's words, however new it is.
 4. If the loser is in the user's own file (their AGENTS.md, a plan), say so in one line and offer the fix. Do not edit it unasked.
 5. If the dates do not settle it, or acting on the wrong one cannot be undone, ask first.`;
+// In front of the instructions when they go as a message, so they never read as the user's.
+export const NOTES_FROM = "[P9: about this chat's notes file, not from the user.]\n";
 // The reminders, as sent.
 const LINES = Object.freeze({
   full: `[P9: this chat's context is about ${NOTES.percent}% full. Bring your notes up to date now: {file}]`,
@@ -63,7 +67,7 @@ const LINES = Object.freeze({
 const fill = (text, file) => text.replaceAll('{file}', () => file);
 const hashOf = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 // Whether anything is written under the headings.
-const says = (text) => text.replace(/<!--[^]*?-->/g, '').replace(/^(?:#.*|(?:Doing|Next):[ \t]*)$/gm, '').trim() !== '';
+const says = (text) => text.replace(/<!--[^]*?(?:-->|$)/g, '').replace(/^(?:#.*|(?:Doing|Next):[ \t]*)$/gm, '').trim() !== '';
 
 // worker(id): { make }, which makes a worker's sprint file and gives its path, or null. skip(id): a chat that keeps none (a hidden copy, a back
 // lane). canWrite(id): its agent may change files now. tell(id, text, now): a P9 line, into the running turn when now,
@@ -72,8 +76,8 @@ export function createChatNotes({ home, db, worker, skip, canWrite, tell, untell
   const get = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value;
   const set = (key, value) => (value === null ? db.prepare('DELETE FROM prefs WHERE key = ?').run(key)
     : db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value));
-  // { sys, hash, since, long }: the instructions this chat's session was made with, the file as last seen, the user's
-  // messages since it changed, and whether its length was already mentioned.
+  // { sys, hash, since, long, full }: the instructions this chat's session was made with, the file as last seen, the
+  // user's messages since it changed, and whether its length, and the context being nearly full, were already mentioned.
   const record = (id) => { try { return JSON.parse(get('notes:' + id) ?? '{}') ?? {}; } catch { return {}; } };
   const keep = (id, value) => set('notes:' + id, JSON.stringify(value));
   const on = () => get('chat-notes') !== 'off';
@@ -97,15 +101,19 @@ export function createChatNotes({ home, db, worker, skip, canWrite, tell, untell
   };
   // The chat's file, made when missing; null when it keeps none.
   const fileOf = (id) => (!on() || skip(id) ? null : worker(id) ? worker(id).make() : own(id));
-  // { text, hash }; text null for one too big to read. Not through a link, and never waiting on a pipe.
+  // { text, hash }; text null for one too big to read. Not through a link of either kind, never waiting on a pipe, and no
+  // more than its size as it was opened, however fast it grows.
   const read = (file) => {
     let fd;
     try { fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
     try {
-      const { size, mtimeMs } = fstatSync(fd);
-      if (!fstatSync(fd).isFile()) return null;
+      const at = fstatSync(fd), { size, mtimeMs } = at;
+      if (!at.isFile() || at.nlink !== 1) return null;
       if (size > NOTES.readBytes) return { text: null, hash: `${size}:${mtimeMs}` };
-      const value = readFileSync(fd, 'utf8');
+      const bytes = Buffer.alloc(size);
+      let got = 0;
+      for (let n; got < size && (n = readSync(fd, bytes, got, size - got, null)) > 0;) got += n;
+      const value = bytes.toString('utf8', 0, got);
       return { text: value, hash: hashOf(value) };
     } finally { closeSync(fd); }
   };
@@ -145,22 +153,28 @@ export function createChatNotes({ home, db, worker, skip, canWrite, tell, untell
       keep(id, { ...rec, long: long && (rec.long || say) });
       if (say) line(id, 'long', false);
     }),
-    // Context use (0 to 1). True once it has been told, for this fill.
-    full: safe((id, share) => { if (share * 100 < NOTES.percent || !canWrite(id)) return false; line(id, 'full', true); return true; }, false),
+    // Whether the agent is to be told its context (0 to 1) is nearly full: once for each fill, over its restarts too.
+    due: safe((id, share) => {
+      const rec = record(id);
+      if (rec.full && share * 100 < NOTES.again) keep(id, { ...rec, full: false });
+      return share * 100 >= NOTES.percent && !rec.full && on() && canWrite(id);
+    }, false),
+    full: safe((id, now) => { if (!fileOf(id)) return; keep(id, { ...record(id), full: true }); line(id, 'full', now); }),
+    // Whether this chat is told after a compaction here; a worker with the switch off gets its sprint's own line (chat.mjs).
+    tells: safe((id) => !!fileOf(id), false),
     // The chat was compacted. Instructions that went as a message are gone with it, so they go again.
     compacted: safe((id, now) => {
       const file = fileOf(id);
+      if (record(id).full) keep(id, { ...record(id), full: false });
       if (!file) return;
       untell(id, fill(LINES.full, file));
       const said = fill(text(), file), again = record(id).sys !== hashOf(said);
-      // A worker's sprint names its file again with its next message (chat.mjs compacted).
-      if (worker(id) && !now && !again) return;
-      tell(id, fill(LINES.compacted, file) + (again ? '\n\n' + said : ''), now);
+      tell(id, fill(LINES.compacted, file) + (again ? '\n\n' + NOTES_FROM + said : ''), now);
     }),
     // A chat sent to another machine takes its notes along: carry reads them there, land writes them here.
-    carry: safe((id) => { const file = fileOf(id), now = file && read(file); return now?.text && now.text.length <= NOTES.readBytes / 10 && says(now.text) ? now.text : null; }),
+    carry: safe((id) => { const file = fileOf(id), now = file && read(file); return now?.text && now.text.length <= NOTES.moveMax && says(now.text) ? now.text : null; }),
     land: safe((id, value) => { const file = own(id); if (file) place(file, value); }),
-    fits: (value) => typeof value === 'string' && value.length <= NOTES.readBytes / 10,
+    fits: (value) => typeof value === 'string' && value.length <= NOTES.moveMax,
     // The chat was deleted. A worker's own file stays with its sprint.
     remove: safe((id) => {
       set('notes:' + id, null);
@@ -172,8 +186,14 @@ export function createChatNotes({ home, db, worker, skip, canWrite, tell, untell
     sweep: safe((exists) => {
       if (!root || !info(root)?.isDirectory()) return;
       for (const name of readdirSync(root)) if (ID.test(name) && !exists(name)) rm(path.join(root, name), { recursive: true, force: true }).catch(() => {});
-      if (info(earlier)?.isDirectory()) for (const name of readdirSync(earlier)) if (!exists(name.slice(0, 36))) rmSync(path.join(earlier, name), { force: true });
+      if (info(earlier)?.isDirectory()) for (const name of readdirSync(earlier)) if (ID.test(name.slice(0, 36)) && name.startsWith('.md', 36) && !exists(name.slice(0, 36))) rmSync(path.join(earlier, name), { force: true });
     }),
+    // Whether a request from the chat's agent is to write its own notes file and nothing else: that path exactly, a plain
+    // file with no other name, and each folder on the way a real one.
+    isWrite: safe((id, call) => {
+      const file = ['Write', 'Edit'].includes(call?.name) && canWrite(id) ? fileOf(id) : null, at = file && info(file);
+      return !!at && at.isFile() && at.nlink === 1 && [call.rawInput?.file_path, ...(Array.isArray(call.locations) ? call.locations.map((l) => l?.path) : [])].every((p) => p === file);
+    }, false),
     setting: () => ({ on: on(), text: text(), shipped: NOTES_TEXT, changed: text() !== NOTES_TEXT, lines: Object.values(LINES), max: NOTES.textMax }),
     // { on }, or { text } (null: back to the shipped one). false: refused. Text without {file} would name no file.
     save(body) {
