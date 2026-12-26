@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { agentCli, latestCli, updateCli } from './deps.mjs';
 import { CATALOG } from './agents.mjs';
-import { childEnv, TOOL_NAMES } from './child-env.mjs';
+import { childEnv } from './child-env.mjs';
 import { toolPath } from './update.mjs';
 
 // A window says every 5 s that it is open. One that said it is installing is gone while it does.
@@ -20,7 +20,7 @@ const CODE = /^[a-z][a-z0-9-]{0,59}$/;
 // Work in the checkout that the update's swap would put aside: changed or new files, or commits no remote has.
 export async function checkoutHasWork(root) {
   if (!existsSync(path.join(root, '.git'))) return false;
-  const git = (...args) => new Promise((resolve) => execFile('git', ['-C', root, ...args], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...childEnv(process.env, process.platform, TOOL_NAMES), PATH: toolPath() } },
+  const git = (...args) => new Promise((resolve) => execFile('git', ['-C', root, ...args], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), PATH: toolPath() } },
     (error, stdout) => resolve(error ? null : String(stdout).trim())));
   const [files, commits] = await Promise.all([git('status', '--porcelain'), git('log', '--branches', 'HEAD', '--not', '--remotes', '--max-count=1', '--format=%H')]);
   return files !== '' || commits !== ''; // null: git did not answer, so nothing is known to be safe
