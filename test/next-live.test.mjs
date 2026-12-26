@@ -3098,7 +3098,8 @@ test('/next: the project page renames, edits its line and instructions (kept whi
   await pj.getByText('Not saved: busy.').waitFor();
   await page.waitForTimeout(500);
   assert.deepEqual((await updates()).length, 4, 'Escape and the empty name sent nothing, and a busy refusal is not sent again');
-  assert.equal(await about.inputValue(), 'The app itself', 'the refused line goes back');
+  assert.equal(await about.inputValue(), 'The desktop app', 'the refused line stays in the box');
+  await pj.getByText('Your text is still here. Press Enter to try again.').waitFor();
   await about.fill('The desktop app');
   await about.press('Enter');
   await page.waitForFunction(() => window.calls.filter(([a, b]) => a === 'updateProject' && b.about).length === 2);

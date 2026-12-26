@@ -13,6 +13,8 @@ import { PROJECT_COLORS, PROJECT_ICONS, ProjectIcon } from "./project-icon"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { ERR } from "../project-rules.mjs"
+import { touchScreen } from "../helpers.mjs"
+import { useEnterLeaves } from "./enter-leaves"
 import type { Skill, SkillsApi } from "./project-skills"
 
 const FolderSprints = lazy(() => import("./folder-sprints"))
@@ -65,7 +67,14 @@ const STATE: Record<string, string> = { running: "Working", "needs-review": "Nee
 // loses text (the old page's instrDrafts).
 const drafts = new Map<string, string>()
 cantKeep.add(() => (drafts.size ? "a project's instructions, not saved yet" : null))
-// Each project's instructions saves still out (the leave-save, a timer save), so its next visit reads the project after
+// The same for the boxes edited in place, by project and field: typed until saved. kept: why it was
+// refused, or "" when left by an earlier visit; the page then says it is not saved.
+const typed = new Map<string, { v: string; kept?: string }>()
+cantKeep.add(() => (typed.size ? "a project's name, description or label, not saved yet" : null))
+const TYPED = { name: "name", about: "description", needsLabel: "label" }
+type TypedKey = keyof typeof TYPED
+const typedAt = (pid: string, key: string) => pid + " " + key
+// Each project's saves still out, so its next visit reads the project after
 // they land, not before.
 const leaving = new Map<string, Promise<unknown>>()
 const track = <T,>(pid: string, sent: Promise<T>) => {
@@ -106,29 +115,24 @@ function useFitText(ref: React.RefObject<HTMLElement | null>, value: string, on:
   }, [ref, on])
 }
 
-// The name or the line, edited where it is shown: saved when the box is left or Enter is pressed. Escape, an empty
-// name or a refused save puts the shown text back.
-function Field({ label, value, placeholder, max = 400, wrap, onSave, className }: {
+// The name or the line, edited where it is shown: saved when the box is left or Enter is pressed. Escape or an empty
+// name puts the saved text back.
+function Field({ label, value, draft, onDraft, placeholder, max = 400, wrap, onSave, className }: {
   label: string
   value: string
+  draft?: string // typed and not saved yet: shown over value
+  onDraft: (v: string | null) => void // null: Escape
   placeholder?: string
   max?: number
   wrap?: boolean // grows to show all of a long value, and keeps its line breaks
-  onSave: (v: string) => Promise<boolean>
+  onSave: (v: string) => void
   className: string
 }) {
-  const [v, setV] = React.useState(value)
-  const skip = React.useRef(false)
-  React.useEffect(() => setV(value), [value])
+  const v = draft ?? value
+  const skip = React.useRef(false), newLine = React.useRef(false)
   const box = React.useRef<HTMLElement | null>(null)
   useFitText(box, v, !!wrap && !CSS.supports("field-sizing", "content"))
-  // Android's keyboard underlines any word as it is typed, so Enter there looks like one that accepts a word. It then
-  // enters a line break, which accepting a word does not: that Enter saves too.
-  React.useEffect(() => {
-    const el = box.current, enter = (e: InputEvent) => { if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") { e.preventDefault(); el?.blur() } }
-    el?.addEventListener("beforeinput", enter)
-    return () => el?.removeEventListener("beforeinput", enter)
-  }, [])
+  useEnterLeaves(box, newLine)
   const Box = wrap ? Textarea : Input
   return (
     <Box
@@ -140,17 +144,18 @@ function Field({ label, value, placeholder, max = 400, wrap, onSave, className }
       placeholder={placeholder}
       maxLength={max}
       value={v}
-      onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV(e.currentTarget.value)}
+      onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onDraft(e.currentTarget.value)}
       onKeyDown={(e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        newLine.current = false
         if (e.nativeEvent.isComposing || e.keyCode === 229) return // the keyboard's own key: it takes or drops the word (229: Safari)
+        // Not on a touch screen: its keyboard can hold Shift by itself, for the capital at the start of a sentence.
+        if (e.key === "Enter" && e.shiftKey && wrap && !touchScreen()) { newLine.current = true; return }
         if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur() }
-        if (e.key === "Escape") { e.stopPropagation(); skip.current = true; setV(value); e.currentTarget.blur() }
+        if (e.key === "Escape") { e.stopPropagation(); skip.current = true; onDraft(null); e.currentTarget.blur() }
       }}
-      onBlur={async () => {
+      onBlur={() => {
         if (skip.current) { skip.current = false; return }
-        const tidy = v === value ? v : wrap ? v.trim() : v.replace(/\s+/g, " ").trim()
-        setV(tidy)
-        if (!(await onSave(tidy))) setV(value)
+        if (draft !== undefined) onSave(v === value ? v : wrap ? v.trim() : v.replace(/\s+/g, " ").trim())
       }}
       className={"-mx-1 h-auto border-transparent px-1 py-0 hover:border-border focus-visible:border-ring focus-visible:ring-0 dark:bg-transparent " + className}
     />
@@ -208,6 +213,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     const late = Promise.race([saving.then(() => false), new Promise<boolean>((r) => { cap = setTimeout(() => r(true), LEAVE_WAIT_MS) })])
     late.then(() => (live ? read(id) : null)).then((r) => {
       if (!live || !r) return
+      for (const key in TYPED) { const at = typedAt(id, key), d = typed.get(at); if (d) typed.set(at, { ...d, kept: d.kept ?? "" }) }
       if (r?.status === 200 && r.body?.project) setGot({ id, project: r.body.project })
       else setGot({ id, gone: r?.status === 404, failed: r?.status !== 404 })
     })
@@ -233,12 +239,43 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     out.current[k] = (out.current[k] ?? 0) + 1
     try { return await update(pid, body) } finally { out.current[k] -= 1 }
   }
-  const saveField = async (key: "name" | "about" | "needsLabel" | "prMerge", v: string) => {
-    if (!p || (key === "name" && !v)) return false
-    if (v === (p[key] ?? "") && !out.current[key]) return true
-    const r = await send(p.id, { [key]: v })
-    if (r?.status === 200 && r.body?.project) { setNote(""); adoptKey(r.body.project, key); return true }
-    setNote(said(r)); return false
+  // Each save's number, and the newest answered with a yes: an older answer that comes after it is not shown over it.
+  const nth = React.useRef(0), landed = React.useRef<Record<string, number>>({})
+  // Hands back why it was not saved, or null once it is.
+  const saveField = async (key: TypedKey | "prMerge", v: string) => {
+    if (!p || (v === (p[key] ?? "") && !out.current[key])) return null
+    const n = ++nth.current, r = await track(p.id, send(p.id, { [key]: v })), ok = r?.status === 200 && !!r.body?.project
+    if (ok && n > (landed.current[key] ?? 0)) { landed.current[key] = n; setNote(""); adoptKey(r!.body!.project!, key) }
+    // An older merge choice refused after a newer one was saved is over. A box's text is not: it may be typed in again.
+    return ok || (key === "prMerge" && n < (landed.current[key] ?? 0)) ? null : said(r)
+  }
+  const [, redraw] = React.useReducer((n: number) => n + 1, 0)
+  // A box edited in place: what is typed stays until that same text is saved, so neither the answer to an earlier save
+  // nor a refusal takes it.
+  const field = (project: Project, key: TypedKey) => {
+    const at = typedAt(project.id, key)
+    return {
+      value: project[key] ?? "",
+      draft: typed.get(at)?.v,
+      onDraft: (v: string | null) => {
+        if (v === null) typed.delete(at); else typed.set(at, { ...typed.get(at), v })
+        redraw()
+      },
+      onSave: async (v: string) => {
+        if (key === "name" && !v) { typed.delete(at); redraw(); return }
+        typed.set(at, { ...typed.get(at), v }); redraw()
+        const why = await saveField(key, v)
+        if (typed.get(at)?.v === v) { if (why === null) typed.delete(at); else typed.set(at, { v, kept: why.replace("Check the name", `Check the ${TYPED[key]}`) }) }
+        redraw()
+      },
+    }
+  }
+  const unsaved = (...keys: TypedKey[]) => {
+    const kept = keys.flatMap((key) => { const why = p && typed.get(typedAt(p.id, key))?.kept; return why === undefined ? [] : [why] })
+    return kept.length > 0 && <>
+      {[...new Set(kept)].map((why) => why && <p key={why} role="status" className="mt-1 text-xs text-destructive">{why}</p>)}
+      <p data-slot="project-kept" role="status" className="mt-1 text-xs text-muted-foreground">Your text is still here. Press Enter to try again.</p>
+    </>
   }
   // The icon or colour picked: saved at once, and the page shows it once P9 has it.
   const pick = async (body: { icon: string } | { color: string }) => {
@@ -298,7 +335,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     try {
       const r = await projectGithub(id, unlink)
       if (r === undefined) return
-      if (r?.status === 200 && r.body?.project) return adopt(r.body.project)
+      if (r?.status === 200 && r.body?.project) { if (unlink) typed.delete(typedAt(id, "needsLabel")); return adopt(r.body.project) }
       const why: Record<string, string> = {
         "folder-unavailable": "Choose a checkout P9 can access.",
         "checkout-root-required": "Choose the checkout’s top folder.",
@@ -367,7 +404,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     setBusy(true)
     const r = await remove(p.id)
     setBusy(false); setAsking(false)
-    if (r?.status === 200) { drafts.delete(p.id); setGot({ id, deleted: { name: p.name, moved: r.body?.moved?.length ?? 0 } }) }
+    if (r?.status === 200) { drafts.delete(p.id); for (const key in TYPED) typed.delete(typedAt(p.id, key)); setGot({ id, deleted: { name: p.name, moved: r.body?.moved?.length ?? 0 } }) }
     else setNote(`Not deleted: ${r?.body?.error ?? (r?.status ? "P9 answered " + r.status : "no answer from P9")}.`)
   }
   const kids = chats.filter((c) => c.projectId === id && !c.archived)
@@ -381,7 +418,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
         <div className="min-w-0 flex-1">
           {p ? (
             <h1 className="text-lg font-medium text-foreground">
-              <Field label="Project name" max={120} value={p.name} onSave={(v) => saveField("name", v)} className="truncate text-lg md:text-lg" />
+              <Field label="Project name" max={120} {...field(p, "name")} className="truncate text-lg md:text-lg" />
             </h1>
           ) : (
             <h1 className="truncate text-lg font-medium text-foreground">{got?.id === id && got.deleted ? got.deleted.name : got?.id === id && got.gone ? "Project not found" : "Project"}</h1>
@@ -395,8 +432,9 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
         <Button type="button" variant="ghost" size="sm" onClick={onClose}>Done</Button>
         {(p || note) && (
           <div className="basis-full md:pl-11">
-            {p && <Field label="What it is about" wrap max={4000} value={p.about ?? ""} placeholder="What it's for" onSave={(v) => saveField("about", v)} className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" />}
+            {p && <Field label="What it is about" wrap max={4000} {...field(p, "about")} placeholder="What it's for" className="min-h-0 resize-none text-sm text-muted-foreground placeholder:text-muted-foreground/60" />}
             {note && <p role="status" className="mt-1 text-xs text-destructive">{note}</p>}
+            {unsaved("name", "about")}
           </div>
         )}
       </div>
@@ -464,12 +502,13 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                   <p className="text-xs text-muted-foreground">Git and pull requests stay inside this repository, not a fork’s parent.</p>
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="shrink-0">Label for Needs me</span>
-                    <Field label="Label for Needs me" max={50} value={p.needsLabel ?? ""} placeholder={NEEDS_LABEL} onSave={(v) => saveField("needsLabel", v)} className="min-w-0 flex-1 text-sm text-foreground" />
+                    <Field label="Label for Needs me" max={50} {...field(p, "needsLabel")} placeholder={NEEDS_LABEL} className="min-w-0 flex-1 text-sm text-foreground" />
                   </div>
+                  {unsaved("needsLabel")}
                   <p className="text-xs text-muted-foreground">A pull request with this label is under Needs me on the GitHub page.</p>
                   <div role="radiogroup" aria-label="When I approve a pull request" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>When I approve a pull request</span>
-                    {MERGE_NAMES.map(([k, name]) => <Button key={k} type="button" role="radio" size="xs" aria-checked={(p.prMerge ?? "me") === k} variant={(p.prMerge ?? "me") === k ? "default" : "outline"} className="pointer-coarse:h-11" onClick={() => void saveField("prMerge", k)}>{name}</Button>)}
+                    {MERGE_NAMES.map(([k, name]) => <Button key={k} type="button" role="radio" size="xs" aria-checked={(p.prMerge ?? "me") === k} variant={(p.prMerge ?? "me") === k ? "default" : "outline"} className="pointer-coarse:h-11" onClick={() => void saveField("prMerge", k).then((why) => { if (why) setNote(why) })}>{name}</Button>)}
                   </div>
                   <p className="text-xs text-muted-foreground">You can change it for one pull request when you approve it.</p>
                 </>
