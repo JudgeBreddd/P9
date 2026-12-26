@@ -339,7 +339,7 @@ export function createLinkChats({ db, chat, links, d }) {
     if (child) put(child, ask.kind === 'approval' ? 'approval' : 'question', { request: ask.request, text: ask.text.slice(0, 400), options: (ask.options ?? []).map((o) => o.optionId).slice(0, 10), fields: (ask.form?.fields ?? []).map((f) => f.key).slice(0, 20) });
   });
   // What became of a usage limit's wait: resumed, given up, ended by the user (limit-resume.mjs news).
-  const limitNews = (id, text, how) => { const child = childOf(id); if (child) put(child, 'limit', { text, gone: how === 'gone' }); };
+  const limitNews = (id, text, how) => { const child = childOf(id); if (child) put(child, 'limit', { text, gone: how === 'gone', stopped: how === 'stopped' }); };
   // send_chat from a worker to the chat on the other machine that started it, or null when that is not who it names.
   function toParent(caller, args) {
     const child = childOf(caller);
@@ -403,7 +403,7 @@ export function createLinkChats({ db, chat, links, d }) {
       const same = keyed();
       return same ? { chat: same.chat, existing: true, title: same.title, state: same.state, machine: name } : null;
     };
-    const same = await existing();
+    const stop = stops.get(caller), same = await existing();
     if (same) return same;
     return d.startFar(caller, args, signal, { name, started: workersOf(caller).length > 0, start: async ({ me, provider, mode, ceiling, depth, title, text }) => {
       // Asked before anything is kept or sent: a machine that is off or too old gets nothing, and nothing starts elsewhere.
@@ -414,6 +414,7 @@ export function createLinkChats({ db, chat, links, d }) {
       while (keyed()) { const other = await existing(); if (other) return other; }
       const still = d.stillFar(caller, args, { provider, mode }); // no wait from here to the row
       if (still.error) return still;
+      if (signal?.aborted || stops.get(caller) !== stop) return { error: 'cancelled' }; // stopped meanwhile: no row yet for stopped() to mark
       const req = randomUUID();
       run("INSERT INTO link_workers (machine, req, parent, key, title, provider, state, created) VALUES (?, ?, ?, ?, ?, ?, 'starting', ?)", machine, req, caller, args.key ?? null, title, provider, Date.now());
       const pick = (keys, from) => Object.fromEntries(keys.filter((k) => from[k] !== undefined && from[k] !== null).map((k) => [k, from[k]]));
@@ -545,6 +546,8 @@ export function createLinkChats({ db, chat, links, d }) {
     if (['ended', 'failed', 'limit'].includes(item.kind)) {
       clearTimeout(late.get(slot)); late.delete(slot);
       if (item.kind !== 'limit' && item.id <= (had?.end ?? 0)) return;
+      // Stopped along with its parent: only a front chat's status for it changes, so its lane does not start again.
+      if (item.kind === 'limit' && item.stopped === true && !['running', 'turn'].includes(parent.state)) return void (chat.front(parent.id) && chat.ledger(parent.id, (l) => { if (Object.hasOwn(l.workers, item.chat)) Object.assign(l.workers[item.chat], { status: text.slice(0, 400), at: Date.now() }); }));
       const line = item.kind === 'failed' ? `${who} failed; read_chat shows why.` : item.kind === 'limit' ? `${who}, about its usage limit: ${text.slice(0, 400)}` : `${who} ended its turn: ${text.slice(0, 400)}`;
       if ((item.kind === 'failed' || item.gone === true) && d.up(parent.id) && !waits.has(slot)) d.wake(parent, item.chat, line); else tell('ended', line, item.chat);
       // One that waits for its limit to reset is stopped on purpose.
@@ -603,7 +606,7 @@ export function createLinkChats({ db, chat, links, d }) {
 
   // Stopping a chat here stops the workers it started there too. One whose machine is off keeps its mark, and is stopped
   // when that machine answers again.
-  const halting = new Set();
+  const halting = new Set(), stops = new Map(); // stops: chat -> how often it was stopped
   async function halt(machine) {
     if (halting.has(machine)) return;
     halting.add(machine);
@@ -612,13 +615,14 @@ export function createLinkChats({ db, chat, links, d }) {
         if (!one('SELECT 1 AS yes FROM link_workers WHERE machine = ? AND req = ? AND stopping = 1', machine, req)) continue; // written to meanwhile
         const done = await change(machine, { op: 'stop', chat: id, close: true, keep: true, ...asking(parent) });
         if (['machine-unreachable', 'machine-no-address'].includes(done.error)) return;
-        if (['still-working', 'stop-failed'].includes(done.error)) continue;
+        if (['still-working', 'stop-failed', 'outcome-unknown', 'failed-there'].includes(done.error)) continue;
         run(`UPDATE link_workers SET stopping = 0${done.error ? '' : ", state = 'stopped'"} WHERE machine = ? AND req = ? AND stopping = 1`, machine, req);
       }
     } finally { halting.delete(machine); }
   }
   function stopped(ids) {
     const there = new Set();
+    for (const id of ids) stops.set(id, (stops.get(id) ?? 0) + 1);
     for (const id of ids) for (const w of all("SELECT machine, req FROM link_workers WHERE parent = ? AND archived = 0 AND state != 'stopped'", id)) {
       run('UPDATE link_workers SET stopping = 1 WHERE machine = ? AND req = ?', w.machine, w.req);
       there.add(w.machine);

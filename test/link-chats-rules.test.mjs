@@ -25,7 +25,7 @@ function setup({ answer = () => ({}), front = false, name = 'Bravo', max = 20 } 
     chats: async (_, body) => { calls.push(body); return answer(body, it); } };
   const d = { TIER: { claude: {} }, TOO_LONG: 4000, MAX_DEPTH: 3, MAX_CHILDREN: max, WAIT_MS: 500, END_HOLD_MS: 0, WAKE_AFTER_MS: 60, NOTE_MAX: 20_000, CROSS_CHAT: 'ours',
     tierOf: tier, runsIn: tier, under: (_, at) => MODES[at], stateOf: (c) => (c?.state === 'turn' ? 'working' : c?.state === 'stopped' ? 'stopped' : 'idle'), unsettled: () => null, below: () => [], shelve: () => ({ archived: [] }),
-    shelved: (id) => Boolean(chats.get(id)?.archived), pick: (mine, args) => ({ ...mine, ...args }), noRoomFor: async () => null, up: (id) => ['running', 'turn'].includes(chats.get(id)?.state), endWords: () => null,
+    shelved: (id) => Boolean(chats.get(id)?.archived), pick: (mine, args) => ({ ...mine, ...args }), noRoomFor: async () => null, up: (id) => (front && id === parent) || ['running', 'turn'].includes(chats.get(id)?.state), endWords: () => null,
     take: () => ({ release: () => {} }), stillFar: () => ({ ceiling: 3 }), startFar: (caller, args, signal, go) => go.start({ me: { provider: 'claude' }, provider: 'claude', mode: args.mode ?? 'Auto', ceiling: 3, depth: 0, title: 'W', text: args.text }),
     wake: (to, key, text) => said.push({ how: 'wake', to: to.id, key, text }), notify: (to, kind, text, key) => said.push({ how: 'notify', to, kind, key, text }),
     toLane: async (to, kind, text) => { said.push({ how: 'lane', to, kind, text }); }, laneFor: async () => 'lane' };
@@ -142,4 +142,29 @@ test('a front chat\'s far worker writes to its back lane, never into the chat th
   await it.deliver({ chat, kind: 'message', text: 'hello', tier: 3 }, { chat, kind: 'note', text: 'by the way', tier: 3 });
   assert.deepEqual(it.said.map((s) => [s.how, s.how === 'lane' ? 'lane' : s.to]), [['lane', 'lane'], ['note', 'lane']]);
   assert.match(it.said[0].text, /W \(on Bravo\) says: hello/);
+});
+
+test('a parent stopped while its start still asks the other machine starts nothing there', async () => {
+  const it = setup({ answer: async (body) => { if (body.op === 'hello') { await pause(50); return { level: 'tasks' }; } return { chat: randomUUID() }; } });
+  const start = it.far.route('open_chat', it.parent, { machine: 'Bravo', text: 'x' });
+  await pause(10); it.chats.get(it.parent).state = 'stopped'; it.far.stopped([it.parent]);
+  assert.equal((await start).error, 'cancelled');
+  assert.ok(!it.calls.some((c) => c.op === 'open')); assert.equal(it.db.prepare('SELECT count(*) AS n FROM link_workers').get().n, 0);
+  // The back lane of a front chat that is stopped still starts workers.
+  assert.ok((await it.far.route('open_chat', it.parent, { machine: 'Bravo', text: 'x' })).chat);
+});
+
+test('a stop whose outcome is not known is kept and tried again', async () => {
+  const it = setup({ answer: (body, at) => (body.op === 'stop' ? { error: at.no } : polled(body, at)) }), mark = () => it.db.prepare('SELECT stopping FROM link_workers').get().stopping;
+  it.worker();
+  for (it.no of ['outcome-unknown', 'failed-there']) { it.far.stopped([it.parent]); await pause(20); assert.equal(mark(), 1, it.no); }
+  it.no = undefined; await it.deliver(); assert.equal(mark(), 0);
+});
+
+test('a front chat stopped with a worker at its limit is not started again by that', async () => {
+  const it = setup({ front: true, answer: polled }), chat = it.worker();
+  it.ledger.workers[chat] = { status: 'started', open: true };
+  it.chats.get(it.parent).state = 'stopped';
+  await it.deliver({ chat, kind: 'limit', text: 'was stopped by the user', stopped: true });
+  assert.equal(it.said.length, 0, texts(it)); assert.equal(it.ledger.workers[chat].status, 'was stopped by the user');
 });
