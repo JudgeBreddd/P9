@@ -773,9 +773,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // ?lists=fresh (O47): a window or phone asks, and the first ask of a daemon run reads each agent's lists fresh.
   // Read head cursor before chat.list() so clients can bootstrap cursor + list in one ordered round-trip.
   const headCursor = ledger.db.prepare('SELECT COALESCE(MAX(cursor), 0) AS n FROM events');
+  // name: Settings' "Your name", as a desktop window told it, for a signed-in phone's greeting; a linked machine's window gets none.
   api.get('/chat', (c) => {
-    const cursor = Number(headCursor.get().n);
-    return c.json({ cursor, conversations: chat.list().filter((row) => !chat.hidden(row.id)), lists: chat.lists(c.req.query('lists') === 'fresh') });
+    const cursor = Number(headCursor.get().n), name = c.get('device')?.startsWith('link:') ? null : fleetHas.find('window:name').get();
+    return c.json({ cursor, ...(name && { name }), conversations: chat.list().filter((row) => !chat.hidden(row.id)), lists: chat.lists(c.req.query('lists') === 'fresh') });
   });
   // Each provider profile's id, name and model names, for New chat in a window whose own P9 is
   // older than /profiles below on this listener.

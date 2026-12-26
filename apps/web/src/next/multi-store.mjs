@@ -248,6 +248,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       ...activeState,
       ...(farSay && { live: { ...activeState.live, error: activeState.live?.error ?? farSay } }),
       focus: primaryState.focus,
+      userName: primaryState.userName,
       selectedProjectId: primaryState.selectedProjectId,
       chats: mergedChats,
       openAsks: mergedAsks,

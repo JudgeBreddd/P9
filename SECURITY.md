@@ -3022,8 +3022,9 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   untrusted: it runs only in the card frame every widget uses (sandboxed, no network, no storage, no `window.p9`), and
   only widgets merged into the repo are listed, so the PR review is the approval. GitHub learns your IP address and when.
 - **Your name.** The name cards use ("needs <name>") comes from Settings (or your account's
-  first name, once, if the file is new); it is shown as text on your own screen and never sent
-  anywhere.
+  first name, once, if the file is new); it is shown as text on your own screens. An empty chat greets
+  you by it, so P9 sends it to a phone you signed in, with the chat list (`GET /chat`; a linked machine's
+  window is not given it there). Linked machines that share settings have it as one of those. It goes nowhere else.
 
 ## Auto-update
 

@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
-import { found, agentCli, pathless } from './deps.mjs';
+import { found, agentCli, pathless, older } from './deps.mjs';
 import { appendPiece, linkOrCopy, validPiece } from './pieces.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -49,7 +49,7 @@ import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, agentLabel, handover, unanswered } from './handover.mjs';
-import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
+import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, FORK_STEPS, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS } from './agents.mjs';
 
 const run = promisify(execFile);
 const PROVIDERS = new Set(AGENT_IDS);
@@ -2085,8 +2085,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     } catch { return null; }
   };
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
-  // A chat made by Fork that has not started yet: { from, session, through, cursorId?, history?, text, since }: the original's session,
-  // the last event the fork holds, the agent's point to cut at, whether P9 knows already that the agent cannot (history), the
+  // A chat made by Fork that has not started yet: { from, session, through, cursorId?, step?, history?, text, since }: the original's session,
+  // the last event the fork holds, the agent's point to cut at (or the reply's last step, FORK_STEPS), whether P9 knows already that the agent cannot (history), the
   // history as text for when it cannot (historyOf), and the fork's own newest event as it was made.
   const forkedAt = (id) => db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'forked' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
@@ -2107,24 +2107,30 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // to that reply (through). A reply with no point is cut by the agent only when it is the newest and no turn runs: at the
   // end. history: the agent cannot cut there (no point, no session, it cannot fork, or the reply is from before the chat's newest
   // switch and so another agent's), and the fork starts from the text. null: not a reply, or one still being written.
+  // step: for an agent of FORK_STEPS, the reply's last step. It keeps all of its turn that holds the step, so a reply
+  // that its turn, or the agent by itself, went on from (a tool call, a steer, a later reply) is not cut there. A copied reply's steps are the original session's, not this one's.
   const forkPoint = (conversation, at) => {
     const first = db.prepare("SELECT data FROM events WHERE cursor = ? AND conversation = ? AND type = 'update'").get(at, conversation.id);
     let data; try { data = JSON.parse(first?.data ?? 'null'); } catch { data = null; }
     if (data?.sessionUpdate !== 'agent_message_chunk') return null;
     const other = at <= switchedAt(conversation.id); // another agent's: its history ends at that switch
-    let cursorId, through = at, last = true, ended = false;
+    const stepOf = (update) => (FORK_STEPS[conversation.provider] && ['agent_message_chunk', 'agent_thought_chunk'].includes(update?.sessionUpdate) && !update._meta?.['p9/fork'] && /^step-\d+$/.test(update.messageId) ? update.messageId : undefined);
+    let cursorId, step = stepOf(data), through = at, last = true, ended = false;
     for (const event of db.prepare('SELECT cursor, type, data FROM events WHERE conversation = ? AND cursor > ? ORDER BY cursor').iterate(conversation.id, at)) {
       let update; try { update = event.type === 'update' ? JSON.parse(event.data) : null; } catch { update = null; }
       // Reply text after the turn's end is a later reply (the agent answering by itself), not a piece of this one.
-      if (event.type === 'user' || event.type === 'switched' || update?.sessionUpdate === 'tool_call' || (ended && update?.sessionUpdate === 'agent_message_chunk')) { last = false; break; }
+      if (event.type === 'user' || event.type === 'switched' || update?.sessionUpdate === 'tool_call' || (ended && update?.sessionUpdate === 'agent_message_chunk')) { last = false; if (update || (event.type === 'user' && !ended)) step = undefined; break; }
       if (event.type === 'turn-end') ended = true;
       if (cursorId === undefined && update?.sessionUpdate === 'cursor_update' && update.capabilities?.fork && typeof update.cursorId === 'string') cursorId = update.cursorId;
+      if (!ended) step = stepOf(update) ?? step;
       through = event.cursor;
     }
     if (last && cursorId === undefined && conversation.state === 'turn') return null;
     if (!conversation.session || other || handoverDue(conversation.id) || keptForks(conversation.id) === 'off') return { through, history: true };
-    return cursorId !== undefined ? { cursorId, through } : last ? { through } : { through, history: true };
+    return cursorId !== undefined ? { cursorId, through } : step !== undefined ? { step, through } : last ? { through } : { through, history: true };
   };
+  // Whether nothing runs or waits in a chat's session: no turn, own work, background task, open approval or compaction, and no start or stop under way.
+  const atRest = (id) => { const session = live.get(id); return !['turn', 'stopping', 'cleanup-failed'].includes(row(id)?.state) && !session?.turn && !session?.pending?.size && !session?.compacting && !session?.tasks?.size && !unpromptedOn(id); };
   // Where a chat's last finished turn ended: the agent's point there, or its history up to there when it gave none. null: no turn has finished.
   const lastPoint = (conversation) => {
     const newest = (where, ...args) => db.prepare('SELECT cursor FROM events WHERE conversation = ? AND ' + where + ' ORDER BY cursor DESC LIMIT 1').get(conversation.id, ...args)?.cursor;
@@ -2889,10 +2895,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const start = { cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) };
           // With no point from the agent the cut is the end of the original's session, which is only this fork's history while
           // the original has not gone on.
+          // An agent of FORK_STEPS cuts at the reply's step from that version on; an older one takes the same request and forks the
+          // whole session. Forking a session at work cancels its running step on disk, so the original must be at rest.
+          // ponytail: a turn the original starts while this request runs is not held back; hold its prompt if one is ever cut.
+          const min = FORK_STEPS[conversation.provider], version = /^\d+\.\d+\.\d+/.exec(init.agentInfo?.version ?? '')?.[0];
+          const step = fork?.step && min && version && !older(version, min) ? fork.step : null;
           let created = null;
-          if (fork && !fork.history && init.agentCapabilities?.sessionCapabilities?.fork && (fork.cursorId || !wentOn(fork.from, fork.through))) {
+          if (fork && !fork.history && init.agentCapabilities?.sessionCapabilities?.fork && (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through))) {
             // Its own no only (an ACP error): no answer in time, a dead process or a missing sign-in fails the start, and the next message tries again.
-            created = await bounded(session.agent.forkSession({ sessionId: fork.session, ...(fork.cursorId && { cursorId: fork.cursorId }), ...start })).catch((error) => {
+            created = await bounded(session.agent.forkSession({ sessionId: fork.session, ...(fork.cursorId && { cursorId: fork.cursorId }), ...start, ...(step && { _meta: { ...start._meta, jetbrains: { air: { fork: { messageId: step } } } } }) })).catch((error) => {
               if (session.stopping || !Number.isInteger(error?.code) || error.code === -32000) throw error;
               return null;
             });
@@ -4461,7 +4472,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // The copied model, effort and mode are the agent's the chat left: the ones it has now replace them, none if it has not started.
         if (old) for (const type of ['config', 'mode']) { db.prepare('DELETE FROM events WHERE conversation = ? AND type = ?').run(fork, type); const now = lastOf(id, type); if (now) ledger.append(fork, type, now); }
         const since = db.prepare('SELECT MAX(cursor) AS c FROM events WHERE conversation = ?').get(fork).c;
-        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: now.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }), ...(cut.history && { history: true }), text, since }));
+        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: now.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }), ...(cut.step && { step: cut.step }), ...(cut.history && { history: true }), text, since }));
         if (repo) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('repo:' + fork, repo);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
