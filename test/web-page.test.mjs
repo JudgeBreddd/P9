@@ -19,7 +19,7 @@ const WORKER = `addEventListener('install', () => skipWaiting()); addEventListen
   const socket = (u) => new Promise((r) => { try { const w = new WebSocket(u); w.onopen = () => r('loaded'); w.onerror = () => r('refused'); } catch { r('refused'); } });
   const transport = async (u) => { const w = new WebTransport(u); w.closed.catch(() => {}); await w.ready; return 'loaded'; };
   const one = (u) => u.startsWith('ws') ? socket(u) : u.startsWith('udp:') ? transport(u.replace('udp:', 'https:')).catch(() => 'refused') : fetch(u, { mode: 'no-cors' }).then(() => 'loaded', () => 'refused');
-  addEventListener('message', (e) => e.data.again ? setInterval(() => e.data.again.map(one), 20) : e.waitUntil(Promise.all(e.data.map((u) => Promise.race([one(u), new Promise((r) => setTimeout(() => r('waited'), 4000))]))).then((all) => e.ports[0].postMessage(all))));`;
+  addEventListener('message', (e) => e.data.again ? (e.data.stuck.map(one), setTimeout(clearInterval, 20000, setInterval(() => e.data.again.map(one), 20))) : e.waitUntil(Promise.all(e.data.map((u) => Promise.race([one(u), new Promise((r) => setTimeout(() => r('waited'), 4000))]))).then((all) => e.ports[0].postMessage(all))));`;
 
 test('a hostile web page stays in its box: no P9, no home network, no permission, popup or download', { timeout: 240000 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-web-page-')), pem = (f) => path.join(dir, f);
@@ -29,6 +29,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     asked.push(req.headers.host + req.url); agents.push(req.headers['user-agent']);
     const to = moves.get(req.url); if (to) { res.writeHead(302, { location: to }); return res.end(); }
     if (req.url.startsWith('/worker')) { res.setHeader('content-type', 'text/javascript'); return res.end(req.url === '/worker.js' ? WORKER : `importScripts('https://home.example.com:${H}/x.js');`); }
+    if (req.url.startsWith('/stuck')) return; // never answered
     if (req.url === '/file') res.setHeader('content-disposition', 'attachment; filename="x.exe"');
     res.setHeader('content-type', 'text/html'); res.end(`<title>A page</title><input autofocus><a id="get" href="/file" download>get</a>`);
   });
@@ -125,15 +126,16 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
       const c = new MessageChannel(), said = new Promise((r) => { c.port1.onmessage = (e) => r(e.data); }); active.postMessage(${JSON.stringify([...urls, `udp://127.0.0.1:${U}/`])}, [c.port2]); return said; })()`);
     assert.notEqual(got.pop(), 'loaded', 'WebTransport'); assert.deepEqual(Object.fromEntries(urls.map((u, i) => [u, got[i]])), Object.fromEntries(urls.map((u, i) => [u, i ? 'refused' : 'loaded'])));
     // Only P9's proxy knows the stand-in names, so what the worker loaded came through it.
-    assert.ok(asked.includes('worker.example.com/x') && (await app.evaluate(() => webTest.looked)).includes('worker.example.com'));
+    assert.ok(asked.includes('worker.example.com/x') && (await app.evaluate(() => webTest.looked)).some((h) => h === 'worker.example.com'));
     assert.deepEqual([hits, datagrams], before, 'the worker reached this computer'); assert.ok((await app.evaluate(() => webTest.went)).every((a) => a === '93.184.216.34'));
   });
 
   // The debugger this test runs with keeps a worker alive, so this one never stops: what is left when Electron cannot end it.
+  // Most of its 40 requests that get no answer still wait for a connection when the proxy closes.
   await t.test('a service worker that never stops is refused until its proxy closes, and then reaches nothing', async () => {
     await open(good); const before = [hits, datagrams];
-    await inPage(`(async () => { await navigator.serviceWorker.register('/worker.js'); (await navigator.serviceWorker.ready).active.postMessage({ again: ['https://worker.example.com/again', 'https://127.0.0.1:${H}/', 'https://home.example.com:${H}/'] }); return 1; })()`);
-    await until(() => asked.includes('worker.example.com/again'), 'the worker asks for nothing');
+    await inPage(`(async () => { await navigator.serviceWorker.register('/worker.js'); (await navigator.serviceWorker.ready).active.postMessage({ again: ['https://worker.example.com/again', 'https://127.0.0.1:${H}/', 'https://home.example.com:${H}/'], stuck: Array.from({ length: 40 }, (_, i) => 'https://other.example.com/stuck' + i) }); return 1; })()`);
+    await until(() => asked.includes('worker.example.com/again') && asked.some((a) => a.startsWith('other.example.com/stuck')), 'the worker asks for nothing');
     const got = await app.evaluate(async ({ BrowserWindow }) => {
       const net = process.getBuiltinModule('node:net'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), win = BrowserWindow.getAllWindows()[0];
       const s = win.contentView.children.find((c) => c.webContents?.getURL().startsWith('https:')).webContents.session, port = Number((await s.resolveProxy('https://good.example.com/')).split(':')[1]);

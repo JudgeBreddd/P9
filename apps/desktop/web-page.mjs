@@ -22,7 +22,7 @@ export function webPages(outer) {
   outer.window.webContents.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) { count++; close(); } });
   outer.window.webContents.on('did-navigate', () => { count++; close(); }); // the old page runs until the new one commits
   outer.window.webContents.on('render-process-gone', () => { count++; close(); });
-  outer.window.on('closed', () => { count++; if (now) endSession(now.s, now.proxy); now = null; });
+  outer.window.on('closed', () => { count++; if (now) { now.view.webContents?.close(); endSession(now.s, now.proxy); } now = null; });
   // Without an answer Electron would hand a site the first certificate of this computer's user.
   app.on('select-client-certificate', (event, contents, _url, _list, answer) => { if (contents === now?.view.webContents) { event.preventDefault(); answer(); } });
 

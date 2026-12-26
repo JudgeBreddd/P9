@@ -88,8 +88,10 @@ export async function endSession(s, proxy, limit = 5000) {
   const ended = new Promise((resolve) => { end = resolve; }), timer = setTimeout(end, limit);
   const check = () => { if (cleared && !Object.keys(workers.getAllRunning()).length) end(); };
   workers.on('running-status-changed', check);
-  s.clearStorageData().catch(() => {}).then(() => { cleared = true; check(); });
+  (async () => { await s.clearStorageData(); })().catch(() => {}).then(() => { cleared = true; check(); });
   await ended; clearTimeout(timer); workers.off('running-status-changed', check);
-  await Promise.race([s.setProxy(NOWHERE).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1000))]);
+  // The cut is for requests that already wait: they would still go to the proxy before.
+  const cut = async () => { await s.setProxy(NOWHERE); await s.closeAllConnections(); };
+  await Promise.race([cut().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1000))]);
   proxy?.close();
 }

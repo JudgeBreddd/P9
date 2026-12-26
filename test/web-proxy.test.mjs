@@ -81,17 +81,17 @@ const NOWHERE = { proxyRules: 'socks5://255.255.255.255:1', proxyBypassRules: '<
 test('web page proxy: closes only once the session is cleared, its last service worker has stopped and it is sent nowhere', async () => {
   for (const clear of [() => Promise.resolve(), () => Promise.reject(new Error('no'))]) {
     let cleared, sent, running = { 1: {}, 2: {} }; const order = [], tick = () => new Promise(setImmediate), workers = Object.assign(new EventEmitter(), { getAllRunning: () => running });
-    endSession({ serviceWorkers: workers, clearStorageData: () => new Promise((r) => { cleared = r; }).then(clear), setProxy: (to) => { order.push(to); return new Promise((r) => { sent = r; }); } }, { close: () => { order.push('closed'); } });
+    endSession({ serviceWorkers: workers, clearStorageData: () => new Promise((r) => { cleared = r; }).then(clear), setProxy: (to) => { order.push(to); return new Promise((r) => { sent = r; }); }, closeAllConnections: async () => { order.push('cut'); } }, { close: () => { order.push('closed'); } });
     await tick(); assert.deepEqual(order, [], 'before it is cleared'); cleared(); await tick(); assert.deepEqual(order, [], 'two still run');
     running = { 2: {} }; workers.emit('running-status-changed'); await tick(); assert.deepEqual(order, [], 'one still runs');
     running = {}; workers.emit('running-status-changed'); workers.emit('running-status-changed'); await tick(); assert.deepEqual(order, [NOWHERE], 'its page can still ask');
-    sent(); await tick(); assert.deepEqual(order, [NOWHERE, 'closed']); assert.equal(workers.listenerCount('running-status-changed'), 0);
+    sent(); await tick(); assert.deepEqual(order, [NOWHERE, 'cut', 'closed']); assert.equal(workers.listenerCount('running-status-changed'), 0);
   }
 });
 
 test('web page proxy: a session that cannot be cleared, or a worker that never stops, is cut off at the limit; refused until then', async () => {
   const never = new Promise(() => {}), no = () => Promise.reject(new Error('no'));
-  for (const [what, clear, setProxy] of [['a clear that fails', no, () => Promise.resolve()], ['a clear that never ends', () => never, () => Promise.resolve()], ['a worker that never stops', () => Promise.resolve(), () => Promise.resolve()], ['and no way to cut it off', () => never, no], ['nor an answer to that', () => never, () => never]]) {
+  for (const [what, clear, setProxy] of [['a clear that fails', no, () => Promise.resolve()], ['a clear that never ends', () => never, () => Promise.resolve()], ['a worker that never stops', () => Promise.resolve(), () => Promise.resolve()], ['and no way to cut it off', () => never, no], ['nor an answer to that', () => never, () => never], ['calls that throw', () => { throw new Error('gone'); }, () => { throw new Error('gone'); }]]) {
     const proxy = await webProxy(), order = [], workers = Object.assign(new EventEmitter(), { getAllRunning: () => ({ 1: {} }) }), from = Date.now();
     const ending = endSession({ serviceWorkers: workers, clearStorageData: clear, setProxy: (to) => { order.push(to); return setProxy(); } }, { close: () => { order.push('closed'); proxy.close(); } }, 1000);
     await new Promise((r) => setTimeout(r, 100)); workers.emit('running-status-changed');

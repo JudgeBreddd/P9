@@ -43,11 +43,11 @@ app.whenReady().then(async () => { try {
   for (const kind of ['preview', 'web']) for (const how of Object.keys(ends)) {
     const w = await open(kind), s = w.session, port = +(await s.resolveProxy(URLS.web)).split(':')[1], running = () => Object.keys(s.serviceWorkers.getAllRunning()).length;
     say({ kind, how, at: 'open' }); await sleep(1000); say({ kind, how, at: 'end', running: running() });
-    const ending = ends[how](kind, w); let t = null, early = null;
-    for (const to = Date.now() + 10000; port && !t; ) { t = await taker(port).catch(() => null); if (t) early = running(); else if (Date.now() > to) throw new Error('the port is never free'); else await sleep(1); }
+    const from = Date.now(), ending = ends[how](kind, w); let t = null, early = null, ms = 0;
+    for (const to = Date.now() + 10000; port && !t; ) { t = await taker(port).catch(() => null); if (t) { early = running(); ms = Date.now() - from; } else if (Date.now() > to) throw new Error('the port is never free'); else await sleep(1); }
     await ending;
     await sleep(1000); say({ kind, how, at: 'ended' }); await sleep(2000);
-    say({ kind, how, at: 'after', running: running(), hits: t?.hits ?? null, early }); t?.server.close();
+    say({ kind, how, at: 'after', running: running(), hits: t?.hits ?? null, early, slow: ms > 4000 }); t?.server.close();
     if (how === 'window crash') win().webContents.reload();
     await ready();
   }
@@ -73,11 +73,11 @@ test('a page\'s service worker ends with it: closed, window reloaded, a crash, t
     const g = got[`${m.kind}, ${m.how}`] ??= {};
     if (m.at === 'open' || m.at === 'ended') was = beats;
     if (m.at === 'end') g.before = m.running > 0 && beats - was > 2 ? 'at work' : `${m.running} running, ${beats - was} asked`;
-    if (m.at === 'after') Object.assign(g, { running: m.running, asked: beats - was, oldPort: m.hits, early: m.early });
+    if (m.at === 'after') Object.assign(g, { running: m.running, asked: beats - was, oldPort: m.hits, early: m.early, slow: m.slow });
   });
   assert.equal(error, undefined);
-  // early: the workers still running when the proxy closed; oldPort: what was asked of its port after. A preview of this computer has no proxy.
-  const all = (kind, oldPort) => ['closed', 'reload', 'window crash', 'page crash'].map((how) => [`${kind}, ${how}`, { before: 'at work', running: 0, asked: 0, oldPort, early: oldPort }]);
+  // early: the workers still running when the proxy closed; oldPort: what was asked of its port after; slow: it waited out the limit, not the workers. A preview of this computer has no proxy.
+  const all = (kind, oldPort) => ['closed', 'reload', 'window crash', 'page crash'].map((how) => [`${kind}, ${how}`, { before: 'at work', running: 0, asked: 0, oldPort, early: oldPort, slow: false }]);
   assert.deepEqual(got, Object.fromEntries([...all('preview', null), ...all('web', 0)]));
   for (const last of ['quit', 'close']) {
     let asked = 0; const opened = beats;
