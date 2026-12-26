@@ -729,6 +729,84 @@ jobs:
           if (@(Get-Daemon).Count -ne 1 -or @(Get-Daemon | Where-Object { $_.ExecutablePath -like "$p9\daemon\$next\node.exe" }).Count -ne 1) { throw "the daemon is not one daemon\$next\node.exe" }
           if (-not (Test-Path (Join-Path $p9 "daemon\$version\.complete"))) { throw "the update did not keep daemon\$version" }
           Write-Output "installed ${version}: Later installed nothing on quit; the next open updated it to $next and P9 opened again on it; daemon runs from daemon\$next, daemon\$version kept"
+      # An update of all linked machines, on a Windows machine with no P9 window open (apps/server/windows-update.mjs): the
+      # version before the step above's is put back, its daemon is pressed as the popover does, and it runs the newer one's
+      # installer itself. No window opens. A local server stands in for GitHub's releases; those flags are taken under
+      # P9_TEST_HOME only, so the task is given both, and the install registers it without them again.
+      - name: Update with no window open
+        if: env.TAG == '' && matrix.arch == 'x64'
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\P9 Event Horizon'
+          $p9 = Join-Path $env:LOCALAPPDATA 'P9'
+          $state = Join-Path $p9 'runtime'
+          $teh = (Resolve-Path scripts/teh.mjs).Path
+          function Get-Daemon { @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object { $_.ExecutablePath -like "$p9\daemon\*\node.exe" }) }
+          function Wait-For([string]$What, [int]$Minutes, [scriptblock]$Done) {
+            $end = (Get-Date).AddMinutes($Minutes)
+            while ((Get-Date) -lt $end) { try { if (& $Done) { return } } catch {}; Start-Sleep 3 }
+            Get-Content (Join-Path $p9 'daemon.log') -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { 'daemon.log: ' + $_ }
+            Get-Content (Join-Path $app 'service-install.log') -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { 'hook: ' + $_ }
+            Get-ChildItem (Join-Path $p9 'update') -ErrorAction SilentlyContinue | ForEach-Object { 'update folder: ' + $_.Name + ' ' + $_.Length }
+            throw "$What, not in $Minutes min"
+          }
+          function Runs([string]$Version) { $d = @(Get-Daemon); $d.Count -eq 1 -and $d[0].ExecutablePath -like "$p9\daemon\$Version\node.exe" }
+          $next = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $before = @(Get-ChildItem (Join-Path $p9 'installers') -Filter '*.exe' | Where-Object { $_.BaseName -ne $next })
+          if ($before.Count -ne 1) { throw "expected one kept installer beside $next, found: $($before.Name -join ', ')" }
+          $version = $before[0].BaseName
+          $old = Join-Path $env:RUNNER_TEMP $before[0].Name
+          Copy-Item $before[0].FullName $old
+          $setup = Start-Process -FilePath $old -ArgumentList '--updated', '/S' -PassThru
+          $null = $setup.Handle
+          if (-not $setup.WaitForExit(900000) -or $setup.ExitCode -ne 0) { throw "putting $version back failed: $($setup.ExitCode)" }
+          Wait-For "$version did not come back" 3 { Runs $version }
+          $serve = Join-Path $env:RUNNER_TEMP 'p9-releases.mjs'
+          Set-Content -LiteralPath $serve -Value @'
+          import { createServer } from 'node:http';
+          import { createReadStream, existsSync } from 'node:fs';
+          import path from 'node:path';
+          const [feed, version] = process.argv.slice(2), release = { tag_name: 'v' + version, draft: false, prerelease: false };
+          createServer((req, res) => {
+            const at = new URL(req.url, 'http://x').pathname, file = path.join(feed, path.basename(at));
+            console.log(req.method + ' ' + req.url);
+            if (at === '/releases') return res.end(JSON.stringify([release]));
+            if (at === '/releases/latest' || at === '/releases/tags/v' + version) return res.end(JSON.stringify(release));
+            if (at.startsWith('/download/v' + version + '/') && existsSync(file)) return createReadStream(file).pipe(res);
+            res.writeHead(404).end();
+          }).listen(8124, '127.0.0.1');
+          '@
+          $served = Join-Path $env:RUNNER_TEMP 'p9-releases.log'
+          $server = Start-Process node -ArgumentList $serve, (Join-Path $env:RUNNER_TEMP 'p9-feed'), $next -RedirectStandardOutput $served -PassThru
+          try {
+            $a = (Get-ScheduledTask -TaskName 'P9 Foundation').Actions[0]
+            $payload = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([regex]::Match($a.Arguments, '-Payload (\S+)').Groups[1].Value)) | ConvertFrom-Json
+            $payload.argv = @($payload.argv) + '--update-releases' + 'http://127.0.0.1:8124/releases' + '--update-downloads' + 'http://127.0.0.1:8124/download/'
+            $payload.env | Add-Member -Force P9_TEST_HOME $env:USERPROFILE
+            $changed = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Compress -Depth 4)))
+            Stop-ScheduledTask -TaskName 'P9 Foundation'
+            Wait-For 'the daemon did not stop' 1 { @(Get-Daemon).Count -eq 0 }
+            Register-ScheduledTask -TaskName 'P9 Foundation' -Action (New-ScheduledTaskAction -Execute $a.Execute -Argument ($a.Arguments -replace '-Payload \S+', ('-Payload ' + $changed))) -Force | Out-Null
+            $started = Get-Date
+            Start-ScheduledTask -TaskName 'P9 Foundation'
+            Wait-For "$version did not start with the local releases" 3 { (Runs $version) -and (Get-Item (Join-Path $state 'desktop.json')).LastWriteTime -gt $started }
+            $ask = "import { pathToFileURL } from 'node:url'; const { daemonRequest } = await import(pathToFileURL(process.argv[2]).href); const r = await daemonRequest(process.argv[1], process.argv[3], '/machines/updates', process.argv[3] === 'POST' ? { product: 'p9' } : undefined); console.log(JSON.stringify(r)); process.exit(r.status < 300 ? 0 : 1)"
+            node --input-type=module -e $ask $state $teh GET
+            node --input-type=module -e $ask $state $teh POST
+            if ($LASTEXITCODE -ne 0) { throw 'the press was refused (line above)' }
+            try { Wait-For "$next was not installed with no window open" 10 { (Runs $next) -and (Get-Content (Join-Path $app 'resources\daemon\package.json') -Raw | ConvertFrom-Json).version -eq $next } }
+            catch { node --input-type=module -e $ask $state $teh GET; throw }
+            Start-Sleep 20
+            if (Get-Process 'P9 Event Horizon' -ErrorAction SilentlyContinue) { throw 'the update opened a window nobody had open' }
+            if (-not (Runs $next)) { throw "the daemon is not one daemon\$next\node.exe any more" }
+            node --input-type=module -e $ask $state $teh GET
+            if ((Get-ScheduledTask -TaskName 'P9 Foundation').Actions[0].Arguments -match [regex]::Escape($changed)) { throw 'the install kept the test flags' }
+            Write-Output "with no window open the daemon updated ${version} to $next itself, and no window opened"
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+            Get-Content $served -ErrorAction SilentlyContinue | ForEach-Object { 'served: ' + $_ }
+          }
       # AU5 (threat model row 40): the installed version (the step above's) starts healthy and updates itself to a build
       # whose window is never ready to show. That one fails 2 starts, goes back on its own (its kept installer, run by the
       # launcher), and the restored version shows the notice. Its screenshot goes to the rollback-evidence artifact.
