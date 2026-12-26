@@ -243,7 +243,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
           <ChevronRightIcon className={"size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none " + (open ? "rotate-90" : "")} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="flex min-w-0 items-baseline gap-2">
-              <span className={"truncate text-sm " + (x.on ? "text-ring" : "text-foreground")}>{x.name}</span>
+              <span className={"truncate text-sm text-foreground" + (x.on ? " dark:text-ring" : "")}>{x.name}</span>
               {place && <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{place}</span>}
             </span>
             <span className="truncate text-xs text-muted-foreground">{x.bad && <span className="text-destructive">{x.bad} · </span>}{x.line}</span>
