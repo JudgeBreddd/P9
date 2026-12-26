@@ -1674,14 +1674,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return true
   }
   // a row drawn for a message is drawn again only when the store hands a new message object (live-store.mjs keep)
-  // or Hide steps or the chat changes; React skips a row whose element is the same. Not kept: a row whose drawing reads
+  // or Hide steps, the chat or the machine an offered localhost page is on changes; React skips a row whose element is the same. Not kept: a row whose drawing reads
   // more than its message (an ask, a held message, pictures still loading). Its Quote reads the box as it is now.
   const quoteNow = React.useRef(addQuote)
   quoteNow.current = addQuote
   const rows = React.useRef(new WeakMap<object, { deps: string; el: React.ReactNode }>())
   const keepRow = (msg: { userAsk?: unknown; ask?: unknown; held?: unknown; images?: unknown[] }, draw: () => React.ReactNode) => {
     if (msg.userAsk || msg.ask || msg.held || msg.images?.length) return draw()
-    const deps = `${hideSteps}\n${activeChat?.id}`, was = rows.current.get(msg)
+    const deps = `${hideSteps}\n${activeChat?.id}\n${localAt.host}\n${far}`, was = rows.current.get(msg)
     if (was?.deps === deps) return was.el
     const el = draw()
     rows.current.set(msg, { deps, el })
