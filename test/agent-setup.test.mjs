@@ -443,10 +443,13 @@ test('/next: a too-old Codex has Update in the wizard, at a sign-in and in a cha
   await update(notice).waitFor({ timeout: 15000 });
   assert.doesNotMatch(await notice.innerText(), /terminal|codex update/i);
   await both('too-old-chat');
+  const arrow = page.locator('[data-slot="sidebar-footer-updates"]');
+  await arrow.and(page.getByLabel('Codex needs an update')).waitFor();
   // Updated somewhere else meanwhile: the button says the version, not a failure.
   await standIn(instance, 'codex', 'codex-cli 0.180.0');
   await update(notice).click();
   await notice.getByText('Codex is 0.180.0 now.').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => !/Codex/.test(document.querySelector('[data-slot="sidebar-footer-updates"]').getAttribute('aria-label') ?? ''));
   assert.equal(await update(notice).count(), 0);
   await both('too-old-chat-updated');
   assert.deepEqual(errors, []);

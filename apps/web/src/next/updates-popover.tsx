@@ -58,14 +58,17 @@ function ProgramRow({ p, reload }: { p: Program; reload: (p: Program) => void })
 // Beside a message that says a program is too old for P9 (a chat's error, the wizard, a sign-in): Update for each one it
 // names. Nothing for one updated since.
 export function TooOld({ text }: { text: string }) {
-  const [programs, setPrograms] = React.useState<Program[]>([])
+  const [programs, setPrograms] = React.useState<Program[] | null>([])
   React.useEffect(() => {
-    void chat("programs", { latest: false }).then((r) => { if (r.status === 200) setPrograms(r.body.programs.filter((p: Program) => p.error === "too-old" && text.includes(p.name + " "))) })
+    void chat("programs", { latest: false }).then((r) => setPrograms(r.status === 200 ? r.body.programs.filter((p: Program) => p.error === "too-old" && text.includes(p.name + " ")) : null))
   }, [text])
+  if (!programs) return <span className="text-xs text-muted-foreground">Open Updates in the sidebar to update it.</span>
   return <>{programs.map((p) => <TooOldButton key={p.id} was={p} />)}</>
 }
 function TooOldButton({ was }: { was: Program }) {
-  const [p, setP] = React.useState(was), { busy, said, update } = useUpdate(p, setP)
+  const [p, setP] = React.useState(was)
+  // The sidebar's arrow reads the programs again (NextApp).
+  const { busy, said, update } = useUpdate(p, (now) => { setP(now); dispatchEvent(new Event("p9:programs")) })
   return (
     <span data-slot="too-old" className="inline-flex flex-wrap items-center gap-2">
       {p.error === "too-old" && <Button type="button" variant="outline" size="xs" disabled={busy} onClick={update}>{busy ? "Updating…" : "Update " + p.name}</Button>}

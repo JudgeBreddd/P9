@@ -934,7 +934,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     })
     if (!settingsOpen && !updatesOpen) read() // read again when Settings or the Updates popover closes: a check may have run there
     const t = setInterval(read, 30 * 60_000)
-    return () => clearInterval(t)
+    addEventListener("p9:programs", read) // updated beside a message that said it is too old
+    return () => { clearInterval(t); removeEventListener("p9:programs", read) }
   }, [settingsOpen, updatesOpen])
   const update: UpdateArrow | null | undefined = p9Update === undefined ? undefined
     : p9Update?.state === "downloading" ? { tone: "downloading", label: `Downloading P9 ${p9Update.available}`, percent: p9Update.percent }
