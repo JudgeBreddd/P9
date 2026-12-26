@@ -395,7 +395,7 @@
       "registry": "code-view",
       "source": "P9 (composed from code-block)",
       "target": "src/components/ui/code-view.tsx",
-      "sha256": "61c48f6c9737cf3d785de3485e2575973c5d3ea6dbeccd54270850832f7f651f",
+      "sha256": "0ed4979fefa253f0e907ef34fd065841978be0a2cb9504e67922f545021aceff",
       "origin": "p9/composed/code-view",
       "customizations": "Not in DUWOP yet; carry over."
     },
