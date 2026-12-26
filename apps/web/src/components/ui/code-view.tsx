@@ -57,14 +57,19 @@ export function CodeView({ code, language, closed = true, title, size, tone, fol
   const lines = useHighlightedCode(code, closed ? lang : "text")
   const pre = React.useRef<HTMLPreElement>(null)
   const id = React.useId()
-  // The rows as drawn, wrapped ones too. The <code> keeps its full height inside a folded block, so this reads the same
-  // open or folded. Both run before the paint: new text (the effect) and a new width (the observer) never show unfolded.
-  const [folds, setFolds] = React.useState(false)
+  // More lines than FOLD always fold. Fewer may still wrap to more rows, which only the drawn block tells: tall, null until
+  // it is measured. The first draw has to be right already, since the thread places its scroll by it: until then a block is
+  // held to the fold's height, and one line this long counts as tall.
+  const [tall, setTall] = React.useState<boolean | null>(null)
+  const folds = fold && (lines.length > FOLD || (tall ?? code.length > 1500))
+  const folded = fold && !open && (folds || tall === null)
+  // The <code> keeps its full height inside a folded block, so this reads the same open or folded. Both run before the
+  // paint: new text (the effect) and a new width (the observer) never show unfolded.
   React.useLayoutEffect(() => {
     const el = fold ? pre.current?.querySelector("code") : null
-    if (!el) return setFolds(false)
+    if (!el) return
     const count = () => {
-      if (el.offsetHeight) setFolds(el.offsetHeight > FOLD * parseFloat(getComputedStyle(el).lineHeight) + 1) // 0: not on screen
+      if (el.offsetHeight) setTall(el.offsetHeight > FOLD * parseFloat(getComputedStyle(el).lineHeight) + 1) // 0: not on screen
     }
     count()
     const seen = new ResizeObserver(() => flushSync(count))
@@ -94,8 +99,8 @@ export function CodeView({ code, language, closed = true, title, size, tone, fol
           <CodeBlockCopyButton value={code.replace(/\n$/, "")} html={() => richCopy(pre.current)} />
         </CodeBlockActions>
       </CodeBlockHeader>
-      <CodeBlockContent ref={pre} id={id} wrap={wrap} className={folds && !open ? "scroll-fade-y overflow-y-hidden" : undefined}
-        style={folds && !open ? { maxHeight: `calc(${FOLD}lh + 1.25rem)` } : undefined /* the rows and the padding of a block with no footer */}>
+      <CodeBlockContent ref={pre} id={id} wrap={wrap} className={folded ? "scroll-fade-y overflow-y-hidden" : undefined}
+        style={folded ? { maxHeight: `calc(${FOLD}lh + 1.25rem)` } : undefined /* the rows and the padding of a block with no footer */}>
         {lines.map((line, i) => <CodeBlockLine key={i}>{line}</CodeBlockLine>)}
       </CodeBlockContent>
       {folds && (
