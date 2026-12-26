@@ -98,12 +98,12 @@ export default function ProjectSkills({ id, api, initial, scope }: { id: string 
           <span className="shrink-0 text-xs text-muted-foreground">{s.on ? "On" : "Off"}</span>
         </Button>
       )) : skills && (
-        <p className="text-sm text-muted-foreground">No skills yet. A skill is a folder holding SKILL.md; agents in {scope} read the ones you switch on.</p>
+        <p className="text-sm text-muted-foreground">No skills yet. A skill is a folder holding SKILL.md, or one .md file; agents in {scope} read the ones you switch on.</p>
       )}
       {api.add && (
         <form className="flex flex-wrap items-center gap-2 px-2 pt-1" onSubmit={(e) => { e.preventDefault(); void add(folder.trim()) }}>
           <Input aria-label="Skill folder" value={folder} onChange={(e) => setFolder(e.currentTarget.value)}
-            placeholder="A folder holding SKILL.md, or one .md file (full path)" className="h-8 flex-1 basis-48 text-sm" />
+            placeholder="Full path, folder or .md" className="h-8 flex-1 basis-48 text-sm" />
           {api.pick && api.here?.(id) !== false && <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => void browse()}>Browse…</Button>}
           <Button type="submit" variant="ghost" size="xs" className="text-muted-foreground" disabled={!folder.trim() || busy}><PlusIcon /> Add skill</Button>
         </form>

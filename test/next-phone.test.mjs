@@ -1674,6 +1674,79 @@ test('a phone\'s /next Add project closes the drawer and opens New project, whic
   assert.deepEqual(errors, []);
 });
 
+test('a phone\'s /next opens a project with no chats from the project picker by touch, and saves its instructions', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/projects', 'POST', { name: 'Garden', work: { kind: 'p9' } })).body.project.id;
+  await server.desk('/projects', 'POST', { name: 'A long project name that runs on past the picker\'s width', work: { kind: 'p9' } });
+  const { page, errors } = await phonePage(t, server, 'next-open-project', { hasTouch: true, isMobile: true });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).tap({ timeout: 30000 });
+  const drawer = page.getByRole('dialog', { name: 'Chats' }), pop = page.locator('[data-slot="project-switcher-popover"]');
+  await drawer.getByRole('button', { name: 'Switch project' }).tap();
+  const open = pop.getByRole('button', { name: "Open Garden's page", exact: true });
+  await open.waitFor();
+  assert.equal(await pop.getByRole('button').count(), 2, 'one a project, none on All projects');
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `picker-phone-${dark ? 'dark' : 'light'}`); }
+  for (const b of await pop.getByRole('button').all()) { const r = await b.boundingBox(); assert.ok(r.width >= 44 && r.height >= 44 && r.x + r.width <= 390, 'big enough for a thumb, on the screen: ' + JSON.stringify(r)); }
+  await open.tap();
+  await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'Garden', null, { timeout: 10000 });
+  await pop.waitFor({ state: 'detached' }); await drawer.waitFor({ state: 'detached' });
+  assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Garden', 'the header names the project');
+  // Nothing on the page is cut off: both hints fit their one-line boxes, and a description wraps to be read in full.
+  const about = page.getByLabel('What it is about'), line = 'Plans and notes for the vegetable garden,\nthe compost bins and what to plant after the last frost';
+  const hint = (label) => page.getByLabel(label, { exact: true }).evaluate((el) => {
+    const c = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
+    g.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+    return { text: el.placeholder, needs: Math.ceil(g.measureText(el.placeholder).width), has: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) };
+  });
+  const cut = [];
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const label of ['What it is about', 'Skill folder']) { const h = await hint(label); if (!h.text || h.needs > h.has) cut.push({ width, label, ...h }); }
+  }
+  await about.tap();
+  await about.fill(line); // pasted on two lines: saved as two
+  await about.press('Enter');
+  assert.equal(await about.evaluate((el) => document.activeElement === el), false, 'Enter saves and leaves the box');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const d = await about.evaluate((el) => ({ text: el.value, wide: el.scrollWidth - el.clientWidth, tall: el.scrollHeight - el.clientHeight }));
+    if (d.text !== line || d.wide > 0 || d.tall > 0) cut.push({ width, label: 'the description', ...d });
+  }
+  assert.deepEqual(cut, [], 'nothing is cut off at 360 or 390');
+  // A refused save says so under the description, on the screen, naming the box, and keeps the text in it; Enter on the phone's keyboard sends it again.
+  await page.setViewportSize({ width: 360, height: 844 });
+  await page.route('**/projects/' + id, (r) => r.request().method() === 'GET' ? r.fallback() : r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"request-refused"}' }));
+  await about.fill('Beds, pots and the greenhouse by the shed');
+  await about.press('Enter');
+  const note = page.locator('[data-slot="project-page"] [role="status"]').filter({ hasText: /^Not saved/ });
+  await note.waitFor({ timeout: 10000 });
+  assert.equal(await note.innerText(), 'Not saved. P9 refused that. Check the description and try again.');
+  const at = await note.boundingBox(), box = await about.boundingBox();
+  assert.ok(at.x >= 0 && at.x + at.width <= 360 && at.y >= box.y + box.height, 'the note is under the description, on the screen: ' + JSON.stringify({ at, box }));
+  assert.equal(await about.inputValue(), 'Beds, pots and the greenhouse by the shed', 'the refused text is still in the box');
+  const kept = page.locator('[data-slot="project-kept"]'), keptAt = await kept.boundingBox();
+  assert.ok(keptAt && keptAt.x >= 0 && keptAt.x + keptAt.width <= 360, 'it says the text is not saved yet, on the screen: ' + JSON.stringify(keptAt));
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `project-kept-phone-${dark ? 'dark' : 'light'}`); }
+  await page.unroute('**/projects/' + id);
+  await about.tap(); // Android's Enter: key code 229, then a line break
+  await (await page.context().newCDPSession(page)).send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229, text: '\r' });
+  await kept.waitFor({ state: 'detached' });
+  assert.equal(await note.count(), 0, 'and the refusal is gone');
+  assert.equal(await about.inputValue(), 'Beds, pots and the greenhouse by the shed', 'with no line added');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const pj = page.locator('[data-slot="project-page"] section[aria-labelledby="pj-instr"]');
+  await pj.getByRole('button', { name: 'Edit', exact: true }).tap();
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('Water at dawn.');
+  await pj.getByRole('button', { name: 'Save', exact: true }).tap();
+  await pj.getByText('Water at dawn.', { exact: true }).waitFor({ timeout: 10000 });
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `project-page-phone-${dark ? 'dark' : 'light'}`); }
+  const now = (await server.desk('/projects/' + id)).body.project;
+  assert.equal(now?.instructions, 'Water at dawn.', 'the daemon has the text');
+  assert.equal(now?.about, 'Beds, pots and the greenhouse by the shed', 'and the description that was sent again');
+  assert.equal((await server.desk('/chat')).body.conversations.length, 0, 'no chat was made');
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next drawer lists the chats as one list, pinned first, then by the last message sent, and shows every project', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const make = async (title) => {
