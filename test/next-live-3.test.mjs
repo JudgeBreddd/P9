@@ -4422,7 +4422,7 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
   await page.addInitScript(({ list, history, P3 }) => {
     window.__saves = []; window.__answers = [];
-    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'proj/src/b.py': { content: 'x = 1\n'.repeat(20), hash: 'b1' }, 'top.md': { content: 'top', hash: 't1' } };
+    window.__disk = { 'proj/README.md': { content: '# Hi\nline two\n', hash: 'h1' }, 'proj/src/a.txt': { content: 'aaa', hash: 'a1' }, 'proj/src/b.py': { content: 'x = 1\n'.repeat(20) + `y = "${'word '.repeat(60)}"\n`, hash: 'b1' }, 'top.md': { content: 'top', hash: 't1' } };
     const L = { 'list:proj': [{ name: 'src', dir: true }, { name: 'README.md', dir: false }, { name: 'logo.png', dir: false }, { name: 'fake.png', dir: false }],
       'list:proj/src': [{ name: 'a.txt', dir: false }, { name: 'b.py', dir: false }], 'list:': [{ name: 'proj', dir: true }, { name: 'top.md', dir: false }], 'projectList:': [{ name: 'plan.md', dir: false }] };
     window.p9 = {
@@ -4462,12 +4462,13 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   // A code file opens in the editor and has Preview: a Code Block in the file's language, coloured; Edit goes back to the text.
   await panel.locator('[data-file="proj/src/b.py"]').click();
   await ed.waitFor();
-  await fileTextIs(page, 'x = 1\n'.repeat(20));
+  await fileTextIs(page, 'x = 1\n'.repeat(20) + `y = "${'word '.repeat(60)}"\n`);
   await foot.getByRole('button', { name: 'Preview' }).click();
   const view = ed.locator('[data-slot="file-rendered"] [data-slot="code-block"]');
   await view.getByRole('button', { name: 'Language: Python' }).waitFor();
   await view.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 10000 });
   assert.equal(await view.getByRole('button', { name: 'Show more' }).count(), 0, 'the Preview of a file shows all of it, unfolded');
+  assert.ok(await view.locator('[data-slot="code-block-content"]').evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth), 'a long line wraps in the Preview');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-code ' + (await page.screenshot()).toString('base64'));
   await foot.getByRole('button', { name: 'Edit' }).click();
   await text.waitFor();

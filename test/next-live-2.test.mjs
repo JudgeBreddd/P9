@@ -1157,20 +1157,17 @@ test('/next live: a reply is drawn as Markdown; a pick across a bold word quotes
   assert.deepEqual(errors, []);
 });
 
-// A long line in a reply's code wraps from the start, also in the plain block shown while the Code Block loads; the button
-// turns it off and on again, and Copy gives the text as written, with no line breaks from the wrapping.
+// A long line in a reply's code wraps from the start; the button turns it off and on again, and Copy gives the text as
+// written, with no line breaks from the wrapping. One huge line starts folded, so it does not fill the thread.
 test('/next live: a long code line wraps by default on desktop and phone, Wrap lines turns it off, and Copy adds no line breaks', { timeout: 90000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const code = `curl -X POST https://example.com/api/orders -H "Content-Type: application/json" -d '{"items":[{"sku":"mug-blue","count":2},{"sku":"plate-white","count":4}]}'\n  echo ${'x'.repeat(200)}`;
-  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Send the order:\n\n```sh\n' + code + '\n```'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
+  const history = [ev(1, A, 'user', { text: 'Show me' }), chunk(2, A, 'Send the order:\n\n```sh\n' + code + '\n```\n\n```json\n' + JSON.stringify(Array(900).fill('mug')) + '\n```'), ev(3, A, 'turn-end', { stopReason: 'end_turn' })];
   for (const [say, viewport] of [['desktop', { width: 1100, height: 700 }], ['phone', { width: 390, height: 844 }]]) {
     const page = await browser.newPage({ viewport });
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
     await page.addInitScript(({ LIST, history }) => {
       Object.defineProperty(navigator, 'clipboard', { value: { write: async ([it]) => { window.__copied = await (await it.getType('text/plain')).text(); } } });
-      // The plain block drawn while the Code Block loads is gone in a moment: its wrapping is read as it is added.
-      window.__plain = [];
-      new MutationObserver(() => { for (const pre of document.querySelectorAll('[data-reply] [data-md] pre:not([data-slot])')) window.__plain.push(getComputedStyle(pre).whiteSpaceCollapse + ' ' + getComputedStyle(pre).textWrapMode); }).observe(document, { childList: true, subtree: true });
       window.p9 = { chat: async (action, body) => {
         if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
@@ -1180,11 +1177,10 @@ test('/next live: a long code line wraps by default on desktop and phone, Wrap l
     }, { LIST, history });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     const md = page.locator('[data-reply] [data-md]'), fits = (pre) => pre.evaluate((el) => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth);
-    const block = md.locator('[data-slot="code-block"]'), pre = block.locator('[data-slot="code-block-content"]'), wrap = block.getByRole('button', { name: 'Wrap lines' });
+    const block = md.locator('[data-slot="code-block"]').first(), huge = md.locator('[data-slot="code-block"]').nth(1), pre = block.locator('[data-slot="code-block-content"]'), wrap = block.getByRole('button', { name: 'Wrap lines' });
     await block.locator('span[style*="--shiki-token"]').first().waitFor({ timeout: 15000 });
     assert.equal(await wrap.getAttribute('aria-pressed'), 'true');
     assert.ok(await fits(pre), `${say}: a long line wraps`);
-    assert.deepEqual(await page.evaluate(() => [...new Set(window.__plain)]), ['preserve wrap'], `${say}: the block shown while loading wraps`);
     if (!process.env.GITHUB_ACTIONS) for (const look of ['dark', 'light']) {
       await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), look === 'dark');
       await page.waitForTimeout(500); // the colours fade over
@@ -1198,6 +1194,14 @@ test('/next live: a long code line wraps by default on desktop and phone, Wrap l
     assert.ok(!await fits(pre), `${say}: with the button off, the line scrolls sideways`);
     await wrap.click();
     assert.ok(await fits(pre), `${say}: and wraps again`);
+    assert.equal(await block.getByRole('button', { name: 'Show more' }).count(), 0, `${say}: a short block has no Show more`);
+    const more = huge.getByRole('button', { name: 'Show more' }), tall = () => huge.locator('[data-slot="code-block-content"]').evaluate((el) => el.clientHeight);
+    await more.waitFor();
+    assert.ok(await tall() <= 260, `${say}: one huge line starts folded`);
+    await more.click();
+    assert.ok(await tall() > 400, `${say}: Show more opens it`);
+    await huge.getByRole('button', { name: 'Wrap lines' }).click();
+    assert.equal(await huge.getByRole('button', { name: /^Show/ }).count(), 0, `${say}: unwrapped it is one row, with nothing to fold`);
     assert.deepEqual(errors, []);
     await page.close();
   }

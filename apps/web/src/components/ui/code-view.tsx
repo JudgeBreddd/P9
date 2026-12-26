@@ -7,8 +7,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { useHighlightedCode } from "@/hooks/use-highlighted-code"
 import { codeLanguage, codeLanguages } from "@/lib/code-languages"
 
-// ponytail: a block longer than this many lines starts folded to max-h-64 with Show more.
-const FOLD = 16
+// ponytail: a block longer than this many lines starts folded to max-h-64 with Show more. While lines wrap, so does one
+// with more characters than FOLD_CHARS, since one minified line can fill many rows; counted, not measured.
+const FOLD = 16, FOLD_CHARS = 1500
 
 /** Copies the drawn lines with each colour written in, so a paste into rich text keeps the highlighting. */
 const richCopy = (pre: HTMLElement | null) => {
@@ -34,10 +35,10 @@ function CodeLogo({ lang }: { lang: string }) {
 
 /**
  * A block of code (MIGRATION-PLAN Phase 8): the shadcn Code Block with the language picked from a preset list, a wrap
- * toggle, Copy that keeps the colours, and Show more past FOLD lines. closed=false (a fence still streaming in) draws
+ * toggle, Copy that keeps the colours, and Show more on a long one. closed=false (a fence still streaming in) draws
  * it plain, so it is highlighted once, when it is whole. Highlighting loads Shiki with the first block shown.
  */
-export function CodeView({ code, language, closed = true, title, size, tone, wrap: wrapFirst = true, fold = true, className }: {
+export function CodeView({ code, language, closed = true, title, size, tone, fold = true, className }: {
   code: string
   /** A name before the language, as a tool step's Input or Output. */
   title?: string
@@ -45,18 +46,17 @@ export function CodeView({ code, language, closed = true, title, size, tone, wra
   closed?: boolean
   size?: "default" | "sm"
   tone?: "error"
-  wrap?: boolean
   fold?: boolean
   className?: string
 }) {
   const [picked, setPicked] = React.useState<string | null>(null)
   const lang = picked ?? codeLanguage(language)
-  const [wrap, setWrap] = React.useState(wrapFirst)
+  const [wrap, setWrap] = React.useState(true)
   const [open, setOpen] = React.useState(false)
   const lines = useHighlightedCode(code, closed ? lang : "text")
   const pre = React.useRef<HTMLPreElement>(null)
   const id = React.useId()
-  const folds = fold && lines.length > FOLD
+  const folds = fold && (lines.length > FOLD || (wrap && code.length > FOLD_CHARS))
   const label = codeLanguages.find(([k]) => k === lang)?.[1] ?? "Plain text"
 
   return (
