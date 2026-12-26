@@ -62,6 +62,9 @@ export function subagentAtWork(session, now = Date.now(), home = process.env.P9_
   return false;
 }
 
+// Work of a chat's own that its session does not list: a Claude subagent, or a job its agent left running in its scope.
+export const ownWork = (c, session, job, now) => !!(SUBAGENT_FILES[c.provider] && subagentAtWork(session, now)) || !!job(c.id);
+
 export const STOP_MINUTES = [0, 61, 120, 240, 1440]; // 0: never. The choices Settings offers.
 
 // The ids it began stopping.
@@ -93,7 +96,7 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job =
   try { scheduled = new Set(db.prepare('SELECT owner, chat FROM schedules WHERE paused = 0').all().flatMap((row) => [row.owner, row.chat])); } catch { /* no schedules table: none scheduled */ }
   const sessionOf = (id) => { try { return db.prepare('SELECT session FROM conversations WHERE id = ?').get(id)?.session; } catch { return null; } };
   const quiet = (c) => idle.has(c.id) && TASK_MARKS[c.provider] && old(c) && !c.waiting && !c.unprompted && !c.paused && !c.task && !scheduled.has(c.id)
-    && ((info) => !!info && !unsettled(info))(chat.info(c.id)) && !(SUBAGENT_FILES[c.provider] && subagentAtWork(sessionOf(c.id), now)) && !job(c.id);
+    && ((info) => !!info && !unsettled(info))(chat.info(c.id)) && !ownWork(c, sessionOf(c.id), job, now);
   // A worker still at work holds every lead above it (archived or not): mid-turn, or running and not quiet (a background
   // task, an unprompted run, a subagent, used within the minutes). Every note and wake it sends skips a stopped lead.
   const held = new Set();

@@ -232,10 +232,10 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   await shot('notes-refused');
   await pop.locator('textarea').fill('Mine: {file}');
   await pop.locator('[data-slot="front-prompt-save"]').click();
-  await pop.waitFor({ state: 'hidden' });
-  assert.equal((await setting()).text, 'Mine: {file}');
-  await button.click(); await pop.locator('[data-slot="front-prompt-reset"]').click(); await pop.waitFor({ state: 'hidden' });
-  assert.deepEqual([(await setting()).text, (await setting()).changed], [NOTES_TEXT, false]);
+  await wait(async () => (await setting()).text === 'Mine: {file}', 'saved');
+  await pop.locator('[data-slot="front-prompt-reset"]').click();
+  await wait(async () => { const now = await setting(); return now.text === NOTES_TEXT && !now.changed; }, 'reset');
+  await pop.getByRole('button', { name: 'Close' }).click(); await pop.waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 390, height: 844 });
   await button.scrollIntoViewIfNeeded(); await shot('notes-phone-switch');
   await button.click(); await pop.waitFor(); await page.waitForTimeout(300);
@@ -244,7 +244,7 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   await shot('notes-phone-text');
   const last = await pop.locator('[data-slot="front-prompt-save"]').boundingBox();
   assert.ok(last.y + last.height <= box.y + box.height, 'Save shows without scrolling');
-  await pop.getByRole('button', { name: 'Cancel' }).click(); await pop.waitFor({ state: 'hidden' });
+  await pop.getByRole('button', { name: 'Close' }).click(); await pop.waitFor({ state: 'hidden' });
   await row.getByRole('checkbox').or(row.getByRole('switch')).first().click();
   await wait(async () => !(await setting()).on, 'off');
   await button.waitFor({ state: 'detached' }); await shot('notes-phone-off');

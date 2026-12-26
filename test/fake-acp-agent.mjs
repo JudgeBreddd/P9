@@ -81,7 +81,9 @@ const png = (w, h) => {
 const KEPT = ["This chat's notes file is ", "[P9: this chat's context is about ", '[P9: this chat was just compacted.', '[P9: the user has sent ', "[P9: this chat's notes file is over "];
 const kept = (block) => KEPT.some((k) => block.text.startsWith(k));
 const notesGot = (prompt) => { if (existsSync('notes.log')) for (const block of prompt) if (block.type === 'text' && kept(block)) appendFileSync('notes.log', JSON.stringify(block.text) + '\n'); };
-let systemText = 'none'; // #633: the last session/new or session/resume systemPrompt text
+let systemText = 'none'; // the last session/new or session/resume systemPrompt text
+// The adapter's own form, for a prompt that may change: only with snapshot false does the real Claude take it on a resume.
+const systemOf = ({ systemPrompt, _meta }) => (_meta?.systemPrompt ? (_meta.systemPrompt.snapshot === false ? '[fresh]' : '[recorded]') + _meta.systemPrompt.append : systemPrompt?.content?.map((b) => b.text).join('') ?? 'none');
 const TMP_NOTE = 'P9 gives this chat its own temporary folder: ', REPO_NOTE = "This chat's git repository is ";
 let inflight = 0, squeezes = 0, mode = 'unset', model = process.env.ANTHROPIC_MODEL ?? 'default', cwd = '', mcpServers = null, folder = '';
 // claude-home (Send to server, D14): a transcript where Claude Code keeps one, <home>/.claude/projects/<folder>/<id>.jsonl,
@@ -226,7 +228,7 @@ const connection = acp.connectAgent(stream, {
     if (existsSync('slow-lists')) await new Promise((resolve) => setTimeout(resolve, Number(readFileSync('slow-lists', 'utf8')) || 2500)); // the file may say how long, in ms
     provider('new', params);
     called('new');
-    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
+    systemText = systemOf(params);
     cwd = 'new:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers; const sessionId = existsSync('uuid-sessions') ? randomUUID() : `fake-${process.argv[2]}-${process.pid}-${Date.now()}`;
     if (projects() && process.argv[2] === 'codex') {
       const now = new Date().toISOString(), dir = path.join(rollouts(), now.slice(0, 4), now.slice(5, 7), now.slice(8, 10));
@@ -253,7 +255,7 @@ const connection = acp.connectAgent(stream, {
       all.length = turns;
     }
     writeFileSync(forkFile(sessionId), JSON.stringify(params.cursorId ? all.slice(0, Number(params.cursorId.slice('after:'.length))) : all));
-    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none';
+    systemText = systemOf(params);
     cwd = 'fork:' + params.cwd; folder = params.cwd; mcpServers = params.mcpServers;
     commands(sessionId); return { sessionId, configOptions: configOptions() };
   },
@@ -262,7 +264,7 @@ const connection = acp.connectAgent(stream, {
     if (!params.sessionId.startsWith('fake-') && !existsSync('uuid-sessions')) throw new Error('unknown session');
     if (projects() && !transcript(params.sessionId)) throw new Error('No conversation found with session ID: ' + params.sessionId);
     provider('resume', params);
-    systemText = params.systemPrompt?.content?.map((b) => b.text).join('') ?? 'none'; // #633
+    systemText = systemOf(params);
     cwd = 'resume:' + params.cwd; folder = params.cwd;
     if (existsSync(path.join(folder, 'refuse-resume-settings'))) mode = 'default';
     if (existsSync(path.join(folder, 'report-resume-settings'))) {
@@ -645,7 +647,7 @@ const connection = acp.connectAgent(stream, {
       return { stopReason: 'end_turn' };
     }
     if (text === 'config') { await say('config:' + Object.entries({ model, ...picked }).map(([k, v]) => k + '=' + v).join(',')); return { stopReason: 'end_turn' }; }
-    // #633: the temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
+    // The temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
     if (text === 'tmp') { const note = params.prompt.find((b) => b.type === 'text' && (b.text.startsWith(TMP_NOTE) || b.text.startsWith(REPO_NOTE)))?.text ?? 'none'; await say('tmp:' + JSON.stringify({ tmpdir: process.env.TMPDIR ?? null, temp: process.env.TEMP ?? null, system: systemText, note })); return { stopReason: 'end_turn' }; }
     if (text === 'env') { await say('env:' + Object.keys(process.env).sort().join(',')); return { stopReason: 'end_turn' }; }
     if (text === 'detach') {

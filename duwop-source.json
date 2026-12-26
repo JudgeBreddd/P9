@@ -201,8 +201,9 @@
       "source": "_engine/registry/ui/popover.tsx",
       "target": "src/components/ui/popover.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "533becaf725acff01cf790e53c3bbd5a630d9f16a3bdf51e685302b4cef6c89c",
-      "origin": "shadcn/base-nova/popover"
+      "sha256": "2e221b8f27d7967b4d29f71290f288e945ca3fc7cb53e2983ef178f90109ffd3",
+      "origin": "shadcn/base-nova/popover",
+      "customizations": "No longer matches source at commit: PopoverContent takes sticky too, so a tall one stays on screen when its button does not. Not in DUWOP yet; carry over."
     },
     {
       "registry": "resizable",
@@ -395,7 +396,7 @@
       "registry": "code-view",
       "source": "P9 (composed from code-block)",
       "target": "src/components/ui/code-view.tsx",
-      "sha256": "61c48f6c9737cf3d785de3485e2575973c5d3ea6dbeccd54270850832f7f651f",
+      "sha256": "0ed4979fefa253f0e907ef34fd065841978be0a2cb9504e67922f545021aceff",
       "origin": "p9/composed/code-view",
       "customizations": "Not in DUWOP yet; carry over."
     },

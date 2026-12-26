@@ -733,3 +733,15 @@ test('lane line: the opened list starts at the entry it started with, whatever i
   assert.equal(few[laneStart(few)].id, 'a');
   assert.equal(laneStart(all, few[laneStart(few)].id), 0);
 });
+
+test('chat-events: a prompt reload shows one line, that the chat has the new prompt; any other stop says it stopped', () => {
+  const s = chat(), ev = (type, data) => applyEvent(s, { conversation: 'c1', type, data, at: 1 });
+  ev('stopped', { result: 'stopped', by: 'prompt' });
+  assert.equal(s.state, 'stopped');
+  assert.deepEqual(s.events, []);
+  ev('resumed', { session: 'fake', prompt: true });
+  assert.equal(s.state, 'running');
+  assert.match(s.events.at(-1).text, /now has the new prompt/);
+  ev('stopped', { result: 'stopped', by: 'idle' });
+  assert.match(s.events.at(-1).text, /^Stopped/);
+});

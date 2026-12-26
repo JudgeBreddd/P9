@@ -24,7 +24,7 @@ import { createCommunity } from './community.mjs';
 import { createChat, STOP_AFTER } from './chat.mjs';
 import { autoArchive as archiveUnused } from './auto-archive.mjs';
 import { deleteOld } from './retention.mjs';
-import { chatSlice, idleStop as stopUnused, subagentAtWork } from './idle-stop.mjs';
+import { chatSlice, idleStop as stopUnused, ownWork, scopeJobOf, subagentAtWork } from './idle-stop.mjs';
 import { readMachine, readSlice, startMemoryGuard } from './memory-guard.mjs';
 import { biggestCommand, stopCommand } from './chat-command.mjs';
 import { ownMachine, ownPrograms } from './own-programs.mjs';
@@ -786,14 +786,21 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/profiles', async (c) => reply(c, chat.profiles.save(await json(c))));
   api.delete('/profiles/:id', (c) => reply(c, chat.profiles.remove(c.req.param('id'))));
   // The front chat's switch and name, and the one open now (chat.mjs frontSetting). The phone reads and sets it as the desktop does.
-  api.get('/front', (c) => c.json(chat.frontSetting()));
+  // machine: whose P9 this is, since a window with linked machines shows chats that read their own machine's prompts.
+  const frontNow = () => ({ ...chat.frontSetting(), machine: machine.read().name, machineId: machine.read().id }), frontJob = scopeJobOf(chat);
+  api.get('/front', (c) => c.json(frontNow()));
+  // The open front chat goes on with the saved prompt, once it is idle (chat.mjs reloadFront).
+  api.post('/front/reload', async (c) => { const r = await chat.reloadFront((id) => { const row = ledger.db.prepare('SELECT id, provider, session FROM conversations WHERE id = ?').get(id); return ownWork(row, row.session, frontJob); });
+    return reply(c, r.status === 200 ? { status: 200, ...frontNow() } : r); });
   // Or one of its two prompts: { prompt: 'front' | 'lane', text } (text null: back to the shipped one).
   // Or whether it may wake stopped chats: { wake }.
   api.post('/front/setting', async (c) => { const b = await json(c).catch(() => null);
-    return reply(c, { status: 200, ...(b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on)) }); });
+    const r = b && Object.hasOwn(b, 'prompt') ? chat.setPrompt(b.prompt, b.text) : b && Object.hasOwn(b, 'wake') ? chat.setFrontWakes(b.wake) : chat.setFrontOn(b?.on);
+    return reply(c, r.error ? r : { status: 200, ...frontNow() }); });
   // The notes every chat keeps (chat-notes.mjs): { on }, or { text } (null: back to the shipped instructions).
-  api.get('/chat-notes', (c) => c.json(chat.notesSetting()));
-  api.post('/chat-notes', async (c) => reply(c, { status: 200, ...chat.setNotes(await json(c).catch(() => null)) }));
+  const notesNow = () => ({ ...chat.notesSetting(), machine: machine.read().name, machineId: machine.read().id });
+  api.get('/chat-notes', (c) => c.json(notesNow()));
+  api.post('/chat-notes', async (c) => { const r = chat.setNotes(await json(c).catch(() => null)); return reply(c, r.error ? r : { status: 200, ...notesNow() }); });
   // Suggest my next message (chat.mjs nextMessage): { on }, or { codex } for Codex chats.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
   api.post('/next-message', async (c) => { const b = await json(c).catch(() => null);
