@@ -396,6 +396,8 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **Archived chats:** turning this on, or linking another machine, never shortens **Delete archived chats after**: all take the longest time among them. A change you make after that applies to all, until a machine with a longer time joins. **Archive unused chats after** follows as any other setting, so a machine that never archived may start to.
 - **What stays:** settings that say **This machine only** or **This screen only**, such as the memory limit and the theme. Your skills, scripts, Bento files and favourite models stay too.
 - **Changed on two machines while they were apart?** The newest change wins.
+- **A model or agent one machine doesn't have?** That machine keeps what it can use, and takes the shared setting once it has it.
+- **Turn it off** on any machine and it is off on all; each keeps the settings it has.
 
 **Update all your machines at once.** With machines linked, the Updates popover (the arrow at the top of the sidebar, on a phone too) has one line for P9 and one for each agent program, and says how many machines need it. **Update** updates that one everywhere; **Update all** does every line.
 
@@ -406,8 +408,6 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **Running chats** finish their turn first.
 - **Skipped:** a source checkout with changes of its own, and an agent program that isn't installed there.
 - **The first time**, each machine needs a P9 that has this. Update an older one there once, by hand.
-- **A model or agent one machine doesn't have?** That machine keeps what it can use, and takes the shared setting once it has it.
-- **Turn it off** on any machine and it is off on all; each keeps the settings it has.
 
 **Unlink** on either machine ends the link.
 
