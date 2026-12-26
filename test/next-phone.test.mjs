@@ -187,6 +187,11 @@ test('a signed-in phone opens /next on the daemon and chats with the real agent'
 });
 
 const shot = async (page, name) => { await page.waitForTimeout(300); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
+// Light, then back to dark for the plain name.
+const both = async (page, name) => {
+  await page.evaluate(() => document.documentElement.classList.remove('dark')); await shot(page, name + '-light');
+  await page.evaluate(() => document.documentElement.classList.add('dark')); await shot(page, name);
+};
 
 test('the old phone addresses open /next: a bare /, /phone/ (where the installed app and a sign-in land), and a #chat= link with its chat', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
@@ -418,6 +423,25 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
   await page.waitForFunction((el) => el.getAttribute('aria-checked') !== 'true' && !el.checked, await wake.elementHandle());
   await wake.scrollIntoViewIfNeeded();
   await shot(page, 'phone-front-wake');
+  await page.locator('[data-slot="settings-front-prompt"][data-prompt="front"]').click();
+  const pop = page.locator('[data-slot="front-prompt-pop"]');
+  // A long prompt in a screen the keyboard has halved: the text scrolls, and every button stays on screen.
+  const inView = async (at) => { const b = await at.boundingBox(), v = page.viewportSize(); assert.ok(b && b.y >= 0 && b.x >= 0 && b.y + b.height <= v.height && b.x + b.width <= v.width, `off screen: ${at} ${JSON.stringify(b)}`); };
+  await page.setViewportSize({ width: 390, height: 500 });
+  await pop.locator('textarea').fill(Array.from({ length: 500 }, (_, i) => `Line ${String(i).padStart(4, '0')} of a very long prompt.....`).join('\n').slice(0, 20000));
+  await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  await both(page, 'phone-front-prompt-long-keyboard');
+  for (const b of ['reset', 'discard', 'save']) await inView(pop.locator(`[data-slot="front-prompt-${b}"]`));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pop.locator('textarea').fill('You are my own Capcom. Be brief.');
+  await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
+  await both(page, 'phone-front-prompt-unsaved');
+  await pop.locator('[data-slot="front-prompt-save"]').click();
+  await pop.locator('[data-has="old"]').waitFor();
+  await both(page, 'phone-front-prompt-reload');
+  await pop.locator('[data-slot="front-prompt-reload"]').click();
+  await pop.locator('[data-has="current"]').waitFor({ timeout: 20000 });
+  await both(page, 'phone-front-prompt-current');
   await page.evaluate(() => document.documentElement.classList.toggle('dark'));
   await shot(page, 'phone-front-wake-other');
   assert.deepEqual(errors, []);
@@ -2260,6 +2284,14 @@ test('a phone\'s /next shows Comment under a touch selection in a reply, inside 
   await shot(page, 'phone-next-touch-comment');
   await pop.tap();
   const boxIn = page.locator('[data-slot="quote-box"] textarea');
+  // A long comment with the keyboard up: the text scrolls and Add stays on screen.
+  await page.setViewportSize({ width: 390, height: 500 });
+  await boxIn.fill('a long comment line\n'.repeat(100));
+  await page.waitForTimeout(300);
+  await both(page, 'phone-quote-long-prompt-keyboard');
+  const add = await page.locator('[data-slot="quote-box"]').getByRole('button', { name: 'Add', exact: true }).boundingBox();
+  assert.ok(add && add.y >= 0 && add.y + add.height <= 500, 'Add is off screen ' + JSON.stringify(add));
+  await page.setViewportSize({ width: 390, height: 844 });
   await boxIn.fill('why this?');
   await boxIn.press('Enter');
   await page.locator('[data-slot="quote-chip"]').first().waitFor({ timeout: 5000 });
