@@ -23,6 +23,7 @@ const NAMED = {
   'NextApp.tsx': 2,
   'anymouse.tsx': 1,
   'artifact-view.tsx': 1,
+  'bell-windows.tsx': 1,
   'ask-block.tsx': 1,
   'git-actions.tsx': 2,
   'github-comments.tsx': 1,
@@ -37,7 +38,6 @@ const NAMED = {
   'schedule.tsx': 1,
   'settings-profiles.tsx': 2,
   'sprint-page.tsx': 1,
-  'waiting.tsx': 1,
 };
 const FOLDER = path.join(root, 'apps/web/src/next');
 // A Textarea, or an Input for 400 characters and more. Not a password, and not a shorter
