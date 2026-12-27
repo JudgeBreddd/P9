@@ -506,7 +506,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
     try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
-    catch (error) { if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400); throw error; } });
+    catch (error) {
+      if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400);
+      if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); // not there, not a disk fault
+      throw error;
+    } });
   // A workspace image for the Chat Focus file window (rows 23/26/27 adds): GET /files's walk and target, then row 27's size and
   // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
   api.get('/files/image', async (c) => {
@@ -813,6 +817,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const notesNow = () => ({ ...chat.notesSetting(), machine: machine.read().name, machineId: machine.read().id });
   api.get('/chat-notes', (c) => c.json(notesNow()));
   api.post('/chat-notes', async (c) => { const r = chat.setNotes(await json(c).catch(() => null)); return reply(c, r.error ? r : { status: 200, ...notesNow() }); });
+  // The user's rules for every chat, what P9 learned, the pages' lines and the ideas (chat.mjs memorySetting, setMemory, setLines).
+  const memoryNow = (r) => ({ status: 200, ...r, machine: machine.read().name, machineId: machine.read().id });
+  api.get('/work-memory', (c) => reply(c, memoryNow(chat.memorySetting())));
+  api.post('/work-memory', async (c) => { const r = await chat.setMemory(await json(c).catch(() => null)); return reply(c, r.error ? r : memoryNow(r)); });
+  api.get('/work-memory/ideas', (c) => reply(c, chat.ideas()));
+  api.post('/work-memory/lines', async (c) => reply(c, await chat.setLines(await json(c).catch(() => null))));
+  api.get('/projects/:id/memory', async (c) => reply(c, await chat.projectMemory(c.req.param('id'))));
   // Suggest my next message (chat.mjs nextMessage): { on }, or { codex } for Codex chats.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
   api.post('/next-message', async (c) => { const b = await json(c).catch(() => null);

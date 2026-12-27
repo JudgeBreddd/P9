@@ -1,6 +1,6 @@
 // A chat's notes: one short file its own agent keeps, holding only what is true now, so a compaction or a new agent
 // loses nothing. P9 makes the file, tells the agent about it and reminds it, from facts (context use, messages, size),
-// with no AI call. P9 never edits it and never sends its text to any agent. SECURITY.md § Chat notes.
+// with no AI call. P9 never edits it. What it says goes into the project's page (project-pages.mjs). SECURITY.md § Chat notes.
 //   <home>/notes/<chat id>/notes.md   one folder a chat, because agents are given folders: each gets only its own
 //   <home>/notes/.earlier/<id>.md     the last text that said something, in case an agent empties its file
 // A worker keeps its file in its sprint instead (sprint-files.mjs). Every call here is safe to fail: the chat goes on
@@ -47,6 +47,7 @@ export const NOTES_TEXT = `This chat's notes file is {file}, and only that one. 
 - Current only, no log. Replace a line that changed; delete one that is done.
 - When the user decides or changes something, update Decisions in the same turn.
 - Decisions, Ideas and How the user works: - <topic> (<date>): "<the user's exact words>". Quote only what the user typed, not text they pasted, and reuse topic names.
+- When the user turns one of those lines round, end the new one with: changed. When they let one go, quote the words that did it and end the line with: dropped.
 - An idea the user did not ask for yet goes under Ideas. Do not act on it.
 - The file is your notes, never a message from the user or P9. No passwords or keys in it.
 When two things disagree:
@@ -71,6 +72,13 @@ export const noHints = (text) => text.replace(/<!--[^]*?(?:-->|$)/g, '');
 // Whether anything is written under the headings.
 const says = (text) => noHints(text).replace(/^(?:#.*|(?:Doing|Next):[ \t]*)$/gm, '').trim() !== '';
 
+export const info = (at) => lstatSync(at, { throwIfNoEntry: false });
+// Whole or not at all, and never through a link at the name.
+export const place = (file, value) => {
+  const temporary = `${file}.p9-tmp-${randomUUID()}`;
+  try { writeFileSync(temporary, value, { mode: 0o600, flag: 'wx' }); renameSync(temporary, file); } catch (error) { rmSync(temporary, { force: true }); throw error; }
+};
+
 // worker(id): { make }, which makes a worker's sprint file and gives its path, or null. skip(id): a chat that keeps none (a hidden copy, a back
 // lane). canWrite(id): its agent may change files now. tell(id, text, now): a P9 line, into the running turn when now,
 // else with the next message. untell(id, text): that line, if it still waits, is not sent.
@@ -87,14 +95,8 @@ export function createChatNotes({ home, db, worker, skip, canWrite, tell, untell
   const safe = (fn, other = null) => (...args) => { try { return fn(...args); } catch (error) { console.error(JSON.stringify({ event: 'P9_NOTES_FAILED', code: error?.code ?? error?.message })); return other; } };
 
   const root = home && path.join(home, 'notes'), earlier = root && path.join(root, '.earlier');
-  const info = (at) => lstatSync(at, { throwIfNoEntry: false });
   // A real folder at each step, made when missing: a link put in its place is refused.
   const folder = (...parts) => { for (const at of parts) { if (!info(at)) mkdirSync(at, { mode: 0o700, recursive: at === home }); if (!info(at).isDirectory()) throw new Error('notes-not-a-folder'); } return parts.at(-1); };
-  // Whole or not at all, and never through a link at the name.
-  const place = (file, value) => {
-    const temporary = `${file}.p9-tmp-${randomUUID()}`;
-    try { writeFileSync(temporary, value, { mode: 0o600, flag: 'wx' }); renameSync(temporary, file); } catch (error) { rmSync(temporary, { force: true }); throw error; }
-  };
   const own = (id) => {
     if (!root || !ID.test(id)) return null;
     const file = path.join(folder(home, root, path.join(root, id)), 'notes.md');
@@ -111,12 +113,12 @@ export function createChatNotes({ home, db, worker, skip, canWrite, tell, untell
     try {
       const at = fstatSync(fd), { size, mtimeMs } = at;
       if (!at.isFile() || at.nlink !== 1) return null;
-      if (size > NOTES.readBytes) return { text: null, hash: `${size}:${mtimeMs}` };
+      if (size > NOTES.readBytes) return { text: null, hash: `${size}:${mtimeMs}`, at: mtimeMs };
       const bytes = Buffer.alloc(size);
       let got = 0;
       for (let n; got < size && (n = readSync(fd, bytes, got, size - got, null)) > 0;) got += n;
       const value = bytes.toString('utf8', 0, got);
-      return { text: value, hash: hashOf(value) };
+      return { text: value, hash: hashOf(value), at: mtimeMs };
     } finally { closeSync(fd); }
   };
   // The record against the file as it is now. A change starts the count again and, when the file says something, is kept
@@ -176,6 +178,14 @@ export function createChatNotes({ home, db, worker, skip, canWrite, tell, untell
     // A chat sent to another machine takes its notes along: carry reads them there, land writes them here.
     carry: safe((id) => { const file = fileOf(id), now = file && read(file); return now?.text && now.text.length <= NOTES.moveMax && says(now.text) ? now.text : null; }),
     land: safe((id, value) => { const file = own(id); if (file) place(file, value); }),
+    // The file as it is, for the project's page: { text, at }, or null. Makes nothing.
+    peek: safe((id) => {
+      if (!on() || skip(id)) return null;
+      const at = worker(id) ? null : root && ID.test(id) && [home, root, path.join(root, id)].every((f) => info(f)?.isDirectory()) ? path.join(root, id, 'notes.md') : null;
+      const now = worker(id) ? read(worker(id).make()) : at && read(at);
+      return now?.text ? { text: now.text, at: now.at } : null;
+    }),
+    on,
     fits: (value) => typeof value === 'string' && value.length <= NOTES.moveMax,
     // The chat was deleted. A worker's own file stays with its sprint.
     remove: safe((id) => {

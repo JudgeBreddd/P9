@@ -171,7 +171,7 @@ export function Bell({ chats, open: openChat, clear, cmds }: { chats: Chat[]; op
       <ReviewWindow at={review} set={setReview} back={() => { setReview(null); setShown(true) }} />
       <Dialog open={!!open} onOpenChange={(o) => { if (!o) alertWindow.close() }}>
         {win && (
-          <DialogContent data-slot="alert-window" data-level={win.a.level ?? ""} className="sm:max-w-md">
+          <DialogContent data-slot="alert-window" data-level={win.a.level ?? ""} className="max-sm:z-[62] sm:max-w-md">
             <DialogTitle className="flex items-center gap-2">
               <span aria-hidden className={"size-2 rounded-full " + (LEVEL[win.a.level ?? ""] ?? "bg-muted-foreground")} />
               {win.a.kind}

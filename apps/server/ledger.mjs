@@ -200,6 +200,7 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
   // opening a chat (tail() below) read four things by walking every event of the chat, slow on a long chat. Each has its own small index now; each query keeps its WHERE terms word for word so SQLite uses it.
   db.exec("CREATE INDEX IF NOT EXISTS events_kept ON events (conversation, cursor) WHERE type IN ('card', 'unpin', 'config')");
   db.exec("CREATE INDEX IF NOT EXISTS events_held_all ON events (conversation, cursor) WHERE type IN ('held', 'held-text')");
+  db.exec("CREATE INDEX IF NOT EXISTS events_ask ON events (conversation, cursor) WHERE type = 'ask'"); // project-memory.mjs sources, as a turn ends
   db.exec("CREATE INDEX IF NOT EXISTS events_asks ON events (conversation, cursor) WHERE type IN ('approval', 'question')");
   db.exec(`CREATE INDEX IF NOT EXISTS events_plan ON events (conversation, cursor) WHERE type = 'update' AND instr(data, '"sessionUpdate":"plan"') > 0`);
   // usage() reads only turn-end, usage, deleted, and usage_update (or malformed) updates; a partial index avoids a full-ledger scan on cold starts.

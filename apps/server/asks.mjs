@@ -47,7 +47,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // opened and mode are internal (deliver); the rest is the Ask as the routes and the 'ask' event show it.
   const shown = (r) => ({ id: r.id, chat: r.chat, folder: r.folder, ...(r.project && { project: r.project }), question: r.question,
     ...(r.recommended && { recommended: r.recommended }), ...(r.options && { options: JSON.parse(r.options) }), ...(r.why && { why: r.why }),
-    ...(r.ticked !== null && { pick: 'some', ticked: JSON.parse(r.ticked) }), at: new Date(r.at).toISOString(), state: r.state, ...(r.answer !== null && { answer: r.answer }),
+    ...(r.ticked !== null && { pick: 'some', ticked: JSON.parse(r.ticked) }), at: new Date(r.at).toISOString(), state: r.state, ...(r.act !== null && { p9: true }), ...(r.answer !== null && { answer: r.answer }),
     ...(r.answeredAt && { answeredAt: new Date(r.answeredAt).toISOString() }), ...(r.via && { via: r.via }), ...(r.withdrawnBy && { withdrawnBy: r.withdrawnBy }),
     // agent: the short name the Ask is shown with ("Claude went with ..."). ifNoAnswer: what P9 goes with, and when.
     agent: SHORT[r.provider] ?? 'The agent', ...(r.chosen !== null ? { chose: { choice: r.chosen, ...(r.chosenWhy && { why: r.chosenWhy }), by: r.chosenBy, at: new Date(r.chosenAt).toISOString() } }

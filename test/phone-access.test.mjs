@@ -435,7 +435,8 @@ test('a phone revoked while its commit runs the pre-commit hook leaves the branc
 });
 
 const shot = async (page, name) => { await page.waitForTimeout(400); const png = await page.screenshot({ type: 'png' }); if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ' + name + ' ' + png.toString('base64')); };
-const both = async (page, name) => { for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity).map((one) => one.finished))); await shot(page, `${name}-${look}`); } };
+// Asks each fade whether it still runs: the finished promise of one in a Library row off screen (content-visibility) never resolves.
+const both = async (page, name) => { for (const look of ['light', 'dark']) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), look === 'dark'); await page.evaluate(async () => { while (document.getAnimations().some((one) => one.playState === 'running' && one.effect?.getComputedTiming().endTime !== Infinity)) await new Promise(requestAnimationFrame); }); await shot(page, `${name}-${look}`); } };
 // A phone's browser: a finger, not a mouse. No network in the dev space, so the page is told it is online.
 async function phoneBrowser(browser, server, session) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

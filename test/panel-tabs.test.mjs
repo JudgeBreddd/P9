@@ -36,6 +36,10 @@ test('side panel tabs: a moved file or folder takes its tabs along, and a replac
   p.fileMoved('src', 'lib');
   assert.deepEqual([ids(p.of('m')), p.of('m').front], [['file:lib/a.ts', 'file:src-old/b.ts', 'file:lib/c.ts'], 'file:lib/c.ts']);
   assert.equal(p.keep('m', 'file:lib/c.ts').get('scroll:code'), 40, 'its place comes along');
+  p.show('far', fileTab('src/a.ts', 0, { on: 'x', name: 'Shelf' })); p.fileMoved('src', 'lib');
+  assert.deepEqual(p.of('far').tabs.map((t) => [t.id, t.path]), [['file:x:src/a.ts', 'src/a.ts']], 'a linked machine\'s file of that name did not move');
+  p.show('other', fileTab('src/a.ts', 0, { own: 'y', name: 'Desk' })); p.fileMoved('src', 'lib', 'x');
+  assert.deepEqual([ids(p.of('other')), ids(p.of('far'))], [['file:src/a.ts'], ['file:x:lib/a.ts']], 'by the machine the tab names, whichever P9 the window is on');
   p.moveChat('m', 'n');
   assert.deepEqual([ids(p.of('m')), ids(p.of('n'))], [[], ['file:lib/a.ts', 'file:src-old/b.ts', 'file:lib/c.ts']]);
 });
@@ -61,4 +65,53 @@ test('side panel tabs: a preview tab keeps the machine it was opened on, and a c
   const list = [{ id: 'a', local: true }, { id: 'b', local: false }];
   assert.deepEqual([farMachine({}, undefined), farMachine({ machineId: 'a' }, list), farMachine({ machineId: 'b', machineName: 'NAS' }, list)], ['', '', 'NAS']);
   assert.deepEqual([farMachine({ machineId: 'c', machineName: 'Laptop' }, list), farMachine({ machineId: 'a' }, undefined)], ['Laptop', 'another machine'], 'not in the list: not taken as this one');
+});
+
+test('a kept file tab stays with its machine when the window comes back on another P9', async () => {
+  const { tabHome, fileTab } = await load(20), desk = { on: '', name: 'Desk', own: 'desk' }, shelf = { on: '', name: 'Shelf', own: 'shelf' };
+  const mine = fileTab('a.txt', 0, desk), far = fileTab('a.txt', 0, { on: 'shelf', name: 'Shelf' });
+  assert.equal(tabHome(mine, { home: desk, own: desk }), desk);
+  assert.deepEqual(tabHome(mine, { home: shelf, own: shelf }), { on: 'desk', name: 'Desk' }, 'never the other P9\'s own copy');
+  assert.equal(tabHome(mine, { home: { on: '' }, own: { on: '' } }), null, 'not read before this window\'s machine is known');
+  assert.deepEqual(tabHome(far, { home: desk, own: desk }), { on: 'shelf', name: 'Shelf' });
+  assert.equal(tabHome(far, { home: shelf, own: shelf }), shelf, 'the window is on that machine now');
+  const old = { id: 'file:a.txt', kind: 'file', path: 'a.txt' }, home = { on: 'shelf', name: 'Shelf' };
+  assert.deepEqual([tabHome(old, { home, own: desk }), tabHome(old, { home, own: desk }, true)], [home, desk], 'from before: the chat\'s, or this window\'s with text typed in it');
+});
+
+test('a file tab kept before its machine was known opens nothing on a machine that is', async () => {
+  const one = await load(21); one.panelTabs.show('u', one.fileTab('a.txt'));
+  const { panelTabs, tabHome, fileHome } = await load(22), [tab] = panelTabs.of('u').tabs, own = { on: '', own: 'desk' };
+  assert.equal(tabHome(tab, { home: own, own }), null);
+  assert.deepEqual(tabHome(tab, { home: { on: '' }, own: { on: '' } }), { on: '' }, 'a P9 that never says its id: as before');
+  const asking = fileHome({}, [{ id: 'local', local: true, name: 'This computer', status: 'connecting' }]), silent = fileHome({}, [{ id: 'local', local: true, name: 'This computer', status: 'connected' }]);
+  assert.equal(tabHome(tab, { home: asking, own: asking }), null, 'this P9 has not answered yet');
+  assert.equal(tabHome(tab, { home: silent, own: silent }), silent);
+});
+
+test('once this window\'s machine is known, its open file tabs name it and another machine\'s get their own id', async () => {
+  const one = await load(24), desk = { on: '', name: 'Desk', own: 'desk' }, shelf = { on: '', name: 'Shelf', own: 'shelf' };
+  one.panelTabs.show('s', one.fileTab('a.txt', 0, desk)); one.panelTabs.show('s', one.fileTab('c.txt', 0, { on: 'shelf', name: 'Shelf' }));
+  one.panelTabs.show('t', one.fileTab('d.txt', 0, shelf)); one.panelTabs.show('t', one.fileTab('d.txt', 0, { on: 'desk', name: 'Desk' }));
+  const { panelTabs, fileTab, tabHome } = await load(25); // the window is on the shelf now
+  panelTabs.show('s', fileTab('b.txt')); // opened before the shelf said its id
+  panelTabs.ownRead('shelf', 'Shelf');
+  assert.deepEqual(panelTabs.of('s').tabs.map((t) => [t.id, t.on, t.own]), [['file:desk:a.txt', 'desk', undefined], ['file:c.txt', '', 'shelf'], ['file:b.txt', '', 'shelf']]);
+  assert.equal(panelTabs.of('s').front, 'file:b.txt');
+  panelTabs.show('s', fileTab('a.txt', 0, shelf));
+  assert.deepEqual(ids(panelTabs.of('s')), ['file:desk:a.txt', 'file:c.txt', 'file:b.txt', 'file:a.txt'], 'the same path on both machines: two tabs');
+  const other = await load(26); other.panelTabs.show('t', other.fileTab('e.txt', 0, shelf)); panelTabs.ownRead('shelf', 'Shelf');
+  assert.equal((await load(27)).panelTabs.of('t').tabs.length, 3, 'nothing to change: another window\'s tabs are not written over');
+  assert.deepEqual(tabHome(panelTabs.of('s').tabs[0], { home: shelf, own: shelf }), { on: 'desk', name: 'Desk' });
+});
+
+test('a kept draft goes back to the file it was typed in, on whichever P9 the window is', async () => {
+  const { draftAt } = await load(23);
+  assert.equal(draftAt('\0a.txt', 'desk', 'desk'), '\0a.txt');
+  assert.equal(draftAt('\0a.txt', 'desk', 'shelf'), 'far:desk\0a.txt');
+  assert.equal(draftAt('far:shelf\0a.txt', 'desk', 'shelf'), '\0a.txt');
+  assert.equal(draftAt('far:shelf\0a.txt', 'desk', 'desk'), 'far:shelf\0a.txt');
+  assert.equal(draftAt(draftAt('/srv/x\0a.txt', 'desk', 'shelf'), 'shelf', 'desk'), '/srv/x\0a.txt', 'there and back');
+  assert.equal(draftAt('\0a.txt', 'desk', undefined), null, 'waits');
+  assert.equal(draftAt('\0a.txt', undefined, 'desk'), '\0a.txt', 'kept before drafts had a machine');
 });

@@ -12,6 +12,7 @@ import { root } from './helpers.mjs';
 const SAFE = {
   'quick-note.tsx': [1, 'saves as the user types'],
   'settings-chat.tsx': [1, 'kept on this device as the user types'],
+  'memory.tsx': [1, 'kept on this device as the user types'],
   'settings-git.tsx': [2, 'saves on leaving the box'],
   'settings-bento.tsx': [2, 'saves on leaving the box'],
   'sprint-setup.tsx': [1, 'saves on leaving the box'],

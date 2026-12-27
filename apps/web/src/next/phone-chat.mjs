@@ -27,8 +27,9 @@ export async function keepUnsaved() {
 }
 // The chat on screen (NextApp sets it): the login page hands it back (#chat=<uuid>), so the sign-in returns to it.
 // call: one daemon call about a chat or a project, answered by the machine it is on (the store's chatCall).
+// file: a file of a chat on a linked machine, read or saved there (multi-store.mjs chatFile).
 // typed: no chat is open and words were typed, so the store opens none by itself (live-store.mjs catchUp).
-export const shownChat = /** @type {{ id: string | null, typed?: boolean, call: ((id: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
+export const shownChat = /** @type {{ id: string | null, typed?: boolean, call: ((id: string, action: string, body: object) => Promise<any>) | null, file?: ((chat: string, machine: string, action: string, body: object) => Promise<any>) | null }} */ ({ id: null, call: null });
 export function toLogin() {
   const chat = shownChat.id;
   return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {

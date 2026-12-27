@@ -9,6 +9,7 @@ import { LIVE, plan, seen, upper, waits, wentHow, when, wentBad, runsSay } from 
 import { JobRuns } from "./job-runs"
 import JobForm, { type Job, type JobStore } from "./jobs"
 import { ORDER, type Macro, type MacroProject } from "./macro-form"
+import { Said, WordsWindow, memoActs, newIdea, readMemory, type Memo } from "./memory"
 import { AddSkill, SkillWindow, why as skillWhy, type Skill, type SkillsApi } from "./project-skills"
 
 type Answer = { status?: number; body?: any }
@@ -20,6 +21,10 @@ export type LibStore = JobStore & {
   runSchedule: (id: string) => Promise<Answer>
   jobRuns: (id: string, stop?: true) => Promise<Answer>
   projectMacros: (id: string) => Promise<Answer>
+  memory: (body?: object) => Promise<Answer>
+  memoryIdeas: () => Promise<Answer>
+  memoryLines: (body: object) => Promise<Answer>
+  projectMemory: (id: string) => Promise<Answer>
   saveSchedule: (chat: string, schedule: object) => Promise<Answer>
   removeSchedule: (chat: string, id: string, by: string) => Promise<Answer>
 }
@@ -38,17 +43,18 @@ export type Lib = {
   openProject: (id: string) => void
   openChat: (id: string) => void
   newChat: (project: string) => void
-  startChat: (project: string, text: string) => void // a new chat with this in its message box; nothing is sent
   newProject: () => void
+  startChat: (project: string | null, text: string) => void // a new chat with text in its box, not sent
   archive: (p: Project) => void
   // The macro form. ask: on its Delete question; run: what its Save and run does.
   macroForm: (at: { project: MacroProject; macro: Macro | null; ask?: boolean; run: (m: Macro) => void }) => void
   schedForm: (chat: string, id: string) => void // a chat's Schedule dialog, on that prompt
   runMacro: (project: string, macro: Macro, chat: string | null) => void // null: in a new chat
 }
-export type Tab = "projects" | "schedules" | "macros" | "skills"
+export type Tab = "projects" | "schedules" | "macros" | "skills" | "ideas" | "rules" | PageTab
+type PageTab = "decisions" | "pageIdeas" // on a project's page only
 type Kind = { kind: "project"; raw: Project } | { kind: "job"; raw: Job } | { kind: "prompt"; raw: Prompt }
-  | { kind: "macro"; raw: Macro & { trusted?: boolean }; of: MacroProject; last: boolean } | { kind: "skill"; raw: Skill; of: string | null; scope: string }
+  | { kind: "macro"; raw: Macro & { trusted?: boolean }; of: MacroProject; last: boolean } | { kind: "skill"; raw: Skill; of: string | null; scope: string } | { kind: "memo"; raw: Memo }
 export type Item = Kind & { key: string; name: string; where: string; project: string | null; machine: Machine; line: string; on?: boolean; bad?: string; at?: number; hay: string }
 type Got = { items?: Item[]; bad?: string }
 type Source = { key: string; what: string; machine: Machine; read: () => Promise<Got> }
@@ -98,6 +104,11 @@ function sources(lib: Lib, tab: Tab, only: string | null): Source[] {
         bad: x.trusted === false ? "Changed outside P9" : undefined,
         line: [x.kind === "prompt" ? "Prompt" : "Command", x.key, r.body.last === x.id && "run last", one((x.kind === "prompt" ? x.text : x.command) ?? "").slice(0, 160)].filter(Boolean).join(" · ") }, (x.command ?? "") + (x.text ?? ""))) }
   } } })
+  if (tab === "ideas" || tab === "rules" || tab === "decisions" || tab === "pageIdeas") return machines.map((m) => ({ key: "m:" + m.id, what: tab === "rules" ? "the rules" : tab === "decisions" ? "the decisions" : "the ideas", machine: m, read: async () => {
+    const { rows, bad } = await readMemory(m.store!, tab, tab === "ideas" || tab === "rules" ? null : only)
+    return { bad, items: rows?.map(({ raw, project, line }) => item({ kind: "memo", raw, key: m.id + raw.id, project, line, machine: m, name: raw.what === "own" ? "Your rules for every chat" : one(raw.words),
+      where: raw.what === "own" ? "" : project ? tab === "ideas" || tab === "rules" ? projectOf(lib, project)?.name ?? "A project no longer here" : "" : raw.every ? "Every chat" : "No project" }, raw.words + "\n" + (raw.topic ?? ""))) }
+  } }))
   if (tab === "skills" && lib.skills) {
     const api = lib.skills
     const from = (id: string | null, name: string | null, m: Machine): Source => ({ key: "s:" + (id ?? "all"), what: name ? name + "'s skills" : "the skills for every chat", machine: m, read: async () => {
@@ -152,7 +163,9 @@ export function useItems(lib: Lib, tab: Tab, only: string | null) {
 // The windows a row or New opens. at: which one; node: it, to draw once in the page.
 export function useWindows(lib: Lib) {
   const [at, setAt] = React.useState<{ job: Job | null; project: string | null; machine?: Machine; macro?: string } | { run: Macro; project: string } | { add: string | null; scope: string } | null>(null)
+  const [memo, setMemo] = React.useState<Parameters<typeof WordsWindow>[0]["at"] | null>(null)
   const [skill, setSkill] = React.useState<{ id: string | null; skill: Skill; scope: string } | null>(null)
+  const [did, setDid] = React.useState("") // what the last press did, where its row cannot show it
   const close = () => setAt(null)
   const run = (project: string, m: Macro) => setAt({ run: m, project })
   const chats = at && "run" in at ? lib.chats.filter((c) => c.projectId === at.project && !c.archived) : []
@@ -187,19 +200,21 @@ export function useWindows(lib: Lib) {
       </Dialog>
     )}
     {lib.skills && <SkillWindow at={skill} api={lib.skills} close={() => setSkill(null)} all={() => lib.bump()} />}
+    {memo && <WordsWindow at={memo} lib={lib} close={(saved) => { setMemo(null); if (saved) lib.bump() }} />}
   </>)
   return {
-    node, run,
+    node, run, did, setDid,
     job: (job: Job | null, project: string | null, machine?: Machine, macro?: string) => setAt({ job, project, machine, macro }),
     macro: (project: MacroProject, macro: Macro | null, ask?: boolean) => lib.macroForm({ project, macro, ask, run: (m) => run(project.id, m) }),
     skill: (id: string | null, s: Skill, scope: string) => setSkill({ id, skill: s, scope }),
+    words: setMemo,
     addSkill: (id: string | null, scope: string) => setAt({ add: id, scope }),
   }
 }
 type Windows = ReturnType<typeof useWindows>
 
 // main: always on the row; the rest are on it where it is wide enough, else in the opened row. gone: its row goes with it.
-type Act = { label: string; go: () => void | Promise<Answer>; main?: boolean; fail?: string; gone?: boolean }
+type Act = { label: string; go: () => void | Promise<Answer>; main?: boolean; fail?: string; gone?: boolean; done?: string }
 const OPEN: Answer = {} // an act that only opens its row
 function acts(x: Item, lib: Lib, w: Windows): Act[] {
   const st = x.machine.store!
@@ -223,6 +238,7 @@ function acts(x: Item, lib: Lib, w: Windows): Act[] {
       ...(mine ? [{ label: "Edit", main: true, go: () => lib.schedForm(home, id) }] : []),
       { label: "Remove", fail: "Not removed", gone: true, go: () => st.removeSchedule(home, id, by) }] }
   if (x.kind === "macro") return [{ label: "Run", go: () => w.run(x.of.id, x.raw) }, ...(x.raw.kind === "command" ? [{ label: "Schedule", go: () => w.job(null, x.of.id, x.machine, x.raw.id) }] : []), { label: "Edit", main: true, go: () => w.macro(x.of, x.raw) }, { label: "Delete", go: () => w.macro(x.of, x.raw, true) }]
+  if (x.kind === "memo") return memoActs(x.raw, x.project, x.machine, lib, w.words)
   const api = lib.skills!, open = () => w.skill(x.of, x.raw, x.scope)
   return [
     // Switching on and Remove go through the window: its SKILL.md is read first, and its Remove is the only one.
@@ -230,7 +246,7 @@ function acts(x: Item, lib: Lib, w: Windows): Act[] {
     { label: "View", main: true, go: open },
     { label: "Remove", go: open }]
 }
-const body = (x: Item) => x.kind === "project" ? x.raw.folder ?? "" : x.kind === "skill" ? x.raw.description : x.kind === "macro" ? (x.raw.kind === "prompt" ? x.raw.text : x.raw.command) ?? "" : x.raw.text
+const body = (x: Item) => x.kind === "memo" ? x.raw.words : x.kind === "project" ? x.raw.folder ?? "" : x.kind === "skill" ? x.raw.description : x.kind === "macro" ? (x.raw.kind === "prompt" ? x.raw.text : x.raw.command) ?? "" : x.raw.text
 
 const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.RefObject<{ lib: Lib; w: Windows }>; many: boolean; down: boolean }) {
   const [open, setOpen] = React.useState(false)
@@ -238,7 +254,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
   const [err, setErr] = React.useState("")
   const li = React.useRef<HTMLLIElement>(null)
   const act = async (a: Act) => {
-    setErr("")
+    setErr(""); at.current!.w.setDid("")
     const p = a.go()
     if (!p) return
     setBusy(true)
@@ -246,8 +262,9 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
     setBusy(false)
     if (r === OPEN) return setOpen(true)
     if (r.status !== 200) setErr(r.body?.error === "outcome-unknown" ? "No answer yet: it may still go through." : `${a.fail}: ${words(r).replace(/\.$/, "")}.`)
+    else at.current!.w.setDid(a.done ?? "")
     // The row is about to go: the keyboard goes on from the one after it.
-    else if (a.gone) ((li.current?.nextElementSibling ?? li.current?.previousElementSibling)?.querySelector("button"))?.focus()
+    if (r.status === 200 && a.gone) ((li.current?.nextElementSibling ?? li.current?.previousElementSibling)?.querySelector("button"))?.focus()
     at.current!.lib.bump()
   }
   const all = acts(x, at.current!.lib, at.current!.w), off = busy || down
@@ -280,6 +297,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
             : x.kind === "job" && x.raw.script ? <>{x.line}{!!x.raw.script.inputs?.length && <> · inputs: <span className={ORDER}>{seen(x.raw.script.inputs.join(", "))}</span></>} · stops after {x.raw.script.minutes} min</>
             : x.kind === "job" && x.raw.start ? [x.line, x.raw.start.provider, x.raw.start.model, x.raw.start.effort, x.raw.start.mode].filter(Boolean).join(" · ")
             : x.kind === "prompt" ? x.line : x.kind === "skill" ? (x.raw.on ? "On" : "Off") + " for " + x.scope : ""}</span>
+          {x.kind === "memo" && <Said m={x.raw} lib={at.current!.lib} />}
           <span className="-ml-2 flex flex-wrap gap-1 @xl:hidden">{all.filter((a) => !a.main).map((a) => button(a, ""))}</span>
         </div>
       )}
@@ -300,19 +318,19 @@ export function Rows({ items, lib, w, label }: { items: Item[]; lib: Lib; w: Win
 }
 
 // A project's page: its schedules or its macros, the Library's own rows for that one project.
-export function ProjectItems({ lib, project, tab }: { lib: Lib; project: { id: string; name: string }; tab: "schedules" | "macros" }) {
-  const { items, say, reading } = useItems(lib, tab, project.id), w = useWindows(lib), title = tab === "macros" ? "Macros" : "Schedules"
+export function ProjectItems({ lib, project, tab }: { lib: Lib; project: { id: string; name: string }; tab: "schedules" | "macros" | PageTab }) {
+  const { items, say, reading } = useItems(lib, tab, project.id), w = useWindows(lib), title = { macros: "Macros", schedules: "Schedules", decisions: "Decisions", pageIdeas: "Ideas" }[tab]
   const macros = items.flatMap((x) => (x.kind === "macro" ? [x.raw] : []))
   return (
     <section aria-label={title} data-slot={"project-" + tab} className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
         <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{title} {!!items.length && <span className="ml-1 font-normal">{items.length}</span>}</h2>
-        <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" disabled={tab === "macros" && !!reading.length}
-          onClick={() => (tab === "macros" ? w.macro({ ...project, macros }, null) : w.job(null, project.id))}>{tab === "macros" ? "New macro" : "New job"}</Button>
+        {tab !== "decisions" && <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" disabled={tab === "macros" && !!reading.length}
+          onClick={() => (tab === "pageIdeas" ? w.words(newIdea(lib, project.id)) : tab === "macros" ? w.macro({ ...project, macros }, null) : w.job(null, project.id))}>{tab === "pageIdeas" ? "Add idea" : tab === "macros" ? "New macro" : "New job"}</Button>}
       </div>
       {say.map((s) => <p key={s} role="status" className="text-xs text-muted-foreground">{s}</p>)}
       {items.length ? <Rows items={items} lib={lib} w={w} label={title} /> : !reading.length && !say.length && (
-        <p className="text-sm text-muted-foreground">{tab === "macros" ? "No macros yet. One runs a command or sends a prompt from any chat in this project." : "Nothing scheduled in this project."}</p>
+        <p className="text-sm text-muted-foreground">{tab === "decisions" ? "None yet. What you decide in this project's chats is kept here, and new chats read it." : tab === "pageIdeas" ? "No ideas yet. One you raise in a chat is kept here." : tab === "macros" ? "No macros yet. One runs a command or sends a prompt from any chat in this project." : "Nothing scheduled in this project."}</p>
       )}
       {w.node}
     </section>
