@@ -83,6 +83,7 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   assert.equal((await page.locator(`[data-ask-block="${MERGED}"]`).textContent()).trim(), 'Merged: Merge PR #7?');
   if (!process.env.GITHUB_ACTIONS) for (const look of ['light', 'dark']) {
     await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark');
+    await page.waitForTimeout(600); // the colours fade
     console.log(`P9_SHOT ask-merged-${look} ` + (await page.screenshot()).toString('base64'));
   }
 
