@@ -220,7 +220,7 @@ export function applyEvent(s, ev, into, on = {}) {
     // rest: the files are shared, and the way back).
     case 'forked': s.events.push({ t: 'notice', text: 'Forked from "' + String(d.title ?? '') + '".', origin: { id: d.from, working: !!d.working, ...(d.history && { history: true }) } }); break;
     // late: the agent refused the fork at its first message, after that line was written.
-    case 'from-history': if (d.late) notice('The agent could not fork its own session, so it got the history above as text, shortened if it is long, not its full memory.'); break;
+    case 'from-history': if (d.imported) notice('The agent goes on from the text above, shortened if it is long, not from its own session.'); else if (d.late) notice('The agent could not fork its own session, so it got the history above as text, shortened if it is long, not its full memory.'); break;
     case 'handed-off': notice('Handed off: press Enter in the terminal to start Claude Code Remote Control, then open this session in claude.ai or the Claude app. Resume here only after you end it there.'); break;
     case 'card': case 'unpin': applyCard(s, ev.type, d); if (ev.type === 'card' && isReport(String(d.id))) s.events.push({ t: 'report', id: String(d.id), text: String(d.text ?? ''), at: ev.at }); break; // pin_card and unpin_card, pinned above the composer
     // The agent's own mode list changed (agy, chat.mjs configOf): GET /agents again, which offers only those.

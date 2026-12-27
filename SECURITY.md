@@ -255,8 +255,9 @@ returns GitHub's prefilled new-issue page, which the main process opens only if 
 https://github.com/JudgeBreddd/p9/issues/new?), and since phase 8 p9.devView(bounds) (places the editor view over
 the Dev pane; integers only, plus one true/false saying the view is shown files-only, which main passes to the editor page;
 its answer and p9.onDevFiles(callback) carry three whole numbers the editor page said about its own layout: open tabs, the
-file list's width and the width beside it), p9.onFocus(callback) (receives chat/dev/mission) and p9.pickFolder() (no arguments; opens
-the system folder dialog and returns only a workspace-relative folder whose real path is inside the workspace, threat
+file list's width and the width beside it), p9.onFocus(callback) (receives chat/dev/mission) and p9.pickFolder(kind?, chat?) (kind is one of a fixed list, chat the empty chat's ID with the kind chat only; opens
+the system folder dialog and returns a workspace-relative folder whose real path is inside the workspace, or, for a new
+chat's folder, the outside folder you allowed in P9's own question, § A chat's folder outside the workspace; threat
 model row 24). Since phases 18-19 also: p9.look(look), p9.getSettings() and p9.setSettings(settings), p9.openDocs(),
 p9.fileProtection(on?) (§ File protection), the pet calls p9.listPets(), p9.loadPet(name), p9.addPets(), p9.importPets(),
 p9.installPets(text) and p9.removePet(name) (threat model row 16), the terminal dock's p9.terminal(action, payload),
@@ -534,8 +535,9 @@ enrollment mutation; a missing or different Origin is 403.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
   let Remote Connect make one), and reaches the P9 there on its owner-only socket (on Windows its named
-  pipe, below; on a Mac in the `.p9` folder of the user ssh logs in as), as you would sitting at it. There it may do these things, and nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9
-  for your user, never as root: what needs an admin is shown as a command for you to run), update a P9 that is too old
+  pipe, below; on a Mac in the `.p9` folder of the user ssh logs in as), as you would sitting at it. There it may do these things, and nothing else: start or install P9 when it is not running or not there (the Always-on P9
+  for your user, never as root: what needs an admin is shown as a command for you to run; on a Mac it only starts the P9
+  that is already set up there), update a P9 that is too old
   after you press **Update and link** (one on Temporary is replaced by the Always-on P9, and the card says so first), turn
   on **Private https address** on both machines, end the link it already has with this machine when that is only half
   there or to an address this machine no longer has, refuse requests waiting there that carry this machine's id, and
@@ -763,6 +765,11 @@ socket's name and the app's path, and are removed when that ssh ends.
   default, which is not enough to ask (the helper must write first). A host whose only login is keyboard-interactive
   (a one-time code) cannot be reached by password from Windows; it needs a key.
 
+On a Mac, P9 is found in the `.p9` folder of the user ssh logs in as, and Connect, Disconnect and Restart run `launchctl` on
+that user's own P9 service, never as root: a login as root finds no P9 to start or stop. The commands are fixed. P9 itself is
+not installed or updated there over ssh (P9's ssh key and the editor's download can be put there, as on Linux), and
+Disconnect leaves the service set up.
+
 ## Phase 8 Dev Focus
 
 The editor is monaco-vscode-api 33.0.9 in its own WebContentsView, its own session
@@ -779,6 +786,29 @@ p9dev.openFolder() (no arguments) and p9dev.files(state) (three whole numbers ab
 rebuilt before the shell gets them; the shell only sizes the view from them); p9dev.onOnly(callback) receives only false or
 the view's width (in the page's own pixels) as a whole number, never the event object; the main process accepts the calls only
 from that view's main frame on that exact page, and refuses them from the shell.
+
+### A chat's folder outside the workspace
+
+A new chat's folder can be one outside the workspace once you allow it (threat model row 24). You pick it in the system
+dialog, and P9 asks "Let this chat work in <folder>?" in a window of its own, with Cancel as the default. The page that
+draws the chat neither asks the question nor sees how it was answered; it gets the folder's path or nothing.
+
+- **What the yes covers.** That exact folder, for the empty chat you picked it in: the chat that takes its place within two
+  minutes. A folder that became a link while the question was open is refused. The chat's agent then starts in it, as it would in a workspace folder. Both restrictions (File protection and the agent lock) stay on.
+- **What takes it over.** A fork of the chat, P9's own hidden copy and back lane of it, and the new chat P9 makes when
+  you change the agent of a chat you have not written in yet.
+  P9 does not check that the empty chat is then deleted, so an allowed empty chat can be copied this way.
+  An allowed chat you move into a project later keeps its folder and its yes.
+- **What never gets it.** Workers, a new chat in a project, git folders, moves and linked machines. In such a chat, an agent's
+  `open_chat` without a folder is refused, since a worker takes its parent's folder.
+- **What is refused before the question.** Your home folder, a whole drive or share, a folder that holds the workspace, and P9's
+  own folders. The folder is checked again at every start: one replaced by a link since is refused.
+- **Who can give it.** Only P9's window on the computer. A paired phone cannot (404).
+- **What it does not stop.** It decides where P9 starts a chat. P9's own file links still open workspace files only. An agent runs as you, so a command it runs can already
+  reach any folder you can, and a program running as you can reach the daemon as the window does (the same limit as
+  Open Folder, below).
+
+Deleting the chat deletes its yes.
 
 Open Folder (since v0.1.5, threat model row 41): Dev Focus can open a folder outside your workspace only from the
 desktop, after you confirm it, and never your home folder, a drive root or P9's own folders. Its saves get the same
@@ -983,8 +1013,8 @@ protocol ever carries them, that becomes the source and these reads go.
   and a dollar estimate from a fixed price table in the code (Claude models only; any other model, and every chat on
   a provider profile, is no price). Only turns that reported all four token counts are priced, and each row says how
   many were. The figures are the turns P9 recorded, of chats not deleted. The read never waits: while telemetry.db is
-  being rebuilt it answers `rebuilding`, and when the file is busy or damaged `unavailable`. The answer carries no
-  chat id, title, folder or text, and nothing is sent anywhere.
+  being rebuilt it answers `rebuilding`, and when the file is not there yet, busy or damaged `unavailable`. The answer
+  carries no chat id, title, folder or text, and nothing is sent anywhere.
 - **What this adds to telemetry.db.** Each turn row (already a chat id, provider, model alias and token counts) gains
   two 0/1 flags: whether the chat is on a provider profile, and whether the turn's counts include calls outside its
   main loop (a compaction or subagent). Plus an index on the turn's end time. Still no prompt, reply, path or key.
@@ -1225,7 +1255,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   database and returns at once; nothing is stored while Settings > Chat Focus > "Agents can ask without stopping" is off
   (the default), and no tool turns it on. `chose_ask` touches only the caller's own; `withdraw_ask` also those of the chats it
   started, at any depth, and tells that chat; those it may not touch under the agent lock. `list_chats` gives a chat the id and
-  question of each open Ask of the chats it started, and of no other. P9's own questions are the user's alone. With `ifNoAnswer` a
+  question of each open Ask of the chats it started, and of no other. An Ask whose agent named a pull
+  request it would merge (`merges`) closes, starting no turn, once that one is merged. While such an Ask is open on
+  your list, P9 reads that pull request's state about every two minutes, once however many Asks name it, and with none open it
+  reads nothing for this. The link must be a GitHub pull request's, only its state is used, and it can only take an Ask off the
+  list, never answer it; a failed read or a close without a merge changes nothing. P9's own questions are the user's alone. With `ifNoAnswer` a
   choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
   agent names the choice and P9 cannot judge it, so "wait for what cannot be undone" is an instruction, not a control; a
@@ -1313,6 +1347,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   The rules are the sprint folder's `rules.md` (see "Sprint files" below).
 - **Folders.** A worker's folder passes the same check as a folder the parent asks for itself:
   inside the workspace or a folder you allowed; any absolute folder only in Unrestricted mode.
+  The folder you allowed for one chat (§ A chat's folder outside the workspace) is not one of these.
 - **Tokens.** Each worker gets its own token the way every chat does. Tokens live in memory
   only; Delegate saves nothing that grants access. What it adds to the ledger is which chat
   started which, and the name the parent gave it.
@@ -1905,7 +1940,11 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
 ## Earlier chats
 
 P9 can copy in the chats Claude Code and Codex kept on this computer before it (`apps/server/old-chats.mjs`, `import-chats.mjs`),
-and take them out again. Nothing in the window starts it yet.
+and take them out again. P9 looks for them once by itself and asks one question, on this computer or on a signed-in phone; nothing is
+copied before the yes. This version doesn't offer it: the question and the part of Settings stay away and the routes start nothing (`OFFERED` in `import-run.mjs`).
+What follows holds when it is offered. "Not now" is not asked again. Settings > General has the same button and "Remove imported chats". The routes
+(`GET` and `POST /import-chats`, `import-run.mjs`) take no path and no session from the caller, and one thing runs at a time. An import that P9's end cut
+short goes on after the next start, on the yes already given.
 
 - **What is read.** `~/.claude/projects` and `~/.codex/sessions`, with Codex's list of titles, by a worker that only opens files for reading.
   The originals are never written, moved or deleted. To tell which project a chat belongs to, P9 also lists the names in the folders that
@@ -1926,11 +1965,17 @@ and take them out again. Nothing in the window starts it yet.
   counts for no quote (§ Project memory), and neither the watcher nor its memory learns from it or counts it.
   They are told only that the chat is there: its agent, folder and project.
 - **Folders.** The rule for a chat's folder is unchanged. A project is made only on a folder P9 may already open. A chat from any other folder comes in
-  with no project and starts in the workspace; its folder is kept as text, and the import counts it.
+  with no project and starts in the workspace; its folder is kept as text. Settings lists those folders with their number of chats, and nothing there
+  allows one.
+- **Where they show.** On their project's page and in search. The list on the left has one only after you open it or write in it, in any window.
+- **Going on in one.** The first message asks the agent to fork the original's session, so the original is not written to. The fork is of the whole
+  session as it stands then, not of P9's copy: the agent gets its tool output, text the secret scan never saw and anything said in it since the import. When the
+  session is gone, the agent cannot fork, or the chat started in a folder P9 may not open, looked at at the import and again now (that session is not asked for), the chat starts from its copied text, marked as history and not
+  instructions, with any "[P9:" in it quoted, and the chat says so.
 - **Going back.** An imported chat is P9's copy: P9 does not keep the original's session as its own, so it writes nothing to it. "Remove" takes the
   imported chats and the projects made for them, but not one you have used since: a chat you wrote in, renamed, pinned, moved or put a schedule on,
   a project you changed, or one with macros, rules, ideas or a scheduled prompt of yours. An earlier chat you delete in P9 is not imported again; one P9's own
-  cleanup of old chats deleted can be. The hours before an unused chat is archived count from the import, not from its old dates.
+  cleanup of old chats deleted can be. An imported chat you have not opened is not archived for being unused; its hours count from when you first open it, not from its old dates.
 - **Failures.** A chat goes in whole or not at all. One that fails is counted, logged by its error only (`P9_IMPORT_FAILED`), and tried at the next import.
 
 ## Start sprint
@@ -2456,7 +2501,7 @@ change carries its operation id. Deleting a chat (from its menu) removes its row
 memory and telemetry databases recorded from it, and its photos no other chat uses. What it already spent (tokens and
 cost) stays in the usage totals, carried on the ledger's `deleted` event, so the totals are the same after a restart.
 
-**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. A paired phone has the same reach as desktop: in Unrestricted mode it can browse directory names, not file contents, across the host except P9's private folders (owner decision, 2026-11-10); with agent lock or File protection on, it can browse only the workspace. The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
+**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. A paired phone has the same reach as desktop: in Unrestricted mode it can browse directory names, not file contents, across the host except P9's private folders (owner decision, 2026-11-10); with agent lock or File protection on, it can browse only the workspace. On the desktop a new chat can also start in one outside folder you allow for it (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
 
 Switching an empty chat's agent (the Agent pill) makes a new chat on the other agent, in the same folder or project, and
 deletes the old one with `{ "empty": true }` (threat model row O29). With it, the daemon deletes only a chat never sent
@@ -2891,7 +2936,7 @@ answers whichever screen the window loaded (https or http only).
   repository's allowed merge methods, with fixed GraphQL queries, the names as variables, through the same `gh` login.
   It reads every 15 seconds while a P9 page is on screen (the page's live poll says so), never with none, and also when a
   list or a view opens on data older than 5 seconds and after P9 pushes, or opens, readies or merges a pull request, and
-  about every two minutes while a worker's recorded pull request is open and its repository is linked. It shares the login's hourly limit:
+  about every two minutes while a worker's recorded pull request is open, or an Ask to merge one is, and its repository is linked. It shares the login's hourly limit:
   under 1,000 points left it reads once a minute, under 300 it stops until the limit resets, and it waits as long as
   GitHub tells it to. The answers are kept in `p9.db`, in this user's own files like the chats, so they show at once
   after a restart: a list row per pull request and issue, and for one somebody opened, its text, comments and diff as last
@@ -3231,6 +3276,11 @@ answers whichever screen the window loaded (https or http only).
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
   so nothing waits on a prompt nobody can see. Push alone is also given `SSH_AUTH_SOCK`, the person's own ssh agent, so a
   push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.
+- **A Mac without Apple's command line tools.** There `/usr/bin/git` is Apple's stand-in, which opens an install window when
+  it is started. P9 asks `xcode-select -p` first (`git-program.mjs`; a yes is kept while P9 runs, a no for 30 s) and then treats git as not
+  installed, so the window never opens because of P9; another git earlier on `PATH` is used as usual. Programs P9 starts,
+  such as an agent, still run git themselves. So does a P9 run from a source checkout when it sends that source to a machine
+  being linked or updated; an installed app has no checkout.
 - **One file's changes.** `GET /chat/:id/git/diff?file=` serves the phone's Changes view (Files) that file's `git diff`
   against `HEAD`, read as the commit writer below reads it: on the frozen config (no filter, textconv or external diff
   runs), with no git run inside a submodule. The path must be one the chat folder's status lists at that moment, exactly
@@ -3287,6 +3337,8 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   title and site in memory. Rendering the message by itself sends no request.
 - **A pull request's news.** While a chat could be woken by it, the daemon asks GitHub through your `gh` sign-in
   about every two minutes. See [A pull request's news](#a-pull-requests-news).
+- **An Ask to merge.** While one is open on your list, the daemon reads that pull request's state through your `gh`
+  sign-in about every two minutes. See Asks, above.
 - **Alerts.** Only after a paired device turns them on: P9 posts each encrypted alert to that browser's push company
   (Apple, Google or Mozilla), and nowhere else. See Alerts, under "Phase 10 remote access".
 - **Pets (petdex).** Settings > Pets fetches petdex.dev's manifest (https only, capped) and,

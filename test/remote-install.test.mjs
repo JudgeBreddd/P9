@@ -11,6 +11,7 @@ import { Readable } from 'node:stream';
 import { installRemote, script, slimArchive, sourceArchive } from '../apps/desktop/remote-install.mjs';
 import { repointCommand } from '../apps/server/update.mjs';
 import { followDropins } from '../scripts/teh.mjs';
+import { installWhy } from '../apps/web/src/remote-words.mjs';
 
 const skip = process.platform === 'win32' ? 'sh' : false;
 
@@ -412,4 +413,21 @@ test('one install: an update points install.sh\'s p9 command at the copy it upda
   }
   await rm(file);
   assert.equal(await repointCommand(root, '/n/node-new', home), null, 'no p9 command: none is written');
+});
+
+// P9 on a Mac is the app: neither install touches anything there, and the window says what to do on the Mac.
+test('On a Mac neither install runs: the source sent is read and dropped, nothing is written, and the words say to open P9 there', { skip, timeout: 30000 }, async () => {
+  const s = await stage(), folder = await slimFolder(s.dir, 'v1');
+  await writeFile(path.join(path.dirname(s.ssh), 'uname'), '#!/bin/sh\necho Darwin\n', { mode: 0o755 });
+  for (const more of [{ archive: s.archive() }, { archive: s.archive(), admin: 'pw' }, {}, { archive: slimArchive(folder), slim: true }, { archive: s.archive(), keep: true }])
+    assert.deepEqual(await installRemote({ host: 'test-host', ssh: s.ssh, version: '0.1.6', ...more }), { phase: 'failed', error: 'mac' });
+  assert.deepEqual(await readdir(s.home), [], 'nothing written there');
+  // The upload stops as soon as the Mac has said so: a source with no end would otherwise be sent until the time limit.
+  const endless = new Readable({ read() { setTimeout(() => this.push(Buffer.alloc(65536)), 1); } });
+  assert.deepEqual(await installRemote({ host: 'test-host', ssh: s.ssh, version: '0.1.6', archive: endless, limit: 10000 }), { phase: 'failed', error: 'mac' });
+  assert.ok(endless.destroyed);
+  const said = installWhy('mini', { phase: 'failed', error: 'mac' });
+  assert.match(said, /^P9 isn't running on mini\. On that Mac, log in as the user you connect with and open P9, then press Try again\.$/);
+  assert.match(installWhy('mini', { phase: 'failed', error: 'mac', user: 'sam' }), / log in as sam and open P9,/);
+  assert.match(installWhy('mini', { phase: 'failed', error: 'timed-out' }), /^Setting up P9 on mini stopped after 30 minutes/);
 });

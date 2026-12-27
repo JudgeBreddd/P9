@@ -27,6 +27,7 @@ export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because
 export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because macOS has none P9 can set for one program. A tool that grows very '
   + 'large can slow this Mac down and make P9 stop answering. Watch it in Activity Monitor, and press Stop on the chat to end it.';
 import { listDirectory } from '../../packages/files/index.mjs';
+import { driveRoot, inside, rootRefused } from './mission.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
 import { createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
@@ -51,7 +52,8 @@ import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
-import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, agentLabel, handover, unanswered } from './handover.mjs';
+import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, IMPORTED, agentLabel, handover, unanswered } from './handover.mjs';
+import { createImportRun } from './import-run.mjs';
 import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, FORK_STEPS, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS, RECORDS_PROMPT, TASK_MARKS } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -395,7 +397,7 @@ function trim(update) {
 const ledgerFailed = (error) => reportFailure('ledger', `P9 could not save part of a chat (${short(error)}), so chat history may have gaps. Check the disk has free space, then restart P9 (Settings > Maintenance > Restart daemon).`);
 
 // socketPath: the desktop socket the P9 MCP relay calls; without it (tests that never start the daemon) chats get no MCP server.
-export function createChat({ ledger, workspace, adapterOverride, share = SHARED, instance, lifecycle, socketPath, state, ownership }) {
+export function createChat({ ledger, workspace, adapterOverride, share = SHARED, instance, lifecycle, socketPath, state, ownership, recovery }) {
   let httpMcp = null, lastMcp = null; // O316: the loopback MCP URL and the last start's, set by mcpUrl
   const holders = createHolders(instance ?? 'run'); // an update keeps the agents running (holders.mjs)
   const holderArgv = holders.enabled ? holders.argv : null;
@@ -1747,7 +1749,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The agent's text gives up a little of its room when a message is owed its line, so a long handover never drops one.
     const wrote = (typeof own?.text === 'string' ? own.text : '').slice(0, AGENT_MAX - (lost.length ? LOST_ROOM : 0));
     const more = lost.length ? '\n\n' + quoted(unanswered(lost, AGENT_MAX - wrote.length - 100, d.history ? 'fork' : 'switch')) : '';
-    if (d.history) return HISTORY(SHORT[row(id)?.provider] ?? 'its agent') + d.handover + more + HANDOVER_END;
+    if (d.history) return (d.imported ? IMPORTED : HISTORY)(SHORT[row(id)?.provider] ?? 'its agent') + d.handover + more + HANDOVER_END;
     return HANDOVER(from, agentLabel(d.to, d.profile)) + (wrote ? HANDOVER_BY(from) + wrote + HANDOVER_OWN : '') + d.handover + more + HANDOVER_END;
   };
   // The agent a switched chat left writes a handover of its own, when it can: its kept session is resumed in a hidden
@@ -1881,6 +1883,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const folderCheck = (folder) => (path.isAbsolute(folder) ? (loose() ? listDirectory(path.resolve(folder), '') :Promise.reject(new Error('unsafe-path'))) : listDirectory(workspace, folder));
   const folderThere = (folder) => folderCheck(folder).then(() => true, () => false);
   const folderPath = (folder) => path.resolve(workspace, folder ?? '');
+  // One folder outside the workspace that the user allowed for one chat (threat model row 24), both restrictions still
+  // on: its real path in the prefs row outside:<chat>, checked again at every start. folderCheck above knows nothing of it,
+  // so a git folder, a move and a worker stay inside. Never a whole drive, nor one holding the workspace, home or P9's own folders.
+  const outsideOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('outside:' + id)?.value ?? null;
+  const outsideCheck = async (folder) => {
+    await listDirectory(folder, ''); // a real folder at its real path (no link), not one of P9's own
+    const also = await Promise.all([state, ownership].filter(Boolean).map((own) => realpath(own).catch(() => own)));
+    const root = await realpath(workspace);
+    if (!recovery || driveRoot(folder) || inside(root, folder) || await rootRefused(folder, { workspace: root, recovery: await realpath(recovery).catch(() => recovery), also })) throw new Error('unsafe-path');
+  };
+  // The yeses not taken yet: the empty chat the user was asked for -> its folder and when it lapses. In memory only.
+  const allowed = new Map(), ALLOW_MS = 2 * 60000;
   // A chat's git repository folder (prefs repo:<chat>), set by the user when the repository P9's git card, gh and the
   // agent should use is not the chat's own folder. Checked like the chat folder at every use; null when unset or gone.
   const repoOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo:' + id)?.value ?? null;
@@ -1938,7 +1952,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!root) throw new Error('unsafe-path');
       return { root, privateRoot: true };
     }
-    await folderCheck(conversation.folder ?? '');
+    if (!loose() && path.isAbsolute(conversation.folder ?? '') && outsideOf(conversation.id) === conversation.folder) await outsideCheck(conversation.folder);
+    else await folderCheck(conversation.folder ?? '');
     return { root: folderPath(conversation.folder) };
   };
   const startOf = async (conversation) => (await startTarget(conversation)).root;
@@ -2150,7 +2165,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
   // A chat made by Fork that has not started yet: { from, session, through, cursorId?, step?, history?, text, since }: the original's session,
   // the last event the fork holds, the agent's point to cut at (or the reply's last step, FORK_STEPS), whether P9 knows already that the agent cannot (history), the
-  // history as text for when it cannot (historyOf), and the fork's own newest event as it was made.
+  // history as text for when it cannot (historyOf), and the fork's own newest event as it was made. imported: a chat from before P9
+  // (import-chats.mjs), forked from a session no chat of P9's holds, so from is not there; through and since are its last copied event.
   const forkedAt = (id) => db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'forked' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
   // Whether the chat's agent can fork its session, in a chat a fork can stand beside (fork, below).
@@ -2976,10 +2992,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // An agent of FORK_STEPS cuts at the reply's step from that version on; an older one takes the same request and forks the
           // whole session. Forking a session at work cancels its running step on disk, so the original must be at rest.
           // ponytail: a turn the original starts while this request runs is not held back; hold its prompt if one is ever cut.
+          // An imported chat's original is no chat of P9's: it is forked whole, with what was said in it since the import.
           const min = FORK_STEPS[conversation.provider], version = /^\d+\.\d+\.\d+/.exec(init.agentInfo?.version ?? '')?.[0];
           const step = fork?.step && min && version && !older(version, min) ? fork.step : null;
+          // Its folder may have been moved, linked elsewhere or shut since the import: then its session is not asked for.
+          const shut = fork?.imported && !fork.history && !await folderThere(fork.start);
           let created = null;
-          if (fork && !fork.history && init.agentCapabilities?.sessionCapabilities?.fork && (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through))) {
+          if (fork && !fork.history && !shut && init.agentCapabilities?.sessionCapabilities?.fork && (fork.imported || (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through)))) {
             // Its own no only (an ACP error): no answer in time, a dead process or a missing sign-in fails the start, and the next message tries again.
             created = await bounded(session.agent.forkSession({ sessionId: fork.session, ...(fork.cursorId && { cursorId: fork.cursorId }), ...start, ...(step && { _meta: { ...start._meta, jetbrains: { air: { fork: { messageId: step } } } } }) })).catch((error) => {
               if (session.stopping || !Number.isInteger(error?.code) || error.code === -32000) throw error;
@@ -2987,7 +3006,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             });
           }
           // A fork an older P9 kept has no text with it: its own copied events are the same history.
-          const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
+          const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: fork.imported ? fork.through : forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
           if (!created) {
             created = await bounded(session.agent.newSession(start));
             pages.lost(conversation.id); // a session that starts empty was told nothing yet
@@ -3030,7 +3049,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const keep = () => { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); };
           if (fromHistory) {
             // late: the fork's own line did not say so yet, so the chat says it here.
-            if (!emit(conversation.id, 'from-history', { handover: fromHistory, since: fork.since ?? forkedAt(conversation.id), ...(!fork.history && { late: true }) }, () => { keep(); oweHandover(conversation.id); }, true)) throw new Error('P9 could not save the start of this fork.');
+            if (!emit(conversation.id, 'from-history', { handover: fromHistory, since: fork.since ?? forkedAt(conversation.id), ...((!fork.history || fork.imported) && { late: true }), ...(fork.imported && { imported: true }) }, () => { keep(); oweHandover(conversation.id); }, true)) throw new Error('P9 could not save the start of this fork.');
           } else {
             db.exec('BEGIN');
             try { keep(); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; }
@@ -3502,7 +3521,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const copy of copiesOf(id)) Promise.resolve().then(() => projects.chats.delete(copy)).catch(() => {});
       // An earlier chat the user deleted is not brought in again.
       if (!byP9) db.prepare("INSERT OR IGNORE INTO prefs (key, value) SELECT 'import-gone:' || (value ->> '$.session'), '1' FROM prefs WHERE key = ?").run('imported:' + id);
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('imported:' + id, 'lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id, 'copyof:' + id, 'limit-wait:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('imported:' + id, 'lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id, 'copyof:' + id, 'limit-wait:' + id, 'outside:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3529,11 +3548,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     skip: (id) => !row(id) || Boolean(api.hidden(id)), tell: (id, text) => tellNotes(id, text, true),
   });
   let imports = null; // import-chats.mjs, loaded on first use
+  const importRun = createImportRun({ db, load: () => api.importChats(), stopping: () => closing, done: () => { indexLater(); wakeAll('imported'); }, tell: (id) => emit(id, 'opened') });
   const api = {
     // The chats from before P9 (SECURITY.md § Earlier chats): { find, bring, remove }.
     importChats: () => imports ??= import('./import-chats.mjs').then(({ createImportChats }) => createImportChats({ db, ledger, projects, workspace, folderCheck,
-      home: process.env.P9_TEST_HOME || os.homedir(), apart: [...new Set([ownership, state].filter(Boolean))], leaving: importsLeaving,
+      home: process.env.P9_TEST_HOME || os.homedir(), apart: [...new Set([ownership, state].filter(Boolean))], leaving: importsLeaving, stopping: () => closing,
       projectHome: (ownership || state) && path.join(ownership || state, 'projects') })),
+    importRun,
     socketPath, // O189: what a sprint script is given to reach its sprint's chats (sprint-hooks.mjs say); undefined without the daemon
     db, // O140: the schedules table (schedules.mjs) lives in the ledger's database
     login: loginRoutes,
@@ -3691,6 +3712,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(prefMap.has('limit-wait:' + c.id) && { limit: limitView(db, c.id) }),
           ...(prefMap.has('sprint-close:' + c.id) && { sprintClosed: true }),
           ...(profile && { profile }),
+          ...(importRun.unopened(prefMap.get('imported:' + c.id), c.id, maxCur) && { imported: true }),
           goal: goalNow(c.id),
         };
       });
@@ -3753,7 +3775,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
       } finally { await file.close(); }
     },
-    // Delegate lineage is supplied internally.
+    // The user's yes to a folder outside the workspace (POST /chat-folder, the desktop alone): the chat that replaces the
+    // empty one (chat) within two minutes may start in exactly that folder. check: true sets nothing. The yes takes a real path only: a
+    // folder that became a link while the question was open is not the one the user saw.
+    async allowFolder(body) {
+      const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
+      if ((!(keys === 'chat,path' && typeof body.chat === 'string' && ID.test(body.chat)) && !(keys === 'check,path' && body.check === true)) || typeof body.path !== 'string' || body.path.length > 4096 || !path.isAbsolute(body.path)) return refused(400, 'request-refused');
+      let folder; try { folder = await realpath(body.path); } catch { return refused(404, 'root-not-found'); }
+      try { if (!body.check && folder !== body.path) throw new Error('unsafe-path'); await outsideCheck(folder); } catch { return refused(403, 'root-refused'); }
+      if (!body.check) { for (const [chat, yes] of allowed) if (yes.until < Date.now()) allowed.delete(chat); allowed.set(body.chat, { folder, until: Date.now() + ALLOW_MS }); }
+      return { status: 200, folder };
+    },
+    // Delegate lineage is supplied internally. lineage.from: the chat a fork is made from.
     async create(body, op, lineage) {
       // A window or phone one build behind sends the front chat as prime: true, v0.1.9's name for it.
       if (body?.prime !== undefined && body.front === undefined) { const { prime, ...rest } = body; body = { ...rest, front: prime }; }
@@ -3769,7 +3802,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (body.profile !== undefined && (body.provider !== 'claude' || !chosen || !chosen.models.includes(body.model))) return refused(400, 'request-refused');
       const profile = chosen && { id: chosen.id, name: chosen.name, model: body.model };
       const folder = body.folder ?? (project ? projects.startFolder(project) : '');
-      const there = () => (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
+      // replaces (the window's agent or folder pick on an empty chat): the chat this one takes the place of, for its yes only. Only an empty one counts.
+      if (body.replaces !== undefined && (typeof body.replaces !== 'string' || !ID.test(body.replaces) || lineage)) return refused(400, 'request-refused');
+      // A folder outside the workspace: the user's yes for the empty chat, taken once and never by a project's chat, or the yes of the chat this one goes on from: its fork, its
+      // hidden copy, its back lane, or the empty chat it replaces. A worker (lineage.parent) has neither.
+      const before = lineage ? lineage.from ?? lineage.copy ?? lineage.lane : body.replaces && !projects.chats.sentTo(body.replaces) ? body.replaces : null;
+      const given = !lineage && !project && before ? allowed.get(before) : null;
+      const outside = !!before && typeof folder === 'string' && path.isAbsolute(folder)
+        && ((given?.folder === folder && given.until >= Date.now() && allowed.delete(before)) || outsideOf(before) === folder);
+      const there = () => outside && !loose() ? outsideCheck(folder).then(() => true, () => false) : (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
       // A folder that is not there is folder-unavailable (the window gives folder advice on that code only); a malformed one,
       // or a worker folder asked without its key, is request-refused.
       if (typeof folder !== 'string' || !await there()) return refused(400, typeof folder === 'string' && body.folder !== WORKER ? 'folder-unavailable' : 'request-refused');
@@ -3782,6 +3823,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       try { db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project, parent, key) VALUES (?, ?, ?, 'idle', ?, ?, ?, ?, ?)").run(id, body.provider, title, Date.now(), folder, project?.id ?? null, lineage?.parent ?? null, lineage?.key ?? null); }
       catch (error) { if ((lineage?.key || lineage?.id) && /UNIQUE/.test(String(error.message))) return refused(409, 'key-taken'); throw error; }
       if (profile) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('profile:' + id, JSON.stringify(profile));
+      if (outside) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('outside:' + id, folder);
       // The front chat (CAPCOM-PLAN phase 3): set at create only and never changed, so a chat cannot become one mid-way.
       // Its key stays prime:<chat>, the name v0.1.9 shipped it under, so a chat marked then is still one.
       if (body.front) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prime:' + id, 'on');
@@ -4606,7 +4648,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!point) return refused(409, 'fork-unavailable');
       const profile = profileOf(id);
       const made = await api.create({ provider: conversation.provider, title: ((copy ? 'Copy of ' : 'Fork of ') + conversation.title).slice(0, 120), folder: conversation.folder,
-        ...(conversation.project && { project: conversation.project }), ...(profile && { profile: profile.id, model: profile.model }) }, undefined, copy ? { copy: id } : undefined);
+        ...(conversation.project && { project: conversation.project }), ...(profile && { profile: profile.id, model: profile.model }) }, undefined, copy ? { copy: id } : { from: id });
       if (made.status !== 201) return made;
       const fork = made.conversation;
       // Read again: a turn may have started while the chat was made.
@@ -5358,17 +5400,27 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           || (tail !== undefined && (!Number.isSafeInteger(tail) || tail < 1 || tail > TAIL_MAX))) return refused(400, 'request-refused');
         return { status: 200, ...out(tail === undefined ? ledger.of(only, after, until) : ledger.tail(only, until, tail)) };
       }
-      let events = ledger.after(after);
+      // An imported chat's copied events are not news: each is read when its chat is opened. Only its 'created' goes out here.
+      let at = after;
+      const news = async () => {
+        for (;;) {
+          const page = ledger.after(at), out = page.filter((e) => !e.data?._meta?.['p9/import']);
+          if (page.length) at = page.at(-1).cursor;
+          if (out.length || !page.length) return out;
+          await new Promise(setImmediate);
+        }
+      };
+      let events = await news();
       if (!events.length && waitMs) {
         await new Promise((resolve) => {
           const done = () => { listeners.delete(done); clearTimeout(timer); resolve(); };
           const timer = setTimeout(done, Math.min(waitMs, 8000));
           listeners.add(done);
         });
-        events = ledger.after(after);
+        events = await news();
       }
       // closing: this daemon is shutting down (a restart, an update or a stop), so a screen can say so before it goes.
-      return { status: 200, ...out({ events }), cursor: events.length ? events.at(-1).cursor : after, projects: projectsSeen, quickNotes: quickNotesSeen, ...(closing && { closing: true }) };
+      return { status: 200, ...out({ events }), cursor: at, projects: projectsSeen, quickNotes: quickNotesSeen, ...(closing && { closing: true }) };
     },
     // Daemon shutdown: wake every long poll so the server can close, stop every session, and return 'cleanup-failed'
     // if any scope may still hold work (the next start stops leftover scopes again).

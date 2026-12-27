@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { constants as fsConstants, existsSync, realpathSync, statSync } from 'node:fs';
+import { constants as fsConstants, existsSync, realpathSync } from 'node:fs';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
@@ -154,7 +154,9 @@ export function authorizeRemote(headers, method, route, auth, remote, linkedOrig
     const originOk = route === '/auth/pass' ? (sameOrigin || linkedOrigin) : sameOrigin;
     return { status: mutating && !originOk ? 403 : 0 };
   }
-  const session = auth.session(cookieValue(headers.cookie, 'p9s'));
+  // P9's own frames load from this origin, so a cross-site one is never the signed-in page asking.
+  const framed = headers['sec-fetch-dest'] === 'iframe' && headers['sec-fetch-site'] === 'cross-site';
+  const session = framed ? { status: 401 } : auth.session(cookieValue(headers.cookie, 'p9s'), !/^\/(?:frame\/|[^/]*%)/i.test(route)); // nothing under /frame/ renews the sign-in, nor a path whose first part is still percent-encoded
   if (session.status) return session;
   // A browser WebSocket cannot send x-p9-csrf, so upgrades stay pinned to this machine's exact origin.
   if (upgrade) return sameOrigin ? session : { status: 403 };
@@ -216,7 +218,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Unrestricted mode (v0.1.6 U1): chat is made on the next line; Mission asks only at request time.
   const loose = () => chat.loose();
   let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose, configReadOnly: (file) => readOnly(file) });
-  const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
+  const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership, recovery });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const deleteArchived = () => deleteOld({ chat, ledger }).catch(() => []); // the next daily run tries again
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only, kept: (id) => mcp.ownerAsks?.warm.kept(id) }); // the idle-chats stop
@@ -896,11 +898,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/usage/turns', async (c) => {
     if (!ownership) return c.json({ state: 'unavailable' });
     const file = path.join(ownership, 'telemetry.db');
-    let exists = true; // only a confirmed absence (ENOENT) is no turns yet; a stat that fails otherwise lets the reader say unavailable
-    try { exists = Boolean(statSync(file, { throwIfNoEntry: false })); } catch {}
-    const days = c.req.query('days'), page = readTurns({ file, exists, days });
+    const days = c.req.query('days'), page = readTurns({ file, days });
     const openRouter = page.rows?.some((row) => row.pool === 'openrouter') ? await openRouterPrices(2000) : null;
-    const turns = openRouter ? readTurns({ file, exists, days, openRouter }) : page;
+    const turns = openRouter ? readTurns({ file, days, openRouter }) : page;
     const spend = history.readSpend(turns.days), profiles = chat.profiles.list().profiles, savedKey = (id) => chat.profileSavedKey(id);
     const gaps = ACCOUNTS.filter((a) => a.keySpend).map((a) => ({ name: a.name, reason: unreadKeyReason(a, profiles, savedKey) })).filter((g) => g.reason);
     const rows = spend.rows.map((row) => ({ ...row, name: ACCOUNTS.find((a) => a.id === row.provider)?.name ?? row.provider }));
@@ -1221,6 +1221,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     devRoot = target.root;
     return c.json({ root: devRoot });
   });
+  // The user's yes to one folder outside the workspace for one new chat (threat model row 24): desktop-only, as /dev/root is.
+  // Main sends it after the system dialog and its own question; check: true only answers whether P9 could use the folder.
+  app.post('/chat-folder', async (c) => reply(c, await chat.allowFolder(await json(c))));
   // Server mode's Dev Focus (threat model row 50): the desktop asks the server's daemon for its editor, which listens on
   // editor.sock (0600) in the state folder; the tunnel's second forward carries it. Same answer as the desktop's own start:
   // the token, the release and the data folder; a failure names the cause as Dev Focus's page does, and whether Install can fix it.
@@ -1712,11 +1715,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       await next();
       // img-src data: an agent's own images and attachment chips; a data: image makes no request.
       // font-src 'self': the theme picker's fonts, the same bundled files the desktop loads.
-      // frame-src 'self': the artifact frame, /frame/, which gets its own sandboxed CSP and may sit only in this origin's pages.
+      // frame-src: only addresses under /frame/, the artifact frame's, which gets its own sandboxed CSP and may sit only in this origin's pages.
       // connect-src: this origin and each active linked machine's exact origin.
       const connectSrc = ["'self'", ...links.activeOrigins()].join(' ');
       c.header('Content-Security-Policy', c.req.path === '/frame/' ? FRAME_CSP + "; frame-ancestors 'self'"
-        : `default-src 'none'; script-src 'self'; connect-src ${connectSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+        : `default-src 'none'; script-src 'self'; connect-src ${connectSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src ${remote.origin}/frame/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
       c.header('Referrer-Policy', 'no-referrer');
     });
     const login = (c, { status, token, csrf, expires, created, ...result }) => {

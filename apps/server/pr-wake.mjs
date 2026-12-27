@@ -2,11 +2,11 @@
 // or comment by someone with write access who is not the account P9 reads with. P9 starts this turn with nobody there:
 // it obeys every hold a turn P9 starts obeys (gate, from asks.mjs), says it is not the user's approval, carries no text
 // written on GitHub but quoted check and account names, and runs in the chat's own mode. No agent tool reaches this file.
-import { ghApi, LIMITS } from './git-actions.mjs';
+import { ghApi, LIMITS, PR_URL } from './git-actions.mjs';
 
 const HOUR = 3600_000;
 export const MAX_WAKES = 6, WAKE_WINDOW = 24 * HOUR;
-const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/, DEFAULT_BRANCH = /^(main|master)$/;
+const DEFAULT_BRANCH = /^(main|master)$/;
 const STATE_KEY = /^pr-wake:([\w.-]+\/[\w.-]+)#(\d+)$/, CHAT_KEY = /^pr-chat:([\w.-]+\/[\w.-]+)#(\d+)$/;
 const BAD = ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE', 'ERROR'];
 // Whose comment counts where GitHub will not say who can push (a repository the user cannot push to).

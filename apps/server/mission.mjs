@@ -295,6 +295,8 @@ export const inside = (parent, child) => { const relative = path.relative(parent
 // `also`, would reach P9's own files, and guardedSave keeps its drafts only outside the folder it saves in.
 // loose (v0.1.6 U1, Unrestricted mode: chat.loose()): any folder may hold them, home and a drive root included; packages/files
 // then refuses every path inside P9's own folders (U5). One inside recovery or `also` is refused either way.
+// A whole drive or share, "/" too. p: the path rules, for a test of Windows' on another system.
+export const driveRoot = (folder, p = path) => p.parse(folder).root === folder;
 export async function rootRefused(root, { workspace, recovery, also = [], loose = false }) {
   const home = await realpath(os.homedir()).catch(() => os.homedir());
   return (!loose && [workspace, recovery, home, ...also].some((guarded) => inside(root, guarded))) || [recovery, ...also].some((folder) => inside(folder, root));

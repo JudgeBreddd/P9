@@ -249,7 +249,8 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 // A sprint worker's review record and work queue, as the daemon's list carries them (the old card's sprintFields).
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
 // quiet: stopped or moved before anything was sent (the daemon's sent: false; a row without it is shown), so the list leaves it out until it is opened (the old panel's rule).
-const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && ['stopped', 'moved'].includes(c.state), agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
+// past: a chat from before P9 that nobody opened yet (server import-run.mjs): on its project's page and in search, not in the list.
+const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && ['stopped', 'moved'].includes(c.state), past: !!c.imported, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, prWake: c.prWake, links: c.links ?? [], front: !!c.front, forks: c.forks ?? false, parent: c.parent ?? null, far: c.far?.chat ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
@@ -418,12 +419,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   globalThis.addEventListener?.('p9:next-message', readGuesses);
   // Pinned first, then the last message the user sent (or when the chat was made): a send moves a row; output, a turn
   // starting or ending, and the agent asking do not, so the list holds still while chats run.
-  const order = () => [...chats.values()].filter(c => !hidden.has(c.id) && (!c.quiet || c.id === active)).sort((a, b) => !!b.pinned - !!a.pinned || saidAt(b) - saidAt(a));
+  const order = () => [...chats.values()].filter(c => !hidden.has(c.id) && (!(c.quiet || c.past) || c.id === active)).sort((a, b) => !!b.pinned - !!a.pinned || saidAt(b) - saidAt(a));
   // One way a chat is opened, by a click, at startup or when the open one is deleted: shown, then its events read.
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
-  const show = id => { const was = active; active = id; newSay = null; if (chats.get(id)) chats.get(id).quiet = false; if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); };
+  // An earlier chat the user opened: listed from now on, also after the next read of the list, once the daemon has it.
+  const openedHere = async c => { if (!c?.past) return; c.past = false; for (let i = 0; i < 5 && !stopped; i++) { const r = await call('importChats', { opened: c.id }); if (r?.status === 200 || r?.status === 404) return; await pause(2000); } };
+  const show = id => { const was = active; active = id; newSay = null; const c = chats.get(id); if (c) { c.quiet = false; openedHere(c); } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); };
   // A chat left on no pane, grown past one page (Show earlier, or a long run while open), keeps only what an unopened one
   // would: its newest TAIL boxes and its open asks; it is read again when opened. One page or less stays loaded, so
   // switching between two chats does not read each again.
@@ -532,12 +535,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The chats with a worker still running (busy or holding background tasks): their side bar menu offers Stop session.
   const workersRunning = () => new Set([...chats.values()].filter(c => c.parent && (busy(c) || c.tasks) && c.state !== 'stopped').map(c => c.parent));
   const rows = () => { const held = workersRunning(); return order().map(s => thread(s, held)); };
+  const pastRows = () => [...chats.values()].filter(c => c.past && c.id !== active && !hidden.has(c.id)).sort((a, b) => saidAt(b) - saidAt(a)).map(s => ({ ...head(s), state: state(s) }));
   // The linked chats' names its messages may hold: as they are called now, and as they were when a link in what is loaded was made.
   const namesOf = s => [...new Map([...(s.linkNames ?? []), ...(s.links ?? []).flatMap(id => chats.get(id)?.title ? [[chats.get(id).title, id]] : [])])].map(([title, id]) => ({ title, agent: chats.get(id)?.agent }));
-  const thread = (s, held) => ({
-    id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
-    projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? s.far ?? null, ...(s.far && { far: true }), ...(s.sprint && { sprint: s.sprint }),
+  // What a list, a search and a project's page draw of a chat: all an earlier one that nobody opened needs, however many there are.
+  const head = s => ({ id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, projectId: s.project,
+    projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), pinned: !!s.pinned, archived: !!s.archived });
+  const thread = (s, held) => ({ ...head(s),
+    lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', branch: s.branch ?? '',
+    asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), repo: s.repo ?? null, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? s.far ?? null, ...(s.far && { far: true }), ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -597,7 +603,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -812,7 +818,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // An agent change's create hides the rows that come in meanwhile; New chat's own row (its op) is never one of them.
       // A row New chat drew from the create's answer first takes the front mark here too (else the front chat has no headset until a reload).
       if (creating && !c && !(making && d.op === making.op)) hidden.add(ev.conversation);
-      if (!c) chats.set(ev.conversation, { ...st, loaded: true }); else for (const k of ['title', 'named', 'project', 'folder', 'created', 'front']) if (d[k] !== undefined) c[k] = st[k];
+      if (!c) chats.set(ev.conversation, { ...st, loaded: !st.past }); else for (const k of ['title', 'named', 'project', 'folder', 'created', 'front']) if (d[k] !== undefined) c[k] = st[k];
       if (making && d.op === making.op) claim(making, ev.conversation);
       return;
     }
@@ -857,7 +863,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (c) { parked.set(h, { chat: ev.conversation, text, files: c.files, keep: c.keep }); flush(ev.conversation, false); }
       else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text }); else back(ev.conversation, text, []); }
     }
-    if (ev.type === 'user') s.quiet = false; // a message reached it (sent from elsewhere too): listed again, as the old panel's sent rule
+    if (ev.type === 'opened') s.past = false; // an earlier chat, opened in any window
+    if (ev.type === 'user') s.quiet = s.past = false; // a message reached it (sent from elsewhere too): listed again, as the old panel's sent rule
     if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash) | reads.delete(i?.hash)) imgs.delete(i.hash);
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
     if (ev.type === 'unheld' || ev.type === 'user') { for (const h of ev.data?.held || [ev.data?.id]) ours.get(ev.conversation)?.delete(h); behind(ev.conversation); }
@@ -1086,6 +1093,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
     }
+    openedHere(chats.get(active)); // opened while the daemon could not be told
     cachedConvs = l.body.conversations ?? [];
     saveCache();
     readLists(l.body.lists);
@@ -1735,9 +1743,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
     // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the
     // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx), titled title and its foot naming the folder as verb when given; Cancel is undefined.
-    async pickDir(title, verb, kind) {
+    async pickDir(title, verb, ...kind) {
       // No window picker (a phone): its folders are the server's, so the page's server folder walk picks.
-      const picked = pickFolder ? await (kind ? pickFolder(kind) : pickFolder()).catch(() => undefined) : { remote: true };
+      const picked = pickFolder ? await pickFolder(...kind).catch(() => undefined) : { remote: true };
       return picked?.remote ? remotePick ? await remotePick(title, verb).catch(() => undefined) : undefined : picked;
     },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
@@ -1745,7 +1753,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     async pickFolder(id) {
       const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
       if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
-      const picked = await this.pickDir();
+      const picked = await this.pickDir(undefined, undefined, 'chat', id);
       if (picked === undefined) return;
       // What the pick comes to (refused, the same folder, a message sent meanwhile, a new chat there) loads with the switch.
       if (!sw) await needSw();

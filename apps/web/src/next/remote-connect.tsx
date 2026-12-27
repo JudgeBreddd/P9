@@ -12,7 +12,7 @@ import { noLocal } from "./keys.mjs"
 import hole from "../black-hole.html?raw"
 import "../styles/black-hole.css"
 
-type Install = { phase: "starting" | "running" | "done" | "failed" | "already-there" | "admin"; line?: string; tail?: string; error?: string; started?: number; need?: string[]; command?: string; server?: string }
+type Install = { phase: "starting" | "running" | "done" | "failed" | "already-there" | "admin"; line?: string; tail?: string; error?: string; started?: number; need?: string[]; command?: string; server?: string; user?: string }
 type Keeping = { action: "keep" | "release"; phase: string; command?: string }
 type SshAsk = { id: number; prompt: string; again?: boolean; dropped?: boolean }
 export type RemoteStatus = {

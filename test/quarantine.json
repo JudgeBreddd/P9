@@ -16,5 +16,11 @@
     "name": "Server mode macro preview in the window: the saved address through the proxy, a port-less address, a close, a reload and a switch while it opens",
     "row": "O614",
     "since": "2026-12-24"
+  },
+  {
+    "file": "test/usage-tabs.test.mjs",
+    "name": "A3 (2): /usage/turns gives the Tokens and Cost tabs' figures from telemetry.db, by range, with the key spend",
+    "row": "O784",
+    "since": "2026-12-27"
   }
 ]

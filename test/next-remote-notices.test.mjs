@@ -14,6 +14,11 @@ test('the bell\'s words for a remote that did not start on its new version: went
   assert.match(rolled(false), /^P9 on box did not start on 0\.1\.9-beta\.23 and could not go back by itself \(start-failed\): see journalctl --user -u p9-foundation on box \(or journalctl _SYSTEMD_USER_UNIT=p9-foundation\.service/);
 });
 
+test('the bell\'s words for a remote that cannot be updated from here say why, and where to update it', () => {
+  assert.equal(serverUpdateNotice({ phase: 'unsupported', host: 'box', server: '0.1.9' }).a.txt,
+    'P9 on box cannot be updated from here: only a source checkout run by systemd can. It stays on 0.1.9 until you update it on box.');
+});
+
 test('/next: remote update steps, a dropped connection and a missing setup item reach the bell; a dismissed setup item stays dismissed', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

@@ -182,7 +182,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     let chatsIn = machines.every((m) => m.local || secondaries.has(m.id));
     const mergedProjects = [];
     const mergedArchived = [];
-    const seenProjects = new Set();
+    const mergedPast = [], seenProjects = new Set();
     const seenArchived = new Set();
 
     for (const [mId, st] of allStores()) {
@@ -211,6 +211,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
           ...(c.id === picking && { pickNote: 'Changing over… Your message waits in the box.' }),
         });
       }
+      for (const c of s.past ?? []) { chatOwner.set(c.id, mId); mergedPast.push({ ...c, machineId: mId, machineName: m?.name ?? mId }); }
       for (const p of s.projects ?? []) {
         projectOwner.set(p.id, mId);
         const key = `${mId}:${p.id}`;
@@ -258,6 +259,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       userName: primaryState.userName,
       selectedProjectId: primaryState.selectedProjectId,
       chats: mergedChats,
+      past: mergedPast,
       openAsks: mergedAsks,
       projects: mergedProjects,
       archivedProjects: mergedArchived,
@@ -271,7 +273,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     const owner = chatOwner.get(chatId);
     if (owner && storeFor(owner)) return owner;
     for (const [mId, st] of allStores()) {
-      if (st.getState(false).chats?.some((c) => c.id === chatId)) {
+      const s = st.getState(false);
+      if (s.chats?.some((c) => c.id === chatId) || s.past?.some((c) => c.id === chatId)) {
         chatOwner.set(chatId, mId);
         return mId;
       }

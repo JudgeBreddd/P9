@@ -60,8 +60,9 @@ on:
       P9_PING_URL:
         required: false
 
+# The build jobs run packages from the internet, so they can only read; the feed job alone writes to the release.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   installer:
@@ -86,12 +87,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || inputs.tag || github.sha }}
-      - name: The release exists
-        if: env.TAG != ''
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release view "$TAG" --json tagName > /dev/null || { echo "::error::Create the GitHub release for $TAG first (a draft is fine), then run this again"; exit 1; }
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -117,22 +112,20 @@ jobs:
         # O352: a tagged build carries the usage ping's address (sent only after the person says yes); a check run has none.
         env:
           P9_PING_URL: ${{ env.TAG != '' && secrets.P9_PING_URL || '' }}
-      - name: Attach to the release
+      - run: cat dist/windows/SHA256SUMS-$P9_ARCH
         if: env.TAG != ''
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REF: ${{ inputs.ref }}
-        run: |
-          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
-          cat dist/windows/SHA256SUMS-$P9_ARCH
-          gh release upload "$TAG" dist/windows/*-$P9_ARCH.exe dist/windows/*-$P9_ARCH.exe.blockmap dist/windows/SHA256SUMS-$P9_ARCH --clobber
-      # This runner's latest.yml names only its own installer: the feed job merges both and attaches it last. Kept 30 days, as long as GitHub allows a rerun: a feed retry reuses it.
+      # For the feed job, which puts them on the release. This runner's latest.yml names only its own installer: that job merges both. Kept 30 days, as long as GitHub allows a rerun: a feed retry reuses it.
       - uses: actions/upload-artifact@v7
         if: env.TAG != ''
         with:
           name: feed-windows-${{ matrix.arch }}
-          path: dist/windows/latest.yml
+          path: |
+            dist/windows/*-${{ matrix.arch }}.exe
+            dist/windows/*-${{ matrix.arch }}.exe.blockmap
+            dist/windows/SHA256SUMS-${{ matrix.arch }}
+            dist/windows/latest.yml
+          if-no-files-found: error
           retention-days: 30
       - name: Show the check build
         if: env.TAG == '' && inputs.only != 'rollback'
@@ -1124,11 +1117,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || inputs.tag || github.sha }}
-      - name: The release exists
-        if: env.TAG != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release view "$TAG" --json tagName > /dev/null || { echo "::error::Create the GitHub release for $TAG first (a draft is fine), then run this again"; exit 1; }
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -1209,19 +1197,15 @@ jobs:
           grep -q 'tmux from the AppImage: placed' "$home/.local/share/p9/service-install.log"
           echo "$sha  $home/.local/share/p9/bin/tmux" | sha256sum -c
           "$home/.local/share/p9/bin/tmux" -V
-      - name: Attach to the release
-        if: env.TAG != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REF: ${{ inputs.ref }}
-        run: |
-          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
-          gh release upload "$TAG" dist/linux/*.AppImage dist/linux/SHA256SUMS-linux-x64 --clobber
       - uses: actions/upload-artifact@v7
         if: env.TAG != ''
         with:
           name: feed-linux-x64
-          path: dist/linux/latest-linux.yml
+          path: |
+            dist/linux/*.AppImage
+            dist/linux/SHA256SUMS-linux-x64
+            dist/linux/latest-linux.yml
+          if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v7
         if: env.TAG == ''
@@ -1254,10 +1238,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || inputs.tag || github.sha }}
-      - name: The release exists
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release view "$TAG" --json tagName > /dev/null || { echo "::error::Create the GitHub release for $TAG first (a draft is fine), then run this again"; exit 1; }
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -1302,47 +1282,89 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # AU3: the update feeds, attached last and only when every Windows and Linux installer is on the release (a failed job
+  # Puts every file on the release, and is the only job here that may write to it, so it installs nothing.
+  # AU3: the update feeds go last, and nothing goes on unless every Windows and Linux build passed (a failed job
   # skips this one). A nightly goes on without a chip whose Mac build failed or got no machine from GitHub; a stable
   # release stops here until the Mac jobs are rerun.
   feed:
     needs: [installer, appimage, mac]
     if: ${{ !cancelled() && (inputs.tag != '' || github.ref_type == 'tag') && needs.installer.result == 'success' && needs.appimage.result == 'success' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 40 # about 1.5 GB in and out: every installer passes through here
+    permissions:
+      contents: write
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || inputs.tag || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 26.15.1
           package-manager-cache: false
+      - name: The release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName > /dev/null || { echo "::error::Create the GitHub release for $TAG first (a draft is fine), then rerun this job"; exit 1; }
       - uses: actions/download-artifact@v8
         with:
           pattern: feed-*
           path: feed
-      - name: Attach the Mac files and the update feeds
+      # Before anything goes up: every file is there under its exact name, in its own build's folder, and each build's feed
+      # names its own files of this version and nothing else. Only the files listed here go on the release.
+      - name: Check the files and the update feeds
         env:
-          GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}
-          REF: ${{ inputs.ref }}
         run: |
-          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
           mkdir -p out
-          node scripts/merge-latest.mjs out/latest.yml feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
-          cp feed/feed-linux-x64/latest-linux.yml out/
-          macs=() missing=()
-          for chip in x64 arm64; do if [ -f "feed/feed-mac-$chip/latest-mac.yml" ]; then macs+=("feed/feed-mac-$chip/latest-mac.yml"); else missing+=("$chip"); fi; done
+          version=${TAG#v} feeds=() missing=()
+          p9="p9-event-horizon-$version"
+          list() { printf "feed/feed-$1/%s\n" "${@:2}"; }
+          {
+            for arch in x64 arm64; do list "windows-$arch" "$p9-windows-$arch.exe" "$p9-windows-$arch.exe.blockmap" "SHA256SUMS-$arch"; done
+            list linux-x64 "$p9-linux-x86_64.AppImage" SHA256SUMS-linux-x64
+          } > out/installers
+          for chip in x64 arm64; do
+            if [ "$chip" = x64 ]; then word=intel; else word=apple-chip; fi
+            if [ -f "feed/feed-mac-$chip/latest-mac.yml" ]; then
+              feeds+=("feed/feed-mac-$chip/latest-mac.yml")
+              list "mac-$chip" "$p9-mac-$word.dmg" "$p9-mac-$chip.zip" "$p9-mac-$chip.zip.blockmap" "SHA256SUMS-mac-$chip"
+            else missing+=("$chip"); fi
+          done > out/macs
           if [ ${#missing[@]} -gt 0 ]; then
             if [ -z "$NOTES" ]; then echo "::error::A Mac build is missing (${missing[*]}): rerun the failed Mac jobs, then this one"; exit 1; fi
             echo "::warning::$TAG goes out without the Mac files for ${missing[*]}: that build is missing"
           fi
-          if [ ${#macs[@]} -gt 0 ]; then
-            node scripts/merge-latest.mjs out/latest-mac.yml "${macs[@]}"
-            gh release upload "$TAG" feed/feed-mac-*/*.dmg feed/feed-mac-*/*.zip feed/feed-mac-*/*.zip.blockmap feed/feed-mac-*/SHA256SUMS-mac-* --clobber
-          fi
+          while read -r file; do
+            if [ ! -f "$file" ] || [ ! -s "$file" ]; then echo "::error::A build did not hand over ${file#feed/}, or it is empty: nothing was uploaded"; exit 1; fi
+          done < <(cat out/installers out/macs)
+          node scripts/merge-latest.mjs out/latest.yml "$version" feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
+          node scripts/merge-latest.mjs out/latest-linux.yml "$version" feed/feed-linux-x64/latest-linux.yml
+          if [ ${#feeds[@]} -gt 0 ]; then node scripts/merge-latest.mjs out/latest-mac.yml "$version" "${feeds[@]}"; fi
+      - name: Attach the Windows and Linux files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
+          # --clobber deletes before it uploads: a file already there with the same checksum is left alone, so a rerun for a
+          # Mac build never takes a Windows or Linux installer off a public release.
+          have=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | .assets[] | \"\(.digest) \(.name)\"")
+          files=()
+          while read -r file; do
+            sum=$(sha256sum < "$file")
+            grep -qxF "sha256:${sum%% *} ${file##*/}" <<< "$have" || files+=("$file")
+          done < out/installers
+          if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; fi
+      - name: Attach the Mac files and the update feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
+          mapfile -t files < out/macs
+          if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; fi
           cat out/*.yml
           gh release upload "$TAG" out/*.yml --clobber

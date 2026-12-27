@@ -52,7 +52,7 @@ export const LINK_PREVIEW_ROUTE = '/chat/link-preview';
 // The ledger's partial index events_raise2 is built from this list once per ledger: a change here needs a new index name there.
 export const RAISE = Object.freeze(['turn-end', 'question', 'approval', 'error', 'ask']);
 export const raises = (type, data) => type === 'error' ? data?.ends === true : type === 'ask' ? data?.state === 'open' : RAISE.includes(type);
-export const NOT_USE = Object.freeze('created stopped closed exited interrupted project renamed archived askable pinned repo folder ask tasks lane link warm woken pr-wake limited limit-wait'.split(' '));
+export const NOT_USE = Object.freeze('created stopped closed exited interrupted project renamed archived opened askable pinned repo folder ask tasks lane link warm woken pr-wake limited limit-wait'.split(' '));
 // CAT-2: Mission's built-in widgets, the one list the space check (mission-fields.mjs), both pages and the shipped guide read.
 // label: its name on the page and in the guide.
 export const WIDGETS = Object.freeze([
@@ -128,7 +128,7 @@ export function serverUpdateNotice(u) {
     // A connection that dropped on its own: a notification. Disconnecting, or quitting with a Temporary
     // remote, closes it on purpose and says nothing; the remote stays in the machine menu either way.
     dropped: ['Lost the connection to ' + u.host + ' for 30 seconds. P9 keeps trying to connect again.', 'bad', true],
-    unsupported: [on + ' cannot update itself (it is not a source checkout run by systemd). It stays on ' + u.server + '.', 'bad', true],
+    unsupported: [on + ' cannot be updated from here: only a source checkout run by systemd can. It stays on ' + u.server + ' until you update it on ' + u.host + '.', 'bad', true],
   }[u.phase];
   if (!say) return null;
   // A remote before 0.1.6: the steps in a dialog at once, then connect again and it updates itself from then on.

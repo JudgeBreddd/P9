@@ -589,3 +589,41 @@ test('an Ask\'s timer waits for the turn to end where the agent takes no steerin
   assert.equal((await call(instance, `/asks/${askId}/answer`, 'POST', { text: 'Large', via: 'list' })).status, 200);
   assert.equal(await told(a.conversation, 'Which size?'), 0);
 });
+
+test('asks store: an Ask to merge a pull request closes once it is merged, starting no turn; one that only names it, or merges another, stays open', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT)');
+  const pushed = [], sent = [], changed = [], remarks = [];
+  const chat = { db, info: (id) => ({ id, provider: 'claude', folder: '/w', title: 'One', state: 'idle' }), list: () => [{ id: 'c1', archived: false }], remark: async (id, text) => { remarks.push([id, text]); },
+    prompt: async (id, body) => { sent.push(body.text); return { status: 202 }; }, note: async (id, text) => { sent.push(text); }, askChanged: (id, ask) => pushed.push([ask.id, ask.state, ask.withdrawnBy]) };
+  const asks = createAsks({ chat, told: (kind, r) => changed.push([kind, r.id]) });
+  asks.setOn(true);
+  const pr = 'https://github.com/Owner/Repo/pull/7', ask = (more, held) => asks.ask('c1', { question: 'Merge #7?', ifNoAnswer: 'wait', ...more }, undefined, held).askId;
+  for (const merges of ['#7', 'https://example.com/owner/repo/pull/7', pr + '/files', 7, [pr], 'https://github.com/../x/pull/1', 'https://github.com/owner/../pull/1']) assert.equal(asks.ask('c1', { question: 'Q', merges, ifNoAnswer: 'wait' }).error, 'request-refused', String(merges));
+  const open = ask({ merges: pr }), held = ask({ merges: pr }, true), done = ask({ merges: pr });
+  const names = ask({ question: 'Merge ' + pr + ' now, or fix the phone first?' }), other = ask({ merges: 'https://github.com/owner/repo/pull/70' });
+  await asks.answer(done, { text: 'Yes', via: 'list' });
+  pushed.length = sent.length = changed.length = 0;
+  assert.deepEqual(asks.merging().sort(), [pr.toLowerCase(), 'https://github.com/owner/repo/pull/70'], 'each open merge Ask\'s pull request, once');
+  asks.merged('owner/repo', '7');
+  assert.deepEqual(asks.merging(), ['https://github.com/owner/repo/pull/70'], 'a closed Ask is still looked up');
+  const state = (id) => { const { state, withdrawnBy } = db.prepare('SELECT state, withdrawnBy FROM asks WHERE id = ?').get(id); return [state, withdrawnBy]; };
+  assert.deepEqual([open, held, done, names, other].map(state), [['withdrawn', 'merged'], ['withdrawn', 'merged'], ['answered', null], ['open', null], ['open', null]]);
+  assert.deepEqual(pushed, [[open, 'withdrawn', 'merged'], [held, 'withdrawn', 'merged']]);
+  assert.deepEqual(changed, [['changed', open], ['changed', held]]);
+  const line = 'Pull request #7 was merged, so your Ask closed and no answer comes: Merge #7?';
+  assert.deepEqual(remarks, [['c1', line], ['c1', line]], 'the asking chat is not told, or told twice');
+  assert.equal(asks.list({ all: true }).asks.find((a) => a.id === open)?.merges, pr.toLowerCase(), 'the Ask does not say which pull request');
+  asks.merged('owner/repo', 7); // seen again
+  asks.reopen('c1'); // its chat brought back from the archive
+  assert.deepEqual([state(open)[0], pushed.length, sent], ['withdrawn', 2, []]);
+  // Merged while its chat was archived: looked up again, and closed, once the chat is back.
+  const back = ask({ merges: pr }), looked = () => asks.merging().includes(pr.toLowerCase());
+  asks.closeAll('c1', Date.now());
+  assert.deepEqual(asks.merging(), [], 'an archived chat\'s Ask is still looked up');
+  asks.merged('owner/repo', '7');
+  asks.reopen('c1');
+  assert.deepEqual([state(back)[0], looked()], ['open', true]);
+  asks.merged('owner/repo', '7');
+  assert.deepEqual([state(back), looked()], [['withdrawn', 'merged'], false]);
+});

@@ -5977,6 +5977,40 @@ test('/next: the Usage page shows each plan\'s windows with their pace, the tota
   assert.deepEqual(errors, []);
 });
 
+// Right after P9 starts, the turn history can say "unavailable" for a moment.
+test('/next: the Usage page asks for the turn history again soon after "unavailable", then once a minute while it stays so', { timeout: 60000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.clock.install();
+  await page.addInitScript(() => {
+    window.turns = 0; window.state = 'unavailable';
+    window.p9 = {
+      usage: async () => ({ status: 200, body: { state: 'ok', telemetryTab: true, totals: { inputTokens: 1, outputTokens: 1, costUsd: 0 }, limits: {} } }),
+      usageTurns: async days => { window.turns++; return { status: 200, body: { state: window.state, days, since: 0, rows: [], chats: {} } }; },
+      getSettings: async () => ({}),
+      mission: async () => new Promise(() => {}),
+      chat: async (action) => action === 'list' ? { status: 200, body: { conversations: [], lists: {} } }
+        : action === 'projects' ? { status: 200, body: { projects: [] } } : new Promise(() => {}),
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  await page.locator('[data-slot="sidebar-footer"]').getByRole('button', { name: 'Usage', exact: true }).click();
+  const usage = page.locator('[data-page="usage"]'), away = usage.locator('[data-uh-state="unavailable"]');
+  await usage.getByRole('tab', { name: 'Tokens' }).click();
+  await away.waitFor({ timeout: 15000 });
+  const asked = () => page.evaluate(() => window.turns), first = await asked();
+  await page.clock.runFor(31000);
+  const soon = await asked() - first;
+  assert.ok(soon >= 5, 'asked again every few seconds at first: ' + soon);
+  await page.clock.runFor(300000);
+  const later = await asked() - first - soon;
+  assert.ok(later >= 4 && later <= 6, 'then about once a minute, for five minutes: ' + later);
+  assert.equal(await away.count(), 1, 'and still says so');
+  await page.evaluate(() => { window.state = 'ok'; });
+  await page.clock.runFor(61000);
+  await away.waitFor({ state: 'detached', timeout: 15000 });
+});
+
 test('/next: the Usage page shows every agent\'s sign-in in one group below the limits, totals and tabs, and Sign in starts the agent\'s own sign-in', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

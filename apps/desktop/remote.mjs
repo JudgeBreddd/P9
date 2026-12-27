@@ -13,6 +13,7 @@ import os from 'node:os';
 import net from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { health, forgetCredentials, RESTART_UNIT, RESTART_GRACE } from '../server/daemon-client.mjs';
+import { LABEL } from '../server/launchd.mjs';
 // The admin password's shape (row I2): one line, at most 1024 characters. Also remote-install.mjs's.
 export const PASSWORD = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\0\r\n]/.test(value);
 
@@ -199,18 +200,16 @@ export const sshFailed = (error) => typeof error.code !== 'number' || error.code
 const RUN = '"$HOME/.local/share/p9/run"';
 // REREAD: the same read that starts nothing, for the credentials again after a 401 (#517 review 4: a Disconnect and turn
 // off landing while it runs stays off).
-// mac: a Mac has no runtime folder of its own, and P9 there keeps its files in the user's .p9 folder (apps/server/launchd.mjs macPlaces). Only
-// the link over ssh asks for it (link-over-ssh.mjs): Remote Connect's Disconnect, Restart and Update know Linux's service alone.
+// MAC: a Mac has no runtime folder of its own, and P9 there keeps its files in the user's .p9 folder (apps/server/launchd.mjs macPlaces).
 const MAC = 'if [ ! -e "$r/p9-foundation/desktop.json" ] && [ -e "$HOME/.p9/p9-foundation/desktop.json" ] && [ "$(uname -s)" = Darwin ]; then r="$HOME/.p9"; fi; ';
-const read = (up, mac = false) => 'r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; b=' + RUN + '; if [ ! -e "$r/p9-foundation/desktop.json" ] && [ -f "$b/background" ]; then r="$b";' + (up ? ' sh "$b/start" up >&2 || true;' : '') + ' fi; ' + (mac ? MAC : '')
+const read = (up) => 'r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; b=' + RUN + '; if [ ! -e "$r/p9-foundation/desktop.json" ] && [ -f "$b/background" ]; then r="$b";' + (up ? ' sh "$b/start" up >&2 || true;' : '') + ' fi; ' + MAC
   + 'printf "%s\\n" "$r"; if [ "$r" = "$b" ] && grep -qx slim=1 "$b/start" 2>/dev/null; then echo slim; fi; cat "$r/p9-foundation/desktop.json" 2>/dev/null; exit 0';
-// These two are the reads without the Mac part; the tests use them by name.
 export const READ = read(true), REREAD = read(false);
 
 // The machine menu's state for a saved remote that is not in use: is a P9 running there? It checks desktop.json exists, never
 // reads it (the cookie stays there). Fixed argv, no shell here, BatchMode, 4 s to connect, 8 s in all; only three words come back.
 // A background-mode P9 (row I1) counts as there: it may be stopped, and connecting starts it.
-export const PROBE = 'r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; { test -e "$r/p9-foundation/desktop.json" || test -f ' + RUN + '/background; } && echo p9; exit 0';
+export const PROBE = 'r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; ' + MAC + '{ test -e "$r/p9-foundation/desktop.json" || test -f ' + RUN + '/background; } && echo p9; exit 0';
 export const probeServer = (host, ssh = 'ssh') => new Promise(resolve => sshCall(execFile, ssh, host, ['-o', 'BatchMode=yes', ...TOFU, '-o', 'ConnectTimeout=4', ...control(), ...identity(), host, PROBE], { timeout: 8000 },
   (error, out) => resolve(error ? 'unreachable' : out.trim() === 'p9' ? 'p9' : 'no-p9')));
 
@@ -255,15 +254,15 @@ function readServer(host, ssh, signal, script) {
 // ('release': the service off, then the background daemon); start's own steps (scripts/background.sh). Fixed argv, BatchMode.
 // password: keep only, the admin password the person typed (row I2), for loginctl enable-linger <user> where linger needs an
 // admin: stdin's first line, never the command. -> { phase, command? }: phase 'ok' | 'refused' (linger needs an admin there;
-// command: the one the password would run) | 'wrong-password' | 'not-allowed' | 'no-start' (a P9 installed before this) | 'full' (U8: a slim
+// command: the one the password would run) | 'wrong-password' | 'not-allowed' | 'no-start' (a P9 installed before this) | 'mac' (one way to run there) | 'full' (U8: a slim
 // Temporary P9 there, which Keep replaces with the full one: main.mjs runs the full install) | 'failed'.
 export function remoteMode(host, action, ssh = 'ssh', password = null) {
   if (!HOST.test(host) || !['keep', 'release'].includes(action) || (password !== null && (action !== 'keep' || !PASSWORD(password)))) return Promise.resolve({ phase: 'failed' });
-  const command = 'b=' + RUN + '; [ -f "$b/start" ] || { echo P9_MODE no-start; exit 0; }; sh "$b/start" ' + action + (password !== null ? ' admin' : '');
+  const command = '[ "$(uname -s)" != Darwin ] || { echo P9_MODE mac; exit 0; }; b=' + RUN + '; [ -f "$b/start" ] || { echo P9_MODE no-start; exit 0; }; sh "$b/start" ' + action + (password !== null ? ' admin' : '');
   return new Promise(resolve => {
     sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: 180000 }, (error, out) => {
       const admin = /^P9_ADMIN (wrong-password|not-allowed)$/m.exec(out ?? '')?.[1];
-      const phase = admin ?? /^P9_(?:KEEP|RELEASE|MODE) (ok|refused|no-start|full)$/m.exec(out ?? '')?.[1] ?? 'failed';
+      const phase = admin ?? /^P9_(?:KEEP|RELEASE|MODE) (ok|refused|no-start|mac|full)$/m.exec(out ?? '')?.[1] ?? 'failed';
       const shown = /^P9_ADMIN command (loginctl enable-linger [\w.-]+)$/m.exec(out ?? '')?.[1];
       resolve({ phase, ...(phase === 'refused' && shown && { command: shown }) });
     }).then(child => {
@@ -291,16 +290,29 @@ export function remoteDeps(host, ssh = 'ssh', password = null) {
   });
 }
 
+// A Mac's P9 is a LaunchAgent (apps/server/launchd.mjs, whose bootout and reload these are in sh): onMac(steps) runs them there and
+// ends, before anything that is Linux's. $s is the service, $p its plist, which the app writes at its first start; without one,
+// or with nobody logged in on the Mac's own screen (no gui/<uid> to load it into), there is nothing P9 can start from here.
+// Logged in as root it finds no plist, so root's launchd is never touched.
+// Every variable is quoted and nothing relies on word splitting: the login shell there is zsh.
+const onMac = (steps) => 'if [ "$(uname -s)" = Darwin ]; then g="gui/$(id -u)"; s="$g/' + LABEL + '"; p="$HOME/Library/LaunchAgents/' + LABEL + '.plist"; [ "$(id -u)" != 0 ] || p=; '
+  + 'there() { launchctl print "$s" >/dev/null 2>&1; }; '
+  // bootout answers before the daemon has gone, and a bootstrap before then is refused: launchd is asked until it has.
+  + 'out() { launchctl bootout "$s" >/dev/null 2>&1; i=0; while there; do i=$((i+1)); [ "$i" -lt 60 ] || return 1; sleep 0.5; done; }; '
+  + 'up() { launchctl enable "$s" >/dev/null 2>&1; i=0; while [ "$i" -lt 10 ]; do if there; then launchctl kickstart "$s" >/dev/null 2>&1 && return 0; '
+  + 'else launchctl bootstrap "$g" "$p" >/dev/null 2>&1 && return 0; fi; i=$((i+1)); sleep 0.5; done; return 1; }; ' + steps + ' fi; ';
+
 // startServer(host): Start P9 there, for a remote that answered without a running P9 (never a terminal command, row I1).
 // Its user service if one is installed and P9 is not in background mode, else the background start script. Fixed argv, BatchMode.
-// -> 'ok' | 'none' (nothing to start there: Install P9 there) | 'failed' (signal aborted too).
+// -> 'ok' | 'none' (nothing to start there: Install P9 there) | 'mac' (a Mac whose P9 can't be started from here) | 'failed' (signal aborted too).
 export function startServer(host, ssh = 'ssh', signal = undefined) {
   if (!HOST.test(host)) return Promise.resolve('failed');
-  const command = 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
+  const command = onMac('if [ -f "$p" ] && up; then echo P9_START ok; else echo P9_START mac; fi; exit 0;')
+    + 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
     + 'if [ -e "$HOME/.config/systemd/user/p9-foundation.service" ] && [ ! -f "$b/background" ]; then systemctl --user start p9-foundation.service >/dev/null 2>&1; '
     + 'elif [ -f "$b/start" ]; then sh "$b/start" up >/dev/null 2>&1; else echo P9_START none; exit 0; fi && echo P9_START ok || echo P9_START failed';
   return new Promise(resolve => sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: 60000, signal }, (error, out) =>
-    resolve(/^P9_START (ok|none)$/m.exec(out ?? '')?.[1] ?? 'failed')));
+    resolve(/^P9_START (ok|none|mac)$/m.exec(out ?? '')?.[1] ?? 'failed')));
 }
 
 // O8 stopServer(host): Disconnect turns P9 off there (the owner's 2026-11-03 decision), Always on
@@ -309,7 +321,8 @@ export function startServer(host, ssh = 'ssh', signal = undefined) {
 // SIGTERM) ends its agents, terminals and editor. Fixed argv, BatchMode. -> 'ok' | 'none' (no P9 there to stop) | 'failed'.
 export function stopServer(host, ssh = 'ssh') {
   if (!HOST.test(host)) return Promise.resolve('failed');
-  const command = 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
+  const command = onMac('if [ ! -f "$p" ]; then echo P9_STOP none; elif out; then echo P9_STOP ok; else echo P9_STOP failed; fi; exit 0;')
+    + 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
     + 'if [ -e "$HOME/.config/systemd/user/p9-foundation.service" ] && [ ! -f "$b/background" ]; then systemctl --user stop p9-foundation.service >/dev/null 2>&1; '
     + 'elif [ -f "$b/start" ]; then sh "$b/start" stop >/dev/null 2>&1; else echo P9_STOP none; exit 0; fi && echo P9_STOP ok || echo P9_STOP failed';
   return new Promise(resolve => sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: 60000 }, (error, out) =>
@@ -322,7 +335,8 @@ export function stopServer(host, ssh = 'ssh') {
 // XDG_RUNTIME_DIR as startServer sets it: a non-tty ssh session can come without it, and systemctl --user needs it.
 export function restartServer(host, ssh = 'ssh') {
   if (!HOST.test(host)) return Promise.resolve(false);
-  const command = 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
+  const command = onMac('[ -f "$p" ] && out && up; exit;')
+    + 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
     + 'if [ -e "$HOME/.config/systemd/user/p9-foundation.service" ] && [ ! -f "$b/background" ]; then set -- p9-foundation.service ' + RESTART_GRACE + '; ' + RESTART_UNIT + '; '
     + 'elif [ -f "$b/start" ]; then sh "$b/start" restart >/dev/null 2>&1; else exit 1; fi';
   return new Promise(resolve => sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: (RESTART_GRACE + 90) * 1000 }, error => resolve(!error)));
@@ -335,7 +349,6 @@ export function restartServer(host, ssh = 'ssh') {
 // longer than editor.sock's, so a state folder near the Unix socket path limit still fits. tcp has no preview forward: a
 // loopback port would let any local process reach it for the whole connection (preview-ipc.mjs says so on Windows).
 // folder: where the forward's files go instead of the host's usual folder, so a second connection to it never takes the first one's.
-// mac: look where a Mac's P9 keeps its files too (read above).
 // onDrop runs when the tunnel ends without close() (lid closed, network gone, server restarted); the caller reconnects.
 // signal: aborted when P9 quits, so a forward still waiting for /health is ended too, never left running on its own.
 // tcp (Windows): ssh forwards a loopback port to each server socket (Windows OpenSSH has no local Unix socket forward)
@@ -345,9 +358,9 @@ export function restartServer(host, ssh = 'ssh') {
 // and found no P9 (or none answering yet, or a shell that can't run the read: answered), nor an abort: setUp starts or installs P9 there with the same password.
 const SSH_REFUSED = new Set(['ssh-login-needed', 'ssh-host-key-changed', 'ssh-key-needed', 'server-unreachable']);
 export const connectServer = (options) => connectOnce(options).catch((error) => { if (SSH_REFUSED.has(error.message) && !error.answered) forgetPassword(options.host); throw error; });
-async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS, folder = null, mac = false }) {
+async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS, folder = null }) {
   if (typeof host !== 'string' || !HOST.test(host)) throw new Error('server-host-refused');
-  const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal, read(true, mac));
+  const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal, READ);
   const state = folder ?? serverFolder(host, runtime), parent = path.dirname(state);
   await mkdir(state, { recursive: true, mode: 0o700 });
   await chmod(parent, 0o700); await chmod(state, 0o700);
@@ -370,7 +383,7 @@ async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIM
     let timer;
     return Promise.race([health(state, ms).catch(async (error) => {
       if (error.status !== 401 || closed) throw error;
-      reading ??= readServer(host, ssh, ended.signal, read(false, mac)).then(r => closed || save(r.credentials)).finally(() => { reading = null; });
+      reading ??= readServer(host, ssh, ended.signal, REREAD).then(r => closed || save(r.credentials)).finally(() => { reading = null; });
       await reading;
       return health(state, ms);
     }), new Promise((resolve, reject) => { timer = setTimeout(reject, ms, new Error('timeout')); })]).finally(() => clearTimeout(timer));

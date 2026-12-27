@@ -9,9 +9,11 @@ import path from 'node:path';
 import { createFile } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
+import { PR_URL } from './git-actions.mjs';
+import { runGit } from './git-program.mjs';
 import { authority, captureAuthority } from './authority.mjs';
 import { card } from './artifacts.mjs';
-const git = promisify(execFile);
+const exec = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
 import { LINK_ROUNDS } from './links.mjs';
 import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX, CHOICE_MAX, MINUTES, MINUTES_MAX } from './asks.mjs';
@@ -111,6 +113,7 @@ export const DELEGATE_TOOLS = (input) => {
       options: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX } },
       pick: { type: 'string', enum: ['one', 'some'], description: 'some: the user ticks all or some of options, and the answer is the ticked ones, one a line. Left out: one.' },
       ticked: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX }, description: 'With pick some: the options already ticked when it opens.' }, why: { type: 'string', maxLength: WHY_MAX, description: 'Why it needs the user, and what it blocks.' },
+      merges: { type: 'string', maxLength: 300, description: 'Only when the question is whether to merge a pull request: its GitHub link. The Ask closes by itself once P9 sees it merged.' },
       ifNoAnswer: { description: 'wait, or what you go with when no answer comes.', anyOf: [{ type: 'string', enum: ['wait'] }, { type: 'object', additionalProperties: false, properties: {
         choice: { type: 'string', maxLength: CHOICE_MAX, description: 'Left out: recommended (with pick some, ticked).' }, minutes: { type: 'integer', minimum: 1, maximum: MINUTES_MAX, description: 'Left out: ' + MINUTES + '.' } } }] } }, ['question', 'ifNoAnswer'])],
     ['chose_ask', 'Say what you went with on one of your open Asks when you go on without the user\'s answer, before its time is up. The Ask stays open and shows your choice and why; '
@@ -255,10 +258,9 @@ export const unsettled = (info) => {
 };
 
 // prState(repo, number): a PR's state on GitHub ('open', 'closed' or 'merged'), null when it cannot be read; tests pass their own.
-const ghPr = (repo, number) => git('gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', 'if .merged then "merged" else .state end'], { timeout: 20_000, windowsHide: true, env: { ...childEnv(), GH_PROMPT_DISABLED: '1' } })
+const ghPr = (repo, number) => exec('gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', 'if .merged then "merged" else .state end'], { timeout: 20_000, windowsHide: true, env: { ...childEnv(), GH_PROMPT_DISABLED: '1' } })
   .then((r) => r.stdout.trim(), () => null);
 // P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
-const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
 export const PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
 export function createDelegate({ chat, allowed, usage, macros = null, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
   const readyTurns = new Map();
@@ -1130,7 +1132,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
       if (!Array.isArray(facts.changed)) return { error: 'git-unavailable' };
     } else {
       let changed;
-      try { changed = (await git('git', ['-c', 'core.hooksPath=' + os.devNull, '-c', 'core.fsmonitor=false', 'status', '--porcelain'], { cwd: folder, timeout: 10000, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } })).stdout; }
+      try { changed = (await runGit(['-c', 'core.hooksPath=' + os.devNull, '-c', 'core.fsmonitor=false', 'status', '--porcelain'], { cwd: folder, timeout: 10000, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } })).stdout; }
       catch { return { error: 'git-unavailable' }; }
       if (!stillCurrent()) return { error: 'no-active-turn' };
       if (changed.trim()) return { error: 'dirty-folder' };
@@ -1221,14 +1223,14 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     const was = heads.get(folder);
     if (was && Date.now() - was.at < 60000) return was.set;
     let set = null;
-    try { set = new Set((await git('git', ['ls-remote', '--heads', 'origin'], { cwd: folder, timeout: 10000, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' } })).stdout.split('\n').map((l) => l.split('\t')[0]).filter(Boolean)); } catch {}
+    try { set = new Set((await runGit(['ls-remote', '--heads', 'origin'], { cwd: folder, timeout: 10000, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' } })).stdout.split('\n').map((l) => l.split('\t')[0]).filter(Boolean)); } catch {}
     heads.set(folder, { at: Date.now(), set });
     return set;
   };
   const merged = async (folder, commit) => {
     if (onMain.has(commit)) return true;
     // CI fix: origin/main only. A commit made on a local main is not merged (work-queue commits there, unpushed).
-    try { await git('git', ['merge-base', '--is-ancestor', commit, 'origin/main'], { cwd: folder, timeout: 10000, windowsHide: true, env: childEnv() }); onMain.add(commit); return true; } catch {}
+    try { await runGit(['merge-base', '--is-ancestor', commit, 'origin/main'], { cwd: folder, timeout: 10000, windowsHide: true, env: childEnv() }); onMain.add(commit); return true; } catch {}
     return false; // ponytail: not on origin/main, no remote, or no git there: the record stays live
   };
   // One carry at a time per lead, so two events close together never both read the record before either writes it.
@@ -2336,17 +2338,29 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     notify(front, 'goal', `[p9] ${chat.info(id)?.title ?? id}'s goal check found its goal not met ${g.iterations} times${g.lastReason ? ': ' + g.lastReason.slice(0, 300) : ''}. If it waits on something it cannot finish alone, worker_goal { chat } clears it, or worker_goal { chat, goal } gives it one it can finish.`, id + ':goal');
   }
   // P9 watches each open front chat worker's recorded PR (ledger pr) on GitHub; a merge is a lane event, and the line keeps its state.
+  // Also each PR an open Ask would merge (its merges): merged closes the Ask; closed unmerged, or a failed read, leaves it.
+  // One read per PR each time, however many Asks and workers name it.
   async function prWatch() {
+    const seen = new Map();
+    const stateOf = (repo, number) => {
+      const key = `${repo}#${number}`.toLowerCase();
+      if (!seen.has(key)) seen.set(key, prState(repo, number).catch(() => null));
+      return seen.get(key);
+    };
     for (const c of chat.list?.() ?? []) {
       if (c.archived || !chat.front(c.id)) continue;
       for (const [id, w] of Object.entries(chat.ledger(c.id).workers ?? {})) {
         const m = w.open !== false && ['open', undefined].includes(w.prState) && PR_URL.exec(w.pr ?? '');
         if (!m) continue;
-        const now = await prState(m[1], m[2]).catch(() => null);
+        const now = await stateOf(m[1], m[2]);
         if (!['open', 'closed', 'merged'].includes(now) || now === w.prState) continue;
         chat.ledger(c.id, (l) => { if (l.workers[id]?.pr === w.pr) l.workers[id].prState = now; });
         if (now === 'merged') notify(c.id, 'merged', `[p9] ${w.title}'s PR ${w.pr} was merged. archive_chat it unless it has work left: its open Asks close and its Status line ticks.`, id + ':merged');
       }
+    }
+    for (const link of userAsks?.merging() ?? []) {
+      const [, repo, number] = PR_URL.exec(link);
+      if (await stateOf(repo, number) === 'merged') userAsks.merged(repo, number);
     }
   }
   if (chat.db) setInterval(() => void prWatch().catch(() => {}), PR_EVERY_MS).unref?.();

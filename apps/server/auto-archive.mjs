@@ -1,7 +1,7 @@
 // O302: Settings > Chats, "Archive unused chats after". A chat nobody has used for the set hours goes to Archived, the
 // sidebar's Archive and nothing more: nothing is deleted, and the Archived page brings it back. Run each hour and when the
 // setting is saved (server.mjs). "Used" is the chat list's own: its newest message or agent event, not an open, a read,
-// a rename or a move; a chat from before P9 counts as used when it was imported. A chat and its workers count as one: any of them used within the hours keeps them all, so a
+// a rename or a move; a chat from before P9 counts as used when it was first opened, and one not opened yet stays on its project's page. A chat and its workers count as one: any of them used within the hours keeps them all, so a
 // sprint in use loses no idle worker. Also left alone: a chat never sent to; one that is working, waiting on an answer
 // or not settled (archive_chat's rule, delegate.mjs unsettled); one with a worker still listed (it goes at a later check,
 // once its workers have); one a scheduled prompt (not paused) is from or to; one brought back from Archived within the hours;
@@ -26,8 +26,8 @@ export function autoArchive({ chat, db, now = Date.now() }) {
   // The chat at the top of c's line of parents, and the newest use of any open chat under each.
   const top = (c) => { for (let i = 0; i < 20 && all.has(c.parent); i += 1) c = all.get(c.parent); return c.id; };
   const used = new Map(), held = new Set();
-  // A chat from before P9 keeps its own old dates: its hours start at the import (import-chats.mjs).
-  const brought = new Map(db.prepare("SELECT substr(key, 10) AS id, value ->> '$.at' AS at FROM prefs WHERE key >= 'imported:' AND key < 'imported;' AND json_valid(value)").all().map((row) => [row.id, Number(row.at) || 0]));
+  // A chat from before P9 keeps its own old dates: its hours start when it is first opened (import-run.mjs).
+  const brought = new Map(db.prepare("SELECT substr(key, 10) AS id, COALESCE(value ->> '$.opened', value ->> '$.at') AS at FROM prefs WHERE key >= 'imported:' AND key < 'imported;' AND json_valid(value)").all().map((row) => [row.id, Number(row.at) || 0]));
   // A report waiting on its review counts as use when it was made (#601 r2: one never reviewed held its group for good).
   for (const c of open) { used.set(top(c), Math.max(used.get(top(c)) ?? 0, c.used, brought.get(c.id) ?? 0, (!c.verdict && c.ready?.at) || 0)); if (c.paused) held.add(top(c)); }
   // An archived pinned chat still holds the open chats under it, at any depth (#620 r1); one with nothing open under it
@@ -45,7 +45,7 @@ export function autoArchive({ chat, db, now = Date.now() }) {
   const back = db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1");
   const done = [];
   for (const c of open) {
-    if (!c.sent || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id) || far.has(c.id)) continue;
+    if (!c.sent || c.imported || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id) || far.has(c.id)) continue;
     if ((back.get(c.id)?.at ?? 0) > before) continue; // brought back from Archived: the hours start again
     const info = chat.info(c.id);
     if (!info || unsettled(info)) continue;

@@ -184,17 +184,24 @@ export function UsagePage({ names, onClose }: { names: Record<string, string>; o
     const page = r?.status === 200 && typeof r.body?.state === "string" ? { ...r.body, days } : { state: r?.status === 404 ? "unsupported" : "unavailable", days }
     setHist((h) => ({ ...h, page }))
   }, [api])
-  // Tokens and Cost: read when opened and when the range changes, each minute while open, 5 s after a "rebuilding" answer.
+  // Tokens and Cost: read when opened and when the range changes, each minute while open. Every 5 s while it says
+  // "rebuilding", and six times after "unavailable" (P9 may only just have started), then each minute again. It counts its
+  // own ticks, not answers, so a P9 that never answers is not asked fast for ever.
   const tabsShown = !!api?.turns && data?.telemetryTab !== false
   const onHistory = tab !== "limits" && tabsShown
+  const wait = ["rebuilding", "unavailable"].find((s) => s === hist.page?.state)
   React.useEffect(() => {
     if (!onHistory) return
     if (!draw.html && !draw.failed) import("../usage-history.mjs").then((m) => setDraw({ html: m.historyHtml }), () => setDraw({ failed: true }))
     void readTurns(hist.days)
-    const t = setInterval(() => { if (!document.hidden) void readTurns(hist.days) }, hist.page?.state === "rebuilding" ? 5000 : 60000)
+    let n = 0
+    const t = setInterval(() => {
+      if (document.hidden || wait === "unavailable" && ++n > 6 && n % 12) return
+      void readTurns(hist.days)
+    }, wait ? 5000 : 60000)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onHistory, hist.days, hist.page?.state === "rebuilding", readTurns])
+  }, [onHistory, hist.days, wait, readTurns])
 
   const pick = (to: Tab) => { setTab(to); requestAnimationFrame(() => document.getElementById("utab-" + to)?.focus()) }
   const onTabKey = (e: React.KeyboardEvent) => {
