@@ -3962,7 +3962,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
       } finally { await file.close(); }
     },
-    // The folder picker confirms a token tied to this empty chat and this directory.
+    // Confirm a token tied to the chat and directory. A used chat can only reconfirm its own work folder.
     async allowFolder(body, device = '') {
       const fields = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).filter((k) => k !== 'use').sort().join();
       const use = body?.use ?? 'work', conversation = ID.test(body?.chat ?? '') && row(body.chat);
@@ -4337,9 +4337,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let projectText = typedCommand || !project ? null : !project.text ? (changedNote ? NOTE_GONE : null) : changedNote ? NOTE_NEW + project.text : project.hash !== lastNote || pages.again(id) ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       const source = authority.getStore();
-      const acceptedWorker = from === conversation.parent && Boolean(from) && source?.afterPromptAccepted;
+      const acceptedWorker = from === conversation.parent && Boolean(from) && source?.afterBriefAccepted;
       if (acceptedWorker && !source()) { setState(id, conversation.state); release(); return refused(403, 'session-ended'); }
-      const permitted = captureAuthority({ acceptedPrompt: Boolean(acceptedWorker) });
+      const permitted = acceptedWorker || captureAuthority();
       const authorityLost = acceptedWorker ? 'The parent chat can no longer send this brief.' : 'This device was signed out; nothing was sent.';
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
       emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(sentNote && { projectNote: sentNote }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
@@ -4386,7 +4386,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let begun = false, want; // want: the mode this prompt goes in (admit, here and in dispatch)
       try {
         if (session.stopping) return unsent(409, 'stopping');
-        if (!permitted()) { emit(id, 'error', { message: authorityLost, ends: true }); return unsent(403, 'session-ended'); }
+        if (!acceptedWorker) stillAuthorized();
+        else if (!permitted()) { emit(id, 'error', { message: authorityLost, ends: true }); return unsent(403, 'session-ended'); }
         setState(id, 'turn');
         // A mode that cannot be set stops the turn: running it in another mode could do what Plan or Manual would not.
         // A question to the user that the agent raised on its own stays open: another chat's question does not decline it.
@@ -4459,7 +4460,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const why = admit(session, want);
         if (why === 'unsettled') { emit(id, 'error', { message: 'An earlier setting has not answered; nothing was sent.', ends: true }); return unsent(500, 'config-failed'); }
         if (why) { emit(id, 'error', { message: 'The agent did not confirm mode ' + (locked ? NARROW[conversation.provider] : want) + '; nothing was sent.', ends: true }); return unsent(500, 'mode-failed'); }
-        if (!permitted()) { emit(id, 'error', { message: authorityLost, ends: true }); return unsent(403, 'session-ended'); }
+        if (!acceptedWorker) stillAuthorized();
+        else if (!permitted()) { emit(id, 'error', { message: authorityLost, ends: true }); return unsent(403, 'session-ended'); }
         begun = true;
       } finally { if (!begun) startFailed(); }
       decline(id, session, body);

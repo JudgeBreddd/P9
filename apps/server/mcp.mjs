@@ -1067,7 +1067,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
             // Only the initial brief accepted by the worker outlives the caller's turn.
             const providerTier = () => Math.min(chat.providerCeiling(conversation, linked), chat.providerCeiling(as, frontLinked));
             const acceptedTier = providerTier();
-            authorized.afterPromptAccepted = () => inherited?.() !== false && !chat.lock().on
+            authorized.afterBriefAccepted = () => inherited?.() !== false && !chat.lock().on
               && Boolean(chat.info(conversation)) && providerTier() >= acceptedTier;
           }
           const invoke = () => {
