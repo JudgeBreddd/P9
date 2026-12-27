@@ -126,7 +126,7 @@ test('live store: an empty chat outside a project starts again in a picked folde
     { id: S, provider: 'codex', title: 'Started', folder: '/w', created: T0, used: T0, state: 'idle' }];
   const b = swapBridge({ list, codexAlso: [{ value: 'n', name: 'N' }], history: [ev(1, S, 'user', { text: 'hi' }), ev(2, S, 'turn-end', { stopReason: 'end_turn' })] });
   const answers = [null, undefined, { remote: true }, '/w', { remote: true }]; let asked = 0;
-  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, undefined, async () => (asked++, answers.shift())).start();
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, undefined, async (...a) => (assert.deepEqual(a, ['chat', E]), asked++, answers.shift())).start();
   const onServer = [undefined, '/elsewhere']; let serverAsked = 0;
   const off = store.onPickRemote(async () => (serverAsked++, onServer.shift()));
   t.after(() => { off(); store.stop(); b.push(); });
@@ -134,7 +134,7 @@ test('live store: an empty chat outside a project starts again in a picked folde
   await until(store, s => s.activeChatId === E && chat(E).loading === false);
   assert.equal(chat(E).folderPick, true);
   await store.pickFolder(E);
-  assert.match(chat(E).pickNote, /Choose a folder inside the workspace/, 'refused by the window: its words');
+  assert.match(chat(E).pickNote, /P9 cannot start a chat in that folder/, 'refused by the window: its words');
   await store.pickFolder(E);
   assert.ok(!/Choose a folder/.test(chat(E).pickNote ?? ''), 'a cancelled pick clears the last refusal');
   await store.pickFolder(E);
@@ -284,8 +284,8 @@ test('every desktop call a /next page makes reaches a handler that checks it com
   assert.ok(checked >= 5, 'the handlers were found: ' + checked);
   assert.deepEqual(open, [], 'these take a call from any frame');
   // The folder picker takes a kind from the loaded page (Settings, Bento page, Pick) and nothing from any other.
-  const pick = main.slice(main.indexOf("ipcMain.handle('p9:pick-folder'"), main.indexOf("ipcMain.handle('p9:pick-folder'") + 600);
-  assert.match(pick, /senderFrame\.url !== PAGE_URL\s*\|\| args\.length > 1 \|\| \(args\.length && !Object\.hasOwn\(PICKS, args\[0\]\)\)/, 'a pick with a kind is taken from /next');
+  const pick = main.slice(main.indexOf("ipcMain.handle('p9:pick-folder'"), main.indexOf("ipcMain.handle('p9:pick-folder'") + 900);
+  assert.match(pick, /senderFrame\.url !== PAGE_URL\s*\|\| args\.length !== \(args\[0\] === 'chat' \? 2 : args\.length && 1\) \|\| \(args\.length && !Object\.hasOwn\(PICKS, args\[0\]\)\)/, 'a pick with a kind is taken from /next');
   assert.doesNotMatch(main, /APP_URL|fromApp\(/, 'no old screen address is left');
 });
 

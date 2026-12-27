@@ -12,7 +12,7 @@ export type Tailnet = { suffix: string | null; machines?: Machine[]; error?: str
 export type Job = {
   phase: string; host: string; name?: string; error?: string; ago?: number; line?: string; turns?: number; where?: "here" | "there"; link?: string; command?: string
   need?: string[]; why?: string; tail?: string; server?: string; version?: string; by?: string; temporary?: boolean; knownHosts?: { file: string; line: number }
-  failedAt?: string; code?: string; unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string
+  failedAt?: string; code?: string; unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string; user?: string
 }
 type Start = { ssh: string; password?: string; update?: true }
 
@@ -27,8 +27,10 @@ export const hostOf = (job: Job) => job.host.replace(/^.*@/, "")
 export const nameOf = (job: Job) => job.name ?? hostOf(job).split(".")[0]
 
 // ssh itself could not do it, so the 6-digit code still can. A changed host key is not one: that stops the link.
-const NO_SSH = /^(ssh-(refused|jump-password|key-needed|failed|missing)|server-.+|no-p9-there)$/
+const NO_SSH = /^(ssh-(refused|jump-password|key-needed|failed|missing)|server-.+|no-p9-there|mac-not-found)$/
 export const codeCan = (job: Job) => job.phase === "failed" && NO_SSH.test(job.error ?? "")
+// A P9 that answers with a code is there, so a reason that says P9 was not found does not stand beside it.
+export const whyByCode = (job: Job) => /^(no-p9-there|mac-not-found)$/.test(job.error ?? "") ? undefined : linkWhy(job, true)
 export const requestFailed = (name: string, reasonOnly = false) =>
   `P9 could not request a link from ${name}.` + (reasonOnly ? "" : " Check that P9 is running there and that the address and port match Private HTTPS address in Settings, then try again.")
 
@@ -45,12 +47,13 @@ export const linkWhy = (job: Job, reasonOnly = false) => {
     "invalid-peer-response": closing ? `P9 could not verify the reply from ${name}. Update P9 there, then try again.` : requestFailed(name),
     "ssh-failed": `P9 could not open an SSH connection to ${name}`,
     "ssh-host-key-changed": keyChanged(hostOf(job), job.knownHosts), // the name ssh keeps the key under
-    "ssh-refused": `${name} did not let P9 log in over SSH`,
+    "ssh-refused": `${name} did not let P9 log in over SSH${job.user ? ` as ${job.user}` : ""}`,
     "ssh-jump-password": `Another machine on the way to ${name} asked for a password, and P9 gives yours only to ${name}`,
     "ssh-missing": `P9 needs an SSH client on this machine to connect to ${name}`,
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
     "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
+    "mac-not-found": `P9 logged in to ${name}${job.user ? ` as ${job.user}` : ""}, but found no P9 running there for that user. On ${name}, open P9, turn on Private https address in Settings > Remote Connect, then press Link again.`,
     "windows-not-running": advice(`P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user.`, "Check both, then press Try again."),
     "address-failed": advice(`P9 could not turn on private HTTPS on ${job.where === "here" ? "this machine" : name} while linking ${name}.`, "Check Tailscale there, then try again."),
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
@@ -147,6 +150,8 @@ export function MachineList({ tailnet, linked, busy, where, pick, again }: {
 export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job: Job; where: string; start: (body: Start) => void; code?: () => void; cancel: () => Promise<unknown>; dismiss: () => void }) {
   const user = React.useRef<HTMLInputElement>(null), password = React.useRef<HTMLInputElement>(null)
   const [stopping, setStopping] = React.useState(false)
+  // The name ssh logs in as, from the job: shown in the box, so a wrong one can be seen and changed.
+  const login = job.user ?? (job.host.includes("@") ? job.host.replace(/@[^@]*$/, "") : "")
   const name = nameOf(job), again = () => start({ ssh: job.host })
   const byCode = code && <Button type="button" size="sm" variant="outline" onClick={code}>Use a code instead</Button>
   const close = <Button type="button" size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
@@ -179,11 +184,12 @@ export function LinkProgress({ job, where, start, code, cancel, dismiss }: { job
         const typed = password.current?.value ?? "", as = user.current?.value.trim()
         if (!typed) return
         if (password.current) password.current.value = ""
-        start({ ssh: as ? as + "@" + hostOf(job) : job.host, password: typed })
+        // Left as it was: the machine as it was given. Emptied: the name ssh picks by itself.
+        start({ ssh: as === login ? job.host : as ? as + "@" + hostOf(job) : hostOf(job), password: typed })
       }}>
-        <p role="status">{job.error === "wrong-password" ? `That password did not work on ${name}. Check it and try again.` : `No ssh key works on ${name} yet. Type your password there once; P9 does not keep it.`}</p>
+        <p role="status">{job.error === "wrong-password" ? `The user name or password did not work on ${name}.${login ? ` P9 tried ${login}.` : ""} Check both and try again.` : `No ssh key works on ${name} yet. Type your password there once; P9 does not keep it.`}</p>
         <div className="flex flex-wrap gap-2">
-          <Input ref={user} aria-label={`User name on ${name}`} placeholder="User name there, if it is another" defaultValue={job.host.includes("@") ? job.host.replace(/@[^@]*$/, "") : ""} maxLength={64} autoComplete="off" spellCheck={false} className="flex-1 basis-48" />
+          <Input ref={user} aria-label={`User name on ${name}`} placeholder="User name there, if it is another" defaultValue={login} maxLength={64} autoComplete="off" spellCheck={false} className="flex-1 basis-48" />
           <Input ref={password} type="password" aria-label={`Password on ${name}`} placeholder="Password" maxLength={1024} autoComplete="off" autoFocus className="flex-1 basis-48" />
         </div>
         <div className="flex flex-wrap gap-2"><Button type="submit" size="sm">Link</Button>{byCode}{close}</div>

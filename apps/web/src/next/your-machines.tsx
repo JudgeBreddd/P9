@@ -15,7 +15,7 @@ import { addLinkedPeers } from "./peer-auth.mjs"
 import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
 import { noLocal } from "./keys.mjs"
-import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
+import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, whyByCode, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
 
 // level: what that machine's agents may do on this one; a P9 from before it sends none.
 type Level = "read" | "tasks" | "full"
@@ -233,7 +233,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   }, [outbound, chat, isDesktop, cat, loadLinks])
 
   // Where the 6-digit request goes for a machine: the address typed or picked here, or the one the list has for that name.
-  const target = React.useRef<{ host: string; origin: string } | null>(null)
+  const target = React.useRef<{ host: string; origin: string; typed: boolean } | null>(null)
   const originOf = (job: Job) => {
     if (target.current?.host === hostOf(job)) return target.current.origin
     const address = tailnet?.machines?.find((m) => m.host === hostOf(job))?.address
@@ -243,7 +243,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     if (job.phase === "done") { setPeerUrl(""); loadLinks() }
     if (job.phase === "cancelled" && job.updating) setNote(`P9 on ${nameOf(job)} goes on updating by itself. Link it again when it is done.`)
     const origin = mine && codeCan(job) ? originOf(job) : null
-    if (origin) { ssh.clear(); void askCode(origin, linkWhy(job)) }
+    if (origin) { ssh.clear(); void askCode(origin, job) }
   })
 
   if (!cat || (!list.length && !chat)) return null
@@ -301,25 +301,28 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       return
     }
     const host = new URL(clean).hostname
-    await (isDesktop ? linkTo(tailnet?.machines?.find((m) => m.address === host)?.host ?? host, clean) : askCode(clean))
+    await (isDesktop ? linkTo(tailnet?.machines?.find((m) => m.address === host)?.host ?? host, clean, true) : askCode(clean, undefined, true))
     setLinking(false)
   }
 
   // Over ssh first; the 6-digit code when the P9 here is older or ssh can't take that name.
-  const linkTo = async (host: string, origin: string) => {
+  const linkTo = async (host: string, origin: string, typed = false) => {
     setNote("")
     replaceCode()
-    target.current = { host, origin }
+    target.current = { host, origin, typed }
     const started = await ssh.start({ ssh: host })
     if (started === "no-answer") setNote(`This P9 did not answer when starting the link to ${host}. Try again in a moment.`)
     else if (started !== "started") await askCode(origin)
   }
 
-  const askCode = async (clean: string, why?: string) => {
+  // job: the ssh link that failed first. Its reason is said when there is no code either, or next to a code that works. typed:
+  // the address is one the person typed, so its port can be what is missing.
+  const askCode = async (clean: string, job?: Job, typed = target.current?.typed && target.current.origin === clean) => {
+    const why = job && linkWhy(job, true)
     const r = await chat?.("machineLink", { origin: clean }).catch(() => null)
     if (r?.status === 201 && r.body?.requestId && r.body?.code) {
       replaceCode(r.body.requestId)
-      setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: r.body.peerOrigin || clean, why })
+      setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: r.body.peerOrigin || clean, why: job && whyByCode(job) })
     } else {
       const refused: Record<string, string> = {
         "already-linked": `${clean} is already linked to this machine.`,
@@ -330,8 +333,10 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         "login-required": `${clean} runs a P9 that is too old to link. Update P9 there, then try again.`,
         "invalid-origin": "Enter the other machine's https address (for example https://machine.tailnet.ts.net).",
         "name-not-found": `P9 could not look up the name ${new URL(clean).hostname}. Check the spelling, and that Tailscale is on here and lists that machine.`,
-        "peer-unreachable": `${clean} did not answer. Make sure that machine is on and Private https address is on there${new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`,
+        "peer-unreachable": `${clean} did not answer. Make sure that machine is on and Private https address is on there${!typed || new URL(clean).port ? "" : ", or add its port, for example my-server:8445"}.`,
       }
+      // ssh got in to a Mac and found no P9 running: that is why its address does not answer, and all there is to say.
+      if (why && job?.error === "mac-not-found" && r?.body?.error === "peer-unreachable") return setNote(why)
       setNote((Object.hasOwn(refused, r?.body?.error) ? refused[r.body.error] : requestFailed(clean)) + (why ? " " + why.replace(/[.]?$/, ".") : ""))
     }
   }
@@ -446,7 +451,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
           {isDesktop && <p className="py-1.5 text-xs text-muted-foreground">Linking turns on the private HTTPS address. If a Linux machine has no P9, linking over SSH installs the full app there to run all the time.</p>}
           {isDesktop && tailnet && <MachineList tailnet={tailnet} linked={linkedHosts} busy={busyLinking} where={where} again={lookAgain} pick={(m: Machine) => void linkTo(m.host, "https://" + m.address)} />}
           {ssh.job && <LinkProgress key={ssh.job.phase + ssh.job.error} job={ssh.job} where={where} start={(body) => void startSsh(body)} cancel={ssh.cancel} dismiss={ssh.clear}
-            code={originOf(ssh.job) ? () => { const job = ssh.job!; const origin = originOf(job)!; ssh.clear(); void askCode(origin, job.phase === "failed" ? linkWhy(job, true) : undefined) } : undefined} />}
+            code={originOf(ssh.job) ? () => { const job = ssh.job!; const origin = originOf(job)!; ssh.clear(); void askCode(origin, job.phase === "failed" ? job : undefined) } : undefined} />}
           <form className="flex items-center gap-2 py-2" onSubmit={(e) => void startLink(e)}>
             <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} onFocus={() => void readTailnet()} placeholder="Machine name or https address" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />
             <Button type="submit" disabled={busyLinking}>{busyLinking ? "Linking…" : "Link machine"}</Button>

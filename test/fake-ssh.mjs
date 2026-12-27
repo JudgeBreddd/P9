@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 import net from 'node:net';
 
 const argv = process.argv.slice(2);
+// Whom it logs in as: the name before the @, else the ssh config's (a host with -config in its name has one), else this account's.
+const userOf = (to) => /^(.*)@/.exec(to)?.[1] ?? (to.includes('-config') ? 'configured' : 'tester');
 if (argv.includes('-O')) process.exit(0); // close()'s -O cancel: no control master here, and not logged as a tunnel
 // -V: its version on stderr, as OpenSSH prints it; FAKE_SSH_VERSION plays an older one (remote.mjs asksForce), and
 // "fail" plays a -V that fails (an antivirus scan holding ssh.exe). Not logged.
@@ -16,7 +18,7 @@ if (argv[0] === '-V') { process.stderr.write((process.env.FAKE_SSH_VERSION || 'O
 // -G: the settings ssh would use, one a line. A host with -via- in its name is reached through the jump host "jump".
 if (argv.includes('-G')) {
   const to = argv.at(-1);
-  process.stdout.write('host ' + to + '\nuser tester\nhostname ' + to + '\n' + (to.includes('-via-') ? 'proxyjump jump\n' : ''));
+  process.stdout.write('host ' + to + '\nuser ' + userOf(to) + '\nhostname ' + to.replace(/^.*@/, '') + '\n' + (to.includes('-via-') ? 'proxyjump jump\n' : ''));
   process.exit(0);
 }
 appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify({ pid: process.pid, argv }) + '\n');
@@ -28,7 +30,7 @@ for (; i < argv.length && argv[i].startsWith('-'); i++) {
   if (argv[i] === '-o') { const [key, ...value] = argv[++i].split('='); if (key.toLowerCase() === 'identityfile') (opts.identityfile ??= []).push(value.join('=')); else opts[key.toLowerCase()] ??= value.join('='); }
   else if (argv[i] === '-L') { forwards.push(argv[++i]); tunnel = true; }
 }
-const [host, ...command] = argv.slice(i);
+const [to = '', ...command] = argv.slice(i), host = to.replace(/^.*@/, '');
 if (!host || host.startsWith('unreachable')) process.exit(255); // a host named unreachable* is one ssh cannot reach
 // A host named dropped* is one whose connection fails once P9 asks what system it is; slow* takes 30 s to say anything.
 if (host.startsWith('dropped') && command.join(' ') === 'uname -s') process.exit(255);
@@ -44,6 +46,8 @@ if (host.startsWith('changed')) {
     + "  remove with:\n  ssh-keygen -f '/tmp/fake-home/.ssh/known_hosts' -R '" + host + "'\nHost key for " + host + ' has changed and you have requested strict checking.\nHost key verification failed.\n');
   process.exit(255);
 }
+// A host named keysonly* takes no password at all.
+if (host.startsWith('keysonly')) { process.stderr.write(host + ': Permission denied (publickey).\n'); process.exit(255); }
 // A host named password* has no key for this user: key-only ssh (BatchMode) is refused as OpenSSH says it. A login with
 // BatchMode=no runs SSH_ASKPASS (at most NumberOfPasswordPrompts times); FAKE_PASSWORD right, it leaves a control master at
 // ControlPath (%C: the host) that every later call rides. Each askpass run is logged with its exit code, and the names of any
@@ -63,7 +67,7 @@ if (host.startsWith('password')) {
     }
     let ok = false;
     for (let n = 0; n < Number(opts.numberofpasswordprompts || 3) && !ok; n++) {
-      const asked = spawnSync(process.env.SSH_ASKPASS, ['tester@' + host + "'s password: "], { encoding: 'utf8', timeout: 60000 });
+      const asked = spawnSync(process.env.SSH_ASKPASS, [userOf(to) + '@' + host + "'s password: "], { encoding: 'utf8', timeout: 60000 });
       const leaked = Object.entries(process.env).filter(([k, v]) => k !== 'FAKE_PASSWORD' && v.includes(process.env.FAKE_PASSWORD)).map(([k]) => k);
       appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify({ pid: process.pid, argv: [], askpass: asked.status, leaked }) + '\n');
       if (asked.status !== 0) break;
@@ -122,6 +126,11 @@ if (/^(password-)?windows/.test(host) && !tunnel) {
 if (!tunnel && command.join(' ').includes('P9_INSTALL')) {
   const run = spawnSync('sh', [process.env.FAKE_INSTALL ?? '/nonexistent'], { stdio: 'inherit' });
   process.exit(run.status ?? 255);
+}
+// A host named darwin* is a Mac: FAKE_HOME is its home, it has no $XDG_RUNTIME_DIR, and uname says Darwin.
+if (!tunnel && host.startsWith('darwin')) {
+  const env = { ...process.env, HOME: process.env.FAKE_HOME }; delete env.XDG_RUNTIME_DIR;
+  process.exit(spawnSync('sh', ['-c', 'uname() { echo Darwin; }; ' + command.join(' ')], { env, stdio: ['ignore', 'inherit', 'inherit'] }).status ?? 255);
 }
 if (!tunnel) {
   // A host named no-p9* is a machine with no P9: an empty runtime folder.

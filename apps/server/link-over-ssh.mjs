@@ -71,12 +71,12 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     live();
     if (answer === 'ok') return;
     if (answer?.changed !== undefined) throw stop('failed', 'ssh-host-key-changed', { knownHosts: answer.changed });
-    if (wrong) throw stop('password', 'wrong-password');
+    if (wrong) throw stop('password', 'wrong-password', { user: at.user || undefined });
     if (elsewhere) throw stop('failed', 'ssh-jump-password');
-    throw stop('failed', 'ssh-refused');
+    throw stop('failed', 'ssh-refused', { user: at.user || undefined });
   };
   const folder = () => path.join(CONTROL_DIR, 'link-' + process.pid + '-' + randomBytes(4).toString('hex'));
-  const connect = (host) => connectServer({ host, ssh, editor: false, signal: job.signal, folder: folder() });
+  const connect = (host) => connectServer({ host, ssh, editor: false, mac: true, signal: job.signal, folder: folder() });
   const connectPipe = (host) => connectWindows({ host, ssh, signal: job.signal, folder: folder() });
   // Right after P9 was started or installed there: it takes a moment to answer.
   const connectSoon = async (host, reach = connect, ms = START_MS) => {
@@ -116,6 +116,12 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     const windows = /^(MINGW|MSYS|CYGWIN)/.test(system) ? await openWindows(host) : null;
     live(); // a cancelled read says nothing, as a machine with no P9 does
     if (windows) return windows;
+    // A Mac's P9 was looked for already (connect). It can be closed, or be another account's, which this login does not see.
+    if (system === 'Darwin') {
+      const { user } = await sshTarget(host, ssh);
+      live();
+      throw stop('failed', 'mac-not-found', { user: user || undefined });
+    }
     if (system !== 'Linux') throw stop('failed', 'no-p9-there');
     set({ phase: 'installing' });
     const done = await installRemote({ host, ssh, version, keep: true, archive: packaged ? null : sourceArchive(root),
@@ -139,8 +145,11 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     });
     try { return await first(); } catch (error) {
       if (error.message !== 'ssh-login-needed') throw error;
-      if (error.noPassword) throw stop('failed', 'ssh-refused');
-      if (!password) throw stop('password', 'ssh-login-needed');
+      // user: the name ssh logs in as, so the window can show it.
+      const user = error.noPassword || !password ? (await sshTarget(host, ssh)).user || undefined : undefined;
+      live();
+      if (error.noPassword) throw stop('failed', 'ssh-refused', { user });
+      if (!password) throw stop('password', 'ssh-login-needed', { user });
       await login(host, password);
       return first();
     }

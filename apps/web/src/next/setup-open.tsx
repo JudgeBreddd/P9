@@ -11,7 +11,7 @@ export const STEP_NAMES: Record<string, string> = { workspace: 'workspace folder
 
 export type Setup = Record<string, any> | null
 const p9 = () => (window as any).p9
-let setup: Setup = null, open = false, startAt: string | null = null, expired: string | null = null
+let setup: Setup = null, open = false, opened = false, startAt: string | null = null, expired: string | null = null
 const listeners = new Set<() => void>()
 const tell = () => listeners.forEach((fn) => fn())
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => void listeners.delete(fn) }
@@ -43,7 +43,7 @@ export const setupStore = {
   expired: () => expired,
   subscribe,
 }
-export const openSetup = (step?: string, agent?: string) => { startAt = typeof step === "string" ? step : null; expired = typeof agent === "string" ? agent : null; open = true; tell() }
+export const openSetup = (step?: string, agent?: string) => { startAt = typeof step === "string" ? step : null; expired = typeof agent === "string" ? agent : null; open = opened = true; tell() }
 // A sign-in started in the wizard ended well, or its terminal sign-in closed: the agent no longer reads as expired.
 export const clearExpired = () => { expired = null; tell() }
 export const closeSetup = () => { open = false; tell(); void checkSetup() }
@@ -60,13 +60,21 @@ export function useSetupRow() {
 const skipped = () => { try { return localStorage.getItem("p9-welcome-skipped") === "1" } catch { return false } }
 export const skipSetup = () => { try { localStorage.setItem("p9-welcome-skipped", "1") } catch { /* private window */ } }
 // The first start (the same mark the old screen keeps, so a computer already set up there is not asked again): the
-// wizard opens itself while a check fails and setup was not skipped. Every start reads /setup once for the bell's row.
+// wizard opens itself while a check fails and setup was not skipped; with none failing, the desktop app shows the folder
+// once ("start"). Every start asks /setup until it answers (P9's service can still be starting), for the bell's row too,
+// and only an answer sets the mark.
 export async function firstStart() {
   if (!p9()?.chat) return
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 5000)) {
+    await checkSetup()
+    if (setup) break
+    await new Promise((r) => setTimeout(r, wait))
+  }
   let walked = true
   if (p9().firstRun !== false) try { walked = !!localStorage.getItem("p9-walked"); localStorage.setItem("p9-walked", "1") } catch { /* private window */ }
-  await checkSetup()
-  if (!walked && !skipped() && failing(setup)) openSetup()
+  if (walked || opened || skipped()) return // opened: by hand while this waited, closed again or not
+  if (failing(setup)) openSetup()
+  else if (p9().workspaceChange && (await p9().getStatus?.().catch(() => null))?.mode !== "server") openSetup("start")
 }
 
 const Wizard = () => import("./setup-steps")
