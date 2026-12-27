@@ -898,7 +898,8 @@ const connection = acp.connectAgent(stream, {
     // reached the agent, so everything the daemon sets up before it sends a prompt is in place.
     if (text === 'late gate') { writeFileSync(path.join(folder, 'late-waiting'), ''); while (!existsSync(path.join(folder, 'late-go'))) await new Promise((resolve) => setTimeout(resolve, 20)); await say('late reply'); return { stopReason: 'end_turn' }; }
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
-    if (text === 'gate') { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
+    // Also with P9's line before it that the instructions sent earlier no longer hold: a go file taken away again ends them.
+    if (text === 'gate' || text.endsWith(' no longer hold.]\n\ngate')) { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).
     // "limit-error <message>" fails the turn with that message; "limit-reply <message>" ends it normally with the message as
     // its reply; "limit-later <message>" says it in a run nobody prompted; "limit-told <message>" reports the plan's
