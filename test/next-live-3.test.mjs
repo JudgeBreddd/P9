@@ -2213,6 +2213,7 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
     window.push = (e = [], x = {}) => { queue.push(...e); extra = x; wake?.(); };
     window.fail = n => { fail = n; wake?.(); };
     window.p9 = { chat: async (action, body) => {
+      if (action === 'machine') return { status: 404, body: {} };
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -2276,6 +2277,7 @@ test('/next: P9\'s health readings are notices said once each way: total memory 
     window.health = { working: { at: 1, kind: 'memory', level: 'ok', txt: 'P9\'s memory in use is back under its limit: 1.0 GB of 8.0 GB.' } };
     window.poll = () => { more += 1; wake?.(); };
     window.p9 = { chat: async (action, body) => {
+      if (action === 'machine') return { status: 404, body: {} };
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -2351,6 +2353,7 @@ test('/next: a memory notice that names a chat and its command opens the chat, o
     window.stops = []; window.answer = { status: 200, body: { stopped: true } };
     window.push = h => { health = h; wake?.(); };
     window.p9 = { chat: async (action, body) => {
+      if (action === 'machine') return { status: 404, body: {} };
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [] } };
       if (action === 'stopCommand') { window.stops.push(body); return window.answer; }

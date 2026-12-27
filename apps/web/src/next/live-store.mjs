@@ -372,12 +372,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // said about it going away ('closing' or 'lost'), and fails: polls failed in a row.
   let boot = null, down = null, fails = 0, memory = null;
   // machine: the linked machine this store is for, on each of its notices. formatNotice(n, now) answers null while the
-  // machine's name is not known: the notice then waits (held), 15 s at most. One held gives way to a newer one about the
+  // machine's name is not known: the notice then waits (held), 5 s at most and once a page (late). One held gives way to a newer one about the
   // same thing, and a warning over before it was said goes with its end.
   // ponytail: asked again four times a second while one waits, so nothing has to say when the name is known.
-  let formatNotice = n => n, machine, held = [], holding = null;
+  let formatNotice = n => n, machine, held = [], holding = null, late = false;
   const bell = fn => { import('./say').then(fn, () => {}); };
-  const release = late => {
+  const release = () => {
     held = held.filter(n => { const said = !stopped && formatNotice(n, late); if (said) bell(({ say }) => say({ ...said, machine })); return !stopped && !said; });
     if (!held.length) { clearInterval(holding); holding = null; }
   };
@@ -386,7 +386,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     held = held.filter(x => x !== was);
     if (!was || was.level === 'ok' || n.level !== 'ok') held.push(n);
     release();
-    if (held.length && !holding) { const since = Date.now(); holding = setInterval(() => release(Date.now() - since > 15000), 250); }
+    if (held.length && !holding) { const since = Date.now(); holding = setInterval(() => { late ||= Date.now() - since > 5000; release(); }, 250); }
   };
   // A linked machine back after its store was ended: what the last store said about it that no longer holds leaves the
   // bell. A scheduled job's failure happened once, so it stays.

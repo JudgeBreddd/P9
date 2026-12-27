@@ -1411,7 +1411,7 @@ test('/next: a warning standing when the page opens is said once this machine\'s
     const desk = await noticeDesk(t, { server: late === 'server' ? wait.then(() => ssh) : { host: null, self: 'cedar', names: {} },
       own: { health: { loop: standing(SLOW), machine: standing(LOW) }, ...(late === 'machine' && { ready: wait }) } });
     await desk.page.getByRole('button', { name: /^Notification Center/ }).waitFor();
-    await desk.page.waitForTimeout(1500);
+    await desk.page.waitForTimeout(1000);
     assert.equal(await desk.said(), '', 'nothing is said under a wrong name while the name is not known: ' + late);
     // Over before the name is known: neither the warning nor its end is news.
     desk.own.health = { loop: desk.own.health.loop, machine: standing('This computer has enough memory again.', { at: Date.now() + 1, level: 'ok' }) };
@@ -1431,9 +1431,9 @@ test('/next: a warning standing when the page opens is said once this machine\'s
 test('/next: a warning is still said when this window does not learn which machine it shows', { timeout: 60000 }, async (t) => {
   const desk = await noticeDesk(t, { server: new Promise(() => {}), own: { health: { loop: standing(SLOW) } } });
   await desk.page.getByRole('button', { name: /^Notification Center/ }).waitFor();
-  await desk.page.waitForTimeout(1500);
+  await desk.page.waitForTimeout(1000);
   assert.equal(await desk.said(), '');
-  await desk.page.clock.fastForward(16000);
+  await desk.page.clock.fastForward(6000);
   await desk.toast(`Cedar Desk: ${SLOW}`);
   await desk.page.close();
 });
