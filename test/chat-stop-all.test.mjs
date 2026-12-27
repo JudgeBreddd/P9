@@ -1,5 +1,5 @@
 // A chat's Stop ends everything it runs, background work past the turn included, and the stopped event says what it
-// ended (the header's Stop all in /next). Claude's side runs in next-phone.test.mjs; this is Codex's, whose process is
+// ended (the header's Stop all in /next). Claude's side runs in next-phone-2.test.mjs; this is Codex's, whose process is
 // shared between chats, so its Stop closes the session and the agent ends that session's background work.
 import test from 'node:test';
 import assert from 'node:assert/strict';

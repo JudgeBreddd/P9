@@ -9,10 +9,12 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { daemon, http, authenticated, root } from './helpers.mjs';
-import { mac, noGit, runGit } from '../apps/server/git-program.mjs';
+import { gitReady, mac, noGit, runGit } from '../apps/server/git-program.mjs';
+import { childEnv } from '../apps/server/child-env.mjs';
 import { createGit } from '../apps/server/git-actions.mjs';
 import { git } from '../apps/server/folder-copy.mjs';
 import { createXfer } from '../apps/server/xfer.mjs';
+import { LIMIT_MS } from '../apps/server/shell-edits.mjs';
 
 const posix = { skip: process.platform === 'win32' && 'the stand-ins are shell scripts' };
 const realGit = process.platform === 'win32' ? null : execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
@@ -30,6 +32,7 @@ function fakeMac(t) {
   return { dir, tools, PATH: apple + ':' + process.env.PATH, set: { on: true, git: path.join(apple, 'git'), select: path.join(dir, 'xcode-select'), againMs: 0 },
     started: () => lines(log), asked: () => lines(asks), install: () => script(path.join(tools, 'usr/bin/git'), `exec '${realGit}' "$@"\n`) };
 }
+const shipped = mac.askMs;
 // The same in this process, put back after the test.
 function here(t, m, set = {}) {
   const was = { ...mac }, PATH = process.env.PATH;
@@ -73,6 +76,27 @@ test('another git first on PATH is used without the tools; a tools folder that i
   assert.equal(await noGit({ PATH: m.PATH }), null, 'only a Mac has the stand-in');
 });
 
+test('once the tools are found git starts with no second look; a look that got no answer is not kept as a no', posix, async (t) => {
+  const m = fakeMac(t), folder = repo(m), id = randomUUID(); here(t, m, { askMs: 300 });
+  assert.ok(shipped < LIMIT_MS, 'the shipped look ends inside the snapshot limit');
+  m.install();
+  const select = fs.readFileSync(m.set.select, 'utf8');
+  script(m.set.select, 'exec /bin/sleep 20\n');
+  const at = Date.now();
+  await assert.rejects(runGit(['--version'], { env: { PATH: m.PATH } }), { code: 'ENOENT' });
+  assert.ok(Date.now() - at < 5000, 'the look has its own limit');
+  assert.equal(gitReady({ PATH: m.PATH }), false);
+  mac.againMs = 60_000; // a no kept now would still hold below
+  fs.writeFileSync(m.set.select, select);
+  const card = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => folder } });
+  assert.equal((await card.status(id)).branch, 'main', 'asked again at once');
+  mac.againMs = 0; script(m.set.select, 'exit 2\n'); // a second look would now say no
+  assert.equal(gitReady(childEnv()), true);
+  assert.equal((await card.status(id)).branch, 'main');
+  assert.equal(m.asked().length, 1);
+  assert.deepEqual(m.started(), []);
+});
+
 test('a chat turn and its folder read never start the stand-in', { ...posix, timeout: 90000 }, async (t) => {
   let m;
   const entry = path.join(root, 'test', 'mac-git-daemon.mjs');
@@ -95,8 +119,9 @@ test('a chat turn and its folder read never start the stand-in', { ...posix, tim
   assert.equal((await call('/chat/' + id + '/folder')).branch, 'main', 'an install is noticed without a restart');
 });
 
+// git-actions.mjs's own run() asks gitReady, and git-switch.mjs is given that run.
 test('every git the daemon starts goes through git-program.mjs', () => {
   const dir = path.join(root, 'apps/server');
-  const own = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs') && f !== 'git-program.mjs' && /\b(?:execFile|execFileSync|spawn|spawnSync|exec|git)\(\s*['"`]git['"`]/.test(fs.readFileSync(path.join(dir, f), 'utf8')));
+  const own = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs') && !['git-program.mjs', 'git-actions.mjs', 'git-switch.mjs'].includes(f) && /\b(?:execFile|execFileSync|spawn|spawnSync|exec|git|run)\(\s*['"`]git['"`]/.test(fs.readFileSync(path.join(dir, f), 'utf8')));
   assert.deepEqual(own, []);
 });

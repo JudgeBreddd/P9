@@ -11,7 +11,7 @@ import path from 'node:path';
 import { imageType, MAX_IMAGE } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
-import { mac, noGit } from './git-program.mjs';
+import { gitReady, mac, noGit } from './git-program.mjs';
 import { createSwitch } from './git-switch.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
@@ -31,7 +31,9 @@ async function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = 
     GIT_EDITOR: x.GIT_EDITOR, GIT_LITERAL_PATHSPECS: x.GIT_LITERAL_PATHSPECS, SSH_AUTH_SOCK: x.SSH_AUTH_SOCK,
     GIT_CONFIG_COUNT: x.GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0: x.GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0: x.GIT_CONFIG_VALUE_0,
     ...(x.english ? { LC_ALL: 'C.UTF-8', LANGUAGE: 'C' } : {}) }; // for an answer read by its words
-  if (cmd === 'git' && mac.on) {
+  // Only the first git of all waits here. Later ones start at once: a branch switch counts on that, and a commit's last steps
+  // are finished whatever became of the session.
+  if (cmd === 'git' && !gitReady(env)) {
     if (await noGit(env)) return { code: 'missing', stdout: '', stderr: '', out: '' };
     stillAuthorized(); // the look took a moment, and its caller asked before it
   }

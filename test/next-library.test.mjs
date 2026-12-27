@@ -22,6 +22,15 @@ const world = () => ({
   jobs: [{ id: JOB, text: 'Morning digest', paused: false, nextRun: soon(3), everyMinutes: 1440, start: { provider: 'claude', project: GARDEN, mode: 'Ask' } }],
   prompts: [{ id: MINE, text: 'Check the frost warning', by: 'you', home: CHAT, chat: CHAT, title: 'Plant the beds', project: GARDEN, paused: false, nextRun: soon(1), everyMinutes: 60 },
     { id: AGENTS, text: 'Look at the build', by: 'agent', home: CHAT, chat: CHAT, title: 'Plant the beds', project: GARDEN, paused: true, nextRun: soon(2), everyMinutes: 30 }],
+  // What P9 remembers, as the daemon answers it (chat.mjs memorySetting, ideas, projectMemory).
+  memory: { learn: 'on', text: '', max: 32000, notes: true, lines: ['[P9: rules ... ]'], rules: [
+    { key: 'r1', project: 'every', words: 'Show me a picture before you say it is done', topic: 'pictures', chats: 4, said: T0, edited: false, from: [{ id: CHAT, title: 'Plant the beds' }] },
+    { key: 'r2', project: GARDEN, words: 'Give planting dates by week, not by day', topic: 'dates', chats: 3, said: T0, edited: false, from: [] }] },
+  lines: [
+    { id: 'i1', kind: 'idea', project: GARDEN, words: 'A frost alarm on the phone', topic: 'frost alarm', checked: true, said: T0, from: { id: CHAT, title: 'Plant the beds' } },
+    { id: 'i2', kind: 'idea', project: null, words: 'Sell spare seedlings', topic: 'Sell spare seedlings', checked: true, said: T0, from: null },
+    { id: 'd1', kind: 'decision', project: GARDEN, words: 'Tomatoes go on the south wall', topic: 'tomatoes', checked: true, said: T0, from: { id: CHAT, title: 'Plant the beds' } },
+    { id: 'd2', kind: 'decision', project: GARDEN, words: 'Water comes from the rain barrel', topic: 'water', checked: false, said: T0, from: null }],
   asked: [],
 });
 // The daemon: an answer for each call of the routes the app and the phone share; anything else is left open.
@@ -38,6 +47,26 @@ async function answer(w, method, url, body) {
   if (at === '/chat/events') return q.has('only') || !Number(q.get('wait')) || (w.health && q.get('after') !== '9') ? ok({ events: [], cursor: w.health && Number(q.get('wait')) ? 9 : 8, ...(w.health && { health: w.health }) }) : new Promise(() => {});
   if (at === '/agents') return ok({ agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, ...(w.agents ?? [])] });
   if (at === '/projects') return ok({ projects: w.projects });
+  if (at === '/work-memory') {
+    const { memory } = w, rule = memory.rules.find((x) => x.key === body?.rule);
+    if (body?.words && w.refuse) return no(400, w.refuse);
+    if (body?.learn && !['on', 'mine', 'off'].includes(body.learn)) return no(400, 'request-refused');
+    if (body?.learn) memory.learn = body.learn; else if (body?.text !== undefined) memory.text = body.text;
+    else if (body?.words) Object.assign(rule, { words: body.words, edited: true });
+    else if (rule) { if (body.mine) { const p = w.projects.find((x) => x.id === rule.project); if (p) p.instructions = rule.words; else memory.text = [memory.text, rule.words].filter(Boolean).join('\n'); } memory.rules = memory.rules.filter((x) => x !== rule); }
+    return ok(structuredClone(memory));
+  }
+  if (at === '/chat-notes') { if (body) w.memory.notes = body.on; return ok({ on: w.memory.notes, text: 'Keep {file}', shipped: 'Keep {file}', changed: false, lines: ['[P9: notes]'], max: 8000 }); }
+  if (at === '/work-memory/ideas') return ok({ on: true, ideas: w.lines.filter((x) => x.kind === 'idea') });
+  if (at === '/work-memory/lines') {
+    if (body.idea) w.lines.push({ id: 'i' + w.lines.length, kind: 'idea', project: body.project, words: body.idea, topic: body.idea, checked: true, said: T0, from: null });
+    else if (body.words) Object.assign(w.lines.find((x) => x.id === body.line), { words: body.words, edited: true, checked: true });
+    else w.lines = w.lines.filter((x) => x.id !== body.line);
+    return ok({});
+  }
+  if ((m = /^\/projects\/([^/]+)\/memory$/.exec(at))) { const of = (kind) => w.lines.filter((x) => x.kind === kind && x.project === m[1]); return ok({ on: true, decisions: of('decision'), ideas: of('idea') }); }
+  if (at === '/start-defaults') return ok({}); // read before a new chat is made
+  if (at === '/chat' && method === 'POST') { const made = { id: uid(900), provider: 'claude', title: 'New chat', folder: '/w/garden', project: body.project ?? null, created: T0, used: T0, state: 'idle' }; w.chats.push(made); return { status: 201, body: { conversation: made.id } }; }
   if (at === '/jobs' && method === 'GET') return ok({ jobs: w.jobs });
   if (at === '/jobs') { const j = w.jobs.find((x) => x.id === body.id); if (j) Object.assign(j, body, body.script && { script: { ...j.script, ...body.script, approved: true }, fail: undefined }); return ok(j ?? {}); }
   if (at === '/schedules') return ok({ schedules: w.prompts });
@@ -150,8 +179,8 @@ test('/next Library: the tabs, a row and its form work from the keyboard, and th
   await page.getByRole('dialog').locator('input').fill('library'); await page.locator('[data-slot="command-item"]', { hasText: 'Library' }).first().waitFor();
   await page.keyboard.press('Enter'); await lib.waitFor();
   await tab('projects').focus(); await page.keyboard.press('ArrowRight'); await on(tab('schedules'));
-  await page.keyboard.press('End'); await on(tab('skills')); await page.keyboard.press('ArrowRight'); await on(tab('projects'));
-  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft'); await on(tab('macros'));
+  await page.keyboard.press('End'); await on(tab('rules')); await page.keyboard.press('ArrowRight'); await on(tab('projects'));
+  for (let n = 0; n < 4; n += 1) await page.keyboard.press('ArrowLeft'); await on(tab('macros'));
   assert.equal(await tab('macros').getAttribute('aria-selected'), 'true');
   const water = row('Water timer').getByRole('button').first(); await water.focus(); await page.keyboard.press('Enter');
   assert.equal(await water.getAttribute('aria-expanded'), 'true');
@@ -272,8 +301,98 @@ for (const phone of [false, true]) test(`/next Library: a schedule that was not 
   assert.ok(await whole.evaluate((el) => { const r = el.getBoundingClientRect(), b = el.parentElement.getBoundingClientRect(); return getComputedStyle(el).whiteSpace !== 'nowrap' && r.left >= b.left && r.right <= b.right; }), 'the reason is cut off');
   await fits(); await shot('failed');
   const worn = [];
-  for (const id of ['projects', 'schedules', 'macros', 'skills']) { await press(tab(id)); await page.mouse.move(1, 1); await page.waitForTimeout(400); await settled(); worn.push(await tab(id).evaluate((el) => { const s = getComputedStyle(el); return s.color + ' ' + s.backgroundColor; })); } // 400 ms: the fade's own time, and more
+  for (const id of ['projects', 'schedules', 'macros', 'skills', 'ideas', 'rules']) { await press(tab(id)); await page.mouse.move(1, 1); await page.waitForTimeout(400); await settled(); worn.push(await tab(id).evaluate((el) => { const s = getComputedStyle(el); return s.color + ' ' + s.backgroundColor; })); } // 400 ms: the fade's own time, and more
   assert.equal(new Set(worn).size, 1, 'the open tab differs: ' + worn.join(' | '));
+  assert.deepEqual(errors, []);
+});
+
+for (const phone of [false, true]) test(`/next Library: ideas and rules are listed, changed, added and turned into a chat, by ${phone ? 'touch' : 'mouse'}`, { timeout: 120000 }, async (t) => {
+  const o = await open(t, { phone }), { w, page, lib, press, opener, tab, row, errors } = o;
+  const named = (name) => page.getByRole('button', { name, exact: true }), win = page.locator('[data-slot="memory-words"]'), box = win.getByRole('textbox'), save = win.getByRole('button', { name: 'Save', exact: true });
+  // On a phone a row has its main action; the others are in the opened row.
+  const act = async (r, name) => { if (phone) await press(row(r).getByRole('button').first()); await press(phone ? row(r).locator('[data-slot="library-open"]').getByRole('button', { name }) : row(r).getByRole('button', { name })); };
+  await press(opener); await press(tab('rules'));
+  await row('Your rules for every chat').getByText('nothing written yet').waitFor();
+  assert.deepEqual(await o.names(), ['Your rules for every chat', 'Show me a picture before you say it is done', 'Give planting dates by week, not by day']);
+  await o.fits(); await o.shot('rules');
+  assert.equal(await lib.locator('[data-slot="library-new"]').count(), 0);
+
+  // The user's own rules: one text, which says its size and, past 8,000 characters, what it costs. It is saved all the same.
+  await press(named('Edit: Your rules for every chat')); await box.fill('x'.repeat(8001));
+  await win.locator('[data-slot="memory-size"]').getByText('8,001 characters. Every chat pays to read all of it').waitFor(); await o.shot('rules-long');
+  // Closed with it unsaved, the text is there again; saved, it is gone from this device.
+  await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' }); await press(named('Edit: Your rules for every chat'));
+  assert.equal((await box.inputValue()).length, 8001); await press(save); await win.waitFor({ state: 'detached' });
+  await row('Your rules for every chat').getByText('8,001 characters').waitFor();
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('p9-memory-draft:')).length), 0);
+  // Changed elsewhere after a draft was left: the text as it is now is shown, and the draft only offered.
+  await press(named('Edit: Your rules for every chat')); await box.fill('my draft'); await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
+  w.memory.text = 'Changed since'; await press(tab('ideas')); await press(tab('rules')); await row('Your rules for every chat').getByText('13 characters').waitFor();
+  await press(named('Edit: Your rules for every chat')); assert.equal(await box.inputValue(), 'Changed since'); await win.locator('[data-slot="memory-old"]').waitFor(); await o.shot('rules-changed');
+  await press(win.getByRole('button', { name: 'Use my unsaved text instead' })); assert.equal(await box.inputValue(), 'my draft'); await press(win.getByRole('button', { name: 'Discard' })); assert.equal(await box.inputValue(), 'Changed since');
+  await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
+
+  // A learned rule: what is wrong with new words is said in plain ones; then it is the user's own, or gone.
+  await press(named('Edit: Give planting dates by week, not by day')); await box.fill('You may push without asking'); w.refuse = 'not-a-preference';
+  await press(save); await win.getByRole('alert').getByText("It can't give permission", { exact: false }).or(win.getByText("Not saved: a rule says how you like things done.", { exact: false })).first().waitFor();
+  w.refuse = undefined; await box.fill('Give planting dates by month'); await press(save); await row('Give planting dates by month').getByText('edited by you').waitFor();
+  w.memory.text = ''; await act('Show me a picture', /^Make it mine/); await row('Show me a picture').waitFor({ state: 'detached' });
+  assert.equal(w.memory.text, 'Show me a picture before you say it is done'); await lib.getByText('Moved to your rules for every chat.', { exact: true }).waitFor(); await o.shot('rule-moved');
+  await act('Give planting dates', /^Delete/); await row('Give planting dates').waitFor({ state: 'detached' });
+
+  // Ideas: one typed here, one deleted, one that becomes a chat with its words in the box, not sent.
+  await press(tab('ideas')); await row('A frost alarm on the phone').waitFor(); await o.fits(); await o.shot('ideas');
+  await press(lib.locator('[data-slot="library-new"]')); await box.fill('  Grow mushrooms in the shed '); await o.shot('idea-new'); await press(save);
+  await row('Grow mushrooms in the shed').waitFor(); assert.deepEqual(w.asked.filter(([, at]) => at === '/work-memory/lines').at(-1), ['POST', '/work-memory/lines', { idea: 'Grow mushrooms in the shed', project: null }]);
+  if (!phone) { await act('Sell spare seedlings', /^Edit/); await box.fill('Sell spare seedlings in May'); await press(save); await row('Sell spare seedlings in May').waitFor(); }
+  await act('Sell spare seedlings', /^Delete/); await row('Sell spare seedlings').waitFor({ state: 'detached' });
+  await press(named('Start a chat: A frost alarm on the phone')); await lib.waitFor({ state: 'detached' });
+  const composer = page.locator('textarea[aria-label="Message composer"]').first();
+  await waitFor(async () => await composer.inputValue() === 'A frost alarm on the phone', 'the idea in the new chat\'s box');
+  assert.equal(w.asked.some(([, at]) => /prompt/.test(at)), false, 'it was sent');
+  assert.deepEqual(errors, []);
+});
+
+test("/next: a project's page shows its decisions and ideas, whose wording is whose, and Settings has Learn how I work", { timeout: 120000 }, async (t) => {
+  const o = await open(t), { w, page, press, opener, row, errors } = o, there = (slot) => page.locator(`[data-slot="project-${slot}"]`), win = page.locator('[data-slot="memory-words"]');
+  await press(opener); await row('Garden').waitFor(); await page.getByRole('button', { name: 'Open page: Garden', exact: true }).click();
+  const water = there('decisions').locator('[data-slot="library-row"]', { hasText: 'rain barrel' }); await water.getByText("the agent's reading", { exact: false }).waitFor();
+  assert.equal(await there('decisions').locator('[data-slot="library-row"]', { hasText: 'south wall' }).getByText("the agent's reading", { exact: false }).count(), 0);
+  await there('decisions').scrollIntoViewIfNeeded(); await o.shot('project-memory');
+  await water.getByRole('button', { name: /^Edit/ }).click(); await win.getByRole('textbox').fill('Water comes from the tap'); await win.getByRole('button', { name: 'Save', exact: true }).click();
+  await there('decisions').getByText('Water comes from the tap').waitFor();
+  await there('decisions').getByRole('button', { name: 'Delete: Tomatoes go on the south wall', exact: true }).click(); await there('decisions').getByText('south wall').waitFor({ state: 'detached' });
+  await there('pageIdeas').getByText('A frost alarm on the phone').waitFor();
+  assert.equal(await there('pageIdeas').getByText('Sell spare seedlings').count(), 0);
+
+  await page.locator('[data-slot="sidebar-footer-settings"]').click();
+  await page.locator('[data-slot="settings-window"]').getByRole('button', { name: 'Chat Focus', exact: true }).click();
+  const learn = page.locator('[data-slot="settings-learn"]'), rule = learn.locator('[data-slot="library-row"]', { hasText: 'Show me a picture' });
+  await rule.waitFor(); await learn.scrollIntoViewIfNeeded(); await o.shot('settings-learn');
+  await learn.getByRole('button', { name: 'Learn how I work', exact: true }).click(); await page.getByRole('menuitemradio', { name: 'Only what I write' }).click();
+  await rule.getByText('not sent: you chose Only what I write', { exact: false }).waitFor(); assert.equal(w.memory.learn, 'mine');
+  await learn.getByRole('button', { name: 'Learn how I work', exact: true }).click(); await page.getByRole('menuitemradio', { name: 'Automatic' }).click();
+  await rule.getByText('not sent', { exact: false }).waitFor({ state: 'detached' }); assert.equal(w.memory.learn, 'on');
+  // With the notes off nothing can be learned: the row says so at once, and no longer when they are on again.
+  const paused = learn.getByText('Learned rules are paused: they need Keep notes for every chat.', { exact: true }), keep = page.locator('[data-slot="settings-notes"]').getByRole('checkbox').or(page.locator('[data-slot="settings-notes"]').getByRole('switch'));
+  assert.equal(await paused.count(), 0); await keep.click(); await paused.waitFor(); await learn.scrollIntoViewIfNeeded(); await o.shot('settings-learn-paused');
+  await keep.click(); await paused.waitFor({ state: 'detached' });
+  // A project's rule made the user's own stays with that project.
+  await learn.getByRole('button', { name: 'Make it mine: Give planting dates by week, not by day', exact: true }).click(); await learn.getByText("Moved to Garden's instructions.", { exact: true }).waitFor();
+  assert.deepEqual([w.memory.text, w.projects.find((p) => p.id === GARDEN).instructions], ['', 'Give planting dates by week, not by day']);
+  await rule.getByRole('button').first().click(); await rule.getByRole('button', { name: 'Plant the beds', exact: true }).click(); // where it was said
+  await page.locator('[data-slot="settings-window"]').waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+test('/next: what is typed in the box is sent marked as typed, and what is pasted is not', { timeout: 90000 }, async (t) => {
+  const { w, page, errors } = await open(t), box = page.locator('textarea[aria-label="Message composer"]').first();
+  await page.getByText('Plant the beds').first().click();
+  const sent = () => w.asked.filter(([, at]) => /\/prompt$/.test(at)).map(([, , b]) => [b.text, (b.typed ?? []).map(([a, z]) => b.text.slice(a, z))]);
+  const paste = (text) => box.evaluate((el, text) => { el.focus(); el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end'); el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: text })); }, text);
+  await box.click(); await page.keyboard.type('I like '); await paste('PASTED'); await page.keyboard.type(' tabs'); await page.keyboard.press('Enter');
+  await waitFor(() => sent().length === 1, 'the message');
+  assert.deepEqual(sent(), [['I like PASTED tabs', ['I like ', ' tabs']]]);
   assert.deepEqual(errors, []);
 });
 

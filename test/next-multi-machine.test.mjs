@@ -100,6 +100,18 @@ test('local and linked machines recover from missed probes without Recheck', asy
   }
 });
 
+// The window switched to a P9 it had listed as linked: the list it kept has this P9 as another machine.
+test('this P9 takes its own id at its first answer, also when the kept list has it as a linked machine', async () => {
+  const storage = memStorage();
+  storage.setItem(MACHINES_STORAGE_KEY, JSON.stringify([{ id: 'shelf', address: 'https://shelf.tailnet.ts.net', name: 'Shelf' }, { id: 'desk', address: 'https://desk.tailnet.ts.net', name: 'Desk' }]));
+  const catalog = createMachineCatalog({ primaryChat: async () => ({ status: 200, body: { id: 'shelf', name: 'Shelf', protocol: 1 } }), transportFor: () => async () => ({ status: 503 }), storage }).start();
+  try {
+    const list = await untilCatalog(catalog, ([own]) => own.status === 'connected');
+    assert.deepEqual(list.map((m) => [m.id, m.local]), [['shelf', true], ['desk', false]]);
+    assert.deepEqual(JSON.parse(storage.getItem(MACHINES_STORAGE_KEY)).map((m) => m.id), ['desk']);
+  } finally { catalog.stop(); }
+});
+
 test('a connected machine going offline updates without Recheck', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const advance = async (ms) => {

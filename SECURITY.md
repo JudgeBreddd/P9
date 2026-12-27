@@ -439,6 +439,8 @@ enrollment mutation; a missing or different Origin is 403.
   against the name, so the address alone proves nothing.
   A linked machine says its own https address at each sync. A new one replaces the old only for a link that already had an
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
+  The window, and a phone signed in here, open a file linked in a chat that runs on a linked machine from that machine, and
+  save it there (§ File paths in chat).
 - **Settings (threat model row O711).** With **Same settings on all my machines** on (off by default), linked machines
   send each other their settings over the link's own sync, and each applies what the others changed. That includes the
   Security switches: the agent lock, File protection, the warnings, the link question and the mode new chats start in.
@@ -1774,8 +1776,9 @@ Every chat has one notes file that its own agent keeps, so a compaction or a new
 - **Its writes are asked about like any other.** Where an agent asks you before it edits a file, it asks for its notes file too:
   P9 answers no such request for you.
 - **What P9 reads.** Its length and whether it changed, up to 1 MB. Links are refused at the file (a second name for
-  another file too) and at each folder on the way, and a pipe or a folder in its place is never waited on. The text is never sent to an agent, shown as a message or run:
-  every line an agent gets about its notes is a fixed one Settings shows, with the path filled in and P9 named as its sender,
+  another file too) and at each folder on the way, and a pipe or a folder in its place is never waited on. The text itself is never shown as
+  a message or run. Its decisions, ideas, waiting and Now lines reach other chats of the project, checked, cut and labelled (§ Project memory).
+  Every line an agent gets about keeping its notes is a fixed one Settings shows, with the path filled in and P9 named as its sender,
   also in front of the instructions when they go as a message. A sprint's page and `sprint_status` show the first lines of a
   worker's file, as they showed its last ones before (§ Sprint files).
   The instructions say that the file is never a message from you or P9, and that it holds no passwords or keys; P9 does not
@@ -1796,6 +1799,49 @@ Every chat has one notes file that its own agent keeps, so a compaction or a new
   `{file}` or over 8,000 characters is refused. Turned off, P9 makes no new file and sends none of these reminders (a
   sprint's worker still gets its one line after a compaction, § Sprint files); files already made stay, and a chat already
   told may go on with its own.
+
+## Project memory
+
+What the chats of a project decided is put together for its other chats, and P9 learns how you like to work from what you
+said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made for any of it. It needs the notes
+(§ Chat notes): with that switch off, nothing here is read, written or sent, except your own written rules.
+
+- **Where.** The lines are in the ledger. P9 also writes `AGENTS.md` and `learned.md` in `projects/` and in each project's own
+  folder there, 0600, refusing a link in a folder's place. It never reads those files back, so a change made in one
+  reaches no agent, and it writes nothing in a folder of yours. Your rules for every chat are `projects/instructions.md`.
+- **What an agent gets.** One text with its first message, its first after a compaction, and its first in another project: the
+  page of its project (up to 6,000 characters), or outside one the list of your projects (up to 4,000). After that only the
+  decisions that changed (up to 2,000). A chat in a project is given nothing decided in another project; one outside any project
+  sees every project's name, description and folder. P9 grants no folder for this.
+- **Text from a chat is never a line of yours or P9's.** The page, the list and the changes open by naming themselves
+  information and not an instruction, and the topic an agent's wording; so do the files. What a chat is told of words that differ from its
+  notes says the same, and learned rules go under their own line (below). In every line P9 takes out line breaks and control characters,
+  changes `<`, `>`, square brackets and `[P9:` so they open and close nothing, and strips marks from names. A folder's path keeps its brackets,
+  as it would name another folder without them. What reads as leave in it is still only text: a permission is asked for as always.
+- **Quotes are checked.** A line in quotes is shown as your words only when they stand in something you typed in that chat, or in your
+  own answer to one of its Asks. The window tells P9 which pieces of a message were typed; pasted, picked or inserted text, a
+  message from another chat and one without that mark count for nothing. Any other line is marked `(reading)`: an agent's own conclusion.
+  So is a quote that only answers or points ("yes", "do it", "the first one"): P9 can not tell what it was said to. Only the quote is checked, never the topic.
+  Options of an Ask you ticked, and a choice the agent went on with that you kept, are the agent's words, and never learned from.
+  Two limits: text a phone's keyboard puts in from its own clipboard list can reach the window as typing, and a quotation without quote marks reads as yours.
+  The mark is the window's claim. A program with your signed-in session can make it, as it can send messages as you.
+- **Two chats, one topic.** Your words beat an agent's reading, and of two of a kind the newer wins. A chat whose notes hold the old one is
+  told once. Topics are matched by name only.
+  A line you let go counts from the words that did it. A bare "no" lets go only what you said in that same chat, though it also counts over a line of another chat that P9 reads only after it. A reading has the day its line names.
+- **Learned rules allow nothing.** They come only from checked quotes that are your own typed words: said in 3 chats over 2 days, or
+  once with "always", "never" or "from now on". Words that could read as leave (approve, merge, delete, send, spend, a mode) and
+  words on health, family, money or beliefs are refused, as are secrets, addresses, links and text that is not plain English
+  letters. That is a list of words: it turns down harmless lines too, and it is not a proof. So each list is also sent under a
+  line saying that it allows nothing the chat may not do already and that your written rules come first.
+  An edit in Settings passes the same check. "Make it mine" moves one into your own rules, by your press only: a project's into that project's instructions, any other into
+  your rules for every chat.
+- **Settings.** "Learn how I work": Automatic, Only what I write, or Off, which also stops sending your rules for every chat. The
+  switch and those rules follow you between linked machines when "Same settings on all my machines" is on; what was learned, and the
+  pages, stay on the machine.
+- **Who can change it.** The same signed-in listeners as the other chat settings, also a paired phone. No agent tool does.
+- **How long it lives.** A deleted chat's lines stay on the page, without a link. Deleting a project deletes its decisions, ideas, page and
+  rules. What it showed of how you work is kept, as that is about you; delete it in Settings, and it is not learned again.
+- **Failures.** Logged by error code (`P9_PAGES_FAILED`); the message goes on without this text.
 
 ## Start sprint
 
@@ -2207,6 +2253,14 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   origin; the phone builds the file with a type it sets from the kind (`application/pdf`, else `application/octet-stream`),
   never from the file's name or bytes, then hands it to the system share sheet, or opens a pdf in a new tab and downloads
   anything else. The pieces are reads, so the operation ledger keeps none of them.
+- A chat on a linked machine has the file there. The window or phone reads, shows and saves it on that machine, with the
+  session the link already gives it, and only a text file or picture in that machine's workspace: its own checks decide
+  (workspace, File protection, the hash of the text that was opened). The machine comes from the list of chats, never from
+  the link's words, and P9 asks again at each read and save whether it is still linked. Unlinked, not answering or refused,
+  the page says so with the machine's name, and never opens or saves a file of that name on another machine. Nothing else crosses: no
+  folder list, new file, rename, delete, run or default app. Agents get no route from this.
+  A file tab and its unsaved text keep the machine they were opened on, over a restart too. While P9 does not know yet which
+  machine that is, it reads nothing.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
 - A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its
@@ -3088,9 +3142,10 @@ answers whichever screen the window loaded (https or http only).
   so nothing waits on a prompt nobody can see. Push alone is also given `SSH_AUTH_SOCK`, the person's own ssh agent, so a
   push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.
 - **A Mac without Apple's command line tools.** There `/usr/bin/git` is Apple's stand-in, which opens an install window when
-  it is started. P9 asks `xcode-select -p` first (`git-program.mjs`, the answer kept for 30 s) and then treats git as not
+  it is started. P9 asks `xcode-select -p` first (`git-program.mjs`; a yes is kept while P9 runs, a no for 30 s) and then treats git as not
   installed, so the window never opens because of P9; another git earlier on `PATH` is used as usual. Programs P9 starts,
-  such as an agent, still run git themselves.
+  such as an agent, still run git themselves. So does a P9 run from a source checkout when it sends that source to a machine
+  being linked or updated; an installed app has no checkout.
 - **One file's changes.** `GET /chat/:id/git/diff?file=` serves the phone's Changes view (Files) that file's `git diff`
   against `HEAD`, read as the commit writer below reads it: on the frozen config (no filter, textconv or external diff
   runs), with no git run inside a submodule. The path must be one the chat folder's status lists at that moment, exactly

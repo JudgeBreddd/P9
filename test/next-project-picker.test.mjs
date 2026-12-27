@@ -1,5 +1,5 @@
 // The sidebar's project picker: the button beside a project opens its page with no chat of it open, by mouse and by
-// keyboard, and picking the row still only filters. The phone's half is in next-phone.test.mjs.
+// keyboard, and picking the row still only filters. The phone's half is in next-phone-2.test.mjs.
 // Also the name and description boxes at the top of that page.
 import test from 'node:test';
 import assert from 'node:assert/strict';

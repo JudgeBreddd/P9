@@ -1,0 +1,1152 @@
+// More of next-phone.test.mjs (one file came close to CI's per-file time limit): the chat list and new chats, the send box,
+// Terminal and what is around a chat.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { mkdir, readFile, readdir } from 'node:fs/promises';
+import { remoteDaemon, root } from './helpers.mjs';
+import { sticksOut } from './next-live-shared.mjs';
+import { setup, shot, both, phonePage, phoneWithChat, closeNotices, bothThemes } from './next-phone-shared.mjs';
+
+test('a phone lands on /next: a bare / opens it, it installs as the app, and a Continue-on-phone link opens its chat, even one the first list lacks', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const made = async () => (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const linked = await made();
+  await made(); // the newest, the default pick, so the linked chat shows only through the link
+  const { page, errors } = await phonePage(t, server, 'lands');
+  const shown = () => page.locator('[data-thread-chat]').first().getAttribute('data-thread-chat').catch(() => null);
+  const until = async (check, what) => { for (let i = 0; i < 150; i++) { if (await check()) return; await page.waitForTimeout(100); } throw new Error('timed out: ' + what); };
+
+  await page.goto(server.origin + '/');
+  assert.equal(new URL(page.url()).pathname, '/next/', 'a bare / opens /next');
+  const head = await page.evaluate(async () => ({
+    manifest: document.querySelector('link[rel="manifest"]')?.getAttribute('href'),
+    theme: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+    touch: document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute('href'),
+    served: await fetch('/p9-touch-icon.png').then((r) => r.status + ' ' + r.headers.get('content-type')),
+    start: (await (await fetch('/manifest.webmanifest')).json()).start_url,
+  }));
+  assert.deepEqual(head, { manifest: '/manifest.webmanifest', theme: '#080b10', touch: '/p9-touch-icon.png', served: '200 image/png', start: '/next/' });
+  const worker = page.context().serviceWorkers()[0] ?? await page.context().waitForEvent('serviceworker', { timeout: 20000 });
+  assert.match(worker.url(), /\/sw\.js\?v=/);
+
+  await page.goto(server.origin + '/next/#chat=' + linked);
+  await until(async () => (await shown()) === linked, 'the linked chat is shown');
+  await shot(page, 'phone-next-linked-chat');
+  // Used once: the link leaves the address, so a reload opens the chat picked for you, not the link's again.
+  assert.equal(new URL(page.url()).hash, '');
+  await page.reload();
+  await until(async () => ![null, linked].includes(await shown()), 'a reload shows the default chat');
+
+  // A cold link: the first list lacks the chat; it opens once a later list has it (Reload chats reads the list again).
+  let hide = true;
+  const fresh = await made();
+  await page.route((u) => u.pathname === '/chat', async (route) => {
+    if (route.request().method() !== 'GET' || !hide) return route.fallback();
+    const u = new URL(route.request().url()), body = (await server.desk(u.pathname + u.search)).body;
+    await route.fulfill({ json: { ...body, conversations: (body.conversations ?? []).filter((c) => c.id !== fresh) } });
+  });
+  await page.goto('about:blank'); // a cold load: on the open page the chat's created event would add it
+  await page.goto(server.origin + '/next/#chat=' + fresh);
+  await until(async () => (await shown()) !== null, 'a chat is shown');
+  await page.waitForTimeout(500);
+  assert.notEqual(await shown(), fresh, 'not in the first list, so not open yet');
+  hide = false;
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: 'Reload chats' }).click();
+  await until(async () => (await shown()) === fresh, 'the cold link opens once a list has its chat');
+  assert.equal(new URL(page.url()).hash, '');
+  // A chat you open while a link still waits wins: New chat here, then a list with the linked chat does not take over.
+  hide = true;
+  const later = await made();
+  await page.route((u) => u.pathname === '/chat', async (route) => {
+    if (route.request().method() !== 'GET' || !hide) return route.fallback();
+    const u = new URL(route.request().url()), body = (await server.desk(u.pathname + u.search)).body;
+    await route.fulfill({ json: { ...body, conversations: (body.conversations ?? []).filter((c) => c.id !== later) } });
+  });
+  await page.goto('about:blank');
+  await page.goto(server.origin + '/next/#chat=' + later);
+  await until(async () => (await shown()) !== null, 'a chat is shown');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button').filter({ hasText: /\S/ }).first().click(); // New chat
+  await page.locator('[data-slot="chat-folder"] button').waitFor({ timeout: 15000 });
+  assert.equal(new URL(page.url()).hash, '', 'the overridden link leaves the address');
+  hide = false;
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: 'Reload chats' }).click();
+  await page.waitForTimeout(1500);
+  assert.notEqual(await shown(), later, 'the link no longer takes over');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s empty chat greets by the name the desktop has in Settings, from its first frame, and keeps the name out of what it stores', { timeout: 90000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  assert.equal((await server.desk('/chat')).body.name, undefined, 'no name told yet');
+  assert.equal((await server.desk('/machines/links/settings', 'POST', { window: { name: 'Sam' } })).status, 200);
+  assert.equal((await server.desk('/chat', 'POST', { provider: 'claude' })).status, 201);
+  const stranger = await server.remote('/chat');
+  assert.equal(stranger.status, 401); assert.ok(!stranger.text.includes('Sam'), 'not without a sign-in');
+  const { page, errors } = await phonePage(t, server, 'greets');
+  const hello = page.locator('[data-slot="chat-welcome"] h2');
+  await hello.filter({ hasText: /, Sam\??$/ }).waitFor({ timeout: 30000 });
+  const dark = (on) => page.evaluate((d) => document.documentElement.classList.toggle('dark', d), on);
+  await dark(false); await shot(page, 'phone-greeting-name-light'); await dark(true); await shot(page, 'phone-greeting-name-dark');
+  // Opened again with the chats kept on the phone drawn first: no greeting without the name comes before the one with it.
+  await page.waitForTimeout(500); // the kept list is written
+  await page.addInitScript(() => { const said = window.__said = []; new MutationObserver(() => { const w = document.querySelector('[data-slot="chat-welcome"] h2')?.textContent.trim(); if (w && w !== said.at(-1)) said.push(w); }).observe(document, { subtree: true, childList: true, characterData: true }); });
+  await page.reload();
+  await hello.filter({ hasText: /, Sam\??$/ }).waitFor({ timeout: 30000 });
+  assert.equal((await page.evaluate(() => window.__said)).length, 1, 'the greeting changed on screen');
+  assert.ok(!(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).includes('Sam'), 'the name is not kept on the phone');
+  // The longest name Settings takes, in one word: it wraps, and the page never goes sideways.
+  const long = 'W'.repeat(40);
+  assert.equal((await server.desk('/machines/links/settings', 'POST', { window: { name: long } })).status, 200);
+  await page.reload();
+  await hello.filter({ hasText: long }).waitFor({ timeout: 30000 });
+  const h = await hello.evaluate((e) => ({ inside: e.scrollWidth <= e.clientWidth + 1, page: document.documentElement.scrollWidth <= innerWidth }));
+  assert.deepEqual(h, { inside: true, page: true });
+  assert.deepEqual(await sticksOut(page, '[data-slot="chat-welcome"]'), []);
+  await shot(page, 'phone-greeting-long-name');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next New chat, at the top of the drawer, closes it and opens an empty chat whose folder picker fits the screen', { timeout: 120000 }, async (t) => {
+  const long = 'a-folder-with-a-very-long-name-that-goes-on-and-on-past-the-card';
+  const server = await remoteDaemon(t, { setup: async (paths) => { await mkdir(path.join(paths.workspace, long, long), { recursive: true }); return setup(paths); } });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-new-chat');
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  const first = drawer.getByRole('button').filter({ hasText: /\S/ }).first();
+  assert.equal((await first.innerText()).trim(), 'New chat', 'New chat is at the top of the drawer');
+  await first.click();
+  await drawer.waitFor({ state: 'detached' });
+  const where = page.locator('[data-slot="chat-folder"] button');
+  await where.waitFor({ timeout: 15000 });
+  assert.equal(await page.getByText('echo:hello from the desk', { exact: true }).count(), 0, 'the new chat is open, not the old one');
+  assert.equal(await page.locator('[data-slot="chat-dock"] textarea').first().inputValue(), '');
+  // The old screen's welcome: its question, the folder and the hint; the header says the chat is idle.
+  const welcome = page.locator('[data-slot="chat-welcome"]');
+  // A built-in greeting: this P9 was told no name, so none is in it and no gap where one would go; the message box stays at the bottom.
+  const words = await welcome.locator('h2').innerText();
+  assert.match(words, /^[A-Z][A-Za-z ]+\??$/);
+  const under = await page.locator('[data-slot="chat-dock"]').evaluate((d) => d.parentElement.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom);
+  assert.ok(Math.abs(under) < 2, `a phone keeps its message box at the bottom (${under}px under it)`);
+  assert.equal(await welcome.locator('[data-slot="start-hint"]').innerText(), 'Type your first message below to start.');
+  assert.equal(await page.locator('[data-slot="chat-state"]').count(), 0, 'a phone leaves Idle out of its narrow header');
+  let made;
+  for (let i = 0; !made && i < 50; i++) { made = (await server.desk('/chat')).body.conversations.find((c) => c.id !== created.body.conversation); if (!made) await page.waitForTimeout(200); }
+  assert.ok(made, 'New chat made a chat on the daemon');
+  await shot(page, 'phone-next-new-chat');
+  // Its folder button: the server folder walk, a long path inside the card.
+  await where.click();
+  const dialog = page.locator('[data-slot="remote-folders"]');
+  await dialog.locator(`[data-fdir="${long}"]`).dblclick({ timeout: 10000 });
+  await dialog.locator(`[data-fdir="${long}/${long}"]`).click();
+  assert.equal(await dialog.locator('[data-slot="folder-at"]').textContent(), `Start in: ${long}/${long}`);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+  assert.deepEqual(await sticksOut(page, '[data-slot="remote-folders"]'), []);
+  for (const name of ['Cancel', 'Select']) assert.ok(await dialog.getByRole('button', { name, exact: true }).isVisible(), name);
+  await shot(page, 'phone-next-folder-long');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await dialog.waitFor({ state: 'detached' });
+  // L167: under the folder, the project: "Choose project" with none; New project… makes one the chat joins, and the chat stays open.
+  const proj = welcome.locator('[data-slot="chat-project"] button');
+  assert.equal(await proj.innerText(), 'Choose project');
+  await proj.click();
+  await page.getByRole('menuitem', { name: 'New project…' }).click();
+  const np = page.getByRole('dialog', { name: 'New project' });
+  await np.getByLabel('Name').fill('Cards');
+  await shot(page, 'phone-next-new-chat-project-dialog');
+  await np.getByRole('button', { name: 'Create project', exact: true }).click();
+  await np.waitFor({ state: 'detached', timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-project"] button')?.textContent === 'Cards', null, { timeout: 10000 });
+  const cards = (await server.desk('/projects')).body.projects.find((p) => p.name === 'Cards');
+  // The empty chat is made again in the project, so it starts in the project's work folder, as New chat in Cards does.
+  const inCards = (await server.desk('/chat', 'POST', { provider: 'claude', project: cards.id })).body.conversation;
+  const list = async () => (await server.desk('/chat')).body.conversations;
+  let joined;
+  for (let i = 0; !joined && i < 50; i++) { joined = (await list()).find((c) => c.project === cards.id && c.id !== inCards); if (!joined) await page.waitForTimeout(200); }
+  assert.ok(joined, 'the new chat joined the project it made');
+  assert.equal(joined.folder, (await list()).find((c) => c.id === inCards).folder, 'it starts in the project\'s work folder');
+  assert.ok(!(await list()).some((c) => c.id === made.id), 'the empty chat it replaced is gone');
+  assert.equal(await page.locator('[data-slot="chat-welcome"]').count(), 1, 'the new chat stays open, not the project page');
+  assert.equal(await welcome.locator('h2').innerText(), words, 'made again in a project, it keeps its greeting');
+  await proj.click();
+  await page.getByRole('menuitem', { name: 'Cards' }).waitFor({ timeout: 5000 }); // the menu lists the projects to pick from
+  await shot(page, 'phone-next-new-chat-project');
+  // No project: made again outside any project, in the workspace.
+  await page.getByRole('menuitem', { name: 'No project' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="chat-project"] button')?.textContent === 'Choose project', null, { timeout: 10000 });
+  let out;
+  for (let i = 0; !out && i < 50; i++) { out = (await list()).find((c) => !c.project && ![made.id, created.body.conversation].includes(c.id)); if (!out) await page.waitForTimeout(200); }
+  assert.ok(out && !(await list()).some((c) => c.id === joined.id), 'No project makes the chat again outside the project');
+  assert.equal(out.folder ?? '', '', 'outside a project it starts in the workspace');
+  const dark = (on) => page.evaluate((d) => document.documentElement.classList.toggle('dark', d), on);
+  await dark(false); await shot(page, 'welcome-phone-light-empty'); await dark(true); await shot(page, 'welcome-phone-dark-empty');
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('hello there'); await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('[data-slot="thread-messages"]', { hasText: 'echo:hello there' }).waitFor({ timeout: 20000 });
+  assert.equal(await welcome.count(), 0, 'the greeting goes with the first message');
+  await shot(page, 'welcome-phone-dark-sent'); await dark(false); await shot(page, 'welcome-phone-light-sent');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next Add project closes the drawer and opens New project, which fits the screen and makes the project', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup: async (paths) => { await mkdir(path.join(paths.workspace, 'site'), { recursive: true }); return setup(paths); } });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-add-project');
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  await drawer.getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name: 'Add project' }).click();
+  const dlg = page.getByRole('dialog', { name: 'New project' });
+  await dlg.waitFor({ timeout: 10000 });
+  await drawer.waitFor({ state: 'detached' });
+  const name = 'Holiday cards for the whole family and every friend we have';
+  await dlg.getByLabel('Name').fill(name);
+  await dlg.getByRole('radio', { name: 'In a new folder somewhere else' }).click();
+  assert.ok(await dlg.getByRole('button', { name: 'Change parent…' }).isVisible(), 'a new folder\'s parent is picked on the server too');
+  // A folder I already have: the server folder walk, the one an empty chat's folder button opens, over New project.
+  await dlg.getByRole('radio', { name: 'In a folder I already have' }).click();
+  await dlg.getByRole('button', { name: 'Browse…' }).click();
+  const pick = page.locator('[data-slot="remote-folders"]');
+  await pick.getByText('Choose a folder on the server', { exact: true }).waitFor({ timeout: 10000 });
+  await pick.locator('[data-fdir="site"]').click();
+  assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Folder: site', 'New project names the folder, not where a chat starts');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+    assert.deepEqual(await sticksOut(page, '[data-slot="remote-folders"]'), [], `the picker fits at ${width}`);
+    for (const b of ['Cancel', 'Select']) assert.ok(await pick.getByRole('button', { name: b, exact: true }).isVisible(), b);
+  }
+  await shot(page, 'phone-next-new-project-picker');
+  await pick.getByRole('button', { name: 'Select', exact: true }).click();
+  await pick.waitFor({ state: 'detached' });
+  assert.equal(await dlg.locator('[data-show="linked"]').innerText(), 'site');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+    assert.deepEqual(await sticksOut(page, '[data-slot="new-project"]'), [], `New project fits at ${width}`);
+    for (const b of ['Cancel', 'Create project']) assert.ok(await dlg.getByRole('button', { name: b, exact: true }).isVisible(), b);
+  }
+  await shot(page, 'phone-next-new-project');
+  await dlg.getByRole('button', { name: 'Create project', exact: true }).click();
+  await dlg.waitFor({ state: 'detached', timeout: 10000 });
+  await page.waitForFunction((n) => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === n, name, { timeout: 10000 });
+  const made = (await server.desk('/projects')).body.projects.find((p) => p.name === name);
+  assert.equal(made?.work?.folder, 'site', 'the daemon made it in the picked folder');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Chats' }).getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name }).waitFor({ timeout: 10000 });
+  await shot(page, 'phone-next-new-project-made');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next opens a project with no chats from the project picker by touch, and saves its instructions', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/projects', 'POST', { name: 'Garden', work: { kind: 'p9' } })).body.project.id;
+  await server.desk('/projects', 'POST', { name: 'A long project name that runs on past the picker\'s width', work: { kind: 'p9' } });
+  const { page, errors } = await phonePage(t, server, 'next-open-project', { hasTouch: true, isMobile: true });
+  await page.getByRole('button', { name: 'Open threads sidebar' }).tap({ timeout: 30000 });
+  const drawer = page.getByRole('dialog', { name: 'Chats' }), pop = page.locator('[data-slot="project-switcher-popover"]');
+  await drawer.getByRole('button', { name: 'Switch project' }).tap();
+  const open = pop.getByRole('button', { name: "Open Garden's page", exact: true });
+  await open.waitFor();
+  assert.equal(await pop.getByRole('button').count(), 2, 'one a project, none on All projects');
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `picker-phone-${dark ? 'dark' : 'light'}`); }
+  for (const b of await pop.getByRole('button').all()) { const r = await b.boundingBox(); assert.ok(r.width >= 44 && r.height >= 44 && r.x + r.width <= 390, 'big enough for a thumb, on the screen: ' + JSON.stringify(r)); }
+  await open.tap();
+  await page.waitForFunction(() => document.querySelector('[data-slot="project-page"] [aria-label="Project name"]')?.value === 'Garden', null, { timeout: 10000 });
+  await pop.waitFor({ state: 'detached' }); await drawer.waitFor({ state: 'detached' });
+  assert.equal((await page.locator('[data-slot="project-crumb"]').innerText()).trim(), 'Garden', 'the header names the project');
+  // Nothing on the page is cut off: both hints fit their one-line boxes, and a description wraps to be read in full.
+  const about = page.getByLabel('What it is about'), line = 'Plans and notes for the vegetable garden,\nthe compost bins and what to plant after the last frost';
+  const hint = (label) => page.getByLabel(label, { exact: true }).evaluate((el) => {
+    const c = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
+    g.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+    return { text: el.placeholder, needs: Math.ceil(g.measureText(el.placeholder).width), has: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) };
+  });
+  const cut = [];
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const label of ['What it is about', 'Skill folder']) { const h = await hint(label); if (!h.text || h.needs > h.has) cut.push({ width, label, ...h }); }
+  }
+  await about.tap();
+  await about.fill(line); // pasted on two lines: saved as two
+  await about.press('Enter');
+  assert.equal(await about.evaluate((el) => document.activeElement === el), false, 'Enter saves and leaves the box');
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const d = await about.evaluate((el) => ({ text: el.value, wide: el.scrollWidth - el.clientWidth, tall: el.scrollHeight - el.clientHeight }));
+    if (d.text !== line || d.wide > 0 || d.tall > 0) cut.push({ width, label: 'the description', ...d });
+  }
+  assert.deepEqual(cut, [], 'nothing is cut off at 360 or 390');
+  // A refused save says so under the description, on the screen, naming the box, and keeps the text in it; Enter on the phone's keyboard sends it again.
+  await page.setViewportSize({ width: 360, height: 844 });
+  await page.route('**/projects/' + id, (r) => r.request().method() === 'GET' ? r.fallback() : r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"request-refused"}' }));
+  await about.fill('Beds, pots and the greenhouse by the shed');
+  await about.press('Enter');
+  const note = page.locator('[data-slot="project-page"] [role="status"]').filter({ hasText: /^Not saved/ });
+  await note.waitFor({ timeout: 10000 });
+  assert.equal(await note.innerText(), 'Not saved. P9 refused that. Check the description and try again.');
+  const at = await note.boundingBox(), box = await about.boundingBox();
+  assert.ok(at.x >= 0 && at.x + at.width <= 360 && at.y >= box.y + box.height, 'the note is under the description, on the screen: ' + JSON.stringify({ at, box }));
+  assert.equal(await about.inputValue(), 'Beds, pots and the greenhouse by the shed', 'the refused text is still in the box');
+  const kept = page.locator('[data-slot="project-kept"]'), keptAt = await kept.boundingBox();
+  assert.ok(keptAt && keptAt.x >= 0 && keptAt.x + keptAt.width <= 360, 'it says the text is not saved yet, on the screen: ' + JSON.stringify(keptAt));
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `project-kept-phone-${dark ? 'dark' : 'light'}`); }
+  await page.unroute('**/projects/' + id);
+  await about.tap(); // Android's Enter: key code 229, then a line break
+  await (await page.context().newCDPSession(page)).send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229, text: '\r' });
+  await kept.waitFor({ state: 'detached' });
+  assert.equal(await note.count(), 0, 'and the refusal is gone');
+  assert.equal(await about.inputValue(), 'Beds, pots and the greenhouse by the shed', 'with no line added');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const pj = page.locator('[data-slot="project-page"] section[aria-labelledby="pj-instr"]');
+  await pj.getByRole('button', { name: 'Edit', exact: true }).tap();
+  await pj.getByRole('textbox', { name: 'Instructions' }).fill('Water at dawn.');
+  await pj.getByRole('button', { name: 'Save', exact: true }).tap();
+  await pj.getByText('Water at dawn.', { exact: true }).waitFor({ timeout: 10000 });
+  for (const dark of [false, true]) { await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark); await shot(page, `project-page-phone-${dark ? 'dark' : 'light'}`); }
+  const now = (await server.desk('/projects/' + id)).body.project;
+  assert.equal(now?.instructions, 'Water at dawn.', 'the daemon has the text');
+  assert.equal(now?.about, 'Beds, pots and the greenhouse by the shed', 'and the description that was sent again');
+  assert.equal((await server.desk('/chat')).body.conversations.length, 0, 'no chat was made');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next drawer lists the chats as one list, pinned first, then by the last message sent, and shows every project', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const make = async (title) => {
+    const id = (await server.desk('/chat', 'POST', { provider: 'claude', title })).body.conversation;
+    assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hello ' + title })).status, 202);
+    for (let i = 0; i < 100 && !(await server.desk('/chat')).body.conversations.find((c) => c.id === id && c.state !== 'turn'); i++) await new Promise((r) => setTimeout(r, 100));
+    return id;
+  };
+  const pinned = await make('Pinned chat'), older = await make('Older chat');
+  await make('Newer chat');
+  assert.equal((await server.desk('/chat/' + pinned + '/pin', 'POST', { on: true })).status, 200);
+  for (let i = 1; i <= 12; i++) await server.desk('/projects', 'POST', { name: 'Project ' + i, work: { kind: 'p9' } });
+  const { page, errors } = await phonePage(t, server, 'next-one-list');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 });
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  const titles = () => drawer.locator('[data-slot="sidebar-chats"] [data-slot="thread-title"]').allInnerTexts();
+  await page.waitForFunction(() => document.querySelectorAll('[data-slot="thread-title"]').length >= 3, null, { timeout: 30000 });
+  assert.deepEqual(await titles(), ['Pinned chat', 'Newer chat', 'Older chat'], 'pinned first, then the newest message');
+  assert.equal(await drawer.getByText(/^(Working|Settled)$/).count(), 0, 'no Working or Settled sections');
+  // A message sent to the older chat moves it up, under the pinned one.
+  assert.equal((await server.desk('/chat/' + older + '/prompt', 'POST', { text: 'again' })).status, 202);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-slot="sidebar-chats"] [data-slot="thread-title"]')].map((e) => e.textContent).join() === 'Pinned chat,Older chat,Newer chat', null, { timeout: 15000 });
+  await shot(page, 'phone-next-one-list');
+  // The projects menu shows all 12 projects with no scrolling.
+  await drawer.getByRole('button', { name: 'Switch project' }).click();
+  await page.getByRole('option', { name: 'Project 12', exact: true }).waitFor();
+  const list = await page.locator('[data-slot="project-switcher-popover"] [data-slot="command-list"]').evaluate((e) => ({ scroll: e.scrollHeight, client: e.clientHeight, bottom: e.getBoundingClientRect().bottom }));
+  assert.ok(list.scroll <= list.client + 1, 'no scrollbar: ' + JSON.stringify(list));
+  assert.ok(list.bottom <= 844, 'inside the window: ' + JSON.stringify(list));
+  await shot(page, 'phone-next-projects');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next Chats drawer never scrolls sideways at 375 and 390 wide, with long titles and an Archived count', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const long = 'A chat title that runs on well past the width of any phone drawer, with no break';
+  const project = (await server.desk('/projects', 'POST', { name: 'A-project-name-with-no-spaces-that-is-wider-than-the-drawer', work: { kind: 'p9' } })).body.project.id;
+  const make = async (title, extra = {}) => {
+    const id = (await server.desk('/chat', 'POST', { provider: 'claude', title, ...extra })).body.conversation;
+    assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hi' })).status, 202);
+    for (let i = 0; i < 100 && !(await server.desk('/chat')).body.conversations.find((c) => c.id === id && c.state !== 'turn'); i++) await new Promise((r) => setTimeout(r, 100));
+    return id;
+  };
+  const pinned = await make(long, { project });
+  await make('Unbroken-' + 'x'.repeat(90));
+  await make(long + ' (second)');
+  assert.equal((await server.desk('/chat/' + pinned + '/pin', 'POST', { on: true })).status, 200);
+  for (const n of [1, 2, 3]) assert.equal((await server.desk('/chat/' + (await make('Archived ' + n + ' ' + long)) + '/archive', 'POST', { archived: true })).status, 200);
+  const { page, errors } = await phonePage(t, server, 'next-drawer-width');
+  for (const width of [375, 390]) {
+    await page.setViewportSize({ width, height: 812 });
+    await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 });
+    const drawer = page.getByRole('dialog', { name: 'Chats' });
+    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"] [data-slot="thread-title"]').length >= 3, null, { timeout: 30000 });
+    await drawer.locator('[data-slot="sidebar-archived-count"]', { hasText: '3' }).waitFor({ timeout: 15000 });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+    const check = async (label, rows) => {
+      await shot(page, 'phone-next-drawer-width-' + label);
+      // Neither the drawer nor its scrolling list is wider than itself, and nothing in it reaches past its edges.
+      const wide = await drawer.evaluate((d) => [d, d.querySelector('[data-slot="sidebar-nav"]')].map((e) => [e.scrollWidth, e.clientWidth]));
+      for (const [scroll, client] of wide) assert.equal(scroll, client, `${label}: scrollWidth equals clientWidth ${JSON.stringify(wide)}`);
+      assert.deepEqual(await sticksOut(page, '[role="dialog"]'), [], `${label}: nothing sticks out`);
+      // Every row's card and ⋯ button, the pin and the Archived count sit inside the list, whole.
+      const clipped = await drawer.evaluate((d) => {
+        const nav = d.querySelector('[data-slot="sidebar-nav"]').getBoundingClientRect();
+        const parts = [...d.querySelectorAll('[data-slot="thread-more"], [data-slot="thread-pinned"], [data-slot="sidebar-archived-count"], [data-slot="sidebar-thread-card"]')];
+        return { more: d.querySelectorAll('[data-slot="thread-more"]').length, out: parts.filter((e) => { const b = e.getBoundingClientRect(); return b.left < nav.left - 0.5 || b.right > nav.right + 0.5; }).map((e) => e.dataset.slot + ' ' + Math.round(e.getBoundingClientRect().right) + ' > ' + Math.round(nav.right)) };
+      });
+      assert.equal(clipped.more, rows, `${label}: every row has its ⋯ button`);
+      assert.deepEqual(clipped.out, [], `${label}: inside the list`);
+      // A title too long for the row is cut short with an ellipsis, not pushed past the edge.
+      assert.ok(await drawer.locator('[data-slot="thread-title"]').first().evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis'), `${label}: the long title truncates`);
+    };
+    await check(String(width), 3);
+    await drawer.getByRole('button', { name: /^Archived/ }).click();
+    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"] [data-slot="thread-more"]').length === 6, null, { timeout: 15000 });
+    await check(width + '-archived', 6);
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('a touch phone\'s /next Chats drawer at 390 shows each row\'s ⋯ button beside its time, never on top of it', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const project = (await server.desk('/projects', 'POST', { name: 'A-project-name-with-no-spaces-that-is-wider-than-the-drawer', work: { kind: 'p9' } })).body.project.id;
+  for (const [title, extra] of [['A chat title that runs on well past the width of any phone drawer', { project }], ['Short', {}]]) {
+    const id = (await server.desk('/chat', 'POST', { provider: 'claude', title, ...extra })).body.conversation;
+    assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'hi' })).status, 202);
+  }
+  const { page, errors } = await phonePage(t, server, 'next-row-menu-time', { hasTouch: true });
+  assert.ok(await page.evaluate(() => matchMedia('(hover: none)').matches), 'the touch phone has no hover');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 });
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  await page.waitForFunction(() => document.querySelectorAll('[role="dialog"] [data-slot="thread-updated"]').length >= 2, null, { timeout: 30000 });
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+  await shot(page, 'phone-next-row-menu-time');
+  const rows = await drawer.evaluate((d) => [...d.querySelectorAll('[data-slot="sidebar-thread"]')].map((row) => {
+    const more = row.querySelector('[data-slot="thread-more"]'), time = row.querySelector('[data-slot="thread-updated"]');
+    const m = more.getBoundingClientRect(), r = time.getBoundingClientRect();
+    return { time: time.textContent, shown: getComputedStyle(more).opacity, gap: Math.round(m.left - r.right), overlap: m.left < r.right && r.left < m.right && m.top < r.bottom && r.top < m.bottom };
+  }));
+  assert.ok(rows.length >= 2, 'two rows ' + JSON.stringify(rows));
+  for (const row of rows) {
+    assert.equal(row.shown, '1', 'the ⋯ button shows without a hover ' + JSON.stringify(row));
+    assert.ok(row.time, 'the row shows its time ' + JSON.stringify(row));
+    assert.equal(row.overlap, false, 'the ⋯ button and the time never overlap ' + JSON.stringify(row));
+  }
+  assert.deepEqual(errors, []);
+});
+
+// A phone opened again shows its saved list first. A chat written in elsewhere since then is the one it opens, but not over
+// a message box already in use: that chat stays open, with its words.
+test('a phone\'s /next stays on the chat being typed in when the fresh list has a newer one, and else opens the newer one', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-saved-list');
+  // Its question has a field in the thread, saved with the list once the page has read it.
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'ask-text' })).status, 202);
+  await page.getByText('Name it').first().waitFor({ timeout: 20000 });
+  await page.reload();
+  await page.waitForFunction((id) => JSON.stringify(JSON.parse(localStorage.getItem('p9-phone-cache-v1') ?? '{}').tails?.[id] ?? '').includes('Name it'), chat, { timeout: 20000 });
+  const newer = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + newer + '/prompt', 'POST', { text: 'written at the desk since' })).status, 202);
+  const saved = await page.evaluate((chat) => { const c = JSON.parse(localStorage.getItem('p9-phone-cache-v1')); c.conversations = c.conversations.filter((x) => x.id === chat); return JSON.stringify(c); }, chat);
+  await page.addInitScript((saved) => { if (location.pathname.startsWith('/next')) localStorage.setItem('p9-phone-cache-v1', saved); }, saved);
+  const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+  const open = (id) => page.locator(`[data-thread-chat="${id}"]`), field = open(chat).locator('input:visible, textarea:visible').first();
+  for (const use of ['tapped', 'a button tapped', 'an answer typed', 'typed', 'typed, the keyboard put away', 'only read']) {
+    // The list as it was before the newer chat came, and the fresh one held until the box is in use.
+    await page.goto('about:blank');
+    let release; const held = new Promise((r) => { release = r; });
+    await page.route((u) => u.pathname === '/chat', async (r) => { if (r.request().method() === 'GET') await held; await r.continue().catch(() => {}); });
+    await page.goto(server.origin + '/next/');
+    await open(chat).getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+    if (use === 'tapped') await box.click();
+    // On an iPhone a tapped button takes no focus.
+    if (use === 'a button tapped') await page.locator('[data-slot="chat-dock"] [aria-label="Attach file"]').first().dispatchEvent('pointerdown');
+    if (use === 'an answer typed') await field.fill('half a name');
+    if (use.startsWith('typed')) await box.fill('half a thought');
+    if (use.endsWith('away')) await box.evaluate((b) => b.blur());
+    release();
+    // The words kept from last time are in its box too, and hold nothing back.
+    if (use === 'only read') { await open(newer).getByText('echo:written at the desk since', { exact: true }).waitFor({ timeout: 30000 }); continue; }
+    await page.waitForFunction((id) => JSON.parse(localStorage.getItem('p9-phone-cache-v1')).conversations.some((c) => c.id === id), newer, { timeout: 30000 });
+    await page.waitForTimeout(500);
+    assert.equal(await open(chat).count(), 1, `the chat whose box is in use stays open: ${use}`);
+    assert.equal(await box.inputValue(), use.startsWith('typed') ? 'half a thought' : '', `its words stay in its box: ${use}`);
+    if (use === 'an answer typed') assert.equal(await field.inputValue(), 'half a name', 'the answer stays in its field');
+    await shot(page, 'phone-next-saved-list-' + use.replace(/\W+/g, '-'));
+  }
+  assert.deepEqual(errors, []);
+});
+
+// The session ends as a message is sent: the 401 goes to the login, and after it the message is back in the box, not
+// sent; sent again, the chat has it once.
+test('a phone\'s /next gives a message back after a 401 on Send and the sign-in, and it is sent once', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-send-401');
+  const box = page.locator('[data-slot="chat-dock"] textarea[aria-label="Message composer"]');
+  const posts = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === `/chat/${chat}/prompt`) posts.push(r.postDataJSON()?.text); });
+  await page.route((u) => u.pathname === `/chat/${chat}/prompt`, (r) => r.fulfill({ status: 401, json: { error: 'login-required' } }), { times: 1 });
+  await box.fill('sent as the sign-in ended');
+  await box.press('Enter');
+  await page.waitForURL(/\/login(#chat=[0-9a-f-]{36})?$/);
+  await page.getByRole('status').getByText(/Your sign-in ended/).waitFor({ timeout: 5000 });
+  await page.goto(server.origin + '/next/#chat=' + chat);
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  for (const end = Date.now() + 10000; (await box.inputValue()) !== 'sent as the sign-in ended';) { assert.ok(Date.now() < end, 'the message is back in the box'); await page.waitForTimeout(100); }
+  await shot(page, 'phone-next-send-401-kept');
+  await box.press('Enter');
+  await page.getByText('echo:sent as the sign-in ended', { exact: true }).waitFor({ timeout: 30000 });
+  const said = (await server.desk(`/chat/events?after=0&only=${chat}`)).body.events.filter((e) => e.type === 'user' && e.data?.text === 'sent as the sign-in ended');
+  assert.deepEqual([posts.length, said.length], [2, 1], 'one refused send, one that reached the chat');
+  assert.deepEqual(errors, []);
+});
+
+// The send box: one tap sends and keeps the box, an empty box sends nothing, text typed mid-turn turns Stop back into
+// Send and goes as one steer with no cancel, text the box got with no input event goes on the Stop tap, and a Stop from
+// another device leaves the box sending to this chat.
+test('a phone\'s /next send box sends on one tap, steers mid-turn without a cancel, and still sends after a Stop elsewhere', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-send-box');
+  const dock = page.locator('[data-slot="chat-dock"]'), box = dock.locator('textarea[aria-label="Message composer"]');
+  const mark = (name) => dock.getByRole('button', { name, exact: true });
+  const posts = [];
+  page.on('request', (r) => { const at = new URL(r.url()).pathname; if (r.method() === 'POST' && [`/chat/${chat}/prompt`, `/chat/${chat}/cancel`].includes(at)) posts.push([at.slice(chat.length + 7), r.postDataJSON()?.text ?? null]); });
+  await box.fill('one tap');
+  await mark('Send').click();
+  await page.getByText('echo:one tap', { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await box.inputValue(), '');
+  assert.equal(await box.evaluate((el) => el === document.activeElement), true, 'the box keeps the focus for the next message');
+  assert.equal(await mark('Send').isDisabled(), true, 'an empty box has nothing to send');
+  await mark('Send').click({ force: true });
+  await page.waitForTimeout(500);
+  assert.deepEqual(posts, [['prompt', 'one tap']], 'a tap on an empty box sends nothing');
+  // Typed while a send is on its way: the box keeps every word, whatever the send's answer does when it lands.
+  let release; const held = new Promise((r) => { release = r; });
+  await page.route((u) => u.pathname === `/chat/${chat}/prompt`, async (r) => { await held; await r.continue(); }, { times: 1 });
+  await box.fill('look');
+  await box.press('Enter');
+  await box.pressSequentially('up failed');
+  release();
+  await page.getByText('echo:look', { exact: true }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(300);
+  assert.equal(await box.inputValue(), 'up failed', 'nothing typed during the send is cut or lost');
+  await box.fill('');
+  // Mid-turn: the mark is Stop until text is typed, then Send, and the text goes in as a steer.
+  await box.fill('tools 3');
+  await box.press('Enter');
+  await mark('Stop').waitFor({ timeout: 30000 });
+  await box.fill('steer me');
+  await mark('Send').waitFor({ timeout: 5000 });
+  await mark('Send').click();
+  await page.getByText('got:steer me', { exact: true }).waitFor({ timeout: 30000 });
+  assert.deepEqual(posts.slice(2), [['prompt', 'tools 3'], ['prompt', 'steer me']], 'one steer, no cancel');
+  await mark('Send').waitFor({ timeout: 30000 });
+  // Stopped from the desk mid-turn: the phone's box still sends to this chat.
+  await box.fill('slow');
+  await box.press('Enter');
+  await mark('Stop').waitFor({ timeout: 30000 });
+  // Text in the box with no input event (a keyboard's late commit) leaves the mark at Stop: the tap sends it, nothing is stopped.
+  // The keyboard commits on the tap itself, so the text lands in that click, ahead of P9's handler: set earlier, any
+  // re-render of the box in between resets it to the empty draft and the test taps an empty box.
+  await page.evaluate(() => addEventListener('click', () => { document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]').value = 'nudge'; }, { once: true, capture: true }));
+  await mark('Stop').click();
+  await page.getByText('nudge', { exact: true }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(500);
+  assert.deepEqual(posts.slice(4), [['prompt', 'slow'], ['prompt', 'nudge']], 'the tap sent the text and stopped nothing');
+  assert.equal(await box.inputValue(), '');
+  assert.equal((await server.desk(`/chat/${chat}/cancel`, 'POST', { reason: 'desk' })).status < 300, true);
+  await mark('Send').waitFor({ timeout: 30000 });
+  await box.fill('after the stop');
+  await box.press('Enter');
+  await page.getByText(/^(echo|got):after the stop$/).first().waitFor({ timeout: 30000 }); // the held nudge may still be running
+  assert.deepEqual(posts.at(-1), ['prompt', 'after the stop']);
+  await shot(page, 'phone-next-send-box');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next keeps the status line off the chat screen and shows it at the foot of the drawer', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-status-drawer');
+  await shot(page, 'phone-next-chat');
+  const onChat = { bar: await page.locator('[data-slot="status-bar"]').count(), words: await page.getByText(/^(Chat live|\d+ running)$/).count() };
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  await drawer.waitFor();
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+  await shot(page, 'phone-next-drawer');
+  assert.deepEqual(onChat, { bar: 0, words: 0 }, 'no status line, Chat live or N running on the chat screen');
+  const status = drawer.locator('[data-slot="status-bar"]');
+  await status.locator('[data-slot="chat-feed"]', { hasText: 'Chat live' }).waitFor({ timeout: 15000 });
+  assert.match(await status.locator('[data-slot="run-count"]').innerText(), /^\d+ running$/);
+  // At the foot: the drawer's last row, under everything else in it.
+  const above = await status.evaluate((s) => {
+    const top = s.getBoundingClientRect().top;
+    return [...s.closest('[role="dialog"]').querySelectorAll('button, a, span')].filter((e) => !s.contains(e) && e.getBoundingClientRect().height && e.getBoundingClientRect().bottom > top + 1).map((e) => e.textContent.trim() || e.ariaLabel);
+  });
+  assert.deepEqual(above, [], 'nothing in the drawer below the status line');
+  assert.ok((await status.boundingBox()).y + 24 <= 844, 'the status line is on the screen');
+  assert.deepEqual(await sticksOut(page, '[role="dialog"]'), []);
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next bottom nav has Terminal and Bento, and each opens its view', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-terminal-bento');
+  const nav = page.locator('[data-slot="phone-nav"]');
+  const tab = (name) => nav.getByRole('button', { name, exact: true });
+  assert.deepEqual(await nav.getByRole('button').allInnerTexts(), ['Chat', 'Usage', 'Library', 'Files', 'Terminal', 'Bento']);
+  await tab('Terminal').click();
+  assert.equal(await tab('Terminal').getAttribute('aria-current'), 'page');
+  const term = page.locator('[data-slot="dev-terminal"]');
+  await term.waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-slot="chat-dock"]').count(), 0, 'no message box under the terminal');
+  // A shell on the daemon: what is typed runs there. (A machine without tmux says so instead.)
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-note"]') || document.querySelector('[data-slot="dev-terminal-screen"] .xterm'), null, { timeout: 20000 });
+  if (await page.locator('[data-slot="dev-terminal-note"]').count()) assert.match(await page.locator('[data-slot="dev-terminal-note"]').innerText(), /tmux/);
+  else {
+    await term.locator('[data-slot="terminal-keys"]').getByRole('button', { name: 'Esc', exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-state"]')?.textContent && !document.querySelector('[data-slot="terminal-keys"] button[disabled]'), null, { timeout: 20000 });
+    await page.locator('[data-slot="dev-terminal-screen"]').click();
+    await page.keyboard.type('echo phone-$((6*7))\n');
+    await page.waitForFunction(() => /phone-42/.test(document.querySelector('[data-slot="dev-terminal-screen"]').textContent), null, { timeout: 20000 });
+  }
+  const fill = await term.evaluate((e) => ({ bottom: e.getBoundingClientRect().bottom, nav: document.querySelector('[data-slot="phone-nav"]').getBoundingClientRect().top }));
+  assert.ok(fill.nav - fill.bottom < 64, 'the terminal fills the screen down to the nav: ' + JSON.stringify(fill));
+  await shot(page, 'phone-next-terminal');
+  await tab('Bento').click();
+  assert.equal(await tab('Bento').getAttribute('aria-current'), 'page');
+  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('[data-slot="phone-bento"] .k9-root')?.childElementCount > 0, null, { timeout: 20000 });
+  assert.equal(await term.count(), 0, 'the terminal left with its tab');
+  // The desktop's board, Omakase too (the bar draws after the first tiles); Edit layout is hidden this narrow.
+  await page.locator('[data-slot="phone-bento"] [data-k9="omakase"]').waitFor({ timeout: 15000 });
+  assert.equal(await page.locator('[data-slot="phone-bento"] [data-k9="edit"]').isVisible(), false, 'no Edit layout on a phone');
+  await page.waitForTimeout(1000);
+  await shot(page, 'phone-next-bento');
+  // Back from Bento by a search pick (not the Chat tab): the chat shows with its message box, which takes a tap.
+  await page.getByRole('button', { name: 'Search chats' }).click();
+  await page.locator('input[aria-label="Search chats"]').fill('hello from the desk');
+  await page.locator('[data-slot="command-item"]', { hasText: 'hello from the desk' }).first().click({ timeout: 30000 });
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-slot="phone-bento"]').count(), 0, 'Bento closed for the picked chat');
+  assert.equal(await tab('Chat').getAttribute('aria-current'), 'page');
+  const box = page.locator('[data-slot="chat-dock"] textarea');
+  await box.click();
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('[data-slot="chat-dock"] textarea')), true, 'the message box has the focus');
+  assert.deepEqual(errors, []);
+});
+
+// The terminal's code (xterm, a third of the page's JS) is its own file, loaded when Terminal opens. When that load fails,
+// Terminal says so, and opening it again loads it.
+test('a phone\'s /next Terminal whose code did not load says so, and loads it when opened again', { timeout: 120000 }, async (t) => {
+  const astro = path.join(root, 'apps/web/dist/_astro');
+  const termFiles = [];
+  for (const file of await readdir(astro)) if (file.endsWith('.js') && (await readFile(path.join(astro, file), 'utf8')).includes('xterm-helper-textarea')) termFiles.push(file);
+  assert.ok(termFiles.length, 'the built terminal file');
+  // The page's service worker would serve the file past the test's route.
+  const { page } = await phoneWithChat(t, 'next-terminal-retry', { serviceWorkers: 'block' });
+  let failed = 0;
+  await page.route((url) => termFiles.some((file) => url.pathname.endsWith('/_astro/' + file)), (route) => { failed++; return route.abort(); });
+  const tab = (name) => page.locator('[data-slot="phone-nav"]').getByRole('button', { name, exact: true });
+  await tab('Terminal').click();
+  await page.locator('[data-slot="dev-terminal-state"]', { hasText: 'Terminal did not load. Open it again to retry' }).waitFor({ timeout: 20000 });
+  assert.ok(failed >= 1, 'the terminal file was asked for and failed');
+  assert.equal(await page.locator('[data-slot="dev-terminal-screen"] .xterm').count(), 0);
+  await page.unrouteAll();
+  await tab('Chat').click();
+  await tab('Terminal').click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-note"]') || document.querySelector('[data-slot="dev-terminal-screen"] .xterm'), null, { timeout: 20000 });
+  assert.notEqual(await page.locator('[data-slot="dev-terminal-state"]').innerText(), 'Terminal did not load. Open it again to retry');
+});
+
+test('a phone\'s /next Terminal pastes, copies, and picks, makes and stops terminals, at 360 and 390 px', { timeout: 120000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-terminal-picker');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.origin });
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
+  const term = page.locator('[data-slot="dev-terminal"]'), screen = page.locator('[data-slot="dev-terminal-screen"]');
+  const shows = (text) => page.waitForFunction((x) => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows')?.textContent.includes(x), text, { timeout: 20000 });
+  const connected = () => page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-state"]')?.textContent === 'Connected', null, { timeout: 20000 });
+  await connected();
+  // Paste: the clipboard goes in on the tap, and Enter runs it. A phone's terminal has P9_PHONE=1 (start.phone).
+  await page.evaluate(() => navigator.clipboard.writeText('echo paste-$((6*7))-$P9_PHONE'));
+  await term.getByRole('button', { name: 'Paste', exact: true }).click();
+  await shows('echo paste-$((6*7))-$P9_PHONE');
+  await screen.click();
+  await page.keyboard.press('Enter');
+  await shows('paste-42-1');
+  // The copy sheet: a double tap opens the terminal's text to select and copy.
+  const cdp = await page.context().newCDPSession(page), box = await screen.boundingBox(), at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  for (let i = 0; i < 2; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await page.waitForTimeout(80); }
+  const sheet = page.getByRole('dialog', { name: 'Copy from terminal' });
+  await sheet.waitFor({ timeout: 5000 });
+  assert.match(await sheet.locator('pre').innerText(), /paste-42/);
+  assert.ok(await sheet.getByRole('button', { name: 'Copy all', exact: true }).isVisible());
+  assert.deepEqual(await sticksOut(page, '[data-slot="terminal-copy"]'), [], 'the copy sheet fits at 390');
+  await shot(page, 'phone-next-terminal-copy');
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'detached' });
+  // The picker: New makes a second running terminal, listed in it; Stop ends the open one, which leaves the picker.
+  const picker = page.locator('[data-slot="terminal-picker"]'), choose = term.getByRole('button', { name: 'Choose terminal' });
+  const listed = async () => { await choose.click(); await picker.waitFor(); const n = await picker.getByRole('menuitemradio').count(); await page.keyboard.press('Escape'); await picker.waitFor({ state: 'detached' }); return n; };
+  assert.equal(await listed(), 1);
+  const first = (await server.desk('/terminals')).body.terminals.filter((x) => x.state === 'running').map((x) => x.id);
+  await term.getByRole('button', { name: 'New terminal' }).click();
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows') && !/paste-42/.test(document.querySelector('[data-slot="dev-terminal-screen"] .xterm-rows').textContent), null, { timeout: 20000 });
+  await connected();
+  const running = () => server.desk('/terminals').then((r) => r.body.terminals.filter((x) => x.state === 'running').map((x) => x.id));
+  const made = (await running()).filter((id) => !first.includes(id));
+  assert.equal(made.length, 1, 'New made one terminal');
+  await choose.click();
+  await picker.waitFor();
+  assert.equal(await picker.getByRole('menuitemradio').count(), 2, 'both terminals are in the picker');
+  assert.equal(await picker.getByRole('menuitemradio', { checked: true }).count(), 1);
+  // Two terminals made within the same minute read apart (two made in the same second share a name: by id they are still two), and
+  // the picker's time is the button's, in one format.
+  const names = await picker.getByRole('menuitemradio').allInnerTexts(), open = (await choose.innerText()).replace('Terminal · ', '').trim();
+  const seconds = (await server.desk('/terminals')).body.terminals.filter((x) => x.id === first[0] || x.id === made[0]).map((x) => Math.floor(x.created / 1000));
+  assert.equal(seconds.length, 2);
+  assert.equal(new Set(names).size, new Set(seconds).size, 'the two terminals read apart: ' + names.join(' | '));
+  assert.ok((await picker.getByRole('menuitemradio', { checked: true }).innerText()).includes(open), `the button's ${open} is in the open terminal's picker name`);
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
+    // Its bar and key row (xterm keeps its own measuring spans off to the side).
+    const out = await term.evaluate((d) => { const r = d.getBoundingClientRect(); return [...d.querySelectorAll('button, [data-slot="dev-terminal-state"]')]
+      .map((e) => [e.textContent.trim() || e.ariaLabel, e.getBoundingClientRect()]).filter(([, b]) => b.left < Math.max(0, r.left) - 1 || b.right > Math.min(innerWidth, r.right) + 1).map(([n]) => n); });
+    assert.deepEqual(out, [], `the terminal's bar and keys fit at ${width}`);
+    for (const name of ['Choose terminal', 'New terminal', 'Stop terminal']) assert.ok(await term.getByRole('button', { name }).isVisible(), name + ' at ' + width);
+  }
+  await shot(page, 'phone-next-terminal-picker');
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'detached' });
+  await term.getByRole('button', { name: 'Stop terminal' }).click();
+  for (let i = 0; i < 100 && (await running()).includes(made[0]); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await running(), first, 'Stop ended the new terminal');
+  await connected();
+  await shows('paste-42'); // the first terminal is open again
+  assert.equal(await listed(), 1, 'the stopped terminal left the picker');
+  // Offline (as the old phone page): the terminal closes and says so, New and Stop wait; back online, it opens again.
+  const state = () => page.locator('[data-slot="dev-terminal-state"]').innerText();
+  const net = (on) => page.evaluate((v) => { Object.defineProperty(navigator, 'onLine', { get: () => v, configurable: true }); dispatchEvent(new Event(v ? 'online' : 'offline')); }, on);
+  await net(false);
+  await page.waitForFunction(() => document.querySelector('[data-slot="dev-terminal-state"]')?.textContent === 'Offline: closed', null, { timeout: 5000 });
+  assert.deepEqual([await term.getByRole('button', { name: 'New terminal' }).isDisabled(), await term.getByRole('button', { name: 'Stop terminal' }).isDisabled()], [true, true], 'New and Stop wait offline');
+  assert.equal(await term.getByRole('button', { name: 'Refresh', exact: true }).count(), 0, 'no Refresh while offline');
+  assert.ok(await page.locator('[data-slot="dev-terminal-state"]').evaluate((e) => e.scrollWidth <= e.clientWidth), 'the offline words are whole at 390');
+  await shot(page, 'phone-next-terminal-offline');
+  await net(true);
+  await connected();
+  assert.equal(await state(), 'Connected');
+  assert.deepEqual([await term.getByRole('button', { name: 'New terminal' }).isDisabled(), await term.getByRole('button', { name: 'Stop terminal' }).isDisabled()], [false, false]);
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next part whose code did not load says so in its place with Try again, and the rest of the window stays', { timeout: 120000 }, async (t) => {
+  // The service worker would serve the chunk past page.route.
+  const { page } = await phoneWithChat(t, 'next-part-failed', { serviceWorkers: 'block' });
+  const chunk = /\/phone-board[-.][^/]*\.js(\?.*)?$/;
+  await page.route(chunk, (route) => route.abort());
+  const nav = page.locator('[data-slot="phone-nav"]');
+  await nav.getByRole('button', { name: 'Bento', exact: true }).click();
+  const failed = page.locator('[data-slot="part-failed"]');
+  await failed.waitFor({ timeout: 15000 });
+  assert.equal(await failed.getAttribute('role'), 'alert');
+  assert.match(await failed.innerText(), /^This part of P9 did not load\.\s*Try again$/);
+  assert.ok(await nav.isVisible(), 'the bottom nav is still there');
+  await shot(page, 'phone-next-part-failed');
+  // Try again while it still fails: the line stays, and its button comes back.
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await page.waitForTimeout(500);
+  assert.ok(await failed.getByRole('button', { name: 'Try again' }).isEnabled());
+  // Back on the network: Try again loads it, and the next visit has it at once.
+  await page.unrouteAll();
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
+  assert.equal(await failed.count(), 0);
+  await nav.getByRole('button', { name: 'Chat', exact: true }).click();
+  await nav.getByRole('button', { name: 'Bento', exact: true }).click();
+  await page.locator('[data-slot="phone-bento"] .k9-root').waitFor({ timeout: 15000 });
+  assert.equal(await failed.count(), 0, 'a later visit gets the loaded part');
+});
+
+test('a phone\'s /next whose chat dialogs did not load says nothing until one is asked for', { timeout: 120000 }, async (t) => {
+  const { page } = await phoneWithChat(t, 'next-dialogs-failed', { serviceWorkers: 'block' });
+  await page.route(/\/chat-dialogs[-.][^/]*\.js(\?.*)?$/, (route) => route.abort());
+  await page.reload();
+  await page.getByText('echo:hello from the desk', { exact: true }).waitFor({ timeout: 30000 });
+  const failed = page.locator('[data-slot="part-failed"]');
+  await failed.waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(await failed.isVisible(), false, 'no line nobody asked for');
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  await drawer.getByRole('button', { name: /^More for / }).first().click();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await failed.waitFor({ state: 'visible', timeout: 5000 });
+  await page.unrouteAll();
+  await page.keyboard.press('Escape'); // the Chats drawer, over the line
+  await drawer.waitFor({ state: 'detached', timeout: 5000 });
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await page.locator('[data-slot="rename-chat"]').waitFor({ timeout: 15000 });
+});
+
+test('a phone\'s /next Terminal: the shell gets the phone\'s width, hostile output stays text, keys typed offline or older than their lease never run, and a locked phone\'s terminal closes', { timeout: 120000 }, async (t) => {
+  const { server, page, errors } = await phoneWithChat(t, 'next-terminal-guard');
+  const context = page.context();
+  await page.locator('[data-slot="phone-nav"]').getByRole('button', { name: 'Terminal', exact: true }).click();
+  const term = page.locator('[data-slot="dev-terminal"]'), rows = '[data-slot="dev-terminal-screen"] .xterm-rows';
+  const screen = () => page.locator(rows).innerText();
+  const shows = (text) => page.waitForFunction(([r, x]) => document.querySelector(r)?.textContent.includes(x), [rows, text], { timeout: 20000 });
+  const stateIs = (re) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector('[data-slot="dev-terminal-state"]')?.textContent ?? ''), re.source, { timeout: 20000 });
+  const connected = () => stateIs(/^Connected$/);
+  const type = async (line) => { await page.locator('[data-slot="dev-terminal-screen"]').click(); await page.keyboard.type(line); await page.keyboard.press('Enter'); };
+  const refresh = async () => { await term.getByRole('button', { name: 'Refresh', exact: true }).click(); await connected(); };
+  await connected();
+  // Typed on the phone, run by the shell; the echo (not the typed line) holds the joined marker.
+  await type('echo P9-PHONE-4""2');
+  await shows('P9-PHONE-42');
+  // The shell sees the phone's width, and a wider screen widens it.
+  const cols = async () => Number([...(await screen()).matchAll(/COLS-(\d+)-END/g)].at(-1)?.[1]);
+  await type('echo COLS-$(tput cols)-END');
+  await page.waitForFunction((r) => /COLS-\d+-END/.test(document.querySelector(r)?.textContent), rows, { timeout: 10000 });
+  const narrow = await cols();
+  assert.ok(narrow >= 20 && narrow < 60, 'phone columns ' + narrow);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForTimeout(300);
+  await type('clear; echo COLS-$(tput cols)-END');
+  await page.waitForFunction(([r, old]) => { const m = /COLS-(\d+)-END/.exec(document.querySelector(r).textContent); return m && Number(m[1]) !== old; }, [rows, narrow], { timeout: 10000 });
+  assert.ok((await cols()) > narrow, 'a wider screen gives more columns');
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Hostile output is text: no script runs, OSC 52 does not write the clipboard, the markup shows literally, and an
+  // OSC 8 link, hovered and tapped, opens nothing (xterm's core would confirm and then window.open).
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.origin });
+  await page.evaluate(() => navigator.clipboard.writeText('clipboard-before'));
+  await page.evaluate(() => {
+    const calls = window.p9calls = { clip: 0, confirm: 0, open: 0 };
+    const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+    navigator.clipboard.writeText = (text) => { calls.clip++; return write(text); };
+    window.confirm = () => { calls.confirm++; return true; };
+    window.open = () => { calls.open++; return null; };
+  });
+  await type("clear; printf '<img src=x onerror=window.p9pwn=1>\\x1b]52;c;cDlwd24=\\x07%s-OK\\n' HOSTILE");
+  await shows('HOSTILE-OK');
+  assert.ok((await screen()).includes('<img src=x onerror=window.p9pwn=1>'));
+  assert.equal(await page.evaluate(() => window.p9pwn), undefined);
+  assert.equal(await page.locator('[data-slot="dev-terminal-screen"] img').count(), 0);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'clipboard-before');
+  // The typed line holds '%s-OK' and 'LINK' apart, so the wait cannot return on the typed line.
+  await type("clear; printf '\\x1b]8;;https://attacker.example/\\x07TAPLINK\\x1b]8;;\\x07 %s-OK\\n' LINK");
+  await shows('LINK-OK');
+  const link = await page.locator(rows + ' span', { hasText: 'TAPLINK' }).first().boundingBox();
+  await page.mouse.move(link.x + 5, link.y + link.height / 2);
+  await page.mouse.move(link.x + 15, link.y + link.height / 2);
+  await page.mouse.down(); await page.mouse.up();
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => window.p9calls), { clip: 0, confirm: 0, open: 0 });
+  // Keys typed while offline are dropped, not sent when the terminal comes back.
+  const net = (on) => page.evaluate((v) => { Object.defineProperty(navigator, 'onLine', { get: () => v, configurable: true }); dispatchEvent(new Event(v ? 'online' : 'offline')); }, on);
+  await net(false);
+  await stateIs(/^Offline/);
+  await page.locator('[data-slot="dev-terminal-screen"]').click(); await page.keyboard.type('echo P9-OFF-4""2'); await page.keyboard.press('Enter');
+  await net(true);
+  await connected();
+  await type('echo P9-ON-4""2');
+  await shows('P9-ON-42');
+  assert.ok(!(await screen()).includes('P9-OFF'), 'an offline key reached the shell');
+  // A stalled page: a paste whose input event is 6.5 s older than the newest lease goes out with the lease the page held
+  // when it happened, so the daemon refuses it (4408) rather than running it with a fresh lease.
+  const area = '[data-slot="dev-terminal-screen"] .xterm-helper-textarea';
+  await page.evaluate(async (sel) => {
+    const data = new DataTransfer(); data.setData('text/plain', 'echo P9-STALL-4""2\r');
+    const old = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+    await new Promise((resolve) => setTimeout(resolve, 6500));
+    document.querySelector(sel).dispatchEvent(old);
+  }, area);
+  await stateIs(/^Closed/);
+  await refresh();
+  await type('echo P9-AFTER-4""2');
+  await shows('P9-AFTER-42');
+  assert.ok(!(await screen()).includes('P9-STALL-42'), 'an input event older than its lease reached the shell');
+  // IME text: the composition ended 6.5 s before a keydown forces xterm to send it; it goes out stamped with the
+  // compositionend time, so it never reaches the shell. Then the same with a keydown 229 queued first.
+  for (const [marker, key] of [['IME', { key: 'Enter', code: 'Enter', keyCode: 13 }], ['TWO', { key: 'Process', keyCode: 229 }]]) {
+    await page.evaluate(async ([sel, marker, key]) => {
+      const box = document.querySelector(sel), text = 'echo P9-' + marker + '-4""2' + (marker === 'TWO' ? '\r' : '');
+      box.focus();
+      box.dispatchEvent(new CompositionEvent('compositionstart', { data: '', bubbles: true }));
+      box.value += text; box.selectionStart = box.selectionEnd = box.value.length;
+      box.dispatchEvent(new CompositionEvent('compositionupdate', { data: text, bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const down = new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true });
+      const ended = new CompositionEvent('compositionend', { data: text, bubbles: true });
+      await new Promise((resolve) => setTimeout(resolve, 6500));
+      if (marker === 'IME') { box.dispatchEvent(ended); box.dispatchEvent(down); } else { box.dispatchEvent(down); box.dispatchEvent(ended); }
+    }, [area, marker, key]);
+    // Sent and refused: the daemon closes the terminal on an input older than its lease (4408), as the stall above.
+    await stateIs(/^Closed/);
+    await refresh();
+    await type('echo P9-AFTER' + marker + '-4""2');
+    await shows('P9-AFTER' + marker + '-42');
+    assert.ok(!(await screen()).includes('P9-' + marker + '-42'), marker + ' text older than its lease reached the shell');
+  }
+  // A locked phone: its terminal shows closed, with the key row off.
+  const devices = (await server.desk('/devices')).body.devices;
+  assert.equal(devices.length, 1);
+  assert.equal((await server.desk('/devices/' + devices[0].id + '/lock', 'POST')).status, 200);
+  await stateIs(/^Closed/);
+  assert.equal(await page.locator('[data-slot="terminal-keys"] button:not([disabled])').count(), 0);
+  await shot(page, 'phone-next-terminal-locked');
+  assert.deepEqual(errors.filter((e) => !/401|403|4408|WebSocket/.test(e)), []);
+});
+
+test('a phone\'s /next bottom nav fits its six tabs at 360 px, no label clipped or wrapped', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-nav-360');
+  await page.setViewportSize({ width: 360, height: 780 });
+  const nav = page.locator('[data-slot="phone-nav"]');
+  assert.equal(await nav.getByRole('button').count(), 6);
+  const bad = await nav.getByRole('button').evaluateAll((tabs) => tabs.flatMap((b) => {
+    const r = b.getBoundingClientRect(), text = [...b.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+    const range = document.createRange(); range.selectNodeContents(text);
+    const lines = range.getClientRects(), t = range.getBoundingClientRect(), out = [];
+    if (lines.length !== 1) out.push(text.textContent + ' wraps to ' + lines.length + ' lines');
+    if (t.left < r.left - 0.5 || t.right > r.right + 0.5) out.push(text.textContent + ' ' + Math.round(t.left) + '..' + Math.round(t.right) + ' past its tab ' + Math.round(r.left) + '..' + Math.round(r.right));
+    if (b.scrollWidth > b.clientWidth + 1) out.push(text.textContent + ' scrolls inside its tab');
+    if (r.right > innerWidth + 0.5) out.push(text.textContent + ' past the screen');
+    return out;
+  }));
+  assert.deepEqual(bad, []);
+  await shot(page, 'phone-next-nav-360');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next shows Comment under a touch selection in a reply, inside the thread, and Comment adds the quote to the message box', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-touch-comment', { hasTouch: true });
+  const reply = page.locator('[data-reply]', { hasText: 'echo:hello from the desk' });
+  // A touch on the reply, then a selection made as the screen's handles make one: no mouse or key up follows it.
+  await reply.tap();
+  await reply.evaluate((el) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode()) && !n.data.includes('hello from'));
+    const r = document.createRange(); r.setStart(n, n.data.indexOf('hello')); r.setEnd(n, n.data.indexOf('the desk') + 8);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+  });
+  const pop = page.locator('[data-slot="comment-pop"]');
+  await pop.waitFor({ timeout: 5000 });
+  // Under the selection's last line (the phone's own Copy menu sits over it), and inside the thread.
+  const at = await pop.evaluate((b) => {
+    const r = b.getBoundingClientRect(), s = [...getSelection().getRangeAt(0).getClientRects()].filter((x) => x.width).at(-1), v = document.querySelector('[data-slot="thread-scroll"]').getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, line: s.bottom, view: { left: v.left, right: v.right, top: v.top, bottom: v.bottom } };
+  });
+  assert.ok(at.top >= at.line, 'Comment is under the last selected line ' + JSON.stringify(at));
+  assert.ok(at.left >= at.view.left && at.right <= at.view.right && at.bottom <= at.view.bottom, 'Comment is inside the thread ' + JSON.stringify(at));
+  assert.equal(await page.evaluate(() => getSelection().toString()), 'hello from the desk', 'the text stays selected, so Copy still works');
+  await shot(page, 'phone-next-touch-comment');
+  await pop.tap();
+  const boxIn = page.locator('[data-slot="quote-box"] textarea');
+  // A long comment with the keyboard up: the text scrolls and Add stays on screen.
+  await page.setViewportSize({ width: 390, height: 500 });
+  await boxIn.fill('a long comment line\n'.repeat(100));
+  await page.waitForTimeout(300);
+  await both(page, 'phone-quote-long-prompt-keyboard');
+  const add = await page.locator('[data-slot="quote-box"]').getByRole('button', { name: 'Add', exact: true }).boundingBox();
+  assert.ok(add && add.y >= 0 && add.y + add.height <= 500, 'Add is off screen ' + JSON.stringify(add));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await boxIn.fill('why this?');
+  await boxIn.press('Enter');
+  await page.locator('[data-slot="quote-chip"]').first().waitFor({ timeout: 5000 });
+  assert.equal((await page.locator('[data-slot="quote-chip"]').innerText()).trim(), '“hello from the desk” · why this?');
+  await shot(page, 'phone-next-touch-comment-chip');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next at 360 px wraps a long unbroken path inside its bubble, in your message and in the reply', { timeout: 120000 }, async (t) => {
+  const long = ('/srv/' + 'a_very_long_folder_name_'.repeat(6)).slice(0, 120);
+  const server = await remoteDaemon(t, { setup });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: long })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-wrap-360');
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.getByText('echo:' + long, { exact: true }).waitFor({ timeout: 30000 });
+  // Your message's bubble (the box around its text) and the reply.
+  const bubble = page.getByText(long, { exact: true }).locator('..');
+  assert.equal(await bubble.count(), 1);
+  await bubble.evaluate((b) => { b.dataset.test = 'your message'; });
+  const over = await page.locator('[data-test], [data-reply]').evaluateAll((all) => all.flatMap((b) => {
+    const r = b.getBoundingClientRect(), name = b.dataset.test ?? 'reply';
+    return [...(b.scrollWidth > b.clientWidth ? [name + ' scrolls ' + b.scrollWidth + ' > ' + b.clientWidth] : []), ...(r.right > innerWidth ? [name + ' ends at ' + Math.round(r.right)] : [])];
+  }));
+  assert.deepEqual(over, []);
+  await shot(page, 'phone-next-long-path-360');
+  assert.deepEqual(errors, []);
+});
+
+// Running: the process is there and not a zombie waiting to be reaped.
+const running = async (pid) => {
+  try { if (process.platform !== 'linux') return process.kill(pid, 0); return !/\) Z /.test(await readFile('/proc/' + pid + '/stat', 'utf8')); } catch { return false; }
+};
+test('a chat whose turn ended with a background command still running offers Stop session in its side bar menu, which ends the command and says so, and a message resumes it', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const id = (await server.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.equal((await server.desk('/chat/' + id + '/prompt', 'POST', { text: 'bg-sleep' })).status, 202);
+  const { page, errors } = await phonePage(t, server, 'next-stop-all');
+  const reply = page.getByText(/^bg-sleep pid \d+$/);
+  await reply.waitFor({ timeout: 30000 });
+  const pid = Number((await reply.innerText()).split(' ').at(-1));
+  assert.ok(await running(pid), 'the background command runs');
+  // The turn is over (the composer's Stop is gone), and the chat's side bar menu still offers to stop what it left running.
+  await page.locator('[data-slot="chat-dock"] textarea').first().waitFor();
+  const halt = page.locator('[data-slot="chat-halt"]');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.equal(await page.getByRole('button', { name: 'Stop all', exact: true }).count(), 0, 'no Stop all in the header');
+  const row = page.locator('[data-slot="sidebar-thread"]').first(), menu = async () => {
+    await row.hover(); await row.locator('[data-slot="thread-more"]').click(); await page.locator('[data-slot="thread-menu"]').waitFor();
+  };
+  const shut = async () => { await page.keyboard.press('Escape'); await page.locator('[data-slot="thread-menu"]').waitFor({ state: 'detached' }); };
+  await menu();
+  for (let i = 0; i < 30 && !await halt.count(); i += 1) { await shut(); await page.waitForTimeout(500); await menu(); }
+  assert.equal(await halt.innerText(), 'Stop session');
+  assert.equal(await page.locator('[data-slot="chat-state"]').innerText(), 'Idle', 'the turn is over: the wide header says Idle');
+  await shot(page, 'stop-session-menu-1440');
+  await halt.click();
+  await page.getByText('Stopped 1 background task. Everything this session started has ended.', { exact: true }).waitFor({ timeout: 15000 });
+  for (let i = 0; i < 50 && await running(pid); i += 1) await page.waitForTimeout(100);
+  assert.equal(await running(pid), false, 'the background command ended');
+  await menu();
+  assert.equal(await halt.count(), 0, 'nothing left to stop');
+  await shut();
+  await shot(page, 'stop-all-stopped-1440');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot(page, 'stop-all-stopped-390');
+  // Resume: the next message starts the agent again on the same chat.
+  const box = page.locator('[data-slot="chat-dock"] textarea').first();
+  await box.fill('after the stop');
+  await box.press('Enter');
+  await page.getByText('echo:after the stop', { exact: true }).waitFor({ timeout: 30000 });
+  // The old screen's colours: a warning line amber, an error line red, a plain notice grey.
+  for (const text of ['codex warning', 'rate-limit']) {
+    await box.fill(text);
+    await box.press('Enter');
+    await page.locator('[data-slot="chat-notice"][data-level="' + (text === 'rate-limit' ? 'error' : 'warn') + '"]').last().waitFor({ timeout: 30000 });
+  }
+  const colour = (level) => page.locator('[data-slot="chat-notice"][data-level="' + level + '"]').last().evaluate((el) => getComputedStyle(el).color);
+  const [warn, error, notice] = [await colour('warn'), await colour('error'), await colour('notice')];
+  const text = await page.getByText('Glad she turned out just how you wanted!', { exact: true }).evaluate((el) => getComputedStyle(el).color);
+  assert.equal(new Set([warn, error, notice, text]).size, 4, 'warning, error and notice each have their own colour, none the reply\'s: ' + [warn, error, notice, text]);
+  await shot(page, 'chat-notice-colours-390');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next lists, sets, changes, pauses and removes the chat\'s scheduled prompts', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, session, chat } = await phoneWithChat(t, 'next-schedules');
+  const at = new Date(Date.now() + 3600000).toISOString();
+  // On the phone listener a bad schedule is refused as on the desktop.
+  const op = () => ({ 'x-p9-op': crypto.randomUUID() });
+  const sch = (body) => server.remote(`/chat/${chat}/schedules`, { method: 'POST', session, body, headers: op() }).then((r) => r.status);
+  assert.equal(await sch({ nope: 1 }), 400);
+  assert.ok(await sch({ text: '', at }) >= 400);
+  // The phone reads the linked repo's PRs and issues and merges one (SECURITY.md § Git actions): these reach git, which
+  // refuses them here only because this chat has no GitHub link.
+  const pulls = await server.remote(`/chat/${chat}/github`, { session });
+  assert.deepEqual([pulls.status, pulls.body?.error], [409, 'github-not-linked'], 'the phone reaches the PR list');
+  const reference = await server.remote(`/chat/${chat}/github/12`, { session });
+  assert.deepEqual([reference.status, reference.body?.error], [409, 'github-not-linked'], 'and a GitHub reference');
+  for (const route of ['artifacts', 'artifacts/1/0']) {
+    const artifacts = await server.remote(`/chat/${chat}/github/12/${route}`, { session });
+    assert.deepEqual([artifacts.status, artifacts.body?.error], [409, 'github-not-linked'], 'and its ' + route);
+  }
+  const merge = await server.remote(`/chat/${chat}/github/12/merge`, { method: 'POST', session, body: { repo: 'example/shop', prHead: 'a'.repeat(40) }, headers: op() });
+  assert.deepEqual([merge.status, merge.body?.error], [409, 'github-link-changed'], 'and its Merge (no link: not the repo it names)');
+  const review = await server.remote(`/chat/${chat}/github/12/review`, { session });
+  assert.deepEqual([review.status, review.body?.error], [409, 'github-not-linked'], 'and its review');
+  const verdict = await server.remote(`/chat/${chat}/github/12/review`, { method: 'POST', session, body: { act: 'send', repo: 'example/shop', prHead: 'a'.repeat(40), verdict: 'approve', merge: 'me', steps: ['chat'], chat }, headers: op() });
+  assert.deepEqual([verdict.status, verdict.body?.error], [409, 'github-link-changed'], 'and Approve (no link: not the repo it names)');
+  const sid = (await server.desk(`/chat/${chat}/schedules`, 'POST', { text: 'Check the nightly and say what broke', at })).body.id;
+  const kept = async () => (await server.desk(`/chat/${chat}/schedules`)).body.schedules.map((x) => [x.text, x.paused, x.everyMinutes ?? null]);
+  const open = async () => { await page.getByRole('button', { name: 'Schedule a prompt' }).click(); await dlg.waitFor(); };
+  const dlg = page.locator('[data-slot="schedule-dialog"]');
+  const row = (text) => dlg.locator('[data-slot="schedule-row"]', { hasText: text });
+  // The card names it: its Scheduled section shows with a Schedule a prompt button, on the phone even with none.
+  await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+  const card = page.locator('[data-slot="workspace-scheduled"]');
+  await card.locator('[data-slot="schedule-row"]', { hasText: 'Check the nightly' }).waitFor({ timeout: 10000 });
+  await shot(page, 'phone-next-schedules-card');
+  await card.getByRole('button', { name: 'Schedule a prompt' }).click();
+  await dlg.waitFor();
+  await row('Check the nightly').waitFor({ timeout: 10000 });
+  assert.deepEqual(await row('Check the nightly').getByRole('button').allInnerTexts(), ['Edit', 'Pause', 'Remove']);
+  await shot(page, 'phone-next-schedules');
+  // A new one, on repeat.
+  await dlg.locator('textarea').fill('Summarise the open PRs');
+  await dlg.getByRole('button', { name: 'Repeat' }).click();
+  await dlg.locator('input[name="every"]').fill('120');
+  await shot(page, 'phone-next-schedules-new');
+  // Every frame of its notice, coming, staying and going: how far it lies over the message box, and whether a leaving one takes taps.
+  await page.evaluate(() => {
+    const seen = window.__notice = { over: -Infinity, taps: 0, left: 0 };
+    const look = () => {
+      const dock = document.querySelector('[data-slot="chat-dock"]')?.getBoundingClientRect().top;
+      for (const t of document.querySelectorAll('[data-slot="toast"]')) {
+        seen.over = Math.max(seen.over, t.getBoundingClientRect().bottom - dock);
+        if (t.hasAttribute('data-ending-style')) { seen.left++; if (getComputedStyle(t).pointerEvents !== 'none') seen.taps++; }
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await dlg.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await dlg.waitFor({ state: 'hidden' });
+  assert.deepEqual(await kept(), [['Check the nightly and say what broke', false, null], ['Summarise the open PRs', false, 120]], 'the new one reached the daemon');
+  await card.locator('[data-slot="schedule-row"]', { hasText: 'Summarise the open PRs' }).waitFor({ timeout: 10000 }); // the card read them again
+  // "Scheduled: every 2 h." is up now.
+  await page.locator('[data-slot="toast"]').waitFor();
+  await page.keyboard.press('Escape'); // the card's drawer
+  await bothThemes(page, 'phone-next-schedules-notice');
+  await closeNotices(page);
+  const seen = await page.evaluate(() => window.__notice);
+  assert.ok(seen.over <= 0, `the notice lay ${seen.over}px over the message box`);
+  assert.ok(seen.left > 0, 'it was seen leaving');
+  assert.equal(seen.taps, 0, 'a leaving notice takes no tap');
+  // Edit the first one's text; pause it; remove the new one, from the composer's clock.
+  await open();
+  await row('Check the nightly').getByRole('button', { name: 'Edit' }).click();
+  await dlg.locator('textarea').fill('Check the nightly and the flakes');
+  await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+  await row('Check the nightly and the flakes').waitFor({ timeout: 10000 });
+  await row('Check the nightly and the flakes').getByRole('button', { name: 'Pause' }).click();
+  await row('Check the nightly and the flakes').getByRole('button', { name: 'Resume' }).waitFor({ timeout: 10000 });
+  await row('Summarise the open PRs').getByRole('button', { name: 'Remove' }).click();
+  await row('Summarise the open PRs').waitFor({ state: 'detached', timeout: 10000 });
+  assert.deepEqual(await kept(), [['Check the nightly and the flakes', true, null]], 'the edit, pause and remove reached the daemon');
+  assert.equal((await server.desk(`/chat/${chat}/schedules`)).body.schedules[0].id, sid);
+  await shot(page, 'phone-next-schedules-edited');
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  await dlg.waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+});
+
+// While /next's script is still on its way the page shows the P9 mark: drawn inline (no image asked for), bobbing in a
+// turning ring; with reduced motion it stays still.
+test('a phone\'s /next loading mark is drawn, not fetched, bobs in a turning ring and is still with reduced motion', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, {});
+  const { page } = await phonePage(t, server, 'next-boot', { serviceWorkers: 'block' }); // a worker's cached scripts would skip the hold below
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const images = [];
+  await page.route('**/*', async (route) => {
+    const request = route.request();
+    if (request.resourceType() === 'image') { images.push(new URL(request.url()).pathname); return route.abort(); }
+    if (request.resourceType() === 'script') await held;
+    return route.fallback();
+  });
+  const parts = () => page.evaluate(() => ['.hole', '.shade', '.ring'].map((part) => { const style = getComputedStyle(document.querySelector('#boot ' + part)); return { name: style.animationName, at: style.transform }; }));
+  page.reload().catch(() => {});
+  await page.waitForSelector('#boot svg', { state: 'visible', timeout: 20000 });
+  const mark = await page.evaluate(() => { const boot = document.querySelector('#boot');
+    return { linked: boot.querySelectorAll('img, image, use, [src], [href]').length, core: getComputedStyle(boot.querySelector('.core')).fill,
+      ring: getComputedStyle(boot.querySelector('.ring')).stroke.startsWith('url('),
+      blurs: boot.querySelectorAll('feGaussianBlur').length }; });
+  assert.deepEqual({ ...mark, blurs: mark.blurs <= 1 }, { linked: 0, core: 'rgb(0, 0, 0)', ring: true, blurs: true }, 'inline, black core, gradient ring, light glow');
+  const first = await parts();
+  await page.waitForTimeout(250);
+  const second = await parts();
+  assert.deepEqual(first.map((part) => part.name), ['bob', 'shade', 'spin']);
+  assert.notEqual(first[0].at, second[0].at, 'the hole is not bobbing');
+  assert.notEqual(first[2].at, second[2].at, 'the ring is not turning');
+  const box = await page.locator('#boot svg').boundingBox();
+  assert.ok(Math.abs(box.x + box.width / 2 - 195) < 2 && box.width >= 80, 'the mark is not centred on a 390 px screen: ' + JSON.stringify(box));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.deepEqual((await parts()).map((part) => part.name), ['none', 'none', 'none'], 'reduced motion: the mark is still');
+  assert.equal(images.filter((name) => /p9-icon/.test(name)).length, 0, 'the 512 px icon is not fetched: ' + images.join(', '));
+  release();
+  await page.waitForSelector('#boot', { state: 'detached', timeout: 30000 });
+  console.log('PASS /next loading mark: inline, bobbing and turning, still with reduced motion; ' + images.length + ' image requests refused');
+});

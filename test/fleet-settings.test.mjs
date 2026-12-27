@@ -187,6 +187,12 @@ test('three daemons: on, a change shows on both others; one that was off follows
   await b.desk('/agent-lock', 'POST', { on: true }); await b.desk('/file-protection', 'POST', { on: false });
   await until('Security on the third', async () => await lock(c) && !await shield(c) && await lock(a));
 
+  // How P9 learns, and the user's rules for every chat, reach machines where nothing was ever written.
+  const rules = async (m) => { const { learn, text } = (await m.desk('/work-memory')).body; return learn + ' ' + text; };
+  await b.desk('/work-memory', 'POST', { text: 'Be brief.' }); await b.desk('/work-memory', 'POST', { learn: 'mine' });
+  for (const m of [a, c]) await until('the rules arrive', async () => await rules(m) === 'mine Be brief.');
+  assert.equal(await rules(b), 'mine Be brief.', 'an empty machine emptied it');
+
   await stopChild(c.child);
   await a.desk('/idle-stop', 'POST', { minutes: second });
   const back = await restartPeer(t, c, 'state-again');

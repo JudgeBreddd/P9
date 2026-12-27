@@ -79,8 +79,14 @@ const png = (w, h) => {
 };
 // The notes instructions sent as a message, and P9's reminders about them, are not the message: notes.log, when it exists, gets each.
 const KEPT = ["[P9: about this chat's notes file, not from the user.]", "[P9: this chat's context is about ", '[P9: this chat was just compacted.', '[P9: the user has sent ', "[P9: this chat's notes file is over "];
-const kept = (block) => KEPT.some((k) => block.text.startsWith(k));
-const notesGot = (prompt) => { if (existsSync('notes.log')) for (const block of prompt) if (block.type === 'text' && kept(block)) appendFileSync('notes.log', JSON.stringify(block.text) + '\n'); };
+// The project's page, the router, what changed in them and the learned rules (project-pages.mjs): pages.log, the same way.
+// The instructions of the project and of every chat go there too, but stay part of the message.
+const PAGES = ['[P9: the page of this project,', "[P9: the user's projects,", '[P9: decided in another chat', '[P9: how the user likes', '[P9: the earlier list of how'], TOLD = [...PAGES, '[P9: this chat is in the project', '[P9: for this chat.', '[P9: the instructions sent for this chat'];
+const kept = (block) => [...KEPT, ...PAGES].some((k) => block.text.startsWith(k)), reminder = (block) => KEPT.some((k) => block.text.startsWith(k));
+const notesGot = (prompt) => {
+  if (existsSync('pages.log')) for (const block of prompt) if (block.type === 'text' && TOLD.some((k) => block.text.includes(k))) appendFileSync('pages.log', JSON.stringify(block.text) + '\n');
+  if (existsSync('notes.log')) for (const block of prompt) if (block.type === 'text' && reminder(block)) appendFileSync('notes.log', JSON.stringify(block.text) + '\n');
+};
 let systemText = 'none'; // the last session/new or session/resume systemPrompt text
 // The adapter's own form, for a prompt that may change: only with snapshot false does the real Claude take it on a resume.
 const systemOf = ({ systemPrompt, _meta }) => (_meta?.systemPrompt ? (_meta.systemPrompt.snapshot === false ? '[fresh]' : '[recorded]') + _meta.systemPrompt.append : systemPrompt?.content?.map((b) => b.text).join('') ?? 'none');
@@ -892,7 +898,8 @@ const connection = acp.connectAgent(stream, {
     // reached the agent, so everything the daemon sets up before it sends a prompt is in place.
     if (text === 'late gate') { writeFileSync(path.join(folder, 'late-waiting'), ''); while (!existsSync(path.join(folder, 'late-go'))) await new Promise((resolve) => setTimeout(resolve, 20)); await say('late reply'); return { stopReason: 'end_turn' }; }
     // Works until a file named go is in its folder, then ends on its own: messages queued meanwhile go when it ends.
-    if (text === 'gate') { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
+    // Also with P9's line before it that the instructions sent earlier no longer hold: a go file taken away again ends them.
+    if (text === 'gate' || text.endsWith(' no longer hold.]\n\ngate')) { await say('gating'); while (!existsSync('go')) await new Promise((resolve) => setTimeout(resolve, 20)); await say('gated'); return { stopReason: 'end_turn' }; }
     // Review round 8 (O249): a turn that fails after a while, with no end of its own (the daemon's prompt-error path).
     // "limit-error <message>" fails the turn with that message; "limit-reply <message>" ends it normally with the message as
     // its reply; "limit-later <message>" says it in a run nobody prompted; "limit-told <message>" reports the plan's
@@ -928,7 +935,7 @@ const connection = acp.connectAgent(stream, {
     if (text === 'rate-limit') throw new acp.RequestError(-32603, 'Turn failed', { errorKind: 'rate_limit' });
     if (text === 'rate-limit-codex') throw new acp.RequestError(-32603, 'Turn failed', { codexErrorInfo: 'usageLimitExceeded' });
     if (text === 'rate-limit-nested') throw new acp.RequestError(-32603, 'Request failed', { code: 'rate_limit_exceeded' });
-    if (text === 'context-429') throw new acp.RequestError(-32603, 'context limit reached (429 tokens)');
+    if (text.endsWith('context-429')) throw new acp.RequestError(-32603, 'context limit reached (429 tokens)');
     if (text === 'slow fail') { await say('working'); await new Promise((resolve) => setTimeout(resolve, 4000)); throw new Error('slow fail'); }
     // slow-context: P9's context turn before a typed /goal runs until it is stopped (a Stop during it).
     if (existsSync('slow-context') && text.includes('[P9: context for the user')) {

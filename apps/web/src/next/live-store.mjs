@@ -753,7 +753,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         if (!q.at) try { op = (await import('./old-phone.mjs')).oldOp(id, q); } catch { qGoing.delete(q.qid); break; }
         // In 0.1.8's key order: the daemon matches a replayed operation by its exact body.
         const { model, mode, config } = q;
-        const { r } = await liveCall(chat, 'prompt', { id, text: q.text, ...(mode && { mode }), ...(model && { model }), ...(config && Object.keys(config).length && { config }), ...(q.links && { links: q.links }), when: 'queue', op }, sendCap).catch(() => ({ r: {} }));
+        const { r } = await liveCall(chat, 'prompt', { id, text: q.text, ...(mode && { mode }), ...(model && { model }), ...(config && Object.keys(config).length && { config }), ...(q.links && { links: q.links }), ...(q.typed && { typed: q.typed }), when: 'queue', op }, sendCap).catch(() => ({ r: {} }));
         qGoing.delete(q.qid);
         const e = r.body?.error;
         if (!r.status || r.status === 503 || r.status === 409 && (e === 'turn-running' || e === 'outcome-unknown')) {
@@ -1210,7 +1210,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       config = plan ? { ...pick, [planP.id]: planOn ? plan.value : pick[planP.id] ?? (s.pickers ? planP.current : planP.options.find(o => o !== plan).value) } : pick;
     return { model, mode, config };
   };
-  const send = (id, text, files = [], keep, macro, how, links) => {
+  const send = (id, text, files = [], keep, macro, how, links, typed) => {
     // A send still on its way counts as a run (it starts one): the next goes 'queue' too, never bare into a busy refusal.
     // An open question or approval: sent bare, the daemon steers it in and declines the ask, as the old screen's send does
     // (queued, it would wait behind an ask nobody answers); with messages already waiting, the daemon holds it behind them
@@ -1244,7 +1244,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // attach.mjs inside the catch: a failed load is a send not made (back in the box), never a broken line of sends.
       // A big file goes up first (sendBigFiles); one that fails is this send's refusal.
       const body = async () => { const m = files.length && await import('../attach.mjs'), failed = m && await m.sendBigFiles(files, p => liveCall(chat, 'upload', { id, ...p }).then(x => x.r), n => { shares.set(id, n); emit(); });
-        return failed ? { failed } : { id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(taking.has(id) && { takeBack: true }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(links?.length && { links }), ...(m && m.attachBody(files)) }; };
+        return failed ? { failed } : { id, text, ...(macro && { macro: macro.id, rev: macro.rev }), ...(taking.has(id) && { takeBack: true }), ...(when && { when }), ...(model && { model }), ...(mode && { mode }), ...(Object.keys(config).length && { config }), ...(links?.length && { links }), ...(typed && { typed }), ...(m && m.attachBody(files)) }; };
       const { r, start } = await body().then(b => b.failed ? { r: b.failed, start: Date.now() } : liveCall(chat, 'prompt', b, sendCap)).catch(() => ({ r: {}, start: Date.now() }));
       code = r.body?.error;
       if (code === 'handed-off') handed.add(id); else if (r.status === 200 || r.status === 202) { handed.delete(id); taking.delete(id); }
@@ -1467,9 +1467,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // a full store sends it as ever. One with files is refused there, and stays in the box, as the old phone page.
       if ((opts.phone && offline() || localQ(chatId).length) && opts.when !== 'idle') {
         if (files.length) { refused.set(chatId, `Not sent: attachments go only with a message sent now. Send again when ${offline() ? 'this phone is online' : 'the agent is free'}.`); emit(); return null; }
-        settle(c); if (keepQ(chatId, [...localQ(chatId), { qid: crypto.randomUUID(), text, at: Date.now(), ...picksOf(c), ...(opts.links?.length && { links: opts.links, names: opts.keep?.names }) }])) { c.earlierError = null; refused.delete(chatId); emit(); void drainQ(chatId); return Promise.resolve(null); }
+        settle(c); if (keepQ(chatId, [...localQ(chatId), { qid: crypto.randomUUID(), text, at: Date.now(), ...picksOf(c), ...(opts.links?.length && { links: opts.links, names: opts.keep?.names }), ...(opts.typed && { typed: opts.typed }) }])) { c.earlierError = null; refused.delete(chatId); emit(); void drainQ(chatId); return Promise.resolve(null); }
       }
-      return send(chatId, text, files, opts.keep, undefined, opts.when, opts.links); },
+      return send(chatId, text, files, opts.keep, undefined, opts.when, opts.links, opts.typed); },
     // A sent picture from the daemon's copy, as a data URL (the old screen's loadImg): asked once a hash, '' while it reads or
     // if it is gone. A failed read is asked again while the picture is drawn: the page redraws after a wait that doubles to a
     // minute, and a picture no longer drawn asks nothing.
@@ -1584,6 +1584,11 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The Library page's reads and its Run now (next/library-rows.tsx).
     allSchedules: () => sure(call('allSchedules', {})),
     runSchedule: (schedule) => sure(call('runSchedule', { schedule })),
+    // What P9 remembers (next/memory.tsx): the rules, the ideas, and one project's decisions and ideas.
+    memory: (body = {}) => sure(call('memory', body)),
+    memoryIdeas: () => sure(call('memoryIdeas', {})),
+    memoryLines: (body) => sure(call('memoryLines', body)),
+    projectMemory: (id) => sure(call('projectMemory', { id })),
     // A macro job's runs and what it was approved with; stop: ends the run it has going.
     jobRuns: (job, stop) => sure(call('jobRuns', { job, ...(stop && { stop }) })),
     projectMacros: (id) => sure(call('macros', { id })),

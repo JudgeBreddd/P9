@@ -4687,11 +4687,11 @@ test('/next: the live Files panel browses the project, opens a file in the edito
   await page.evaluate(() => { window.__disk['proj/README.md'] = { content: 'an agent wrote this', hash: 'h6' }; });
   await panel.locator('[data-file="proj/README.md"]').click();
   await fileTextIs(page, 'an agent wrote this');
-  // Reopened when its re-read fails: it says Not readable, with no text box holding the copy read before.
+  // Reopened when its re-read fails: it says it is not there, with no text box holding the copy read before.
   await putAway(page);
   await page.evaluate(() => { window.__gone = window.__disk['proj/README.md']; delete window.__disk['proj/README.md']; });
   await panel.locator('[data-file="proj/README.md"]').click();
-  await ed.getByText('Not readable: not-found', { exact: true }).waitFor();
+  await ed.getByText('This file is not on the computer P9 runs on.', { exact: true }).waitFor();
   assert.equal(await text.count(), 0, 'no text box with the old copy');
   await putAway(page);
   await page.evaluate(() => { window.__disk['proj/README.md'] = window.__gone; });

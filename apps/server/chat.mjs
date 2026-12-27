@@ -29,6 +29,8 @@ export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because ma
 import { listDirectory } from '../../packages/files/index.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
+import { createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
+import { FRAMES, createProjectPages } from './project-pages.mjs';
 import { createProfiles } from './profiles.mjs';
 import { credentialHash, hitKeyOf, isRateLimitError, polledKeyHash, poolOfProfile } from './provider-usage.mjs';
 import { createProjects, IN_P9 } from './projects.mjs';
@@ -1033,6 +1035,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // quiet: already in the chat's history (shown as steered in), so parked without a second line.
   // ponytail: a chat's waiting notes are its newest 20 and at most 60,000 characters together (the newest always
   // waits), so one prompt can carry them; older ones stay in the chat's history only.
+  const briefs = new WeakMap(); // the line the chat shows for a long text P9 steers in
   const notes = new WeakMap(), parked = new Map(), resent = new WeakSet();
   // daemon-10 compact_chat (api.command only, never a body field): a command P9 itself chose, sent as the prompt's only
   // block. The adapters take a slash command only from the first text block, so it carries no label, rules or notes.
@@ -1043,7 +1046,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
   const contexted = new WeakSet();
   const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || Boolean(movedNote(db, id) || failedMoveNote(db, id))
-    || typeof keptPref('cut-by:' + id) === 'string' || handoverDue(id) || await projects.note(conversation).then((p) => Boolean(p?.text && p.hash !== lastNoteOf(id)), () => false);
+    || typeof keptPref('cut-by:' + id) === 'string' || handoverDue(id) || await projects.note(conversation).then((p) => Boolean(p?.text && (p.hash !== lastNoteOf(id) || pages.again(id))), () => false) || Boolean((await pages.due(id)).text);
   // A sprint script's note or prompt (script, below): P9 as its sender and the script's first line. Both ride in every copy
   // of a message (a turn's queue, a pause, a restart's records, a parked note), so it needs no mark of its own.
   const SCRIPT = /^\[P9: from sprint script [^\n]*, not from the user\.\]\n\n/;
@@ -1536,15 +1539,29 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     worker: (id) => { const at = notesOf(id); return at && { make: () => sprintFiles.ensureWorker(at.lead, row(id).key ?? id, false) }; },
     skip: (id) => !row(id) || api.hidden(id) || copyOf(id) !== null,
     canWrite: (id) => { const session = live.get(id); return !locked && !!session && tierOf(session.provider, session.mode) > 0; },
-    tell: async (id, text, now) => {
+    tell: (id, text, now) => tellNotes(id, text, now),
+    untell: (id, text) => { const left = waitingFor(id).filter((n) => n.text !== text); if (left.length !== parked.get(id).length) { parked.set(id, left); keepWaiting(id, left); } },
+  });
+  async function tellNotes(id, text, now) {
       if (waitingFor(id).some((n) => n.text === text)) return;
       const body = { text };
       notes.set(body, noteCount += 1); senders.set(body, 'p9');
       const sent = now ? await steer(id, body, []).catch(() => null) : null;
       if (sent?.status !== 202 && row(id)) park(id, body, true);
-    },
-    untell: (id, text) => { const left = waitingFor(id).filter((n) => n.text !== text); if (left.length !== parked.get(id).length) { parked.set(id, left); keepWaiting(id, left); } },
-  });
+  }
+  // What a compaction took from the agent goes again: the instructions and the project's page with its next message, or
+  // into the turn that is going on.
+  const pagesAgain = async (session, id, now) => {
+    pages.lost(id);
+    if (!now || !session.turn || session.solo || copyOf(id) !== null) return;
+    const turn = session.turn, note = await projects.note(row(id)).catch(() => null), due = await pages.due(id), text = (note?.text ?? '') + (due.text ?? '');
+    if (!text || session.turn !== turn || live.get(id) !== session || !pages.again(id)) return;
+    const body = { text: text.trimEnd() };
+    notes.set(body, noteCount += 1); senders.set(body, 'p9');
+    briefs.set(body, 'Given to the agent again after its compaction: instructions, rules and project page.');
+    const sent = await steer(id, body, []).catch(() => null);
+    if (sent?.status === 202) pages.sent(id, due.keep);
+  };
   // The agent is told once a compaction is done, not as it starts: at its completed status, or at the turn's end when the
   // agent sent none. A typed /compact is a turn of its own with nothing to go on with, so the line waits for the next message.
   const notesUpdate = (session, id, update) => {
@@ -1561,8 +1578,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     session.squeezing = update.status === 'failed' ? null : key;
     if (update.status === 'completed') notesSqueezed(session, id, !session.typedCompact);
   };
-  const notesSqueezed = (session, id, now) => { session.squeezed = session.squeezing; session.squeezing = null; session.notesDue = false; chatNotes.compacted(id, now); };
-  const notesEnded = (id, turn, solo) => { const session = live.get(id); if (session?.squeezing) notesSqueezed(session, id, false); if (session?.notesDue) { session.notesDue = false; chatNotes.full(id, false); } if (!solo) chatNotes.ended(id); };
+  const notesSqueezed = (session, id, now) => { session.squeezed = session.squeezing; session.squeezing = null; session.notesDue = false; chatNotes.compacted(id, now); pagesAgain(session, id, now); };
+  const notesEnded = (id, turn, solo) => { const session = live.get(id); if (session?.squeezing) notesSqueezed(session, id, false); if (session?.notesDue) { session.notesDue = false; chatNotes.full(id, false); } if (!solo) { chatNotes.ended(id); pages.ended(id); } };
   turnEndedHooks.add(notesEnded); turnFailedHooks.add(notesEnded);
   // A compaction the agent reports (sprint spec D4): a worker is told its notes path again, with its next message from
   // its lead, once per compaction. P9 does not ask for compaction_update, so the Claude and Codex adapters send a
@@ -1711,6 +1728,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A switched chat's handover (api.switch), owed to its new agent: the first message that can carry it takes it, and
   // puts it back if it fails, as the cut line is. The text is the switch's own event's, so what the agent got is on record.
   const handoverDue = (id) => keptPref('handover:' + id) !== null;
+  // The note changed since this chat's last one, or there is none any more.
+  const NOTE_NEW = '[P9: this replaces the instructions sent for this chat earlier.]\n', NOTE_GONE = '[P9: the instructions sent for this chat earlier no longer hold.]\n\n';
   const TYPED_COMMAND = /^\/[\w-]+(\s|$)/, LOST_ROOM = 600;
   const oweHandover = (id) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('handover:' + id, 'true');
   // The event that owes it: the chat's newest switch, or (history) the start of a fork whose agent got no session to cut (connect).
@@ -2971,6 +2990,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
           if (!created) {
             created = await bounded(session.agent.newSession(start));
+            pages.lost(conversation.id); // a session that starts empty was told nothing yet
             if (noted && (fresh || extra.systemPrompt)) { chatNotes.made(conversation.id, noted); if (session.tmpNote === NOTES_FROM + noted) session.tmpNote = null; }
           }
           session.sessionId = created.sessionId;
@@ -3230,7 +3250,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const delivered = (result) => result?.outcome === 'injected' || result?.outcome === 'startedNewTurn';
     const rules = rulesFor(row(id), body);
     if (rules?.started) sending.set(id, rules.start);
-    const user = () => ({ text: body.text, ...shown(images), steered: true, ...(held?.length && { held }), ...(rules && { rules: rules.hash }), ...sender(body), ...(notes.has(body) && { info: true }), ...(repeats.has(body) && { repeat: true }) });
+    const user = () => ({ text: briefs.get(body) ?? body.text, ...shown(images), steered: true, ...(held?.length && { held }), ...(rules && { rules: rules.hash }), ...sender(body), ...(body.typed && { typed: body.typed }), ...(notes.has(body) && { info: true }), ...(repeats.has(body) && { repeat: true }) });
     const told = senders.has(body) ? [] : waitingFor(id).filter((n) => linkNotes.has(n)); // links this message made
     const tellOnce = () => { if (told.length) { parked.set(id, waitingFor(id).filter((n) => !told.includes(n))); keepWaiting(id); } };
     const request = session.agent.request('_session/steering', { sessionId: session.sessionId, prompt: [...told.map((n) => ({ type: 'text', text: n.text + '\n\n' })), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) }] : []), { type: 'text', text: STEERED }, ...(rules ? [{ type: 'text', text: rules.text }] : []), ...again(body), ...blocks(id, body.text, images)],
@@ -3243,7 +3263,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A note is not lost: it waits for the chat's next prompt instead.
       // A note whose steer was lost may have been read already: it counts as its one resend, so a prompt that
       // fails after it is dropped, never parked a second time.
-      const lost = () => { if (rules?.started) startLost(id); return notes.has(body) ? (resent.add(body), park(id, body, true)) : emit(id, 'steer-lost', { text: body.text }); };
+      const lost = () => { if (rules?.started) startLost(id); if (briefs.has(body)) return pages.lost(id); return notes.has(body) ? (resent.add(body), park(id, body, true)) : emit(id, 'steer-lost', { text: body.text }); };
       request.then((late) => { if (!delivered(late)) return lost(); tellOnce(); if (rules?.started) startSent(id); }, lost);
       emit(id, 'user', { ...user(), unconfirmed: true });
       return { status: 202, steered: true, unconfirmed: true };
@@ -3307,7 +3327,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       try {
         if (origin) setResuming(origin.lead, resumingOf(origin.lead).filter((i) => i.id !== origin.id));
         setResuming(id, [...resumingOf(id).filter((i) => !old || i.queued !== old.id), { id: item.id, chat: id, from: senders.get(body) ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null, queued: item.id, ...(prior.length && { prior }),
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }),
+          body: { text: body.text, ...(body.typed && { typed: body.typed }), ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }),
             ...(body.macro !== undefined && { macro: body.macro, rev: body.rev, macroProject: body.macroProject }) } }]); // #645 R2-6: still that macro after a restart
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
@@ -3445,7 +3465,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Joined from several senders: no one sender for the whole prompt, its lines are in the text.
     // ponytail: since O246 send holds one sender only, so from.length > 1 no longer happens here. Left in so the O246 change
     // stays one condition; a cleanup can drop this branch (the mixed reading for kept lists stays).
-    const from = [...new Set(send.map((item) => senders.get(item.body)))], body = { ...send.at(-1).body, ...(mode !== undefined && { mode }), ...(model !== undefined && { model }), ...(Object.keys(config).length && { config }), text, images };
+    const from = [...new Set(send.map((item) => senders.get(item.body)))], body = { ...send.at(-1).body, ...(mode !== undefined && { mode }), ...(model !== undefined && { model }), ...(Object.keys(config).length && { config }), text, images, typed: joinTyped(send.map((item) => item.body), 2) };
     if (from.length > 1 || mixed.has(send[0].body)) mixed.set(body, from.length > 1 ? from : mixed.get(send[0].body));
     else if (from[0]) titles.set(body, titles.get(send[0].body) ?? null); // O73 FIX1: one sender's queued messages keep its send-time title
     if (repeats.has(send[0].body)) repeats.add(body);
@@ -3464,9 +3484,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
-    changed: () => { projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
+    everyOn: () => pages.learn() !== 'off', dropped: (id) => pages.dropped(id),
+    changed: (id) => { if (id) pages.touch(id); projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
     stop: (id) => stopConversation(id), restored: (id) => { for (const hook of unarchivedHooks) { try { hook(id); } catch {} } }, settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // The archive's stop waits for the settle macro's claim, or it would cancel it
-      Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id) => bump(id, 'stop'), recovered, remove: (id) => {
+      Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id, was, project) => { bump(id, 'stop'); pages.moved(id, was, project); }, recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
       links.drop(id)();
@@ -3481,7 +3502,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
       try { dropTmp(id); } catch {} // #633: a folder left behind never fails the delete
-      chatNotes.remove(id);
+      chatNotes.remove(id); pages.forget(id);
       if (imageDir) for (const hash of unused) if (/^[0-9a-f]{64}$/.test(hash)) for (const ext of new Set(Object.values(EXT))) rmSync(path.join(imageDir, hash + ext), { force: true });
       return usage;
     } });
@@ -3494,6 +3515,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return { model: offered(l?.model?.options, mine.model) ? mine.model : l?.def?.model ?? null,
       pickers: { ...l?.def?.pickers, ...(value && { [effort.id]: value }) } };
   };
+  const titled = (id) => { const c = row(id); return c ? { id, title: c.title } : null; };
+  // The projects' pages, the router and what P9 learned of how the user works (project-pages.mjs).
+  const projectMemory = createProjectMemory({ db });
+  const pages = createProjectPages({
+    home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, db, memory: projectMemory, notes: chatNotes,
+    records: () => projects.records(), filesOf: (id) => path.join(ownership || state, 'projects', id, 'files'),
+    skip: (id) => !row(id) || Boolean(api.hidden(id)), tell: (id, text) => tellNotes(id, text, true),
+  });
   const api = {
     socketPath, // O189: what a sprint script is given to reach its sprint's chats (sprint-hooks.mjs say); undefined without the daemon
     db, // O140: the schedules table (schedules.mjs) lives in the ledger's database
@@ -3803,6 +3832,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (body.macro !== undefined && (typeof body.macro !== 'string' || !ID.test(body.macro))) { release(); return refused(400, 'request-refused'); } // U11: a prompt macro's id (a string: test() would coerce, and a throw keeps the slot)
       // The chats the user named with @ in this message. Only the user's own message links: refused on any other.
       const own = !from && !solo && !held && !origins.has(body) && !notes.has(body) && !mixed.has(body) && !commands.has(body);
+      // What of it the user typed (project-memory.mjs): the window's own claim, on the user's own message only. A message back
+      // from a queue or a pause keeps what was found when it came. Wrong or missing, its words count as nobody's.
+      if (!held && !origins.has(body) && (!own || body.macro !== undefined || !typedOk(body.typed, body.text))) delete body.typed;
       if (body.links !== undefined && (!own || !Array.isArray(body.links) || body.links.length > 20 || !body.links.every((x) => typeof x === 'string' && ID.test(x)))) { release(); return refused(400, 'request-refused'); }
       if (body.refs !== undefined && (!own || !Array.isArray(body.refs) || body.refs.length > 10 || !body.refs.every((x) => Number.isInteger(x) && x >= 1 && x <= 2147483647))) { release(); return refused(400, 'request-refused'); }
       if (body.placed !== undefined && body.placed !== true) { release(); return refused(400, 'request-refused'); }
@@ -3839,7 +3871,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // restart label (a second copy of a goal changes nothing).
       // A body P9 sends itself (api.command: Set again's saved objective) is not typed: it goes as it is (cut review).
       const goalLine = !from && !solo && !notes.has(body) && !mixed.has(body) && !commands.has(body) && GOAL_LINE.test(body.text);
-      if (goalLine && GOAL_ASK.test(body.text)) body.text = '/goal';
+      if (goalLine && GOAL_ASK.test(body.text)) { body.text = '/goal'; delete body.typed; }
       const bare = commands.has(body);
       // #638 (O12 Create PR): when 'idle' goes only into an idle chat, as a bare /goal does: refused while a turn runs or the
       // sprint is paused, never steered, held or joined to another message. The window's own view of idle can be behind.
@@ -3850,7 +3882,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (pausing.length >= 100) return refused(409, 'sprint-paused-full'); // SECURITY.md § Pause sprint
         // O267b: seq, the order it was kept in (keptSeq), so Close's merge of two kept lists (release) keeps it.
         const item = { id: randomUUID(), seq: keptSeq(), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
-          body: { text: body.text, ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } };
+          body: { text: body.text, ...(body.typed && { typed: body.typed }), ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } };
         // O109 FIX2 (Reviewer): a message that may be a repeat keeps saying so through the pause (repeat: true, as hold() does).
         // Kept in the same write that takes it off Resume's list (deliver's entry, or what a turn's end drained): a crash after
         // it finds the message in one list, never both (sent twice) or neither.
@@ -4002,11 +4034,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // Archived during the note read: refused before its user event, so the history never shows it as sent (archivedFor).
       if (archivedFor(id, body)) { setState(id, conversation.state); release(); return refused(409, 'chat-archived'); }
       if (stills.get(body)?.() === false) { setState(id, conversation.state); release(); return refused(409, 'cancelled'); }
-      const lastNote = project && lastNoteOf(id);
-      const projectText = project?.text && project.hash !== lastNote ? project.text : null;
+      // 'gone': that message said the instructions no longer hold; said again only when it failed, or the agent lost its context (pages.again).
+      const heldNote = project && lastNoteOf(id), lastNote = !heldNote || heldNote === project.blank || (heldNote === 'gone' && !pages.again(id)) ? null : heldNote;
+      const typedCommand = !fromFor(body, id) && TYPED_COMMAND.test(body.text.trimStart()); // nothing P9 owes again goes in front of one
+      // A typed command has nothing in front of it, or no agent reads it as one: its event keeps what was sent last.
+      const sentNote = typedCommand ? lastNote : project?.hash || (project && lastNote && 'gone'), changedNote = !!lastNote && !!project && project.hash !== lastNote;
+      let projectText = typedCommand || !project ? null : !project.text ? (changedNote ? NOTE_GONE : null) : changedNote ? NOTE_NEW + project.text : project.hash !== lastNote || pages.again(id) ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
-      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
+      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(sentNote && { projectNote: sentNote }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
         // U11 (#645 R2-7): a prompt macro is its project's last-run one in the same write as its message, never when only held.
         typeof body.macro === 'string' && typeof body.macroProject === 'string' ? () => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('macro-last:' + body.macroProject, body.macro) : undefined);
       if (held?.length) crashAt('user-event');
@@ -4122,6 +4158,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // MC-15: the folder's state as the turn starts; Shell edits at its end are what changed since (shell-edits.mjs).
       const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set(), runs: new Map() };
       // Taken in dispatch, after the agent the chat left has written its own part (agentHandover); sentAt: this message's event.
+      // The project's page and what P9 learned (project-pages.mjs), read now the session is there: a new one was told nothing.
+      if (!projectText && project?.text && !bare && !typedCommand && pages.again(id)) projectText = project.text;
+      const paged = solo || bare || typedCommand ? null : pages.due(id);
+      let page = null, pageSent = false;
       const handing = !bare && (!!fromFor(body, id) || !TYPED_COMMAND.test(body.text.trimStart())), sentAt = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor;
       // The agent a switched chat left writes its handover before the prompt goes; a stop or a skip ends the wait.
       let began; const asked = new Promise((resolve) => { began = () => { session.handing = turn; resolve(); }; });
@@ -4153,7 +4193,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let handedOver = null;
       // Built in dispatch, after its last await, so a script's note to a chat archived meanwhile is left out (archivedFor).
       // With notes in front, the message itself says who sent it too: the user's is not left to read as the last note's.
-      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body, id) ? [{ type: 'text', text: lineFor(body, id) }] : []), ...(handedOver ? [{ type: 'text', text: handedOver }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) + (solo ? ASK_NOTE + (copyOf(id) ? COPY_NOTE : '') : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
+      const build = (shared) => bare ? [...again(body), ...blocks(id, body.text, [])] : [...told.map((n) => ({ type: 'text', text: (fromFor(n, id) ? fromFor(n, id) + quoted(n.text) : n.text) + '\n\n' })), ...(shared && !fromFor(body, id) ? [{ type: 'text', text: lineFor(body, id) }] : []), ...(handedOver ? [{ type: 'text', text: handedOver }] : []), ...(note ? [{ type: 'text', text: note }] : []), ...(cutLine ? [{ type: 'text', text: CUT(cutLine) }] : []), ...(projectText ? [{ type: 'text', text: projectText }] : []), ...(page?.text ? [{ type: 'text', text: page.text }] : []), ...(fromFor(body, id) ? [{ type: 'text', text: fromFor(body, id) + (solo ? ASK_NOTE + (copyOf(id) ? COPY_NOTE : '') : '') }] : []), ...(rules ? [{ type: 'text', text: rules.text }] : []), ...(goalLine ? [] : again(body)), ...blocks(id, shared && fromFor(body, id) ? quoted(body.text) : body.text, images)];
       if (rules?.started) sending.set(id, rules.start);
       // result.usage is the turn's token counts (ACP PromptResponse); the usage view sums them, or counted (O190, ledger.mjs:
       // the reply's model_usage, compactions included) when the reply has it. origin: where a profile chat's turn ran (the
@@ -4192,7 +4232,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
       const dispatch = async () => {
         // The mark stays until here, past a writer that ended at once: a steer let through in between would pass this prompt.
-        let waited; try { waited = await ready; } finally { if (session.handing === turn) session.handing = null; }
+        let waited; try { waited = await ready; page = await paged; } finally { if (session.handing === turn) session.handing = null; }
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
         // await from it to the prompt, so a toggle is either seen here or reaches the agent after the prompt.
         if (session.setWaits) await settled(session);
@@ -4217,6 +4257,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
         const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
         const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
+        if (page) { pages.sent(id, page.keep); pageSent = !!(page.text || projectText); }
         return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
       };
       dispatch().then(
@@ -4243,6 +4284,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
           if (handedOver && !handoverDue(id) && agentKey(row(id)?.provider, profileOf(id)) === handedTo) oweHandover(id); // nor the handover, unless the chat was switched again
           if (session.turn === turn && !ended) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
+          if (pageSent) pages.lost(id);
           if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
           if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {
@@ -4370,11 +4412,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       stillAuthorized();
       flushChunks(id); // before BEGIN: a rollback of this edit must not take the chat's held text along
       db.exec('BEGIN');
-      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
+      try { setResuming(id, resumingOf(id).map((i) => (i.queued === item.id ? { ...i, body: { ...i.body, text, typed: undefined, macro: undefined } } : i))); appendEvent(id, 'held-text', { id: item.id, text, ...(goal && session.held.includes(item) && { when: 'queue' }), ...(ID.test(op ?? '') && { op }) }); db.exec('COMMIT'); }
       catch (error) { db.exec('ROLLBACK'); console.error(JSON.stringify({ event: 'P9_LEDGER_FAILED', conversation: id, type: 'held-text', error: String(error.code ?? error.message).slice(0, 200) })); ledgerFailed(error); return refused(500, 'not-saved'); }
       // The words are now the editor's, the place in the queue still its sender's: either one signed out or revoked, it is not sent.
       const sender = item.allowed, editor = captureAuthority(); item.allowed = () => sender() && editor();
-      item.body.text = text; delete item.body.macro; // U11: edited, it is no longer its macro's text
+      item.body.text = text; delete item.body.typed; delete item.body.macro; // U11: edited, it is no longer its macro's text
       const steered = goal ? session.held.indexOf(item) : -1;
       if (steered >= 0) { session.held.splice(steered, 1); session.queued.unshift(item); }
       wakeAll('held-text', id);
@@ -4912,6 +4954,46 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // Settings > Chats: the notes every chat keeps, their switch and the instructions as sent.
     notesSetting: () => chatNotes.setting(),
     setNotes: (body) => (chatNotes.save(body) ? chatNotes.setting() : refused(400, 'request-refused')),
+    // Settings > Chats and the Library: the user's rules for every chat, what P9 learned, and whether it learns. lines: what
+    // P9 puts round all of it, as sent.
+    memorySetting: () => ({ learn: pages.learn(), text: projects.everyChat() ?? '', max: projects.maxInstructions, notes: chatNotes.on(), lines: Object.values(FRAMES).map((line) => line + (line.endsWith(']') ? '' : ' ... ]')),
+      rules: projectMemory.rules().map(({ chats, ...rule }) => ({ ...rule, chats: chats.length, from: chats.map(titled).filter(Boolean).slice(-5) })) }),
+    // { learn }, { text }, { rule: its key, words (null: deleted) } or { rule, mine: true }: into the user's own rules.
+    async setMemory(body) {
+      const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
+      let out = null;
+      if (keys === 'learn') out = pages.setLearn(body.learn) ? null : refused(400, 'request-refused');
+      else if (keys === 'text') out = projects.setEveryChat(body.text);
+      else if (keys === 'mine,rule' && body.mine === true) {
+        const rule = projectMemory.rules().find((r) => r.key === body.rule);
+        if (!rule) return refused(404, 'unknown-rule');
+        out = await projects.addRule(rule.project === 'every' ? null : rule.project, rule.words);
+        if (!out.error) pages.setRule(rule.key, null);
+      } else if (keys === 'rule,words' && typeof body.rule === 'string' && (body.words === null || (typeof body.words === 'string' && body.words.length <= 2000))) {
+        const why = pages.setRule(body.rule, body.words === null ? null : body.words.trim());
+        if (why) out = refused(why === 'unknown-rule' ? 404 : 400, why);
+      } else out = refused(400, 'request-refused');
+      return out?.error ? out : { status: 200, ...api.memorySetting() };
+    },
+    // What a project's page holds that the user can change; and every idea, for the Library.
+    async projectMemory(id) {
+      if (!await projects.record(id)) return refused(404, 'unknown-project');
+      const lines = (kind) => projectMemory.list(id, kind).map(({ key, project, kind: _, date, ...line }) => ({ ...line, from: line.chat && titled(line.chat) }));
+      return { status: 200, on: chatNotes.on(), decisions: lines('decision'), ideas: lines('idea') };
+    },
+    ideas: () => ({ status: 200, on: chatNotes.on(), ideas: projectMemory.ideas().map((idea) => ({ ...idea, from: idea.chat && titled(idea.chat) })) }),
+    // { line, words }: a page's line changed, words null: removed. { idea, project }: one the user typed.
+    async setLines(body) {
+      const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
+      let out = { error: 'request-refused' };
+      if (keys === 'line,words' && typeof body.line === 'string' && (body.words === null || typeof body.words === 'string')) out = pages.setLine(body.line, body.words);
+      else if (keys === 'idea,project' && typeof body.idea === 'string') {
+        if (body.project !== null && !await projects.record(body.project)) return refused(404, 'unknown-project');
+        stillAuthorized();
+        out = pages.addIdea(body.project, body.idea);
+      }
+      return out.error ? refused(out.error === 'unknown-line' ? 404 : 400, out.error) : { status: 200 };
+    },
     // Which prompt the open front chat has: 'current' (the saved one), 'old', 'waiting' (a reload is on), 'next' (it is not
     // running, so its next message starts it on the saved one); null: none is open.
     frontPrompt() {

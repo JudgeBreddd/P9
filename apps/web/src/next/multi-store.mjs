@@ -17,14 +17,21 @@ export function attachMultiMachine(primaryStore, primaryChat, transportOrOpts) {
   const catalog = createMachineCatalog({ primaryChat, transportFor }).start();
   setActiveCatalog(catalog);
   void syncLinkedPeers(catalog, primaryChat, { isDesktop: !!opts.isDesktop });
-  return createMultiStore(primaryStore, catalog);
+  // Asked again at each use, so a machine unlinked since (here or there) is known: true, false, or null when this page's
+  // own P9 does not say.
+  const linked = async (id) => {
+    const res = await Promise.resolve(primaryChat(opts.isDesktop ? 'machineLink' : 'machinePeer', {})).catch(() => null);
+    const list = res?.status === 200 && (opts.isDesktop ? res.body?.links : res.body?.peers);
+    return Array.isArray(list) ? list.some((m) => m?.machineId === id) : null;
+  };
+  return createMultiStore(primaryStore, catalog, { linked });
 }
 
 const STORE_HOOKS = ['onPutBack', 'onReplaced', 'onAskInputs', 'onOpenPreview', 'onPickRemote'];
 
 const makeHookMap = () => new Map(STORE_HOOKS.map((k) => [k, new Map()]));
 
-export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, createStore = createLiveStore } = {}) {
+export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, linked = async () => false, createStore = createLiveStore } = {}) {
   const listeners = new Set();
   const secondaries = new Map(); // machineId -> { store, unsub, hookUnsubs }
   const hookFns = Object.fromEntries(STORE_HOOKS.map((k) => [k, new Set()]));
@@ -359,6 +366,20 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       activeOwner = owner;
       emit();
       return st.reveal(chatId, cursor);
+    },
+    // A file linked in a chat of another machine: read, shown or saved there (action: fileRead, fileImage, fileSave), and
+    // nowhere else. The machine is the chat's own when the file was opened; never this page's or the open chat's instead.
+    async chatFile(chatId, machineId, action, body) {
+      const no = (status, error) => ({ status, body: { error } });
+      if (!['fileRead', 'fileImage', 'fileSave'].includes(action) || !machineId || machineId === primaryId()) return no(400, 'request-refused');
+      const link = catalog.get(machineId) ? await linked(machineId) : false;
+      if (link === null) return no(503, 'link-unknown');
+      if (!link) return no(401, 'not-linked');
+      const st = secondaries.get(machineId)?.store;
+      if (!st) return no(503, 'daemon-unavailable');
+      const owner = findChatOwner(chatId);
+      if (owner && owner !== machineId) return no(400, 'chat-moved');
+      return st.chatCall(chatId, action, body);
     },
     answerAsk(askId, text, via) {
       return resolveAskStore(askId).answerAsk(askId, text, via);

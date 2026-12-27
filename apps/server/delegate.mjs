@@ -1,17 +1,18 @@
 // A7 Delegate: the P9 MCP tools that let one chat's agent start and steer other chats (SECURITY.md § Delegate).
 // The chat that calls open_chat is the parent, the chats it starts are its workers, the group is a sprint.
 // Everything here goes through chat.mjs's own create, prompt, stop and answer, so a worker is an ordinary chat.
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { createFile } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
 import { runGit } from './git-program.mjs';
 import { authority, captureAuthority } from './authority.mjs';
 import { card } from './artifacts.mjs';
+const exec = promisify(execFile);
 import { WORKER } from './worker-folders.mjs';
 import { LINK_ROUNDS } from './links.mjs';
 import { createAsks, NONE, QUESTION_MAX, OPTION_MAX, OPTIONS_MAX, WHY_MAX, OPEN_MAX, CHOICE_MAX, MINUTES, MINUTES_MAX } from './asks.mjs';
@@ -255,7 +256,7 @@ export const unsettled = (info) => {
 };
 
 // prState(repo, number): a PR's state on GitHub ('open', 'closed' or 'merged'), null when it cannot be read; tests pass their own.
-const ghPr = (repo, number) => promisify(execFile)('gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', 'if .merged then "merged" else .state end'], { timeout: 20_000, windowsHide: true, env: { ...childEnv(), GH_PROMPT_DISABLED: '1' } })
+const ghPr = (repo, number) => exec('gh', ['api', `repos/${repo}/pulls/${number}`, '--jq', 'if .merged then "merged" else .state end'], { timeout: 20_000, windowsHide: true, env: { ...childEnv(), GH_PROMPT_DISABLED: '1' } })
   .then((r) => r.stdout.trim(), () => null);
 // P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;

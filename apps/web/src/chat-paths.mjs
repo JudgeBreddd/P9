@@ -71,13 +71,13 @@ export function openFilesAt(outer, folder) {
 // workspace (Unrestricted mode, no rel) opens by its real path; the daemon checks the mode again at each read and save.
 // A click asks again (the file may have gone since the reply), then opens what is there now.
 // A click on a path link asks the daemon again, since the file may have gone since the reply: the found entry while it is
-// still the kind the reply named, 'gone' (the link drops) or null (no answer). missWords: the toast for the last two.
+// still the kind the reply named, 'gone' (the link drops) or null (no answer). missWords: the toast for the last two; where: the machine asked, by its name.
 export async function askAgain(id, text) {
   const was = pathFound(id, text), now = await pathAsk.ask(id, [text]).catch(() => null), f = now?.[0];
   if (!now) return null;
   return f && pathAsk.usable(f) && f.type === was?.type ? f : (pathGone(id, text), 'gone');
 }
-export const missWords = (text, miss) => miss ? text + ' is not there any more.' : 'P9 did not answer, so ' + text + ' did not open.';
+export const missWords = (text, miss, where) => miss ? text + (where ? ' is not on ' + where + ' any more.' : ' is not there any more.') : (where || 'P9') + ' did not answer, so ' + text + ' did not open.';
 // A pdf or any other kind, sent to main (p9:open-found); both screens. Null once it opened, else the toast's words.
 // toast: a big file on a remote's server is copied here first, so say so when it takes a while, and nobody clicks again.
 // Only on a remote (main's p9:server names a host), asked once the open is slow: a slow open here copies nothing.

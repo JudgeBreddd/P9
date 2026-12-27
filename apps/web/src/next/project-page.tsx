@@ -581,7 +581,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
 
           {skills && <React.Suspense fallback={null}><ProjectSkills id={id} api={skills} initial={p.skills} scope="this project" /></React.Suspense>}
 
-          {lib && <React.Suspense fallback={null}><ProjectItems lib={lib} project={p} tab="schedules" /><ProjectItems lib={lib} project={p} tab="macros" /></React.Suspense>}
+          {lib && <React.Suspense fallback={null}><ProjectItems lib={lib} project={p} tab="decisions" /><ProjectItems lib={lib} project={p} tab="pageIdeas" /><ProjectItems lib={lib} project={p} tab="schedules" /><ProjectItems lib={lib} project={p} tab="macros" /></React.Suspense>}
 
           <section aria-labelledby="pj-chats" className="flex flex-col gap-1">
             <h2 id="pj-chats" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">

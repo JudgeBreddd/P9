@@ -6,12 +6,13 @@
 // "new folder somewhere else". A chat's project is the conversations.project column, set only by the user.
 import { remoteOk } from './worker-folders.mjs';
 import { link, lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from 'node:fs/promises';
-import { renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { createDirectory, lockedName } from '../../packages/files/index.mjs';
 import { MARKED, hashOf, isPlan, seenKey, writerKey } from './sprint-files.mjs';
 import { stillAuthorized } from './authority.mjs';
+import { info, place } from './chat-notes.mjs';
 import { MAX_LISTED, NAME, card, drop, listIn, onOf, publish, stage, walk } from './skills.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -61,7 +62,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 // settled (U11 hooks): called with a chat just archived, for its settle macro; restored, with one brought back; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, restored, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {} }) {
+export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, restored, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {}, dropped = () => {}, everyOn = () => true }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -88,7 +89,11 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   }
   const instructions = (id) => readFile(path.join(folderOf(id), 'instructions.md'), 'utf8').catch(() => '');
   // changed: a window reading the projects reads them again (a rename shows without a reload).
-  const save = async (value) => { await replace(path.join(folderOf(value.id), 'project.json'), JSON.stringify(value, null, 2) + '\n'); changed(); };
+  const save = async (value) => { await replace(path.join(folderOf(value.id), 'project.json'), JSON.stringify(value, null, 2) + '\n'); changed(value.id); };
+  // The user's instructions for every chat, in a project or not: instructions.md beside the projects' folders.
+  const everyFile = home && path.join(home, 'instructions.md');
+  // null: none was ever written (or something else has its name).
+  const everyChat = () => { try { return home && info(everyFile)?.isFile() ? readFileSync(everyFile, 'utf8') : null; } catch { return null; } };
   async function files(id) {
     const names = await readdir(filesOf(id)).catch(() => []);
     const out = [];
@@ -271,6 +276,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
           catch (error) { throw Object.assign(new Error('folder'), { reply: refused(error.code === 'EEXIST' ? 409 : 400, error.code === 'EEXIST' ? 'folder-exists' : 'folder-refused') }); }
         }
       } catch (error) {
+        dropped(id); // no page is written into it any more
         await rm(folderOf(id), { recursive: true, force: true });
         if (error.reply) return error.reply;
         throw error;
@@ -320,6 +326,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!value) return refused(404, 'unknown-project');
       if (!only(body, [])) return refused(400, 'request-refused');
       const moved = [];
+      dropped(id); // its lines go first, so no chat takes them along
       for (const { id: chat } of db.prepare('SELECT id FROM conversations WHERE project = ?').all(id)) {
         await chats.move(chat, { project: null });
         moved.push(chat);
@@ -501,6 +508,32 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     closed,
     recordClose: (sprint, value) => { db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('sprint-close:' + sprint, JSON.stringify(value)); },
     record,
+    records: async () => (await Promise.all((home ? await readdir(home).catch(() => []) : []).map(record))).filter(Boolean),
+    everyChat,
+    maxInstructions: MAX_INSTRUCTIONS,
+    setEveryChat(value) {
+      if (!home) return refused(503, 'projects-unavailable');
+      if (!text(value, MAX_INSTRUCTIONS)) return refused(400, 'request-refused');
+      if (!info(home)) mkdirSync(home, { recursive: true, mode: 0o700 });
+      if (!info(home).isDirectory()) return refused(409, 'projects-unavailable');
+      place(everyFile, value);
+      return { status: 200 };
+    },
+    // One line more in the user's own rules: a project's, or those for every chat (id null).
+    async addRule(id, line) {
+      const longer = (was) => (was?.trim() ? was.trimEnd() + '\n' : '') + line + '\n', fits = (value) => value.length <= MAX_INSTRUCTIONS;
+      if (id === null) { const next = longer(everyChat()); return fits(next) ? store.setEveryChat(next) : refused(409, 'rules-full'); }
+      return locked(id, async () => {
+        const value = await record(id);
+        if (!value) return refused(404, 'unknown-project');
+        const next = longer(await instructions(id));
+        if (!fits(next)) return refused(409, 'rules-full');
+        stillAuthorized();
+        await replace(path.join(folderOf(id), 'instructions.md'), next);
+        changed(id);
+        return { status: 200 };
+      });
+    },
     lock,
     startFolder,
     filesStart,
@@ -511,16 +544,18 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // The work folder's AGENTS.md or CLAUDE.md is the agent's to read; nothing here opens it.
     // And the skills on for it (skillsFor), name and description only, from the on record (never the skill's own
     // file, which may have changed since it was switched on); the agent reads one with read_skill. A chat outside a
-    // project gets a note only when all-chats skills are on.
+    // project gets a note only when all-chats skills are on, or the user wrote instructions for every chat.
     async note(conversation) {
-      const value = conversation.project ? await record(conversation.project) : null, skills = await skillsFor(conversation);
-      if (!value && !skills.length) return null;
+      const value = conversation.project ? await record(conversation.project) : null, skills = await skillsFor(conversation), every = everyOn() ? (everyChat() ?? '').trim() : '';
       const said = value ? (await instructions(value.id)).trim() : '', added = value ? await files(value.id) : [];
-      const body = (said ? '\nProject instructions:\n' + said + '\n' : '')
+      const body = (every ? '\nThe user\'s instructions for every chat:\n' + every + '\n' : '') + (said ? '\nProject instructions:\n' + said + '\n' : '')
         + (added.length ? '\nFiles added to this project:\n' + added.map((file) => '- ' + path.join(filesOf(value.id), file.name)).join('\n') + '\n' : '')
         + (skills.length ? '\nSkills (read one with the read_skill tool when the work calls for it):\n' + skills.map((s) => '- ' + s.name + ': ' + s.description).join('\n') + '\n' : '');
-      const hash = createHash('sha256').update((value?.id ?? '') + '\n' + body).digest('hex');
-      return { hash, text: body ? (value ? `[P9: this chat is in the project "${value.name}".\n` : '[P9: skills for this chat.\n') + body + ']\n\n' : null };
+      // Nothing to send: no hash, so a chat that was sent something is told it no longer holds (chat.mjs prompt).
+      const hash = body && createHash('sha256').update((value?.id ?? '') + '\n' + body).digest('hex');
+      // blank: what an older P9 kept for a project with nothing to send.
+      const blank = value && createHash('sha256').update(value.id + '\n').digest('hex');
+      return { hash, blank, text: body ? (value ? `[P9: this chat is in the project "${value.name}".\n` : every ? '[P9: for this chat.\n' : '[P9: skills for this chat.\n') + body + ']\n\n' : null };
     },
   };
 
@@ -533,8 +568,9 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['project']) || (body.project !== null && (typeof body.project !== 'string' || !ID.test(body.project)))) return refused(400, 'request-refused');
       if (body.project !== null && !await record(body.project)) return refused(404, 'unknown-project');
+      const was = row(id).project ?? null;
       db.prepare('UPDATE conversations SET project = ? WHERE id = ?').run(body.project, id);
-      moved?.(id);
+      moved?.(id, was, body.project);
       emit(id, 'project', { project: body.project });
       return { status: 200, project: body.project };
     },
