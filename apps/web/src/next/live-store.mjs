@@ -371,7 +371,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // up. boot: the daemon's start its feed last named; down: what was
   // said about it going away ('closing' or 'lost'), and fails: polls failed in a row.
   let boot = null, down = null, fails = 0, memory = null;
-  const tell = n => { import('./say').then(({ say }) => say(n), () => {}); };
+  let formatNotice = n => n;
+  const tell = n => { n = formatNotice(n); import('./say').then(({ say }) => say(n), () => {}); };
   // The unused-chats check's quiet line in the bell (archive-notice.ts).
   const archive = fn => { import('./archive-notice').then(fn, () => {}); };
   // Its read goes straight through the desktop bridge, or a phone's own calls, with an empty body (an op would make it a save).
@@ -603,7 +604,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -1377,6 +1378,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The bell's x and Dismiss all: one chat a call (multi-store.mjs routes it by the id), drawn once for them all.
     dismissUnseen(id) { mark(id); if (!clearing) { clearing = true; queueMicrotask(() => { clearing = false; emit(); }); } },
     setDrawn(fn) { isDrawn = fn; },
+    setNoticeFormatter(fn) { formatNotice = fn; },
     // A chat in split view's right pane: the store as that pane sees it, its history read. A chat it opens (pick) replaces
     // the pane's, not the open chat. Its state leaves the Workspace card out: the card is the open chat's.
     view(id, pick) {
