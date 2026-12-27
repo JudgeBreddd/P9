@@ -204,6 +204,7 @@ const RUN = '"$HOME/.local/share/p9/run"';
 const MAC = 'if [ ! -e "$r/p9-foundation/desktop.json" ] && [ -e "$HOME/.p9/p9-foundation/desktop.json" ] && [ "$(uname -s)" = Darwin ]; then r="$HOME/.p9"; fi; ';
 const read = (up, mac = false) => 'r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; b=' + RUN + '; if [ ! -e "$r/p9-foundation/desktop.json" ] && [ -f "$b/background" ]; then r="$b";' + (up ? ' sh "$b/start" up >&2 || true;' : '') + ' fi; ' + (mac ? MAC : '')
   + 'printf "%s\\n" "$r"; if [ "$r" = "$b" ] && grep -qx slim=1 "$b/start" 2>/dev/null; then echo slim; fi; cat "$r/p9-foundation/desktop.json" 2>/dev/null; exit 0';
+// These two are the reads without the Mac part; the tests use them by name.
 export const READ = read(true), REREAD = read(false);
 
 // The machine menu's state for a saved remote that is not in use: is a P9 running there? It checks desktop.json exists, never
@@ -232,7 +233,7 @@ export const sshTarget = (host, ssh = 'ssh') => new Promise((resolve) => execFil
 // Where a host's forward lives: the same path on every reconnect, so main's state folder stays valid across a drop.
 export const serverFolder = (host, runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir()) => path.join(runtime, 'p9-server', host);
 
-function readServer(host, ssh, signal, script = READ) {
+function readServer(host, ssh, signal, script) {
   // 60 s: a background start waits up to 30 s for its daemon.
   return new Promise((resolve, reject) => sshCall(execFile, ssh, host, [...sshOptions(), host, script], { timeout: 60000, maxBuffer: 65536, signal }, (error, out, err) => {
     // No ssh program on this computer: said as such, not as an unreachable remote.
