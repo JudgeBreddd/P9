@@ -461,7 +461,7 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   const win = page.locator('[data-slot="settings-window"]');
   await win.locator('nav').getByRole('button', { name: 'Chat Focus', exact: true }).click();
   await win.locator('[data-slot="settings-front-prompt"][data-prompt="lane"]').click();
-  await page.locator('[data-slot="front-prompt-pop"] textarea').waitFor();
+  await page.getByRole('dialog', { name: 'Back lane prompt', exact: true }).locator('textarea').waitFor();
   await shot('capcom-prompt-popover');
   await page.keyboard.press('Escape');
   // An edit closed without Save is kept and said, over a reload of the page too; then saved, and taken by the open chat.
@@ -469,6 +469,7 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   await page.locator('[data-slot="front-prompt-pop"]').waitFor({ state: 'hidden' });
   await btn.click();
   await pop.locator('[data-has="current"]').waitFor();
+  assert.equal(await pop.locator('[data-slot="popover-title"]').innerText(), await btn.innerText());
   assert.equal(await pop.locator('[data-slot="front-prompt-machine"]').innerText(), `Saves on ${(await call(instance, '/front')).body.machine}, for the chats that run there.`);
   await pop.locator('textarea').fill('x'.repeat(20001));
   await pop.getByRole('alert').getByText('20,001 characters').waitFor();

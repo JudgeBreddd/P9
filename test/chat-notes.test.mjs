@@ -262,7 +262,10 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   await button.click();
   assert.equal(await pop.locator('textarea').inputValue(), NOTES_TEXT);
   assert.deepEqual(await pop.locator('li').allTextContents(), (await setting()).lines);
-  await shot('notes-text');
+  // Its heading names the popup; the text has a name of its own, so a screen reader does not say the heading twice.
+  await page.getByRole('dialog', { name: 'What every chat is told', exact: true }).getByRole('textbox', { name: 'Text', exact: true }).waitFor();
+  const shown = async () => { const { width, height } = page.viewportSize(); for (const part of ['[data-slot="popover-title"]', '[data-slot="front-prompt-machine"]', 'textarea', '[data-slot="front-prompt-reset"]', '[data-slot="front-prompt-save"]']) { const b = await pop.locator(part).boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height, `off screen: ${part} ${JSON.stringify(b)}`); } };
+  await shown(); await shot('notes-text');
   await pop.locator('textarea').fill('Keep notes.');
   await pop.getByRole('alert').waitFor();
   assert.ok(await pop.locator('[data-slot="front-prompt-save"]').isDisabled());
@@ -279,7 +282,7 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   const box = await pop.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, JSON.stringify(box));
   assert.ok(Math.abs(box.x - (390 - box.x - box.width)) <= 1, 'centred: ' + JSON.stringify(box));
-  await shot('notes-phone-text');
+  await shown(); await shot('notes-phone-text');
   const last = await pop.locator('[data-slot="front-prompt-save"]').boundingBox();
   assert.ok(last.y + last.height <= box.y + box.height, 'Save shows without scrolling');
   await pop.getByRole('button', { name: 'Close' }).click(); await pop.waitFor({ state: 'hidden' });
