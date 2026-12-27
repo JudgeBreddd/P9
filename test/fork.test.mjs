@@ -2,6 +2,7 @@
 // in forks/ and says them back on 'recall', so a test sees what the forked session really holds.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,6 +76,27 @@ test('fork at an earlier reply: the new chat shows the history up to it, its age
   assert.equal(text(await turn(instance, fork, 'recall')), 'recall:plum,recall', 'and later starts are its own session');
   assert.deepEqual((await events(instance, id)).map((e) => e.cursor), before.map((e) => e.cursor), 'the original has no new event');
   assert.equal(text(await turn(instance, id, 'recall')), 'recall:plum,kite', 'and its agent still holds everything');
+});
+
+test('a fork keeps the outside repository identity and refuses a replacement folder', { timeout: 120000 }, async (t) => {
+  const { instance, id, first } = await chat(t);
+  const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(instance.directory, 'outside-repo-')));
+  const init = () => execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  init();
+  const chosen = { path: repo, chat: id, use: 'repo' };
+  const checked = await call(instance, '/chat-folder', 'POST', { ...chosen, check: true });
+  assert.equal(checked.status, 200, checked.text);
+  const approved = await call(instance, '/chat-folder', 'POST', { ...chosen, token: checked.body.token });
+  assert.equal(approved.status, 200, approved.text);
+  assert.equal((await call(instance, `/chat/${id}/repo`, 'POST', { folder: repo })).status, 200);
+  const fork = await call(instance, `/chat/${id}/fork`, 'POST', { at: first.cursor });
+  assert.equal(fork.status, 201, fork.text);
+  const git = `/chat/${fork.body.conversation}/git`;
+  assert.equal((await call(instance, git)).status, 200);
+  fs.renameSync(repo, repo + '-previous');
+  init();
+  const replaced = await call(instance, git);
+  assert.deepEqual([replaced.status, replaced.body.error], [409, 'folder-unavailable']);
 });
 
 test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, async (t) => {

@@ -2787,8 +2787,8 @@ stop; what differs is below (`apps/server/script-jobs.mjs`).
   A later change to a macro's revision follows the same checks above, even if its job was created in Bypass.
 - **What the approval does not cover.** The files a macro runs or reads. A macro that calls `$HOME/bin/backup.sh` runs that
   file as it is on the day, and P9 does not notice a change to it; the approval and the job form name the files they can see in the text (`outsideFiles`, a hint: a name
-  built at run time is not seen). The folder is the project's work folder on the day of the run too: pointing the
-  project at another folder moves its jobs there and is not asked about again.
+  built at run time is not seen). A job keeps the folder it was approved for; if the project's folder changes, the job
+  pauses for review. An older approved job with no saved folder records the current folder when it next starts successfully.
 - **The run.** One at a time for each job: a run due while the last is going is skipped and listed as skipped. It has no
   terminal and nothing on its standard input, so `sudo` and the like fail instead of waiting for a password. It gets the
   allow-listed environment, with none of P9's keys. It is stopped, with everything still in its process group, at its time limit (60
@@ -2861,7 +2861,8 @@ answers whichever screen the window loaded (https or http only).
   approval and a matching identity); a gone or
   refused one answers 409 `folder-unavailable`, never the chat folder's repository in its place. Git runs from that folder's repository top folder
   (`git rev-parse --show-toplevel`), so a chat linked to a package inside a bigger repository lists and commits the same
-  repository paths. A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
+  repository paths. An outside repository saved before this update has no recorded folder identity and is checked without one.
+  A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
 - **Worktree folders.** `GET /chat/:id/git/worktrees` lists the chat
   repository's worktrees as `git worktree list --porcelain -z` gives them, each with the open (not archived) chats whose
   newest `folder` event lies in it (the deepest worktree wins). It runs no write. A worktree row's status read

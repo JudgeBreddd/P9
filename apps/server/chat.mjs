@@ -4979,7 +4979,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       flushChunks(id);
       const now = row(id), cut = now && (copy ?? forkPoint(now, body.at));
       if (!cut) { await projects.chats.delete(fork); return refused(409, 'fork-unavailable'); }
-      const repo = repoOf(id);
       const working = row(id).state === 'turn';
       // The agent that wrote the reply: the one the next switch left, when that reply is older than a switch.
       const old = cut.through <= switchedAt(id) ? JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'switched' AND cursor > ? ORDER BY cursor LIMIT 1").get(id, cut.through)?.data ?? 'null') : null;
@@ -4991,7 +4990,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (old) for (const type of ['config', 'mode']) { db.prepare('DELETE FROM events WHERE conversation = ? AND type = ?').run(fork, type); const now = lastOf(id, type); if (now) ledger.append(fork, type, now); }
         const since = db.prepare('SELECT MAX(cursor) AS c FROM events WHERE conversation = ?').get(fork).c;
         db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: now.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }), ...(cut.step && { step: cut.step }), ...(cut.history && { history: true }), text, since }));
-        if (repo) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('repo:' + fork, repo);
+        const copyRepo = db.prepare('INSERT INTO prefs (key, value) SELECT ?, value FROM prefs WHERE key = ?');
+        for (const key of ['repo:', 'outside-repo:']) copyRepo.run(key + fork, key + id);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
       if (!copy) {
@@ -5454,7 +5454,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { status: 200, on: body.on };
     },
     // The chat's git repository folder (prefs repo:<chat>; the person's, from the desktop or a phone): { folder } checked like a chat's folder
-    // (workspace-relative, or absolute in Unrestricted mode), or { folder: null } for the chat's own folder again. A running
+    // (workspace-relative, or an approved absolute folder), or { folder: null } for the chat's own folder again. A running
     // agent is told with its next message; a new start is given the folder (startAgent).
     async setRepo(id, body, device = '') {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
