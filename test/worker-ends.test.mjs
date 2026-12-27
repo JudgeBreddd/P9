@@ -21,7 +21,8 @@ dns.lookup = (h, o, done) => h === 'good.example.com' ? done(null, [{ address: '
 net.connect = (o, ...rest) => o?.host === 'checked.invalid' ? connect({ host: '127.0.0.1', port: +process.env.T_HTTPS }) : connect(o, ...rest);
 app.on('session-created', (s) => s.setCertificateVerifyProc((_r, done) => done(0)));
 const say = (o) => process.stdout.write('HOOK ' + JSON.stringify(o) + '\n');
-const until = async (fn, what) => { for (let i = 0; i < 300; i++) { const v = await Promise.resolve().then(fn).catch(() => 0); if (v) return v; await sleep(100); } throw new Error('no ' + what); };
+// Each try has a limit: what is asked of a window that is going away is never answered.
+const until = async (fn, what) => { for (const to = Date.now() + 30000; Date.now() < to; ) { const v = await Promise.race([Promise.resolve().then(fn).catch(() => 0), sleep(5000)]); if (v) return v; await sleep(100); } throw new Error('no ' + what); };
 const win = () => BrowserWindow.getAllWindows()[0], js = (c) => win().webContents.executeJavaScript(c, true);
 const URLS = { preview: process.env.T_HTTP, web: 'https://good.example.com/' }, at = { visible: true, x: 40, y: 60, width: 300, height: 200 };
 const ready = () => until(() => js("!!window.p9?.webPage && [...document.querySelectorAll('button')].some((b) => /Settings/.test(b.ariaLabel || b.textContent))"), 'window');
@@ -32,7 +33,7 @@ const open = async (kind) => {
   return w;
 };
 const end = (kind) => js(kind === 'web' ? 'window.p9.webPage({ end: true })' : 'window.p9.preview({ url: null })');
-const ends = { closed: end, reload: () => win().webContents.reload(), 'window crash': () => win().webContents.forcefullyCrashRenderer(), 'page crash': async (kind, w) => { w.forcefullyCrashRenderer(); await sleep(300); await end(kind); } };
+const ends = { closed: end, reload: () => win().webContents.reload(), 'window crash': () => { const w = win().webContents, gone = new Promise((r) => w.once('render-process-gone', r)); w.forcefullyCrashRenderer(); return gone; }, 'page crash': async (kind, w) => { w.forcefullyCrashRenderer(); await sleep(300); await end(kind); } };
 // Counts what is still asked of the proxy's port once the proxy has closed.
 const taker = (port) => new Promise((done, fail) => { const t = { hits: 0 }; t.server = net.createServer((s) => { t.hits++; s.on('error', () => {}).destroy(); }).on('error', fail).listen(port, '127.0.0.1', () => done(t)); });
 app.whenReady().then(async () => { try {
@@ -43,7 +44,9 @@ app.whenReady().then(async () => { try {
   for (const kind of ['preview', 'web']) for (const how of Object.keys(ends)) {
     const w = await open(kind), s = w.session, port = +(await s.resolveProxy(URLS.web)).split(':')[1], running = () => Object.keys(s.serviceWorkers.getAllRunning()).length;
     say({ kind, how, at: 'open' }); await sleep(1000); say({ kind, how, at: 'end', running: running() });
-    const from = Date.now(), ending = ends[how](kind, w); let t = null, early = null, ms = 0;
+    // A crashed window is gone only once its crash is written down, which can take seconds: its page ends from then.
+    const ending = ends[how](kind, w); if (how === 'window crash') await ending;
+    const from = Date.now(); let t = null, early = null, ms = 0;
     for (const to = Date.now() + 10000; port && !t; ) { t = await taker(port).catch(() => null); if (t) { early = running(); ms = Date.now() - from; } else if (Date.now() > to) throw new Error('the port is never free'); else await sleep(1); }
     await ending;
     await sleep(1000); say({ kind, how, at: 'ended' }); await sleep(2000);
@@ -61,13 +64,14 @@ test('a page\'s service worker ends with it: closed, window reloaded, a crash, t
   for (const s of [plain, site]) { await new Promise((r) => s.listen(0, '127.0.0.1', r)); t.after(() => { s.closeAllConnections(); s.close(); }); }
   await writeFile(path.join(dir, 'hook.cjs'), HOOK);
   const instance = await daemon(t), electron = createRequire(import.meta.url)('electron'); t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  let was = 0, error, step = 'its start'; const got = {};
   const run = (last, hear) => new Promise((done) => {
     const env = { ...process.env, P9_NEXT: '1', T_HTTP: `http://localhost:${plain.address().port}/`, T_HTTPS: String(site.address().port), T_LAST: last }; delete env.ELECTRON_RUN_AS_NODE;
     const p = spawn(electron, ['-r', path.join(dir, 'hook.cjs'), path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile' + last)], { env, stdio: ['pipe', 'pipe', 'inherit'] });
-    let rest = ''; p.stdout.on('data', (d) => { const l = (rest + d).split('\n'); rest = l.pop(); for (const x of l) if (x.startsWith('HOOK ')) hear(JSON.parse(x.slice(5)), p); });
-    p.on('exit', () => done()); t.after(() => p.kill('SIGKILL'));
+    let rest = ''; p.stdout.on('data', (d) => { const l = (rest + d).split('\n'); rest = l.pop(); for (const x of l) if (x.startsWith('HOOK ')) hear(step = JSON.parse(x.slice(5)), p); });
+    const cap = setTimeout(() => { error ??= 'stopped after ' + JSON.stringify(step); p.kill('SIGKILL'); }, 150000);
+    p.on('exit', () => { clearTimeout(cap); done(); }); t.after(() => p.kill('SIGKILL'));
   });
-  let was = 0, error; const got = {};
   await run('', (m) => {
     if (m.error) { error = m.error; return; }
     const g = got[`${m.kind}, ${m.how}`] ??= {};
