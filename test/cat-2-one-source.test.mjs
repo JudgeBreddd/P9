@@ -193,3 +193,10 @@ test('review: settings exports no legacy combined safety switch', () => {
     assert.equal(Object.hasOwn(security, legacy), false, legacy);
   assert.equal(Object.hasOwn(security.SECURITY, 'unrestricted'), false);
 });
+
+test('review: the three outside transfer warnings use the checked folder copy', async () => {
+  const native = await readFile(path.join(root, 'apps/desktop/send-ipc.mjs'), 'utf8');
+  const linked = await readFile(path.join(root, 'apps/web/src/next/carry-ui.tsx'), 'utf8');
+  assert.equal(native.match(/wideFolderWarning\(/g)?.length, 2, 'native move and transfer use the shared warning');
+  assert.equal(linked.match(/wideFolderWarning\(/g)?.length, 1, 'linked move uses the shared warning');
+});

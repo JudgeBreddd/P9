@@ -76,7 +76,10 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
         if (preview.status !== 200 || !preview.body.already && (!preview.body.token || transferTicket && !preview.body.approved)) {
           folderResult = await settle(false, 'The remote could not confirm ' + manifest.folder + '. Pick a workspace folder or update P9 on the remote.');
         } else if (preview.body.token) {
-          if (signal?.aborted || !manifest.bypassFolderReview && !preview.body.approved && !await confirmFolder(preview.body))
+          const answer = signal?.aborted ? false : manifest.bypassFolderReview || preview.body.approved || await confirmFolder(preview.body);
+          if (answer === 'pick-folder')
+            folderResult = await settle(false, 'The chat stays here. Choose a narrower destination in Send to remote.', { cancelled: true });
+          else if (answer !== true)
             folderResult = await settle(false, CANCELLED, { cancelled: true });
           else {
             manifest.folder = preview.body.folder;

@@ -357,7 +357,7 @@ export function createMove({ db, ledger, chatNotes, workspace, ownership, row, e
           stillAuthorized();
           folderReviews.set(key, { ...outside, token, until: now + FOLDER_REVIEW_MS });
           const approved = !device && body.transferTicket && await transferApproved(folder, body.transferTicket, id);
-          return { status: 200, folder, wide: outside.wide, machine: os.hostname(), token, ...(approved && { approved: true }) };
+          return { status: 200, folder, wide: outside.wide, wideKind: outside.wideKind, machine: os.hostname(), token, ...(approved && { approved: true }) };
         }
         const saved = folderReviews.get(key);
         if (!saved || saved.token !== body.folderToken || saved.until <= Date.now() || saved.folder !== folder || saved.identity !== outside.identity)

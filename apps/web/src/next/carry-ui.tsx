@@ -4,6 +4,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { carry, carrying, keepHere } from "./carry.mjs"
+import { wideFolderWarning } from "../../../desktop/dev-folder.mjs"
 
 type Call = (action: string, body: object) => Promise<{ status: number; body: any }>
 type Machine = { id: string; name: string; status: string }
@@ -17,21 +18,22 @@ const size = (n: number) => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " 
 const isPhone = () => !!document.querySelector('meta[name="p9-remote"]')
 const useLive = (id: string) => React.useSyncExternalStore(carrying.subscribe, () => carrying.get(id))
 const homeOf = (m: Machines, chat: CarryChat) => chat.machineId ?? m.primary().id
-type Destination = { folder: string; wide: boolean; machine: string }
-type ApproveFolder = (folder: Destination, signal?: AbortSignal) => Promise<boolean>
+type Destination = { folder: string; wide: boolean; wideKind?: string | null; machine: string }
+type Decision = boolean | "pick-folder"
+type ApproveFolder = (folder: Destination, signal?: AbortSignal) => Promise<Decision>
 const send = (m: Machines, chat: CarryChat, target: { id: string; name: string }, confirmFolder: ApproveFolder) => {
   const from = m.transportOf(homeOf(m, chat)), to = m.transportOf(target.id)
   return from && to ? carrying.run(chat.id, target.name, (o) => carry({ from, to, id: chat.id, target, confirmFolder, ...o })) : null
 }
 
 function useDestinationReview() {
-  const [ask, setAsk] = React.useState<(Destination & { done: (yes: boolean) => void }) | null>(null)
-  const pending = React.useRef<((yes: boolean) => void) | undefined>(undefined)
+  const [ask, setAsk] = React.useState<(Destination & { done: (answer: Decision) => void }) | null>(null)
+  const pending = React.useRef<((answer: Decision) => void) | undefined>(undefined)
   React.useEffect(() => () => pending.current?.(false), [])
   const review: ApproveFolder = (destination, signal) => new Promise((resolve) => {
     if (signal?.aborted) return resolve(false)
     const cancel = () => done(false)
-    const done = (yes: boolean) => {
+    const done = (yes: Decision) => {
       signal?.removeEventListener("abort", cancel)
       pending.current = undefined
       setAsk(null)
@@ -41,13 +43,15 @@ function useDestinationReview() {
     signal?.addEventListener("abort", cancel, { once: true })
     setAsk({ ...destination, done })
   })
+  const warning = ask?.wide && wideFolderWarning(ask.folder, ask.machine, ask.wideKind, true)
   return { review, prompt: ask && <Dialog open onOpenChange={(open) => { if (!open) ask.done(false) }}>
-    <DialogContent data-slot="move-folder-review" className={ask.wide ? "border-2! border-destructive" : undefined}>
-      <DialogTitle className={ask.wide ? "text-destructive" : undefined}>Open {ask.wide ? "all of " : ""}{ask.folder} on {ask.machine}?</DialogTitle>
-      <DialogDescription>{ask.wide ? "This lets the moved chat work throughout the folder. P9 file views hide protected files. Terminals and editor extensions have their own access." : "This folder is outside the destination workspace."}</DialogDescription>
+    <DialogContent data-slot="move-folder-review" showCloseButton={false} className={warning ? "sm:max-w-lg border-2! border-destructive" : undefined}>
+      <DialogTitle className={warning ? "wrap-anywhere text-destructive" : "wrap-anywhere"}>{warning ? warning.title : `Open ${ask.folder} on ${ask.machine}?`}</DialogTitle>
+      <DialogDescription className="whitespace-pre-line">{warning ? [warning.body, warning.volume, warning.risk].filter(Boolean).join("\n\n") : "This folder is outside the destination workspace."}</DialogDescription>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => ask.done(false)}>Cancel</Button>
-        <Button type="button" variant={ask.wide ? "destructive" : "default"} onClick={() => ask.done(true)}>Use this folder</Button>
+        <Button type="button" autoFocus variant="outline" onClick={() => ask.done(false)}>Cancel</Button>
+        {warning && <Button type="button" variant="outline" onClick={() => ask.done("pick-folder")}>Choose a folder instead</Button>}
+        <Button type="button" variant={warning ? "destructive" : "default"} className="h-auto min-h-8 whitespace-normal wrap-anywhere" onClick={() => ask.done(true)}>{warning ? warning.open : "Use this folder"}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog> }
@@ -79,7 +83,7 @@ export function CarryDialog({ store, chat, onClose }: { store: Store; chat: Carr
     setSaid(null)
     const out = await send(m, chat, target!, folder.review)
     if (!open.current) return // it went on in the strip; the user may be in another chat by now
-    if (!out || out.refused) setSaid(out?.message ?? "Could not reach both machines.")
+    if (!out || out.refused || out.kept) setSaid(out?.message ?? "Could not reach both machines.")
     else onClose(true)
   }
   const note = said ?? info?.no

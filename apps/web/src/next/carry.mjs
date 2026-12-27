@@ -74,7 +74,7 @@ async function finish({ from, id, move, name, pause }) {
 
 // tell(phase, sent, total): for drawing only. signal: Cancel, checked between calls, so a chat the other machine has taken
 // is never cancelled half way.
-/** @param {{ from: Call, to: Call, id: string, target: { id: string, name: string }, tell?: (phase: string, sent: number, total: number) => void, confirmFolder?: (folder: { folder: string, machine: string, wide: boolean }, signal?: AbortSignal) => Promise<boolean>, signal?: AbortSignal, syncWait?: number, pause?: number }} o @returns {Promise<Outcome>} */
+/** @param {{ from: Call, to: Call, id: string, target: { id: string, name: string }, tell?: (phase: string, sent: number, total: number) => void, confirmFolder?: (folder: { folder: string, machine: string, wide: boolean, wideKind?: string | null }, signal?: AbortSignal) => Promise<boolean | 'pick-folder'>, signal?: AbortSignal, syncWait?: number, pause?: number }} o @returns {Promise<Outcome>} */
 export async function carry(o) {
   /** @type {ReturnType<typeof setInterval> | undefined} */
   let beat;
@@ -122,7 +122,11 @@ async function carryOn({ from, to, id, target, tell = () => {}, confirmFolder, s
     if (unanswered(reviewed) || signal?.aborted) return giveUp(signal?.aborted ? CANCELLED : 'Could not check the destination folder on ' + name + '.');
     if (reviewed.status !== 200) return giveUp(words(name, reviewed.body));
     if (reviewed.body.token) {
-      if (!manifest.bypassFolderReview && !await confirmFolder?.(reviewed.body, signal)) return giveUp(CANCELLED);
+      if (!manifest.bypassFolderReview) {
+        const answer = await confirmFolder?.(reviewed.body, signal);
+        if (answer === 'pick-folder') return giveUp('The chat stays here. Use Send to remote on desktop to choose a different destination folder.');
+        if (answer !== true) return giveUp(CANCELLED);
+      }
       manifest.folder = reviewed.body.folder;
       manifest.folderToken = reviewed.body.token;
     } else if (!reviewed.body.already) return giveUp('Update P9 on ' + name + ' to confirm an outside folder, or use a workspace folder.');

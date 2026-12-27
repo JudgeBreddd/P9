@@ -2,6 +2,13 @@
 import { ipcMain, app, dialog } from 'electron';
 import { resolve as resolveXfer, overLimit, noAnswer, isFull, open as openXfer, planFolder, describe as describeXfer, runPlan } from './xfer.mjs';
 import { sendToServer } from './move.mjs';
+import { wideFolderWarning } from './dev-folder.mjs';
+
+const askWide = async (window, warning) => (await dialog.showMessageBox(window, {
+  type: 'error', title: warning.title, message: warning.title,
+  detail: [warning.body, warning.volume, warning.risk].filter(Boolean).join('\n\n'),
+  buttons: ['Cancel', 'Choose a folder instead', warning.open], defaultId: 0, cancelId: 0, noLink: true,
+})).response;
 import { randomUUID } from 'node:crypto';
 
 export function sendIpc(outer) {
@@ -44,12 +51,17 @@ export function sendIpc(outer) {
     sending.set(id, stop);
     if (files) xferBusy = true;
     const onProgress = move => { if (!outer.window.isDestroyed()) outer.window.webContents.send('p9:move', move); };
-    const confirmFolder = async ({ folder, wide, machine }) => (await dialog.showMessageBox(outer.window, {
-      type: wide ? 'error' : 'warning', message: 'Open ' + (wide ? 'all of ' : '') + folder + ' on ' + machine + '?',
-      detail: wide ? 'This lets the moved chat work throughout the folder. P9 file views hide protected files. Terminals and editor extensions have their own access.'
-        : 'This folder is outside the destination workspace.',
-      buttons: ['Cancel', 'Use this folder'], defaultId: 0, cancelId: 0, noLink: true,
-    })).response === 1;
+    const confirmFolder = async ({ folder, wide, wideKind, machine }) => {
+      if (wide) {
+        const answer = await askWide(outer.window, wideFolderWarning(folder, machine, wideKind, true));
+        return answer === 1 ? 'pick-folder' : answer === 2;
+      }
+      return (await dialog.showMessageBox(outer.window, {
+        type: 'warning', message: 'Open ' + folder + ' on ' + machine + '?',
+        detail: 'This folder is outside the destination workspace.',
+        buttons: ['Cancel', 'Use this folder'], defaultId: 0, cancelId: 0, noLink: true,
+      })).response === 1;
+    };
     try { return await sendToServer({ local: outer.localState, id, host: outer.serverLast, ssh: outer.sshCommand, onProgress, signal: stop.signal, files, to, transferTicket, confirmFolder }); }
     catch (error) { return { status: 503, body: { error: 'daemon-unavailable', message: noAnswer(error, outer.serverLast) } }; }
     finally { sending.delete(id); if (files) xferBusy = false; }
@@ -103,13 +115,18 @@ export function sendIpc(outer) {
     try {
       if (action === 'plan') {
         const confirmFolders = async (local, remote, to) => {
-          const wide = local.wide || remote?.wide;
+          for (const [side, target] of [['source', local], ['destination', remote]]) {
+            if (!target?.wide) continue;
+            const answer = await askWide(outer.window, wideFolderWarning(target.folder, target.machine, target.wideKind, side === 'destination' && Boolean(c)));
+            if (answer === 1) return side === 'destination' ? 'pick-folder' : 'pick-source';
+            if (answer !== 2) return false;
+          }
+          if (local.wide && remote?.wide) return true;
           return (await dialog.showMessageBox(outer.window, {
-            type: wide ? 'error' : 'warning',
-            message: wide ? 'Use these wide folders?' : 'Use these folders outside the workspace?',
+            type: 'warning',
+            message: 'Use these folders outside the workspace?',
             detail: local.folder + ' on ' + local.machine + '\n' + (remote ? remote.folder + ' on ' + remote.machine : (to || 'Workspace') + ' on ' + outer.serverLast)
-              + '\n\nP9 can copy files between these folders.' + (c ? ' The chat will open in the destination folder.' : '')
-              + (wide ? ' P9 file views hide protected files. Terminals and editor extensions have their own access.' : ''),
+              + '\n\nP9 can copy files between these folders.' + (c ? ' The chat will open in the destination folder.' : ''),
             buttons: ['Cancel', 'Use these folders'], defaultId: 0, cancelId: 0, noLink: true,
           })).response === 1;
         };

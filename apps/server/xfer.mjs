@@ -11,7 +11,7 @@ import { HEAVY, credentialPaths, listDirectory, pathFilter, handleHash, openSafe
 import { appendPiece, checkStaged, readPiece, validPiece } from './pieces.mjs';
 import { childEnv } from './child-env.mjs';
 import { runGit } from './git-program.mjs';
-import { wideFolder } from './mission.mjs';
+import { wideFolderKind } from './mission.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HASH = /^[0-9a-f]{64}$/;
 // Ceilings: each the largest value its laptop Setting allows (main.mjs XFER_LIMITS); the Settings refuse below these.
@@ -156,12 +156,12 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       }
       const folder = await realpath(body.root).catch(() => null);
       if (!folder) return refused(409, 'folder-missing', { folder: body.root });
-      const wide = await wideFolder(folder, workspace), found = await identity(folder);
+      const wideKind = await wideFolderKind(folder, workspace), wide = Boolean(wideKind), found = await identity(folder);
       if (!found || !await listDirectory(folder, '', { wide, workspace }).then(() => true, () => false)) return refused(403, 'folder-refused');
       const now = Date.now(), ticket = randomUUID();
       for (const [key, saved] of receipts) if (saved.until <= now) receipts.delete(key);
       receipts.set(ticket, { folder, wide, identity: found, chat: body.chat, until: now + IDLE });
-      return { status: 200, folder, wide, machine: os.hostname(), ticket };
+      return { status: 200, folder, wide, wideKind, machine: os.hostname(), ticket };
     },
     async confirmedMove(root, ticket, chat) {
       if (receipts.get(ticket)?.chat !== chat) return false;
