@@ -14,7 +14,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { chromium, _electron } from '@playwright/test';
 import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollDevice } from './helpers.mjs';
-import { failureWords, newer, newestRelease, releasesAsk, triedBefore } from '../apps/server/update.mjs';
+import { failureWords, newer, newestRelease, releaseFiles, releasesAsk, triedBefore } from '../apps/server/update.mjs';
 import { unitOf } from '../apps/server/windows.mjs';
 import { PIECE } from '../apps/server/pieces.mjs';
 import { daemonRequest } from '../scripts/teh.mjs';
@@ -95,6 +95,15 @@ test('update: semver order, a pre-release below its release', () => {
   assert.ok(newer('0.1.7', '0.1.6') && newer('0.2.0', '0.1.9') && newer('1.0.0', '0.9.9') && newer('0.1.10', '0.1.9'));
   assert.ok(newer('0.1.6', '0.1.6-rc.1') && newer('0.1.6-rc.2', '0.1.6-rc.1') && newer('0.1.6-rc.10', '0.1.6-rc.9') && newer('0.1.6-rc.1.1', '0.1.6-rc.1'));
   assert.ok(!newer('0.1.6', '0.1.6') && !newer('0.1.5', '0.1.6') && !newer('0.1.6-rc.1', '0.1.6') && !newer('x', '0.1.6') && !newer('0.1.7', 'x'));
+});
+
+test('a release says by its own files which systems and chips it is for', () => {
+  const V = '0.2.0-beta.15', name = (end) => ({ name: `p9-event-horizon-${V}-${end}`, state: 'uploaded' });
+  const assets = [name('linux-x86_64.AppImage'), name('windows-arm64.exe'), name('windows-x64.exe'), name('windows-x64.exe.blockmap'), { name: 'latest.yml', state: 'uploaded' }];
+  assert.deepEqual(releaseFiles({ tag_name: 'v' + V, assets }).sort(), ['linux-x64', 'windows-arm64', 'windows-x64']);
+  assert.ok(releaseFiles({ tag_name: 'v' + V, assets: [...assets, name('mac-arm64.zip')] }).includes('mac-arm64'));
+  assert.deepEqual(releaseFiles({ tag_name: 'v' + V, assets: [name('mac-x64.dmg'), { ...name('mac-x64.zip'), state: 'starter' }, { name: 'p9-event-horizon-0.1.0-mac-x64.zip', state: 'uploaded' }, null] }), []);
+  for (const unknown of [null, {}, { tag_name: 'v' + V }, { tag_name: 'v' + V, assets: 'x' }]) assert.equal(releaseFiles(unknown), null);
 });
 
 test('update from the phone and p9 doctor: the newest release for the server\'s own kind, never a draft; a failed try is not tried again', () => {
