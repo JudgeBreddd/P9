@@ -44,9 +44,23 @@ async function writeRecord(userData, host, record, pair) {
 // A file changed only on the server stays as it is: a Send goes one way.
 export function plan(laptop, server, record, folder) {
   const L = new Map(laptop.files.map((f) => [f.path, f])), S = new Map(server.files.map((f) => [f.path, f]));
+  const exclusions = (side) => Array.isArray(side.protected) ? side.protected : null;
+  const here = exclusions(laptop), there = exclusions(server);
+  const blocked = new Set([...(here ?? []), ...(there ?? [])]);
+  const isProtected = (name) => {
+    for (let at = name; at !== '.'; at = path.posix.dirname(at)) {
+      if (blocked.has(at)) return true;
+      if (at === '/') break;
+    }
+    return false;
+  };
   const send = [], deletes = [], conflicts = [], first = [], same = [];
+  let unverifiedSkipped = 0;
   for (const name of [...new Set([...L.keys(), ...S.keys()])].sort()) {
+    if (isProtected(name)) continue;
     const l = L.get(name), s = S.get(name), r = record?.[name];
+    // A legacy manifest cannot distinguish protection from deletion. Keep the record until both can answer.
+    if (r !== undefined && (!l && !here || !s && !there)) { unverifiedSkipped++; continue; }
     if (l && s && l.sha256 === s.sha256) { same.push({ path: name, sha256: l.sha256 }); continue; }
     const item = { path: name, laptop: l ?? null, server: s ?? null };
     if (l && s) {
@@ -65,7 +79,7 @@ export function plan(laptop, server, record, folder) {
   const count = (list, side) => list.filter((item) => newer(item) === side).length;
   return { folder, send, deletes, conflicts, first, same,
     summary: { laptopNewer: count([...conflicts, ...first], 'laptop'), serverNewer: count([...conflicts, ...first], 'server') },
-    skipped: laptop.skipped, truncated: laptop.truncated || server.truncated,
+    protectedSkipped: blocked.size, unverifiedSkipped, skipped: laptop.skipped, truncated: laptop.truncated || server.truncated,
     syncthing: { laptop: laptop.syncthing ?? [], server: server.syncthing ?? [] } };
 }
 

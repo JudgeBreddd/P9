@@ -32,7 +32,7 @@ async function gitList(cwd, args) {
 // One file the walk found (path relative to the manifest's base): counted as skipped, or kept with what the manifest and
 // its hash cache need. False once more than MAX_COUNT are kept: the walk stops there (H1).
 function keep(name, stat, skipped, out, allowed) {
-  if (!allowed(name)) skipped.locked += 1;
+  if (!allowed(name)) return ++skipped.locked <= MAX_COUNT;
   else if (!stat) return true;
   else if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink !== 1)) skipped.links += 1;
   else if (!stat.isFile()) skipped.special += 1;
@@ -88,7 +88,7 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
         const name = entry.replace(/\/$/, ''), full = path.join(base, name);
         // An empty submodule folder (never checked out) lists itself as './': walking it again would never end.
         if (full === base) { skipped.ignored += 1; continue; }
-        if (!allowed(prefix + name)) { skipped.locked += 1; continue; }
+        if (!allowed(prefix + name)) { if (++skipped.locked > MAX_COUNT) return false; continue; }
         const stat = await lstat(full).catch(() => null);
         if (stat?.isDirectory()) { if (!await list(full, prefix + name + '/', skipped, out, allowed)) return false; }
         else if (!keep(prefix + name, stat, skipped, out, allowed)) return false;
@@ -99,7 +99,7 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       const full = path.join(base, entry.name);
       if (entry.isDirectory()) {
         if (HEAVY.includes(entry.name) || entry.name === '.git') skipped.ignored += 1;
-        else if (!allowed(prefix + entry.name)) skipped.locked += 1;
+        else if (!allowed(prefix + entry.name)) { if (++skipped.locked > MAX_COUNT) return false; }
         else if (!await list(full, prefix + entry.name + '/', skipped, out, allowed)) return false;
       } else if (entry.isSymbolicLink()) skipped.links += 1;
       else if (entry.isFile()) { if (!keep(prefix + entry.name, await lstat(full).catch(() => null), skipped, out, allowed)) return false; }
@@ -159,9 +159,13 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       const options = { wide, workspace };
       if (!await listDirectory(base, folder, options).then(() => true, () => false)) return refused(409, 'folder-missing', { folder });
       const skipped = { ignored: 0, links: 0, large: 0, special: 0, locked: 0 }, kept = [];
-      const allowed = pathFilter(base, options);
+      const allowed = pathFilter(base, options), excluded = new Set();
       const whole = await list(folder ? path.join(base, folder) : base, folder ? folder + '/' : '', skipped, kept,
-        (name) => allowed(name) && !configReadOnly(base, name));
+        (name) => {
+          if (allowed(name) && !configReadOnly(base, name)) return true;
+          excluded.add(name);
+          return false;
+        });
       // Past the limit the desktop refuses the send (desktop/xfer.mjs overLimit), so nothing is hashed (O9): the answer
       // comes after the walk's first MAX_COUNT + 1 files, not after hashing them. Syncthing is still looked for in them.
       if (!whole) return { status: 200, files: [], skipped, truncated: true, syncthing: await syncthing(folder, kept, base) };
@@ -171,7 +175,7 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
         if (sha256) files.push({ path: f.path, size: f.size, sha256, mtimeMs: Math.round(f.mtimeMs) });
         else skipped.links += 1;
       }
-      return { status: 200, files, skipped, truncated: false, syncthing: await syncthing(folder, files, base) };
+      return { status: 200, files, protected: [...excluded].sort(), skipped, truncated: false, syncthing: await syncthing(folder, files, base) };
     },
     // One piece of a workspace file, opened without following links (packages/files openSafe).
     async file(relativePath, offset, folderRoot, ticket) {

@@ -178,7 +178,7 @@ test('xfer checks 2-5: manifest skips, pieces resume at the size, commit refuses
 // The plan alone (no daemons): what is asked, what each choice does, and the limits.
 test('xfer plan: a first send asks, a laptop delete asks, delete against change is a conflict, a limit names its Setting', { timeout: 60000 }, () => {
   const H = (c) => c.repeat(64), f = (name, c, mtimeMs = 1000, size = 10) => ({ path: name, size, sha256: H(c), mtimeMs });
-  const side = (...files) => ({ files, skipped: {}, truncated: false, syncthing: [] }), names = (list) => list.map((i) => i.path);
+  const side = (...files) => ({ files, protected: [], skipped: {}, truncated: false, syncthing: [] }), names = (list) => list.map((i) => i.path);
   // No record: a file on both that differs is asked; only on the laptop is sent; only on the server is left alone.
   const first = plan(side(f('a', '1', 2000), f('b', '2')), side(f('a', '3', 1000), f('c', '4')), null, '');
   assert.deepEqual([names(first.first), names(first.send), first.deletes, first.conflicts], [['a'], ['b'], [], []]);
@@ -310,4 +310,33 @@ test('chat safety: transfer manifests count protected configuration as skipped a
   const list = await xfer.manifest({ folder: '' });
   assert.deepEqual(list.files.map(({ path }) => path), ['note.txt']);
   assert.equal(list.skipped.locked, 1);
+});
+
+test('chat safety: protection on either side cannot turn a send into a deletion', { skip }, async (t) => {
+  const box = await daemon(t);
+  const locked = 'space.json', record = { [locked]: sum('previous') };
+  for (const [protectedHere, protectedThere] of [[true, false], [false, true]]) {
+    const [laptop, server] = await Promise.all([protectedHere, protectedThere].map(async (on, index) => {
+      const root = path.join(box.directory, index ? 'send-there' : 'send-here');
+      await mkdir(root, { recursive: true });
+      await writeFile(path.join(root, locked), index ? 'there' : 'here');
+      return createXfer({ workspace: root, configReadOnly: (_root, name) => on && name === locked }).manifest({ folder: '' });
+    }));
+    const p = plan(laptop, server, record, '');
+    for (const key of ['send', 'deletes', 'conflicts', 'first', 'same']) assert.deepEqual(p[key], [], key);
+    assert.equal(p.protectedSkipped, 1);
+    assert.deepEqual((protectedHere ? laptop : server).protected, [locked]);
+  }
+});
+
+test('chat safety: absence in a legacy transfer manifest cannot offer a deletion', () => {
+  const entry = { path: 'space.json', size: 3, sha256: sum('new'), mtimeMs: 0 };
+  const record = { [entry.path]: sum('previous') };
+  const older = { files: [], skipped: {}, truncated: false };
+  const modern = { files: [entry], protected: [], skipped: {}, truncated: false };
+  for (const [here, there] of [[older, modern], [modern, older]]) {
+    const p = plan(here, there, record, '');
+    assert.deepEqual([p.conflicts, p.deletes], [[], []]);
+    assert.equal(p.unverifiedSkipped, 1);
+  }
 });
