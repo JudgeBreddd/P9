@@ -61,7 +61,9 @@ async function modePicker(page, device) {
   await slot(page, 'model-menu-trigger').click();
   await slot(page, 'permissions-trigger').click();
   const panel = slot(page, 'permissions-panel');
-  await panel.getByText(/P9 asks before making changes/).waitFor({ timeout });
+  await panel.getByText(device === 'desktop'
+    ? /Keep asking is on. P9 asks before making changes/
+    : /P9 allows routine work and asks before sensitive changes/).waitFor({ timeout });
   await screenshots(page, 'safety-' + device + '-mode');
   await page.keyboard.press('Escape');
   await slot(page, 'model-menu-popover').waitFor({ state: 'detached', timeout });
@@ -134,7 +136,7 @@ test('desktop safety update, Settings and wide chat folder confirmation', { time
   await page.keyboard.press('Enter');
   await picker.waitFor({ state: 'detached', timeout });
   assert.equal((await instance.desk('/chat')).body.conversations.find((chat) => chat.id === created.body.conversation).folder, original);
-  const sent = await instance.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'Check the project', mode: 'Manual' });
+  const sent = await instance.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'Check the project', mode: 'Auto' });
   assert.equal(sent.status, 202, sent.text);
   await page.getByText('echo:Check the project', { exact: true }).waitFor({ timeout });
   await modePicker(page, 'desktop');
@@ -144,7 +146,7 @@ test('phone safety update, Settings and wide Files folder confirmation', { timeo
   const instance = await remoteDaemon(t, { setup: previousInstall });
   const created = await instance.desk('/chat', 'POST', { provider: 'claude', title: 'Workspace chat' });
   assert.equal(created.status, 201, created.text);
-  const sent = await instance.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'Check the project', mode: 'Manual' });
+  const sent = await instance.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'Check the project', mode: 'Auto' });
   assert.equal(sent.status, 202, sent.text);
   const { page } = await phonePage(t, instance, 'safety', { hasTouch: true, isMobile: true });
   await notice(page, 'phone', 'Dismiss');

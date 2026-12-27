@@ -902,7 +902,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
   api.post('/apps/:id/launch', async (c) => reply(c, await mission.launch('apps', c.req.param('id'), await json(c))));
   api.post('/pages/:id/launch', async (c) => reply(c, await mission.launch('pages', c.req.param('id'), await json(c))));
-  api.get('/chat-safety', (c) => c.json(chat.safetyState()));
+  api.get('/chat-safety', async (c) => {
+    const id = c.req.query('chat');
+    return id === undefined ? c.json(chat.safetyState()) : reply(c, await chat.safetyFor(id));
+  });
   api.post('/chat-safety', async (c) => reply(c, chat.setSafety(await json(c))));
   api.get('/agent-lock', (c) => reply(c, chat.lock()));
   api.get('/agents', (c) => c.json(publicAgents(chat.offeredModes()))); // CAT-1: the agent catalog, no paths or commands

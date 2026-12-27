@@ -3728,6 +3728,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return null;
     },
     safetyState,
+    async safetyFor(id) {
+      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
+      const linked = await api.actionParent(id), effective = providerCeiling(id, linked, true);
+      const tier = actionTier(id, linked);
+      const known = live.get(id)?.ready || lastMode(id) !== null || row(id)?.parent || far?.childOf(id);
+      return {
+        status: 200, tier: known || locked ? tier : null, locked,
+        keepAsking: tier !== effective,
+        capped: effective < ownMode(id).tier && Boolean(row(id)?.parent || far?.childOf(id)),
+      };
+    },
     setSafety(body) {
       const fields = body && typeof body === 'object' && Object.keys(body).join();
       if (!((fields === 'keepAsking' && typeof body.keepAsking === 'boolean') || (fields === 'notice' && body.notice === false)))

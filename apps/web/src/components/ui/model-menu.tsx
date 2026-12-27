@@ -99,6 +99,8 @@ export function ModelMenu({
   speeds = SPEEDS,
   permission = true,
   permissions = PERMISSIONS,
+  readP9Permissions,
+  p9Chat,
   note,
   byName = false,
   leaving = false,
@@ -116,6 +118,8 @@ export function ModelMenu({
   permission?: boolean
   // A live agent's own modes; a value none of them is (a mode not listed yet) shows as it is.
   permissions?: PermissionChoice[]
+  readP9Permissions?: () => Promise<string>
+  p9Chat?: string
   // One line over the lists: a list still loading or failed, or a pick that takes effect with the next message.
   note?: string
   // An empty chat: the click on another agent's name moves the chat there.
@@ -129,6 +133,22 @@ export function ModelMenu({
   const [railFilter, setRailFilter] = React.useState<string>("favorites")
   const [showMore, setShowMore] = React.useState(false)
   const [permOpen, setPermOpen] = React.useState(false)
+  const [p9Hint, setP9Hint] = React.useState<string | null>(null)
+  const readP9 = React.useRef(readP9Permissions)
+  readP9.current = readP9Permissions
+  React.useEffect(() => {
+    setP9Hint(null)
+    if (!open || !permOpen || !readP9.current) return
+    let current = true, timer: ReturnType<typeof setTimeout>
+    const review = async () => {
+      const hint = await readP9.current?.().catch(() => "P9 permissions could not be checked.")
+      if (!current) return
+      setP9Hint(hint ?? null)
+      timer = setTimeout(review, 2500)
+    }
+    void review()
+    return () => { current = false; clearTimeout(timer) }
+  }, [open, permOpen, p9Chat, config.permission])
   // The menu opens on the chat's own agent, which scrolls its name into view in a long list.
   const own = React.useRef<HTMLButtonElement>(null)
 
@@ -446,6 +466,7 @@ export function ModelMenu({
                 <div className="px-0.5 text-[11.5px] text-muted-foreground">
                   <span className="font-medium text-foreground">{currentPerm.label}:</span>{" "}
                   {currentPerm.hint}
+                  {readP9Permissions && <div className="mt-1">{p9Hint ?? "Checking P9 permissions…"}</div>}
                 </div>
               </div>
             </CollapsibleContent>

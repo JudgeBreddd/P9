@@ -658,11 +658,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
-    // Mode labels describe provider permissions and the usual P9 behavior. Agent lock and Keep asking are shown in Settings.
-    const p9ModeHint = ['P9 tools can read.', 'P9 asks before making changes.',
-      'P9 allows project edits and asks before running commands.', 'P9 allows routine work and asks before sensitive changes.',
-      'P9 allows routine and sensitive actions. Owner-only actions still need you.'];
-    const perms = [...(s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: [LOOSE[m.name] || TIERS[m.tier], p9ModeHint[m.tier]].filter(Boolean).join(' ') })),
+    const readP9Permissions = s ? async () => {
+      const r = await call('chatSafety', { id: s.id });
+      if (r?.status !== 200) return 'P9 permissions could not be checked.';
+      const { tier, locked, keepAsking, capped } = r.body;
+      if (locked) return 'Agent lock is on. P9 tools can read.';
+      const effective = tier ?? (modeNow === 'Plan' ? 0 : agentModes[a]?.find(m => m.name === modeNow)?.tier);
+      const hint = ['P9 tools can read.', 'P9 asks before making changes.',
+        'P9 allows project edits and asks before running commands.', 'P9 allows routine work and asks before sensitive changes.',
+        'P9 allows routine and sensitive actions. Owner-only actions still need you.'][effective];
+      if (!hint) return 'P9 will check permissions when this chat starts.';
+      return [keepAsking && 'Keep asking is on.', capped && 'This worker is limited by its parent chat.', hint].filter(Boolean).join(' ');
+    } : undefined;
+    const perms = [...(s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: LOOSE[m.name] || TIERS[m.tier] })),
       ...(plan && modes[a]?.length ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: 'Plans with you first: changes nothing until you go on.' }] : []),
       // An agent with no Plan mode of its own (Codex) whose running chat has not offered its collaboration picker yet: Plan is
       // shown off, with why (the old Mode menu's noPlan).
@@ -690,7 +698,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || profiles.find(p => 'profile:' + p.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
           while (this.has(n)) n = `${b} (${g}${k > 1 ? ' ' + k : ''})`, k++; this.add(n); return n === r.name ? r : { ...r, name: n }; }, new Set()),
       modelConfig: { agentId: (offers(s) && swaps.has(s.id) ? s.swapTo : me) ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
-      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note, byName: offers(s), leaving: swaps.has(s?.id) },
+      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, readP9Permissions, p9Chat: s?.id, note, byName: offers(s), leaving: swaps.has(s?.id) },
     };
   };
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,

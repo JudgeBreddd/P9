@@ -330,6 +330,7 @@ export const chatRoutes = (AGENT_IDS) => {
     answerAsk: ({ id: item, text, via }) => uuid(item) && ['POST', `/asks/${item}/answer`, { text, via }],
     withdrawAsk: ({ id: item }) => uuid(item) && ['POST', `/asks/${item}/withdraw`, {}],
     chatSafety: b => !Object.keys(b).length ? ['GET', '/chat-safety']
+      : Object.keys(b).join() === 'id' && uuid(b.id) ? ['GET', '/chat-safety?chat=' + b.id]
       : (Object.keys(b).join() === 'keepAsking' && typeof b.keepAsking === 'boolean' || Object.keys(b).join() === 'notice' && b.notice === false)
         && ['POST', '/chat-safety', b],
     asksSetting: ({ on, warm }) => (typeof warm === 'boolean' ? on === undefined && ['POST', '/asks/setting', { warm }] : typeof on === 'boolean' && ['POST', '/asks/setting', { on }]),
