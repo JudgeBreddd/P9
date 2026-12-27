@@ -111,11 +111,10 @@ const credentialPaths = () => {
     ...(process.env.CLAUDE_CONFIG_DIR ? [path.join(process.env.CLAUDE_CONFIG_DIR, '.credentials.json')] : []),
   ].flatMap((name) => [path.resolve(name), realOf(path.resolve(name))]);
 };
-const lockOf = (root, relative, { opened = false, space = false, workspace, wide = false, folder = false } = {}) => {
+const lockOf = (root, relative, { opened = false, space = false, workspace, wide = false, folder = false } = {}, credentials = wide ? credentialPaths() : []) => {
   const inWorkspace = workspace && typeof relative === 'string' && within(workspace, path.resolve(root, relative));
   const names = opened && !inWorkspace ? unlocked : space && !(wide && inWorkspace) ? spaceLocked : locked;
   if (!wide) return names;
-  const credentials = credentialPaths();
   return (name, parents = []) => {
     const target = path.join(root, ...parents, name);
     const moved = folder && target === path.resolve(root, relative);
@@ -235,9 +234,11 @@ export async function readFile(root, relative, { space = false, privateRoot = fa
 // Regular files and subdirectories directly inside one workspace directory ('' is the root), walked like resolveSafe
 // (no symlinks; locked names refused in the path and left out of the listing).
 export async function listDirectory(root, relative, { space = false, privateRoot = false, opened = false, workspace, wide = false } = {}) {
-  const isLocked = lockOf(root, relative, { opened, space, workspace, wide });
+  // Share one fresh credential resolution for this listing. A later operation resolves again.
+  const credentials = wide ? credentialPaths() : [];
+  const isLocked = lockOf(root, relative, { opened, space, workspace, wide }, credentials);
   const parts = relative === '' ? [] : partsFor(relative, root, isLocked, privateRoot);
-  if (wide && credentialPaths().some((secret) => within(secret, root))) throw new Error('locked-path');
+  if (credentials.some((secret) => within(secret, root))) throw new Error('locked-path');
   notPrivate(root, parts, privateRoot);
   if (win) return win.listDirectory(root, parts, (name) => isLocked(name, parts));
   const handles = [];
