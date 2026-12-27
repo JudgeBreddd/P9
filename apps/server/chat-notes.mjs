@@ -60,8 +60,8 @@ When two things disagree:
 export const NOTES_FROM = "[P9: about this chat's notes file, not from the user.]\n";
 // The reminders, as sent.
 const LINES = Object.freeze({
-  full: `[P9: this chat's context is about ${NOTES.percent}% full. Bring your notes up to date now: {file}]`,
-  compacted: '[P9: this chat was just compacted. Read your notes file first: {file}]',
+  full: `[P9: this chat's context is about ${NOTES.percent}% full. Bring your notes up to date now ({file}). Then carry on with the task in this same turn. The chat compacts by itself; do not stop or wait for it.]`,
+  compacted: '[P9: this chat was just compacted. Read your notes file first ({file}). Then carry on where you left off, unless a message here asks for something else.]',
   behind: `[P9: the user has sent ${NOTES.messages} messages since your notes last changed. If anything in them is no longer current, fix it: {file}]`,
   long: `[P9: this chat's notes file is over ${NOTES.characters.toLocaleString('en-US')} characters. Cut it to what is current: {file}]`,
 });
