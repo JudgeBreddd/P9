@@ -4515,7 +4515,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   <React.Suspense fallback={null}>
                     <SidePanel chat={panelChat!} side={side} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null} repo={githubRepo}
                       files={{ at: fileRoot, host: daemon?.remote, send: sendFiles, last: lastRemote, find: findFiles, found: () => setFindFiles(false), ask: askFromFile }}
-                      artifacts={snap.artifacts} changes={changes} plan={planNow} macros={snap.macros as MacroItem[]}
+                      artifacts={snap.artifacts} changes={changes} plan={planNow} macros={snap.macros as MacroItem[]} macrosRead={(snap as { macrosRead?: boolean }).macrosRead !== false}
                       full={(a) => setArtifact((v) => ({ a, chat: activeId, open: true, n: (v?.n ?? 0) + 1, full: true, tab: true }))}
                       send={(text) => !!store.sendMessage(activeId, text)} openLink={openLink} toBox={() => composerBox()?.focus()} showCards={openCards} />
                   </React.Suspense>

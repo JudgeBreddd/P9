@@ -30,21 +30,25 @@ export function useFlow() {
 }
 
 /** What is being read stays in view when a window crosses that width (a phone is turned): another box scrolls from then on.
-    panel: the content under the row of tabs. */
-export function useSamePlace(flow: boolean, panel: React.RefObject<HTMLElement | null>) {
+    panel: the content under the row of tabs; tab: which of them it shows. */
+export function useSamePlace(flow: boolean, panel: React.RefObject<HTMLElement | null>, tab: string) {
   const kept = React.useRef<{ node: Element; under: number } | null>(null), wait = React.useRef(0)
   const scroller = () => panel.current?.closest("[data-keep-scroll]")
   const edge = () => panel.current?.parentElement?.querySelector('[role="tablist"]')?.getBoundingClientRect().bottom ?? 0
-  // The first row under the tabs, read once a scroll rests: at the turn itself the page is already laid out for the new width.
+  // The first row under the tabs, read once a scroll rests, or another tab's content is there (that need not scroll):
+  // at the turn itself the page is already laid out for the new width.
   React.useEffect(() => {
     const read = () => {
       const box = scroller(), top = edge()
       kept.current = box ? marksIn(box, panel.current).map(({ node }) => ({ node, under: node.getBoundingClientRect().top - top })).find((r) => r.under >= 0) ?? null : null
     }
-    const onScroll = (e: Event) => { if (e.target !== scroller()) return; window.clearTimeout(wait.current); wait.current = window.setTimeout(read, 100) }
+    const soon = () => { window.clearTimeout(wait.current); wait.current = window.setTimeout(read, 100) }
+    const onScroll = (e: Event) => { if (e.target === scroller()) soon() }
+    const sized = new ResizeObserver(soon) // it also tells the first size, so once for each tab picked; the tab first shown is not drawn yet here, and scrolls first
+    if (panel.current) sized.observe(panel.current)
     document.addEventListener("scroll", onScroll, { capture: true, passive: true })
-    return () => { window.clearTimeout(wait.current); document.removeEventListener("scroll", onScroll, true) }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { window.clearTimeout(wait.current); sized.disconnect(); document.removeEventListener("scroll", onScroll, true) }
+  }, [tab]) // eslint-disable-line react-hooks/exhaustive-deps
   const was = React.useRef(flow)
   React.useLayoutEffect(() => {
     if (was.current === flow) return

@@ -2541,8 +2541,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   exact host and port, and takes one only from a socket this OS user owns (Linux, read from `/proc/net/tcp`; Chromium cannot sign in
   to a SOCKS proxy, so this stands in for a password). Any other program, a browser included, finds nothing on the opened address and is refused by the proxy unless it runs as this user. The view loads the opened address unchanged, a port under
   1024 included. One cancel signal per open: a close (the panel, a reload or crash of the window's page, a machine switch)
-  fires it at once, even while the open still waits on the server, and ends the proxy and every connection it carried, at
-  both ends. A carried connection that one end only ends (a page that sent its response and closed) is ended at the other
+  fires it at once, even while the open still waits on the server, clears the page's storage and, once no service worker of
+  the page runs any more, ends the proxy and every connection it carried, at both ends: the proxy outlives the page. Just before the proxy closes, the session is sent to a proxy that cannot exist, so a new request of anything left of the page goes nowhere (a page that connects directly, a local preview or a macro's, can leave a connection it already had open for some minutes, until Chromium ends it); a page that cannot be cleared, or a worker that does not stop, holds this up for about 6 s at most. A carried connection that one end only ends (a page that sent its response and closed) is ended at the other
   after what is queued for it is written; one that is cut (an error, or the proxy's close) is cut at the other. Only Linux has remote preview: elsewhere the connecting socket's owner is not checked, so the panel says it is
   Linux only (Windows also carries no `pv.sock`: its tunnel forwards over loopback ports). A server from before the preview
   has no `pv.sock`; the panel says so.
@@ -2596,6 +2596,9 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
 A web page can open in a tab beside the chat (`p9:web-page`, sender checked as the window's own page). The page is not trusted.
 
 - **Its box.** Its own view: sandbox on, no preload, a session of its own that starts empty at each open and is cleared when it ends.
+  Clearing stops its service workers (scripts that can run behind a page); its proxy closes only after the last one. Until then the proxy keeps refusing this computer
+  and its networks. Just before the proxy closes, the session is sent to a proxy that cannot exist, so a new request
+  of anything left of the page goes nowhere, and what it still had open ends with the proxy. A page that cannot be cleared or a worker that does not stop holds this up for about 6 s at most.
   One page is live at a time. It ends with its tab, when another opens, and on a reload or crash of the window's page. The page
   cannot reach P9's window, its bridge, its cookies or its files.
 - **Who opens it.** Only your click loads a web page (a localhost page's tab can also load again by itself, § Macros S8): Open here on an agent's offer, Open beside the chat in the question about a link,
