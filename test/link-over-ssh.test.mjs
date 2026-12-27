@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { CONTROL_DIR, remoteDeps, remoteMode, sshCall } from '../apps/desktop/remote.mjs';
+import { CONTROL_DIR, connectServer, remoteDeps, remoteMode, sshCall } from '../apps/desktop/remote.mjs';
 import { connectWindows, powershell, START } from '../apps/desktop/remote-windows.mjs';
 import { asksPassword, createLinkOverSsh } from '../apps/server/link-over-ssh.mjs';
 import { createMachineLinks } from '../apps/server/machine-links.mjs';
@@ -117,6 +117,41 @@ test('Link over ssh asks for the password once it is needed, and the password is
     ['ledger', (await Promise.all(['', '-wal'].map((end) => readFile(ledgerPath(a) + end).catch(() => Buffer.alloc(0))))).map((file) => file.toString('latin1')).join('')]]) {
     for (const secret of [PASSWORD, 'not the one']) assert.ok(!text.includes(secret), where);
   }
+});
+
+test('Link over ssh finds the P9 on a Mac, turns its address on, and never says a Mac has none', { timeout: 120000, skip }, async (t) => {
+  const b = await remoteDaemon(t), ssh = await sshTo(), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  const home = path.join(ssh.top, '.p9');
+  const none = await link(a.desk, { ssh: 'darwin-b' });
+  assert.deepEqual([none.phase, none.error], ['failed', 'mac-not-found'], JSON.stringify(none));
+  // Files that can't be read there are the same to P9: it does not know, so it does not say there is none.
+  await mkdir(path.join(home, 'p9-foundation'), { recursive: true });
+  await writeFile(path.join(home, 'p9-foundation', 'desktop.json'), 'not json');
+  assert.equal((await link(a.desk, { ssh: 'darwin-b' })).error, 'mac-not-found');
+  await rm(home, { recursive: true });
+  await mkdir(home);
+  await symlink(b.state, path.join(home, 'p9-foundation'));
+  // The same files on a machine that is no Mac are not P9's.
+  await ssh.install('cat > /dev/null; exit 1\n');
+  assert.equal((await link(a.desk, { ssh: 'machine-b' })).error, 'install-failed');
+  const done = await link(a.desk, { ssh: 'darwin-b' });
+  assert.equal(done.phase, 'done', JSON.stringify(done));
+  assert.ok(!done.seen.some((state) => state.phase === 'installing'));
+  assert.deepEqual((await linked(b.desk)).links.map((l) => l.origin), [a.origin]);
+  // Remote Connect does not look there: what turns P9 off or updates it there knows Linux only.
+  await assert.rejects(connectServer({ host: 'darwin-b', ssh: path.join(ssh.bin, 'ssh'), runtime: ssh.top }), /server-no-p9/);
+});
+
+test('Link over ssh says which user name ssh used, from the ssh config, this account or the one typed', { timeout: 60000, skip }, async (t) => {
+  const ssh = await sshTo(), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
+  for (const [host, user] of [['password-config', 'configured'], ['password-name', 'tester'], ['sam@password-name', 'sam']]) {
+    const asks = await link(a.desk, { ssh: host });
+    assert.deepEqual([asks.phase, asks.error, asks.user], ['password', 'ssh-login-needed', user]);
+    const wrong = await link(a.desk, { ssh: host, password: 'not the one' });
+    assert.deepEqual([wrong.phase, wrong.error, wrong.user], ['password', 'wrong-password', user]);
+  }
+  const refused = await link(a.desk, { ssh: 'sam@keysonly' });
+  assert.deepEqual([refused.phase, refused.error, refused.user], ['failed', 'ssh-refused', 'sam']);
 });
 
 test('Link over ssh gives the password to the machine it was typed for, never to a jump host on the way', { timeout: 60000, skip }, async (t) => {
@@ -589,7 +624,7 @@ test('a linked machine\'s new address is taken over at the next sync, and only o
 test('/next UI: Your machines lists the person\'s computers, links one over ssh, and asks with a code where ssh can\'t', { timeout: 180000, skip }, async (t) => {
   const { server, browser } = await openDist(t);
   const tab = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const TAIL = '.tail1234.ts.net', errors = [], asked = [], codes = [];
+  const TAIL = '.tail1234.ts.net', errors = [], asked = [], codes = []; let codeSays = null;
   const pc = (name, os, more = {}) => ({ name, address: name + TAIL, host: name + TAIL, os, online: true, older: false, ...more });
   const machines = [pc('laptop', 'linux', { host: 'laptop' }), pc('studio', 'macos'), pc('tower', 'windows', { online: false }), pc('attic', 'linux', { online: false, older: true })];
   let tailnetSays = { suffix: 'tail1234.ts.net', machines }, job = { phase: 'idle' }, starts = 202, links = [], cancels = 0;
@@ -602,7 +637,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     if (payload.cancel) { cancels++; job = { phase: 'cancelled', host: job.host, name: job.name, updating: job.phase === 'updating' }; return { status: 202, body: job }; }
     if (payload.ssh === null) return { status: 200, body: job };
     if (payload.ssh) { asked.push(payload); if (starts === 202) job = { phase: 'connecting', host: payload.ssh }; return { status: starts, body: starts === 202 ? job : { error: 'not-found' } }; }
-    if (payload.origin) { codes.push(payload.origin); return { status: 201, body: { requestId: 'r' + codes.length, code: '123456', peerName: 'studio' } }; }
+    if (payload.origin) { codes.push(payload.origin); if (codeSays) return { status: 502, body: { error: codeSays } }; return { status: 201, body: { requestId: 'r' + codes.length, code: '123456', peerName: 'studio' } }; }
     if (payload.complete) return { status: 202, body: { state: 'pending' } };
     return 'address' in payload ? { status: 404, body: {} } : { status: 200, body: { links, requests: [] } };
   });
@@ -659,19 +694,36 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await progress.getByText('Downloading Node').waitFor();
     assert.equal(await progress.getByRole('button', { name: 'Cancel' }).count(), 0, 'an install is not stopped half way');
     await shots('o553-installing');
-    job = { phase: 'password', host: 'laptop', error: 'ssh-login-needed' };
+    job = { phase: 'password', host: 'laptop', error: 'ssh-login-needed', user: 'tester' };
     const password = section.getByRole('textbox', { name: 'Password on laptop' }).or(section.getByLabel('Password on laptop'));
     await password.waitFor();
     await shots('o553-password');
+    // The name ssh will use is in the box; left as it is, ssh gets the machine as it was given.
+    assert.equal(await section.getByLabel('User name on laptop').inputValue(), 'tester');
+    await password.fill('not the one');
+    await password.press('Enter');
+    await progress.getByText('Connecting to laptop…').waitFor();
+    assert.deepEqual(asked.at(-1), { ssh: 'laptop', password: 'not the one' });
+    job = { phase: 'password', host: 'laptop', error: 'wrong-password', user: 'tester' };
+    await section.getByText('The user name or password did not work on laptop. P9 tried tester.').waitFor();
+    await shots('o760-wrong');
     await section.getByLabel('User name on laptop').fill('sam');
     await password.fill('not the one');
     await password.press('Enter');
     await progress.getByText('Connecting to laptop…').waitFor();
     assert.deepEqual(asked.at(-1), { ssh: 'sam@laptop', password: 'not the one' });
-    job = { phase: 'password', host: 'sam@laptop', error: 'wrong-password' };
-    await section.getByText('That password did not work on laptop.').waitFor();
+    job = { phase: 'password', host: 'sam@laptop', error: 'wrong-password', user: 'sam' };
+    await section.getByText('The user name or password did not work on laptop. P9 tried sam.').waitFor();
     assert.equal(await password.inputValue(), '');
     assert.equal(await section.getByLabel('User name on laptop').inputValue(), 'sam');
+    // Emptied, the typed name is gone too: ssh picks its own.
+    await section.getByLabel('User name on laptop').fill('');
+    await password.fill('not the one');
+    await password.press('Enter');
+    await progress.getByText('Connecting to laptop…').waitFor();
+    assert.deepEqual(asked.at(-1), { ssh: 'laptop', password: 'not the one' });
+    job = { phase: 'password', host: 'sam@laptop', error: 'wrong-password', user: 'sam' };
+    await password.waitFor();
     assert.equal(await tab.evaluate(() => document.documentElement.outerHTML.includes('not the one')), false);
     await password.fill('the right one');
     await password.press('Enter');
@@ -703,6 +755,23 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     assert.deepEqual(codes, ['https://studio' + TAIL]);
     await shots('o553-code');
     await code.getByRole('button', { name: 'Cancel' }).click();
+    // A Mac whose P9 this login can't see: not that there is none.
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'mac-not-found' };
+    await code.getByText('Approve code 123456 on studio to finish.').waitFor();
+    // P9 there gave the code, so nothing beside it says that P9 was not found.
+    assert.equal(await code.getByText(/SSH|not reach|found no P9/).count(), 0);
+    await shots('o761-mac-code');
+    await code.getByRole('button', { name: 'Cancel' }).click();
+    // No code either: now the reason is said.
+    codeSays = 'peer-unreachable';
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'mac-not-found' };
+    await section.getByText('P9 could not reach a running P9 on studio in the account SSH logged in to.').waitFor();
+    await shots('o761-mac-no-code');
+    codeSays = null;
     // No ssh program on this side.
     await button('Link studio').click();
     await progress.waitFor();
@@ -845,8 +914,8 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await tab.reload();
     await open();
     await progress.waitFor();
-    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'ssh-refused', ago: 10 };
-    await failed.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, name: 'studio', error: 'ssh-refused', user: 'tester', ago: 10 };
+    await failed.getByText('studio did not let P9 log in over SSH as tester.').waitFor();
     assert.equal(codes.length, sent);
     await failed.getByRole('button', { name: 'Use a code instead' }).click();
     await code.waitFor();
