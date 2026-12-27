@@ -121,6 +121,8 @@ const partsOf = e => {
 export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)
   && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && same(a[k], b[k])));
 const REPEAT = 'sent again after a restart, may be a repeat';
+// What P9 puts before a chat's own scheduled prompt (delegate.mjs), for the agent: not drawn.
+const SCHEDULED = /^\[P9: your scheduled prompt [^\]]*\]\n\n/;
 // Where the lane line's opened list starts: at the entry it started with (from, its id), so one hidden or dropped before
 // it moves nothing, and never with fewer than the newest 10. null: all of them.
 export const laneStart = (events, from) => from === null ? 0 : Math.min(events.findIndex(e => e.id === from) >>> 0, Math.max(0, events.length - 10)); // >>> 0: an entry not found counts as past the end
@@ -179,15 +181,16 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     if (e.t !== 'approval' && e.t !== 'question') steps = null;
     if (e.t === 'user') {
       if (e.cur != null) turn = e.cur;
-      // Another chat's note, message or question is not the user's: it is an entry in the lane's line, named by its kind,
-      // sender, time and first words (cut between characters), so the thread holds only what the user and the agent said.
+      // Another chat's note, message or question, or what P9 tells the agent, is not the user's: it is an entry in the
+      // lane's line, named by its kind, sender, time and first words (cut between characters; without P9's own mark), so the thread holds only what the user and the agent said.
       // A row that is not drawn (other) marks where its turn starts, for what reads a turn from its start. Nothing is drawn
       // between that turn's steps and a group right above it, so they go on in that group, the row before it.
       // ponytail: until the new turn's first step, the group's last step reads as that turn's (the phone's current step).
-      const who = e.ask || e.info || e.from;
-      if (typeof who === 'string' && who !== 'p9') {
+      // In the thread as before: P9's word to the user (toUser), and a scheduled prompt, which the reply after it answers.
+      const who = e.ask || e.info || e.from, scheduled = who === 'p9' && SCHEDULED.test(e.text ?? '');
+      if (typeof who === 'string' && !e.toUser && !scheduled) {
         const row = { id, role: 'user', text: e.text ?? '', other: true };
-        lane.push({ id, label: [`${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...(e.text ?? '').trim().split('\n')[0].trimEnd()].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
+        lane.push({ id, label: [`${e.ask ? 'Question' : e.info || who === 'p9' ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...(e.text ?? '').trim().replace(who === 'p9' ? /^\[p9(\]|:) */i : '', '').split('\n')[0].trimEnd()].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
         if (above) { out.splice(-1, 0, row); steps = above; } else out.push(row); // an open group is always the last row
         return;
       }
@@ -195,8 +198,8 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
       // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
-      const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && REPEAT].filter(Boolean).join(' · ') || null;
-      out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
+      const by = [scheduled ? 'Scheduled prompt' : who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && REPEAT].filter(Boolean).join(' · ') || null;
+      out.push({ id, role: 'user', text: scheduled ? e.text.replace(SCHEDULED, '') : e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
     } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = newest = ending = { id, role: 'assistant', author: e.by ? NAMES[e.by] ?? e.by : author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(e.fork && s.forks && e.cur > (s.switchedAt ?? 0) && !s.owed && { fork: true }), ...(e.forkAt != null && { forkAt: e.forkAt }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
@@ -216,7 +219,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
   });
   // The lane's line sits directly above the newest front reply (none yet: at the end) and holds the back lane's newest 10
-  // turns, and every entry from another chat.
+  // turns, and every entry from another chat or P9.
   const old = lane.filter(x => !x.other).slice(0, -10);
   if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.filter(x => !old.includes(x)), dropped: !!old.length });
   // Fork is offered on the newest reply of a chat at rest whose agent can fork, and on each older reply its agent gave a point for.

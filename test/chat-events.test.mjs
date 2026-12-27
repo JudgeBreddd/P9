@@ -466,12 +466,32 @@ test('lane line: entries from other chats are outside the newest-10 limit, in th
   assert.deepEqual([lineOf(few).events.length, lineOf(few).dropped], [12, false]);
 });
 
-test('lane line: the user\'s own message and P9\'s own notes stay in the thread as they were', () => {
-  const s = chat();
+test('lane line: what P9 tells the agent is an entry in the line, a note whatever way it came, without P9\'s own mark; the user\'s message and an unsigned note stay', () => {
+  const s = chat(), p9 = (type, data, at) => applyEvent(s, { conversation: 'c1', type, data: { from: 'p9', ...data }, at });
   applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'mine' }, at: 1 });
-  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'from P9', from: 'p9' }, at: 2 });
-  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'unsigned' }, at: 3 });
-  assert.deepEqual(toMessages(s).map((m) => [m.role, m.text, m.author ?? null]), [['user', 'mine', null], ['user', 'from P9', 'P9'], ['user', 'unsigned', 'another chat']]);
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read a', status: 'completed' }));
+  p9('note', { text: '[P9: this chat was just compacted.]\n\nmore' }, 2);
+  applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Read b', status: 'completed' }));
+  reply(s, 'one', 'm1');
+  p9('user', { text: '[p9] W1 ended its turn' }, 3);
+  p9('user', { text: 'steered in', info: true }, 4);
+  reply(s, 'two', 'm2');
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: 'unsigned' }, at: 5 });
+  assert.deepEqual(toMessages(s).filter((m) => !m.other).map((m) => [m.role, m.text ?? null, m.author ?? null]), [['user', 'mine', null], ['steps', null, null], ['assistant', 'one', 'Claude'],
+    ['lane', null, null], ['assistant', 'two', 'Claude'], ['user', 'unsigned', 'another chat']]);
+  assert.deepEqual(toMessages(s).find((m) => m.role === 'steps').steps.map((x) => x.label), ['Read a', 'Read b'], 'a note splits no group of steps');
+  assert.deepEqual(lineOf(s).events.map((e) => [e.label.replace(/ · .*\d\d:\d\d · /, ' | '), e.detail, e.other]), [['Note from P9 | this chat was just compacted.]', '[P9: this chat was just compacted.]\n\nmore', true],
+    ['Note from P9 | W1 ended its turn', '[p9] W1 ended its turn', true], ['Note from P9 | steered in', 'steered in', true]], 'opened, the words are whole');
+  const rows = toMessages(s);
+  assert.equal(rows.filter((m) => m.role === 'user' && m.other && m.text === '[p9] W1 ended its turn').length, 1, 'a turn P9 started still marks its start');
+});
+
+test('lane line: what P9 tells the user stays in the thread, as does a scheduled prompt, shown by its own words', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'uncapped', data: { text: 'No memory cap here.', from: 'p9' }, at: 1 });
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { from: 'p9', text: '[P9: your scheduled prompt s1 (list_schedules). It is not a message from the user.]\n\nCheck the build.\n\n[P9: kept]' }, at: 2 });
+  reply(s, 'green', 'm1');
+  assert.deepEqual(toMessages(s).map((m) => [m.role, m.text, m.author]), [['user', 'No memory cap here.', 'P9'], ['user', 'Check the build.\n\n[P9: kept]', 'Scheduled prompt'], ['assistant', 'green', 'Claude']]);
 });
 
 test('lane line: a back-lane turn that lands mid-turn cuts neither the reply nor a group of steps', () => {

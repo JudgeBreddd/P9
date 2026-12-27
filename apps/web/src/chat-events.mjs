@@ -177,7 +177,8 @@ export function applyEvent(s, ev, into, on = {}) {
     // A front chat's back-lane turn: the worker events it took and its reply, a row of the back lane's line.
     case 'lane': s.events.push({ t: 'lane', events: Array.isArray(d.events) ? d.events : [], reply: d.reply ?? '', at: ev.at }); break;
     // A note from another chat that waits for this chat's next message: shown where it arrived; it started nothing.
-    case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle }); break;
+    // uncapped is P9 speaking to the user, not to the agent (toUser): it stays in the thread.
+    case 'note': case 'uncapped': s.events.push({ t: 'user', text: d.text, at: ev.at, info: d.from ?? true, fromTitle: d.fromTitle, ...(ev.type === 'uncapped' && { toUser: true }) }); break;
     case 'unheld': if (!s.held?.some(h => h.id === d.id)) untake(); /* the turn's own message, handed back */ s.held = s.held?.filter(h => h.id !== d.id); if (!toBox(d) && !/^(not|resum|replac|remov|dropp)ed$/.test(d.why)) notice('Not sent (' + d.why + '): ' + (d.idle ? d.text.split('\n')[0] : d.text)); break;
     case 'connected': notice('Connected over ACP'); s.state = 'running'; s.session = d.session; if (!into && d.fork != null && s.forks !== 'any') s.forks = d.fork; break; // no word (an older P9's start): the list's stands
     // The model the resumed session is really on, so a change shows (the Model pill follows the config event after it).
