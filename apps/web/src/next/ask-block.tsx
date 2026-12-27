@@ -22,6 +22,8 @@ export type UserAsk = {
   why?: string
   at: string
   state: "open" | "delivering" | "answered" | "withdrawn"
+  // merged: P9 saw the pull request it asked to merge merged.
+  withdrawnBy?: "agent" | "user" | "p9" | "merged"
   answer?: string
   // The asking agent's short name; what it went with while the Ask waited (the Ask stays open); else what it goes with, and when.
   agent?: string
@@ -40,7 +42,7 @@ const NONE = "None of these"
 // One line once it is settled: the answer given (or being delivered), or that it was withdrawn; the question on hover.
 function AskLine({ ask }: { ask: UserAsk }) {
   const text =
-    ask.state === "withdrawn" ? `Withdrawn: ${ask.question}`
+    ask.state === "withdrawn" ? `${ask.withdrawnBy === "merged" ? "Merged" : "Withdrawn"}: ${ask.question}`
     : ask.state === "delivering" ? (ask.answer ? `Sending your answer: ${ask.answer}` : "An answer is being sent")
     : ask.chose && ask.answer === ask.chose.choice ? `You kept: ${ask.answer}`
     : ask.answer ? `You answered: ${ask.answer}` : "Answered"

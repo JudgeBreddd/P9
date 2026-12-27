@@ -1194,7 +1194,9 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   database and returns at once; nothing is stored while Settings > Chat Focus > "Agents can ask without stopping" is off
   (the default), and no tool turns it on. `chose_ask` touches only the caller's own; `withdraw_ask` also those of the chats it
   started, at any depth, and tells that chat; those it may not touch under the agent lock. `list_chats` gives a chat the id and
-  question of each open Ask of the chats it started, and of no other. P9's own questions are the user's alone. With `ifNoAnswer` a
+  question of each open Ask of the chats it started, and of no other. An Ask whose agent named a pull
+  request it would merge (`merges`) closes, starting no turn, once P9's own watch sees that one merged: it can only take an
+  Ask off the list, never answer it. P9's own questions are the user's alone. With `ifNoAnswer` a
   choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
   agent names the choice and P9 cannot judge it, so "wait for what cannot be undone" is an instruction, not a control; a

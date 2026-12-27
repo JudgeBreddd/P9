@@ -589,3 +589,27 @@ test('an Ask\'s timer waits for the turn to end where the agent takes no steerin
   assert.equal((await call(instance, `/asks/${askId}/answer`, 'POST', { text: 'Large', via: 'list' })).status, 200);
   assert.equal(await told(a.conversation, 'Which size?'), 0);
 });
+
+test('asks store: an Ask to merge a pull request closes once it is merged, starting no turn; one that only names it, or merges another, stays open', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT)');
+  const pushed = [], sent = [], changed = [];
+  const chat = { db, info: (id) => ({ id, provider: 'claude', folder: '/w', title: 'One', state: 'idle' }), list: () => [{ id: 'c1', archived: false }],
+    prompt: async (id, body) => { sent.push(body.text); return { status: 202 }; }, note: async (id, text) => { sent.push(text); }, askChanged: (id, ask) => pushed.push([ask.id, ask.state, ask.withdrawnBy]) };
+  const asks = createAsks({ chat, told: (kind, r) => changed.push([kind, r.id]) });
+  asks.setOn(true);
+  const pr = 'https://github.com/Owner/Repo/pull/7', ask = (more, held) => asks.ask('c1', { question: 'Merge #7?', ifNoAnswer: 'wait', ...more }, undefined, held).askId;
+  for (const merges of ['#7', 'https://example.com/owner/repo/pull/7', pr + '/files', 7]) assert.equal(asks.ask('c1', { question: 'Q', merges, ifNoAnswer: 'wait' }).error, 'request-refused', String(merges));
+  const open = ask({ merges: pr }), held = ask({ merges: pr }, true), done = ask({ merges: pr });
+  const names = ask({ question: 'Merge ' + pr + ' now, or fix the phone first?' }), other = ask({ merges: 'https://github.com/owner/repo/pull/70' });
+  await asks.answer(done, { text: 'Yes', via: 'list' });
+  pushed.length = sent.length = changed.length = 0;
+  asks.merged('owner/repo', '7');
+  const state = (id) => { const { state, withdrawnBy } = db.prepare('SELECT state, withdrawnBy FROM asks WHERE id = ?').get(id); return [state, withdrawnBy]; };
+  assert.deepEqual([open, held, done, names, other].map(state), [['withdrawn', 'merged'], ['withdrawn', 'merged'], ['answered', null], ['open', null], ['open', null]]);
+  assert.deepEqual(pushed, [[open, 'withdrawn', 'merged'], [held, 'withdrawn', 'merged']]);
+  assert.deepEqual(changed, [['changed', open], ['changed', held]]);
+  asks.merged('owner/repo', 7); // seen again by the other watch
+  asks.reopen('c1'); // its chat brought back from the archive
+  assert.deepEqual([state(open)[0], pushed.length, sent], ['withdrawn', 2, []]);
+});

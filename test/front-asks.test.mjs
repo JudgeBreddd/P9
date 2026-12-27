@@ -171,10 +171,16 @@ test('Capcom Status: a recorded PR shows "merge PR #N" with its link; P9 sees it
   assert.equal((await p.tool('ledger', { chat: made.chat, status: 'PR open', pr })).workers[made.chat].pr, pr);
   const line = (await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'));
   assert.deepEqual(line._meta, { 'p9/needs': 'merge PR #7', 'p9/link': pr });
+  const { askId: mergeAsk } = await p.tool('ask_user', { question: 'Merge PR #7?', merges: pr, ifNoAnswer: 'wait' });
+  const { askId: aboutIt } = await p.tool('ask_user', { question: `Should ${pr} also cover the phone?`, ifNoAnswer: 'wait' });
+  assert.ok(mergeAsk && aboutIt);
   fs.writeFileSync(state, 'merged\n');
   await laneSaid(instance, p.conversation, `W1's PR ${pr} was merged`, first.cursor);
   const w = (await p.tool('ledger')).workers[made.chat];
   assert.equal(w.prState, 'merged');
+  // The Ask to merge it closed by itself; the one that only names it is still the user's.
+  const asks = async () => (await call(instance, '/asks?state=all')).body.asks;
+  assert.deepEqual((await asks()).map((a) => [a.id, a.state, a.withdrawnBy]).sort(), [[mergeAsk, 'withdrawn', 'merged'], [aboutIt, 'open', undefined]].sort());
   assert.deepEqual((await bar(instance, p.conversation)).find((x) => x.content.startsWith('W1'))._meta, { 'p9/link': pr }, 'a merged PR still needs the user');
   // The goal: checks 1 and 2 say nothing, the 3rd is a lane event naming why; worker_goal clears it.
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: '/goal ship it' });

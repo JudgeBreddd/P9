@@ -111,6 +111,7 @@ export const DELEGATE_TOOLS = (input) => {
       options: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX } },
       pick: { type: 'string', enum: ['one', 'some'], description: 'some: the user ticks all or some of options, and the answer is the ticked ones, one a line. Left out: one.' },
       ticked: { type: 'array', maxItems: OPTIONS_MAX, items: { type: 'string', maxLength: OPTION_MAX }, description: 'With pick some: the options already ticked when it opens.' }, why: { type: 'string', maxLength: WHY_MAX, description: 'Why it needs the user, and what it blocks.' },
+      merges: { type: 'string', maxLength: 300, description: 'Only when the question is whether to merge a pull request: its GitHub link. The Ask closes by itself once P9 sees it merged.' },
       ifNoAnswer: { description: 'wait, or what you go with when no answer comes.', anyOf: [{ type: 'string', enum: ['wait'] }, { type: 'object', additionalProperties: false, properties: {
         choice: { type: 'string', maxLength: CHOICE_MAX, description: 'Left out: recommended (with pick some, ticked).' }, minutes: { type: 'integer', minimum: 1, maximum: MINUTES_MAX, description: 'Left out: ' + MINUTES + '.' } } }] } }, ['question', 'ifNoAnswer'])],
     ['chose_ask', 'Say what you went with on one of your open Asks when you go on without the user\'s answer, before its time is up. The Ask stays open and shows your choice and why; '
@@ -2345,6 +2346,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
         const now = await prState(m[1], m[2]).catch(() => null);
         if (!['open', 'closed', 'merged'].includes(now) || now === w.prState) continue;
         chat.ledger(c.id, (l) => { if (l.workers[id]?.pr === w.pr) l.workers[id].prState = now; });
+        if (now === 'merged') userAsks?.merged(m[1], m[2]);
         if (now === 'merged') notify(c.id, 'merged', `[p9] ${w.title}'s PR ${w.pr} was merged. archive_chat it unless it has work left: its open Asks close and its Status line ticks.`, id + ':merged');
       }
     }
