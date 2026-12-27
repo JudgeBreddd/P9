@@ -111,7 +111,6 @@ export function createLinkChats({ db, chat, links, d }) {
     const tier = mode === undefined ? undefined : d.runsIn(target.provider, mode);
     return tier === undefined || tier > ceiling ? { error: 'mode-escalation', detail: 'That machine offers no mode for it that is not wider than yours.' } : { mode };
   };
-  const last = (id) => { const info = chat.info(id); return { ...info, mode: info.mode ?? chat.lastMode?.(id) ?? null }; };
 
   // May this link act on that chat? tasks: only on a worker the asking chat started. full: on any chat here.
   function mayAct(peer, body, level = links.levelOf(peer.machine_id)) {
@@ -338,7 +337,7 @@ export function createLinkChats({ db, chat, links, d }) {
           return { error: 'link-not-yours' };
         const parent = await chat.actionParent(worker.parent);
         const tier = chat.providerCeiling(worker.parent, parent), approved = approvedFolders.get(body.req);
-        return { tier, ...(approved && approved.current() && approved.tier <= chat.actionTier(worker.parent, parent) && { folder: approved.folder }) };
+        return { tier, toolTier: chat.providerCeiling(worker.parent, parent, true), ...(approved && approved.current() && approved.tier <= chat.actionTier(worker.parent, parent) && { folder: approved.folder }) };
       }
       case 'list': return listHere(peer);
       case 'read': return ID.test(body.chat ?? '') && chat.info(body.chat) && !chat.hidden?.(body.chat) ? d.readPage(body.chat, body) : { error: 'chat-not-found' };
@@ -375,11 +374,14 @@ export function createLinkChats({ db, chat, links, d }) {
   function toParent(caller, args) {
     const child = childOf(caller);
     if (!child || child.parent !== args.chat) return null;
+    return sendParent(caller, child, args);
+  }
+  async function sendParent(caller, child, args) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
-    const note = args.when === 'note', me = last(caller), tier = d.tierOf(me.provider, me.mode);
+    const note = args.when === 'note', tier = await chat.sendCeiling(caller);
     const most = note ? d.NOTE_MAX : 50_000;
     if (!str(args.text, most) || chat.quoted(args.text).length > TEXT) return { error: 'request-refused', detail: `A ${note ? 'note' : 'message'} to a chat on another machine is at most ${most} characters.` };
-    if (tier === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
+    if (tier === 0 && !note) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
     put(child, note ? 'note' : 'message', { text: args.text, tier });
     return { chat: args.chat, machine: nameOf(child.machine), sent: 'kept here until ' + nameOf(child.machine) + ' has it; it asks for news about every 10 s while it is on' };
   }
@@ -493,8 +495,8 @@ export function createLinkChats({ db, chat, links, d }) {
     const base = { op, chat: args.chat, ...asking(caller) };
     if (op === 'send') {
       if (['provider', 'model', 'effort', 'key', 'replaces'].some((k) => args[k] !== undefined)) return { error: 'request-refused', detail: 'A message to another machine takes chat, text and when only.' };
-      const me = last(caller), ceiling = d.tierOf(me.provider, me.mode);
-      if (ceiling === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
+      const ceiling = await chat.sendCeiling(caller);
+      if (ceiling === 0 && args.when !== 'note') return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
       const worker = workerOf(args.chat), mine = worker?.parent === caller && args.when !== 'note';
       const place = mine && worker.state === 'stopped' ? d.take(caller) : null; // started again, it takes a place as a new one does
       if (place?.error) return place;
@@ -716,12 +718,13 @@ export function createLinkChats({ db, chat, links, d }) {
     if (!child || !['tasks', 'full'].includes(links.levelOf(child.machine))) return null;
     const got = await links.chats(child.machine, { op: 'parent-tier', req: child.req, chat: id, parent: child.parent }).catch(() => null);
     return Number.isInteger(got?.tier) && got.tier >= 0 && got.tier <= 4
-      ? { id, machine: child.machine, req: child.req, tier: got.tier } : null;
+      ? { id, machine: child.machine, req: child.req, tier: got.tier,
+        toolTier: Number.isInteger(got.toolTier) && got.toolTier >= 0 ? Math.min(got.tier, got.toolTier) : got.tier } : null;
   }
-  function parentTier(id, grant) {
+  function parentTier(id, grant, tools = false) {
     const now = childOf(id);
     return now?.machine === grant.machine && now?.req === grant.req && ['tasks', 'full'].includes(links.levelOf(now.machine))
-      ? grant.tier : 0;
+      ? (tools ? grant.toolTier ?? grant.tier : grant.tier) : 0;
   }
 
   return {

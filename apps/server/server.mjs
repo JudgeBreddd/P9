@@ -552,7 +552,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return target.error ? target : { ...target, file: path.basename(real) };
   };
   const outsidePath = (c, file, source) => !c.get('device') && CHAT_ID.test(source ?? '')
-    && typeof file === 'string' && path.isAbsolute(file) && chat.actionTier(source) === 4;
+    && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
   const readTarget = async (c) => {
     // A file in a chat's own temp or attachments folder, linked in its reply: the desktop's only, in any mode, read-only.

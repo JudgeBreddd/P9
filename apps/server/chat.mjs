@@ -1431,7 +1431,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: in memory, never pruned (two numbers per chat stopped or prompted since start); a restart ends every pending hook anyway.
   const gens = new Map(), bump = (id, kind) => { const g = gens.get(id) ?? { stop: 0, turn: 0 }; g[kind] += 1; gens.set(id, g); };
   // The name of the mode last set on a chat's agent (its 'mode' event), so a sender not running still has one.
-  const lastMode = (id) => db.prepare("SELECT data ->> '$.name' AS name FROM events WHERE conversation = ? AND type = 'mode' AND json_valid(data) ORDER BY cursor DESC LIMIT 1").get(id)?.name ?? null;
+  const lastMode = (id) => db.prepare("SELECT data ->> '$.name' AS name FROM events WHERE conversation = ? AND type = 'mode' AND json_valid(data) AND COALESCE(data ->> '$.lock', 0) = 0 ORDER BY cursor DESC LIMIT 1").get(id)?.name ?? null;
   // A7 sprint rules (SECURITY.md § Delegate): one text per parent chat, the sprint folder's rules.md (D3; before it, prefs
   // under rules:<parent>, still read until the first set_rules); never set, it is DEFAULT_RULES, and '' is none. It rides
   // as its own block with every message that chat's agent sends a chat it started (a compaction in the worker cannot lose
@@ -2069,26 +2069,28 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Auto). A mode P9 does not know has no tier and is refused. 'unconfirmed'. null: go.
   const tierOf = (provider, value) => TIER[provider]?.[Object.keys(MODES[provider] ?? {}).find((k) => MODES[provider][k] === value)];
   const safetyState = () => keptPref('chat-safety') ?? { keepAsking: false, notice: true };
+  const ownMode = (id) => {
+    const provider = row(id)?.provider, session = live.get(id);
+    const value = session?.ready ? session.preLockMode ?? session.back ?? session.mode : MODES[provider]?.[lastMode(id)];
+    return { provider, value, tier: tierOf(provider, value) ?? 0 };
+  };
+  const requestedTier = (session) => tierOf(session.provider, session.back ?? session.mode) ?? 4;
   const modeTier = (session) => {
     const tier = tierOf(session.provider, session.mode) ?? 0;
     return UNPROVEN[session.provider] && !session.confirmedMode ? Math.min(tier, 1) : tier;
   };
-  const setActionMode = (session, value, confirmed) => {
-    const was = modeTier(session);
-    session.mode = value;
-    session.confirmedMode = confirmed;
-    const now = modeTier(session);
-    if (session.turn) session.turnActionTier = Math.min(session.turnActionTier ?? 0, now);
-    if (now >= was) return;
-    const below = [session.id];
+  const reconcileWorkers = (session, dropped = false) => {
+    if (!session.ready || session.stopping || locked || session.preLockMode !== undefined || session.back !== undefined) return;
+    const now = ownMode(session.id).tier, below = [session.id];
     for (const [id, child] of live) {
       for (let parent = row(id)?.parent; parent; parent = row(parent)?.parent) {
         if (parent !== session.id) continue;
         below.push(id);
-        if (modeTier(child) > now) void stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }).catch(() => {});
+        if (child.ready && requestedTier(child) > now) void stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }).catch(() => {});
         break;
       }
     }
+    if (!dropped) return;
     for (const id of below) {
       for (const ask of live.get(id)?.pending.values() ?? []) {
         if (ask.kind === 'approval' && ask.request.userOnly) ask.withdraw();
@@ -2096,15 +2098,33 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     far?.stopped(below);
   };
-  const providerCeiling = (id, linked) => {
+  const setActionMode = (session, value, confirmed) => {
+    const was = ownMode(session.id).tier;
+    session.mode = value;
+    session.confirmedMode = confirmed;
+    if (session.turn) {
+      session.turnActionTier = Math.min(session.turnActionTier ?? 0, modeTier(session));
+      session.turnProviderTier = Math.min(session.turnProviderTier ?? 0, tierOf(session.provider, value) ?? 0);
+    }
+    if (ownMode(session.id).tier < was) reconcileWorkers(session, true);
+  };
+  // A provider can run at its requested mode even when P9 limits its own tools to a lower tier.
+  // A parent's temporary answering mode does not change the mode allowed to its workers.
+  const providerCeiling = (id, linked, tools = false) => {
     if (locked) return 0;
     let tier = 4, depth = 0;
     for (let site = id; site; site = row(site)?.parent) {
-      const session = live.get(site);
-      if (!session || session.stopping || session.setWaits || answers(site) || ++depth > 4) return 0;
+      const session = live.get(site), own = ownMode(site);
+      if (++depth > 4) return 0;
       const remote = far?.childOf(site);
       if (remote && linked?.id !== site) return 0;
-      tier = Math.min(tier, keptPref('worker-mode-ceiling:' + site) ?? 4, modeTier(session), session.turn ? session.turnActionTier ?? 0 : 4, remote ? far.parentTier(site, linked) : 4);
+      const answering = Boolean(session?.back !== undefined || answers(site));
+      const current = tools && UNPROVEN[own.provider] && !(session?.ready && !answering && session.confirmedMode)
+        ? Math.min(own.tier, 1) : own.tier;
+      const turn = session?.turn && !answering ? (tools ? session.turnActionTier : session.turnProviderTier) ?? 0 : 4;
+      if (site === id && (session?.stopping || session?.setWaits || (tools && answering))) return 0;
+      const parent = remote ? far.parentTier(site, linked, tools) : 4;
+      tier = Math.min(tier, keptPref('worker-mode-ceiling:' + site) ?? 4, current, turn, parent);
     }
     return tier;
   };
@@ -2117,7 +2137,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       parent ? providerCeiling(parent, linked) : far.parentTier(id, linked));
   };
   const actionTier = (id, linked) => {
-    const tier = providerCeiling(id, linked);
+    const tier = providerCeiling(id, linked, true);
     return tier > 0 && tier < 4 && safetyState().keepAsking ? 1 : tier;
   };
   const admit = (session, want) => {
@@ -3137,7 +3157,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
       }
       if (!session.stopping) setState(conversation.id, 'running');
+      const previousTier = ownMode(session.id).tier;
       session.ready = true; // #540 review 13: started; until now an Interrupt is refused (prompt), as with no session yet
+      reconcileWorkers(session, ownMode(session.id).tier < previousTier);
       return session;
     } catch (error) {
       // Stopped mid-start: Stop owns the cleanup and the row state.
@@ -3332,7 +3354,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (archivedFor(id, body)) return refused(409, 'chat-archived');
     if (row(id)?.parent || far?.childOf(id)) {
       const linked = await api.actionParent(id);
-      if (session.turn !== turn || session.stopping || modeTier(session) > workerCeiling(id, linked)) return refused(409, 'turn-running');
+      if (session.turn !== turn || session.stopping || (tierOf(session.provider, session.mode) ?? 4) > workerCeiling(id, linked)) return refused(409, 'turn-running');
     }
     // O275: nor while a setting is unanswered or the lock unconfirmed (admit), read with no await from here to the
     // request: a steer never waits, so a Stop never misses one. 409: the message waits for the turn's end (the caller holds
@@ -3666,6 +3688,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     actionTier,
     providerCeiling,
+    async sendCeiling(id) { return providerCeiling(id, await api.actionParent(id)); },
     outsideFolder: async (folder) => {
       const root = await realpath(folder).catch(() => null);
       return root && root === path.resolve(folder) ? outsideCheck(root).catch(() => null) : null;
@@ -3752,14 +3775,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
         if (on && !wasLocked) session.preLockMode = session.back ?? session.mode;
         const restore = on ? undefined : session.preLockMode;
-        if (!on) session.preLockMode = undefined;
         // A turn answering another chat stays read-only, and resumes the chosen mode on the next turn.
-        if ((session.solo || session.copy) && !on) { session.back = restore ?? modeFor(row(id).provider); return; }
+        if ((session.solo || session.copy) && !on) { session.back = restore ?? modeFor(row(id).provider); session.preLockMode = undefined; return; }
         if (!session.solo) session.back = undefined;
         // O273: a failed set stops the chat only while this toggle is the newest; a newer one's own set, behind this one on
         // the chain, decides (it stops the chat itself if the lock is on and that set fails too).
         try { await setMode(session, row(id).provider, restore, true, 5000); }
         catch { if (locked && lockRev === mine) await stopConversation(id); }
+        finally { if (!on && lockRev === mine) session.preLockMode = undefined; }
       }));
       return { status: 200, on: locked, rev: lockRev === mine ? mine : null };
     },
@@ -3862,7 +3885,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const start = await startOf(conversation).catch(() => null);
       const project = conversation.project ? await projects.readRoot(conversation.project).catch(() => null) : null;
       const own = project?.privateRoot ? await realpath(project.root).catch(() => null) : null;
-      const o = { workspace: await realpath(workspace), home: os.homedir(), loose: () => actionTier(id) === 4, bases: [start, project?.root], own, mine: await mineOf(id) };
+      const o = { workspace: await realpath(workspace), home: os.homedir(), loose: () => !locked && providerCeiling(id) === 4, bases: [start, project?.root], own, mine: await mineOf(id) };
       const found = await Promise.all([...new Set(list)].map((text) => resolvePath(text, o).catch(() => null)));
       return { status: 200, found: found.filter(Boolean) };
     },
@@ -4311,7 +4334,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           try { await setMode(session, conversation.provider, want, !solo, 5000); }
           catch { emit(id, 'error', { message: 'Mode ' + want + ' could not be set; nothing was sent.', ends: true }); return unsent(500, 'mode-failed'); }
         }
-        if (!solo) session.back = undefined;
+        if (!solo && session.back !== undefined) {
+          const before = ownMode(id).tier;
+          session.back = undefined;
+          if (ownMode(id).tier < before) reconcileWorkers(session, true);
+        }
         // MC-3: a prompt with no mode, or with the one the session is already in, set none; the pill learns it here once.
         if (!solo && !session.told && session.mode) tellMode(session, conversation.provider);
         const setPicker = (picker, value) => setOption(session, picker.id, value, (result) => {
@@ -4345,7 +4372,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // added after the 202 (a lock pressed during the start snapshot below) meets the same barrier in dispatch (O275).
         if (session.setWaits) await settled(session);
         const linked = conversation.parent || far?.childOf(id) ? await api.actionParent(id) : null;
-        if (!locked && modeTier(session) > workerCeiling(id, linked)) {
+        if (!locked && (tierOf(session.provider, session.mode) ?? 4) > workerCeiling(id, linked)) {
           emit(id, 'error', { message: 'The parent chat has tighter permissions. Start this worker in a mode the parent allows.', ends: true });
           return unsent(409, 'mode-escalation');
         }
@@ -4361,6 +4388,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       decline(id, session, body);
       const turn = session.turn = randomUUID();
       session.turnActionTier = modeTier(session);
+      session.turnProviderTier = tierOf(session.provider, session.mode) ?? 0;
       // MC-15: the folder's state as the turn starts; Shell edits at its end are what changed since (shell-edits.mjs).
       const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set(), runs: new Map() };
       // Taken in dispatch, after the agent the chat left has written its own part (agentHandover); sentAt: this message's event.
@@ -4451,7 +4479,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // A stop meanwhile: the message is handed back, not lost. At shutdown it is not (the restart's cut line says it).
         if (gone()) { if (closing) throw new Error('stopping'); handBack(null); }
         const linked = conversation.parent || far?.childOf(id) ? await api.actionParent(id) : null;
-        if (!locked && modeTier(session) > workerCeiling(id, linked)) handBack('The parent chat has tighter permissions. Start this worker in a mode the parent allows.');
+        if (!locked && (tierOf(session.provider, session.mode) ?? 4) > workerCeiling(id, linked)) handBack('The parent chat has tighter permissions. Start this worker in a mode the parent allows.');
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
         try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }

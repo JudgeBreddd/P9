@@ -408,11 +408,12 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   chat.links?.gone((a, b) => { for (const act of userAsks?.lower(wakeOf((x) => [a, b].includes(x.from) && [a, b].includes(x.to) && !near(x.from, x.to))) ?? []) wakeTell(act, 'that chat and yours are no longer linked.'); });
   const lastLine = (reply) => reply.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
   // The mode a message from caller may run target in: the target's own, brought down to the caller's tier.
-  const modeFor = (caller, target, asked) => {
-    const info = chat.info(caller), mine = { ...info, mode: info.mode ?? chat.lastMode?.(caller) ?? null }, ceiling = tierOf(mine.provider, mine.mode); // stopped (a back lane's front chat): its last mode
-    if (ceiling === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
+  const modeFor = (caller, target, asked, limit = 4) => {
+    const info = chat.info(caller), mine = { ...info, mode: info.mode ?? chat.lastMode?.(caller) ?? null }, chosen = tierOf(mine.provider, mine.mode); // stopped (a back lane's front chat): its last mode
+    if (chosen === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
+    const ceiling = Math.min(chosen, limit);
     const want = asked ?? (target.mode && tierOf(target.provider, target.mode) <= ceiling ? target.mode
-      : target.provider === mine.provider ? mine.mode : under(target.provider, ceiling));
+      : target.provider === mine.provider && chosen <= ceiling ? mine.mode : under(target.provider, ceiling));
     const tier = runsIn(target.provider, want);
     if (tier === undefined) return { error: 'request-refused', detail: 'mode: one of ' + modesOf(target.provider).join(', ') };
     if (tier > ceiling) return { error: 'mode-escalation', detail: 'A worker is never wider than you: your mode is ' + mine.mode + '.' };
@@ -645,7 +646,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     }
     // A front chat's worker is filed under the project that owns its folder (any project); others under the caller's.
     const project = (front && args.folder !== undefined && await chat.projects.chats.owning(args.folder)) || me.project;
-    const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key, ceiling: runsIn(provider, picked.mode), outside: target });
+    const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key, ceiling: picked.ceiling, outside: target });
     if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
     if (remember) chat.folderConsent(caller, 'worker', target.folder, target.identity, true);
     if (args.skills !== undefined) chat.projects.setChildSkills(made.conversation, [...new Set(args.skills)]);
@@ -1655,7 +1656,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     // Only a chat's lead and its workers steer it: chat.mjs makes any other chat's message wait for the turn's end, behind
     // what the user has waiting there, whatever when says.
     const peer = chat.links?.peer(caller, args.chat) === true, when = peer ? 'queue' : args.when;
-    const target = chat.info(args.chat), picked = modeFor(caller, target);
+    const target = chat.info(args.chat), picked = modeFor(caller, target, undefined, await chat.sendCeiling?.(caller));
     if (picked.error) return picked;
     // A message to a working chat joins the turn it is in (from its lead or its worker), or the next one with whatever else
     // waits, in that turn's mode and not the one picked above. So a chat working wider than the sender (or in a mode not known yet) takes nothing. Not a

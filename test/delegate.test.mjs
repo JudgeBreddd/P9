@@ -2380,3 +2380,56 @@ test('O133: a saved default effort applies to a worker an agent opens, after a r
   assert.ok(made.chat, JSON.stringify(made));
   assert.match((await a.done(made.chat)).last, /config:model=[^,]*,effort=high,/, 'the worker ran on the saved default, not Codex\'s own');
 });
+
+
+const reviewPrompt = (box, id, text, mode) => call(box, `/chat/${id}/prompt`, 'POST', { text, ...(mode && { mode }) });
+
+test('chat safety: a parent lowering its mode stops a worker whose provider did not report its chosen Auto mode', { timeout: 35000 }, async (t) => {
+  const box = await start(t);
+  fs.writeFileSync(path.join(box.workspace, 'offer-auto'), '');
+  fs.writeFileSync(path.join(box.workspace, 'quiet-config'), '');
+  const lead = await agent(t, box, { provider: 'agy', mode: 'Auto' });
+  const pending = lead.tool('open_chat', { provider: 'agy', mode: 'Auto', text: 'slow' });
+  const { hit } = await until(box, (e) => e.conversation === lead.conversation && e.type === 'approval', lead.cursor);
+  await call(box, `/chat/${lead.conversation}/answer`, 'POST', { request: hit.data.request, answer: { optionId: 'allow' } });
+  const child = await pending;
+  assert.ok(child.chat, JSON.stringify(child));
+  await until(box, (e) => e.conversation === child.chat && e.type === 'user');
+  assert.equal((await reviewPrompt(box, lead.conversation, 'mode', 'Default')).status, 202);
+  await until(box, (e) => e.conversation === lead.conversation && e.data?.content?.text === 'mode:default', lead.cursor);
+  for (let count = 0; count < 30 && (await rows(box)).find(({ id }) => id === child.chat).state !== 'stopped'; count++) await pause(50);
+  assert.equal((await rows(box)).find(({ id }) => id === child.chat).state, 'stopped');
+  const gone = await reviewPrompt(box, child.chat, 'mode', 'Auto');
+  assert.deepEqual([gone.status, gone.body.error], [409, 'mode-escalation']);
+});
+
+test('chat safety: after a parent exits, it reconciles a live worker when its restored mode settles', { timeout: 35000 }, async (t) => {
+  const box = await start(t);
+  const lead = await agent(t, box, { mode: 'Auto' });
+  const child = await lead.tool('open_chat', { mode: 'Auto', text: 'slow' });
+  assert.ok(child.chat, JSON.stringify(child));
+  await until(box, (e) => e.conversation === child.chat && e.type === 'user');
+  const at = (await call(box, '/chat/events?after=0')).body.cursor;
+  await reviewPrompt(box, lead.conversation, 'crash');
+  const exited = await until(box, (e) => e.conversation === lead.conversation && e.type === 'exited', at);
+  assert.equal((await reviewPrompt(box, lead.conversation, 'mode', 'Manual')).status, 202);
+  await until(box, (e) => e.conversation === lead.conversation && e.type === 'turn-end', exited.cursor);
+  for (let count = 0; count < 30 && (await rows(box)).find(({ id }) => id === child.chat).state !== 'stopped'; count++) await pause(50);
+  assert.equal((await rows(box)).find(({ id }) => id === child.chat).state, 'stopped');
+});
+
+test('chat safety: a worker may use its parent ceiling after the daemon restarts', { timeout: 45000 }, async (t) => {
+  const box = await start(t);
+  const lead = await agent(t, box, { mode: 'Bypass permissions' });
+  const child = await lead.tool('open_chat', { mode: 'Auto', text: 'mode' });
+  assert.ok(child.chat, JSON.stringify(child));
+  await lead.done(child.chat);
+  const elevated = await reviewPrompt(box, child.chat, 'mode', 'Bypass permissions');
+  assert.equal(elevated.status, 202, JSON.stringify(elevated.body));
+  await lead.done(child.chat);
+  box.child.kill('SIGTERM');
+  await once(box.child, 'exit');
+  const again = await restart(t, box, 'state-review');
+  const resumed = await reviewPrompt(again, child.chat, 'mode', 'Bypass permissions');
+  assert.equal(resumed.status, 202, JSON.stringify(resumed.body));
+});
