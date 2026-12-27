@@ -5,10 +5,23 @@ export const foundText = ({ chats, from, projects }) => `P9 found ${plural(chats
   + `It copies ${chats === 1 ? 'it' : 'them'} in. Your originals aren't changed.`;
 export const outsideText = (rows) => { const n = rows.reduce((all, row) => all + row.chats, 0); return `${plural(n, 'chat')} ${n === 1 ? 'is' : 'are'} from ${plural(rows.length, 'folder')} P9 can't open yet.`; };
 // What an import came to.
-export const broughtText = ({ chats = 0, failed = 0, projects = 0 }) => (chats ? `${plural(chats, 'chat')} brought in. Find ${chats === 1 ? 'it' : 'them'} in search${projects ? " or on their project's page" : ''}.` : 'No new chats to bring in.')
-  + (failed ? ` ${plural(failed, 'chat')} could not be copied; try again in Settings > General.` : '');
+export const broughtText = ({ chats = 0, failed = 0, projects = 0 }) => [chats ? `${plural(chats, 'chat')} brought in. Find ${chats === 1 ? 'it' : 'them'} in search${projects ? " or on their project's page" : ''}.` : !failed && 'No new chats to bring in.',
+  failed && `${plural(failed, 'chat')} could not be copied; try again in Settings > General.`].filter(Boolean).join(' ');
 export const STOPPED = 'P9 stopped answering. Settings > General shows whether your earlier chats came in.';
 export const FAILED = 'Your earlier chats were not brought in. Settings > General has the button to try again.';
+// The question's yes: the import is asked for, waited for, and what to say of it ([text, level]; null for nothing). It is
+// asked for again only when a look was running and refused it. Once accepted never again: another window may have taken
+// the chats out since, and a second import would bring them back.
+export async function bringIn(ask, settle) {
+  for (let tries = 0; tries < 5; tries++) {
+    const status = (await ask())?.status, end = await settle(), did = end?.ended;
+    if (!end) return [STOPPED, 'warn'];
+    if (did?.do === 'bring') return did.error ? [FAILED, 'warn'] : [broughtText(did), did.failed ? 'warn' : 'ok'];
+    if (status === 202) return null;
+    if (status !== 409 || did?.do !== 'find') break;
+  }
+  return [FAILED, 'warn'];
+}
 // Why a chat was left out (server old-chats.mjs), in the order shown. Those P9 has already are not a reason to tell.
 const WHY = { automated: ['automated run'], subagent: ['subagent'], app: ['chat started by P9 or another app', 'chats started by P9 or another app'], short: ['chat with one message', 'chats with one message'],
   old: ['chat older than 90 days', 'chats older than 90 days'], many: ['chat past the newest 300', 'chats past the newest 300'], temp: ['chat in a temp folder', 'chats in a temp folder'],
