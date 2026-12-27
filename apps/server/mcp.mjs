@@ -1009,13 +1009,14 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
   }
 
   async function dispatch(conversation, method, params, signal) {
+    const as = chat.laneOf(conversation) ?? conversation;
     if (method === 'initialize') {
+      const linked = await chat.actionParent(conversation), frontLinked = as === conversation ? linked : await chat.actionParent(as);
+      const initial = Math.min(chat.actionTier(conversation, linked), chat.actionTier(as, frontLinked));
       return { protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[1], capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'p9', title: 'P9 Mission Control', version: pkg.version }, instructions: INSTRUCTIONS + '\nP9 policy now: ' + ['Read-only', 'Manual', 'Accept edits / Workspace access', 'Auto', 'Bypass'][Math.min(chat.actionTier(conversation), chat.actionTier(chat.laneOf(conversation) ?? conversation))] + '.' };
+        serverInfo: { name: 'p9', title: 'P9 Mission Control', version: pkg.version }, instructions: INSTRUCTIONS + '\nP9 policy now: ' + ['Read-only', 'Manual', 'Accept edits / Workspace access', 'Auto', 'Bypass'][initial] + '.' };
     }
     if (method === 'ping') return {};
-    // A front chat's back lane is that front chat to every tool: its list, its workers, its Asks and its ledger.
-    const as = chat.laneOf(conversation) ?? conversation;
     if (method === 'tools/list') return { tools: chat.front(as) ? FRONT_TOOLS : PLAIN_TOOLS };
     if (method === 'resources/list') return { resources: RESOURCES };
     if (method === 'resources/templates/list') return { resourceTemplates: [] };

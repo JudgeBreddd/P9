@@ -338,7 +338,7 @@ export function createLinkChats({ db, chat, links, d }) {
           return { error: 'link-not-yours' };
         const parent = await chat.actionParent(worker.parent);
         const tier = chat.providerCeiling(worker.parent, parent), approved = approvedFolders.get(body.req);
-        return { tier, ...(approved && approved.current() && approved.tier <= tier && { folder: approved.folder }) };
+        return { tier, ...(approved && approved.current() && approved.tier <= chat.actionTier(worker.parent, parent) && { folder: approved.folder }) };
       }
       case 'list': return listHere(peer);
       case 'read': return ID.test(body.chat ?? '') && chat.info(body.chat) && !chat.hidden?.(body.chat) ? d.readPage(body.chat, body) : { error: 'chat-not-found' };
@@ -444,7 +444,7 @@ export function createLinkChats({ db, chat, links, d }) {
     const target = args.folder === undefined ? null : await links.chats(machine, { op: 'worker-folder', folder: args.folder });
     if (target?.error) return said(machine, target);
     if (signal?.aborted || stops.get(caller) !== stop) return { error: 'cancelled' };
-    return d.startFar(caller, args, signal, { name, target, scope: 'worker:' + machine, started: workersOf(caller).length > 0, start: async ({ me, provider, mode, ceiling, depth, title, text }) => {
+    return d.startFar(caller, args, signal, { name, target, scope: 'worker:' + machine, started: workersOf(caller).length > 0, start: async ({ me, provider, mode, ceiling, depth, title, text, approvalTier }) => {
       while (keyed()) { const other = await existing(); if (other) return other; }
       const still = d.stillFar(caller, args, { provider, mode }); // no wait from here to the row
       if (still.error) return still;
@@ -452,7 +452,7 @@ export function createLinkChats({ db, chat, links, d }) {
       const req = randomUUID();
       run("INSERT INTO link_workers (machine, req, parent, key, title, provider, state, created) VALUES (?, ?, ?, ?, ?, ?, 'starting', ?)", machine, req, caller, args.key ?? null, title, provider, Date.now());
       const pick = (keys, from) => Object.fromEntries(keys.filter((k) => from[k] !== undefined && from[k] !== null).map((k) => [k, from[k]]));
-      if (target?.outside) approvedFolders.set(req, { tier: chat.actionTier(caller), folder: target.outside, current: chat.actionAuthority(caller) });
+      if (target?.outside) approvedFolders.set(req, { tier: approvalTier, folder: target.outside, current: chat.actionAuthority(caller) });
       let made;
       try {
         made = await change(machine, { op: 'open', chatSafety: 1, req, ...asking(caller), ceiling: Math.min(ceiling, still.ceiling), tier: d.runsIn(provider, mode), depth: depth + 1, named: args.mode !== undefined,

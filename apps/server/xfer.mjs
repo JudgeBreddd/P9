@@ -221,13 +221,16 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       if (mismatch.length) { for (const name of mismatch) paths.delete(name); return refused(409, 'upload-mismatch', { files: mismatch }); }
       const tag = new Date().toISOString().replace(/[:.]/g, '-') + '-' + id.slice(0, 8);
       const written = [], replaced = [], removed = [], changed = [];
+      const sameRoot = async () => !path.isAbsolute(body.root ?? '') || (await baseOf(body.root, body.ticket)).base === base;
       for (const f of files) {
+        if (!await sameRoot()) { changed.push(f.path); continue; }
         const staged = staging(id, paths.get(f.path)), result = await replaceFile(base, f.path, staged, f.expect, recovery, tag, options);
         await rm(staged, { force: true });
         if (result.kind === 'written') written.push(f.path); else changed.push(f.path);
         if (result.recovery && result.kind === 'written') replaced.push({ path: f.path, recovery: result.recovery });
       }
       for (const f of deletes) {
+        if (!await sameRoot()) { changed.push(f.path); continue; }
         const result = await removeFile(base, f.path, f.expect, recovery, tag, options);
         if (result.kind === 'changed') changed.push(f.path); else removed.push({ path: f.path, ...(result.recovery && { recovery: result.recovery }) });
       }

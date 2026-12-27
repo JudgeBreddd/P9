@@ -8,13 +8,22 @@ import { AGENT_IDS } from '../apps/server/agents.mjs';
 
 const timeout = 20000;
 const slot = (page, name) => page.locator('[data-slot="' + name + '"]');
-const dark = (page) => page.evaluate(() => document.documentElement.classList.add('dark'));
+async function screenshots(page, name) {
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), theme === 'dark');
+    // The desktop update shows the fixture's working directory. Keep it out of the review images.
+    const folder = slot(page, 'chat-folder');
+    const visible = await folder.isVisible();
+    if (visible) await folder.evaluate((node) => { node.style.visibility = 'hidden'; });
+    try { await shot(page, name + '-' + theme); }
+    finally { if (visible) await folder.evaluate((node) => { node.style.visibility = ''; }); }
+  }
+}
 
 async function notice(page, device, button) {
   const note = slot(page, 'safety-update-note');
   await note.waitFor({ timeout });
-  await dark(page);
-  await shot(page, 'safety-' + device + '-update-dark');
+  await screenshots(page, 'safety-' + device + '-update');
   await note.getByRole('button', { name: button, exact: true }).click();
   await note.waitFor({ state: 'detached', timeout });
 }
@@ -24,7 +33,7 @@ async function security(page, device) {
   const security = slot(settings, 'settings-security');
   await security.waitFor({ timeout });
   await security.scrollIntoViewIfNeeded();
-  await shot(page, 'safety-' + device + '-settings-dark');
+  await screenshots(page, 'safety-' + device + '-settings');
 }
 
 test('desktop safety update, Settings and wide chat folder confirmation', { timeout: 120000 }, async (t) => {
@@ -75,7 +84,7 @@ test('desktop safety update, Settings and wide chat folder confirmation', { time
   await picker.getByRole('heading', { name: 'Open this wide folder?' }).waitFor({ timeout }).catch(async (error) => {
     throw new Error(error.message + '\n' + (await picker.isVisible() ? await picker.innerText() : 'The folder picker closed.'));
   });
-  await shot(page, 'safety-desktop-wide-dark');
+  await screenshots(page, 'safety-desktop-wide');
   await picker.getByRole('button', { name: 'Choose another folder' }).click();
   assert.equal((await instance.desk('/chat')).body.conversations.find((chat) => chat.id === created.body.conversation).folder, original);
 });
@@ -95,7 +104,7 @@ test('phone safety update, Settings and wide Files folder confirmation', { timeo
   const picker = slot(page, 'files-folder');
   await picker.getByRole('button', { name: 'Open folder', exact: true }).click();
   await picker.getByRole('heading', { name: /^Open all of / }).waitFor({ timeout });
-  await shot(page, 'safety-phone-wide-dark');
+  await screenshots(page, 'safety-phone-wide');
   await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
   await picker.waitFor({ state: 'detached', timeout });
 });

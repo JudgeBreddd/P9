@@ -710,7 +710,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       if (signal?.aborted) return { error: 'cancelled' };
       const now = chat.info(caller), brief = task.length ? `Item: ${args.item}\nDone means: ${args.done_means}\nChecks:\n${args.checks.map((c) => '- ' + c).join('\n')}\n\n${args.text}` : args.text;
       const started = await go.start({ me: { provider: now.provider, model: now.profile ? undefined : now.model, effort: now.effort?.id && typeof now.effort.value === 'string' ? { id: now.effort.id, value: now.effort.value } : undefined },
-        provider, mode: picked.mode, ceiling: picked.ceiling, depth, title, text: brief });
+        provider, mode: picked.mode, ceiling: picked.ceiling, depth, title, text: brief, approvalTier: tier() });
       if (remember && !started.error) chat.folderConsent(caller, go.scope, target.folder, target.identity, true);
       return started;
     } finally { const left = holding.get(caller); left.splice(left.indexOf(place), 1); if (!left.length) holding.delete(caller); }

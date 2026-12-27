@@ -90,7 +90,7 @@ test('Auto confirms a wide worker folder on its destination and remembers that f
   assert.ok(hit.data.toolCall.title.includes('Bravo'));
   assert.equal((await rows(b)).length, 0);
   const answer = await call(a, '/chat/' + parent.conversation + '/answer', 'POST',
-    { request: hit.data.request, answer: { optionId: 'allow_once' } });
+    { request: hit.data.request, answer: { optionId: 'allow' } });
   assert.equal(answer.status, 200, JSON.stringify(answer.body));
   const first = await start;
   assert.equal(first.folder, b.directory, JSON.stringify(first));
