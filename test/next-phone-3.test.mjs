@@ -11,6 +11,19 @@ import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 import { setup, shot, both, signedIn, phonePage, phoneWithChat, closeNotices, bothThemes } from './next-phone-shared.mjs';
 
+test('a phone with no chat open: Send starts one chat and sends the words once', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const { page, errors } = await phonePage(t, server, 'send-online');
+  const box = page.getByRole('textbox', { name: 'Message composer' }), posts = [];
+  await page.getByText('Loading chats…').waitFor({ state: 'detached', timeout: 30000 });
+  page.on('request', (r) => { const at = new URL(r.url()).pathname; if (r.method() === 'POST' && /^\/chat(\/[^/]+\/prompt)?$/.test(at)) posts.push(at === '/chat' ? 'chat' : 'prompt'); });
+  await box.fill('Hello from a phone');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByText('echo:Hello from a phone', { exact: true }).waitFor({ timeout: 30000 });
+  assert.deepEqual(posts, ['chat', 'prompt']);
+  assert.deepEqual(errors, []);
+});
+
 test('a phone offline with no chat open: Send starts no chat, keeps the words and says New chat waits', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup });
   const { page, errors } = await phonePage(t, server, 'send-offline');
