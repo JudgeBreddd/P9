@@ -72,7 +72,7 @@ export function publishCheck({ tag, head, released, compare = null, onMain = nul
 // ones, whose tag may not exist yet. compare: GitHub's compare status of head against the last nightly's commit
 // ('ahead', 'behind', 'identical', 'diverged'). full: main's last finished full Tests run ({ headSha, conclusion }, fullRun),
 // the only kind with the editor host, so the only one that runs the Dev Focus tests (a push run skips them). Returns { version, tag, last }
-// to cut, or { stop } with the reason.
+// to cut, or { stop } with the reason; missed: true when main has code no nightly has, and it gets none until its Tests pass or its version is raised (the gate then fails).
 // A full Tests run: the scheduled one, or one run by hand on main with evidence and no files, bare or windows (test.yaml
 // names it FULL_TITLE), so a red scheduled run fixed on main is cleared by a run by hand, not the next night's.
 export const FULL_TITLE = 'Tests full';
@@ -81,24 +81,26 @@ export const fullRun = (runs) => runs.find((r) => r.event === 'schedule' || (r.e
 export function nextNightly({ version = pkg.version, head, tests, docs = false, tags, released, drafts = [], compare = null, full }) {
   const core = version.replace(/-.*$/, '');
   if (!/^\d+\.\d+\.\d+$/.test(core) || !/^[0-9a-f]{40}$/.test(head ?? '')) throw new Error('bad-input: version or head');
-  if (!tests) {
-    return { stop: docs ? `main's head ${head} changed only Markdown, which runs no Tests: the next code merge cuts`
-      : `no Tests push run for main's head ${head} appeared within the hour` };
-  }
-  if (tests.headSha !== head) throw new Error('bad-input: the Tests run is not for main\'s head');
-  if (tests.status && tests.status !== 'completed') return { stop: `Tests on main's head ${head} is still ${tests.status} after an hour` };
-  if (tests.conclusion !== 'success') return { stop: `main is not green: Tests ${tests.conclusion} on ${head}` };
-  if (!full) return { stop: 'main has no finished full Tests run (the scheduled one, or one run by hand with evidence and no files)' };
-  if (full.conclusion !== 'success') return { stop: `main's last full Tests run is not green: ${full.conclusion} on ${full.headSha}` };
-  if (released.includes(`v${core}`)) return { stop: `v${core} is out, and its betas come before it: raise package.json's version` };
   const last = lastNightly(version, released);
   // identical: the last nightly's tag is a version commit on top of head (compared from its main commit, nightly.yaml).
-  if (last && (tags.get(last) === head || compare === 'identical')) return { stop: `main is unchanged since ${last} (${head})` };
+  const unchanged = last && (tags.get(last) === head || compare === 'identical');
+  const missed = stop => (unchanged || (last && compare === 'behind') ? { stop } : { stop, missed: true });
+  if (!tests) {
+    return docs ? { stop: `main's head ${head} changed only Markdown, which runs no Tests: the next code merge cuts` }
+      : missed(`no Tests push run for main's head ${head} appeared within the hour`);
+  }
+  if (tests.headSha !== head) throw new Error('bad-input: the Tests run is not for main\'s head');
+  if (tests.status && tests.status !== 'completed') return missed(`Tests on main's head ${head} is still ${tests.status} after an hour`);
+  if (tests.conclusion !== 'success') return missed(`main is not green: Tests ${tests.conclusion} on ${head}`);
+  if (!full) return missed('main has no finished full Tests run (the scheduled one, or one run by hand with evidence and no files)');
+  if (full.conclusion !== 'success') return missed(`main's last full Tests run is not green: ${full.conclusion} on ${full.headSha}`);
+  if (released.includes(`v${core}`)) return missed(`v${core} is out, and its betas come before it: raise package.json's version`);
+  if (unchanged) return { stop: `main is unchanged since ${last} (${head})` };
   // A nightly never carries older code than the one before it under a higher number.
   if (last && compare !== 'ahead') return { stop: `main's head ${head} is ${compare ?? 'not compared'} against ${last}, not ahead of it` };
   const all = [...tags.keys(), ...drafts].map(name => betaN(core, name)).filter(Boolean);
   const n = Math.max(0, betaN(core, 'v' + version) ?? 0, ...all) + 1;
-  if (n > MAX_N) return { stop: `the ${core}-beta numbers are used up (${MAX_N}): raise package.json's version` };
+  if (n > MAX_N) return missed(`the ${core}-beta numbers are used up (${MAX_N}): raise package.json's version`);
   return { version: `${core}-beta.${n}`, tag: `v${core}-beta.${n}`, last };
 }
 
@@ -206,7 +208,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const list = JSON.parse(releases), names = draft => list.filter(r => r.isDraft === draft).map(r => r.tagName);
     const answer = nextNightly({ head, tests: JSON.parse(tests)[0] ?? null, docs: docs === 'true', tags: parseTags(lsRemote),
       released: names(false), drafts: names(true), compare: compare || null, full: fullRun(JSON.parse(full || '[]')) });
-    console.log(answer.stop ? `go=false\nstop=${answer.stop}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
+    console.log(answer.stop ? `go=false\nstop=${answer.stop}${answer.missed ? '\nmissed=true' : ''}` : `go=true\nversion=${answer.version}\ntag=${answer.tag}\nlast=${answer.last ?? ''}`);
   } else if (command === 'newest') {
     // newest <releases json> [version]: the newest published release's tag (stable or nightly, any x.y.z), or with a
     // version the newest below it; or nothing.

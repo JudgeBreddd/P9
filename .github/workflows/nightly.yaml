@@ -1,6 +1,7 @@
 # The nightly cuts itself with no version PR when a maintainers' timer dispatches it (its times: AGENTS.md section 9), and by hand
 # (Actions -> Nightly -> Run workflow, from main only). It builds main's head as it is when the run starts, and cuts only when that commit's Tests push
-# run is green (waited on up to an hour), main's last full Tests run is green, and it is ahead of the last published nightly. Order: the draft pre-release, then every installer built with that version and attached, the merged feeds, a check that every
+# run is green (waited on up to an hour), main's last full Tests run is green, and it is ahead of the last published nightly.
+# When those Tests, or a version that must be raised first, keep new code back, the run fails; with nothing new to build it ends green. Order: the draft pre-release, then every installer built with that version and attached, the merged feeds, a check that every
 # file is on the draft, publish (asked again live first, so a rerun never puts an older build out after a newer nightly), which pushes its tag first,
 # and a check that the update feeds answer with the new version. A failure before
 # publish leaves the draft unpublished and no tag: GitHub's releases feed lists a bare tag too, and every installed nightly
@@ -97,7 +98,10 @@ jobs:
           node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$docs" "$tags" "$releases" "$compare" "$full" > out.txt
           cat out.txt
           cat out.txt >> "$GITHUB_OUTPUT"
-          if grep -q '^go=false' out.txt; then echo "::notice::No nightly: $(sed -n 's/^stop=//p' out.txt)"; fi
+          # main has new code and its Tests or its version kept it back: the run fails, so a missed nightly does not look like a good one.
+          stop=$(sed -n 's/^stop=//p' out.txt)
+          if grep -q '^missed=true' out.txt; then echo "::error::No nightly: $stop"; exit 1; fi
+          if [ -n "$stop" ]; then echo "::notice::No nightly: $stop"; fi
           echo "last=$last" >> "$GITHUB_ENV"
       - name: The update list since the last nightly
         id: notes
