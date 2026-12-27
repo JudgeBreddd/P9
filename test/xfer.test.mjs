@@ -356,3 +356,27 @@ test('review: Send compares a truly absent remote folder but refuses a protected
   const locked = await call(server, '/xfer/manifest', 'POST', { folder: 'old-example/.git' });
   assert.notEqual(locked.error, 'folder-absent');
 });
+
+test('review: an active send renews exact-folder approval while validating its identity', { skip }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'p9-active-send-'));
+  const outside = path.join(root, 'data');
+  await mkdir(outside);
+  await writeFile(path.join(outside, 'note.txt'), 'sample');
+  const xfer = createXfer({ workspace: path.join(root, 'workspace') });
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const review = await xfer.review({ root: outside });
+  assert.equal(review.status, 200, JSON.stringify(review));
+  const { folder, ticket } = review;
+  assert.equal((await xfer.manifest({ folder: '', root: folder, ticket })).status, 200);
+  now += 45 * 60 * 1000;
+  assert.equal((await xfer.file('note.txt', 0, folder, ticket)).status, 200);
+  now += 45 * 60 * 1000;
+  assert.equal((await xfer.file('note.txt', 0, folder, ticket)).status, 200);
+  await rename(outside, outside + '-old');
+  await mkdir(outside);
+  assert.equal((await xfer.manifest({ folder: '', root: folder, ticket })).error, 'folder-confirmation-required');
+  const next = await xfer.review({ root: folder });
+  assert.equal((await xfer.review({ root: folder, ticket: next.ticket, release: true })).status, 200);
+  assert.equal((await xfer.manifest({ folder: '', root: folder, ticket: next.ticket })).error, 'folder-confirmation-required');
+});

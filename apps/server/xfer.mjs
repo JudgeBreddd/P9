@@ -56,6 +56,9 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       const saved = receipts.get(ticket);
       if (saved?.folder !== root || saved.until <= Date.now() || await realpath(root).catch(() => null) !== root || saved.identity !== await identity(root))
         return refused(409, 'folder-confirmation-required', { message: 'Choose and confirm this folder again before sending files.' });
+      if (receipts.get(ticket) !== saved || saved.until <= Date.now())
+        return refused(409, 'folder-confirmation-required');
+      saved.until = Date.now() + IDLE;
       return { base: root, wide: saved.wide };
     }
     if (root && !relative(root)) return refused(400, 'request-refused');
@@ -137,6 +140,10 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
   return {
     async review(body) {
       if (!validRoot(body?.root) || !path.isAbsolute(body.root) || body.chat !== undefined && !ID.test(body.chat)) return refused(400, 'request-refused');
+      if (body.release === true) {
+        if (receipts.get(body.ticket)?.folder === body.root) receipts.delete(body.ticket);
+        return { status: 200 };
+      }
       const folder = await realpath(body.root).catch(() => null);
       if (!folder) return refused(409, 'folder-missing', { folder: body.root });
       const wide = await wideFolder(folder, workspace), found = await identity(folder);
@@ -195,6 +202,10 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
     async part(id, body) {
       if (!ID.test(id) || !relative(body?.path) || !validPiece(body.offset, body.data)) return refused(400, 'request-refused');
       if (!root) return refused(503, 'xfer-unavailable');
+      if (body.root !== undefined) {
+        const { base, ...no } = await baseOf(body.root, body.ticket);
+        if (!base) return no;
+      }
       await swept;
       const paths = uploads.get(id) ?? new Map();
       uploads.set(id, paths); touch(id);

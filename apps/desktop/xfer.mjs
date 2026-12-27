@@ -235,7 +235,7 @@ async function oneWay(from, to, files, deletes, onBytes, signal) {
 
 // Runs a resolved plan. onProgress({ total, sent }) as bytes are acknowledged by the receiving daemon. signal: a move's Cancel,
 // checked before each piece; what was committed already stays.
-export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), onProgress = () => {}, signal }) {
+export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), onProgress = () => {}, signal, onLanded }) {
   const total = [...work.toServer.map((i) => i.laptop.size), ...work.toLaptop.map((i) => i.server.size)].reduce((a, b) => a + b, 0);
   let sent = 0;
   const counted = (bytes) => { sent += bytes; onProgress({ total, sent }); };
@@ -246,7 +246,7 @@ export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh
   // U4: each side's folder goes with its file reads and commits (planFolder roots); a workspace plan has none.
   const rooted = (call, root, ticket) => root === undefined ? call : (method, route, body) =>
     call(method, route.startsWith('/xfer/file?') ? route + '&' + new URLSearchParams({ root, ...(ticket && { ticket }) }) : route,
-      route.endsWith('/commit') ? { ...body, root, ticket } : body);
+      /\/(commit|part)$/.test(route) ? { ...body, root, ticket } : body);
   const laptopCall = rooted(link.laptopCall, p.roots?.laptop, p.tickets?.laptop), serverCall = rooted(link.serverCall, p.roots?.server, p.tickets?.server);
   const record = { ...(await readRecord(userData, host, p.pair) ?? {}) };
   const result = { sent: [], received: [], deletedOnServer: [], deletedHere: [], recovery: { server: [], laptop: [] }, changed: [] };
@@ -267,11 +267,14 @@ export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh
     if (skipped) result.skipped = skipped;
     Object.assign(result, { received: down.written, deletedHere: down.removed, changed: [...result.changed, ...down.changed] });
     result.recovery.laptop = down.replaced;
+    if (!result.changed.length) await onLanded?.();
     return result.changed.length ? { ...result, error: 'changed', message: result.changed.length + ' file(s) changed while sending; nothing was written over them. Send again to see them.' } : result;
   } catch (error) {
     return { ...result, error: error.code ?? 'lost', message: error.file ? error.file + ': ' + (error.code ?? error.message) + '. The rest was not sent; send again.'
       : 'The send stopped (' + (error.code ?? error.message) + '). Files already written are kept; send again to finish.' };
   } finally {
+    await Promise.all([[link.laptopCall, p.roots?.laptop, p.tickets?.laptop], [link.serverCall, p.roots?.server, p.tickets?.server]]
+      .filter(([, , ticket]) => ticket).map(([call, root, ticket]) => call('POST', '/xfer/root', { root, ticket, release: true }).catch(() => {})));
     await writeRecord(userData, host, record, p.pair).catch(() => {});
     await link.tunnel.close().catch(() => {});
   }

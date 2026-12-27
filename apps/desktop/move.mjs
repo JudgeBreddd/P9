@@ -69,24 +69,33 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
       return !(answer.status === 409 && answer.body.error === 'already-here');
     };
     try {
-      if (isFull(manifest.folder ?? '')) {
+      let folderResult;
+      const reviewFolder = async () => {
+        if (!isFull(manifest.folder ?? '')) return;
         const preview = await server(`/chat-import/${id}`, { ...manifest, folderReview: true, check: true, transferTicket });
-        if (preview.status !== 200 || !preview.body.token && !preview.body.already)
-          return settle(false, 'The remote could not confirm ' + manifest.folder + '. Pick a workspace folder or update P9 on the remote.');
-        if (preview.body.token) {
-          if (signal?.aborted || !manifest.bypassFolderReview && !preview.body.approved && !await confirmFolder(preview.body)) return settle(false, CANCELLED, { cancelled: true });
-          manifest.folder = preview.body.folder;
-          manifest.folderToken = preview.body.token;
+        if (preview.status !== 200 || !preview.body.already && (!preview.body.token || transferTicket && !preview.body.approved)) {
+          folderResult = await settle(false, 'The remote could not confirm ' + manifest.folder + '. Pick a workspace folder or update P9 on the remote.');
+        } else if (preview.body.token) {
+          if (signal?.aborted || !manifest.bypassFolderReview && !preview.body.approved && !await confirmFolder(preview.body))
+            folderResult = await settle(false, CANCELLED, { cancelled: true });
+          else {
+            manifest.folder = preview.body.folder;
+            manifest.folderToken = preview.body.token;
+          }
         }
-      }
+      };
       // The chat's files first: a chat that lands before them would run on the server's old copies.
       if (files) {
-        const sent = await runPlan({ local, host, userData: files.userData, plan: files.plan, work, ssh, runtime, signal,
+        const sent = await runPlan({ local, host, userData: files.userData, plan: files.plan, work, ssh, runtime, signal, onLanded: reviewFolder,
           onProgress: (bytes) => tell('uploading', total ? Math.floor(99 * bytes.sent / total) : 0, { sent: bytes.sent, total }) });
         protectedSkipped += sent.skipped ?? 0;
         if (sent.error === 'cancelled') return settle(false, CANCELLED, { cancelled: true });
         if (sent.error) return settle(false, 'The files of ' + (manifest.folder || 'the workspace') + ' did not all reach the remote: ' + sent.message + ' The chat stays here.');
+      } else {
+        await reviewFolder();
+        if (transferTicket) await server('/xfer/root', { root: manifest.folder, ticket: transferTicket, release: true }).catch(() => {});
       }
+      if (folderResult) return folderResult;
       for (let round = 0; ; round++) {
         // The pieces. A 409 with a size is the server saying how much it has: carry on from there.
         let done = 0;
