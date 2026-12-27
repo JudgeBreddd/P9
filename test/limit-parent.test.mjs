@@ -20,9 +20,8 @@ const open = async (instance, a, title, text = LIMIT, provider = 'codex') => {
 
 test('a parent gets one note at its worker\'s limit, no wake while it waits, and one at the resume', { timeout: 180000 }, async (t) => {
   const WAKE = 5000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE), P9_LIMIT_CHECK_MS: '200' });
-  await call(instance, '/file-protection', 'POST', { on: false });
   await call(instance, '/limit-resume', 'POST', { on: true });
-  const a = await agent(t, instance), row = async (id) => (await a.tool('list_chats')).chats.find((c) => c.id === id);
+  const a = await agent(t, instance, { mode: 'Auto' }), row = async (id) => (await a.tool('list_chats')).chats.find((c) => c.id === id);
   const kid = await open(instance, a, 'Kid'), stopped = await open(instance, a, 'Stopped');
   const listed = await row(kid);
   assert.equal(listed.waiting, 'usage-reset');
@@ -46,9 +45,8 @@ test('a parent gets one note at its worker\'s limit, no wake while it waits, and
 
 test("a waiting worker's parent hears each change once, and is started only when P9 gives the wait up", { timeout: 180000 }, async (t) => {
   const WAKE = 7000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE), P9_LIMIT_CHECK_MS: '200' });
-  await call(instance, '/file-protection', 'POST', { on: false });
   await call(instance, '/limit-resume', 'POST', { on: true });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const left = await open(instance, a, 'Left'), ended = await open(instance, a, 'Ended'), unknown = await open(instance, a, 'Unknown', 'limit-error Your usage limit is reached.');
   await pause(4000); // past the end hold
   assert.equal((await call(instance, `/chat/${left}/limit`, 'POST', { action: 'cancel' })).status, 200);
@@ -64,9 +62,8 @@ test("a waiting worker's parent hears each change once, and is started only when
 
 test('a change in the first seconds after a limit is told once, with no late wake', { timeout: 120000 }, async (t) => {
   const WAKE = 5000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE), P9_LIMIT_CHECK_MS: '12000' }); // a check well past the end hold
-  await call(instance, '/file-protection', 'POST', { on: false });
   await call(instance, '/limit-resume', 'POST', { on: true });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   for (const [title, route, body] of [['Left', 'limit', { action: 'cancel' }], ['Ended', 'cancel', {}]]) {
     const kid = await open(instance, a, title);
     await pause(300); // its turn has ended; the end hold runs
@@ -80,8 +77,7 @@ test('a change in the first seconds after a limit is told once, with no late wak
 
 test('with the setting off the note says when it resets, and the late wake says it once more unless the user chose to resume', { timeout: 180000 }, async (t) => {
   const WAKE = 9000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE), P9_LIMIT_CHECK_MS: '200' });
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance), kid = await open(instance, a, 'Kid');
+  const a = await agent(t, instance, { mode: 'Auto' }), kid = await open(instance, a, 'Kid');
   const off = 'hit its Codex limit; it resets TIME. Auto resume is off.';
   await pause(4000);
   assert.deepEqual(await fromP9(instance, a.conversation, 'note'), ['[p9] Kid ' + off]);
@@ -98,8 +94,7 @@ test('with the setting off the note says when it resets, and the late wake says 
 
 test('a parent at its own limit is not started by its worker\'s, and a limit met in a run after a compaction is told too', { timeout: 120000 }, async (t) => {
   const WAKE = 6000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE) });
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   await open(instance, a, 'Packed', "limit-compact You've hit your 5-hour limit · resets 3:10am (America/Chicago)", 'claude');
   await open(instance, a, 'Kid');
   await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: LIMIT });

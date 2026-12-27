@@ -90,8 +90,7 @@ test('Capcom lanes: the back lane answers a worker\'s question as Capcom and log
 
 test('Capcom lanes: a plain parent still gets today\'s note when its worker ends', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' });
   assert.ok(made.chat, JSON.stringify(made));
   const note = await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9', a.cursor);
