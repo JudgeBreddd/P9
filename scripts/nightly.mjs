@@ -1,6 +1,7 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { SUFFIX, MAX_N } from './candidate-version.mjs';
+import { updateFiles } from './merge-latest.mjs';
 
 // The scheduled nightly (nightly.yaml) decides here, from what gh and git report, whether to cut and which version.
 // It reads nothing itself: the workflow passes every fact in, so the decision is a pure function the tests can drive.
@@ -104,7 +105,7 @@ export function nextNightly({ version = pkg.version, head, tests, docs = false, 
 // Every file a nightly's draft must hold before it is published; chips: the Mac builds that passed. The
 // Mac's .dmg is what a person downloads, its .zip what P9's updater takes; the .dmg says its chip in words (package-mac.mjs).
 const CHIPS = { x64: 'intel', arm64: 'apple-chip' };
-const macFiles = (version, arch) => [`p9-event-horizon-${version}-mac-${arch}.zip`, `p9-event-horizon-${version}-mac-${CHIPS[arch]}.dmg`];
+const macFiles = (version, arch) => updateFiles(version, `mac-${arch}`);
 export const draftFiles = (version, chips = ['x64', 'arm64']) => [
   ...['x64', 'arm64'].flatMap(arch => [`p9-event-horizon-${version}-windows-${arch}.exe`, `p9-event-horizon-${version}-windows-${arch}.exe.blockmap`]),
   `p9-event-horizon-${version}-linux-x86_64.AppImage`, 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64', 'latest.yml', 'latest-linux.yml',
