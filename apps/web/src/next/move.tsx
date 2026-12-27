@@ -24,7 +24,7 @@ export type MoveStore = {
 // Move events come before this file loads (a window reloaded mid-move): NextApp keeps them here until take is set.
 export type MoveBus = { q: MoveEvent[]; take: ((m: MoveEvent) => void) | null }
 type Plan = Skips & {
-  id: string; error?: string; message?: string; host: string; folder?: string; to?: string; kind?: "first" | "conflict"
+  id: string; error?: string; message?: string; chooseAgain?: boolean; host: string; folder?: string; to?: string; kind?: "first" | "conflict"
   asked: number; deletes: number; send: number; sendBytes: number; same: number
   syncthing: { laptop: string[]; server: string[] }; summary: { laptopNewer: number; serverNewer: number }
   list: { path: string; text: string }[]; deleteList: string[]
@@ -106,9 +106,9 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   const plan = async (folder: string, title: string, again?: () => void, chat?: string): Promise<Plan | null> => {
     let to: string | undefined
     for (;;) {
-      const p = await (chat ? p9.xferPlan!(folder, to, chat) : p9.xferPlan!(folder, to)).catch(failed)
+      const p = await (chat ? p9.xferPlan!(folder, to, chat) : to === undefined ? p9.xferPlan!(folder) : p9.xferPlan!(folder, to)).catch(failed)
       if (p.error === 'cancelled') return null
-      if (p.error !== "pick-folder" || !p9.xferFolders) return p
+      if (p.error !== "pick-folder" || !p9.xferFolders || to !== undefined && !p.chooseAgain) return p
       setXfer(null)
       to = await pickRemote({ ask: p9.xferFolders, title, note: p.message, verb: "Lands in" })
       if (to === undefined) return null

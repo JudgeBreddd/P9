@@ -3744,6 +3744,12 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await pick.locator('[data-fdir="/srv/w/app"]').dblclick();
   await pick.getByText('No folders here.', { exact: true }).waitFor();
   assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Lands in: /srv/w/app');
+  await page.evaluate(() => { window.__plan = { error: 'pick-folder', chooseAgain: true, message: 'Choose a narrower folder on the remote.' }; });
+  await pick.getByRole('button', { name: 'Select' }).click();
+  await pick.getByText('Choose a narrower folder on the remote.', { exact: true }).waitFor();
+  await pick.locator('[data-fdir="/srv/w/app"]').dblclick();
+  await pick.getByText('No folders here.', { exact: true }).waitFor();
+  await page.evaluate(() => { window.__plan = { error: 'pick-folder', message: 'The remote has no folder /w.' }; });
   await pick.getByRole('button', { name: 'Select' }).click();
   await page.getByText('Not sent to the remote: The remote has no folder /w.', { exact: true }).waitFor();
   // A send that failed gives the message box back (the note is drawn a moment before the press's finally lets it go).

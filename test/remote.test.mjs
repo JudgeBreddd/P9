@@ -1600,7 +1600,7 @@ test('Send to remote from outside the workspace in the window: Bypass uses the s
   console.log('PASS outside window: Cancel in the picker kept the chat here');
   // The native Send files/Send to remote review offers a narrower destination before comparing a whole drive.
   const wider = await page.evaluate(({ source, chatId }) => window.p9.xferPlan(source, '/', chatId), { source: outside, chatId: id });
-  assert.equal(wider.error, 'pick-folder');
+  assert.deepEqual([wider.error, wider.chooseAgain], ['pick-folder', true]);
   const wide = await app.evaluate(() => globalThis.wideReview);
   assert.deepEqual(wide.buttons, ['Cancel', 'Choose a folder instead', 'Open whole drive']);
   assert.equal(wide.defaultId, 0);

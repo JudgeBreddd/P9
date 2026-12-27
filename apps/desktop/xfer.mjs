@@ -171,7 +171,7 @@ export async function planFolder({ local, host, folder, to, chat, confirmFolders
       const bypass = view?.body?.folder === folder && view.body.bypassFolderReview === true;
       if (!bypass) {
         const answer = await confirmFolders(localReview.body, remoteReview?.body, there.root);
-        if (answer === 'pick-folder') return { error: answer, message: 'Choose a narrower folder on the remote.' };
+        if (answer === 'pick-folder') return { error: answer, chooseAgain: true, message: 'Choose a narrower folder on the remote.' };
         if (answer === 'pick-source') return { error: answer, message: chat
           ? 'This chat stays here. Start a chat in the narrower source folder to send it.'
           : 'Select a narrower source folder in Files, then press Send files.' };
