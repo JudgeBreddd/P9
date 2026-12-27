@@ -255,8 +255,9 @@ returns GitHub's prefilled new-issue page, which the main process opens only if 
 https://github.com/JudgeBreddd/p9/issues/new?), and since phase 8 p9.devView(bounds) (places the editor view over
 the Dev pane; integers only, plus one true/false saying the view is shown files-only, which main passes to the editor page;
 its answer and p9.onDevFiles(callback) carry three whole numbers the editor page said about its own layout: open tabs, the
-file list's width and the width beside it), p9.onFocus(callback) (receives chat/dev/mission) and p9.pickFolder() (no arguments; opens
-the system folder dialog and returns only a workspace-relative folder whose real path is inside the workspace, threat
+file list's width and the width beside it), p9.onFocus(callback) (receives chat/dev/mission) and p9.pickFolder(kind?, chat?) (kind is one of a fixed list, chat the empty chat's ID with the kind chat only; opens
+the system folder dialog and returns a workspace-relative folder whose real path is inside the workspace, or, for a new
+chat's folder, the outside folder you allowed in P9's own question, § A chat's folder outside the workspace; threat
 model row 24). Since phases 18-19 also: p9.look(look), p9.getSettings() and p9.setSettings(settings), p9.openDocs(),
 p9.fileProtection(on?) (§ File protection), the pet calls p9.listPets(), p9.loadPet(name), p9.addPets(), p9.importPets(),
 p9.installPets(text) and p9.removePet(name) (threat model row 16), the terminal dock's p9.terminal(action, payload),
@@ -724,6 +725,29 @@ p9dev.openFolder() (no arguments) and p9dev.files(state) (three whole numbers ab
 rebuilt before the shell gets them; the shell only sizes the view from them); p9dev.onOnly(callback) receives only false or
 the view's width (in the page's own pixels) as a whole number, never the event object; the main process accepts the calls only
 from that view's main frame on that exact page, and refuses them from the shell.
+
+### A chat's folder outside the workspace
+
+A new chat's folder can be one outside the workspace once you allow it (threat model row 24). You pick it in the system
+dialog, and P9 asks "Let this chat work in <folder>?" in a window of its own, with Cancel as the default. The page that
+draws the chat neither asks the question nor sees how it was answered; it gets the folder's path or nothing.
+
+- **What the yes covers.** That exact folder, for the empty chat you picked it in: the chat that takes its place within two
+  minutes. A folder that became a link while the question was open is refused. The chat's agent then starts in it, as it would in a workspace folder. Both restrictions (File protection and the agent lock) stay on.
+- **What takes it over.** A fork of the chat, P9's own hidden copy and back lane of it, and the new chat P9 makes when
+  you change the agent of a chat you have not written in yet.
+  P9 does not check that the empty chat is then deleted, so an allowed empty chat can be copied this way.
+  An allowed chat you move into a project later keeps its folder and its yes.
+- **What never gets it.** Workers, a new chat in a project, git folders, moves and linked machines. In such a chat, an agent's
+  `open_chat` without a folder is refused, since a worker takes its parent's folder.
+- **What is refused before the question.** Your home folder, a whole drive or share, a folder that holds the workspace, and P9's
+  own folders. The folder is checked again at every start: one replaced by a link since is refused.
+- **Who can give it.** Only P9's window on the computer. A paired phone cannot (404).
+- **What it does not stop.** It decides where P9 starts a chat. P9's own file links still open workspace files only. An agent runs as you, so a command it runs can already
+  reach any folder you can, and a program running as you can reach the daemon as the window does (the same limit as
+  Open Folder, below).
+
+Deleting the chat deletes its yes.
 
 Open Folder (since v0.1.5, threat model row 41): Dev Focus can open a folder outside your workspace only from the
 desktop, after you confirm it, and never your home folder, a drive root or P9's own folders. Its saves get the same
@@ -1258,6 +1282,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   The rules are the sprint folder's `rules.md` (see "Sprint files" below).
 - **Folders.** A worker's folder passes the same check as a folder the parent asks for itself:
   inside the workspace or a folder you allowed; any absolute folder only in Unrestricted mode.
+  The folder you allowed for one chat (§ A chat's folder outside the workspace) is not one of these.
 - **Tokens.** Each worker gets its own token the way every chat does. Tokens live in memory
   only; Delegate saves nothing that grants access. What it adds to the ledger is which chat
   started which, and the name the parent gave it.
@@ -2401,7 +2426,7 @@ change carries its operation id. Deleting a chat (from its menu) removes its row
 memory and telemetry databases recorded from it, and its photos no other chat uses. What it already spent (tokens and
 cost) stays in the usage totals, carried on the ledger's `deleted` event, so the totals are the same after a restart.
 
-**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. A paired phone has the same reach as desktop: in Unrestricted mode it can browse directory names, not file contents, across the host except P9's private folders (owner decision, 2026-11-10); with agent lock or File protection on, it can browse only the workspace. The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
+**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. A paired phone has the same reach as desktop: in Unrestricted mode it can browse directory names, not file contents, across the host except P9's private folders (owner decision, 2026-11-10); with agent lock or File protection on, it can browse only the workspace. On the desktop a new chat can also start in one outside folder you allow for it (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
 
 Switching an empty chat's agent (the Agent pill) makes a new chat on the other agent, in the same folder or project, and
 deletes the old one with `{ "empty": true }` (threat model row O29). With it, the daemon deletes only a chat never sent

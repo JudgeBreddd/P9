@@ -70,12 +70,31 @@ export async function unrestricted(get, untrust) {
   return loose;
 }
 
-// New chat folder (threat model row 24), after the system dialog: an inside folder relative to the workspace, or (v0.1.6 U4) an
-// outside one only for a new chat (setup false) while Unrestricted mode is on; the daemon checks it again when the chat is made.
-export async function chatFolder(root, real, sep, setup, loose) {
+// New chat folder (threat model row 24), after the system dialog: an inside folder relative to the workspace, or an outside one
+// only for a new chat (setup false): in Unrestricted mode, or once the user allows that one folder (allow:
+// allowFolder below, given for the chat's own folder pick alone). The daemon checks it again when the chat is made.
+export async function chatFolder(root, real, sep, setup, loose, allow = async () => null) {
   if (real === root) return '';
   if (real?.startsWith(root + sep)) return real.slice(root.length + 1).split(sep).join('/');
-  return real && !setup && await loose() ? real : null;
+  if (!real || setup) return null;
+  return await loose() ? real : allow(real);
+}
+
+// The question for a chat's folder outside the workspace, with both restrictions on: the folder's daemon-checked path, or null when P9
+// may not use it (refused before the question), { failed: true } when the daemon could not say, or undefined on Cancel, which changes
+// nothing. The yes is for that folder and the chat that replaces the empty one, chat; the daemon keeps it (POST /chat-folder), and the page is never asked or told how.
+export async function allowFolder(o, real, chat) {
+  const send = body => o.request('POST', '/chat-folder', body).catch(o.failedReply);
+  const found = await send({ path: real, check: true });
+  const no = r => [403, 404].includes(r.status) && /^root-/.test(r.body?.error) ? null : { failed: true };
+  if (found.status !== 200) return no(found);
+  const { response } = await o.ask({ type: 'warning', title: 'Use a folder outside the workspace?', message: 'Let this chat work in ' + found.body.folder + '?',
+    detail: 'It is outside the workspace. Only this chat, and copies you make of it, may use it; your other settings stay as they are.',
+    buttons: ['Cancel', 'Use this folder'], defaultId: 0, cancelId: 0, noLink: true });
+  if (response !== 1) return undefined;
+  const set = await send({ path: found.body.folder, chat });
+  if (set.status !== 200) return no(set);
+  return set.body.folder === found.body.folder ? set.body.folder : null; // only the folder the question named
 }
 
 // Dev Focus's Open Folder (threat model row 41): the native picker, then a folder inside the workspace opens at once; one outside

@@ -94,7 +94,7 @@ export function chatFailed(action, body, ms, macro) {
   // The daemon refuses a new chat in an archived project (chat.mjs create): the project must come back first.
   if (action === 'create' && body?.error === 'project-archived') return 'This project is archived. Unarchive it before starting a chat.';
   // The daemon refuses a new chat's folder only (chat.mjs create): say what a folder needs.
-  if (action === 'create' && body?.error === 'folder-unavailable') return 'Could not start the chat in that folder (folder-unavailable). It must exist on the server; a full path works only in Unrestricted mode.';
+  if (action === 'create' && body?.error === 'folder-unavailable') return 'Could not start the chat in that folder (folder-unavailable). It must exist on the server, and be in the workspace or allowed for this chat.';
   // A send over the size limits (chat.mjs file-too-large, server.mjs body-too-large), a big file not saved (file-not-saved,
   // file-name-taken; next sends a failed upload's reply as its prompt's), or a chat handed off to Remote Control (refused
   // until taken back): the daemon's message says which.
