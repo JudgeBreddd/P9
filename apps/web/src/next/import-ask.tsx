@@ -26,7 +26,9 @@ export default function ImportAsk() {
   const setup = React.useSyncExternalStore(setupStore.subscribe, setupStore.isOpen)
   const [found, setFound] = React.useState<Found | null>(null)
   const box = React.useRef<HTMLDivElement>(null)
+  // Looked for once setup is closed: its folder screen can change the folder, and with it what is found.
   React.useEffect(() => {
+    if (setup) return
     let off = false
     void (async () => {
       const now = await ask()
@@ -35,8 +37,8 @@ export default function ImportAsk() {
       const end = now.found ? now : await settle(() => off)
       if (!off && end && !end.asked && end.found?.chats) setFound(end.found)
     })()
-    return () => { off = true }
-  }, [])
+    return () => { off = true; setFound(null) }
+  }, [setup])
   const later = () => { setFound(null); void ask({ do: "later" }) }
   const bring = async () => {
     setFound(null)
