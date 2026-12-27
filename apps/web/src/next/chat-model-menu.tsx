@@ -28,7 +28,7 @@ export function ChatModelMenu({ readP9Permissions, p9Chat, ...menu }: Props) {
   const permissions = available ? menu.permissions?.map((choice) =>
     choice.value === mode ? { ...choice, hint: [choice.hint, hint].filter(Boolean).join(" ") } : choice) : menu.permissions
   return (
-    <div className="min-w-0 shrink" onPointerDownCapture={open} onKeyDownCapture={(e) => {
+    <div className="contents" onPointerDownCapture={open} onKeyDownCapture={(e) => {
       if (e.key === "Enter" || e.key === " ") open(e)
     }}>
       <ModelMenu {...menu} permissions={permissions} />

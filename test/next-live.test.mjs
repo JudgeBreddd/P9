@@ -5314,7 +5314,14 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   const A = 'chat-m12';
   const list = [{ id: A, provider: 'twelfth', title: 'Twelfth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
   const agents = [{ id: 'twelfth', name: 'Twelfth', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }];
-  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'ask', name: 'Ask' })], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'ask', name: 'Ask' })], act: (action, body) => {
+    if (action === 'agents') return { status: 200, body: { agents } };
+    if (action === 'chatSafety') {
+      assert.equal(body.id, A);
+      return { status: 200, body: { tier: 1, keepAsking: false, locked: false, capped: false } };
+    }
+    return action === 'prompt' && { status: 202, body: {} };
+  } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
@@ -5322,7 +5329,8 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   assert.deepEqual(menu().permissions.map(p => [p.value, p.tier]), [['Look', 0], ['Ask', 1], ['Free', 4]]);
   assert.equal(menu().permission, true);
   assert.equal(mode(), 'Ask', 'the chat\'s own mode is checked');
-  assert.match(menu().permissions[2].hint, /P9 allows routine and sensitive actions/, 'the mode describes its P9 permissions');
+  assert.match(menu().permissions[2].hint, /acts without asking first/, 'a loosened provider mode retains its warning');
+  assert.equal(await menu().readP9Permissions(), 'P9 asks before making changes.', 'the P9 summary uses the current chat instead of the candidate mode');
   // A pick is pending and goes with the next send, by name (the daemon maps it); a mode the agent does not list is not taken.
   store.setModelConfig({ permission: 'Nope' });
   assert.equal(mode(), 'Ask');
