@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Textarea } from "@/components/ui/textarea"
 import { ERR } from "../project-rules.mjs"
 import { touchScreen } from "../helpers.mjs"
+import { pickFiles } from "../pick-files.mjs"
 import { useEnterLeaves } from "./enter-leaves"
 import type { Skill, SkillsApi } from "./project-skills"
 import type { Lib } from "./library-rows"
@@ -377,19 +378,15 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
     const why: string[] = []
     for (const file of list) {
       if (file.size > MAX_FILE) { why.push(`${file.name} is over 4 MB, the most one added file can be.`); continue }
-      const bytes = new Uint8Array(await file.arrayBuffer()); let bin = ""
+      const buf = await file.arrayBuffer().catch(() => null)
+      if (!buf) { why.push(`${file.name} could not be read.`); continue }
+      const bytes = new Uint8Array(buf); let bin = ""
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
       const r = await addFile(p.id, file.name, btoa(bin))
       if (r?.status === 201) takeFiles(r.body?.files)
       else why.push(`${file.name}: ${fileErr(r)}.`)
     }
     setNote(why.length ? `Not added: ${why.join(" ")}` : "")
-  }
-  // The system's own file picker (no input in the page; next-drift keeps raw controls out).
-  const pickFiles = () => {
-    const el = Object.assign(document.createElement("input"), { type: "file", multiple: true })
-    el.onchange = () => void addFiles([...(el.files ?? [])])
-    el.click()
   }
   const dropFiles = (e: React.DragEvent) => {
     e.preventDefault(); e.stopPropagation(); setOver(false)
@@ -564,7 +561,7 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
               <h2 id="pj-files" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
                 {p.work.kind === "p9" ? "Files" : "Added files"} {!!p.files?.length && <span className="ml-1 font-normal">{p.files.length}</span>}
               </h2>
-              <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" title="Kept in P9 and handed to every chat in this project" onClick={pickFiles}>
+              <Button type="button" variant="ghost" size="xs" className="ml-auto text-muted-foreground" title="Kept in P9 and handed to every chat in this project" onClick={() => pickFiles(addFiles, setNote)}>
                 <PlusIcon /> Add files
               </Button>
             </div>
