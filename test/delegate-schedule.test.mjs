@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import path from 'node:path';
 import { writeFileSync } from 'node:fs';
+import { mkdir, realpath } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { restart } from './helpers.mjs';
 import { start, call, pause, until, events, agent, connect, rows, watchSprint } from './delegate-helpers.mjs';
@@ -395,4 +396,22 @@ test('the Library lists every chat\'s scheduled prompts and runs the person\'s o
   const routes = projectRoutes((v) => /^[0-9a-f-]{36}$/.test(v ?? ''));
   assert.deepEqual([routes.allSchedules({}), routes.runSchedule({ schedule: job.id })], [['GET', '/schedules'], ['POST', '/schedules/' + job.id + '/run']]);
   assert.deepEqual([routes.runSchedule({ schedule: '../x' }), routes.runSchedule({}), routes.runSchedule({ schedule: job.id, id: 'x' }), routes.allSchedules({ id: 'x' })], [false, false, false, false]);
+});
+
+test('review: a scheduled chat uses its project’s exact saved outside folder in Plan', { timeout: 45000 }, async (t) => {
+  const instance = await start(t);
+  const folder = path.join(instance.directory, 'outside-work');
+  await mkdir(folder);
+  const made = await call(instance, '/projects', 'POST', { name: 'Example', work: { kind: 'linked', folder: await realpath(folder) } });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const project = made.body.project.id;
+  const job = await call(instance, '/jobs', 'POST', { text: 'Check the example', at: new Date(Date.now() + 60000).toISOString(), start: { provider: 'claude', project, mode: 'Plan' } });
+  assert.equal(job.status, 200, JSON.stringify(job.body));
+  const ran = await call(instance, '/schedules/' + job.body.id + '/run', 'POST', {});
+  assert.equal(ran.status, 200, JSON.stringify(ran.body));
+  const { hit } = await until(instance, (event) => event.type === 'user' && event.data.text === 'Check the example');
+  const row = (await rows(instance)).find((chat) => chat.id === hit.conversation);
+  assert.deepEqual([row.project, row.folder], [project, await realpath(folder)]);
+  const mode = await until(instance, (event) => event.conversation === row.id && event.type === 'mode' && event.data.name === 'Plan');
+  assert.ok(mode.hit);
 });

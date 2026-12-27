@@ -4035,10 +4035,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           : given?.folder === folder && given.until >= Date.now() ? given : inherited?.folder === folder ? inherited : null);
       const workPrSlot = JSON.stringify([device, project?.id ?? null, folder]);
       const workPr = !lineage && device !== undefined && projectPrFolders.get(workPrSlot);
-      if (!outside && path.isAbsolute(typeof folder === 'string' ? folder : '') && !lineage && device !== undefined && project) {
+      if (!outside && typeof folder === 'string' && path.isAbsolute(folder) && project) {
         if (workPr?.until >= Date.now()) outside = workPr;
-        else if (body.folder === undefined && projects.startFolder(project) === folder)
-          outside = await outsideCheck(folder, project.work.identity).catch(() => null);
+        else if (projects.startFolder(project) === folder) outside = await outsideCheck(folder, project.work.identity).catch(() => null);
       }
       const there = () => outside ? outsideCheck(folder, outside.identity).then(() => true, () => false)
         : (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
