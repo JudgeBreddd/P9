@@ -292,7 +292,7 @@ test('Sprint files: with notes kept for every chat, a worker is told once after 
   const send = async (text) => { await a.tool('send_chat', { chat: w.chat, text }); await a.done(w.chat); };
   await send('squeeze'); await send('after'); await send('again');
   const file = path.join(w.sprint, 'notes/w1.md');
-  assert.deepEqual(lines('notes.log').map((l) => l.trim()), [`[P9: this chat was just compacted. Read your notes file first (${file}). Then carry on where you left off.]`]);
+  assert.deepEqual(lines('notes.log').map((l) => l.trim()), [`[P9: this chat was just compacted. Read your notes file first (${file}). Then carry on where you left off, unless a message here asks for something else.]`]);
   assert.deepEqual(lines('start.log'), [], 'the older line does not come too');
   fs.truncateSync(file, 3 * 1024 ** 3); // more than one read can hold; it takes no room on the disk
   await send('still here');
