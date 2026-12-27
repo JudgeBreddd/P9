@@ -8,7 +8,7 @@ import path from 'node:path';
 import { daemon, root } from './helpers.mjs';
 import { paceOf, paceRow, countdown, planWindows } from '../apps/web/src/helpers.mjs';
 import { planLimits } from '../apps/server/limits.mjs';
-import { readOnce, createCodexUsage } from '../apps/server/codex-usage.mjs';
+import { readOnce, createCodexUsage, toolless } from '../apps/server/codex-usage.mjs';
 import { http, authenticated } from './helpers.mjs';
 const call = (instance, route) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, headers: authenticated(instance.credentials) }).then((answer) => JSON.parse(answer.text));
 
@@ -83,6 +83,10 @@ const fakeCodex = path.join(root, 'test/fake-codex-app-server.mjs');
 // The read starts Codex with P9's own short list of environment names, so a mode reaches the stand-in through a small
 // file that sets it and then loads the stand-in.
 const inMode = async (mode) => { const file = path.join(await mkdtemp(path.join(os.tmpdir(), 'p9-pace-fake-')), mode + '.mjs'); await writeFile(file, `process.env.FAKE_CODEX_USAGE = ${JSON.stringify(mode)};\nawait import(${JSON.stringify(fakeCodex)});\n`); return file; };
+test('codex with no tools: each MCP server of the user\'s is off by name, and an unlisted set is an error', { timeout: 30000 }, async () => {
+  assert.deepEqual(JSON.parse((await toolless(fakeCodex, { web_search: 'disabled' }, os.tmpdir())).CODEX_CONFIG), { web_search: 'disabled', mcp_servers: { mail: { enabled: false }, 'my.notes': { enabled: false } } });
+  await assert.rejects(toolless(await inMode('signed-out'), {}, os.tmpdir()), /^Error: no config$/);
+});
 test('codex read: one call answers both windows; an error or a silent Codex leaves the session files as the source', { timeout: 30000 }, async () => {
   const windows = await readOnce(fakeCodex);
   assert.deepEqual([windows.primary.usedPercent, windows.primary.windowDurationMins, windows.secondary.usedPercent, windows.secondary.windowDurationMins], [12, 300, 88, 10080]);

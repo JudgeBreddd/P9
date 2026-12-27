@@ -19,6 +19,8 @@ import { crc32, deflateSync } from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
 import * as acp from '../apps/server/acp.mjs';
 
+// Asked as the installed Codex's app server (codex-usage.mjs toolless): the stand-in for that one answers.
+if (process.argv[2] === 'app-server') { await import('./fake-codex-app-server.mjs'); await new Promise(() => {}); }
 // Run as the adapter's login CLI (threat model row 31): records its arguments in fake-login-argv, prints the URL in
 // fake-login-url (else a claude.com one) and a paste prompt, and records each stdin line in fake-login-code; "done" exits 0.
 if (process.argv.includes('--cli') || process.argv[3] === 'cli') {
@@ -128,7 +130,9 @@ const rawWanted = (message) => rawAsked === true || (Array.isArray(rawAsked) && 
 const provider = (what, params) => {
   if (existsSync('dirs.log')) appendFileSync('dirs.log', JSON.stringify({ what, dirs: params.additionalDirectories ?? null }) + '\n'); // A2 step 1
   rawAsked = params._meta?.claudeCode?.emitRawSDKMessages ?? false;
-  toolsOff = process.argv[2] === 'codex' ? /"shell_tool":false/.test(process.env.CODEX_CONFIG ?? '') : params._meta?.claudeCode?.options?.tools?.length === 0;
+  const o = params._meta?.claudeCode?.options, config = JSON.parse(process.env.CODEX_CONFIG ?? 'null'); // the user's own MCP servers off too (mail: fake-codex-app-server.mjs)
+  toolsOff = process.argv[2] === 'codex' ? config?.features?.shell_tool === false && config.mcp_servers?.mail?.enabled === false
+    : o?.tools?.length === 0 && o.strictMcpConfig === true && o.settingSources?.length === 0 && o.persistSession === false;
   const env = params._meta?.claudeCode?.options?.env, key = env?.ANTHROPIC_AUTH_TOKEN;
   if (existsSync('profile.log')) appendFileSync('profile.log', JSON.stringify({ agent: process.argv[2], what, model: process.env.ANTHROPIC_MODEL ?? null, custom: custom ?? null,
     names: Object.keys(process.env).filter((name) => name.startsWith('ANTHROPIC_')).sort(), baseUrl: env?.ANTHROPIC_BASE_URL ?? null,

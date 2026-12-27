@@ -31,8 +31,10 @@
 // address its own installer reads one JSON file per system from (its version field).
 const STALE = 15 * 60 * 1000;
 const entry = (agent) => Object.freeze({ ...agent, ...(agent.cli && { cli: Object.freeze(agent.cli) }), modes: Object.freeze(agent.modes), usage: Object.freeze(agent.usage), env: Object.freeze({ ...agent.env }), ...(agent.ladder && { ladder: Object.freeze(agent.ladder) }) });
-// Codex's config with each feature that adds a tool switched off.
-const NO_CODEX_TOOLS = JSON.stringify({ web_search: 'disabled', features: Object.fromEntries(['shell_tool', 'unified_exec', 'apps', 'plugins', 'remote_plugin', 'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'view_image', 'image_generation', 'multi_agent', 'hooks', 'goals', 'tool_suggest', 'sleep_tool'].map((f) => [f, false])) });
+// Codex's config with each feature that adds a tool switched off. The user's own MCP servers go by name (codex-usage.mjs toolless).
+const NO_CODEX_TOOLS = Object.freeze({ web_search: 'disabled', features: Object.fromEntries(['shell_tool', 'unified_exec', 'apps', 'plugins', 'remote_plugin', 'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'view_image', 'image_generation', 'multi_agent', 'hooks', 'goals', 'tool_suggest', 'sleep_tool'].map((f) => [f, false])) });
+// tools: [] is only Claude Code's built-in ones: its MCP servers, plugins and hooks come from the user's settings. Nothing is kept in its history.
+const NO_CLAUDE_TOOLS = Object.freeze({ tools: [], strictMcpConfig: true, settingSources: [], persistSession: false });
 export const CATALOG = Object.freeze([
   entry({ id: 'claude', name: 'Claude Code', adapter: 'claude-agent-acp', binary: 'claude',
     // min: claude-agent-acp sends a session's MCP servers and settings over stdin, which needs 2.1.327 (its claude-cli.js).
@@ -41,7 +43,7 @@ export const CATALOG = Object.freeze([
     signIn: { kind: 'browser', dir: 'claudeDir', file: '.credentials.json' },
     modes: { Auto: { value: 'auto', tier: 3 }, Manual: { value: 'default', tier: 1 }, Plan: { value: 'plan', tier: 0 },
       'Accept edits': { value: 'acceptEdits', tier: 2 }, 'Bypass permissions': { value: 'bypassPermissions', tier: 4 } },
-    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, recordsPrompt: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'], noTools: { options: { tools: [] } },
+    acp: 1, tellStart: false, handOff: true, resultCopy: true, bypassAsks: true, taskMarks: true, goals: true, subagentFiles: true, recordsPrompt: true, hourCache: true, env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }, ladder: ['haiku', 'sonnet', 'opus', 'fable'], noTools: { options: NO_CLAUDE_TOOLS },
     // fallback: on a model that cannot run Auto, claude-agent-acp runs Accept edits instead, and says so.
     fallback: Object.freeze({ auto: 'acceptEdits' }),
     // refused: Auto can be turned off in Claude's own settings, and is then refused; a chat saved in it resumes in Manual.
@@ -57,7 +59,7 @@ export const CATALOG = Object.freeze([
     signIn: { kind: 'device-code', flag: '--device-auth', dir: 'codexHome', file: 'auth.json' },
     modes: { 'Read-only': { value: 'read-only', tier: 0 }, 'Workspace access': { value: 'workspace-write', tier: 2 },
       'Auto review': { value: 'agent', tier: 3 }, 'Full access': { value: 'agent-full-access', tier: 4 } },
-    acp: 2, tellStart: true, taskMarks: true, shared: true, guessAsk: true, small: 'luna', noTools: { env: { CODEX_CONFIG: NO_CODEX_TOOLS } }, // its background terminals come with each state (acp-v2.mjs); one process holds every chat's session
+    acp: 2, tellStart: true, taskMarks: true, shared: true, guessAsk: true, small: 'luna', noTools: { config: NO_CODEX_TOOLS }, // its background terminals come with each state (acp-v2.mjs); one process holds every chat's session
     start: 'agent', auto: 'Auto review', narrow: 'read-only', models: 'session', usage: { reader: 'codex-files', poll: 'codex-app', staleMs: STALE, pool: 'codex', hideSignedOut: true },
     signedOut: 'Codex is not signed in on this computer. Sign in from Settings → Setup in the desktop app, or open a terminal and run codex login. Then start a new chat.',
     why: "Codex is OpenAI's agent program, not part of P9. P9 runs it for Codex chats and a terminal; without it, Codex chats cannot start.",

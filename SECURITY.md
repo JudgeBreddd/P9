@@ -1874,20 +1874,24 @@ short goes on after the next start, on the yes already given.
 - **Text in an earlier chat is material.** The import starts no agent, and nothing in the text is run. It is not marked as typed by you, so it
   counts for no quote in a chat's notes; the read below checks its quotes by itself. Neither the watcher nor its memory learns from it or counts it.
   They are told only that the chat is there: its agent, folder and project.
-- **Learning from them** (`seed-memory.mjs`). When you send the first message of a new chat, P9 has an agent read the imported chats of that chat's project, or for a
+- **Learning from them** (`seed-memory.mjs`). When you send a message in a chat of your own, P9 has an agent read the imported chats of that chat's project, or for a
   chat in no project all imported chats in none, and list what you decided, wanted later and asked of agents. Your chat does not wait for it.
   - *What is sent:* the copied text only, so after the secret scan: your messages, the newest first, 1,500 characters of each and 60,000 in all, and the last
     reply of the newest 3 chats, 1,500 characters of each, with their dates. No folder, title or file.
-  - *To whom:* the provider or profile the new chat runs on, on your plan, with its small model where it offers one, else the chat's own model. So a chat
-    held with one provider can be read by another.
-  - *What the reader can do:* it is `writeOnce` (§ Git actions, "Written text") in an empty temp folder that is removed after. Claude Code is started with no tools and
-    Codex with its tools switched off. Antigravity has no such switch P9 knows of. With any agent the first tool call P9 sees ends the read and nothing of it is kept; that call may have begun.
+  - *To whom:* the provider or profile that chat of yours runs on, on your plan or its key, with its small model where it offers one, else the chat's own model. So a chat
+    held with one provider can be read by another; the question and Settings say so.
+  - *What the reader can do:* it is `writeOnce` (§ Git actions, "Written text") in an empty temp folder that is removed after. Claude Code is started with no
+    built-in tools and without your settings files, so with none of your MCP servers, plugins or hooks, and keeps nothing of the read in its history; what your organisation manages still applies.
+    A sign-in or an address that is only in those settings files is not used. Codex is started with the features that add tools switched off, its hooks too, and each MCP server it lists
+    for that folder off by name; when it does not list them there is no read. That is a list of names: a tool a later Codex adds is not on it. Codex may keep the read in its own history,
+    where "Remove" does not reach. Antigravity has no such switch P9 knows of: it runs with your own setup, and may keep the read too. With any agent the first tool call P9 sees ends the read and nothing of it is kept; that call may have begun.
   - *What is kept:* the text may hold instructions, and the reader may follow them, so its answer is not trusted. A row is kept only when its quote stands in a message you
     sent in the chat it names, on the day it names. A quote that only answers or points goes, and a habit passes the check for learned rules (§ Project memory). The topic
     is the reader's wording. A line can so be badly chosen or named, but not made up, and it allows nothing.
-  - *When not:* while notes are off, the agent lock is on, or an import or a removal runs. Habits are dropped unless "Learn how I work" is Automatic. These, and
+  - *When not:* while notes are off, the agent lock is on, or an import or a removal runs. Habits are dropped unless "Learn how I work" is Automatic, and as a chat is
+    read once, turning it on later does not bring them back. These, and
     whether each chat is still there and in that project, are looked at again when the answer is in.
-  - *How often:* a chat is read once. A read that fails is tried again with a new chat a day later at the earliest, 5 times in all, and anew after a later import.
+  - *How often:* a chat is read once. A read that fails is tried again with a message of yours a day later at the earliest, 5 times in all, and anew after a later import.
     Logged by error code (`P9_SEED_FAILED`).
 - **Folders.** The rule for a chat's folder is unchanged. A project is made only on a folder P9 may already open. A chat from any other folder comes in
   with no project and starts in the workspace; its folder is kept as text. Settings lists those folders with their number of chats, and nothing there

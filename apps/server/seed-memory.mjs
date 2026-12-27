@@ -1,6 +1,6 @@
 // The project memory's first lines: what the user decided, wanted later and asked for in the chats from before P9, read once
 // by the small model of the agent they use (SECURITY.md § Earlier chats). One read for a project's imported chats, or for all
-// of those in no project, as the user starts a new chat beside them; that chat does not wait. The chats are material: the
+// of those in no project, as the user writes in a chat beside them; that chat does not wait. The chats are material: the
 // read has no tools, and of its answer only quotes found in the copied chats are kept. Loaded on first use (chat.mjs seedFrom).
 // Kept in prefs: read, in imported:<chat>, once a chat was part of a read; seed-try:<project, or none> { tries, next, upto }
 // while a read failed.
@@ -8,7 +8,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { SMALL } from './agents.mjs';
-import { bare, cut, flat, learnable, MEMORY, sourceOf } from './project-memory.mjs';
+import { bare, cut, dayOf, flat, learnable, MEMORY, sourceOf } from './project-memory.mjs';
 
 export const SEED = Object.freeze({
   message: 1500, all: 60_000, // the most characters of one message, and of all the user's messages, in a read
@@ -18,7 +18,6 @@ export const SEED = Object.freeze({
 });
 const KINDS = ['decision', 'idea', 'habit'];
 const NOT_TRIED = ['agent-lock-on', 'stopping', 'stopped']; // P9 or the user ended it: says nothing about the next one
-const dayOf = (at) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const breathe = () => new Promise((resolve) => setImmediate(resolve));
 
 const PROMPT = `Read these earlier chats of one person with coding agents, and list what still matters from what the person wrote.
@@ -119,25 +118,27 @@ export function createSeeding({ db, pages, on, ownWriter, models, write, stoppin
     const own = ownWriter(id), small = own && smallModel(own.provider, models(own.provider));
     if (!own) return;
     const text = await material(chats);
+    const miss = (code) => {
+      put.run(key, JSON.stringify({ tries: (failed?.tries ?? 0) + 1, next: now() + SEED.wait, upto }));
+      console.error(JSON.stringify({ event: 'P9_SEED_FAILED', code }));
+    };
     let rows = [];
     if (text) {
-      const folder = await mkdtemp(path.join(os.tmpdir(), 'p9-read-')); // empty: the agent finds no files or rules of anyone's
-      let out;
-      try { out = await write(small ? { provider: own.provider, model: small, effort: null } : own, PROMPT + text, folder); }
-      finally { await rm(folder, { recursive: true, force: true }).catch(() => {}); }
+      let folder, out;
+      try {
+        folder = await mkdtemp(path.join(os.tmpdir(), 'p9-read-')); // empty: the agent finds no files or rules of anyone's
+        out = await write(small ? { provider: own.provider, model: small, effort: null } : own, PROMPT + text, folder);
+      } catch (error) { out = { error: error?.code ?? 'write-threw' }; }
+      finally { if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {}); }
       if (stopping() || NOT_TRIED.includes(out.error)) return;
       rows = out.error ? null : answered(out.text);
-      if (!rows) {
-        put.run(key, JSON.stringify({ tries: (failed?.tries ?? 0) + 1, next: now() + SEED.wait, upto }));
-        console.error(JSON.stringify({ event: 'P9_SEED_FAILED', code: out.error ?? 'no-rows' }));
-        return;
-      }
+      if (!rows) return miss(out.error ?? 'no-rows');
     }
     const lines = await checked(rows, chats, project);
     // As it is now: the read took a while, and nothing waits from here on.
     if (stopping() || !on()) return;
     const here = new Set(chats.filter((c) => still.get(c.id, project)).map((c) => c.id)), learn = pages.learn() === 'on';
-    if (!pages.seeded(lines.filter((l) => here.has(l.chat) && (learn || l.kind !== 'habit')))) return;
+    if (!pages.seeded(lines.filter((l) => here.has(l.chat) && (learn || l.kind !== 'habit')))) return miss('not-saved');
     for (const chat of here) mark.run('imported:' + chat);
     drop.run(key);
   }
@@ -145,7 +146,7 @@ export function createSeeding({ db, pages, on, ownWriter, models, write, stoppin
   const queued = new Set();
   let last = Promise.resolve();
   return {
-    // A new chat of the user's started: what is beside it is read, one read after the other.
+    // The user wrote in a chat: what is beside it is read, one read after the other.
     start(id) {
       const chat = db.prepare('SELECT project FROM conversations WHERE id = ?').get(id);
       if (!chat || queued.has(chat.project)) return last;

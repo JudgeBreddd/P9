@@ -106,6 +106,8 @@ function stands(words, source) {
   }
   return false;
 }
+// The day of a time, on this computer's clock, as the notes write it.
+export const dayOf = (at) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 // The user's words a quote came from: sources are { at, text }, one for each typed piece and each answer. Of several, one
 // from the day the line names, else the newest. null: the agent's reading.
 // own: only in words that are the user's own, not ones they quoted: in quote marks of any kind, over several lines too, or as code.
@@ -113,8 +115,7 @@ const QUOTED = /```[^]*?(?:```|$)|["“”][^"“”]{1,2000}["“”]|`[^`]{1,2
 export function sourceOf(words, date, sources, own = false) {
   const hits = sources.filter((s) => stands(words, own ? s.own ??= spaced(s.text.replace(QUOTED, '\n')) : s.seen ??= spaced(s.text)));
   const newest = (list) => list.reduce((a, b) => (!a || b.at >= a.at ? b : a), null);
-  const local = (at) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-  return newest(date ? hits.filter((s) => local(s.at) === date) : []) ?? newest(hits);
+  return newest(date ? hits.filter((s) => dayOf(s.at) === date) : []) ?? newest(hits);
 }
 
 // Words that only answer or point ("yes", "do it", "the first one"): they say nothing without the question, and the line's

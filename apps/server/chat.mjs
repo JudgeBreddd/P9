@@ -53,6 +53,7 @@ import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
 import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, IMPORTED, agentLabel, handover, unanswered } from './handover.mjs';
 import { createImportRun } from './import-run.mjs';
+import { toolless } from './codex-usage.mjs';
 import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, FORK_STEPS, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS, RECORDS_PROMPT, TASK_MARKS, NO_TOOLS } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -2325,11 +2326,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (!adapterOverride && !ADAPTER[provider] && !(await found(BINARY[provider]))) return { error: 'writer-unavailable' };
     const cli = await cliEnv(provider).catch(() => null);
     if (!cli) return { error: 'writer-unavailable' };
+    let off = null;
+    // adapterOverride: the tests' stand-in, which answers as the app server too.
+    if (!tools && NO_TOOLS[provider].config) try { off = await toolless(adapterOverride ?? cli[CLI[provider].env], NO_TOOLS[provider].config, cwd); } catch { return { error: 'writer-unavailable' }; }
     // Stop All waits only for the launch; after it the writer is in the set chat.stopAll() ends, so it never holds Stop All.
     const release = lifecycle.begin();
     if (!release) return { error: 'stopping' };
     const model = pid ? profiles.get(pid).models.find((m) => m === who.model) ?? profiles.get(pid).models[0] : who.model;
-    const env = { ...ENV[provider], ...cli, ...(pid && { ANTHROPIC_MODEL: model, ANTHROPIC_CUSTOM_MODEL_OPTION: model }), ...(!tools && NO_TOOLS[provider].env) };
+    const env = { ...ENV[provider], ...cli, ...(pid && { ANTHROPIC_MODEL: model, ANTHROPIC_CUSTOM_MODEL_OPTION: model }), ...off };
     let proc, toolUsed = false, used = () => {};
     try { proc = launchTree(command(provider), workspace, { instance, scope: true, env }); } finally { release(); }
     writers.add(proc);
@@ -3539,13 +3543,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   });
   let imports = null; // import-chats.mjs, loaded on first use
   const importRun = createImportRun({ db, load: () => api.importChats(), stopping: () => closing, done: () => { indexLater(); wakeAll('imported'); }, tell: (id) => emit(id, 'opened') });
-  // The memory's first lines, read from the chats from before P9 as a new chat starts beside them (seed-memory.mjs).
-  // firstOf: the first message of a chat of the user's own, sent by them, while there are chats from before P9.
+  // The memory's first lines, read from the chats from before P9 as the user writes in a chat beside them (seed-memory.mjs).
+  // unreadBy: a message the user sent in a chat of their own, while its project has chats from before P9 that no read had.
   let seeding = null;
-  const firstOf = db.prepare(`SELECT 1 FROM conversations c WHERE id = ? AND parent IS NULL AND EXISTS (SELECT 1 FROM prefs WHERE key >= 'imported:' AND key < 'imported;')
-    AND (SELECT COUNT(*) FROM events WHERE conversation = c.id AND type = 'user') = 1 AND (SELECT data ->> '$.from' FROM events WHERE conversation = c.id AND type = 'user') IS NULL`);
+  const unreadBy = db.prepare(`SELECT 1 FROM conversations c WHERE id = ? AND parent IS NULL AND EXISTS (SELECT 1 FROM prefs p JOIN conversations i ON i.id = substr(p.key, 10)
+      WHERE p.key >= 'imported:' AND p.key < 'imported;' AND p.value ->> '$.read' IS NULL AND i.project IS c.project)
+    AND (SELECT data ->> '$.from' FROM events WHERE conversation = c.id AND type = 'user' ORDER BY cursor DESC LIMIT 1) IS NULL`);
   const seedFrom = (id) => {
-    if (closing || importRun.busy() || api.hidden(id) || !firstOf.get(id)) return;
+    if (closing || importRun.busy() || api.hidden(id) || !unreadBy.get(id)) return;
     seeding ??= import('./seed-memory.mjs').then(({ createSeeding }) => createSeeding({ db, pages, on: () => chatNotes.on(), ownWriter, stopping: () => closing, busy: () => importRun.busy(),
       models: (provider) => (lists[provider]?.model?.options ?? []).map((o) => o.value), write: (who, text, cwd) => writeOnce(who, text, cwd, { tools: false }) }));
     seeding.then((s) => s.start(id)).catch((error) => console.error(JSON.stringify({ event: 'P9_SEED_FAILED', code: error?.code ?? error?.message })));

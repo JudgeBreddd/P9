@@ -9,7 +9,7 @@ import { ownCall, ownChat } from "./phone-chat.mjs"
 import { Row } from "./settings"
 
 const RUNNING = { find: "Looking for chats…", bring: "Bringing them in…", remove: "Removing them…" }
-const NOTE = "Copies your chats with Claude Code and Codex from before P9 into P9 and learns from them, using a little of your plan. They show on their project's page and in search. Your originals aren't changed."
+const NOTE = "Copies your chats with Claude Code and Codex from before P9 into P9. The agent you use next reads them to learn from them, even if it is from another company; that uses a little of your plan. They show on their project's page and in search. Your originals aren't changed."
 export default function EarlierChats() {
   const [now, setNow] = React.useState<Import | null>(null)
   const [bad, setBad] = React.useState("")

@@ -82,6 +82,10 @@ test('a read that fails is tried a day later, 5 times, and anew after a later im
   await s.read(); await s.read(); assert.deepEqual([s.sent.length, s.pref(key).tries], [1, 1], 'not again the same day');
   for (let n = 0; n < 8; n += 1) { s.clock.at += DAY; if (n === 2) s.answer = 'I would rather talk about it.'; await s.read(); }
   assert.deepEqual([s.sent.length, s.pref(key).tries, s.pref('imported:' + A).read], [SEED.tries, SEED.tries, undefined]);
+  for (const [what, fail] of [['a throw', (x) => { x.during = () => { throw new Error('disk'); }; }], ['a failed save', (x) => { x.db.exec('DROP TABLE project_memory'); }]]) {
+    const x = setup(t); x.old(A, [['Use Postgres for this', 3]]); x.answer = row('decision', 'c1', '2026-01-02', 'database', 'Use Postgres for this'); fail(x);
+    await x.read(); await x.read(); assert.deepEqual([x.sent.length, x.pref(key)?.tries, x.pref('imported:' + A).read], [1, 1, undefined], what + ' is a try');
+  }
   s.old(B, [['Ship on Fridays', 1]], { at: s.clock.at }); s.answer = row('decision', 'c2', '2026-01-02', 'database', 'Use Postgres for this');
   await s.read(); assert.deepEqual([s.lines(), s.pref(key)], [['Use Postgres for this'], null], 'both are read');
 });
@@ -114,11 +118,15 @@ test('on the daemon: a new chat has the imported ones read, with no tools; its p
   assert.equal((await act('bring')).imported, 6);
   const projects = (await call(s, '/projects')).body.projects, idOf = (name) => projects.find((p) => p.name === name).id;
   const hello = async (project, provider = 'claude') => {
-    const id = (await call(s, '/chat', 'POST', { provider, project })).body.conversation, sent = await call(s, `/chat/${id}/prompt`, 'POST', { text: 'hello' });
-    assert.equal(sent.status, 202, JSON.stringify(sent.body)); await wait(async () => (await events(s, id)).some((e) => e.type === 'turn-end'), 'the turn'); return id;
+    const id = (await call(s, '/chat', 'POST', { provider, project })).body.conversation, ends = async () => (await events(s, id)).filter((e) => e.type === 'turn-end').length;
+    for (const [n, text] of ['/status', 'hello'].entries()) { // a command starts no read; the message after it does
+      const sent = await call(s, `/chat/${id}/prompt`, 'POST', { text });
+      assert.equal(sent.status, 202, JSON.stringify(sent.body)); await wait(async () => await ends() > n, 'the turn');
+    }
+    return id;
   };
   const page = (id) => { try { return fs.readFileSync(path.join(s.directory, String(fs.readdirSync(s.directory, { recursive: true }).find((f) => String(f).endsWith(path.join('projects', id, 'AGENTS.md'))))), 'utf8'); } catch { return ''; } };
-  await hello(idOf('yard')); await hello(idOf('shop'));
+  await hello(idOf('yard')); await hello(idOf('shop'), 'codex'); // one read by each: Codex reads chats held with Claude
   const text = await wait(() => { const now = page(idOf('shop')); return now.includes('ship on Fridays') && now; }, 'the lines');
   assert.match(text, /\(from \d{4}-\d\d-\d\d, before P9, check before relying on it\): "use Postgres for this"/); assert.match(text, /\(\d{4}-\d\d-\d\d, before P9\): "ship on Fridays"/); assert.ok(text.includes('a dark mode for the shop'));
   assert.ok(!page(idOf('yard')).includes('water the beds'), 'a read that starts a tool keeps nothing');
