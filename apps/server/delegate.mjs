@@ -1688,7 +1688,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       if (chat.quoted(args.text).length > 100_000) return long;
       const name = (key) => (key.startsWith('profile:') ? quote(chat.profiles.list().profiles.find((x) => x.id === key.slice(8).split('/')[0])?.name ?? 'profile') : SHORT[key] ?? key);
       const title = `P9 Delegate: switch the worker ${quote(target.title)} from ${name(move.from)} to ${name(move.key)}. Its chat so far goes to ${name(move.key)} as a handover.`;
-      if (!chat.front(caller) && !await allowed(caller, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+      if (!chat.front(caller) && !await allowed(caller, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal, 3)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
       const refused = await hooks.fire(caller, 'before-new-worker', { key: args.key ?? target.key ?? null, chat: target.id, provider: move.to, profile: move.body.profile ?? null, model: move.model, effort: move.effort, mode: move.mode });
       if (refused) return refused;
     }

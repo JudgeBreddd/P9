@@ -663,12 +663,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (r?.status !== 200) return 'P9 permissions could not be checked.';
       const { tier, locked, keepAsking, capped } = r.body;
       if (locked) return 'Agent lock is on. P9 tools can read.';
-      const effective = tier ?? (modeNow === 'Plan' ? 0 : agentModes[a]?.find(m => m.name === modeNow)?.tier);
+      const selected = modeNow === 'Plan' ? 0 : agentModes[a]?.find(m => m.name === modeNow)?.tier;
+      const effective = tier ?? (keepAsking && selected > 0 && selected < 4 ? 1 : selected);
       const hint = ['P9 tools can read.', 'P9 asks before making changes.',
         'P9 allows project edits and asks before running commands.', 'P9 allows routine work and asks before sensitive changes.',
         'P9 allows routine and sensitive actions. Owner-only actions still need you.'][effective];
       if (!hint) return 'P9 will check permissions when this chat starts.';
-      return [keepAsking && 'Keep asking is on.', capped && 'This worker is limited by its parent chat.', hint].filter(Boolean).join(' ');
+      return [keepAsking && effective === 1 && 'Keep asking is on.', capped && 'This worker is limited by its parent chat.', hint].filter(Boolean).join(' ');
     } : undefined;
     const perms = [...(s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: LOOSE[m.name] || TIERS[m.tier] })),
       ...(plan && modes[a]?.length ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: 'Plans with you first: changes nothing until you go on.' }] : []),

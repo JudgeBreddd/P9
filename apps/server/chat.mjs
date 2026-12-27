@@ -3735,7 +3735,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const known = live.get(id)?.ready || lastMode(id) !== null || row(id)?.parent || far?.childOf(id);
       return {
         status: 200, tier: known || locked ? tier : null, locked,
-        keepAsking: tier !== effective,
+        keepAsking: tier !== effective || !known && safetyState().keepAsking,
         capped: effective < ownMode(id).tier && Boolean(row(id)?.parent || far?.childOf(id)),
       };
     },
