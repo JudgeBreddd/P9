@@ -419,7 +419,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, links, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community, github });
   // SECURITY.md § A pull request's news. An answered Ask takes the news held for it along.
-  const prWake = createPrWake({ db: ledger.db, chat, link: chat.macroLink, find: prReview.find, gate: (id) => mcp.ownerAsks?.gate(id, true) ?? null, askOpen: (id) => Boolean(mcp.ownerAsks?.unanswered(id)), merged: (repo, number) => mcp.ownerAsks?.merged(repo, number) });
+  const prWake = createPrWake({ db: ledger.db, chat, link: chat.macroLink, find: prReview.find, gate: (id) => mcp.ownerAsks?.gate(id, true) ?? null, askOpen: (id) => Boolean(mcp.ownerAsks?.unanswered(id)) });
   mcp.ownerAsks?.onAnswered((id) => prWake.along(id));
   // Same settings on all my machines (fleet-settings.mjs): carried by the links' own sync, both ways.
   let fleetTurn = Date.now(); // counts up at each change another machine made here, so an open window reads its settings again; from the clock, so no start of P9 repeats a count

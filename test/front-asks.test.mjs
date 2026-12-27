@@ -205,6 +205,45 @@ test('Capcom Status: a recorded PR shows "merge PR #N" with its link; P9 sees it
   console.log('PASS Capcom Status: PR line, merge event, goal event, worker_goal');
 });
 
+test('merge Asks: P9 reads an open one\'s pull request, once however many name it; a failed read or a close leaves it; merged closes it with no turn, and the reading stops', { timeout: 180000 }, async (t) => {
+  // A stand-in gh: each pull request's state from a file (none: the read fails), every read of one on a line in reads.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-')), log = path.join(bin, 'reads');
+  fs.writeFileSync(log, '');
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncase "$2" in repos/owner/repo/pulls/*) echo "\${2##*/}" >> '${log}'; cat '${bin}'/"\${2##*/}";; *) exit 1;; esac\n`, { mode: 0o755 });
+  const set = (number, state) => fs.writeFileSync(path.join(bin, number), state + '\n');
+  const reads = () => fs.readFileSync(log, 'utf8').split('\n').filter(Boolean), of = (number) => reads().filter((n) => n === number).length;
+  const wait = async (what, done) => { for (const end = Date.now() + 30_000; !await done();) { assert.ok(Date.now() < end, what + ': ' + reads().join(' ')); await new Promise((r) => setTimeout(r, 50)); } };
+  const passes = async (count) => { const from = of('8'); await wait('more reads', () => of('8') >= from + count); };
+  const instance = await start(t, { PATH: bin + path.delimiter + process.env.PATH, P9_PR_EVERY_MS: '300' });
+  await call(instance, '/asks/setting', 'POST', { on: true });
+  // Two plain chats, no Capcom and no recorded pull request.
+  const a = await agent(t, instance), b = await agent(t, instance);
+  const ask = async (who, question, number) => { const r = await who.tool('ask_user', { question, ifNoAnswer: 'wait', ...(number && { merges: 'https://github.com/owner/repo/pull/' + number }) }); assert.ok(r.askId, JSON.stringify(r)); return r.askId; };
+  const state = async (id) => { const x = (await call(instance, '/asks?state=all')).body.asks.find((y) => y.id === id); return x.withdrawnBy ?? x.state; };
+  const names = await ask(a, 'Should https://github.com/owner/repo/pull/7 also cover the phone?');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.deepEqual(reads(), [], 'read with no merge Ask open');
+  const mine = await ask(a, 'Merge #7?', '7'), theirs = await ask(b, 'Merge the phone fix?', '7'), other = await ask(b, 'Merge #8?', '8');
+  await passes(4); // no state yet: every read fails
+  assert.deepEqual([await state(mine), await state(theirs), await state(other)], ['open', 'open', 'open'], 'a failed read');
+  assert.ok(of('7') <= of('8') + 2, 'one read for both Asks: ' + reads().join(' '));
+  set('7', 'closed'); set('8', 'open');
+  await passes(3);
+  assert.equal(await state(mine), 'open', 'closed without a merge');
+  const at = await cursor(instance);
+  set('7', 'merged');
+  await wait('both close', async () => await state(mine) === 'merged' && await state(theirs) === 'merged');
+  assert.deepEqual([await state(other), await state(names)], ['open', 'open']);
+  const done = of('7');
+  await passes(3);
+  assert.equal(of('7'), done, 'still read after its Asks closed');
+  assert.deepEqual([...await events(instance, a.conversation), ...await events(instance, b.conversation)].filter((e) => e.cursor > at && ['user', 'turn-end'].includes(e.type)), [], 'a turn started');
+  assert.ok((await b.tool('withdraw_ask', { askId: other })).ask);
+  const last = reads().length;
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(reads().length <= last + 1, 'still read with no merge Ask open'); // + 1: a read under way
+});
+
 test('Capcom prompts: both are editable and resettable; a lane edit reaches the lane once at its next event, a new lane is not told; a front edit is the next Capcom chat\'s system prompt', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   const shipped = (await call(instance, '/front')).body.prompts;

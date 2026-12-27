@@ -2337,18 +2337,29 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     notify(front, 'goal', `[p9] ${chat.info(id)?.title ?? id}'s goal check found its goal not met ${g.iterations} times${g.lastReason ? ': ' + g.lastReason.slice(0, 300) : ''}. If it waits on something it cannot finish alone, worker_goal { chat } clears it, or worker_goal { chat, goal } gives it one it can finish.`, id + ':goal');
   }
   // P9 watches each open front chat worker's recorded PR (ledger pr) on GitHub; a merge is a lane event, and the line keeps its state.
+  // Also each PR an open Ask would merge (its merges): merged closes the Ask; closed unmerged, or a failed read, leaves it.
+  // One read per PR each time, however many Asks and workers name it.
   async function prWatch() {
+    const seen = new Map();
+    const stateOf = (repo, number) => {
+      const key = `${repo}#${number}`.toLowerCase();
+      if (!seen.has(key)) seen.set(key, prState(repo, number).catch(() => null));
+      return seen.get(key);
+    };
     for (const c of chat.list?.() ?? []) {
       if (c.archived || !chat.front(c.id)) continue;
       for (const [id, w] of Object.entries(chat.ledger(c.id).workers ?? {})) {
         const m = w.open !== false && ['open', undefined].includes(w.prState) && PR_URL.exec(w.pr ?? '');
         if (!m) continue;
-        const now = await prState(m[1], m[2]).catch(() => null);
+        const now = await stateOf(m[1], m[2]);
         if (!['open', 'closed', 'merged'].includes(now) || now === w.prState) continue;
         chat.ledger(c.id, (l) => { if (l.workers[id]?.pr === w.pr) l.workers[id].prState = now; });
-        if (now === 'merged') userAsks?.merged(m[1], m[2]);
         if (now === 'merged') notify(c.id, 'merged', `[p9] ${w.title}'s PR ${w.pr} was merged. archive_chat it unless it has work left: its open Asks close and its Status line ticks.`, id + ':merged');
       }
+    }
+    for (const link of userAsks?.merging() ?? []) {
+      const [, repo, number] = PR_URL.exec(link);
+      if (await stateOf(repo, number) === 'merged') userAsks.merged(repo, number);
     }
   }
   if (chat.db) setInterval(() => void prWatch().catch(() => {}), PR_EVERY_MS).unref?.();

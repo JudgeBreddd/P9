@@ -136,6 +136,9 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
     }
   }
 
+  // The pull requests the Asks on the user's list would merge, each once: what P9 looks up (delegate.mjs prWatch).
+  const merging = () => db.prepare("SELECT DISTINCT merges FROM asks WHERE merges IS NOT NULL AND state = 'open'").all().map((r) => r.merges);
+
   // by: 'agent' (withdraw_ask: the asker, or a chat above it) or 'user' (the UI's dismiss). An asker that did not do it is told.
   function withdraw(id, by, caller) {
     const r = get(id);
@@ -310,5 +313,5 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const unanswered = (one) => Boolean(db.prepare("SELECT 1 FROM asks WHERE chat = ? AND state = 'open' AND chosen IS NULL AND act IS NULL LIMIT 1").get(one));
   const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
   arm();
-  return { ask, raise, raised, lower, chose, merged, withdraw, answer, list, setOn, perms, held, release, closeAll, reopen, openIn, openOf, unanswered, waiting, opened: (hook) => { openedHooks.add(hook); }, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
+  return { ask, raise, raised, lower, chose, merging, merged, withdraw, answer, list, setOn, perms, held, release, closeAll, reopen, openIn, openOf, unanswered, waiting, opened: (hook) => { openedHooks.add(hook); }, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
 }

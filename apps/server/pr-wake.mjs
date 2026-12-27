@@ -105,7 +105,7 @@ const empty = (news) => !news.checks && !news.conflict && !news.reviews.length;
 
 // chat: chat.mjs. link: chat.macroLink. find: pr-review.mjs. gate(id): { release } when P9 may start a turn there now,
 // else null. askOpen(id): an Ask of the chat's still waits for the user.
-export function createPrWake({ db, chat, link, find, gate, askOpen, merged = () => {}, github = githubReader(), now = Date.now }) {
+export function createPrWake({ db, chat, link, find, gate, askOpen, github = githubReader(), now = Date.now }) {
   const get = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
   const keyOf = (repo, number) => `pr-wake:${repo.toLowerCase()}#${number}`;
@@ -241,7 +241,6 @@ export function createPrWake({ db, chat, link, find, gate, askOpen, merged = () 
   }
 
   function ended(key, repo, number, s, state) {
-    if (state === 'MERGED') merged(repo, number);
     if (s.chat && may(s.chat)) void chat.note(s.chat, `Pull request #${number} (https://github.com/${repo}/pull/${number}) was ${state === 'MERGED' ? 'merged' : 'closed without merging'}.`, 'p9').catch(() => {});
     put(key, { done: true });
   }

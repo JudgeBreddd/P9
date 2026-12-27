@@ -37,7 +37,7 @@ function stand(t) {
     canPush: async (_, login) => (typeof s.push === 'function' ? s.push(login) : s.push),
   };
   s.wake = createPrWake({ db, chat, link, find: () => ({ chat: s.owner && { id: s.owner }, how: s.how ?? 'branch', ...(s.unsure && { unsure: true }) }),
-    gate: () => (s.held ? null : { release: () => { s.released += 1; } }), askOpen: () => s.asking, merged: (repo, number) => (s.merged ??= []).push([repo.toLowerCase(), number]), github, now: () => s.now });
+    gate: () => (s.held ? null : { release: () => { s.released += 1; } }), askOpen: () => s.asking, github, now: () => s.now });
   s.read = async () => { s.now += 2 * MIN; await s.wake.tick(); return s.sent.length; };
   // Something that happens on GitHub now: a minute after the last look, so it is newer than what was seen.
   s.says = (kind, id, more = {}) => { s.pr[kind].push({ ...review(id, more), at: s.now + MIN }); };
@@ -223,12 +223,6 @@ test('a send that was refused is tried again; merged or closed is one note and n
   s.gone = 'MERGED';
   await s.read(); await s.read();
   assert.deepEqual([s.notes, s.sent.length], [[`Pull request #13 (${URL13}) was merged.`], 1]);
-  assert.deepEqual(s.merged, [[REPO.toLowerCase(), 13]], 'its merge Asks are told once');
-  const c = stand(t);
-  await c.read();
-  c.gone = 'CLOSED';
-  await c.read(); await c.read();
-  assert.deepEqual([c.notes.length, c.merged], [1, undefined], 'closed without a merge: its merge Asks stay');
 });
 
 test('a rate limit stops the reading until it resets; a failed read is not news', async (t) => {
