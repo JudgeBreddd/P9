@@ -183,7 +183,8 @@ export function makeSwitch(chats, call, emit, busy, live, agents, profiles, plan
     // The folder picked for an empty chat (null: refused by the window's folder rules): the chat is replaced by one
     // there, the same agent and profile.
     folder(s, picked) {
-      if (picked === null) { s.swapNote = 'P9 cannot start a chat in that folder: it holds the workspace, your home folder or P9\'s own files. Choose another one.'; return emit(); }
+      if (picked === null) { s.swapNote = 'P9 cannot start a chat in that folder. It may be gone or unreadable, be a whole drive, or hold the workspace, your home folder or P9\'s own files. Choose another one.'; return emit(); }
+      if (picked.failed) { s.swapNote = 'P9 could not check that folder. Try again; if it repeats, restart P9.'; return emit(); }
       if (typeof picked !== 'string' || picked === s.folder || chats.get(s.id) !== s) return;
       // A message went while the picker was open: the chat stays where it started, and the box says why.
       if (!fresh(s)) { s.swapNote = 'This chat has a message now, so it stays in its folder.'; return emit(); }

@@ -255,7 +255,7 @@ returns GitHub's prefilled new-issue page, which the main process opens only if 
 https://github.com/JudgeBreddd/p9/issues/new?), and since phase 8 p9.devView(bounds) (places the editor view over
 the Dev pane; integers only, plus one true/false saying the view is shown files-only, which main passes to the editor page;
 its answer and p9.onDevFiles(callback) carry three whole numbers the editor page said about its own layout: open tabs, the
-file list's width and the width beside it), p9.onFocus(callback) (receives chat/dev/mission) and p9.pickFolder(kind?) (kind is one of a fixed list; opens
+file list's width and the width beside it), p9.onFocus(callback) (receives chat/dev/mission) and p9.pickFolder(kind?, chat?) (kind is one of a fixed list, chat the empty chat's ID with the kind chat only; opens
 the system folder dialog and returns a workspace-relative folder whose real path is inside the workspace, or, for a new
 chat's folder, the outside folder you allowed in P9's own question, § A chat's folder outside the workspace; threat
 model row 24). Since phases 18-19 also: p9.look(look), p9.getSettings() and p9.setSettings(settings), p9.openDocs(),
@@ -728,16 +728,18 @@ A new chat's folder can be one outside the workspace once you allow it (threat m
 dialog, and P9 asks "Let this chat work in <folder>?" in a window of its own, with Cancel as the default. The page that
 draws the chat neither asks the question nor sees how it was answered; it gets the folder's path or nothing.
 
-- **What the yes covers.** That exact folder, for the next chat made there within two minutes. The chat's agent then
-  starts in it, as it would in a workspace folder. Both restrictions (File protection and the agent lock) stay on.
+- **What the yes covers.** That exact folder, for the empty chat you picked it in: the chat that takes its place within two
+  minutes. A folder that became a link while the question was open is refused. The chat's agent then starts in it, as it would in a workspace folder. Both restrictions (File protection and the agent lock) stay on.
 - **What takes it over.** A fork of the chat, P9's own hidden copy and back lane of it, and the new chat P9 makes when
   you change the agent of a chat you have not written in yet.
-- **What never gets it.** Workers, projects, git folders, moves and linked machines. In such a chat, an agent's
+  P9 does not check that the empty chat is then deleted, so an allowed empty chat can be copied this way.
+  An allowed chat you move into a project later keeps its folder and its yes.
+- **What never gets it.** Workers, a new chat in a project, git folders, moves and linked machines. In such a chat, an agent's
   `open_chat` without a folder is refused, since a worker takes its parent's folder.
-- **What is refused before the question.** Your home folder, a drive root, a folder that holds the workspace, and P9's
+- **What is refused before the question.** Your home folder, a whole drive or share, a folder that holds the workspace, and P9's
   own folders. The folder is checked again at every start: one replaced by a link since is refused.
 - **Who can give it.** Only P9's window on the computer. A paired phone cannot (404).
-- **What it does not stop.** It decides where P9 starts a chat. An agent runs as you, so a command it runs can already
+- **What it does not stop.** It decides where P9 starts a chat. P9's own file links still open workspace files only. An agent runs as you, so a command it runs can already
   reach any folder you can, and a program running as you can reach the daemon as the window does (the same limit as
   Open Folder, below).
 

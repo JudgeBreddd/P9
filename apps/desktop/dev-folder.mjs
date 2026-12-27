@@ -81,18 +81,20 @@ export async function chatFolder(root, real, sep, setup, loose, allow = async ()
 }
 
 // The question for a chat's folder outside the workspace, with both restrictions on: the folder's daemon-checked path, or null when P9
-// may never use it (refused before the question), or undefined on Cancel, which changes nothing. The yes is for that folder and
-// the one chat about to start there; the daemon keeps it (POST /chat-folder), and the page is never asked or told how.
-export async function allowFolder(o, real) {
+// may not use it (refused before the question), { failed: true } when the daemon could not say, or undefined on Cancel, which changes
+// nothing. The yes is for that folder and the chat that replaces the empty one, chat; the daemon keeps it (POST /chat-folder), and the page is never asked or told how.
+export async function allowFolder(o, real, chat) {
   const send = body => o.request('POST', '/chat-folder', body).catch(o.failedReply);
   const found = await send({ path: real, check: true });
-  if (found.status !== 200) return null;
+  const no = r => [403, 404].includes(r.status) && /^root-/.test(r.body?.error) ? null : { failed: true };
+  if (found.status !== 200) return no(found);
   const { response } = await o.ask({ type: 'warning', title: 'Use a folder outside the workspace?', message: 'Let this chat work in ' + found.body.folder + '?',
     detail: 'It is outside the workspace. Only this chat, and copies you make of it, may use it; your other settings stay as they are.',
     buttons: ['Cancel', 'Use this folder'], defaultId: 0, cancelId: 0, noLink: true });
   if (response !== 1) return undefined;
-  const set = await send({ path: found.body.folder });
-  return set.status === 200 ? set.body.folder : null;
+  const set = await send({ path: found.body.folder, chat });
+  if (set.status !== 200) return no(set);
+  return set.body.folder === found.body.folder ? set.body.folder : null; // only the folder the question named
 }
 
 // Dev Focus's Open Folder (threat model row 41): the native picker, then a folder inside the workspace opens at once; one outside

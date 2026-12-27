@@ -70,7 +70,7 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   // A folder dropped on a chat: its path is read here, from the File the drop gave (a File the page made has none), and main
   // checks it is a folder. The page never names a path itself.
   droppedFolder: (file) => { let at = ''; try { at = webUtils.getPathForFile(file); } catch {} return ipcRenderer.invoke('p9:dropped-folder', at); },
-  pickFolder: (kind) => ipcRenderer.invoke('p9:pick-folder', ...(kind === undefined ? [] : [kind])),
+  pickFolder: (...pick) => ipcRenderer.invoke('p9:pick-folder', ...pick),
   openInDev: (path, line) => ipcRenderer.invoke('p9:open-in-dev', { path, line }), // F10 B: Changes > Open in Dev, at the changed line
   onFocus: (callback) => { ipcRenderer.on('p9:focus', (_event, focus) => callback(focus)); },
   terminal: (action, payload) => ipcRenderer.invoke('p9:terminal', action, payload),

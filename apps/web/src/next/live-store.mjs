@@ -1735,9 +1735,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     onPickRemote(fn) { remotePick = fn; return () => { if (remotePick === fn) remotePick = null; }; },
     // The window's folder picker: a folder, null when its folder rules refuse the pick, undefined on Cancel. An agent on the
     // server: the page's server folder picker (onPickRemote, next/remote-folders.tsx), titled title and its foot naming the folder as verb when given; Cancel is undefined.
-    async pickDir(title, verb, kind) {
+    async pickDir(title, verb, ...kind) {
       // No window picker (a phone): its folders are the server's, so the page's server folder walk picks.
-      const picked = pickFolder ? await (kind ? pickFolder(kind) : pickFolder()).catch(() => undefined) : { remote: true };
+      const picked = pickFolder ? await pickFolder(...kind).catch(() => undefined) : { remote: true };
       return picked?.remote ? remotePick ? await remotePick(title, verb).catch(() => undefined) : undefined : picked;
     },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
@@ -1745,7 +1745,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     async pickFolder(id) {
       const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
       if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
-      const picked = await this.pickDir(undefined, undefined, 'chat');
+      const picked = await this.pickDir(undefined, undefined, 'chat', id);
       if (picked === undefined) return;
       // What the pick comes to (refused, the same folder, a message sent meanwhile, a new chat there) loads with the switch.
       if (!sw) await needSw();

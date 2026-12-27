@@ -27,7 +27,7 @@ export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because
 export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because macOS has none P9 can set for one program. A tool that grows very '
   + 'large can slow this Mac down and make P9 stop answering. Watch it in Activity Monitor, and press Stop on the chat to end it.';
 import { listDirectory } from '../../packages/files/index.mjs';
-import { inside, rootRefused } from './mission.mjs';
+import { driveRoot, inside, rootRefused } from './mission.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
 import { createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
@@ -1884,15 +1884,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const folderPath = (folder) => path.resolve(workspace, folder ?? '');
   // One folder outside the workspace that the user allowed for one chat (threat model row 24), both restrictions still
   // on: its real path in the prefs row outside:<chat>, checked again at every start. folderCheck above knows nothing of it,
-  // so a git folder, a project, a move and a worker stay inside. Never one holding the workspace, home or P9's own folders.
+  // so a git folder, a move and a worker stay inside. Never a whole drive, nor one holding the workspace, home or P9's own folders.
   const outsideOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('outside:' + id)?.value ?? null;
   const outsideCheck = async (folder) => {
     await listDirectory(folder, ''); // a real folder at its real path (no link), not one of P9's own
     const also = await Promise.all([state, ownership].filter(Boolean).map((own) => realpath(own).catch(() => own)));
     const root = await realpath(workspace);
-    if (!recovery || inside(root, folder) || await rootRefused(folder, { workspace: root, recovery: await realpath(recovery).catch(() => recovery), also })) throw new Error('unsafe-path');
+    if (!recovery || driveRoot(folder) || inside(root, folder) || await rootRefused(folder, { workspace: root, recovery: await realpath(recovery).catch(() => recovery), also })) throw new Error('unsafe-path');
   };
-  // The yeses no chat has taken yet: folder -> when it lapses. In memory only, each for one chat.
+  // The yeses not taken yet: the empty chat the user was asked for -> its folder and when it lapses. In memory only.
   const allowed = new Map(), ALLOW_MS = 2 * 60000;
   // A chat's git repository folder (prefs repo:<chat>), set by the user when the repository P9's git card, gh and the
   // agent should use is not the chat's own folder. Checked like the chat folder at every use; null when unset or gone.
@@ -3757,14 +3757,15 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
       } finally { await file.close(); }
     },
-    // The user's yes to a folder outside the workspace (POST /chat-folder, the desktop alone): the next chat made in exactly
-    // that folder, within two minutes, may start there. check: true sets nothing.
+    // The user's yes to a folder outside the workspace (POST /chat-folder, the desktop alone): the chat that replaces the
+    // empty one (chat) within two minutes may start in exactly that folder. check: true sets nothing. The yes takes a real path only: a
+    // folder that became a link while the question was open is not the one the user saw.
     async allowFolder(body) {
       const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
-      if ((keys !== 'path' && !(keys === 'check,path' && body.check === true)) || typeof body.path !== 'string' || body.path.length > 4096 || !path.isAbsolute(body.path)) return refused(400, 'request-refused');
+      if ((!(keys === 'chat,path' && typeof body.chat === 'string' && ID.test(body.chat)) && !(keys === 'check,path' && body.check === true)) || typeof body.path !== 'string' || body.path.length > 4096 || !path.isAbsolute(body.path)) return refused(400, 'request-refused');
       let folder; try { folder = await realpath(body.path); } catch { return refused(404, 'root-not-found'); }
-      try { await outsideCheck(folder); } catch { return refused(403, 'root-refused'); }
-      if (!body.check) { for (const [f, until] of allowed) if (until < Date.now()) allowed.delete(f); allowed.set(folder, Date.now() + ALLOW_MS); }
+      try { if (!body.check && folder !== body.path) throw new Error('unsafe-path'); await outsideCheck(folder); } catch { return refused(403, 'root-refused'); }
+      if (!body.check) { for (const [chat, yes] of allowed) if (yes.until < Date.now()) allowed.delete(chat); allowed.set(body.chat, { folder, until: Date.now() + ALLOW_MS }); }
       return { status: 200, folder };
     },
     // Delegate lineage is supplied internally. lineage.from: the chat a fork is made from.
@@ -3783,13 +3784,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (body.profile !== undefined && (body.provider !== 'claude' || !chosen || !chosen.models.includes(body.model))) return refused(400, 'request-refused');
       const profile = chosen && { id: chosen.id, name: chosen.name, model: body.model };
       const folder = body.folder ?? (project ? projects.startFolder(project) : '');
-      // replaces (the window's agent or folder pick on an empty chat): the chat this one takes the place of, for its yes only.
+      // replaces (the window's agent or folder pick on an empty chat): the chat this one takes the place of, for its yes only. Only an empty one counts.
       if (body.replaces !== undefined && (typeof body.replaces !== 'string' || !ID.test(body.replaces) || lineage)) return refused(400, 'request-refused');
-      // A folder outside the workspace: the user's yes, taken once, or the yes of the chat this one goes on from: its fork, its
+      // A folder outside the workspace: the user's yes for the empty chat, taken once and never by a project's chat, or the yes of the chat this one goes on from: its fork, its
       // hidden copy, its back lane, or the empty chat it replaces. A worker (lineage.parent) has neither.
       const before = lineage ? lineage.from ?? lineage.copy ?? lineage.lane : body.replaces && !projects.chats.sentTo(body.replaces) ? body.replaces : null;
-      const outside = typeof folder === 'string' && path.isAbsolute(folder)
-        && ((!lineage && allowed.get(folder) >= Date.now() && allowed.delete(folder)) || (!!before && outsideOf(before) === folder));
+      const given = !lineage && !project && before ? allowed.get(before) : null;
+      const outside = !!before && typeof folder === 'string' && path.isAbsolute(folder)
+        && ((given?.folder === folder && given.until >= Date.now() && allowed.delete(before)) || outsideOf(before) === folder);
       const there = () => outside && !loose() ? outsideCheck(folder).then(() => true, () => false) : (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
       // A folder that is not there is folder-unavailable (the window gives folder advice on that code only); a malformed one,
       // or a worker folder asked without its key, is request-refused.

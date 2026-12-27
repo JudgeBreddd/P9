@@ -9,11 +9,15 @@ import { start, call, until, agent } from './delegate-helpers.mjs';
 
 // One folder outside the workspace that the user allowed for one chat (threat model row 24), both restrictions on.
 const win = process.platform === 'win32';
-const allow = (instance, folder, check) => call(instance, '/chat-folder', 'POST', { path: folder, ...(check && { check }) });
+// The yes for the empty chat, chat; without one, the check before the question.
+const allow = (instance, folder, chat) => call(instance, '/chat-folder', 'POST', { path: folder, ...(chat ? { chat } : { check: true }) });
 const make = (instance, folder, more) => call(instance, '/chat', 'POST', { provider: 'claude', folder, ...more });
 const refusal = { status: 400, error: 'folder-unavailable' };
 const no = async (made, why) => { const got = await made; assert.deepEqual({ status: got.status, error: got.body.error }, refusal, why); };
 const yes = async (made, why) => { const got = await made; assert.equal(got.status, 201, why + ' ' + JSON.stringify(got.body)); return got.body.conversation; };
+const blank = (instance) => yes(make(instance, ''), 'an empty chat in the workspace');
+// An empty chat whose yes for folder is waiting.
+const asked = async (instance, folder) => { const chat = await blank(instance); assert.equal((await allow(instance, folder, chat)).status, 200); return chat; };
 // One turn: the agent started, in that folder, and answered.
 const turn = async (instance, id) => {
   const after = (await call(instance, '/chat/events?after=0&only=' + id)).body.cursor ?? 0;
@@ -26,27 +30,41 @@ const folders = async (instance, ...names) => { const out = []; for (const n of 
 
 test('chat folder: refused without a yes; the yes is for one chat, in exactly that folder; home, the workspace and P9\'s own never', { timeout: 60000 }, async (t) => {
   const instance = await start(t), dir = instance.directory, [one, inner, two] = await folders(instance, 'one', 'one/inner', 'two');
-  await no(make(instance, one), 'no yes yet');
-  assert.deepEqual((await allow(instance, one, true)).body, { folder: one });
-  await no(make(instance, one), 'the check allows nothing');
-  assert.equal((await allow(instance, one)).status, 200);
-  await no(make(instance, two), 'another folder'); await no(make(instance, inner), 'a folder inside it');
-  const id = await yes(make(instance, one), 'the allowed folder');
-  await no(make(instance, one), 'one yes, one chat');
+  const chat = await blank(instance), other = await blank(instance), replaces = chat;
+  await no(make(instance, one, { replaces }), 'no yes yet');
+  assert.deepEqual((await allow(instance, one)).body, { folder: one });
+  await no(make(instance, one, { replaces }), 'the check allows nothing');
+  assert.equal((await allow(instance, one, chat)).status, 200);
+  await no(make(instance, two, { replaces }), 'another folder'); await no(make(instance, inner, { replaces }), 'a folder inside it');
+  await no(make(instance, one), 'a new chat that replaces none'); await no(make(instance, one, { replaces: other }), 'another empty chat');
+  const project = (await call(instance, '/projects', 'POST', { name: 'Kept', work: { kind: 'new', parent: '', name: 'kept' } })).body.project.id;
+  await no(make(instance, one, { replaces, project }), 'a project\'s chat');
+  const id = await yes(make(instance, one, { replaces }), 'the allowed folder');
+  await no(make(instance, one, { replaces }), 'one yes, one chat');
   assert.deepEqual(outsides(instance), [id]);
   const own = path.dirname(ledgerPath(instance));
   for (const [name, folder] of Object.entries({ home: dir, 'drive root': path.parse(dir).root, workspace: instance.workspace, state: instance.state, recovery: instance.recovery, ownership: own }))
-    for (const check of [true, false]) assert.deepEqual(await allow(instance, folder, check).then((r) => [r.status, r.body.error]), [403, 'root-refused'], name);
+    for (const to of [undefined, chat]) assert.deepEqual(await allow(instance, folder, to).then((r) => [r.status, r.body.error]), [403, 'root-refused'], name);
   assert.equal((await allow(instance, path.join(dir, 'missing'))).status, 404);
-  for (const body of [{ path: 'one' }, { path: one, extra: 1 }, { path: one, check: false }, { path: 1 }, ['x']]) assert.equal((await call(instance, '/chat-folder', 'POST', body)).status, 400, JSON.stringify(body));
+  for (const body of [{ path: 'one', chat }, { path: one }, { path: one, chat: 'x' }, { path: one, chat, check: true }, { path: one, chat, extra: 1 }, { path: one, check: false }, { path: 1, chat }, ['x']]) assert.equal((await call(instance, '/chat-folder', 'POST', body)).status, 400, JSON.stringify(body));
   assert.equal((await call(instance, `/chat/${id}/delete`, 'POST', {})).status, 200);
   assert.deepEqual(outsides(instance), [], 'the yes goes with the chat');
+  const sent = await asked(instance, one);
+  assert.equal((await turn(instance, sent)).end.type, 'turn-end');
+  await no(make(instance, one, { replaces: sent }), 'a chat that got a message while its yes waited');
+});
+
+test('chat folder: a folder swapped for a link while the question is open is refused, and so is the folder it leads to', { timeout: 60000 }, async (t) => {
+  const instance = await start(t), [one, other] = await folders(instance, 'one', 'other'), chat = await blank(instance);
+  assert.deepEqual((await allow(instance, one)).body, { folder: one });
+  await rename(one, one + '-old'); await symlink(other, one, win ? 'junction' : undefined);
+  assert.deepEqual(await allow(instance, one, chat).then((r) => [r.status, r.body.error]), [403, 'root-refused']);
+  await no(make(instance, other, { replaces: chat }), 'the link\'s target'); await no(make(instance, one, { replaces: chat }), 'the link');
 });
 
 test('chat folder: the chat starts there, a fork and the chat that replaces an empty one keep the yes, a used chat\'s replacement and a worker do not', { timeout: 120000 }, async (t) => {
   const instance = await start(t), [one] = await folders(instance, 'one');
-  await allow(instance, one);
-  const empty = await yes(make(instance, one), 'allowed');
+  const empty = await yes(make(instance, one, { replaces: await asked(instance, one) }), 'allowed');
   const used = await yes(make(instance, one, { replaces: empty }), 'an empty chat, replaced');
   const { end } = await turn(instance, used);
   assert.equal(end.type, 'turn-end', JSON.stringify(end));
@@ -58,9 +76,8 @@ test('chat folder: the chat starts there, a fork and the chat that replaces an e
   assert.ok(outsides(instance).includes(fork.body.conversation), 'the fork has it too');
   assert.equal((await turn(instance, fork.body.conversation)).end.type, 'turn-end');
   // Its agent's open_chat, with that folder named and with none: a worker never gets the yes.
-  await allow(instance, one);
-  const lead = await agent(t, instance, { folder: one }), before = outsides(instance).length;
-  await allow(instance, one); // one still waiting is the user's, not an agent's to take
+  const lead = await agent(t, instance, { folder: one, replaces: await asked(instance, one) }), before = outsides(instance).length;
+  await allow(instance, one, lead.conversation); // one still waiting is the user's, not an agent's to take
   for (const more of [{}, { folder: one }]) {
     const from = (await call(instance, '/chat/events?after=0&only=' + lead.conversation)).body.cursor;
     const pending = lead.tool('open_chat', { text: 'hi', key: 'w' + Object.keys(more).length, ...more });
@@ -74,12 +91,10 @@ test('chat folder: the chat starts there, a fork and the chat that replaces an e
 
 test('chat folder: the yes outlives a restart, and a folder swapped for a link since is refused at the next start', { timeout: 120000 }, async (t) => {
   const instance = await start(t), [one, other] = await folders(instance, 'one', 'other');
-  await allow(instance, one);
-  const id = await yes(make(instance, one), 'allowed');
-  await allow(instance, one);
+  const id = await yes(make(instance, one, { replaces: await asked(instance, one) }), 'allowed'), waiting = await asked(instance, one);
   await stopChild(instance.child);
   const again = await restart(t, instance, 'state-2');
-  await no(make(again, one), 'a yes no chat took is gone with the restart');
+  await no(make(again, one, { replaces: waiting }), 'a yes no chat took is gone with the restart');
   assert.equal((await turn(again, id)).end.type, 'turn-end', 'the chat still starts there');
   await call(again, `/chat/${id}/stop`, 'POST');
   await rename(one, one + '-old'); await symlink(other, one, win ? 'junction' : undefined);
@@ -89,9 +104,13 @@ test('chat folder: the yes outlives a restart, and a folder swapped for a link s
   assert.equal((await turn(again, id)).end.type, 'turn-end', 'the real folder back: it starts');
 });
 
-test('chat folder: a phone cannot give the yes', { timeout: 60000, skip: win && 'Windows CI has no Playwright Chromium' }, async (t) => {
-  const server = await remoteDaemon(t), folder = path.join(server.directory, 'one'); await mkdir(folder);
+test('chat folder: a phone cannot give the yes, nor take one the computer gave for another chat', { timeout: 60000, skip: win && 'Windows CI has no Playwright Chromium' }, async (t) => {
+  const server = await remoteDaemon(t), [folder] = await folders(server, 'one');
   const browser = await chromium.launch(); t.after(() => browser.close());
   const session = await enrollDevice(server, await passkeyDevice(browser, server, 'phone'));
-  assert.equal((await server.remote('/chat-folder', { method: 'POST', session, body: { path: folder }, headers: { 'x-p9-op': crypto.randomUUID() } })).status, 404);
+  const chat = await blank(server), phone = (route, body) => server.remote(route, { method: 'POST', session, body, headers: { 'x-p9-op': crypto.randomUUID() } });
+  for (const body of [{ path: folder, check: true }, { path: folder, chat }]) assert.equal((await phone('/chat-folder', body)).status, 404);
+  await no(make(server, folder, { replaces: chat }), 'the phone set nothing');
+  assert.equal((await allow(server, folder, chat)).status, 200);
+  await no(phone('/chat', { provider: 'claude', folder }), 'a new chat from the phone');
 });

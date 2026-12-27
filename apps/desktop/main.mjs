@@ -1403,9 +1403,10 @@ export async function createDesktop({ state, open } = {}) {
   const PICKS = { chat: ['Start the chat in', 'Start here', 'openDirectory'], 'setup-file': ['Choose the file', 'Use this file', 'openFile'], 'setup-folder': ['Choose the folder', 'Use this folder', 'openDirectory'],
     repo: ['Git repository folder', 'Use for git', 'openDirectory'], skill: ['Choose the skill\'s folder', 'Add', 'openDirectory'] }; // both by a chat folder's rules
   ipcMain.handle('p9:pick-folder', async (event, ...args) => {
-    // The loaded page picks a new chat's folder (no argument) and, with a kind, a settings file (/next's Settings, Bento page).
+    // The loaded page picks a new chat's folder ('chat' and the empty chat's ID), a project's (no argument) and, with another kind, a git
+    // folder, a skill's or a settings file (/next's Settings, Bento page).
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length > 1 || (args.length && !Object.hasOwn(PICKS, args[0]))) throw new Error('ipc-sender-refused');
+        || args.length !== (args[0] === 'chat' ? 2 : args.length && 1) || (args.length && !Object.hasOwn(PICKS, args[0])) || (args[0] === 'chat' && !/^[0-9a-f-]{36}$/.test(args[1]))) throw new Error('ipc-sender-refused');
     if (!state) return null;
     // Server mode: this machine's dialog cannot browse the server. Setup's picks act as Cancel; a new chat's folder is
     // picked in the page from the server's own folder list (v0.1.6 U4), so main only says so.
@@ -1415,9 +1416,9 @@ export async function createDesktop({ state, open } = {}) {
     const [title, buttonLabel, kind] = args.length ? PICKS[args[0]] : PICKS.chat;
     const pick = await dialog.showOpenDialog(window, { title, buttonLabel, properties: [kind], defaultPath: root });
     if (pick.canceled || !pick.filePaths[0]) return undefined;
-    // Inside: relative to the workspace; outside: v0.1.6 U4, a new chat (no argument) only, in Unrestricted mode (dev-folder.mjs).
+    // Inside: relative to the workspace; outside: in Unrestricted mode, never for Setup's picks; else only for a new chat ('chat'), once the user allows it (dev-folder.mjs).
     return chatFolder(root, await realpath(pick.filePaths[0]).catch(() => null), path.sep, !chatLike, looseNow,
-      args[0] === 'chat' ? real => allowFolder({ request: (...a) => daemonRequest(state, ...a), failedReply, ask: async options => dialog.showMessageBox(window, options) }, real) : undefined);
+      args[0] === 'chat' ? real => allowFolder({ request: (...a) => daemonRequest(state, ...a), failedReply, ask: async options => dialog.showMessageBox(window, options) }, real, args[1]) : undefined);
   });
   // A folder dropped on a chat (preload droppedFolder): one path string, checked by dropped-folder.mjs; refused in Server mode.
   ipcMain.handle('p9:dropped-folder', async (event, ...args) => {

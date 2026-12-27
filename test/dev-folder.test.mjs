@@ -149,18 +149,23 @@ test('a chat\'s folder outside the workspace: refused before the question, asked
   const go = async ({ found = { status: 200, body: { folder: '/x' } }, set = found, response = 1, loose = false, setup = false } = {}) => {
     const calls = [];
     const o = { failedReply, request: async (method, path, body) => { calls.push([method, path, body]); const r = body.check ? found : set; if (r instanceof Error) throw r; return r; }, ask: async options => (calls.push(['ask', options]), { response }) };
-    return { got: await folder.chatFolder('/w', '/x', '/', setup, async () => loose, real => folder.allowFolder(o, real)), calls };
+    return { got: await folder.chatFolder('/w', '/x', '/', setup, async () => loose, real => folder.allowFolder(o, real, 'c1')), calls };
   };
   const check = ['POST', '/chat-folder', { path: '/x', check: true }], refused = { status: 403, body: { error: 'root-refused' } };
   let r = await go();
   assert.equal(r.got, '/x');
-  assert.deepEqual(r.calls.map(c => c[0] === 'ask' ? 'ask' : c), [check, 'ask', ['POST', '/chat-folder', { path: '/x' }]]);
+  assert.deepEqual(r.calls.map(c => c[0] === 'ask' ? 'ask' : c), [check, 'ask', ['POST', '/chat-folder', { path: '/x', chat: 'c1' }]]);
   const q = r.calls[1][1];
   assert.deepEqual([q.buttons, q.defaultId, q.cancelId], [['Cancel', 'Use this folder'], 0, 0], 'Enter and Escape are Cancel');
   assert.match(q.message, /\/x/); assert.match(q.detail, /outside the workspace/);
   r = await go({ response: 0 });
   assert.equal(r.got, undefined, 'Cancel is a cancelled pick, not a refusal'); assert.equal(r.calls.length, 2, 'nothing set');
-  for (const found of [refused, new Error('down')]) { r = await go({ found }); assert.equal(r.got, null); assert.deepEqual(r.calls, [check], 'no question for a folder P9 may not use'); }
+  const gone = { status: 404, body: { error: 'root-not-found' } }, old = { status: 404, body: { error: 'not-found' } };
+  for (const [found, got] of [[refused, null], [gone, null], [old, { failed: true }], [{ status: 503, body: {} }, { failed: true }], [new Error('down'), { failed: true }]]) {
+    r = await go({ found }); assert.deepEqual(r.got, got, 'a refusal is null, a check that failed says so'); assert.deepEqual(r.calls, [check], 'no question for either');
+  }
+  assert.equal((await go({ set: { status: 200, body: { folder: '/y' } } })).got, null, 'the yes answered for another folder than the question named');
+  assert.deepEqual((await go({ set: new Error('down') })).got, { failed: true });
   assert.equal((await go({ set: refused })).got, null, 'refused between the question and the yes');
   r = await go({ loose: true }); assert.deepEqual([r.got, r.calls], ['/x', []], 'Unrestricted mode asks nothing');
   r = await go({ setup: true }); assert.deepEqual([r.got, r.calls], [null, []], 'Setup\'s picks stay inside');

@@ -317,6 +317,8 @@ test('an empty chat\'s folder pick and a pick that changes nothing: said or left
   fail = false; await new Promise(r => setTimeout(r, 3100));
   await store.pickFolder(E);
   assert.match(note(), /P9 cannot start a chat in that folder/, 'a folder the window refuses');
+  folder = { failed: true }; await store.pickFolder(E);
+  assert.match(note(), /P9 could not check that folder/, 'a check that failed is not a refusal');
   folder = '/w'; await store.pickFolder(E);
   assert.equal(note(), '', 'the same folder: nothing to do, and the last words are gone');
   // A model row of an agent the daemon does not list: with the code read, the change-over starts, finds nothing to
