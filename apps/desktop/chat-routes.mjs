@@ -43,6 +43,7 @@ export const NEXT_ACTIONS = [
   'frontReload',
   'nextMessage',
   'chatNotes',
+  'memory', 'memoryIdeas', 'memoryLines', 'projectMemory',
   'events',
   'search',
   'notes',
@@ -331,6 +332,8 @@ export const chatRoutes = (AGENT_IDS) => {
       : ['front', 'lane'].includes(prompt) && (text === null || typeof text === 'string') && ['POST', '/front/setting', { prompt, text }]),
     // The notes every chat keeps: {} reads the setting, anything else saves it (the daemon checks the shape).
     chatNotes: body => !Object.keys(body).length ? ['GET', '/chat-notes'] : ['POST', '/chat-notes', body],
+    // Rules for every chat, learned rules and whether P9 learns: {} reads them, anything else saves (the daemon checks the shape).
+    memory: body => !Object.keys(body).length ? ['GET', '/work-memory'] : ['POST', '/work-memory', body],
     // The open front chat goes on with its saved prompt, once it is idle.
     frontReload: () => ['POST', '/front/reload', {}],
     // Suggest my next message: {} reads it, anything else saves it (the daemon checks the shape).

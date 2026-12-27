@@ -153,6 +153,7 @@ export function fleetList({ db, chat, asks, limitResume, prWake, protection, pro
     'next-message': { get: () => chat.nextMessage().on, set: (v) => chat.setNextMessage(v) },
     'next-message-codex': { get: () => chat.nextMessage().codex, set: (v) => chat.setCodexGuess(v) },
     'chat-notes': { get: () => chat.notesSetting().on, set: ok(bool, (v) => chat.setNotes({ on: v })) },
+    learn: { get: () => chat.memorySetting().learn, set: ok((v) => ['on', 'mine', 'off'].includes(v), (v) => chat.setMemory({ learn: v })) },
     'limit-resume': { get: () => pref('limit-resume') === 'on', set: ok(bool, (v) => limitResume()?.setOn(v)) },
     'pr-wake': { get: () => prWake.on(), set: (v) => prWake.setOn(v) },
     'pr-words': { get: () => chat.prWords().words, set: (v) => chat.setPrWords({ words: v }) },
@@ -168,6 +169,8 @@ export function fleetList({ db, chat, asks, limitResume, prWake, protection, pro
   // null: the shipped prompt, so an edit made in a newer P9 is never replaced by an older one's shipped words.
   for (const kind of ['front', 'lane']) fixed['prompt:' + kind] = { get: () => pref('prompt:' + kind) ?? null, set: (v) => chat.setPrompt(kind, v) };
   fixed['chat-notes-text'] = { get: () => pref('chat-notes-text') ?? null, set: (v) => chat.setNotes({ text: v }) };
+  // Nothing to share until some were written here, so a machine without any never empties another's.
+  fixed['every-chat'] = { get: () => chat.projects.everyChat() ?? undefined, set: ok((v) => typeof v === 'string', (v) => chat.projects.setEveryChat(v)) };
   for (const [key, valid] of Object.entries(WINDOW)) fixed['window:' + key] = {
     get: () => { try { return JSON.parse(pref('window:' + key)); } catch { return undefined; } }, set: ok(valid, (v) => write('window:' + key, JSON.stringify(v))) };
   for (const kind of Object.keys(chat.notices())) fixed['notice:' + kind] = { get: () => chat.notices()[kind], set: ok((v) => v === 'note' || v === 'message', (v) => chat.setNotices({ [kind]: v })) };

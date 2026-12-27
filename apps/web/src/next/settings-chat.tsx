@@ -11,6 +11,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
+import type { Lib } from "./library-rows"
+import { LearnHow } from "./memory"
 import { lastModels, lastPickers, listDef, pickerKind } from "../model-lists.mjs"
 
 const Heading = ({ title, info }: { title: string; info: string }) => <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground" title={info}>{title}</span>
@@ -307,7 +309,7 @@ const KEEP = {
 }
 type Keep = Prompt & { on: boolean; lines: string[]; max: number; machine?: string; machineId?: string }
 const keepCall = (body: { on?: boolean; text?: string | null } = {}): Promise<any> => ownCall("chatNotes", body)
-function KeepNotes() {
+function KeepNotes({ changed }: { changed?: () => void }) {
   const [keep, setKeep] = React.useState<Keep | null>(null), [note, setNote] = React.useState("")
   // A read that a save overtook is dropped: its answer may be from before the save.
   const saves = React.useRef(0)
@@ -324,7 +326,7 @@ function KeepNotes() {
     if (r?.status === 200) { setKeep(r.body); setNote("") }
     return r?.status === 200
   }
-  const turn = async (on: boolean) => { if (!await change({ on })) setNote(CHATS.notSaved) } // the popover says its own failed save
+  const turn = async (on: boolean) => { if (await change({ on })) changed?.(); else setNote(CHATS.notSaved) } // the popover says its own failed save
   return <div data-slot="settings-notes">
     <Box title="Keep notes for every chat" note={KEEP.on} on={keep?.on === true} busy={keep === null} change={turn} />
     {keep?.on && <div className="pb-2">
@@ -349,7 +351,7 @@ function limitChoices(l: Limit | null): [string, string][] {
     : [...l.choices, { percent: l.percent, bytes: (l.automatic.bytes / l.automatic.percent) * l.percent }].sort((a, b) => a.percent - b.percent)
   return [["0", `Automatic: ${limitText(l.automatic)}`], ...rows.map((c) => [String(c.percent), limitText(c)] as [string, string])]
 }
-function Chats() {
+function Chats({ lib }: { lib?: Lib }) {
   const [archive, setArchive] = React.useState<Archive | null>(null)
   const [none, setNone] = React.useState("") // "none": this P9 has no such route; "failed": no answer
   const [archiveNote, setArchiveNote] = React.useState("")
@@ -402,7 +404,8 @@ function Chats() {
       </Row>
       <LimitResume />
       <NextMessage />
-      <KeepNotes />
+      <KeepNotes changed={lib?.bump} />
+      {lib && <LearnHow lib={lib} />}
       <Asks />
       <Workers />
       <Front />
@@ -511,7 +514,7 @@ function StartsIn() {
 }
 const STARTS_INFO = "The mode a new chat started on this device starts in, per agent; the model and effort are the same on all of them. Last mode picked: the mode you picked last in a chat. Full access and Bypass permissions ask first, in red, unless you ticked Don't show again for them; a loosened last pick does not start a new chat on its own. The agent lock still wins."
 
-export default function ChatFocusPage() {
+export default function ChatFocusPage({ lib }: { lib?: Lib }) {
   if (!ownChat()) return <p className="py-2 text-xs text-muted-foreground">Nothing to set here in this window.</p>
-  return <div className="flex flex-col"><StartsIn /><Chats /><Notices /></div>
+  return <div className="flex flex-col"><StartsIn /><Chats lib={lib} /><Notices /></div>
 }

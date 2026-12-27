@@ -367,6 +367,7 @@ test("a chat's agent reads its own project's added files without being asked; no
   assert.equal(await perm(read(own)), 'lock', 'the agent lock still refuses it');
   assert.equal((await call(instance, '/agent-lock', 'POST', { on: false })).status, 200);
   assert.equal((await call(instance, `/chat/${id}/project`, 'POST', { project: null })).status, 200);
+  await turn(instance, id, 'moved'); // the line that the project's note no longer holds goes with this one
   assert.equal(await perm(read(own)), 'asked', 'after the chat is moved out, the same read is asked');
 });
 
