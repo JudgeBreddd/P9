@@ -1735,6 +1735,7 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   await landed();
   const menu = page.locator('[data-slot="card-sections-menu"]'), repoCalls = () => page.evaluate(() => window.__calls.filter(([a]) => a === 'repoChat').map(([, b]) => b.folder));
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
+  await menu.getByText('Different git repository folder…').waitFor(); // the menu is open before the item is counted
   assert.equal(await menu.getByText('Use the chat\'s folder for git').count(), 0, 'nothing to clear while none is set');
   await menu.getByText('Different git repository folder…').click();
   await page.waitForFunction(() => window.__calls.some(([a]) => a === 'repoChat'));
