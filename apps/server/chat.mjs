@@ -3817,7 +3817,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           emit(id, 'answered', { request, answer: reject(pending.request) });
         }
         if (on && !wasLocked) session.preLockMode = session.back ?? session.mode;
-        const restore = on ? undefined : session.preLockMode;
+        const provider = session.provider;
+        const restore = on ? undefined : session.preLockMode ?? MODES[provider]?.[lastMode(id)];
         // A turn answering another chat stays read-only, and resumes the chosen mode on the next turn.
         if ((session.solo || session.copy) && !on) { session.back = restore ?? modeFor(row(id).provider); session.preLockMode = undefined; return; }
         if (!session.solo) session.back = undefined;

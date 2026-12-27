@@ -12,7 +12,7 @@ import { authority } from '../apps/server/authority.mjs';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // env: test-home switches createChat reads once (P9_SHELL_START_MS, P9_SET_CAP_MS), set for this chat only.
-async function setup(t, name, warm = true, env = {}) {
+async function setup(t, name, warm = true, env = {}, provider = 'claude') {
   const { createChat } = await import('../apps/server/chat.mjs');
   const { createLifecycle } = await import('../apps/server/lifecycle.mjs');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-' + name + '-'));
@@ -22,7 +22,7 @@ async function setup(t, name, warm = true, env = {}) {
     instance: name + '-' + process.pid, lifecycle: createLifecycle() });
   for (const key of Object.keys(keys)) delete process.env[key];
   t.after(() => chat.shutdown());
-  const id = (await chat.create({ provider: 'claude' })).conversation;
+  const id = (await chat.create({ provider })).conversation;
   const seen = [];
   let cursor = 0;
   // Every event of this chat so far, read until one matches (or 20 s pass).
@@ -828,3 +828,19 @@ test('a prompt still reading its project note when shutdown begins starts no age
   assert.deepEqual(cut, [], 'shutdown recorded no cut prompt for a prompt that never ran');
   console.log('PASS O308 shutdown: the prompt in its note read got 503 shutting-down; no agent, no user event');
 });
+
+for (const [provider, label, mode] of [['claude', 'Plan', 'plan'], ['codex', 'Read-only', 'read-only']]) {
+  test('review: starting locked preserves the saved ' + provider + ' mode when unlocked', { timeout: 60000 }, async (t) => {
+    const { chat, id, until, seen } = await setup(t, 'locked-start-' + provider, false, {}, provider);
+    assert.equal((await chat.prompt(id, { text: 'save the mode', mode: label })).status, 202);
+    await until((e) => e.type === 'turn-end', 'saved mode');
+    assert.equal((await chat.stop(id)).status, 200);
+    assert.equal((await chat.setLock({ on: true })).on, true);
+    assert.equal((await chat.prompt(id, { text: 'start locked' })).status, 202);
+    await until((e, i, all) => e.type === 'turn-end' && all.filter((item) => item.type === 'turn-end').length === 2, 'locked turn');
+    assert.equal((await chat.setLock({ on: false })).on, false);
+    assert.equal((await chat.prompt(id, { text: 'after unlock' })).status, 202);
+    await until((e, i, all) => e.type === 'turn-end' && all.filter((item) => item.type === 'turn-end').length === 3, 'unlocked turn');
+    assert.equal(seen.filter((event) => event.type === 'mode').at(-1)?.data.mode, mode);
+  });
+}
