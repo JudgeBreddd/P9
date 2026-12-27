@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
-import { remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
+import { remoteDaemon, passkeyDevice, enrollDevice, inView } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { beforeLogin, cantKeep, keepUnsaved, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
 import { chatRoutes, NEXT_ACTIONS, uuid } from '../apps/desktop/chat-routes.mjs';
@@ -437,12 +437,11 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
   await page.locator('[data-slot="settings-front-prompt"][data-prompt="front"]').click();
   const pop = page.locator('[data-slot="front-prompt-pop"]');
   // A long prompt in a screen the keyboard has halved: the text scrolls, and every button stays on screen.
-  const inView = async (at) => { const b = await at.boundingBox(), v = page.viewportSize(); assert.ok(b && b.y >= 0 && b.x >= 0 && b.y + b.height <= v.height && b.x + b.width <= v.width, `off screen: ${at} ${JSON.stringify(b)}`); };
   await page.setViewportSize({ width: 390, height: 500 });
   await pop.locator('textarea').fill(Array.from({ length: 500 }, (_, i) => `Line ${String(i).padStart(4, '0')} of a very long prompt.....`).join('\n').slice(0, 20000));
   await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
   await both(page, 'phone-front-prompt-long-keyboard');
-  for (const b of ['reset', 'discard', 'save']) await inView(pop.locator(`[data-slot="front-prompt-${b}"]`));
+  for (const b of ['reset', 'discard', 'save']) await inView(page, pop.locator(`[data-slot="front-prompt-${b}"]`));
   await page.setViewportSize({ width: 390, height: 844 });
   await pop.locator('textarea').fill('You are my own Capcom. Be brief.');
   await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
