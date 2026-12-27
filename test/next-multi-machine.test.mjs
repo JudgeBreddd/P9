@@ -1494,5 +1494,7 @@ test('/next: a linked machine\'s tools server notice says to restart P9 there', 
   await desk.center.getByText(said, { exact: true }).click();
   await desk.page.locator('[data-slot="alert-window"]').getByText(said, { exact: true }).waitFor();
   await desk.shot('tools-server');
+  await desk.page.setViewportSize({ width: 390, height: 844 });
+  await desk.shot('tools-server-phone');
   await desk.page.close();
 });
