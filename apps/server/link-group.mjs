@@ -42,6 +42,13 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   const seen = new Map(); // linked machine id -> { at, ok, old, members, apart, asks }: what it last said, or that it did not answer
   const wanted = new Map(); // linked machine id -> ids this machine asked it to be introduced to (Link them)
 
+  const nameOf = (id) => (id === self().id ? self().name : row(id)?.name ?? [...seen.values()].flatMap((said) => said.members ?? []).find((m) => m.id === id)?.name ?? null);
+  // Why a pair still waits: linking, offline, old (P9 there has to be updated) or no-address.
+  const whyOf = (j) => {
+    const said = [seen.get(j.a), seen.get(j.b)];
+    return said.some((s) => s?.old) ? 'old' : [row(j.a), row(j.b)].some((l) => l && !l.origin) ? 'no-address' : said.some((s) => s && !s.ok) ? 'offline' : 'linking';
+  };
+
   const forget = (id) => {
     for (const [target, c] of claims) if (target === id || c.by === id) claims.delete(target);
     wanted.delete(id); seen.delete(id);
@@ -108,11 +115,12 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         apart: db.prepare("SELECT machine_id AS id FROM machine_links WHERE state = 'unlinked'").all().map((l) => l.id),
         removed: removals(),
         asks: links.requests().map((r) => ({ id: r.id, name: r.name, code: r.code, expires: r.expires, members: r.members })),
-        join: pairs.filter((j) => j.a === id).map((j) => ({ id: j.b, origin: link(j.b).origin, level: levelFor(link(j.b)), epoch: epoch(j.b), ready: j.got ? j.hash : null })),
+        join: pairs.filter((j) => j.a === id).map((j) => ({ id: j.b, origin: link(j.b).origin, level: levelFor(link(j.b)), epoch: epoch(j.b), ready: j.got ? j.hash : null, why: whyOf(j) })),
         expect: pairs.filter((j) => j.b === id && j.hash).map((j) => ({ id: j.a, origin: link(j.a).origin, level: levelFor(link(j.a)), epoch: epoch(j.a), hash: j.hash })),
         claims: [...claims].filter(([, c]) => c.by === id && !c.busy).map(([target, c]) => ({ id: target, hash: c.hash })),
         got: db.prepare('SELECT machine_id AS id, hash FROM link_expected WHERE by = ? AND used = 0').all(id),
         wants: [...(wanted.get(id) ?? [])],
+        joining: joins().map((j) => [j.a, j.b]),
       };
     },
 
@@ -120,7 +128,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
     receive(peer, body) {
       const from = peer.machine_id, before = seen.get(from), mine = self().id;
       if (body === undefined || body === null || typeof body !== 'object') { seen.set(from, { at: now(), ok: true, old: true }); return; }
-      const said = { at: now(), ok: true, old: false, members: people(body.members), apart: ids(body.apart),
+      const said = { at: now(), ok: true, old: false, members: people(body.members), apart: ids(body.apart), joining: (Array.isArray(body.joining) ? body.joining : []).slice(0, 64).map(ids).filter((pair) => pair.length === 2),
         asks: list(body.asks).filter((r) => matches(NAME, r.name) && matches(/^\d{6}$/, r.code) && Number.isFinite(r.expires)).slice(0, 3)
           .map((r) => ({ id: r.id, name: r.name, code: r.code, expires: r.expires, members: people(r.members) })) };
       seen.set(from, said);
@@ -143,6 +151,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         if (t.id === mine || !at || !this.sameNet(at) || row(t.id) || !(epochOf(t.epoch) >= epoch(t.id))) continue;
         let claim = claims.get(t.id);
         if (!claim) { const secret = randomBytes(32).toString('base64url'); claims.set(t.id, claim = { secret, hash: sha(secret), by: from, busy: false }); news.add(from); }
+        claim.why = ['offline', 'old', 'no-address'].includes(t.why) ? t.why : 'linking';
         if (claim.by === from && t.ready === claim.hash) {
           const target = { id: t.id, origin: at, level: t.level === 'read' ? 'read' : 'tasks', epoch: t.epoch };
           setImmediate(() => authority.run(undefined, () => join(target, from).catch(() => {})));
@@ -238,12 +247,10 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
     answered(id) { for (const said of seen.values()) if (said.asks) said.asks = said.asks.filter((r) => r.id !== id); },
     asks: () => active().flatMap((l) => (seen.get(l.machine_id)?.asks ?? []).filter((r) => r.expires > now()).map((r) => ({ ...r, on: l.machine_id }))),
 
-    // Pairs that still wait, and why: linking, offline, old (P9 there has to be updated) or no-address.
-    joining: () => joins().map((j) => {
-      const ends = [row(j.a), row(j.b)], said = [seen.get(j.a), seen.get(j.b)];
-      const why = said.some((s) => s?.old) ? 'old' : ends.some((l) => l && !l.origin) ? 'no-address' : said.some((s) => s && !s.ok) ? 'offline' : 'linking';
-      return { a: j.a, b: j.b, why, late: said.flatMap((s, i) => (s && (s.old || !s.ok) ? [[j.a, j.b][i]] : [])) };
-    }),
+    // Pairs that still wait: the ones this machine introduces, and the ones it was introduced to itself. late: the end it waits for.
+    joining: () => [...joins().map((j) => ({ a: j.a, b: j.b, why: whyOf(j), late: [j.a, j.b].filter((id) => { const s = seen.get(id); return s && (s.old || !s.ok); }) })),
+      ...[...claims].filter(([id]) => !row(id)).map(([id, c]) => ({ a: self().id, b: id, why: c.why ?? 'linking', late: c.why && c.why !== 'linking' ? [id] : [] }))]
+      .map((j) => ({ ...j, names: [nameOf(j.a), nameOf(j.b)] })),
     // Pairs of the group that are not linked and that nobody unlinked on purpose. Each machine sees those it knows both ends of.
     gaps() {
       const mine = self(), all = active(), found = new Map();
@@ -255,7 +262,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         if (!sx?.members || !sy?.members || together(x.machine_id, y.machine_id) || sx.apart.includes(y.machine_id) || sy.apart.includes(x.machine_id)) continue;
         add({ id: x.machine_id, name: x.name }, { id: y.machine_id, name: y.name });
       }
-      const waits = joins();
+      const waits = [...api.joining(), ...[...seen.values()].flatMap((said) => said.joining ?? []).map(([a, b]) => ({ a, b }))];
       return [...found.values()].filter(([a, b]) => !waits.some((j) => (j.a === a.id && j.b === b.id) || (j.a === b.id && j.b === a.id)));
     },
     members: () => active().map((l) => ({ id: l.machine_id, name: l.name, online: seen.get(l.machine_id)?.ok !== false })),

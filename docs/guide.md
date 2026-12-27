@@ -372,8 +372,20 @@ The files panel's **Send files to remote** copies your workspace's files to the 
 
 Link two P9 machines and each one's chats and Asks show in the other's window. Link only machines you trust with each other: linked machines are one trust zone.
 
+**Add a machine once and it is linked with all of them.**
+
+1. On the new machine, open Settings → Remote Connect → Your machines and choose **Add this machine to my others**. It turns on its **Private https address** ([what it needs](#turn-on-phone-access)), finds P9 on another of your computers and shows a 6-digit code. The first time can take a few minutes, while Tailscale makes its certificate. If P9 says the address does not answer yet, wait a few minutes and choose **Try again**.
+2. On any machine linked already, or a phone signed in to one, a notice says the machine wants to join. Open it, check that the code matches, and choose **Approve**. The card lists every machine it will be linked with. **Only link with** links it with just the one it asked.
+3. The others link by themselves. One that is off joins when it is back on.
+
+- **Two of your machines are not linked with each other?** Your machines says so, with **Link them**. That needs one machine that is on and linked with both.
+- **One is on an older P9?** It says **Update P9** on that machine. It joins after the update.
+- **Removing:** choose **Unlink** beside a machine, then **Remove from my machines** to take it off all of them, or **Only unlink from this machine**. If it added other machines, you can tick to remove those too.
+
+**From a machine you have already, over SSH.** Nothing to press on the other one:
+
 1. Open Settings → Remote Connect → Your machines. Under **Link a machine** are your own computers on your tailnet; **Show older** adds those not seen for 30 days.
-2. Choose **Link** beside one. P9 logs in to it over SSH, turns on **Private https address** on both machines ([what it needs](#turn-on-phone-access)) and links them. If no ssh key works there, it asks for your password once and does not keep it.
+2. Choose **Link** beside one. P9 logs in to it over SSH, turns on **Private https address** on both machines ([what it needs](#turn-on-phone-access)) and links them. The new machine is linked with your others too, named above the list. If no ssh key works there, it asks for your password once and does not keep it.
 3. If something is missing, P9 says what and on which machine. Do that, then choose **Check again**.
 
 - **No P9 there yet?** On Linux, Link installs it, running all the time (Always on). The first time takes a few minutes. On Windows, install it there first.
@@ -409,7 +421,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **Skipped:** a source checkout with changes of its own, and an agent program that isn't installed there.
 - **The first time**, each machine needs a P9 that has this. Update an older one there once, by hand.
 
-**Unlink** on either machine ends the link.
+**Unlink** on either machine, then **Only unlink from this machine**, ends that one link.
 
 ## Phone
 

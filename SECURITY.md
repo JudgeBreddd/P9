@@ -426,8 +426,10 @@ enrollment mutation; a missing or different Origin is 403.
   the server does not check it. The owner's approval is the gate.
 - **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine,
   on its desktop or a phone signed in to it (6-digit code compared by eye, as for a device), or proves the machine is
-  theirs by logging in to it over ssh (next point). Each then holds a link token for the other; the receiver keeps only
-  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`, `/machines/chats`) accept
+  theirs by logging in to it over ssh (next point), or when a machine linked with both introduces them after such an approval
+  (**One approval for all your machines**, below). Each then holds a link token for the other; the receiver keeps only
+  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`, `/machines/chats`,
+  `/machines/answer`) accept
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
@@ -441,6 +443,28 @@ enrollment mutation; a missing or different Origin is 403.
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
   The window, and a phone signed in here, open a file linked in a chat that runs on a linked machine from that machine, and
   save it there (§ File paths in chat).
+- **One approval for all your machines.** Approving a machine links it with every machine its card names, up to 16 in all.
+  **Only link with** links it with the one it asked alone. The daemon links no machine that the approval did not name.
+  - **Introductions.** The machine that was asked (A) tells each of the others (B) which machine id, https address and claim hash
+    to expect from the new one (N), over the link's own sync. N makes the claim secret, keeps it in memory, and gives A only its
+    hash. B approves N by itself only when all three match and A is the one that said so, once. Any other introduced request is
+    refused (403), counts toward the request limit, and never waits for you. N and B then make their own link tokens; A never
+    sees them, nor the secret.
+  - **What this trusts.** A linked machine that was taken over can introduce a machine of its own to your others, or approve one
+    that asks. That widens the trust zone above to every machine in the group. An introduced machine must be on the same
+    tailnet. It starts at Delegated tasks at most, or at Read only where the machine that introduced it is kept at Read only.
+    Each machine added raises a notice, and Your machines says who added it.
+  - **Requests show on every linked machine**, with name and code, in its window and on phones signed in to it. The first answer
+    counts. The answer goes over the link's token and the device audit names the machine it came from. A window signed in through
+    a linked machine still only looks.
+  - **Remove from my machines** unlinks a machine here and tells the others, which unlink it too. A machine that is off does so at
+    its next sync. Each removal raises a number for that machine id, and a link or introduction made under a lower number is
+    refused or ended, however late it arrives; no clock is compared. Any linked machine can remove another from all of them.
+    Removing a machine offers to remove the ones it added, not ticked at first.
+  - **Add this machine to my others** is on the desktop socket only, since it turns the private https address on. It asks your
+    own online tailnet computers which port P9 answers on and sends one request.
+  - No agent tool approves, introduces, links or removes a machine. Updating P9 links nothing by itself: a pair that is not
+    linked is shown with **Link them**, which waits for your press.
 - **Settings (threat model row O711).** With **Same settings on all my machines** on (off by default), linked machines
   send each other their settings over the link's own sync, and each applies what the others changed. That includes the
   Security switches: the agent lock, File protection, the warnings, the link question and the mode new chats start in.

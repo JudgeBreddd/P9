@@ -18,6 +18,9 @@ import { SETUP_NAMES, WINDOW_ONLY } from "../helpers.mjs"
 import { ago } from "./live-store.mjs"
 import { serviceNote } from "./service-note.mjs"
 import { keyText } from "./keys.mjs"
+import { lazy } from "./lazy"
+
+const JoinNotice = lazy(() => import("./join-machine"), "JoinNotice")
 
 type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null; front?: boolean; archived?: boolean; parentId?: string | null }
 const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
@@ -178,6 +181,7 @@ export function Bell({ chats, open: openChat, clear, cmds }: { chats: Chat[]; op
             </DialogTitle>
             <DialogDescription className="text-sm whitespace-pre-wrap text-foreground">{win.a.txt}</DialogDescription>
             {win.a.setup && <SetupItems a={win.a} />}
+            {win.a.join && <React.Suspense fallback={null}><JoinNotice id={win.a.join} close={() => { drop(win.a); leave(win.back) }} /></React.Suspense>}
             {win.a.steps && (
               <>
                 <ol data-slot="alert-steps" className="list-decimal space-y-1 pl-5 text-sm">{win.a.steps.map((s) => <li key={s}><code className="font-mono text-xs select-all">{s}</code></li>)}</ol>

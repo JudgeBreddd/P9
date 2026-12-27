@@ -1549,6 +1549,12 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => removeEventListener("p9-fleet", follow)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   React.useEffect(() => pane ? undefined : wireRemoteNotices(), []) // eslint-disable-line react-hooks/exhaustive-deps -- a remote's update steps, its dropped connection and missing setup, in the bell
+  React.useEffect(() => {
+    if (pane) return
+    let stop = () => {}, over = false
+    void import("./machine-notices").then((m) => { if (!over) stop = m.watchMachines() }, () => {})
+    return () => { over = true; stop() }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // Split view's pane leaves these to the main pane's: one listener per window, or a click would copy or ask twice.
   React.useEffect(() => {
     if (pane) return

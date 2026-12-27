@@ -16,11 +16,12 @@ import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
 import { noLocal } from "./keys.mjs"
 import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, whyByCode, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
+import { AddMachine, GroupLines, JoinCard, RemoveMachine, type Ask, type Group } from "./join-machine"
 
 // level: what that machine's agents may do on this one; a P9 from before it sends none.
 type Level = "read" | "tasks" | "full"
-type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number; level?: Level }
-type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number }
+type LinkRecord = { machineId: string; name: string; origin: string | null; state: string; created: number; level?: Level; introducedBy?: string | null }
+type LinkRequest = { id: string; machineId: string; name: string; origin: string | null; code: string; state: string; expires: number; members?: { id: string; name: string }[] }
 // why: what ssh could not do, when P9 asks with a code because of it.
 type PendingOutbound = { requestId: string; code: string; peerName: string; peerOrigin: string; why?: string }
 
@@ -112,6 +113,9 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   const [note, setNote] = React.useState("")
   const [links, setLinks] = React.useState<LinkRecord[]>([])
   const [requests, setRequests] = React.useState<LinkRequest[]>([])
+  // A P9 from before groups sends none, and links two machines at a time.
+  const [group, setGroup] = React.useState<Group | null>(null)
+  const [removing, setRemoving] = React.useState<MachineEntry | null>(null)
   const [peerUrl, setPeerUrl] = React.useState("")
   const [linking, setLinking] = React.useState(false)
   const [outbound, setOutbound] = React.useState<PendingOutbound | null>(null)
@@ -180,6 +184,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       setLinks(next)
       // A link approved here, or one whose address changed, shows up without a restart; one ended on either side goes.
       addLinkedPeers(catRef.current, next)
+      setGroup(r.body.group?.me ? r.body.group : null)
       setRequests(Array.isArray(r.body.requests) ? r.body.requests : [])
       // P9 finishes a link with this page closed; opened again while one waits, it shows that code.
       const last = r.body.outbound?.findLast((o: { id: string }) => !over.current.has(o.id))
@@ -249,6 +254,8 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
   if (!cat || (!list.length && !chat)) return null
 
   const linkedIds = new Set(links.map((l) => l.machineId))
+  // Over ssh the new machine joins the ones named above the list too.
+  const joins = group && links.length ? { with: links.map((l) => l.machineId) } : {}
   const linkedHosts = new Set(links.flatMap((l) => (l.origin ? [new URL(l.origin).hostname] : [])))
   const busyLinking = linking || running(ssh.job)
   const cut = list.filter((m) => linkedIds.has(m.id) && lost.includes(m.address))
@@ -271,6 +278,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
 
   const removeOrUnlink = async (m: MachineEntry) => {
     if (chat && linkedIds.has(m.id)) {
+      if (group) return setRemoving(m)
       if (!confirm(`Unlink ${m.name}? Both machines stop sharing sessions and devices immediately.`)) return
       setBusy((b) => ({ ...b, [m.id]: true }))
       setNote("")
@@ -283,6 +291,18 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       return
     }
     cat.removeMachine(m.id)
+  }
+
+  // all: off every machine of the group; else this machine's own link with it.
+  const removeLinked = async (m: MachineEntry, all: boolean, also: string[]) => {
+    setBusy((b) => ({ ...b, [m.id]: true })); setNote("")
+    const r = await chat?.("machineLink", all ? { remove: m.id, also } : { unlink: m.id }).catch(() => null)
+    setBusy((b) => ({ ...b, [m.id]: false })); setRemoving(null)
+    if (r?.status !== 200) return setNote(`Could not remove ${m.name}. Try again in a moment.`)
+    for (const id of [m.id, ...also]) cat.removeMachine(id)
+    loadLinks()
+    if (r.body?.peerNotified === false) setNote(all ? `Removed ${m.name}. It could not be reached, so P9 there still lists your machines until it is back on, but none of them lets it in.`
+      : `Unlinked ${m.name} here, but it could not be reached. Unlink this machine on ${m.name} too once it is back online.`)
   }
 
   const startLink = async (e: React.SyntheticEvent) => {
@@ -310,7 +330,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     setNote("")
     replaceCode()
     target.current = { host, origin }
-    const started = await ssh.start({ ssh: host })
+    const started = await ssh.start({ ssh: host, ...joins })
     if (started === "no-answer") setNote(`This P9 did not answer when starting the link to ${host}. Try again in a moment.`)
     else if (started !== "started") await askCode(origin)
   }
@@ -347,7 +367,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
 
   const startSsh = async (body: Parameters<typeof ssh.start>[0]) => {
     setNote("")
-    const started = await ssh.start(body)
+    const started = await ssh.start({ ...body, ...joins })
     if (started !== "started") setNote(started === "refused" ? `P9 could not start the SSH link to ${body.ssh}. Check the user name and password, then try again.` : `This P9 did not answer when starting the link to ${body.ssh}. Try again in a moment.`)
   }
 
@@ -359,6 +379,12 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       : chat("machineLink", { refuse: req.id })).catch(() => null)
     if (r?.status !== 200) setNote(`Could not ${approve ? "approve" : "refuse"} the link request from ${req.name}. If it expired, start a new request on ${req.name}.`)
     loadLinks()
+  }
+
+  // Who brought a machine in, when that was not this one.
+  const addedBy = (id: string) => {
+    const link = links.find((l) => l.machineId === id), by = link?.introducedBy && links.find((l) => l.machineId === link.introducedBy)?.name
+    return link?.introducedBy ? ` · Added by ${by ?? "a machine you removed"}, ${new Date(link.created).toLocaleDateString([], { month: "short", day: "numeric" })}` : ""
   }
 
   // Shown before linking, when what was typed is not already the address.
@@ -388,7 +414,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
           : "text-muted-foreground"
         const linked = linkedIds.has(m.id)
         return (
-          <Row key={m.id} title={m.name} note={m.local ? noLocal() ? "The machine this window works on" : "This computer" : m.address}>
+          <Row key={m.id} title={m.name} note={m.local ? noLocal() ? "The machine this window works on" : "This computer" : m.address + addedBy(m.id)}>
             <div data-slot="machine-row" data-machine={m.id} data-status={m.status} className="flex flex-wrap items-center gap-3">
               <MachineIcon icon={m.icon} kind={m.kind} className="size-4" />
               <span data-slot="machine-status" className={"text-xs font-medium " + statusClass}>{statusText}</span>
@@ -416,9 +442,17 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         )
       })}
       {reads && <p className="py-1.5 text-xs text-muted-foreground">{LINKED_WINDOW}</p>}
+      {chat && group && <GroupLines chat={chat} group={group} can={canLink} done={loadLinks} />}
+      {removing && <RemoveMachine name={removing.name} added={links.filter((l) => l.introducedBy === removing.id).map((l) => ({ id: l.machineId, name: l.name }))} busy={!!busy[removing.id]}
+        close={() => setRemoving(null)} remove={(all, also) => void removeLinked(removing, all, also)} />}
       {canLink && chat && links.length > 0 && <SameSettings chat={chat} links={links} />}
       {canLink && chat && links.some((l) => l.level) && <LinkLevels chat={chat} links={links} isDesktop={isDesktop} done={loadLinks} />}
-      {chat && requests.length > 0 && (
+      {chat && group && requests.length + group.asks.length > 0 && (
+        <div data-slot="machine-link-requests" className="flex flex-col gap-2 py-2">
+          {[...requests, ...group.asks].map((ask: Ask) => <JoinCard key={ask.id} ask={ask} group={group} chat={chat} can={canLink} done={loadLinks} />)}
+        </div>
+      )}
+      {chat && !group && requests.length > 0 && (
         <div data-slot="machine-link-requests" className="flex flex-col py-2">
           <p className="pb-1 text-xs font-medium">Waiting to link</p>
           {requests.map((req) => (
@@ -441,10 +475,12 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
           <Button variant="ghost" size="sm" onClick={() => void cancelCode(outbound)}>Cancel</Button>
         </div>
       )}
+      {canLink && chat && isDesktop && <AddMachine chat={chat} where={where} asked={endCode} done={loadLinks} />}
       {canLink && (
         <div data-slot="machine-link" className="flex flex-col">
           <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Link a machine</span>
           {isDesktop && <p className="py-1.5 text-xs text-muted-foreground">Linking turns on the private HTTPS address. If a Linux machine has no P9, linking over SSH installs the full app there to run all the time.</p>}
+          {isDesktop && group && links.length > 0 && <p data-slot="machine-link-joins" className="pb-1.5 text-xs">A machine linked over SSH is also linked with: {links.map((l) => l.name + (group.members.find((m) => m.id === l.machineId)?.online === false ? " (offline, joins when it is back)" : "")).join(", ")}.</p>}
           {isDesktop && tailnet && <MachineList tailnet={tailnet} linked={linkedHosts} busy={busyLinking} where={where} again={lookAgain} pick={(m: Machine) => void linkTo(m.host, "https://" + m.address)} />}
           {ssh.job && <LinkProgress key={ssh.job.phase + ssh.job.error} job={ssh.job} where={where} start={(body) => void startSsh(body)} cancel={ssh.cancel} dismiss={ssh.clear}
             code={originOf(ssh.job) ? () => { const job = ssh.job!; const origin = originOf(job)!; ssh.clear(); void askCode(origin, ...(job.phase === "failed" ? [linkWhy(job, true), whyByCode(job)] as const : [])) } : undefined} />}

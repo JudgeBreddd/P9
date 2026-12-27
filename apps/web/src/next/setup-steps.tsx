@@ -17,6 +17,7 @@ import type { MacroOut } from "./macro-form"
 import { noLocal } from "./keys.mjs"
 
 const TooOld = lazy(() => import("./updates-popover"), "TooOld")
+const AddFromSetup = lazy(() => import("./join-machine"), "AddFromSetup")
 const MacroOutput = lazy(() => import("./macro-form").then((m) => ({ default: m.MacroOutput })))
 
 const p9 = () => (window as any).p9
@@ -304,6 +305,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     title = rows.some((r) => !r.done) ? "Almost there" : "You are set"
     body = <>
       {rows.map((r) => <Row key={r.k} name={r.name[0].toUpperCase() + r.name.slice(1)}><Yes ok={r.done} good="Done" bad="Not done yet" /></Row>)}
+      <React.Suspense fallback={null}><AddFromSetup /></React.Suspense>
       <p className="text-xs text-muted-foreground">Settings → Setup opens this again.</p>
     </>
   }

@@ -75,6 +75,7 @@ import { createFleetUpdate } from './fleet-update.mjs';
 import { createWindowsUpdate, installedDaemon } from './windows-update.mjs';
 import { createFleetEngine, fleetPrograms } from './fleet-engine.mjs';
 import { createLinkOverSsh } from './link-over-ssh.mjs';
+import { createAddMachine } from './add-machine.mjs';
 import { tailnet } from './tailnet.mjs';
 import { sshHosts } from '../desktop/remote.mjs';
 
@@ -1167,6 +1168,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.post('/machines/links/ssh', async (c) => reply(c, server.linkOverSsh.start(await json(c))));
   app.post('/machines/links/ssh/cancel', (c) => reply(c, server.linkOverSsh.cancel()));
   app.get('/machines/links/ssh', (c) => reply(c, server.linkOverSsh.state()));
+  // Add this machine to my others: this machine's own window only, since it turns the address on.
+  app.post('/machines/links/add', async (c) => reply(c, await server.addMachine.start(await json(c), 'desktop')));
+  app.post('/machines/links/add/cancel', async (c) => reply(c, await server.addMachine.cancel()));
+  app.get('/machines/links/add', (c) => reply(c, server.addMachine.state()));
+  app.get('/machines/links/nearby', async (c) => reply(c, await server.addMachine.nearby()));
   app.use('*', operations(ledger, 'desktop'));
   // This machine's private https address (address.mjs): read it, turn it on, turn it off. The desktop socket only: turning
   // it off from a phone would cut that phone off with no way back.
@@ -1550,6 +1556,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   server.phoneAddress = createAddress({ db: ledger.db, flags: remote ?? null, open: openRemote, close: server.closeRemote, changed: linkSync, idles: () => server.stopsUnused === true });
   if (remote) openRemote(remote);
+  server.addMachine = createAddMachine({ links, address: server.phoneAddress });
   server.linkOverSsh = createLinkOverSsh({ links, machine, address: server.phoneAddress, root: updateRoot, version: VERSION });
   server.on('close', () => server.linkOverSsh.close());
   server.linksWaiting = () => links.waiting();

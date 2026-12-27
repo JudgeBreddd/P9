@@ -617,7 +617,7 @@ test('a linked machine\'s new address is taken over at the next sync, and only o
   // The other way round: the answer to this machine's own sync says it too, and each sync tells this machine's address.
   answer = () => Response.json({ devices: [], origin: 'https://peer-new.tail1234.ts.net' });
   await here.links.broadcastSync('third');
-  assert.deepEqual(here.sent, [['https://peer.tail1234.ts.net:8443/machines/sync', { devices: [], origin: 'https://here.tail1234.ts.net' }]]);
+  assert.deepEqual(here.sent.map(([url, { group, ...body }]) => [url, body]), [['https://peer.tail1234.ts.net:8443/machines/sync', { devices: [], origin: 'https://here.tail1234.ts.net' }]]);
   assert.equal(row().origin, 'https://peer-new.tail1234.ts.net');
 });
 

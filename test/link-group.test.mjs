@@ -191,6 +191,14 @@ test('two groups become one, and Read on the introducer is Read on the others', 
   assert.equal(b.links.levelOf(n.id), 'tasks');
 });
 
+test('a machine kept at Read brings another in at Read, whatever level it asks for', async () => {
+  const { net, a, b, c, n } = await group();
+  b.links.setLevel(a.id, 'read');
+  await net.pair(n, a, [b, c]);
+  await until('all four are linked', () => net.linked(a, b, c, n));
+  assert.deepEqual([b, c].map((m) => m.links.levelOf(n.id)), ['read', 'tasks']);
+});
+
 test('a P9 from before this is linked alone, is named as old, and nothing links by itself', async () => {
   const net = network(), [a, b, n] = [net.add('A'), net.add('B', { old: true }), net.add('N')];
   await net.pair(a, b);

@@ -173,7 +173,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
 
   // The address P9 answers at on that machine. A GET on the link route asks for nothing: P9 answers it 405, and one from
   // before linking 401, each with its own error word, so another site on 443 is passed over and never sent a request.
-  async function findPort(origin) {
+  const findPort = async (origin) => await findP9(origin) ?? origin; // none found: the request itself says what is wrong there
+  async function findP9(origin) {
     if (new URL(origin).port) return origin;
     const places = [origin, ...OTHER_PORTS.map((port) => origin + ':' + port)];
     const answers = places.map((place) => peerCall(place, '/machines/link', { method: 'GET', ms: FIND_MS }));
@@ -181,7 +182,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       const { status, body } = await answer;
       if ((status === 405 && body?.error === 'request-refused') || (status === 401 && body?.error === 'login-required')) return places[i];
     }
-    return origin; // none found: the request itself says what is wrong there
+    return null;
   }
 
   const dropExpired = () => { for (const [k, v] of outboundPending) if (v.expires < now()) outboundPending.delete(k); };
@@ -203,8 +204,10 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       db.prepare(`INSERT INTO machine_links (machine_id, name, origin, outbound_token, inbound_hash, state, created, updated) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`).run(
         machineId, name, origin ?? null, outboundToken ?? null, inboundHash ?? null, t, t);
     }
-    // An introduced machine starts at what the introducer said, Read or Delegated tasks, and never above what it had here.
-    db.prepare(`UPDATE machine_links SET introduced_by = ?, epoch = ?, level = CASE ? WHEN 'read' THEN 'read' ELSE level END WHERE machine_id = ?`).run(intro?.by ?? null, epoch, intro?.level ?? null, machineId);
+    // An introduced machine starts at what the introducer said, Read or Delegated tasks, never above what it had here, and at
+    // Read when the introducer itself is kept at Read here: one machine can't bring in another that may do more than it may.
+    const level = intro && [intro.level, api.levelOf(intro.by)].includes('read') ? 'read' : null;
+    db.prepare(`UPDATE machine_links SET introduced_by = ?, epoch = ?, level = CASE ? WHEN 'read' THEN 'read' ELSE level END WHERE machine_id = ?`).run(intro?.by ?? null, epoch, level, machineId);
     fleet?.linked(machineId);
     return db.prepare('SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE machine_id = ?').get(machineId);
   }
@@ -467,6 +470,20 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       };
     },
 
+    // For add-machine.mjs: where P9 answers on that computer, or null; whether this machine's own address answers yet; and
+    // what became of a request made here.
+    findP9,
+    async reach(origin) {
+      const { status, body } = await peerCall(origin, '/machines/link', { method: 'GET', ms: FIND_MS });
+      return status === 405 ? 'here' : body?.error === 'name-not-found' ? 'unknown' : 'silent';
+    },
+    outcome(id) {
+      dropExpired();
+      const pending = outboundPending.get(String(id));
+      if (!pending) return 'expired';
+      if (pending.result?.status === 200 || (pending.peerMachineId && isLinkActive(pending.peerMachineId))) return 'linked';
+      return pending.result ? (pending.result.error === 'unknown-request' ? 'refused' : pending.result.error ?? 'link-failed') : 'waiting';
+    },
     // A request from here that will not be finished: it takes no room among the ones that wait.
     forgetRequest(requestId) { outboundPending.delete(String(requestId)); },
 
@@ -658,7 +675,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       };
     },
     // The group, for Your machines: who waits to join, which pairs are not linked, and requests waiting on another machine.
-    groupView: () => ({ members: group.members(), joining: group.joining(), gaps: group.gaps(), asks: group.asks() }),
+    groupView: () => ({ me: { id: machine.read().id, name: machine.read().name }, members: group.members(), joining: group.joining(), gaps: group.gaps(), asks: group.asks() }),
     listPeers() {
       return db.prepare("SELECT machine_id AS machineId, name, origin FROM machine_links WHERE state = 'active' AND origin IS NOT NULL ORDER BY created").all();
     },

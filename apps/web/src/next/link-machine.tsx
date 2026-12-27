@@ -14,7 +14,7 @@ export type Job = {
   need?: string[]; why?: string; tail?: string; server?: string; version?: string; by?: string; temporary?: boolean; knownHosts?: { file: string; line: number }
   failedAt?: string; code?: string; unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string; user?: string
 }
-type Start = { ssh: string; password?: string; update?: true }
+type Start = { ssh: string; password?: string; update?: true; with?: string[] }
 
 const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openLink?: (href: string) => Promise<unknown> } }).p9
 const ask = (body: unknown) => Promise.resolve(p9()?.chat?.("machineLink", body)).catch(() => null)
@@ -34,6 +34,9 @@ export const whyByCode = (job: Job) => /^(no-p9-there|mac-not-found)$/.test(job.
 export const requestFailed = (name: string, reasonOnly = false) =>
   `P9 could not request a link from ${name}.` + (reasonOnly ? "" : " Check that P9 is running there and that the address and port match Private HTTPS address in Settings, then try again.")
 
+// Where ssh can't reach the P9 there, or there is none it can install: the way round needs nothing from this machine.
+const addThere = (name: string) => `Open P9 on ${name} and press Add this machine to my others.`
+
 // A code can carry the reason while its approval instructions tell the user what to do next.
 export const linkWhy = (job: Job, reasonOnly = false) => {
   const name = nameOf(job)
@@ -52,9 +55,9 @@ export const linkWhy = (job: Job, reasonOnly = false) => {
     "ssh-missing": `P9 needs an SSH client on this machine to connect to ${name}`,
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
-    "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
-    "mac-not-found": advice(`P9 could not reach a running P9 on ${name} in the account SSH logged in to.`, "Open P9 there in that account, or turn on Private https address there, then press Link again."),
-    "windows-not-running": advice(`P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user.`, "Check both, then press Try again."),
+    "no-p9-there": advice(`P9 found no P9 on ${name}, and can install it over SSH only on Linux.`, addThere(name)),
+    "mac-not-found": advice(`P9 could not reach a running P9 on ${name} in the account SSH logged in to.`, addThere(name)),
+    "windows-not-running": advice(`P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user.`, "Sign in there. " + addThere(name)),
     "address-failed": advice(`P9 could not turn on private HTTPS on ${job.where === "here" ? "this machine" : name} while linking ${name}.`, "Check Tailscale there, then try again."),
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
     "already-there": installWhy(name, { phase: "already-there" }),

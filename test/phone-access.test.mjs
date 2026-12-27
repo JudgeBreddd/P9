@@ -787,8 +787,8 @@ test('at 390 px a phone lets a device in, removes one, links a machine and appro
   const rules = loaded.headers()['content-security-policy'];
   for (const { origin } of peers) assert.ok(rules.includes(origin), 'the reloaded page may ask ' + origin);
   await settings();
-  page.once('dialog', (d) => d.accept());
   await machines.getByRole('button', { name: 'Unlink machine Garage Box' }).click();
+  await page.locator('[data-slot="remove-machine"]').getByRole('button', { name: 'Remove from my machines' }).click();
   await until(async () => (await garage.desk('/machines/links')).body.links.length === 0, 'the unlink, on both sides');
   assert.equal(await reload.count(), 0);
 
