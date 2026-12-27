@@ -427,6 +427,7 @@ test('On a Mac neither install runs: the source sent is read and dropped, nothin
   assert.deepEqual(await installRemote({ host: 'test-host', ssh: s.ssh, version: '0.1.6', archive: endless, limit: 10000 }), { phase: 'failed', error: 'mac' });
   assert.ok(endless.destroyed);
   const said = installWhy('mini', { phase: 'failed', error: 'mac' });
-  assert.match(said, /^P9 is not running on mini for the user ssh logs in as.* open P9 once, then press Try again\.$/);
+  assert.match(said, /^P9 isn't running on mini\. On that Mac, log in as the user you connect with and open P9, then press Try again\.$/);
+  assert.match(installWhy('mini', { phase: 'failed', error: 'mac', user: 'sam' }), / log in as sam and open P9,/);
   assert.match(installWhy('mini', { phase: 'failed', error: 'timed-out' }), /^Setting up P9 on mini stopped after 30 minutes/);
 });

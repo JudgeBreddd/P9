@@ -901,7 +901,7 @@ test('Remote mode on a Mac: with no P9 running there the window says to open it 
   const page = await app.firstWindow(), retry = page.locator('[data-slot="connecting"] button', { hasText: 'Try again' });
   await retry.waitFor({ timeout: 60000 });
   assert.equal(await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]').textContent(),
-    'P9 is not running on darwin-mini for the user ssh logs in as, and it could not be started from here. On that Mac, log in as that user and open P9 once, then press Try again.');
+    'P9 isn\'t running on darwin-mini. On that Mac, log in as tester and open P9, then press Try again.');
   assert.equal(await page.locator('[data-slot="conn-log"]').count(), 0, 'no log lines of an install that never ran');
   assert.ok(!existsSync(path.join(home, 'p9')) && !existsSync(path.join(home, '.local')), 'nothing installed there');
   for (const dark of [false, true]) {
