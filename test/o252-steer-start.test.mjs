@@ -7,8 +7,7 @@ import { start, call, pause, until, events, agent } from './delegate-helpers.mjs
 // for the turn's end. The snapshot is slowed here (P9_SHELL_START_MS) so the window is wide enough to hit every time.
 test('O252: a steer sent while the turn start snapshot runs joins the turn', { timeout: 120000 }, async (t) => {
   const instance = await start(t, { P9_SHELL_START_MS: '2500' });
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'tools 2', title: 'Steer at start' });
   await until(instance, (e) => e.conversation === made.chat && e.type === 'user' && e.data.text?.endsWith('tools 2'));
   const sent = await a.tool('send_chat', { chat: made.chat, text: 'nudge', when: 'steer' });

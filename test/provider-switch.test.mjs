@@ -390,8 +390,7 @@ test('Switch: an agent signed out, or with none of its plan left, is refused wit
   assert.deepEqual([await providerOf(instance, id), (await switches(instance, id)).length], ['claude', 0]);
   // A worker's starter gets the same refusal through send_chat, by field.
   await call(instance, '/delegation', 'POST', { start: 'agent' });
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
+  const a = await agent(t, instance, { mode: 'Auto' }), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
   await a.done(kid);
   const none = await a.tool('send_chat', { chat: kid, text: 'again', provider: 'codex' });
   assert.deepEqual([none.error, none.field, none.detail, await providerOf(instance, kid)], ['provider-refused', 'provider', spent.body.detail, 'claude'], JSON.stringify(none));
@@ -498,11 +497,9 @@ test('Switch by send_chat: a worker\'s starter moves it to another agent with a 
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
-  const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' }), kid = made.chat;
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { project });
+  const made = await a.tool('open_chat', { text: 'hello', title: 'Kid', mode: 'Manual' }), kid = made.chat;
   assert.match((await a.done(kid)).last, /^echo:hello/);
-  // The user widens the worker past its starter.
-  assert.equal(await turn(instance, kid, 'mode', { mode: 'Bypass permissions' }), 'mode:bypassPermissions');
   const state = async () => [await providerOf(instance, kid), (await switches(instance, kid)).length, (await events(instance, kid)).filter((e) => e.type === 'user').length];
   const before = await state();
   const no = async (who, args, error, field) => {
@@ -529,8 +526,8 @@ test('Switch by send_chat: a worker\'s starter moves it to another agent with a 
   assert.deepEqual([await providerOf(instance, kid), (await switches(instance, kid)).length], ['claude', 0]);
   await call(instance, `/chat/${kid}/cancel`, 'POST', {});
   assert.equal((await a.done(kid)).state, 'idle');
-  // The switch and its message: Codex takes the handover with it, in a mode no wider than the starter's own. The starter
-  // is in Manual, and Read-only is Codex's widest mode under that.
+  // The switch and its message: Codex takes the handover with it, in a mode no wider than the starter's own. The worker
+  // keeps its narrower Manual tier. Codex offers Read-only under that tier.
   const moved = await a.tool('send_chat', { chat: kid, text: 'mode', provider: 'codex' });
   assert.deepEqual([moved.sent, moved.switched], ['started a turn', { from: 'claude', to: 'codex', mode: 'Read-only', resumes: false, narrowed: true }], JSON.stringify(moved));
   assert.match((await a.done(kid)).last, /^mode:read-only/, 'the message ran wider than the chat that sent it');
@@ -576,7 +573,7 @@ test('Switch by send_chat: a worker\'s starter moves it to another agent with a 
   console.log('PASS Switch by send_chat: refused as a note, from another chat, mid-turn, signed out; switched in ' + moved.switched.mode + ' with one handover; same agent sends only; ' + history.length + ' switches listed');
 });
 
-test('Switch by send_chat: outside Unrestricted the user is asked first, as for a new worker, and a no leaves the worker where it was', { timeout: 180000 }, async (t) => {
+test('Switch by send_chat: in Manual the user is asked first, as for a new worker, and a no leaves the worker where it was', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   const a = await agent(t, instance);
@@ -670,8 +667,7 @@ test('Handover: the agent the chat leaves writes it once, at the first message, 
 test('Handover: a stop while the old agent writes hands the message back, a restart loses none, and send_chat with a provider answers before the handover is written', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/delegation', 'POST', { start: 'agent' });
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
+  const a = await agent(t, instance, { mode: 'Auto' }), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
   await a.done(kid);
   flag(instance, 'handover-hold', true);
   const moved = await a.tool('send_chat', { chat: kid, text: 'mode', provider: 'codex' });
