@@ -11,7 +11,8 @@ export type SetupItem = { id: string; why?: string; command: string | null }
 export type Notice = { kind: string; txt: string; level?: string; at?: number; key?: string; restart?: boolean
   steps?: string[]; after?: string; start?: string; setup?: SetupItem[]; host?: string
   // chat: the chat it is about; command: the one program of that chat it names, which Stop command ends.
-  chat?: string; command?: { pid: number; start: string; text: string } }
+  // machine: the linked machine it came from; none for this page's own P9.
+  machine?: string; chat?: string; command?: { pid: number; start: string; text: string } }
 const TYPE: Record<string, string> = { ok: "success", warn: "warning", bad: "error" }
 
 let kept: Notice[] = []
@@ -23,6 +24,8 @@ export const notices = {
   dismiss: (a: Notice) => { kept = kept.filter((x) => x !== a); changed() },
   // Kept with no toast (a notice drawn again from a record after a reload), and taken away by its key.
   keep: (a: Notice) => { kept = [...kept.filter((x) => !a.key || x.key !== a.key), { ...a, at: a.at ?? Date.now() }]; changed() },
+  // A linked machine's notices, or with none this page's own P9's: all, or those gone() picks.
+  clear: (machine: string | undefined, gone: (a: Notice) => boolean = () => true) => { kept = kept.filter((x) => x.machine !== machine || !gone(x)); changed() },
   forget: (key: string) => { kept = kept.filter((x) => x.key !== key); changed() },
 }
 // back: opened from the Notification Center, which its Back and Dismiss return to (the old window's m.back).

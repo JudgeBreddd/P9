@@ -371,12 +371,35 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // up. boot: the daemon's start its feed last named; down: what was
   // said about it going away ('closing' or 'lost'), and fails: polls failed in a row.
   let boot = null, down = null, fails = 0, memory = null;
-  let formatNotice = n => n;
-  const tell = n => { n = formatNotice(n); import('./say').then(({ say }) => say(n), () => {}); };
+  // machine: the linked machine this store is for, on each of its notices. formatNotice(n, now) answers null while the
+  // machine's name is not known: the notice then waits (held), 5 s at most and only once a page (late). One held gives way
+  // to a newer one about the same thing, and a warning over before it was said goes with its end.
+  // ponytail: asked again four times a second while one waits, so nothing has to say when the name is known.
+  let formatNotice = n => n, machine, held = [], holding = null, late = false;
+  const bell = fn => { import('./say').then(fn, () => {}); };
+  // A failed job is said once on this device: noted when it is said, not while it waits.
+  const noted = n => { if (n.key?.startsWith('health:job:')) keepJob(n.key.slice(7), n.at); };
+  const release = () => {
+    held = held.filter(n => { const said = !stopped && formatNotice(n, late); if (said) bell(({ say }) => { say({ ...said, machine }); noted(n); }); return !stopped && !said; });
+    if (!held.length) { clearInterval(holding); holding = null; }
+  };
+  const tell = n => {
+    const was = n.key && held.find(x => x.key === n.key);
+    held = held.filter(x => x !== was);
+    if (!was || was.level === 'ok' || n.level !== 'ok') held.push(n); else noted(n);
+    release();
+    if (held.length && !holding) { const since = Date.now(); holding = setInterval(() => { late ||= Date.now() - since > 5000; release(); }, 250); }
+  };
+  // A P9 restarted, or a linked machine back after its store was ended: what was said about it before that no longer
+  // holds leaves the bell. A scheduled job's failure happened once, so it stays.
+  const clearStale = health => bell(({ notices }) => notices.clear(machine, a => {
+    const about = a.key?.slice(machine ? machine.length + 1 : 0) ?? '', reading = about.startsWith('health:') && about.slice(7);
+    return about === 'up' || !!reading && !reading.startsWith('job:') && (health[reading]?.level ?? 'ok') === 'ok';
+  }));
   // The unused-chats check's quiet line in the bell (archive-notice.ts).
   const archive = fn => { import('./archive-notice').then(fn, () => {}); };
   // Its read goes straight through the desktop bridge, or a phone's own calls, with an empty body (an op would make it a save).
-  const readArchived = () => { const raw = globalThis.window?.p9?.chat ?? chat; if (raw) archive(m => m.readArchived((a, b) => raw(a, b).catch(() => ({})))); };
+  const readArchived = () => { const own = globalThis.window?.p9?.chat, raw = own ?? chat; if (raw) archive(m => m.readArchived((a, b) => raw(a, b).catch(() => ({})), own ? undefined : machine)); };
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
@@ -604,7 +627,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: error ?? newSay, ready, offline: !!error, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -803,7 +826,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
   const take = ev => {
-    if (ev.type === 'archived' && ev.data?.archived && ev.data.auto) archive(m => m.autoArchived({ ...ev.data.auto, ids: [ev.conversation] }));
+    if (ev.type === 'archived' && ev.data?.archived && ev.data.auto) archive(m => m.autoArchived({ ...ev.data.auto, ids: [ev.conversation] }, machine));
     // An Ask's change comes on the asking chat, or on a chat its answer opened: it is kept by its ID either way.
     if (ev.type === 'ask' && typeof ev.data?.id === 'string') { asks.set(ev.data.id, ev.data); askTouched.add(ev.data.id);
       globalThis.dispatchEvent?.(new Event('p9:asks')); // Bento's widgets that use Asks read them again (k9/widgets/card.mjs)
@@ -1156,6 +1179,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A New chat already asked for, with words typed: no other chat is shown first, the words stay in view until it opens.
     show(userPicked && chats.has(active) ? active : newWait && shownChat.typed ? null : pick()); flushNew();
     setTimeout(() => { if (!stopped) clicks().catch(() => {}); }, 2000); // after the first paint and the first reads
+    let first = true;
     // The live poll: a failed one says so above the chat (what is drawn stays) until one goes through.
     while (!stopped) {
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
@@ -1177,6 +1201,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if ((r.body.memory?.txt ?? null) !== memory) { memory = r.body.memory?.txt ?? null; emit(); }
       // The daemon says it is going down (server chat.mjs closing), or answers again: under a new boot, it restarted.
       const b = r.body.boot, again = boot != null && b != null && b !== boot; if (b != null) boot = b;
+      if (again || (first && machine)) clearStale(r.body.health ?? {});
+      first = false;
       if (r.body.closing) { if (down !== 'closing') { down = 'closing'; tell({ key: 'up', kind: 'P9', level: 'warn', txt: 'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.' }); } }
       else if (down || again) { down = null; tell({ key: 'up', kind: 'P9', level: 'ok', txt: again ? 'P9 restarted and is back up.' : 'P9 is answering again.' }); }
       if (r.body.events.length >= PAGE) { await catchUp(); if (error) await pause(2000); continue; }
@@ -1201,7 +1227,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (r.body.quickNotes !== notesSeen || again) { notesSeen = r.body.quickNotes; noteStamp++; emit(); }
       // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,
       // and a back to normal only in a window that heard that reading go wrong.
-      for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at !== was && (n.level !== 'ok' || was !== undefined)) tell({ ...n, key: 'health:' + k }); if (n.at !== was && k.startsWith('job:')) keepJob(k, n.at); }
+      for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at === was) continue; const a = { ...n, key: 'health:' + k }; if (n.level !== 'ok' || was !== undefined) tell(a); else noted(a); }
       cursor = r.body.cursor;
       if (r.body.events.length || was) emit();
     }
@@ -1378,7 +1404,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The bell's x and Dismiss all: one chat a call (multi-store.mjs routes it by the id), drawn once for them all.
     dismissUnseen(id) { mark(id); if (!clearing) { clearing = true; queueMicrotask(() => { clearing = false; emit(); }); } },
     setDrawn(fn) { isDrawn = fn; },
-    setNoticeFormatter(fn) { formatNotice = fn; },
+    setNoticeFormatter(fn, linked) { formatNotice = fn; machine = linked; },
     // A chat in split view's right pane: the store as that pane sees it, its history read. A chat it opens (pick) replaces
     // the pane's, not the open chat. Its state leaves the Workspace card out: the card is the open chat's.
     view(id, pick) {
