@@ -215,7 +215,7 @@ export function startMemoryGuard({ dir, whole = async () => (dir ? readSlice(dir
       const causeFields = cause ? { chat: cause.id, ...(cause.command && { command: { pid: cause.command.pid, start: cause.command.start, text: cause.command.text } }) } : {};
       const names = stopped.map((c) => c.title || 'untitled').join(', ');
       const didStop = stopped.length ? ` It stopped ${stopped.length === 1 ? 'an idle chat' : stopped.length + ' idle chats'} to free memory (${names}); a message resumes it.` : '';
-      if (newCause) try { tell(cause.id, `P9 is low on memory. This chat's programs grew by ${GB(cause.growth)} in the last minute${cause.command ? `; ${cause.command.text} (pid ${cause.command.pid}) uses the most, ${GB(cause.command.bytes)}` : ''}. P9 does not stop it. If you do not need all of that in memory at once, stop it and read the data in smaller pieces.`); } catch { /* the screens still say it */ }
+      if (newCause) try { tell(cause.id, `${level === 'fine' ? 'This computer' : 'P9'} is low on memory. This chat's programs grew by ${GB(cause.growth)} in the last minute${cause.command ? `; ${cause.command.text} (pid ${cause.command.pid}) uses the most, ${GB(cause.command.bytes)}` : ''}. P9 does not stop it. If you do not need all of that in memory at once, stop it and read the data in smaller pieces.`); } catch { /* the screens still say it */ }
       if (!ring.length || at - ring.at(-1).at >= MINUTE) { ring.push({ at, ...r, loopDelayMs: delay }); if (ring.length > RING) ring.shift(); }
       // The log: every change of level, every stop and a refused reclaim at once, else once a minute while near the cap,
       // reclaiming or the loop is slow (a cache the kernel cannot drop is asked for on every check).
