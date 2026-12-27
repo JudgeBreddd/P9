@@ -86,7 +86,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     const r = await call('chatFolder', { id }).catch(() => null), c = chat(id);
     if (!r?.status || r.status === 503 || r.body?.error === 'outcome-unknown') { wait(() => { const c = chat(id); if (c) c.folderAsked = false; emit(); }, RETRY); return; }
     const ok = r.status === 200, at = typeof r.body?.cursor === 'number' ? r.body.cursor : undefined;
-    if (c && folderTakes(at, c.folderAt)) { if (at !== undefined) c.folderAt = at; c.cwd = ok && r.body?.folder || 'Folder unavailable'; c.branch = ok && r.body?.branch || null; }
+    if (c && folderTakes(at, c.folderAt)) { if (at !== undefined) c.folderAt = at; c.cwd = ok && r.body?.folder || 'Folder unavailable'; c.branch = ok && r.body?.branch || null; c.folderToConfirm = ok ? null : r.body?.folderToConfirm ?? null; }
     emit();
   };
   // Only a real status shows the git rows. No answer (503, none, or outcome-unknown) drops the last

@@ -181,6 +181,23 @@ test('chat safety: a saved outside path without a grant cannot start an agent', 
   assert.equal(result.status, 409, JSON.stringify(result.body));
 });
 
+test('chat safety: an owner can restore a used chat’s exact outside folder', async (t) => {
+  const instance = await start(t), [outside, other] = await folders(instance, 'restored', 'other');
+  const chat = await yes(make(instance, outside, { replaces: await asked(instance, outside) }), 'confirmed outside folder');
+  assert.equal((await turn(instance, chat)).end.type, 'turn-end');
+  assert.equal((await call(instance, `/chat/${chat}/stop`, 'POST')).status, 200);
+  const db = new DatabaseSync(ledgerPath(instance));
+  try { db.prepare('DELETE FROM prefs WHERE key = ?').run('outside:' + chat); }
+  finally { db.close(); }
+  assert.equal((await turn(instance, chat)).sent.status, 409);
+  assert.equal((await preview(instance, other, chat)).status, 400);
+  const checked = await preview(instance, outside, chat);
+  assert.equal(checked.status, 200, JSON.stringify(checked.body));
+  assert.equal((await confirm(instance, other, chat, checked.body.token)).status, 400);
+  assert.equal((await confirm(instance, outside, chat, checked.body.token)).status, 200);
+  assert.equal((await turn(instance, chat)).end.type, 'turn-end');
+});
+
 test('chat safety: an unreadable outside mount does not prevent migration or grant access', async (t) => {
   const instance = await start(t), [outside, healthy] = await folders(instance, 'broken-mount', 'healthy-mount');
   const broken = await blank(instance), good = await blank(instance);

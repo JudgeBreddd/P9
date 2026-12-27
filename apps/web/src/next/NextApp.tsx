@@ -631,6 +631,7 @@ type ChatThread = {
   pickNote?: string | null
   handoverBack?: boolean // live: the x on that line can still take the switch back whole
   handoverTo?: string | { writing: string; to: string } | null // live: a switched chat's new agent, still owed its handover: it goes with the next message; both agents while the old one writes its own
+  folderToConfirm?: string
   folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
   fresh?: boolean // live: an empty chat, which can start again on another machine (the box's machine chip)
 }
@@ -4061,6 +4062,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               )}
               {(() => { const held = activeChat?.messages.flatMap((m) => (m.held ? [m.held] : [])) ?? []; return held.length > 0 && <QueuedLine held={held} /> })()}
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
+              {activeChat?.folderToConfirm && <Button type="button" size="sm" variant="outline" className="self-center"
+                title={activeChat.folderToConfirm} onClick={() => void (store as { confirmSavedFolder?: (id: string) => Promise<void> }).confirmSavedFolder?.(activeChat.id)}>
+                Confirm working folder
+              </Button>}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.handoverTo && <SwitchPart to={activeChat.handoverTo} cancel={activeChat.handoverBack ? () => (store as { cancelSwitch?: (id: string) => void }).cancelSwitch?.(activeChat.id) : undefined} />}
               {activeChat?.goal && (

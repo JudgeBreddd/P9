@@ -563,6 +563,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The agent's slash commands (name and what it does), or the last list this agent kind sent before this chat sends its
     // own, as the old screen's lastCommands: the list above the box, and a command goes without the box's quotes.
     commands: s.commands ?? lastCommands[s.agent],
+    ...(s.id === active && s.folderToConfirm && { folderToConfirm: s.folderToConfirm }),
     folderPick: !s.project && fresh(s), // an empty chat outside a project can start again in another folder (pickFolder)
     fresh: fresh(s), // an empty chat, which can start again on another machine (the box's machine chip)
     // The lost picks, also on the line above the box: a send from the box with the menu shut still says what goes without.
@@ -1778,6 +1779,19 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!sw) await needSw();
       if (sw) return sw.folder(s, picked);
       s.swapNote = NOSWAP; emit();
+    },
+    async confirmSavedFolder(id) {
+      const s = chats.get(id);
+      if (!s?.folderToConfirm) return;
+      const picked = await this.pickDir('Confirm this chat’s folder', 'Use this folder', 'chat', id);
+      if (picked === undefined) return;
+      if (picked === s.folderToConfirm) {
+        s.folderToConfirm = null;
+        s.folderAsked = false;
+        s.swapNote = null;
+        refused.delete(id);
+      } else s.swapNote = 'Select the folder already saved for this chat.';
+      emit();
     },
     // The chat's git repository folder, from the Workspace card's menu: the window's folder picker (clear: the chat's own
     // folder again), checked by the daemon as a chat folder is. A refusal is said on the line above the box (swapNote).

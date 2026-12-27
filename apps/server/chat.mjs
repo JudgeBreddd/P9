@@ -3915,7 +3915,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // window keeps whichever is newer, this answer or a later event.
       const last = await folderPublish(id).catch(() => null);
       if (!last) return refused(404, 'unknown-conversation'); // deleted while it was read
-      if (!last.folder) return { ...refused(404, 'folder-unavailable'), cursor: last.cursor };
+      if (!last.folder) return { ...refused(404, 'folder-unavailable'), cursor: last.cursor,
+        ...(path.isAbsolute(conversation.folder ?? '') && { folderToConfirm: conversation.folder }) };
       return { status: 200, folder: last.folder, branch: last.branch, workspace, cursor: last.cursor };
     },
     // F10 b: which of the paths an agent wrote exist where this chat could read them (path-links.mjs), for its links and
@@ -3965,20 +3966,22 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     async allowFolder(body, device = '') {
       const fields = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).filter((k) => k !== 'use').sort().join();
       const use = body?.use ?? 'work', conversation = ID.test(body?.chat ?? '') && row(body.chat);
-      if (!conversation || !['work', 'repo'].includes(use) || (use === 'work' && projects.chats.sentTo(body.chat))
+      if (!conversation || !['work', 'repo'].includes(use)
           || !(fields === 'chat,check,path' && body.check === true || fields === 'chat,path,token' && ID.test(body.token))
           || typeof body.path !== 'string' || body.path.length > 4096 || !path.isAbsolute(body.path)) return refused(400, 'request-refused');
       const folder = await realpath(body.path).catch(() => null);
       if (!folder) return refused(404, 'root-not-found');
       const target = await outsideCheck(folder).catch(() => null);
       if (!target) return refused(403, 'root-refused');
+      const current = row(body.chat), used = use === 'work' && projects.chats.sentTo(body.chat);
+      if (!current || (used && current.folder !== folder)) return refused(400, 'request-refused');
       if (body.check === true) {
         const token = randomUUID();
         for (const [key, preview] of folderPreviews) if (preview.until < Date.now()) folderPreviews.delete(key);
         folderPreviews.set(token, { ...target, chat: body.chat, use, device, until: Date.now() + ALLOW_MS });
         const selected = api.newChatDefaults()[conversation.provider]?.mode;
-        const bypass = live.has(body.chat) ? actionTier(body.chat) === 4 : !locked && !conversation.parent && !far?.childOf(body.chat)
-          && (TIER[conversation.provider]?.[lastMode(body.chat) ?? selected] === 4);
+        const bypass = !used && (live.has(body.chat) ? actionTier(body.chat) === 4 : !locked && !conversation.parent && !far?.childOf(body.chat)
+          && (TIER[conversation.provider]?.[lastMode(body.chat) ?? selected] === 4));
         return { status: 200, folder, wide: target.wide, wideKind: target.wideKind, token, bypass, machine: os.hostname() };
       }
       const preview = folderPreviews.get(body.token);
@@ -3987,7 +3990,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       folderPreviews.delete(body.token);
       for (const [chat, yes] of allowed) if (yes.until < Date.now()) allowed.delete(chat);
       stillAuthorized();
-      allowed.set(JSON.stringify([body.chat, use, device]), { ...target, until: Date.now() + ALLOW_MS });
+      if (used) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run('outside:' + body.chat, JSON.stringify({ folder, identity: target.identity }));
+      else allowed.set(JSON.stringify([body.chat, use, device]), { ...target, until: Date.now() + ALLOW_MS });
       return { status: 200, folder };
     },
     // Delegate lineage is supplied internally. lineage.from: the chat a fork is made from.
