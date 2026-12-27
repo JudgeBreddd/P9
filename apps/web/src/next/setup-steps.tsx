@@ -201,8 +201,8 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   } else if (key === "workspace") {
     title = "Your workspace"
     body = <>
-      <Row name="Folder" note={<span className="font-mono" data-slot="wiz-workspace">{s!.workspace}</span>}><Yes ok={!!s!.writable} good="P9 can write here" bad="P9 cannot write here" /></Row>
-      <p className="text-xs text-muted-foreground">This is your main working folder while you use P9. You can change it any time in Settings. If you have no workspace or project folder you prefer, P9 makes one for you. Changing it restarts P9's background service: running chats, scripts and terminals stop.</p>
+      <Row name="Folder" note={<span className="font-mono break-all" data-slot="wiz-workspace">{s!.workspace}</span>}><Yes ok={!!s!.writable} good="P9 can write here" bad="P9 cannot write here" /></Row>
+      <p className="text-xs text-muted-foreground">{only ? "You can change it any time in Settings." : "This is your main working folder while you use P9. You can change it any time in Settings. If you have no workspace or project folder you prefer, P9 makes one for you. Changing it restarts P9's background service: running chats, scripts and terminals stop."}</p>
       {p9()?.workspaceChange && <div className="py-2"><Button variant="outline" size="sm" disabled={busy} onClick={change}>Change the folder</Button></div>}
       {!s!.writable && fail("workspace-unwritable")}
       {notes.workspace?.error && fail(notes.workspace.error, notes.workspace.detail)}
@@ -315,7 +315,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     <Dialog open={open} onOpenChange={(o) => { if (!o) leave() }}>
       <DialogContent data-slot="setup-wizard" data-step={key} showCloseButton={false} initialFocus={only ? startButton : undefined} className="sm:max-w-lg">
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription className="text-xs">{only ? (s?.writable ? "P9 is ready. " : "") + "This is the folder it uses." : `Step ${i + 1} of ${STEPS.length}`}</DialogDescription>
+        <DialogDescription className="text-xs">{only ? (s?.writable ? "P9 is ready. " : "") + "Your agents work in this folder." : `Step ${i + 1} of ${STEPS.length}`}</DialogDescription>
         <div className="flex flex-col gap-2">{body}</div>
         {only ? <DialogFooter><Button ref={startButton} disabled={busy} onClick={leave}>Start</Button></DialogFooter> : <DialogFooter>
           {i > 0 && <Button variant="outline" onClick={() => { keepName(); go(i - 1) }}>Back</Button>}

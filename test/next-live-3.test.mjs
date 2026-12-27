@@ -5552,7 +5552,7 @@ test('/next: the first start waits for a setup that answers late, then opens the
         chat: async (action) => {
           if (action === 'setup') { sessionStorage.setItem('reads', n('reads') + 1);
             if (sessionStorage.getItem('up') !== '1') return { status: 503, body: { error: 'daemon-unavailable' } };
-            return { status: 200, body: { workspace: n('moved') ? '/work/mine' : '/work/P9', writable: true, claude: !o.missing, claudeCli: true, tmux: null, settingsPresent: false, found: {} } }; }
+            return { status: 200, body: { workspace: n('moved') ? '/work/mine' : o.folder || '/work/P9', writable: true, claude: !o.missing, claudeCli: true, tmux: null, settingsPresent: false, found: {} } }; }
           if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code', account: '', signIn: 'browser' }] } };
           if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
           return new Promise(() => {});
@@ -5587,6 +5587,8 @@ test('/next: the first start waits for a setup that answers late, then opens the
       await w.up();
       await w.wiz.locator('[data-slot="wiz-workspace"]').filter({ hasText: '/work/P9' }).waitFor({ timeout: 20000 });
       assert.deepEqual(await w.wiz.getByRole('button').allInnerTexts(), ['Change the folder', 'Start']);
+      await w.wiz.getByText('P9 is ready. Your agents work in this folder.', { exact: true }).waitFor();
+      await w.wiz.getByText('You can change it any time in Settings.', { exact: true }).waitFor();
       await w.page.waitForFunction(() => document.activeElement?.textContent === 'Start', null, { timeout: 5000 }); // Enter starts, and changes nothing
       if (!process.env.GITHUB_ACTIONS) { await w.page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), scheme === 'dark'); await w.page.waitForTimeout(500); console.log(`P9_SHOT o752-start-${scheme} ` + (await w.page.screenshot()).toString('base64')); }
       await w.wiz.getByRole('button', { name: 'Change the folder' }).click();
@@ -5596,6 +5598,19 @@ test('/next: the first start waits for a setup that answers late, then opens the
       await again(w);
       assert.deepEqual(w.page.errors, []);
     }),
+    (async () => { // a long path with no place to break wraps: the mark, Start and the whole screen stay in a small window
+      const w = await start({ folder: 'C:\\Users\\someone\\Documents\\' + 'AVeryLongFolderNameWithoutSpaces'.repeat(2) + '\\P9' });
+      await w.page.setViewportSize({ width: 380, height: 480 });
+      await w.up();
+      await w.wiz.locator('[data-slot="wiz-workspace"]').waitFor({ timeout: 20000 });
+      await w.page.waitForTimeout(500);
+      const box = (l) => l.boundingBox(), dialog = await box(w.wiz), path = await box(w.wiz.locator('[data-slot="wiz-workspace"]')), mark = await box(w.wiz.getByText('P9 can write here'));
+      const inside = (b) => b.x >= dialog.x && b.x + b.width <= dialog.x + dialog.width && b.y >= dialog.y && b.y + b.height <= dialog.y + dialog.height;
+      assert.ok([path, mark, await box(w.wiz.getByRole('button', { name: 'Start' }))].every(inside), JSON.stringify({ dialog, path, mark }));
+      assert.ok(dialog.y >= 0 && dialog.y + dialog.height <= 480, JSON.stringify(dialog));
+      assert.ok(mark.x >= path.x + path.width || mark.y >= path.y + path.height, 'the path does not run under the mark');
+      if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT o752-long-path ' + (await w.page.screenshot()).toString('base64'));
+    })(),
     (async () => { // opened by hand and closed while the read waits to ask again: it does not open again by itself
       const w = await start({ missing: true });
       await w.page.waitForFunction(() => window.reads() > 3, null, { timeout: 20000 });
