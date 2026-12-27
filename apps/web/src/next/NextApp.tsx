@@ -410,6 +410,7 @@ type Kept = { typed?: string; quotes?: Quote[]; names?: AtName[] }
 // The start of the message a failed visual sends the agent (a reply to one never reports again).
 const VISUAL_FAILED = "A visual in your reply failed to draw. Fix it and send it again:"
 const STARTING = "Starting a chat for your message…"
+const NEW_AWAY = "Offline: New chat waits until this phone is online"
 const FOLDER_CAP = `Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`
 const FOLDER_SAY: Record<string, string> = {
   remote: "This folder is on this computer; the agent runs on the server and cannot read it.",
@@ -1023,10 +1024,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [cmdsOpen, setCmdsOpen] = React.useState(false)
   // The desktop's quit keeps or stops the sessions as last chosen (Settings → General's Persistent), told once at the start.
   React.useEffect(() => { if (!pane) tellMode() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  // The project a new chat starts in: the picked one, none for All projects.
+  const pickedProject = () => { const id = store.getState().selectedProjectId; return id === "all" ? null : id }
   // New Claude or Codex chat from Ctrl K: in the picked project, as the New chat button (none for All projects).
   const newAgentChat = (agent: string) => {
-    const sel = store.getState().selectedProjectId
-    store.addChat({ agent, projectId: sel === "all" ? null : sel } as Parameters<typeof store.addChat>[0])
+    store.addChat({ agent, projectId: pickedProject() } as Parameters<typeof store.addChat>[0])
     setPage(null); showChat()
   }
   // The chat shown now and the one before it, for Ctrl Tab.
@@ -2671,17 +2673,23 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!e.isPropagationStopped() && e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.target === composerBox()
       && touchScreen()) e.stopPropagation()
   }
-  const firstSend = React.useRef<string | null>(null)
+  // Send with no chat open: its words, and the chat made for them once there is one.
+  const [firstSend, setFirstSend] = React.useState<{ words: string; chat: string | null } | null>(null)
   // how: Steer (Enter, the send mark, its button) or Interrupt; none queues it (Tab, Queue) or, with no turn running, sends it.
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
     if (!trimmed && !quotes.length && !(isLive && files.length)) return
     if (!activeChat) {
-      if (!isLive || pane) return
+      // While the list loads the words stay in the box, for the chat that opens.
+      if (!isLive || pane || !liveReady) return
+      if (liveAway) return setAttachSay(NEW_AWAY)
       if (overCap([], trimmed)) return setAttachSay(`Not sent: it is over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
-      firstSend.current = trimmed
-      setAttachSay(STARTING)
-      store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId } as Parameters<typeof store.addChat>[0])
+      const wait = { words: trimmed, chat: null }
+      setAttachSay(null); setFirstSend(wait)
+      void (store.addChat({ projectId: pickedProject(), join: true } as Parameters<typeof store.addChat>[0]) as unknown as Promise<string | null>).then((chat) => {
+        setFirstSend((now) => (now !== wait ? now : chat ? { ...wait, chat } : null)) // Send pressed again since: that one waits
+        if (!chat) setAttachSay("Not sent: the chat was not started. Press Send to try again.")
+      })
       return
     }
     // A slash command the agent (or P9: /goal) answers goes alone, its quotes left in the box, as the old screen sends it.
@@ -2694,14 +2702,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     // A live chat's send answers with a promise (truthy: the box clears); its own daemon event draws it.
     const linking = namesIn(trimmed, names)
     const sent = store.sendMessage(activeChat.id, body, "user", { attached: chips.length ? [...chips] : undefined, ...(isLive && { files: [...files] }), ...(isLive && (going.length || linking.length) && { keep: { ...(going.length && { typed: trimmed, quotes: going }), ...(linking.length && { names: linking }) } }), ...(how && { when: how }), links: linking.map((n) => n.id), ...(isPhone && { phone: true }) })
-    if (!sent) return
+    if (!sent) return false
     followRef.current = true // the reader's own message: the thread follows it down, as on the old screen
     sentAt.current = stamp()
     // A live send's files go with it (a refusal hands them back with the text); the fake store's chips are its own.
     setAttachSay(null)
     // The hand-backs waiting come in now, as many as fit together; the rest wait for the next send.
     patchDraft((d) => promote({ text: "", chips: [], files: [], quotes: bare ? d.quotes : [], waiting: d.waiting }))
-    if (isLive) return // a refusal comes back through onPutBack
+    if (isLive) return true // a refusal comes back through onPutBack
 
     store.sendMessage(
       activeChat.id,
@@ -2712,22 +2720,24 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
 
   // Send with no chat open: the words wait in the box for the chat being made (one New chat already had out, too), which
-  // takes the box (onReplaced), and go once it is open. What was typed after them stays; words changed meanwhile are not
-  // sent. A chat that could not be made leaves them there, and the store says why.
+  // takes the box (onReplaced), and go once it is open and read. They leave the box only when the send was taken. What was
+  // typed after them stays; words changed meanwhile are not sent, nor is anything once another chat was opened.
   React.useEffect(() => {
-    const words = firstSend.current
-    if (words === null) return
-    const over = () => { firstSend.current = null; setAttachSay((s) => (s === STARTING ? null : s)) }
-    if ((store as { newWhy?: () => string | null }).newWhy?.()) return over()
-    const id = movedRef.current.get("")
-    if (!id || snap.activeChatId !== id || drafts[""]?.text) return
-    over()
+    if (!firstSend?.chat) return
+    if (store.getState().activeChatId !== firstSend.chat) return setFirstSend(null)
+    if (activeChat?.id !== firstSend.chat || drafts[""]?.text) return
     const typed = draft.trimStart()
-    if (!typed.startsWith(words)) return
-    handleSend(words)
-    const rest = typed.slice(words.length).trimStart()
+    if (!typed.startsWith(firstSend.words)) return setFirstSend(null)
+    if (handleSend(firstSend.words) !== true) return
+    setFirstSend(null)
+    const rest = typed.slice(firstSend.words.length).trimStart()
     if (rest) setDraft(rest)
   })
+  React.useEffect(() => {
+    if (!firstSend?.chat) return
+    const t = setTimeout(() => { setFirstSend(null); setAttachSay("Not sent: the new chat did not open in time. Press Send to try again.") }, 20000)
+    return () => clearTimeout(t)
+  }, [firstSend])
 
   // The newest chat other than not, as the old toggleSplit's: archived ones left out, the pinned ones (listed first) last.
   const newestBut = (not: string) => { const o = chats.filter((c) => !c.archived && c.id !== not); return (o.find((c) => !c.pinned) ?? o[0])?.id ?? null }
@@ -2823,7 +2833,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       .map((m) => [m.title, () => store.toggleMacro(m.id, "run"), undefined, m.running ? "Macro · running" : "Macro"])
     // A New chat row for each agent the machine it would start on has (the old screen's New Claude and New Codex session).
     const from = store as { startable?: () => { id: string; name: string }[]; newChatAgents?: (project: string | null) => { id: string; name: string }[] }
-    const starts = (from.newChatAgents?.(snap.selectedProjectId === "all" ? null : snap.selectedProjectId) ?? from.startable?.() ?? [])
+    const starts = (from.newChatAgents?.(pickedProject()) ?? from.startable?.() ?? [])
       .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
     // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
     const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
@@ -2865,10 +2875,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         variant="default"
         size="sm"
         disabled={liveAway}
-        title={liveAway ? "Offline: New chat waits until this phone is online" : undefined}
+        title={liveAway ? NEW_AWAY : undefined}
         onClick={() => {
           // Live: the daemon makes it, in the picked project (none for All projects, as the old New button).
-          if (isLive) store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId })
+          if (isLive) store.addChat({ projectId: pickedProject() })
           else
             store.addChat({
               title: "New chat",
@@ -2894,7 +2904,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           className="size-9 shrink-0 rounded-xl"
           onClick={() => {
             if (front.open) store.selectChat(front.open)
-            else store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId, title: front.name, front: true } as Parameters<typeof store.addChat>[0])
+            else store.addChat({ projectId: pickedProject(), title: front.name, front: true } as Parameters<typeof store.addChat>[0])
             setPage(null); setMobileDrawer(null); showChat()
           }}>
           <HeadsetIcon className="size-4" />
@@ -4047,9 +4057,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending….
                   A chat known to be empty has nothing to load, so its box in the middle stays put. */}
-              {(liveError || !liveReady || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || attachSay || activeChat?.sending || activeChat?.stopping) && (
+              {(liveError || !liveReady || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || attachSay || firstSend || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
+                  {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? (firstSend ? STARTING : null) ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
                 </div>
               )}
               {/* A send refused because the chat was handed off to Remote Control. Taking it back is a choice made on

@@ -2593,6 +2593,23 @@ test('a phone\'s /next loading mark is drawn, not fetched, bobs in a turning rin
   console.log('PASS /next loading mark: inline, bobbing and turning, still with reduced motion; ' + images.length + ' image requests refused');
 });
 
+test('a phone offline with no chat open: Send starts no chat, keeps the words and says New chat waits', { timeout: 120000 }, async (t) => {
+  const server = await remoteDaemon(t, { setup });
+  const { page, errors } = await phonePage(t, server, 'send-offline');
+  const box = page.getByRole('textbox', { name: 'Message composer' }), posts = [];
+  await page.getByText('Loading chats…').waitFor({ state: 'detached', timeout: 30000 });
+  page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === '/chat') posts.push(r.url()); });
+  await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true }); dispatchEvent(new Event('offline')); });
+  await page.locator('[data-slot="offline-banner"]').waitFor({ timeout: 5000 });
+  await box.fill('Hello there');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('[data-slot="live-status"]', { hasText: 'Offline: New chat waits until this phone is online' }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(500);
+  assert.deepEqual(posts, []);
+  assert.equal(await box.inputValue(), 'Hello there');
+  assert.deepEqual(errors, []);
+});
+
 test('a phone\'s /next shows the black hole until it mounts, says Offline and holds New chat and Save while offline, and keeps a memory banner while P9 is near its cap', { timeout: 120000 }, async (t) => {
   const server = await remoteDaemon(t, { setup: async (paths) => { await writeFile(path.join(paths.workspace, 'plan.txt'), 'first line\n'); return setup(paths); } });
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });

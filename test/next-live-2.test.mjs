@@ -2846,8 +2846,11 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   t.after(() => release());
   const store = createLiveStore(createSeededFakeStore(), b.bridge).start();
   t.after(() => { store.stop(); b.push(); });
-  // Pressed twice while connecting (nothing seemed to happen): the newer press is kept, and one chat is made.
+  // Pressed twice while connecting (nothing seemed to happen): the newer press is kept, and one chat is made. A Send with no
+  // chat open (join), before or after those presses, goes to that chat.
+  const sendBefore = store.addChat({ projectId: 'p1', join: true });
   const first = store.addChat({ projectId: 'p1' }), early = store.addChat({ projectId: 'p1' });
+  const sendAfter = store.addChat({ projectId: null, join: true });
   assert.equal(await first, null, 'the first press gives way to the second');
   assert.equal(store.getState().live.error, 'Connecting to the P9 daemon. Your new chat opens once it answers.', 'the wait is said');
   await waitFor(() => b.calls.some(([a]) => a === 'list'), 'the first list read');
@@ -2860,6 +2863,7 @@ test('New chat on a live chat: a press while connecting waits, saved defaults, a
   assert.deepEqual([sent.model, sent.config?.effort], ['quick', 'high'], 'the saved defaults go with the first send');
   release(); hold = null;
   assert.equal(await early, D, 'the kept press makes its chat once the daemon answers');
+  assert.deepEqual([await sendBefore, await sendAfter], [D, D], 'a Send waits for that chat too');
   assert.deepEqual(creates().map(x => [x.provider, x.project]), [['claude', 'p1']]);
   assert.equal((await until(store, s => s.activeChatId === D && !s.live.error)).activeChatId, D);
   // A create answered after a send to another agent does not undo that send's agent.
@@ -4073,10 +4077,12 @@ test('/next: words typed while the first chat list loads are in the box of the c
   const loadHeld = async () => { await page.reload(); await page.waitForFunction(() => window.asked > 0); await box.click(); };
   await loadHeld();
   await box.pressSequentially('While it loads');
+  await box.press('Enter'); // starts no chat: these words are for the one about to open
   await page.evaluate(() => window.give());
   await page.getByText('Chat live').waitFor();
   await box.pressSequentially(', and on.'); // the cursor stayed behind them
   await has('While it loads, and on.', 'the chat opened with an empty box');
+  assert.equal(await page.evaluate(() => window.made), undefined, 'Enter while the list loads makes no chat');
   await page.waitForTimeout(600);
   // That chat has a draft now: the next words come after it.
   await loadHeld();
@@ -4255,9 +4261,9 @@ test('/next: words typed with no chat open go along to the new chat, however lat
 });
 
 // Send with no chat open starts one and sends the words to it, once. The daemon answers as the test tells it to.
-test('/next: Send with no chat open starts a chat and sends the words once; when it cannot start they stay and it says why', { timeout: 120000 }, async (t) => {
+test('/next: Send with no chat open starts a chat and sends the words once; when it cannot start they stay and it says why', { timeout: 180000 }, async (t) => {
   const { server, browser } = await openDist(t);
-  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const way of ['answer', 'row first', 'typed on', 'changed', 'twice', 'refused']) {
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const way of ['answer', 'row first', 'typed on', 'changed', 'twice', 'refused', ...(width === 1440 ? ['read again', 'out already', 'machine gone'] : [])]) {
     const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
     const page = await context.newPage(), at = `${label}, ${way}`;
     await page.addInitScript(() => {
@@ -4268,19 +4274,39 @@ test('/next: Send with no chat open starts a chat and sends the words once; when
         window.calls.push([action, body]);
         if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
         if (action === 'profiles') return { status: 200, body: { profiles: [] } };
-        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'list') return { status: 200, body: { conversations: window.rows ?? [], lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'newChatDefaults') return { status: 200, body: {} };
         if (action === 'create') return new Promise((r) => { window.answer = r; });
         if (action === 'quickNote') return { status: 404, body: {} };
         if (action === 'prompt') return { status: 202, body: {} };
+        if (action === 'events' && body.only?.includes('new-1')) await window.held;
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor } };
         if (action === 'events') return new Promise((r) => { poll = r; flush(); });
         return new Promise(() => {});
       } };
     });
+    // A linked machine picked for new chats, which is gone (too old now) at the next check, 30 s on.
+    if (way === 'machine gone') {
+      await page.clock.install();
+      await page.addInitScript(() => {
+        localStorage.setItem('p9-machines', JSON.stringify([{ id: 'laptop', address: 'https://laptop.tailnet.ts.net', name: 'Work Laptop', kind: 'laptop', icon: 'laptop' }]));
+        localStorage.setItem('p9-machine-pick', 'laptop');
+        window.p9.machineChat = async (_, action, body) => {
+          if (action === 'machine') return window.gone ? { status: 404, body: {} } : { status: 200, body: { id: 'laptop', name: 'Work Laptop', kind: 'laptop', icon: 'laptop', version: '0.2.0', protocol: 1 } };
+          if (action === 'create') { window.calls.push(['create', body]); return new Promise((r) => { window.answerFar = r; }); }
+          if (action === 'events' && !body.only) return new Promise(() => {});
+          return ['agents', 'list', 'events', 'projects', 'profiles', 'newChatDefaults'].includes(action) ? window.p9.chat(action, body) : new Promise(() => {});
+        };
+      });
+    }
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     const box = page.getByRole('textbox', { name: 'Message composer' }), send = page.getByRole('button', { name: 'Send', exact: true });
+    const starting = page.getByText('Starting a chat for your message…'), newChat = page.getByRole('button', { name: /^New chat/ }).first();
+    await page.getByText('Loading chats…').waitFor({ state: 'detached' });
+    if (way === 'machine gone') await page.waitForFunction(() => window.calls.filter(([a]) => a === 'list').length > 1);
+    await page.waitForTimeout(300);
+    if (way === 'out already') { await newChat.click(); await page.waitForFunction(() => window.answer); }
     const count = (a) => page.evaluate((a) => window.calls.filter(([b]) => b === a).length, a);
     const sent = () => page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => [b.id, b.text]));
     const shot = async (n) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${n}-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); };
@@ -4290,30 +4316,53 @@ test('/next: Send with no chat open starts a chat and sends the words once; when
     await box.fill('Hello there');
     if (phone) await send.tap(); else await box.press('Enter');
     await making(1);
-    await page.getByText('Starting a chat for your message…').first().waitFor();
+    await starting.first().waitFor();
     assert.equal(await box.inputValue(), 'Hello there', `${at}: the words are in the box until the chat is there`);
     assert.deepEqual(await sent(), [], `${at}: nothing is sent before the chat is there`);
     let left = '', want = [['new-1', 'Hello there']];
     if (way === 'twice') { await send.click(); await send.click(); }
     if (way === 'row first') { await page.evaluate(() => window.say('new-1', 'created', { ...window.calls.find(([a]) => a === 'create')[1], title: 'New chat' })); await page.waitForTimeout(300); }
-    if (way === 'typed on') { await box.click(); await box.press('End'); await box.pressSequentially(' and more'); left = 'and more'; }
+    if (way === 'typed on' || way === 'read again') { await box.click(); await box.press('End'); await box.pressSequentially(' and more'); left = 'and more'; assert.equal(await starting.count(), 1, `${at}: it still says a chat is starting`); }
+    // The list read again brings the chat in before its create is answered: its words wait until it is read.
+    if (way === 'read again') {
+      await page.evaluate(() => { window.rows = [{ id: 'new-1', provider: 'claude', title: 'Row read again', created: 1 }]; window.held = new Promise((r) => { window.letGo = r; }); });
+      await page.getByRole('button', { name: 'Reload chats', exact: true }).click();
+      await page.getByText('Row read again', { exact: true }).first().waitFor();
+      await made();
+      await page.waitForTimeout(500);
+      assert.deepEqual(await sent(), [], `${at}: nothing is sent to a chat not read yet`);
+      assert.equal(await box.inputValue(), 'Hello there and more', `${at}: no word is lost`);
+      await page.evaluate(() => window.letGo());
+    }
+    // That machine goes before it answers: Send is over, says so, and a later New chat sends nothing.
+    if (way === 'machine gone') {
+      await page.evaluate(() => { window.gone = true; });
+      await page.clock.fastForward(31000);
+      await page.waitForTimeout(300);
+      await page.evaluate(() => window.answerFar({ status: 201, body: { conversation: 'far-1' } }));
+      await page.getByText('Not sent: the chat was not started.').first().waitFor({ timeout: 5000 });
+      assert.equal(await box.inputValue(), 'Hello there', `${at}: the words stay`);
+      await newChat.click();
+      await page.waitForFunction(() => window.answer);
+      left = 'Hello there'; want = [];
+    }
     if (way === 'changed') { await box.fill('Something else'); left = 'Something else'; want = []; }
     if (way === 'refused') {
       await page.evaluate(() => window.answer({ status: 500, body: { detail: 'The disk is full' } }));
       await page.getByText('The disk is full').last().waitFor();
       await shot('send-no-chat-refused');
       assert.equal(await box.inputValue(), 'Hello there', `${at}: the words stay`);
-      assert.equal(await page.getByText('Starting a chat for your message…').count(), 0, `${at}: it no longer says a chat is starting`);
+      assert.equal(await starting.count(), 0, `${at}: it no longer says a chat is starting`);
       assert.deepEqual(await sent(), [], `${at}: nothing is sent`);
       await send.click(); // and Send tries again
       await making(2);
     }
-    await made();
+    if (way !== 'read again') await made();
     if (want.length) await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'), null, { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(500); // and not a second time
     assert.deepEqual(await sent(), want, `${at}: what is sent`);
     assert.equal(await box.inputValue(), left, `${at}: what is left in the box`);
-    assert.equal(await count('create'), way === 'refused' ? 2 : 1, `${at}: one chat`);
+    assert.equal(await count('create'), way === 'refused' || way === 'machine gone' ? 2 : 1, `${at}: one chat`);
     if (way === 'answer') await shot('send-no-chat-sent');
     await context.close();
   }
