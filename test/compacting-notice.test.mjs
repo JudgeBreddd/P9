@@ -22,19 +22,26 @@ async function until(check, ms) {
 }
 
 // A lead chat and its P9 tools.
-async function start(t, env) {
+async function start(t, env, project) {
   const instance = await daemon(t, undefined, false, async ({ workspace }) => { fs.writeFileSync(path.join(workspace, 'profile.log'), ''); return { args: ['--acp-override', fake], env }; });
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
-  const { body: { conversation: lead } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
-  await call(instance, `/chat/${lead}/prompt`, 'POST', { text: 'mcp' });
-  const mcp = await until(async () => (await events(instance, lead)).find((e) => e.data?.content?.text?.startsWith('mcp:')), 30000);
+  const at = project && { project: (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id };
+  const { id: lead, tool } = await agent(t, instance, at);
+  return { instance, lead, tool, at };
+}
+
+// A chat and its P9 tools.
+async function agent(t, instance, at) {
+  const { body: { conversation: id } } = await call(instance, '/chat', 'POST', { provider: 'claude', ...at });
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mcp' });
+  const mcp = await until(async () => (await events(instance, id)).find((e) => e.data?.content?.text?.startsWith('mcp:')), 30000);
   const [entry] = JSON.parse(mcp.data.content.text.slice(4));
   const client = new Client({ name: 'p9-test', version: '1' });
   await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
   t.after(() => client.close());
   const tool = async (name, args = {}) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
-  return { instance, lead, tool };
+  return { id, tool };
 }
 
 test('O139: a worker compacting after its turn tells its parent it will continue; the end line comes when it stops', { timeout: 240000 }, async (t) => {
@@ -117,18 +124,19 @@ test('a message that arrives during a compaction: no empty end line, the work af
 
 // A worker whose message came during its compaction, once that message's own empty end has passed.
 async function resuming(t, text) {
-  const { instance, lead, tool } = await start(t, { P9_UNPROMPTED_QUIET_MS: '4000' });
+  const { instance, lead, tool, at } = await start(t, { P9_UNPROMPTED_QUIET_MS: '4000' }, true);
+  const beside = await agent(t, instance, at);
   const { chat } = await tool('open_chat', { text: 'compactheld', title: 'Kid' });
   assert.equal((await call(instance, `/chat/${chat}/askable`, 'POST', { on: true })).status, 200);
   await until(async () => (await events(instance, chat)).some((e) => e.data?.title === 'Compact conversation'), 20000);
   await tool('send_chat', { chat, text });
   await until(async () => (await events(instance, chat)).filter((e) => e.type === 'turn-end').length === 2, 20000);
-  return { instance, lead, tool, chat };
+  return { instance, lead, beside, chat };
 }
 
 test('a question during the work after a compaction: it is answered, and the work still gives its one end line', { timeout: 120000 }, async (t) => {
-  const { instance, lead, tool, chat } = await resuming(t, 'go on');
-  const got = await tool('ask_chat', { chat, text: 'which one' });
+  const { instance, lead, beside, chat } = await resuming(t, 'go on');
+  const got = await beside.tool('ask_chat', { chat, text: 'which one' });
   assert.match(String(got.reply), /which one/, JSON.stringify(got));
   assert.ok(!(await events(instance, chat)).some((e) => e.type === 'user' && e.data.ask), 'the question cut into the work');
   await until(async () => (await told(instance, lead)).length, 30000);
