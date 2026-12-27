@@ -159,18 +159,20 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
       // Its first message is still to come and it began in this folder: it goes on from the original there.
       const fork = parsed(row.get('fork:' + id)?.value), home = fork?.imported && !chat.session && stored(value.start) === at;
       const { shut, ...rest } = value;
-      db.exec('BEGIN');
-      try {
-        if (home) {
-          const { history, ...from } = fork;
+      if (home) {
+        const { history, ...from } = fork;
+        db.exec('BEGIN');
+        try {
           db.prepare('UPDATE conversations SET folder = ? WHERE id = ?').run(at, id);
           put.run('outside:' + id, JSON.stringify({ folder: at, identity: target.identity }));
           put.run('fork:' + id, JSON.stringify({ ...from, start: at }));
-        }
-        put.run('imported:' + id, JSON.stringify(rest));
-        db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
-      if ((await projects.chats.move(id, { project }, { imported: true })).status === 200) chats += 1;
+          db.exec('COMMIT');
+        } catch (error) { db.exec('ROLLBACK'); throw error; }
+      }
+      // It waits until it is in: a move that did not go through is there for the next press.
+      if ((await projects.chats.move(id, { project }, { imported: true })).status !== 200) continue;
+      put.run('imported:' + id, JSON.stringify(rest));
+      chats += 1;
     }
     return { status: 200, project, chats };
   }

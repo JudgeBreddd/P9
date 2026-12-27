@@ -197,6 +197,11 @@ test('"Use this folder" makes one project and moves the waiting chats in, once; 
   const waiting = () => Object.fromEntries(s.chat.importRun.state().outside.map((o) => [o.folder, o.chats]));
   assert.deepEqual(waiting(), { [folder]: 2, [other]: 3 });
   const target = await s.chat.outsideFolder(folder), before = s.all('SELECT count(*) AS n FROM conversations')[0].n;
+  // A move that does not go through leaves its chat waiting, for the next press.
+  const { chats } = s.chat.projects, move = chats.move;
+  chats.move = async () => ({ status: 409, error: 'chat-changed' });
+  const none = await s.chat.importRun.use(target); chats.move = move;
+  assert.equal(none.body.used.chats, 0); assert.deepEqual(waiting(), { [folder]: 2, [other]: 3 });
   const did = await s.chat.importRun.use(target);
   assert.equal(did.status, 200, JSON.stringify(did.body));
   assert.equal(did.body.used.chats, 2); assert.deepEqual(waiting(), { [other]: 3 }, 'the other folder still waits');
