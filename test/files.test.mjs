@@ -9,6 +9,22 @@ import { archiveWords } from '../apps/web/src/k9/folder-archive.mjs';
 import { open } from 'node:fs/promises';
 import { fixture, externalEdit, daemon, authenticated, http } from './helpers.mjs';
 
+test('an opened ancestor still applies the workspace file filter', async (t) => {
+  const { directory } = await fixture(t);
+  const root = await realpath(directory);
+  const workspace = path.join(root, 'work');
+  const opened = { opened: true, workspace };
+  await mkdir(workspace);
+  await writeFile(path.join(workspace, '.env.example'), 'sample');
+  await writeFile(path.join(workspace, 'note.txt'), 'note');
+  await writeFile(path.join(root, '.env.example'), 'outside');
+
+  assert.deepEqual((await listDirectory(root, 'work', opened)).map((entry) => entry.name), ['note.txt']);
+  await assert.rejects(readFile(root, 'work/.env.example', opened), { message: 'locked-path' });
+  await assert.rejects(createFile(root, 'work/.env.other', 'sample', opened), { message: 'locked-path' });
+  assert.equal((await readFile(root, '.env.example', opened)).content, 'outside');
+});
+
 test('initial unreadable target keeps a durable draft and returns API 403 without disk content', async (t) => {
   const instance = await daemon(t);
   const socketPath = path.join(instance.state, 'daemon.sock');

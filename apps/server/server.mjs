@@ -406,6 +406,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     || (settings?.space && name === settings.space.toLowerCase())
     // workspace-hub still runs its own Python beside its registry until it retires, so the same rule covers that file.
     || (settings?.registry !== undefined && name === path.posix.join(path.posix.dirname(settings.registry), 'mission_control.py').toLowerCase()));
+  const workspaceFile = (root, file) => {
+    const absolute = path.resolve(root, file);
+    return inside(workspace, absolute) ? path.relative(workspace, absolute).split(path.sep).join('/') : null;
+  };
+  const readOnlyAt = (root, file) => readOnly(workspaceFile(root, file) ?? '');
   // The space P9 made on the first space write (threat model row 69) goes into settings.json through the same queue as Settings saves.
   const useSpace = (file) => {
     const turn = settingsSaves.then(async () => {
@@ -505,7 +510,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return c.get('device') ? phoneTarget(c, c.req.query('root')) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
+    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace })); }
     catch (error) {
       if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); // not there, not a disk fault
@@ -515,7 +520,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
   api.get('/files/image', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
+    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace })); }
     catch (error) {
       if (error.message === 'not-an-image') return c.json({ error: 'not-an-image' }, 415);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
@@ -526,7 +531,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/files/list', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
     let entries;
-    try { entries = await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened }); }
+    try { entries = await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened, workspace }); }
     catch (error) { if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); throw error; }
     return c.json({ entries: entries.filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) });
   });
@@ -569,30 +574,30 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const fileRuns = fileRunRoutes({ api, json, reply, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
   api.put('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
-    const { target, dev, outside, input: given } = await writeTarget(c, await c.req.json());
+    const { target, input: given } = await writeTarget(c, await c.req.json());
     if (target.error) return reply(c, target);
     const input = parseSave(given);
     await reloadSettings();
-    // Read-only names are workspace paths; the second root and a file outside the workspace have none. The space file still
+    // The space file still
     // takes a pick of the board's active layout alone, checked against the exact bytes the save replaces (its hash). The server
     // writes its own text (pickedText), the file as read with only active changed: the sent bytes could hide more in a repeated key.
     // null: not a pick, so File protection refuses it.
     const activePick = async () => {
-      if (!settings?.space || input.path.toLowerCase() !== settings.space.toLowerCase()) return null;
+      if (!settings?.space || workspaceFile(target.root, input.path)?.toLowerCase() !== settings.space.toLowerCase()) return null;
       try {
-        const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened });
+        const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened, workspace });
         const was = JSON.parse(stripBom(disk.content)), now = JSON.parse(stripBom(input.content));
         return disk.hash === input.hash && activeOnly(was, now) ? pickedText(was, now) : null;
       } catch { return null; }
     };
     let content = input.content;
-    if (!dev && !outside && readOnly(input.path)) {
+    if (readOnlyAt(target.root, input.path)) {
       const picked = await activePick();
       if (!picked) return c.json({ error: 'registry-read-only' }, 403);
       if (picked.problem) return c.json({ error: 'request-refused', detail: picked.problem }, 400);
       content = picked.text;
     }
-    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, { privateRoot: target.privateRoot, opened: target.opened });
+    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, { privateRoot: target.privateRoot, opened: target.opened, workspace });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
     // A text other than the one sent comes back, so the editor shows what the file holds.
@@ -611,8 +616,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const folder = Object.keys(input ?? {}).sort().join() === 'folder,path' && input.folder === true;
     if (!input || typeof input !== 'object' || (!folder && Object.keys(input).sort().join() !== 'content,path') || typeof input.path !== 'string' || (!folder && typeof input.content !== 'string')) return c.json({ error: 'request-refused' }, 400);
     if (target.error) return reply(c, target);
-    if (target.root === workspace && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot, opened: target.opened }), 201); }
+    if (readOnlyAt(target.root, input.path)) return c.json({ error: 'registry-read-only' }, 403);
+    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened, workspace }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot, opened: target.opened, workspace }), 201); }
     catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
   });
   // Rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }) of one file, through packages/files'
@@ -628,9 +633,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (![undefined, true].includes(folder) || ![undefined, ...(deleting ? [true] : [])].includes(permanent) || Object.keys(input).sort().join() !== (folder ? keys.replace('hash,', '') : keys) || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
     // A whole folder is renamed or deleted only in a folder opened outside the workspace, and never one holding the workspace.
-    if (folder && (!target.opened || holdsWorkspace(path.resolve(target.root, ...input.path.split('/')), workspace, savedWorkspace))) return { status: 403, error: 'folder-in-workspace' };
-    if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
-    return { root: target.root, input, folder, permanent: permanent === true, options: { privateRoot: target.privateRoot, opened: target.opened, folder } };
+    if (folder && (!target.opened || [input.path, input.to].some((name) => name !== undefined && holdsWorkspace(path.resolve(target.root, name), workspace, savedWorkspace)))) return { status: 403, error: 'folder-in-workspace' };
+    if ([input.path, input.to].some((name) => name !== undefined && readOnlyAt(target.root, name))) return { status: 403, error: 'registry-read-only' };
+    return { root: target.root, input, folder, permanent: permanent === true, options: { privateRoot: target.privateRoot, opened: target.opened, workspace, folder } };
   };
   // A folder moved into itself (EINVAL), a recovery folder on another drive (EXDEV), a folder with a file open inside it
   // (EBUSY; Windows says EACCES or EPERM): refused in words, nothing moved.
