@@ -475,7 +475,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
           <Button variant="ghost" size="sm" onClick={() => void cancelCode(outbound)}>Cancel</Button>
         </div>
       )}
-      {canLink && chat && isDesktop && <AddMachine chat={chat} where={where} asked={endCode} done={loadLinks} />}
+      {canLink && chat && isDesktop && <AddMachine chat={chat} where={where} linked={links.length > 0} asked={endCode} done={loadLinks} />}
       {canLink && (
         <div data-slot="machine-link" className="flex flex-col">
           <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Link a machine</span>

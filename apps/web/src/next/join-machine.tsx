@@ -27,7 +27,8 @@ export function joinsOf(ask: Ask, group: Group) {
   return { asked, rest, brings: (ask.members ?? []).filter((m) => !known.has(m.id)) }
 }
 
-export function JoinCard({ ask, group, chat, can = true, done }: { ask: Ask; group: Group; chat: Chat; can?: boolean; done: () => void }) {
+// titled: the notice's window says who asks and the code above the card.
+export function JoinCard({ ask, group, chat, can = true, titled, done }: { ask: Ask; group: Group; chat: Chat; can?: boolean; titled?: boolean; done: () => void }) {
   const [busy, setBusy] = React.useState(false)
   const [note, setNote] = React.useState("")
   const { asked, rest, brings } = joinsOf(ask, group), more = rest.length + brings.length > 0
@@ -41,7 +42,7 @@ export function JoinCard({ ask, group, chat, can = true, done }: { ask: Ask; gro
   }
   return (
     <div data-slot="join-card" className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
-      <p><strong>{ask.name} wants to join your machines.</strong> Code <strong className="font-mono">{ask.code}</strong></p>
+      {!titled && <p><strong>{ask.name} wants to join your machines.</strong> Code <strong className="font-mono">{ask.code}</strong></p>}
       {ask.state === "approved" ? <p className="text-xs text-muted-foreground">Approved. Waiting for {ask.name} to finish, until {at(ask.expires)}.</p> : <>
         <div className="text-xs">
           <p>It will be linked with:</p>
@@ -79,7 +80,7 @@ const failed = ({ error, on = "that machine", names = [] }: Add) => ({
 } as Record<string, string>)[error ?? ""] ?? `P9 could not ask ${on}. Check that P9 and Tailscale are running on both machines, then try again.`
 
 // On the new machine. asked: the request it waits for, so the page does not show its code a second time.
-export function AddMachine({ chat, where, asked, done }: { chat: Chat; where: string; asked: (id: string) => void; done: () => void }) {
+export function AddMachine({ chat, where, linked, asked, done }: { chat: Chat; where: string; linked?: boolean; asked: (id: string) => void; done: () => void }) {
   const [now, setNow] = React.useState<Add | null>(null)
   const tell = React.useRef({ asked, done }); tell.current = { asked, done }
   const take = (r: { status: number; body?: any } | null) => { if (r && r.status < 300 && r.body?.phase) setNow(r.body as Add) }
@@ -116,7 +117,7 @@ export function AddMachine({ chat, where, asked, done }: { chat: Chat; where: st
   return (
     <div data-slot="add-machine" data-phase={now.phase} role={now.phase === "idle" ? undefined : now.phase === "failed" ? "alert" : "status"}>
       <Row title="Add this machine to my others" note={said}>
-        {going ? cancel : <Button size="sm" onClick={() => start()}>{now.phase === "failed" ? "Try again" : "Add this machine to my others"}</Button>}
+        {going ? cancel : <Button size="sm" variant={linked ? "outline" : "default"} onClick={() => start()}>{now.phase === "failed" ? "Try again" : "Add this machine to my others"}</Button>}
       </Row>
     </div>
   )
@@ -194,7 +195,7 @@ export function JoinNotice({ id, close }: { id: string; close: () => void }) {
   React.useEffect(() => { void read(); const t = setInterval(read, 5000); return () => clearInterval(t) }, [read])
   if (!now) return <p role={bad ? "alert" : "status"} className="text-sm">{bad ? "P9 could not read the request. It is also in Settings, Remote Connect, Your machines." : "Reading the request…"}</p>
   if (!now.ask) return <div className="flex flex-wrap items-center gap-2 text-sm"><p className="flex-1">This request was answered or has expired.</p><Button size="sm" variant="outline" onClick={close}>Close</Button></div>
-  return <JoinCard ask={now.ask} group={now.group} chat={ownCall} done={() => void read()} />
+  return <JoinCard ask={now.ask} group={now.group} chat={ownCall} titled done={() => void read()} />
 }
 
 // The finished setup's one quiet line: only where another of the user's computers answers as P9 and none is linked yet.
