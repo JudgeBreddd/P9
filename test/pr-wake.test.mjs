@@ -224,6 +224,11 @@ test('a send that was refused is tried again; merged or closed is one note and n
   await s.read(); await s.read();
   assert.deepEqual([s.notes, s.sent.length], [[`Pull request #13 (${URL13}) was merged.`], 1]);
   assert.deepEqual(s.merged, [[REPO.toLowerCase(), 13]], 'its merge Asks are told once');
+  const c = stand(t);
+  await c.read();
+  c.gone = 'CLOSED';
+  await c.read(); await c.read();
+  assert.deepEqual([c.notes.length, c.merged], [1, undefined], 'closed without a merge: its merge Asks stay');
 });
 
 test('a rate limit stops the reading until it resets; a failed read is not news', async (t) => {

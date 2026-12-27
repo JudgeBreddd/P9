@@ -81,6 +81,7 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   assert.equal(await gone.count(), 1);
   assert.equal((await gone.textContent()).trim(), 'Withdrawn: Rename the table too?');
   assert.equal((await page.locator(`[data-ask-block="${MERGED}"]`).textContent()).trim(), 'Merged: Merge PR #7?');
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT ask-merged ' + (await page.screenshot()).toString('base64'));
 
   // Asks (N) in the card and the chat list's count.
   await page.getByRole('button', { name: 'Asks (2)' }).waitFor({ timeout: 5000 });
