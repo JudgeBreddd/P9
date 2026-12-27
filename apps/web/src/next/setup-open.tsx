@@ -60,13 +60,21 @@ export function useSetupRow() {
 const skipped = () => { try { return localStorage.getItem("p9-welcome-skipped") === "1" } catch { return false } }
 export const skipSetup = () => { try { localStorage.setItem("p9-welcome-skipped", "1") } catch { /* private window */ } }
 // The first start (the same mark the old screen keeps, so a computer already set up there is not asked again): the
-// wizard opens itself while a check fails and setup was not skipped. Every start reads /setup once for the bell's row.
+// wizard opens itself while a check fails and setup was not skipped; with none failing, the desktop app shows the folder
+// once ("start"). Every start asks /setup until it answers (P9's service can still be starting), for the bell's row too,
+// and only an answer sets the mark.
 export async function firstStart() {
   if (!p9()?.chat) return
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 30000)) {
+    await checkSetup()
+    if (setup) break
+    await new Promise((r) => setTimeout(r, wait))
+  }
   let walked = true
   if (p9().firstRun !== false) try { walked = !!localStorage.getItem("p9-walked"); localStorage.setItem("p9-walked", "1") } catch { /* private window */ }
-  await checkSetup()
-  if (!walked && !skipped() && failing(setup)) openSetup()
+  if (walked || open || skipped()) return
+  if (failing(setup)) openSetup()
+  else if (p9().workspaceChange && (await p9().getStatus?.().catch(() => null))?.mode !== "server") openSetup("start")
 }
 
 const Wizard = () => import("./setup-steps")

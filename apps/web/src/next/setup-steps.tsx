@@ -80,7 +80,9 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     return () => clearInterval(t)
   }, [open, failing, refresh])
 
-  const STEPS = stepsOf(s), key = STEPS[Math.min(i, STEPS.length - 1)]
+  // The first start with nothing missing (setup-open.tsx): the folder step alone, with Start.
+  const only = setupStore.startAt() === "start", startButton = React.useRef<HTMLButtonElement>(null)
+  const STEPS = stepsOf(s), key = only ? "workspace" : STEPS[Math.min(i, STEPS.length - 1)]
   // The usage ping, only in a build with an address: shown ticked on the You step and saved as yes when that step shows,
   // never before (a Skip on an earlier step saves nothing), so leaving it ticked is yes and unticking is no. An answer
   // from this round is left as it is.
@@ -311,11 +313,11 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
   const leave = () => { keepName(); close() }
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) leave() }}>
-      <DialogContent data-slot="setup-wizard" data-step={key} showCloseButton={false} className="sm:max-w-lg">
+      <DialogContent data-slot="setup-wizard" data-step={key} showCloseButton={false} initialFocus={only ? startButton : undefined} className="sm:max-w-lg">
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription className="text-xs">Step {i + 1} of {STEPS.length}</DialogDescription>
+        <DialogDescription className="text-xs">{only ? "P9 is ready. This is the folder it uses." : `Step ${i + 1} of ${STEPS.length}`}</DialogDescription>
         <div className="flex flex-col gap-2">{body}</div>
-        <DialogFooter>
+        {only ? <DialogFooter><Button ref={startButton} disabled={busy} onClick={leave}>Start</Button></DialogFooter> : <DialogFooter>
           {i > 0 && <Button variant="outline" onClick={() => { keepName(); go(i - 1) }}>Back</Button>}
           <span className="flex-1" />
           {last ? <Button variant="outline" onClick={leave}>Close</Button>
@@ -327,7 +329,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
             <span className="text-xs text-muted-foreground">Sign in to one to go on, or Skip.</span>
             <Button disabled>Next</Button>
           </> : !last && <Button onClick={() => { keepName(); go(i + 1) }}>{key !== "welcome" ? "Next" : p9()?.server && !noLocal() ? "Set up this computer" : "Start"}</Button>}
-        </DialogFooter>
+        </DialogFooter>}
       </DialogContent>
       {term && <React.Suspense fallback={null}><MacroOutput out={term} phone={false} close={() => { setTerm(null); if (termFor.current === setupStore.expired()) clearExpired(); void refresh() }} /></React.Suspense>}
     </Dialog>

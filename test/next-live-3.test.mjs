@@ -5510,10 +5510,10 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   await page.locator('[data-slot="bell"][aria-label="Notification Center"]').waitFor();
   // A second start: no wizard by itself; Settings → Setup opens it, and a daemon not answering says so, with Retry.
   // Set as the new page starts: closing the wizard reads the setup once more, and a late one here would use one up.
-  await page.evaluate(() => { const f = window.fake.get(); f.downNext = 2; window.fake.put(f); });
+  await page.evaluate(() => { const f = window.fake.get(); f.downNext = 99; window.fake.put(f); });
   await page.reload();
   await page.locator('[data-slot="bell"]').waitFor({ timeout: 15000 });
-  await page.waitForFunction(() => window.fake.get().down === 1); // the start's own read
+  await page.waitForFunction(() => window.fake.get().down < 99); // the start's own read, asked again until it answers
   assert.equal(await wiz.count(), 0, 'not opened by itself after the first start');
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await page.getByRole('button', { name: 'Setup', exact: true }).click();
@@ -5522,6 +5522,7 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   const down = wiz.locator('[data-slot="wiz-fail"]').filter({ hasText: "P9's background service is not answering." });
   await down.waitFor();
   assert.match(await down.innerText(), /It restarts on its own\. Retry in a few seconds\./);
+  await page.evaluate(() => { const f = window.fake.get(); f.down = 0; window.fake.put(f); });
   await down.getByRole('button', { name: 'Retry' }).click();
   await wiz.locator('[data-slot="wiz-workspace"]').filter({ hasText: '/work/mine' }).waitFor();
   // Back on welcome, with /setup read: no terminal where tmux is not used.
@@ -5531,6 +5532,79 @@ test('/next: the setup wizard opens itself on the first start, picks and signs i
   assert.deepEqual(errors, []);
 });
 
+// P9's service still starting refuses /setup: the first start asks again until it answers, then opens the wizard, or,
+// with no check failing, the folder alone, once. The mark is set by the answer, so quitting before it loses nothing.
+test('/next: the first start waits for a setup that answers late, then opens the wizard once, or the folder screen when nothing is missing', { timeout: 120000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  const url = `http://127.0.0.1:${server.address().port}/next/`;
+  const start = async (o) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.errors = []; page.on('pageerror', e => page.errors.push(e.message));
+    await page.addInitScript((o) => {
+      const n = (k) => Number(sessionStorage.getItem(k) || 0);
+      window.reads = () => n('reads');
+      window.p9 = { version: '0.1.9', nextChat: async () => new Promise(() => {}), mission: async () => new Promise(() => {}),
+        getSettings: async () => ({ zoom: 1, focus: { chat: true, dev: true, mission: true }, pet: {}, name: '', nextChat: true }),
+        setSettings: async s => s, getStatus: async () => ({ mode: o.mode || '', status: 'ok' }), agentLogin: async () => ({ status: 200, body: {} }),
+        ...(o.phone ? {} : { workspaceChange: async () => { sessionStorage.setItem('moved', '1'); return { changed: true, workspace: '/work/mine' }; } }),
+        chat: async (action) => {
+          if (action === 'setup') { sessionStorage.setItem('reads', n('reads') + 1);
+            if (sessionStorage.getItem('up') !== '1') return { status: 503, body: { error: 'daemon-unavailable' } };
+            return { status: 200, body: { workspace: n('moved') ? '/work/mine' : '/work/P9', writable: true, claude: !o.missing, claudeCli: true, tmux: null, settingsPresent: false, found: {} } }; }
+          if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', short: 'Claude', pick: 'Claude Code', account: '', signIn: 'browser' }] } };
+          if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+          return new Promise(() => {});
+        } };
+    }, o);
+    await page.goto(url);
+    return { page, wiz: page.locator('[data-slot="setup-wizard"]'), up: () => page.evaluate(() => sessionStorage.setItem('up', '1')), mark: () => page.evaluate(() => localStorage.getItem('p9-walked')) };
+  };
+  const again = async ({ page, wiz }) => { // the next start: the read answered, and nothing opened
+    await page.evaluate(() => sessionStorage.setItem('reads', '0'));
+    await page.reload();
+    await page.waitForFunction(() => window.reads() > 0, null, { timeout: 15000 });
+    await page.waitForTimeout(1000);
+    assert.equal(await wiz.count(), 0, 'not on the next start');
+  };
+  await Promise.all([
+    (async () => { // a check fails: the full wizard, on that step
+      const w = await start({ missing: true });
+      await w.page.waitForFunction(() => window.reads() > 1, null, { timeout: 15000 });
+      assert.deepEqual([await w.mark(), await w.wiz.count()], [null, 0], 'no answer: no mark, no wizard');
+      await w.up();
+      await w.wiz.and(w.page.locator('[data-step="agents"]')).waitFor({ timeout: 20000 });
+      assert.equal(await w.mark(), '1');
+      await w.wiz.getByRole('button', { name: 'Skip' }).click();
+      await w.wiz.waitFor({ state: 'hidden' });
+      await again(w);
+      assert.deepEqual(w.page.errors, []);
+    })(),
+    ...['dark', 'light'].map(async (scheme) => { // nothing missing: the folder, a way to change it, Start
+      const w = await start({ scheme });
+      await w.page.waitForFunction(() => window.reads() > 0, null, { timeout: 15000 });
+      await w.up();
+      await w.wiz.locator('[data-slot="wiz-workspace"]').filter({ hasText: '/work/P9' }).waitFor({ timeout: 20000 });
+      assert.deepEqual(await w.wiz.getByRole('button').allInnerTexts(), ['Change the folder', 'Start']);
+      await w.page.waitForFunction(() => document.activeElement?.textContent === 'Start', null, { timeout: 5000 }); // Enter starts, and changes nothing
+      if (!process.env.GITHUB_ACTIONS) { await w.page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), scheme === 'dark'); await w.page.waitForTimeout(500); console.log(`P9_SHOT o752-start-${scheme} ` + (await w.page.screenshot()).toString('base64')); }
+      await w.wiz.getByRole('button', { name: 'Change the folder' }).click();
+      await w.wiz.locator('[data-slot="wiz-workspace"]').filter({ hasText: '/work/mine' }).waitFor();
+      await w.wiz.getByRole('button', { name: 'Start' }).click();
+      await w.wiz.waitFor({ state: 'hidden' });
+      await again(w);
+      assert.deepEqual(w.page.errors, []);
+    }),
+    ...[{ phone: true }, { mode: 'server' }].map(async (o) => { // a phone, or a window on a remote: this computer's folder is not the one in use
+      const w = await start(o);
+      await w.up();
+      await w.page.waitForFunction(() => localStorage.getItem('p9-walked') === '1', null, { timeout: 20000 });
+      await w.page.waitForTimeout(1000);
+      assert.equal(await w.wiz.count(), 0, JSON.stringify(o));
+    }),
+  ]);
+});
 test('/next: the setup wizard\'s terminal screen installs tmux with the admin password here, and on a remote asks there', { timeout: 120000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
