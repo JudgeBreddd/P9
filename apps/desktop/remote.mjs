@@ -199,8 +199,12 @@ export const sshFailed = (error) => typeof error.code !== 'number' || error.code
 const RUN = '"$HOME/.local/share/p9/run"';
 // REREAD: the same read that starts nothing, for the credentials again after a 401 (#517 review 4: a Disconnect and turn
 // off landing while it runs stays off).
-const read = up => 'r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; b=' + RUN + '; if [ ! -e "$r/p9-foundation/desktop.json" ] && [ -f "$b/background" ]; then r="$b";' + (up ? ' sh "$b/start" up >&2 || true;' : '') + ' fi; '
+// mac: a Mac has no runtime folder of its own, and P9 there keeps its files in the user's .p9 folder (apps/server/launchd.mjs macPlaces). Only
+// the link over ssh asks for it (link-over-ssh.mjs): Remote Connect's Disconnect, Restart and Update know Linux's service alone.
+const MAC = 'if [ ! -e "$r/p9-foundation/desktop.json" ] && [ -e "$HOME/.p9/p9-foundation/desktop.json" ] && [ "$(uname -s)" = Darwin ]; then r="$HOME/.p9"; fi; ';
+const read = (up, mac = false) => 'r="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; b=' + RUN + '; if [ ! -e "$r/p9-foundation/desktop.json" ] && [ -f "$b/background" ]; then r="$b";' + (up ? ' sh "$b/start" up >&2 || true;' : '') + ' fi; ' + (mac ? MAC : '')
   + 'printf "%s\\n" "$r"; if [ "$r" = "$b" ] && grep -qx slim=1 "$b/start" 2>/dev/null; then echo slim; fi; cat "$r/p9-foundation/desktop.json" 2>/dev/null; exit 0';
+// These two are the reads without the Mac part; the tests use them by name.
 export const READ = read(true), REREAD = read(false);
 
 // The machine menu's state for a saved remote that is not in use: is a P9 running there? It checks desktop.json exists, never
@@ -229,7 +233,7 @@ export const sshTarget = (host, ssh = 'ssh') => new Promise((resolve) => execFil
 // Where a host's forward lives: the same path on every reconnect, so main's state folder stays valid across a drop.
 export const serverFolder = (host, runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir()) => path.join(runtime, 'p9-server', host);
 
-function readServer(host, ssh, signal, script = READ) {
+function readServer(host, ssh, signal, script) {
   // 60 s: a background start waits up to 30 s for its daemon.
   return new Promise((resolve, reject) => sshCall(execFile, ssh, host, [...sshOptions(), host, script], { timeout: 60000, maxBuffer: 65536, signal }, (error, out, err) => {
     // No ssh program on this computer: said as such, not as an unreachable remote.
@@ -331,6 +335,7 @@ export function restartServer(host, ssh = 'ssh') {
 // longer than editor.sock's, so a state folder near the Unix socket path limit still fits. tcp has no preview forward: a
 // loopback port would let any local process reach it for the whole connection (preview-ipc.mjs says so on Windows).
 // folder: where the forward's files go instead of the host's usual folder, so a second connection to it never takes the first one's.
+// mac: look where a Mac's P9 keeps its files too (read above).
 // onDrop runs when the tunnel ends without close() (lid closed, network gone, server restarted); the caller reconnects.
 // signal: aborted when P9 quits, so a forward still waiting for /health is ended too, never left running on its own.
 // tcp (Windows): ssh forwards a loopback port to each server socket (Windows OpenSSH has no local Unix socket forward)
@@ -340,9 +345,9 @@ export function restartServer(host, ssh = 'ssh') {
 // and found no P9 (or none answering yet, or a shell that can't run the read: answered), nor an abort: setUp starts or installs P9 there with the same password.
 const SSH_REFUSED = new Set(['ssh-login-needed', 'ssh-host-key-changed', 'ssh-key-needed', 'server-unreachable']);
 export const connectServer = (options) => connectOnce(options).catch((error) => { if (SSH_REFUSED.has(error.message) && !error.answered) forgetPassword(options.host); throw error; });
-async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS, folder = null }) {
+async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), editor = true, onDrop = () => {}, signal, tcp = WINDOWS, folder = null, mac = false }) {
   if (typeof host !== 'string' || !HOST.test(host)) throw new Error('server-host-refused');
-  const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal);
+  const { remoteSocket, remoteEditor, remotePreview, credentials, background, slim } = await readServer(host, ssh, signal, read(true, mac));
   const state = folder ?? serverFolder(host, runtime), parent = path.dirname(state);
   await mkdir(state, { recursive: true, mode: 0o700 });
   await chmod(parent, 0o700); await chmod(state, 0o700);
@@ -365,7 +370,7 @@ async function connectOnce({ host, ssh = 'ssh', runtime = process.env.XDG_RUNTIM
     let timer;
     return Promise.race([health(state, ms).catch(async (error) => {
       if (error.status !== 401 || closed) throw error;
-      reading ??= readServer(host, ssh, ended.signal, REREAD).then(r => closed || save(r.credentials)).finally(() => { reading = null; });
+      reading ??= readServer(host, ssh, ended.signal, read(false, mac)).then(r => closed || save(r.credentials)).finally(() => { reading = null; });
       await reading;
       return health(state, ms);
     }), new Promise((resolve, reject) => { timer = setTimeout(reject, ms, new Error('timeout')); })]).finally(() => clearTimeout(timer));
