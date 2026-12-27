@@ -86,7 +86,7 @@ test('once the tools are found git starts with no second look; a look that got n
   await assert.rejects(runGit(['--version'], { env: { PATH: m.PATH } }), { code: 'ENOENT' });
   assert.ok(Date.now() - at < 5000, 'the look has its own limit');
   assert.equal(gitReady({ PATH: m.PATH }), false);
-  mac.againMs = 60_000; // a no kept now would still hold below
+  mac.askMs = shipped; mac.againMs = 60_000; // a no kept now would still hold below
   fs.writeFileSync(m.set.select, select);
   const card = createGit({ link: { row: (x) => (x === id ? { id } : null), cwd: async () => folder } });
   assert.equal((await card.status(id)).branch, 'main', 'asked again at once');
