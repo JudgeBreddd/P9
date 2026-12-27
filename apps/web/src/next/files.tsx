@@ -77,6 +77,11 @@ const CHAT = /^:chat-files\/([0-9a-f-]{36})\/(.+)$/
 const why = (r: Answer) => r.body?.error || String(r.status)
 // Why a read failed. A P9 from before it said not-found answers a missing file 404 storage-unavailable; a disk fault is a 5xx.
 const unread = (r: Answer) => r.status === 404 && r.body?.error === "storage-unavailable" ? "not-found" : why(r)
+const textOf = (r: Answer) => r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: unread(r) }
+const imageOf = (r: Answer, words = why) => {
+  const src = r.status === 200 && fileImageSrc(r.body)
+  return src ? { src } : { error: r.status === 200 ? "not-an-image" : words(r) }
+}
 // A save's hash, and the text the daemon wrote when it wrote another than the one sent.
 const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?.content === "string" && { content: r.body.content }) })
 // A guarded route's answer: a refusal by its error, or a delete's by its kind (changed, gone, too-big).
@@ -111,11 +116,8 @@ export function desktopFiles(mission: Mission, host?: string, name?: string): Fi
   return {
     on: { name: name || host, far: false },
     list: async (dir) => { const r = await at("list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
-    read: async (name) => { const r = await at("read", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: unread(r) } },
-    image: async (name) => {
-      const r = await at("image", name), src = r.status === 200 && fileImageSrc(r.body)
-      return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }
-    },
+    read: async (name) => textOf(await at("read", name)),
+    image: async (name) => imageOf(await at("image", name)),
     save: async (path, hash, content) => {
       const r = await ask("save", { path, hash, content })
       return r.status === 200 ? saved(r) : r.status === 409 ? { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } } : { error: saveWords(r, host) }
@@ -148,11 +150,8 @@ function farFiles({ on, name }: Home, chat: string, call: (action: string, body:
   return {
     place: placeOn(on), on: { name, far: true, chat },
     list: async () => ({ error: "request-refused" }),
-    read: async (path) => { const r = await chatCall("fileRead", { path }); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: unread(r) } },
-    image: async (path) => {
-      const r = await chatCall("fileImage", { path }), src = r.status === 200 && fileImageSrc(r.body)
-      return src ? { src } : { error: r.status === 200 ? "not-an-image" : unread(r) }
-    },
+    read: async (path) => textOf(await chatCall("fileRead", { path })),
+    image: async (path) => imageOf(await chatCall("fileImage", { path }), unread),
     save: async (path, hash, content) => {
       const r = await chatCall("fileSave", { path, hash, content })
       if (r.status === 200) return saved(r)
@@ -921,11 +920,8 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
   return {
     place: place ?? "",
     list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
-    read: async (name) => { const r = await get("/files", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: unread(r) } },
-    image: async (name) => {
-      const r = await get("/files/image", name), src = r.status === 200 && fileImageSrc(r.body)
-      return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }
-    },
+    read: async (name) => textOf(await get("/files", name)),
+    image: async (name) => imageOf(await get("/files/image", name)),
     save: async (path, hash, content) => {
       // A save with no answer (lost, outcome-unknown, or a 5xx not the daemon's) keeps its ID: saving the same again is the
       // same operation, so the daemon replays one that did land instead of calling it a changed file (the old phone page's rule).

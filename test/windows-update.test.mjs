@@ -60,7 +60,7 @@ test('an installer that is not the listed one, a feed without it, and turns that
 
 test('a window opened meanwhile, or open since before this daemon started, is asked instead', async (t) => {
   const m = await machine(t, { up: 0 }), db = new DatabaseSync(':memory:');
-  const engine = createFleetEngine({ db, root: '/none', update: { status: async () => ({ supported: false }) }, installer: m.it });
+  const engine = createFleetEngine({ db, root: '/none', update: { status: async () => ({ supported: false }), supported: () => false }, installer: m.it });
   await engine.refresh(); assert.equal(engine.quiet(), true);
   assert.equal(await engine.start(V, false, 5), null); assert.equal(engine.state(V, 5).state, 'downloading');
   await engine.window({ installs: true }); m.up = 60_000;

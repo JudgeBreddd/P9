@@ -48,6 +48,17 @@ test('a first machine that failed says so, and the others say they were not star
   assert.equal(line(v).action, 'Update', 'a press starts it again');
 });
 
+const noFile = (file = 'mac-arm64', other = false, more = {}) => ({ state: 'current', version: OLD, behind: false, file, none: { version: NEW, other }, ...more });
+test('a machine whose system or chip the release has no file for says so, with no button and no count', () => {
+  const v = view([at('current'), noFile(), noFile('mac-x64', true), noFile('windows-arm64', true)]);
+  assert.deepEqual(texts(v), ['Up to date', `No Mac version of ${NEW} yet`, `No Intel Mac version of ${NEW} yet`, `No Arm Windows version of ${NEW} yet`]);
+  assert.deepEqual([line(v).need, line(v).action, line(v).busy, line(v).done, line(v).bad], [0, null, false, false, false]);
+  assert.ok(line(v).rows.every((r) => !r.retry && r.tone !== 'bad'));
+  const some = view([waits, noFile()]);
+  assert.equal(line(some).note, `P9 ${NEW} is out. 1 machine needs it.`);
+  assert.deepEqual(texts(view([at('downloading'), noFile(), noFile()], { press: going, offline: { 2: true } })).slice(1), [`No Mac version of ${NEW} yet`, `No Mac version of ${NEW} yet`]);
+});
+
 test('nothing to do shows no machines; a machine that was off when Update was pressed stays shown', () => {
   const v = view([at('current'), at('current')]);
   assert.deepEqual(fleetLines(v).map((l) => [l.id, l.note, l.action, l.done, l.rows.length]), [['p9', `P9 ${NEW} is the newest.`, null, true, 0], ['claude', 'Claude Code 2.1.400 is the newest.', null, true, 0],
@@ -73,6 +84,7 @@ const PICTURES = [
   ['failed', view([at('current'), at('failed', { error: 'build-failed' }), at('rolled-back', { error: 'swap-failed' }), at('skipped', { error: 'local-changes' })], { press: { phase: 'done', first: 'm1' } })],
   ['stopped', view([waits, waits, waits, null], { press: { phase: 'stopped', first: 'm1', error: 'no-answer' } })],
   ['current', view([at('current'), at('current'), at('current')])],
+  ['nofile', view([waits, at('current'), noFile('mac-x64', true), noFile()])],
 ];
 async function pictures(page, pop, name, set) {
   for (const [what, v] of PICTURES) {

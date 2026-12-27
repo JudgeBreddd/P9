@@ -14,6 +14,8 @@ const ALLOW = {
   // rate-limit reading, its poll (and the installed CLI it runs) and transcript folder; Codex-only: its rollout files, its usage app-server.
   'apps/server/chat.mjs': 10, 'apps/server/delegate.mjs': 3, 'apps/server/server.mjs': 3, 'apps/server/move.mjs': 6,
   'apps/server/claude-usage.mjs': 3, 'apps/server/codex-usage.mjs': 2,
+  // Each app's own session files, read differently.
+  'apps/server/old-chats.mjs': 2,
   // Saved shapes: the setup wizard's claudeCli/codexCli answer (telemetry.mjs and memory.mjs now read AGENT_IDS from agents.mjs).
   'apps/server/setup-routes.mjs': 2,
   // Web: the sample view's two agents, the names shown until GET /agents answers, and Claude-only buttons (handoff, cache

@@ -25,11 +25,11 @@ async function tree(folder, version) {
   }
 }
 // GitHub's three answers here: the newest stable, the list, one release by its tag; and the source archive.
-async function gitHub(t) {
+async function gitHub(t, assets) {
   const folder = await mkdtemp(path.join(os.tmpdir(), 'p9-fleet-'));
   await tree(path.join(folder, 'p9'), NEXT);
   execFileSync('tar', ['-czf', path.join(folder, 'p9.tar.gz'), '-C', folder, 'p9']);
-  const release = { tag_name: 'v' + NEXT, draft: false, prerelease: false }, archive = await readFile(path.join(folder, 'p9.tar.gz')), downloads = [];
+  const release = { tag_name: 'v' + NEXT, draft: false, prerelease: false, assets }, archive = await readFile(path.join(folder, 'p9.tar.gz')), downloads = [];
   const server = createServer((req, res) => {
     if (req.url.startsWith('/archive/')) { downloads.push(req.url); return res.end(archive); }
     const body = req.url === '/releases/latest' || req.url === '/releases/tags/v' + NEXT ? release : req.url.startsWith('/releases?') ? [release] : req.url.startsWith('/agy/') ? { version: '1.6.5' } : null;
@@ -39,13 +39,13 @@ async function gitHub(t) {
   t.after(() => server.close());
   return { base: 'http://127.0.0.1:' + server.address().port, downloads };
 }
-async function machine(t, label, base) {
+async function machine(t, label, base, checkout = true) {
   const folder = await mkdtemp(path.join(os.tmpdir(), 'p9-fleet-')), bin = path.join(folder, 'bin'), source = path.join(folder, 'share', 'source');
   await tree(source, VERSION); await mkdir(bin);
   const log = path.join(folder, 'agents.log');
   await sh(path.join(bin, 'pnpm'), 'exit 0\n'); await sh(path.join(bin, 'systemd-run'), 'exit 0\n');
   await sh(path.join(bin, 'agy'), `[ "$1" = update ] && { echo '${label}' >> '${log}'; sed -i 's/^echo .*/echo 1.6.5/' "$0"; exit 0; }\necho 1.6.4\n`);
-  const peer = await startPeer(t, label, null, { path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: 'test', P9_AGENT_RELEASES: base + '/agy' },
+  const peer = await startPeer(t, label, null, { path: bin + path.delimiter + process.env.PATH, env: { INVOCATION_ID: checkout ? 'test' : '', P9_AGENT_RELEASES: base + '/agy' },
     args: ['--update-root', source, '--update-archive', base + '/archive/', '--update-releases', base + '/releases'] });
   return { peer, log };
 }
@@ -90,6 +90,18 @@ test('real daemons: one press updates another machine first, then this one, and 
   assert.equal((await b.desk('/machines/updates', 'POST', { product: 'agy' })).status, 202);
   await until(async () => (await updates(b)).machines.every((m) => m.products.agy?.state === 'current' && m.products.agy.version === '1.6.5'), 'agy on every machine');
   assert.equal((await readFile(log, 'utf8')), 'beta\n');
+});
+
+test('real daemons: a release with no file for a machine is not offered to it, and the other one updates', { skip, timeout: 180000 }, async (t) => {
+  const { base, downloads } = await gitHub(t, [{ name: `p9-event-horizon-${NEXT}-windows-x64.exe`, state: 'uploaded' }]);
+  const { peer: a } = await machine(t, 'alpha', base), { peer: b } = await machine(t, 'beta', base, false);
+  assert.equal((await linkPeers(a, b)).status, 200);
+  const shown = await until(async () => { const v = await updates(a); return p9(v, 1)?.file && v; }, 'the other machine says which file it needs');
+  assert.deepEqual([p9(shown).file, p9(shown).behind], ['none', true]);
+  assert.deepEqual([p9(shown, 1).behind, p9(shown, 1).none], [false, { version: NEXT, other: false }]);
+  assert.equal((await a.desk('/machines/updates', 'POST', { product: 'p9' })).status, 202);
+  await until(async () => p9(await updates(a)).state === 'restarting', 'this one updates');
+  assert.equal(p9(await updates(b)).state, 'current'); assert.equal(downloads.length, 1);
 });
 
 test('real daemons: an update request needs an active link, and names a published release only', { skip, timeout: 120000 }, async (t) => {

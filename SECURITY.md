@@ -255,8 +255,9 @@ returns GitHub's prefilled new-issue page, which the main process opens only if 
 https://github.com/JudgeBreddd/p9/issues/new?), and since phase 8 p9.devView(bounds) (places the editor view over
 the Dev pane; integers only, plus one true/false saying the view is shown files-only, which main passes to the editor page;
 its answer and p9.onDevFiles(callback) carry three whole numbers the editor page said about its own layout: open tabs, the
-file list's width and the width beside it), p9.onFocus(callback) (receives chat/dev/mission) and p9.pickFolder() (no arguments; opens
-the system folder dialog and returns only a workspace-relative folder whose real path is inside the workspace, threat
+file list's width and the width beside it), p9.onFocus(callback) (receives chat/dev/mission) and p9.pickFolder(kind?, chat?) (kind is one of a fixed list, chat the empty chat's ID with the kind chat only; opens
+the system folder dialog and returns a workspace-relative folder whose real path is inside the workspace, or, for a new
+chat's folder, the outside folder you allowed in P9's own question, § A chat's folder outside the workspace; threat
 model row 24). Since phases 18-19 also: p9.look(look), p9.getSettings() and p9.setSettings(settings), p9.openDocs(),
 p9.fileProtection(on?) (§ File protection), the pet calls p9.listPets(), p9.loadPet(name), p9.addPets(), p9.importPets(),
 p9.installPets(text) and p9.removePet(name) (threat model row 16), the terminal dock's p9.terminal(action, payload),
@@ -470,6 +471,10 @@ enrollment mutation; a missing or different Origin is 403.
     changes or commits of its own is skipped.
   - **A bad release.** One other machine updates first, and the rest start only when it answers on the new version. If it fails
     or goes back, no other machine is touched. The first machine only shows that P9 starts and answers there.
+  - **A release without a file for some machines.** Machines also tell each other which release file they install (system and
+    chip, such as `mac-arm64`; `none` for a source checkout). Where GitHub's own list of the release's files lacks it, that
+    machine asks nothing, downloads nothing and is not counted as the first. When GitHub does not say, it goes on as before.
+    One whose P9 is too old to say it goes last, and is passed over when it finds nothing to install and that release lacks a file for some system or chip.
   - Only a machine's own window or a phone signed in to it can press Update; a window signed in through a linked machine is
     refused. The request itself needs the link's token, and one that carries `Origin` (a web page) is refused.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
@@ -726,6 +731,29 @@ p9dev.openFolder() (no arguments) and p9dev.files(state) (three whole numbers ab
 rebuilt before the shell gets them; the shell only sizes the view from them); p9dev.onOnly(callback) receives only false or
 the view's width (in the page's own pixels) as a whole number, never the event object; the main process accepts the calls only
 from that view's main frame on that exact page, and refuses them from the shell.
+
+### A chat's folder outside the workspace
+
+A new chat's folder can be one outside the workspace once you allow it (threat model row 24). You pick it in the system
+dialog, and P9 asks "Let this chat work in <folder>?" in a window of its own, with Cancel as the default. The page that
+draws the chat neither asks the question nor sees how it was answered; it gets the folder's path or nothing.
+
+- **What the yes covers.** That exact folder, for the empty chat you picked it in: the chat that takes its place within two
+  minutes. A folder that became a link while the question was open is refused. The chat's agent then starts in it, as it would in a workspace folder. Both restrictions (File protection and the agent lock) stay on.
+- **What takes it over.** A fork of the chat, P9's own hidden copy and back lane of it, and the new chat P9 makes when
+  you change the agent of a chat you have not written in yet.
+  P9 does not check that the empty chat is then deleted, so an allowed empty chat can be copied this way.
+  An allowed chat you move into a project later keeps its folder and its yes.
+- **What never gets it.** Workers, a new chat in a project, git folders, moves and linked machines. In such a chat, an agent's
+  `open_chat` without a folder is refused, since a worker takes its parent's folder.
+- **What is refused before the question.** Your home folder, a whole drive or share, a folder that holds the workspace, and P9's
+  own folders. The folder is checked again at every start: one replaced by a link since is refused.
+- **Who can give it.** Only P9's window on the computer. A paired phone cannot (404).
+- **What it does not stop.** It decides where P9 starts a chat. P9's own file links still open workspace files only. An agent runs as you, so a command it runs can already
+  reach any folder you can, and a program running as you can reach the daemon as the window does (the same limit as
+  Open Folder, below).
+
+Deleting the chat deletes its yes.
 
 Open Folder (since v0.1.5, threat model row 41): Dev Focus can open a folder outside your workspace only from the
 desktop, after you confirm it, and never your home folder, a drive root or P9's own folders. Its saves get the same
@@ -1260,6 +1288,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   The rules are the sprint folder's `rules.md` (see "Sprint files" below).
 - **Folders.** A worker's folder passes the same check as a folder the parent asks for itself:
   inside the workspace or a folder you allowed; any absolute folder only in Unrestricted mode.
+  The folder you allowed for one chat (§ A chat's folder outside the workspace) is not one of these.
 - **Tokens.** Each worker gets its own token the way every chat does. Tokens live in memory
   only; Delegate saves nothing that grants access. What it adds to the ledger is which chat
   started which, and the name the parent gave it.
@@ -1849,6 +1878,37 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
   rules. What it showed of how you work is kept, as that is about you; delete it in Settings, and it is not learned again.
 - **Failures.** Logged by error code (`P9_PAGES_FAILED`); the message goes on without this text.
 
+## Earlier chats
+
+P9 can copy in the chats Claude Code and Codex kept on this computer before it (`apps/server/old-chats.mjs`, `import-chats.mjs`),
+and take them out again. Nothing in the window starts it yet.
+
+- **What is read.** `~/.claude/projects` and `~/.codex/sessions`, with Codex's list of titles, by a worker that only opens files for reading.
+  The originals are never written, moved or deleted. To tell which project a chat belongs to, P9 also lists the names in the folders that
+  chat worked in, below the folder it started in, and looks for a project file above it: up to your home folder, or up to the top of the drive for a chat that
+  started outside it. It opens none of those files. A chat is left out when its start folder is a network path (`\\server`, `//server`), is not a
+  whole path or is over 4,096 characters. P9 cannot tell a mapped drive, a mounted share or a link to one from a folder of this computer, so
+  listing names there does reach that machine; a link inside a work folder is followed the same way.
+- **A file made to be slow or odd.** The worker gets 10 minutes to find the chats and 1 minute to read one. Past that, or when it
+  stops, that request fails and the next one gets a new worker. Only the first 20,000 characters of a command are looked at for folders.
+- **What is copied.** Your words and the agent's, the title, the dates and the start folder. No tool output, no pictures, and not what the apps
+  put into a message themselves. Each text goes through P9's secret scan (`memory.mjs`, the watcher memory's own) before it leaves the worker, and is cut after
+  it: yours at 100,000 characters, an agent's at 200,000, a title at 120. Of a text more than twice that long only the start is scanned, and what was next to
+  where that start ends is dropped, so no half of a secret stays. The start folder is kept as it is, not scanned. A secret the scan has no rule for is copied like any text, as it stands in the original.
+- **What is left out**, counted by reason: automated runs, subagents, chats P9 or another app started, chats P9 has already, chats in a temp folder,
+  with one message, or older than 90 days, and all past the newest 300. An app that starts Claude Code through its SDK looks the same in the file as
+  P9 does, also when P9's own chat was deleted. So all of those stay out: a chat you deleted must not come back this way.
+- **Text in an earlier chat is material.** No agent is started and nothing in the text is run or obeyed. It is not marked as typed by you, so it
+  counts for no quote (§ Project memory), and neither the watcher nor its memory learns from it or counts it.
+  They are told only that the chat is there: its agent, folder and project.
+- **Folders.** The rule for a chat's folder is unchanged. A project is made only on a folder P9 may already open. A chat from any other folder comes in
+  with no project and starts in the workspace; its folder is kept as text, and the import counts it.
+- **Going back.** An imported chat is P9's copy: P9 does not keep the original's session as its own, so it writes nothing to it. "Remove" takes the
+  imported chats and the projects made for them, but not one you have used since: a chat you wrote in, renamed, pinned, moved or put a schedule on,
+  a project you changed, or one with macros, rules, ideas or a scheduled prompt of yours. An earlier chat you delete in P9 is not imported again; one P9's own
+  cleanup of old chats deleted can be. The hours before an unused chat is archived count from the import, not from its old dates.
+- **Failures.** A chat goes in whole or not at all. One that fails is counted, logged by its error only (`P9_IMPORT_FAILED`), and tried at the next import.
+
 ## Start sprint
 
 You prepare a sprint before any of its chats exists, then one press starts it. Written before the code (0.1.9 phase
@@ -2372,7 +2432,7 @@ change carries its operation id. Deleting a chat (from its menu) removes its row
 memory and telemetry databases recorded from it, and its photos no other chat uses. What it already spent (tokens and
 cost) stays in the usage totals, carried on the ledger's `deleted` event, so the totals are the same after a restart.
 
-**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. A paired phone has the same reach as desktop: in Unrestricted mode it can browse directory names, not file contents, across the host except P9's private folders (owner decision, 2026-11-10); with agent lock or File protection on, it can browse only the workspace. The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
+**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. A paired phone has the same reach as desktop: in Unrestricted mode it can browse directory names, not file contents, across the host except P9's private folders (owner decision, 2026-11-10); with agent lock or File protection on, it can browse only the workspace. On the desktop a new chat can also start in one outside folder you allow for it (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
 
 Switching an empty chat's agent (the Agent pill) makes a new chat on the other agent, in the same folder or project, and
 deletes the old one with `{ "empty": true }` (threat model row O29). With it, the daemon deletes only a chat never sent

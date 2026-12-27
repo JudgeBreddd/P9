@@ -328,11 +328,11 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       const moved = [];
       dropped(id); // its lines go first, so no chat takes them along
       for (const { id: chat } of db.prepare('SELECT id FROM conversations WHERE project = ?').all(id)) {
-        await chats.move(chat, { project: null });
+        await chats.move(chat, { project: null }, true);
         moved.push(chat);
       }
       await rm(folderOf(id), { recursive: true, force: true });
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?)').run('project-github:' + id, 'project-merge:' + id);
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('project-github:' + id, 'project-merge:' + id, 'imported-project:' + id);
       changed();
       return { status: 200, deleted: id, moved };
     },
@@ -561,17 +561,21 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
 
   // The chats side: a chat's project, title, archive and delete, and the chats started inside a folder.
   const chat = (id) => typeof id === 'string' && ID.test(id) && row(id);
+  // A chat that has had a message, waiting ones included, or is in its first turn: no longer an empty one.
+  const sentTo = (id) => row(id)?.state === 'turn' || !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type IN ('user', 'held') LIMIT 1").get(id);
   const chats = {
+    sentTo,
     // project: an existing project's id, or null for general chats. The chat keeps its folder; its next message
     // carries the new project's instructions (note).
-    async move(id, body) {
+    // removed: set only by the project's own removal below, never from a request, so its event is not read as the user's move.
+    async move(id, body, removed = false) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['project']) || (body.project !== null && (typeof body.project !== 'string' || !ID.test(body.project)))) return refused(400, 'request-refused');
       if (body.project !== null && !await record(body.project)) return refused(404, 'unknown-project');
       const was = row(id).project ?? null;
       db.prepare('UPDATE conversations SET project = ? WHERE id = ?').run(body.project, id);
       moved?.(id, was, body.project);
-      emit(id, 'project', { project: body.project });
+      emit(id, 'project', { project: body.project, ...(removed && { removed: true }) });
       return { status: 200, project: body.project };
     },
     rename(id, body) {
@@ -622,11 +626,10 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       const conversation = chat(id);
       if (!conversation) return refused(404, 'unknown-conversation');
       if (['moving', 'moved'].includes(conversation.state)) return refused(409, conversation.state);
-      const used = () => row(id)?.state === 'turn' || !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type IN ('user', 'held') LIMIT 1").get(id);
-      if (body.empty && (conversation.parent || used())) return refused(409, 'not-empty');
+      if (body.empty && (conversation.parent || sentTo(id))) return refused(409, 'not-empty');
       const result = await stop(id);
       if (result !== 'stopped') return refused(500, 'chat-not-stopped');
-      if (body.empty && used()) return refused(409, 'not-empty');
+      if (body.empty && sentTo(id)) return refused(409, 'not-empty');
       emit(id, 'deleted', { usage: remove(id) });
       return { status: 200, deleted: id };
     },
