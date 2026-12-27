@@ -1697,6 +1697,7 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   assert.equal(await card.getByText('Subagent running').count(), 1);
   assert.equal(await tasks.getByRole('button', { name: /^Stop/ }).count(), 0, 'no per-task Stop on a live chat');
   const rows = card.locator('[data-slot="workspace-worker-row"]');
+  await rows.nth(1).waitFor({ timeout: 15000 }); // the rows' code is a file of its own, so they can come after the tasks
   assert.equal(await rows.count(), 2, 'its two open workers, the archived one not');
   // As the old card's rows: its ring (items merged), its item line, and the review's status over how the chat stands.
   assert.match(await rows.nth(0).textContent(), /1\/3Worker oneWork Queue · O8: next thingCodex · Working/);
@@ -1734,6 +1735,7 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   await landed();
   const menu = page.locator('[data-slot="card-sections-menu"]'), repoCalls = () => page.evaluate(() => window.__calls.filter(([a]) => a === 'repoChat').map(([, b]) => b.folder));
   await card.click({ button: 'right', position: { x: 40, y: 20 } });
+  await menu.getByText('Different git repository folder…').waitFor(); // the menu is open before the item is counted
   assert.equal(await menu.getByText('Use the chat\'s folder for git').count(), 0, 'nothing to clear while none is set');
   await menu.getByText('Different git repository folder…').click();
   await page.waitForFunction(() => window.__calls.some(([a]) => a === 'repoChat'));
