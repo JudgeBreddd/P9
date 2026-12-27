@@ -15,8 +15,11 @@ import { oldHome } from './old-chats-helpers.mjs';
 const until = async (what, fn) => { for (const end = Date.now() + 30000; !await fn();) { assert.ok(Date.now() < end, what); await new Promise((r) => setTimeout(r, 150)); } };
 const shot = async (page, name) => {
   // The test's own folder is not a path for a picture.
-  await page.evaluate(() => { document.documentElement.classList.add('dark'); for (const el of document.querySelectorAll('[data-slot="import-outside"] li span:first-child')) el.textContent = 'garden'; }); await page.waitForTimeout(400);
-  if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-dark ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+  await page.evaluate(() => { for (const el of document.querySelectorAll('[data-slot="import-outside"] li span:first-child')) el.textContent = 'garden'; });
+  for (const mode of ['light', 'dark']) {
+    await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), mode === 'dark'); await page.waitForTimeout(400);
+    if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${mode} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
+  }
 };
 async function machine(t, name) {
   const peer = await startPeer(t, name, null, { agents: true }), root = fs.realpathSync.native(peer.workspace), old = oldHome(path.dirname(root));
