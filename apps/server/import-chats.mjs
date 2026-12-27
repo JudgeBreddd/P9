@@ -9,6 +9,7 @@ import path from 'node:path';
 import { inside } from './mission.mjs';
 import { NAME } from './agents.mjs';
 import { cutAt, openOldChats } from './old-chats.mjs';
+import { MOVED } from './import-run.mjs';
 
 const CHUNK = 20_000; // an agent's text, a piece
 const busy = { status: 409, error: 'import-busy' };
@@ -30,6 +31,9 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     try { real = realpathSync.native(folder); } catch {}
     return inside(workspace, real) ? path.relative(workspace, real).split(path.sep).join('/') : real;
   };
+  const parsed = (value) => { try { return JSON.parse(value ?? 'null'); } catch { return null; } };
+  const row = db.prepare('SELECT value FROM prefs WHERE key = ?'), place = db.prepare('SELECT project, session FROM conversations WHERE id = ?');
+  const moved = db.prepare(MOVED);
   const allowed = (folder) => folderCheck(folder).then(() => true, () => false);
 
   // Every session P9 has, or was told to drop: { session: why it is left out }.
@@ -56,7 +60,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
       const same = [...places.values()].find((p) => p.at === at);
       if (same) { places.set(folder, same); continue; }
       const outside = path.isAbsolute(at), expected = saved?.work.identity;
-      const grant = outside && expected ? await outsideFolder?.(at, expected) : null;
+      const grant = outside && expected && !saved.work.taken ? await outsideFolder?.(at, expected) : null;
       const shut = outside ? !grant : !saved && !await allowed(at);
       places.set(folder, { at, folder, project: shut ? null : saved?.id ?? null, shut, grant, chats: 0 });
     }
@@ -136,12 +140,46 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     }
     return { status: 200, ...told(seen), ...made, projects: joined.size };
   }
+  // "Use this folder": the user's one yes for a folder P9 could not open (target: that folder as just confirmed, chat.mjs
+  // outsideCheck). Makes the project on it, or takes the one there, and puts the chats waiting for it in: nothing is read or
+  // brought in again. A chat the user has moved stays where it is. Pressed twice, nothing is left to do the second time.
+  async function use(target) {
+    const at = target.folder, waits = () => kept('imported:').filter(({ value }) => value?.shut && stored(value.shut) === at);
+    const on = (await projects.records()).find((p) => p.work.folder && path.resolve(workspace, p.work.folder) === at);
+    if (!on && !waits().length) return { status: 409, error: 'nothing-waiting' };
+    const pick = async () => { if (!await outsideFolder(at, target.identity)) throw new Error('unsafe-path'); return target; };
+    const made = on ? await projects.allowFolder(on.id, pick) : await projects.create({ name: cutAt(path.basename(at) || at, 120), work: { kind: 'linked', folder: at } }, pick);
+    if (!made.project) return { status: made.status, error: made.error };
+    const project = made.project.id;
+    if (!on) put.run('imported-project:' + project, JSON.stringify({ was: shape(made.project) }));
+    let chats = 0;
+    for (const { id, value } of waits()) {
+      const chat = place.get(id);
+      if (!chat || chat.project || moved.get(id)) continue;
+      // Its first message is still to come and it began in this folder: it goes on from the original there.
+      const fork = parsed(row.get('fork:' + id)?.value), home = fork?.imported && !chat.session && stored(value.start) === at;
+      const { shut, ...rest } = value;
+      db.exec('BEGIN');
+      try {
+        if (home) {
+          const { history, ...from } = fork;
+          db.prepare('UPDATE conversations SET folder = ? WHERE id = ?').run(at, id);
+          put.run('outside:' + id, JSON.stringify({ folder: at, identity: target.identity }));
+          put.run('fork:' + id, JSON.stringify({ ...from, start: at }));
+        }
+        put.run('imported:' + id, JSON.stringify(rest));
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      if ((await projects.chats.move(id, { project }, { imported: true })).status === 200) chats += 1;
+    }
+    return { status: 200, project, chats };
+  }
 
   // A chat the user has not touched since: no event after the copy but what P9 writes by itself, nothing set on it and no
   // scheduled prompt from or to it. Leaving a project is P9's own only when that project's removal
   // did it (projects.mjs marks it removed).
   const touched = db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type NOT IN ('folder', 'archived', 'opened')
-    AND NOT (type = 'project' AND data ->> '$.removed' IS NOT NULL) LIMIT 1`);
+    AND NOT (type = 'project' AND (data ->> '$.removed' IS NOT NULL OR data ->> '$.imported' IS NOT NULL)) LIMIT 1`);
   const state = db.prepare('SELECT state FROM conversations WHERE id = ?'), pref = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?) LIMIT 1');
   const planned = (where, ...of) => { try { return db.prepare(`SELECT 1 FROM schedules WHERE ${where} LIMIT 1`).get(...of); } catch { return null; } }; // no schedules table: none
   const used = (id, last) => state.get(id)?.state !== 'idle' || Boolean(touched.get(id, last) || pref.get('pinned:' + id, 'quick-note:' + id)
@@ -180,5 +218,5 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     const reader = open({ home });
     try { return await work(reader); } finally { await reader.close(); }
   });
-  return { find: reading(find), bring: reading(bring), remove: alone(remove) };
+  return { find: reading(find), bring: reading(bring), remove: alone(remove), use: alone(use) };
 }

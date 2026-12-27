@@ -90,7 +90,7 @@ export function createProjectPages({ home, workspace, db, memory, notes, records
     const folder = folderOf(value), id = value.id, head = [`Project: ${name(value.name)}`];
     if (value.about?.trim()) head.push(`About: ${cut(plain(value.about), 1000)}`);
     head.push(`Work folder: ${pathOf(folder)}`);
-    if (value.work.kind !== 'p9') for (const own of ['AGENTS.md', 'CLAUDE.md']) if ((await lstat(path.join(folder, own)).catch(() => null))?.isFile()) { head.push(`The user's own rules there: ${pathOf(path.join(folder, own))}`); break; }
+    if (value.work.kind !== 'p9' && !value.work.taken) for (const own of ['AGENTS.md', 'CLAUDE.md']) if ((await lstat(path.join(folder, own)).catch(() => null))?.isFile()) { head.push(`The user's own rules there: ${pathOf(path.join(folder, own))}`); break; }
     const inside = all.filter((p) => p.id !== id && p.archived !== true && p.work.kind !== 'p9' && value.work.kind !== 'p9' && folderOf(p).startsWith(folder + path.sep));
     for (const p of inside.slice(0, 20)) head.push(`Inside it: ${name(p.name)}, page ${fileOf(p.id)}`);
     const open = chatsOf(id, false).filter((c) => c.id !== chat).slice(0, PAGES.chats).map(readChat).filter(Boolean), busy = open.filter((c) => c.now);

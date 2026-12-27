@@ -62,7 +62,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 // settled (U11 hooks): called with a chat just archived, for its settle macro; restored, with one brought back; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, outsideCheck, db, row, emit, stop, settled, restored, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {}, dropped = () => {}, everyOn = () => true }) {
+export function createProjects({ home, workspace, folderCheck, outsideCheck, db, row, emit, stop, settled, restored, moved, recovered, remove, opens, isOpen = () => false, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {}, dropped = () => {}, everyOn = () => true }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -104,6 +104,19 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
     }
     return out;
   }
+  // One yes per project (SECURITY.md § A chat's folder outside the workspace): the work record is the only place it is kept,
+  // folder and identity, or taken when the user took it back. An older project has neither: its chats go by their own yes.
+  const outside = (value) => value.work.kind !== 'p9' && path.isAbsolute(value.work.folder);
+  // The project's word on a chat whose folder is the project's own, { folder, identity } or { taken: true }; null when it
+  // has none. A project that cannot be read opens nothing.
+  async function folderYes(chat) {
+    if (!chat?.project || !path.isAbsolute(chat.folder ?? '')) return null;
+    const value = await record(chat.project);
+    if (!value) return { taken: true };
+    return value.work.folder === chat.folder && (value.work.taken || value.work.identity) ? value.work : null;
+  }
+  // The project's folder outside the workspace, checked as it is now.
+  const outsideNow = (value) => (value.work.taken ? Promise.reject(new Error('unsafe-path')) : outsideCheck(value.work.folder, value.work.identity));
   // Where a chat in this project starts: its work folder, or for In P9 the marker IN_P9 (step 1b, threat model row N1b).
   const startFolder = (value) => (value.work.kind === 'p9' ? IN_P9 : value.work.folder);
   // An IN_P9 chat's folder, found again from its project id at every start: that project's own files/, a real folder with
@@ -122,7 +135,7 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
     if (value.work.kind === 'p9') return { root: await ownFiles(value.id), privateRoot: true };
     if (expect !== undefined && expect !== value.work.folder) return { status: 409, error: 'project-moved' };
     if (path.isAbsolute(value.work.folder)) {
-      const target = await outsideCheck(value.work.folder, value.work.identity);
+      const target = await outsideNow(value);
       return { root: target.folder, workspace, wide: target.wide };
     }
     await folderCheck(value.work.folder);
@@ -167,7 +180,7 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
     if (value.work.kind === 'p9') entries = [];
     else try {
       if (path.isAbsolute(value.work.folder)) {
-        const target = await outsideCheck(value.work.folder, value.work.identity);
+        const target = await outsideNow(value);
         entries = await listDirectory(target.folder, '', { workspace, wide: target.wide });
       } else entries = await folderCheck(value.work.folder);
     } catch { entries = null; }
@@ -189,6 +202,7 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
     return { ...(github && { github }), id: value.id, name: value.name, about: value.about, archived: value.archived === true, created: value.created,
       ...(value.icon && { icon: value.icon }), ...(value.color && { color: value.color }), ...(typeof value.needsLabel === 'string' && { needsLabel: value.needsLabel }),
       ...(pref('project-merge:' + value.id) && { prMerge: mergeOf(value.id) }), work: { kind: value.work.kind, folder: value.work.kind === 'p9' ? null : value.work.folder }, found: entries !== null,
+      ...(outside(value) && { outside: value.work.taken ? 'taken' : value.work.identity ? 'allowed' : 'unconfirmed' }),
       agentFiles: (entries ?? []).filter((entry) => !entry.dir && AGENT_FILES.includes(entry.name)).map((entry) => entry.name), chats,
       ...(full && { instructions: await instructions(value.id), files: await files(value.id), skills: await listIn(skillsOf(value.id), onOf(value.skills)), sharedWith, sprints, sprint: sprintOf(value) }) };
   }
@@ -331,6 +345,7 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
       if (!only(body, ['folder']) || typeof body.folder !== 'string') return refused(400, 'request-refused');
       let picked;
       try { picked = await checkPick(body.folder); } catch { return refused(400, 'folder-refused'); }
+      stillAuthorized();
       const next = { ...value, work: { kind: value.work.kind, folder: body.folder, ...(picked?.identity && { identity: picked.identity }) } };
       await save(next);
       const moved = db.prepare('UPDATE conversations SET folder = ? WHERE project = ? AND folder = ? RETURNING id').all(body.folder, id, value.work.folder);
@@ -339,6 +354,29 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
         else db.prepare('DELETE FROM prefs WHERE key = ?').run('outside:' + chat.id);
       }
       return { status: 200, project: await view(next) };
+    }),
+    // The user's yes for the folder this project has now: given again after it was taken back, or first for an older project.
+    async allowFolder(id, checkPick) {
+      const value = await record(id);
+      if (!value) return refused(404, 'unknown-project');
+      return outside(value) ? store.relocate(id, { folder: value.work.folder }, checkPick) : refused(409, 'nothing-to-allow');
+    },
+    // Taken back: saved first, so nothing starts there from here on. Then every chat still open in that folder which may no
+    // longer be there is stopped: this project's, and one moved out of it since. A chat with its own yes, or another
+    // project's, stays. left: how many could not be confirmed stopped.
+    takeFolder: (id) => locked(id, async () => {
+      const value = await record(id);
+      if (!value) return refused(404, 'unknown-project');
+      if (!outside(value)) return refused(409, 'nothing-to-take-back');
+      stillAuthorized();
+      const next = { ...value, work: { kind: value.work.kind, folder: value.work.folder, taken: true } };
+      await save(next);
+      const ended = [];
+      for (const chat of db.prepare('SELECT id FROM conversations WHERE folder = ?').all(value.work.folder)) {
+        if (isOpen(chat.id) && row(chat.id) && !await opens(row(chat.id))) ended.push(stop(chat.id, { by: { by: 'folder' } }));
+      }
+      const results = await Promise.all(ended.map((one) => one.catch(() => 'cleanup-failed')));
+      return { status: 200, project: await view(next), stopped: results.filter((r) => r === 'stopped').length, left: results.filter((r) => r !== 'stopped').length };
     }),
     // Its chats always move to Chats, never deleted with it (N1 spec, 2026-11-08). Only P9's own folder for the
     // project is removed; the work folder, whatever its kind, is left as it is. The body is empty.
@@ -349,7 +387,7 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
       const moved = [];
       dropped(id); // its lines go first, so no chat takes them along
       for (const { id: chat } of db.prepare('SELECT id FROM conversations WHERE project = ?').all(id)) {
-        await chats.move(chat, { project: null }, true);
+        await chats.move(chat, { project: null }, { removed: true });
         moved.push(chat);
       }
       await rm(folderOf(id), { recursive: true, force: true });
@@ -589,14 +627,18 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
     // project: an existing project's id, or null for general chats. The chat keeps its folder; its next message
     // carries the new project's instructions (note).
     // removed: set only by the project's own removal below, never from a request, so its event is not read as the user's move.
-    async move(id, body, removed = false) {
+    // imported: "Use this folder" beside an import puts a waiting chat in its project; not the user's move either.
+    async move(id, body, by = {}) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['project']) || (body.project !== null && (typeof body.project !== 'string' || !ID.test(body.project)))) return refused(400, 'request-refused');
       if (body.project !== null && !await record(body.project)) return refused(404, 'unknown-project');
-      const was = row(id).project ?? null;
+      const was = row(id).project ?? null, left = was !== body.project && await folderYes(row(id));
+      if (!chat(id) || (row(id).project ?? null) !== was) return refused(409, 'chat-changed');
       db.prepare('UPDATE conversations SET project = ? WHERE id = ?').run(body.project, id);
+      // The project's yes stays with the project: a chat that leaves it asks for its own.
+      if (left) db.prepare('DELETE FROM prefs WHERE key = ?').run('outside:' + id);
       moved?.(id, was, body.project);
-      emit(id, 'project', { project: body.project, ...(removed && { removed: true }) });
+      emit(id, 'project', { project: body.project, ...by });
       return { status: 200, project: body.project };
     },
     rename(id, body) {

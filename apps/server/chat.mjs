@@ -1964,7 +1964,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const folderInfo = async (conversation) => {
     try { const folder = await startOf(conversation), b = await git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'], { timeout: 5000 });
       return { folder, branch: b.code === 0 && b.out.trim() || null }; }
-    catch { return { folder: null, branch: null, ...(path.isAbsolute(conversation.folder ?? '') && { folderToConfirm: conversation.folder }) }; }
+    catch { return { folder: null, branch: null, ...(path.isAbsolute(conversation.folder ?? '') && { folderToConfirm: conversation.folder,
+      ...(await projects.folderYes(conversation) && { folderProject: conversation.project }) }) }; } // confirmed for the project, not for this chat
   };
   // Its newest 'folder' event. What was read is kept, so the next read walks only the chat's events since, not all of a
   // long chat's (the GitHub page asks for every chat of a repository each minute).
@@ -1982,7 +1983,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const conversation = row(id); if (!conversation) return null;
       const now = await folderInfo(conversation); if (!row(id)) return null; // deleted during the probe: nothing written back (#618 r1)
       const last = lastFolder(id);
-      if (!last || last.folder !== now.folder || last.branch !== now.branch || last.folderToConfirm !== now.folderToConfirm) emit(id, 'folder', now);
+      if (!last || last.folder !== now.folder || last.branch !== now.branch || last.folderToConfirm !== now.folderToConfirm || last.folderProject !== now.folderProject) emit(id, 'folder', now);
       return lastFolder(id);
     });
     folderQueue.set(id, step.catch(() => {}));
@@ -2002,7 +2003,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { root, privateRoot: true };
     }
     if (path.isAbsolute(conversation.folder ?? '')) {
-      const grant = outsideOf(conversation.id);
+      // A project's own folder goes by the project's yes, for every chat in it; any other by the chat's.
+      const yes = await projects.folderYes(conversation);
+      if (yes?.taken) throw new Error('unsafe-path');
+      const grant = yes ?? outsideOf(conversation.id);
       const target = grant?.folder === conversation.folder && await outsideCheck(conversation.folder, grant.identity).catch(() => null);
       if (target) return { root: target.folder, workspace, wide: target.wide };
       const fork = importFallback && !conversation.session && forkOf(conversation.id);
@@ -3665,7 +3669,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
     everyOn: () => pages.learn() !== 'off', dropped: (id) => { pages.dropped(id); db.prepare('DELETE FROM prefs WHERE key = ?').run('seed-try:' + id); },
     changed: (id) => { if (id) pages.touch(id); projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
-    stop: (id) => stopConversation(id), restored: (id) => { for (const hook of unarchivedHooks) { try { hook(id); } catch {} } }, settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // The archive's stop waits for the settle macro's claim, or it would cancel it
+    stop: (id, why) => stopConversation(id, why), isOpen: (id) => live.has(id), opens: (chat) => startOf(chat).then(() => true, () => false), restored: (id) => { for (const hook of unarchivedHooks) { try { hook(id); } catch {} } }, settled: (id) => { bump(id, 'stop'); let macro = null; try { macro = macroHook?.settle(id); } catch {} // The archive's stop waits for the settle macro's claim, or it would cancel it
       Promise.resolve(macro).catch(() => {}).finally(() => { for (const hook of archivedHooks) { try { hook(id); } catch {} } }); }, moved: (id, was, project) => { bump(id, 'stop'); pages.moved(id, was, project); }, recovered, remove: (id) => {
       flushChunks(id); // a held text run goes before the delete, which then blanks it with the chat's other events
       const { usage, unused } = ledger.remove(id);
@@ -3958,7 +3962,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const last = await folderPublish(id).catch(() => null);
       if (!last) return refused(404, 'unknown-conversation'); // deleted while it was read
       if (!last.folder) return { ...refused(404, 'folder-unavailable'), cursor: last.cursor,
-        ...(last.folderToConfirm && { folderToConfirm: last.folderToConfirm }) };
+        ...(last.folderToConfirm && { folderToConfirm: last.folderToConfirm }), ...(last.folderProject && { folderProject: last.folderProject }) };
       return { status: 200, folder: last.folder, branch: last.branch, workspace, cursor: last.cursor };
     },
     // F10 b: which of the paths an agent wrote exist where this chat could read them (path-links.mjs), for its links and
@@ -4026,6 +4030,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           && (TIER[conversation.provider]?.[lastMode(body.chat) ?? selected] === 4));
         return { status: 200, folder, wide: target.wide, wideKind: target.wideKind, token, bypass, machine: os.hostname() };
       }
+      if (used && await projects.folderYes(current)) return refused(409, 'project-folder');
       const preview = folderPreviews.get(body.token);
       if (!preview || preview.chat !== body.chat || preview.use !== use || preview.device !== device || preview.until < Date.now() || preview.folder !== folder
           || preview.identity !== target.identity) return refused(409, 'folder-changed');
@@ -4070,7 +4075,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const before = lineage ? lineage.from ?? lineage.copy ?? lineage.lane : body.replaces && !projects.chats.sentTo(body.replaces) ? body.replaces : null;
       const slot = JSON.stringify([before, 'work', device]);
       const given = !lineage && !project && before ? allowed.get(slot) : null;
-      const inherited = before && outsideOf(before);
+      // A yes that is its project's is not passed on: the new chat has it by being in that project.
+      const inherited = before && !await projects.folderYes(row(before)) && outsideOf(before);
       let outside = typeof folder === 'string' && path.isAbsolute(folder)
         && (lineage?.outside?.folder === folder ? lineage.outside
           : given?.folder === folder && given.until >= Date.now() ? given : inherited?.folder === folder ? inherited : null);
@@ -4078,7 +4084,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const workPr = !lineage && device !== undefined && projectPrFolders.get(workPrSlot);
       if (!outside && typeof folder === 'string' && path.isAbsolute(folder) && project) {
         if (workPr?.until >= Date.now()) outside = workPr;
-        else if (projects.startFolder(project) === folder) outside = await outsideCheck(folder, project.work.identity).catch(() => null);
+        else if (projects.startFolder(project) === folder && !project.work.taken) outside = await outsideCheck(folder, project.work.identity).catch(() => null);
       }
       const there = () => outside ? outsideCheck(folder, outside.identity).then(() => true, () => false)
         : (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));

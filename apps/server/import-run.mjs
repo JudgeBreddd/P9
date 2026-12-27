@@ -3,6 +3,8 @@
 // 'bringing' until an import is over, so one that P9's end cut short goes on when a window next asks) and import-last, what the
 // newest import did, for Settings.
 const WORK = ['find', 'bring', 'remove'];
+// Has the user put this chat in a project, or taken it out of one? P9's own moves are marked (projects.mjs chats.move).
+export const MOVED = `SELECT 1 FROM events WHERE conversation = ? AND type = 'project' AND data ->> '$.removed' IS NULL AND data ->> '$.imported' IS NULL LIMIT 1`;
 
 export function createImportRun({ db, load, stopping, done, tell = () => {}, now = Date.now }) {
   const get = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value;
@@ -10,7 +12,8 @@ export function createImportRun({ db, load, stopping, done, tell = () => {}, now
   const parsed = (value) => { try { return JSON.parse(value ?? 'null'); } catch { return null; } };
   const written = db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'user' LIMIT 1");
   const shut = db.prepare(`SELECT p.value ->> '$.shut' AS folder, COUNT(*) AS chats FROM prefs p JOIN conversations c ON c.id = substr(p.key, 10)
-    WHERE p.key >= 'imported:' AND p.key < 'imported;' AND p.value ->> '$.shut' IS NOT NULL AND c.project IS NULL GROUP BY 1 ORDER BY 2 DESC, 1`);
+    WHERE p.key >= 'imported:' AND p.key < 'imported;' AND p.value ->> '$.shut' IS NOT NULL AND c.project IS NULL
+    AND NOT EXISTS (${MOVED.replace('?', 'c.id')}) GROUP BY 1 ORDER BY 2 DESC, 1`);
   let running = null, found = null, ended = null;
 
   async function run(what) {
@@ -46,6 +49,16 @@ export function createImportRun({ db, load, stopping, done, tell = () => {}, now
       if (running) return { status: 409, body: { error: 'import-busy', running } };
       start(what);
       return { status: 202, body: state() };
+    },
+    // The folder the user just said yes to (server.mjs /import-chats/use): its project, and how many waiting chats went in.
+    async use(target) {
+      if (running) return { status: 409, body: { error: 'import-busy', running } };
+      running = 'use';
+      let out;
+      try { out = await (await load()).use(target); } finally { running = null; }
+      if (out.status !== 200) return { status: out.status, body: { error: out.error } };
+      done();
+      return { status: 200, body: { ...state(), used: { project: out.project, chats: out.chats } } };
     },
     // Opened, by the user: listed from now on like any chat, in every window (tell).
     opened(id) {

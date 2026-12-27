@@ -120,6 +120,101 @@ test('chat folder: the yes outlives a restart, and a folder swapped for a link s
   assert.equal((await turn(again, id)).end.type, 'turn-end', 'the real folder back: it starts');
 });
 
+// One yes per project (O794): the project's folder, for every chat in it, until the user takes it back.
+const projectAsk = (instance, folder) => call(instance, '/project-folder', 'POST', { path: folder, check: true });
+const projectSay = (instance, folder, token) => call(instance, '/project-folder', 'POST', { path: folder, token });
+const projectYes = async (instance, folder) => assert.equal((await projectSay(instance, folder, (await projectAsk(instance, folder)).body.token)).status, 200);
+const linked = async (instance, folder) => {
+  await projectYes(instance, folder);
+  const made = await call(instance, '/projects', 'POST', { name: 'Garden', work: { kind: 'linked', folder } });
+  assert.equal(made.status, 201, made.text);
+  return made.body.project;
+};
+const setFolder = (instance, id, allow) => call(instance, `/projects/${id}/folder`, 'POST', { allow });
+
+test('project folder: one yes opens it for every chat of the project and for no other; one moved out loses it', { timeout: 120000 }, async (t) => {
+  const instance = await start(t), [one, inner] = await folders(instance, 'one', 'one/inner');
+  const project = await linked(instance, one);
+  assert.equal(project.outside, 'allowed');
+  const first = await yes(make(instance, undefined, { project: project.id }), 'its first chat'), second = await yes(make(instance, undefined, { project: project.id }), 'and the next, not asked again');
+  for (const id of [first, second]) assert.equal((await turn(instance, id)).end.type, 'turn-end');
+  await no(make(instance, inner, { project: project.id }), 'a folder inside it');
+  await no(make(instance, path.dirname(one), { project: project.id }), 'the folder above it');
+  await no(make(instance, one), 'a chat outside the project');
+  const bare = (await call(instance, '/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).body.project.id;
+  await no(make(instance, one, { project: bare }), 'another project');
+  assert.equal((await call(instance, `/chat/${first}/project`, 'POST', { project: null })).status, 200);
+  const out = await turn(instance, first);
+  assert.deepEqual([out.sent.status, out.sent.body.error], [409, 'folder-unavailable']);
+  const line = await call(instance, `/chat/${first}/folder`);
+  assert.deepEqual([line.body.folderToConfirm, line.body.folderProject], [one, undefined], 'it can be given its own yes');
+  assert.equal((await call(instance, `/chat/${first}/project`, 'POST', { project: project.id })).status, 200);
+  assert.equal((await turn(instance, first)).end.type, 'turn-end', 'back in: the project\'s yes is enough');
+  assert.equal((await call(instance, `/projects/${project.id}/delete`, 'POST', {})).status, 200);
+  assert.equal((await turn(instance, second)).sent.status, 409, 'the yes went with the project');
+});
+
+test('project folder: taken back, its open chats stop and nothing starts there, after a restart too; only a new yes opens it', { timeout: 180000 }, async (t) => {
+  let instance = await start(t); const [one, two] = await folders(instance, 'one', 'two');
+  const project = await linked(instance, one), id = project.id;
+  const mine = await yes(make(instance, undefined, { project: id }), 'its chat'), left = await yes(make(instance, undefined, { project: id }), 'one that leaves');
+  const own = await yes(make(instance, one, { replaces: await asked(instance, one) }), 'a chat with a yes of its own');
+  for (const chat of [mine, left, own]) assert.equal((await turn(instance, chat)).end.type, 'turn-end');
+  assert.equal((await call(instance, `/chat/${left}/project`, 'POST', { project: null })).status, 200);
+  const taken = await setFolder(instance, id, false);
+  assert.deepEqual([taken.status, taken.body.project.outside, taken.body.project.found, taken.body.stopped, taken.body.left], [200, 'taken', false, 2, 0], taken.text);
+  const state = async (chat) => (await call(instance, '/chat')).body.conversations.find((c) => c.id === chat).state;
+  assert.deepEqual([await state(mine), await state(left), await state(own)], ['stopped', 'stopped', 'running']);
+  const stopped = (await call(instance, '/chat/events?after=0&only=' + mine)).body.events.findLast((e) => e.type === 'stopped');
+  assert.equal(stopped.data.by, 'folder');
+  const refusedNow = async (why) => {
+    assert.deepEqual(await turn(instance, mine).then(({ sent }) => [sent.status, sent.body.error]), [409, 'folder-unavailable'], why);
+    await no(make(instance, undefined, { project: id }), why + ', a new chat');
+    assert.equal((await call(instance, '/files/list?' + new URLSearchParams({ project: id, path: '' }))).status >= 400, true, why + ', its files');
+    const line = (await call(instance, `/chat/${mine}/folder`)).body;
+    assert.deepEqual([line.folderToConfirm, line.folderProject], [one, id], why);
+  };
+  await refusedNow('taken back');
+  const chatYes = await allow(instance, one, mine);
+  assert.deepEqual([chatYes.status, chatYes.body.error], [409, 'project-folder'], 'a chat cannot be given what its project has not');
+  await stopChild(instance.child); instance = await restart(t, instance, 'state-2');
+  await refusedNow('after a restart');
+  // Nothing but a yes for this very folder, asked for just now, opens it, once.
+  for (const body of [{}, { allow: 'yes' }, { allow: true, folder: one }]) assert.equal((await call(instance, `/projects/${id}/folder`, 'POST', body)).status, 400);
+  assert.equal((await setFolder(instance, id, true)).status, 400, 'no question');
+  const shown = await projectAsk(instance, one);
+  assert.equal((await setFolder(instance, id, true)).status, 400, 'shown, not answered');
+  await projectYes(instance, two);
+  assert.equal((await setFolder(instance, id, true)).status, 400, 'a yes for another folder');
+  assert.equal((await projectSay(instance, one, shown.body.token)).status, 409, 'an old question');
+  await refusedNow('still');
+  await projectYes(instance, one);
+  const again = await setFolder(instance, id, true);
+  assert.deepEqual([again.status, again.body.project?.outside], [200, 'allowed'], again.text);
+  assert.equal((await turn(instance, mine)).end.type, 'turn-end');
+  await setFolder(instance, id, false);
+  assert.equal((await setFolder(instance, id, true)).status, 400, 'one yes, used once');
+  const inside = (await call(instance, '/projects', 'POST', { name: 'In', work: { kind: 'linked', folder: '' } })).body.project;
+  assert.equal(inside.outside, undefined);
+  for (const allow of [true, false]) assert.equal((await setFolder(instance, inside.id, allow)).status, 409, 'a folder in the workspace has no yes');
+});
+
+test('project folder: replaced or swapped for a link, it is refused for all its chats until the user says yes to the new one', { timeout: 120000 }, async (t) => {
+  const instance = await start(t), [one, other] = await folders(instance, 'one', 'other');
+  const { id } = await linked(instance, one), chat = await yes(make(instance, undefined, { project: id }), 'its chat');
+  await rename(one, one + '-old'); await symlink(other, one, win ? 'junction' : undefined);
+  assert.equal((await turn(instance, chat)).sent.status, 409, 'a link');
+  assert.equal((await projectAsk(instance, one)).status, 403, 'nor can it be asked for');
+  await rm(one); await mkdir(one);
+  assert.equal((await turn(instance, chat)).sent.status, 409, 'another folder of that name');
+  await no(make(instance, undefined, { project: id }), 'and a new chat');
+  assert.equal((await allow(instance, one, chat)).body.error ?? 'none', 'none', 'an empty chat\'s own yes is only for the chat that replaces it');
+  assert.equal((await turn(instance, chat)).sent.status, 409);
+  await projectYes(instance, one);
+  assert.equal((await setFolder(instance, id, true)).status, 200);
+  assert.equal((await turn(instance, chat)).end.type, 'turn-end');
+});
+
 test('chat folder: a phone can confirm for its own chat and cannot use a desktop confirmation', { timeout: 60000, skip: win && 'Windows CI has no Playwright Chromium' }, async (t) => {
   const server = await remoteDaemon(t), [folder] = await folders(server, 'one');
   const browser = await chromium.launch(); t.after(() => browser.close());

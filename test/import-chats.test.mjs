@@ -183,3 +183,54 @@ test('an unopened outside folder stays recorded for later even though import gra
   assert.equal((await s.chat.projects.list()).projects.length, 0);
   assert.equal((await s.chat.search('Garden notes')).matches.length, 3);
 });
+
+test('"Use this folder" makes one project and moves the waiting chats in, once; a chat the user moved or deleted stays so', { timeout: 120000 }, async (t) => {
+  const s = await setup(t), folder = s.folder(path.join(s.home, 'garden'), '.git/'), other = s.folder(path.join(s.home, 'shed'), '.git/');
+  const old = [1, 2, 3, 4, 5].map((days) => s.claude(folder, ['Garden notes', { agent: 'Tulips.' }, 'Check'], { days }));
+  s.claude(other, ['One', 'Two']);
+  await s.imports.bring();
+  const [plain, , moved, back, gone] = old.map((o) => s.idOf(o.id));
+  const mine = (await s.chat.projects.create({ name: 'Mine', work: { kind: 'p9' } })).project.id;
+  await s.chat.projects.chats.move(moved, { project: mine });
+  await s.chat.projects.chats.move(back, { project: mine }); await s.chat.projects.chats.move(back, { project: null });
+  await s.chat.projects.chats.delete(gone);
+  const waiting = () => Object.fromEntries(s.chat.importRun.state().outside.map((o) => [o.folder, o.chats]));
+  assert.deepEqual(waiting(), { [folder]: 2, [other]: 1 });
+  const target = await s.chat.outsideFolder(folder), before = s.all('SELECT count(*) AS n FROM conversations')[0].n;
+  const did = await s.chat.importRun.use(target);
+  assert.equal(did.status, 200, JSON.stringify(did.body));
+  assert.equal(did.body.used.chats, 2); assert.deepEqual(waiting(), { [other]: 1 }, 'the other folder still waits');
+  const project = (await s.chat.projects.get(did.body.used.project)).project;
+  assert.deepEqual([project.name, project.work.folder, project.outside, project.chats], ['garden', folder, 'allowed', 2]);
+  const row = (id) => s.all('SELECT folder, project FROM conversations WHERE id = ?', id)[0];
+  assert.deepEqual(row(plain), { folder, project: project.id });
+  assert.deepEqual([row(moved), row(back)], [{ folder: '', project: mine }, { folder: '', project: null }]);
+  const pref = (key) => JSON.parse(s.all('SELECT value FROM prefs WHERE key = ?', key)[0].value);
+  assert.deepEqual([pref('fork:' + plain).start, pref('fork:' + plain).history, pref('imported:' + plain).shut], [folder, undefined, undefined], 'its first message goes on from the original');
+  const twice = await s.chat.importRun.use(target);
+  assert.deepEqual([twice.status, twice.body.used], [200, { project: project.id, chats: 0 }]);
+  assert.equal((await s.chat.projects.list()).projects.length, 2); assert.equal(s.all('SELECT count(*) AS n FROM conversations')[0].n, before, 'nothing is brought in again');
+  assert.deepEqual((await s.imports.bring()).chats, 0);
+  // Taken back, a chat that has not begun is refused, never started in the workspace instead.
+  assert.equal((await s.chat.projects.takeFolder(project.id)).project.outside, 'taken');
+  assert.equal((await s.chat.prompt(plain, { text: 'hi' })).error, 'folder-unavailable');
+  // The move was P9's, so Remove still takes them and the project out.
+  assert.deepEqual(await s.imports.remove(), { status: 200, chats: 3, kept: 2, projects: 1 });
+});
+
+test('"Use this folder" on an older project with no saved identity asks the user first, then joins it', { timeout: 60000 }, async (t) => {
+  const s = await setup(t), folder = s.folder(path.join(s.home, 'garden'), '.git/'), target = await s.chat.outsideFolder(folder);
+  const { project } = await s.chat.projects.create({ name: 'Garden', work: { kind: 'linked', folder } }, async () => target);
+  const file = path.join(s.home, 'state', 'projects', project.id, 'project.json'), saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete saved.work.identity; fs.writeFileSync(file, JSON.stringify(saved));
+  s.claude(folder, ['Garden notes', 'Check']);
+  assert.deepEqual((await s.imports.bring()).outside, [{ folder, chats: 1 }], 'it waits for the user');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).work.identity, undefined, 'and nothing is saved without a press');
+  const swapped = await s.chat.importRun.use({ ...target, identity: '1:1' });
+  assert.equal(swapped.status, 400, 'a folder replaced since the question');
+  assert.deepEqual((await s.chat.importRun.use(target)).body.used, { project: project.id, chats: 1 });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).work.identity, target.identity);
+  await s.imports.remove();
+  assert.equal((await s.chat.projects.list()).projects.length, 1, 'the user\'s own project stays');
+  assert.equal((await s.chat.importRun.use(await s.chat.outsideFolder(s.folder(path.join(s.home, 'none'))))).status, 409, 'a folder nothing waits for');
+});
