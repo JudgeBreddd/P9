@@ -132,6 +132,9 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
         emit();
         return { ...entry };
       }
+      // The list kept from another P9 can have this one as a linked machine: the answer from here wins, and that entry goes.
+      const double = entry.local && entries.find((e) => e !== entry && e.id === r.body.id);
+      if (double) drop(double);
       if (typeof r.body.id === 'string' && r.body.id && !entries.some((e) => e !== entry && e.id === r.body.id)) entry.id = r.body.id;
       entry.name = typeof r.body.name === 'string' && r.body.name ? r.body.name : entry.name;
       entry.hostname = typeof r.body.hostname === 'string' ? r.body.hostname : '';
@@ -175,6 +178,13 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
       emit();
     }
     return { ...entry };
+  };
+
+  const drop = (entry) => {
+    entries.splice(entries.indexOf(entry), 1);
+    transports.delete(entry);
+    clearTimeout(probes.get(entry)?.timer);
+    probes.delete(entry);
   };
 
   const probe = (entry) => {
@@ -266,10 +276,7 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
     removeMachine(id) {
       const idx = entries.findIndex((m) => m.id === id);
       if (idx < 0 || entries[idx].local) return false;
-      const [removed] = entries.splice(idx, 1);
-      transports.delete(removed);
-      clearTimeout(probes.get(removed)?.timer);
-      probes.delete(removed);
+      drop(entries[idx]);
       persist();
       emit();
       return true;

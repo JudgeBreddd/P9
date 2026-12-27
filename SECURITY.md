@@ -439,6 +439,8 @@ enrollment mutation; a missing or different Origin is 403.
   against the name, so the address alone proves nothing.
   A linked machine says its own https address at each sync. A new one replaces the old only for a link that already had an
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
+  The window, and a phone signed in here, open a file linked in a chat that runs on a linked machine from that machine, and
+  save it there (§ File paths in chat).
 - **Settings (threat model row O711).** With **Same settings on all my machines** on (off by default), linked machines
   send each other their settings over the link's own sync, and each applies what the others changed. That includes the
   Security switches: the agent lock, File protection, the warnings, the link question and the mode new chats start in.
@@ -2207,6 +2209,14 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   origin; the phone builds the file with a type it sets from the kind (`application/pdf`, else `application/octet-stream`),
   never from the file's name or bytes, then hands it to the system share sheet, or opens a pdf in a new tab and downloads
   anything else. The pieces are reads, so the operation ledger keeps none of them.
+- A chat on a linked machine has the file there. The window or phone reads, shows and saves it on that machine, with the
+  session the link already gives it, and only a text file or picture in that machine's workspace: its own checks decide
+  (workspace, File protection, the hash of the text that was opened). The machine comes from the list of chats, never from
+  the link's words, and P9 asks again at each read and save whether it is still linked. Unlinked, not answering or refused,
+  the page says so with the machine's name, and never opens or saves a file of that name on another machine. Nothing else crosses: no
+  folder list, new file, rename, delete, run or default app. Agents get no route from this.
+  A file tab and its unsaved text keep the machine they were opened on, over a restart too. While P9 does not know yet which
+  machine that is, it reads nothing.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
 - A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its

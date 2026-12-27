@@ -233,9 +233,13 @@ test('actual authenticated file API preserves draft on 409 and validates input',
     assert.equal((await http({ socketPath, headers, route: '/files', method: 'PUT', body })).status, 400);
   }
   assert.equal((await http({ socketPath, headers, route: '/files?path=..%2Fnote.txt' })).status, 400);
+  const missing = await http({ socketPath, headers, route: '/files?path=missing.txt' });
+  assert.deepEqual([missing.status, JSON.parse(missing.text)], [404, { error: 'not-found' }], 'a file that is not there is said to be missing');
+  // A real read failure is logged; the missing file above is not one, so this is the first line.
   const errorLog = once(instance.child.stderr, 'data');
-  assert.equal((await http({ socketPath, headers, route: '/files?path=missing.txt' })).status, 404);
-  assert.deepEqual(JSON.parse(String((await errorLog)[0])), { event: 'P9_REQUEST_FAILED', code: 'ENOENT' });
+  await writeFile(path.join(instance.workspace, 'closed.txt'), 'x'); await chmod(path.join(instance.workspace, 'closed.txt'), 0);
+  assert.equal((await http({ socketPath, headers, route: '/files?path=closed.txt' })).status, 403);
+  assert.deepEqual(JSON.parse(String((await errorLog)[0])), { event: 'P9_REQUEST_FAILED', code: 'EACCES' });
   await chmod(instance.workspace, 0o500);
   try {
     const refused = await http({ socketPath, headers, route: '/files', method: 'PUT',
