@@ -3455,7 +3455,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // O255: a held message that leaves Codex's plan switch out goes as it was when sent, never joined to (or run after, in) one
     // sent with Plan picked: an empty pick means the session's, which that one may have changed by the time this goes.
     for (const p of session.pickers ?? []) if (p.category === 'collaboration_mode' && body.config?.[p.id] === undefined) body.config = { ...body.config, [p.id]: p.current };
-    const item = { id: randomUUID(), body, images, allowed: captureAuthority(), was };
+    const item = { id: randomUUID(), body, images, allowed: captureAuthority({ acceptedPrompt: true }), was };
     const old = waitingReplace(session, body);
     // FIX2: a replacement takes the replaced message's place and delivery: queued stays queued (never steered in now).
     const oldQueued = old !== undefined && session.queued.includes(old);
@@ -4168,6 +4168,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         release();
         if (solo || idle) return refused(409, 'sprint-paused');
         if (pausing.length >= 100) return refused(409, 'sprint-paused-full'); // SECURITY.md § Pause sprint
+        stillAuthorized();
         // O267b: seq, the order it was kept in (keptSeq), so Close's merge of two kept lists (release) keeps it.
         const item = { id: randomUUID(), seq: keptSeq(), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
           body: { text: body.text, ...(body.typed && { typed: body.typed }), ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } };
@@ -4183,7 +4184,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }
         crashAt('pause-write');
-        heldAuthority.set(item.id, captureAuthority()); // a phone's line in it, from a phone revoked by Resume, sends nothing
+        heldAuthority.set(item.id, captureAuthority({ acceptedPrompt: true })); // a phone's line in it, from a phone revoked by Resume, sends nothing
         // Messages that waited for a turn's end are on the window already, under their own IDs.
         if (!held?.length) emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: 'pause', ...sender(body) });
         return { status: 202, held: item.id, when: 'pause' };

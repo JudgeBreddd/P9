@@ -1057,6 +1057,12 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
             : { error: 'read-only', detail: 'This chat can only read. Ask the user to make this change in P9.' };
         } else {
           const authorized = () => inherited?.() !== false && (reads || sameSession() && contextTier() >= initial);
+          if (params.name === 'send_chat') {
+            // A queued message carries its accepted mode beyond the call. Check for a later lock or narrower sender.
+            const providerTier = () => Math.min(chat.providerCeiling(conversation, linked), chat.providerCeiling(as, frontLinked));
+            const queuedTier = providerTier();
+            authorized.afterPromptAccepted = () => !chat.lock().on && (!chat.info(conversation) || providerTier() >= queuedTier);
+          }
           const invoke = () => {
             if (args.space === undefined || !SPACE_TOOLS.has(params.name)) return call();
             return args.space === '' || draftAt(drafts, args.space) ? drafting.run(args.space, call) : badName();

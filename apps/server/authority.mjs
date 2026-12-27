@@ -10,7 +10,8 @@ export function stillAuthorized() {
 }
 
 // For work that runs later, outside the request (a timer, a child's exit): capture now, ask then. Never throws.
-export function captureAuthority() {
+export function captureAuthority({ acceptedPrompt = false } = {}) {
   const check = authority.getStore();
-  return () => check?.() !== false;
+  const later = acceptedPrompt ? check?.afterPromptAccepted ?? check : check;
+  return () => later?.() !== false;
 }
