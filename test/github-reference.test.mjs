@@ -356,7 +356,7 @@ test('Work on PR in the PR view makes the folder, starts a chat there in the sam
   // Refused: the reason in red, and no chat made.
   await work.click();
   const said = dialog.locator('[data-slot="pr-work-error"]');
-  await said.filter({ hasText: 'Folders outside the workspace need Unrestricted mode.' }).waitFor();
+  await said.filter({ hasText: 'Choose a folder in this workspace or locate the project’s checkout again.' }).waitFor();
   const red = await said.evaluate((e) => [getComputedStyle(e).color, getComputedStyle(document.querySelector('[data-slot="pr-state"]')).color]);
   assert.notEqual(red[0], red[1], 'the refusal is not the state chip\'s colour');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT pr-work-refused-dark ' + (await page.screenshot()).toString('base64'));

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFile, copyFile, readFile, readdir, truncate, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readFile, readdir, truncate, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
@@ -63,6 +63,34 @@ async function pair(t) {
   return { browser, here, there, move, keep, live };
 }
 const LOST = { status: 503, body: { error: 'daemon-unavailable', unsure: true } };
+
+test('a moved chat keeps only the approved destination folder', { skip, timeout: 60000 }, async (t) => {
+  const { here, there, move, live } = await pair(t);
+  const folder = path.join(here.directory, 'shared');
+  await mkdir(folder);
+  const empty = (await here.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const preview = await here.desk('/chat-folder', 'POST', { path: folder, chat: empty, check: true });
+  assert.equal(preview.status, 200, preview.text);
+  const grant = await here.desk('/chat-folder', 'POST', { path: folder, chat: empty, token: preview.body.token });
+  assert.equal(grant.status, 200, grant.text);
+  const made = await here.desk('/chat', 'POST', { provider: 'claude', folder, replaces: empty });
+  assert.equal(made.status, 201, made.text);
+  const id = made.body.conversation;
+  await turn(here, id, 'hello');
+  assert.equal((await move(id, { confirmFolder: async () => false })).kept, true);
+  assert.equal(await live(id), 1);
+  assert.equal(await listed(there, id), undefined);
+
+  const moved = await move(id, { confirmFolder: async (target) => {
+    assert.equal(target.folder, folder);
+    return true;
+  } });
+  assert.deepEqual(moved, { moved: true });
+  assert.equal(await live(id), 1);
+  assert.equal((await listed(there, id)).folder, folder);
+  await turn(there, id, 'recall');
+});
+
 
 test('a phone carries a chat to another machine though every first answer is lost, and it goes on there', { skip, timeout: 120000 }, async (t) => {
   const { here, there, move, live } = await pair(t);
@@ -318,9 +346,9 @@ test('at 390 px a phone sends a chat to a linked machine: cancelled, paused, con
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(here.origin + '/next/#chat=' + id);
   await page.getByText('echo:hello', { exact: true }).waitFor({ timeout: 30000 });
-  const openDialog = async () => {
+  const openDialog = async (title = 'Plan the garden') => {
     await page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
-    const row = page.locator('[data-slot="sidebar-thread"]', { hasText: 'Plan the garden' });
+    const row = page.locator('[data-slot="sidebar-thread"]', { hasText: title });
     await row.locator('[data-slot="thread-machine"]').waitFor({ timeout: 20000 }); // the other machine is connected
     await row.click({ button: 'right' });
     await page.locator('[data-slot="chat-carry"]').click();
@@ -371,4 +399,36 @@ test('at 390 px a phone sends a chat to a linked machine: cancelled, paused, con
   assert.equal(await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Plan the garden' }).count(), 1, 'one row for the chat');
   await both(page, 'phone-carry-moved');
   assert.deepEqual(errors, []);
+
+  // The linked move can review a wide destination but cannot choose a different landing path.
+  const empty = (await here.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const pick = { path: '/', chat: empty };
+  const checked = await here.desk('/chat-folder', 'POST', { ...pick, check: true });
+  assert.equal(checked.status, 200, checked.text);
+  const grant = await here.desk('/chat-folder', 'POST', { ...pick, token: checked.body.token });
+  assert.equal(grant.status, 200, grant.text);
+  const wide = await here.desk('/chat', 'POST', { provider: 'claude', folder: '/', replaces: empty });
+  assert.equal(wide.status, 201, wide.text);
+  const wideId = wide.body.conversation;
+  await turn(here, wideId, 'wide check');
+  await here.desk(`/chat/${wideId}/rename`, 'POST', { title: 'Wide warning example' });
+  // The previous scenario ended on the other machine's chat. Reload so this view starts on the source again.
+  await page.goto(here.origin + '/next/#chat=' + wideId);
+  await page.reload();
+  await openDialog('Wide warning example');
+  await send.click();
+  const warning = page.locator('[data-slot="move-folder-review"]');
+  await warning.getByRole('heading', { name: /^Open all of \/ on .+\?$/ }).waitFor({ timeout: 20000 });
+  await warning.getByText(/The agent works in this whole drive.*keys and saved logins/).waitFor();
+  assert.equal(await warning.getByRole('button', { name: 'Open whole drive', exact: true }).count(), 1);
+  assert.equal(await warning.getByRole('button', { name: 'Cancel', exact: true }).evaluate(el => el === document.activeElement), true);
+  assert.deepEqual(await sticksOut(page, '[data-slot="move-folder-review"]'), []);
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await shot(page, 'o787-linked-wide-phone-dark');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await shot(page, 'o787-linked-wide-desktop-dark');
+  await warning.getByRole('button', { name: 'Choose a folder instead', exact: true }).click();
+  await page.getByText('The chat stays here. Use Send to remote on desktop to choose a different destination folder.').first().waitFor();
+  assert.equal((await listed(here, wideId)).state, 'stopped');
+  assert.equal(await listed(there, wideId), undefined);
 });

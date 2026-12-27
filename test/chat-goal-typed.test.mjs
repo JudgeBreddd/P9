@@ -147,7 +147,7 @@ test('O310: a typed /goal with a parked note waiting: the note goes first in a t
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Target' });
   const now = async () => (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
   await until(instance, (e) => e.conversation === made.chat && e.type === 'turn-end', 0);
@@ -171,7 +171,7 @@ test('O310: a typed /goal after another chat cut the turn: the cut line goes fir
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'slow', title: 'Worker' });
   const dir = path.resolve(instance.workspace, made.folder ?? '.');
   fs.writeFileSync(path.join(dir, 'log-prompts'), '');

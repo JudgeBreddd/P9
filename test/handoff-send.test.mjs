@@ -9,8 +9,7 @@ import { start, call, events, agent } from './delegate-helpers.mjs';
 test('hand-off: an agent\'s send_chat to a handed-off chat is refused; a take-back that fails a check leaves it handed off', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   fs.writeFileSync(path.join(instance.workspace, 'uuid-sessions'), ''); // Hand off takes only Claude-shaped session IDs
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'hello' }); // an agent sends only to its own workers
   const id = made.chat;
   assert.ok(id, JSON.stringify(made));

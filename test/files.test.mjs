@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile as diskRead, symlink, link, mkdir, chmod, unlink, readdir, rename, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -8,6 +9,22 @@ import { readFile, guardedSave, createFile, hash, quietFfi, guardFolders, deskto
 import { archiveWords } from '../apps/web/src/k9/folder-archive.mjs';
 import { open } from 'node:fs/promises';
 import { fixture, externalEdit, daemon, authenticated, http } from './helpers.mjs';
+
+test('an opened ancestor still applies the workspace file filter', async (t) => {
+  const { directory } = await fixture(t);
+  const root = await realpath(directory);
+  const workspace = path.join(root, 'work');
+  const opened = { opened: true, workspace };
+  await mkdir(workspace);
+  await writeFile(path.join(workspace, '.env.example'), 'sample');
+  await writeFile(path.join(workspace, 'note.txt'), 'note');
+  await writeFile(path.join(root, '.env.example'), 'outside');
+
+  assert.deepEqual((await listDirectory(root, 'work', opened)).map((entry) => entry.name), ['note.txt']);
+  await assert.rejects(readFile(root, 'work/.env.example', opened), { message: 'locked-path' });
+  await assert.rejects(createFile(root, 'work/.env.other', 'sample', opened), { message: 'locked-path' });
+  assert.equal((await readFile(root, '.env.example', opened)).content, 'outside');
+});
 
 test('initial unreadable target keeps a durable draft and returns API 403 without disk content', async (t) => {
   const instance = await daemon(t);
@@ -434,4 +451,43 @@ test('archive move: when the file comes back under a fresh name, the board says 
   const r = archiveWords({ status: 404, body: { error: 'not-found', movedBack: 'x (moved back 1a2b3c4d).md' } }, 'x.md', '_archive');
   assert.equal(r.ok, false);
   assert.match(r.text, /back in the list as x \(moved back 1a2b3c4d\)\.md/);
+});
+
+test('wide folder views hide browser profiles and KDE wallets while listing neighboring apps', async (t) => {
+  const { directory } = await fixture(t);
+  const root = await realpath(directory);
+  t.mock.method(os, 'homedir', () => root);
+  const wide = { wide: true, opened: true };
+  const data = process.env.XDG_DATA_HOME;
+  process.env.XDG_DATA_HOME = path.join(root, 'xdg-data');
+  t.after(() => { if (data === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = data; });
+  const profiles = ['snap/chromium', '.librewolf', '.thunderbird', 'xdg-data/keyrings', 'snap/firefox', '.var/app/org.mozilla.firefox', '.var/app/com.vivaldi.Vivaldi',
+    '.config/vivaldi', 'AppData/Local/Vivaldi', 'Library/Application Support/Vivaldi', '.local/share/kwalletd'];
+  for (const profile of profiles) {
+    await mkdir(path.join(root, profile), { recursive: true });
+    await writeFile(path.join(root, profile, 'sample.txt'), 'synthetic profile');
+    await assert.rejects(readFile(root, profile + '/sample.txt', wide), { message: 'locked-path' });
+  }
+  await mkdir(path.join(root, '.var/app/org.example.Notes'));
+  assert.deepEqual((await listDirectory(root, '.var/app', wide)).map(({ name }) => name), ['org.example.Notes']);
+});
+
+test('wide folder listings resolve credential paths once per walk and see a new alias next time', async (t) => {
+  const { directory } = await fixture(t);
+  const root = await realpath(directory);
+  t.mock.method(os, 'homedir', () => root);
+  await Promise.all(['one', 'two', 'three'].map((name) => mkdir(path.join(root, name))));
+  await writeFile(path.join(root, 'one', 'sample.txt'), 'synthetic profile');
+  const resolve = t.mock.method(realpathSync, 'native');
+  const check = { wide: true, opened: true };
+  const target = path.join(root, '.librewolf');
+  const resolutions = () => resolve.mock.calls.filter(({ arguments: args }) => args[0] === target).length;
+
+  const names = async () => (await listDirectory(root, '', check)).map(({ name }) => name);
+  assert.ok((await names()).includes('one'));
+  assert.equal(resolutions(), 1);
+  await symlink(path.join(root, 'one'), target, 'junction');
+  assert.ok(!(await names()).includes('one'));
+  assert.equal(resolutions(), 2);
+  await assert.rejects(readFile(root, 'one/sample.txt', check), { message: 'locked-path' });
 });

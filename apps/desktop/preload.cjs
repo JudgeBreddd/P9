@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   devView: (bounds) => ipcRenderer.invoke('p9:dev-view', bounds),
   devStill: () => ipcRenderer.invoke('p9:dev-still'),
   devOpenChat: (chat) => ipcRenderer.invoke('p9:dev-open-chat', chat),
+  devFolderTrust: (...args) => ipcRenderer.invoke('p9:dev-folder-trust', ...args),
   onDevFiles: (callback) => { ipcRenderer.on('p9:dev-files', (_event, state) => callback(state)); },
   onToChat: (callback) => { ipcRenderer.on('p9:to-chat', (_event, item) => callback(item)); },
   preview: (p) => ipcRenderer.invoke('p9:preview', p),
@@ -54,7 +55,7 @@ contextBridge.exposeInMainWorld('p9', Object.freeze({
   cancelMove: (id) => ipcRenderer.invoke('p9:move-cancel', id),
   onMove: (callback) => { ipcRenderer.on('p9:move', (_event, move) => callback(move)); },
   // Send files: a workspace folder ('' is all of it). U4: a chat's full path, and to, where it goes on the remote once picked.
-  xferPlan: (folder, to) => to === undefined ? ipcRenderer.invoke('p9:xfer', 'plan', folder) : ipcRenderer.invoke('p9:xfer', 'plan', folder, to),
+  xferPlan: (folder, to, chat) => ipcRenderer.invoke('p9:xfer', 'plan', folder, to ?? null, chat ?? null),
   xferFolders: (kind, at) => ipcRenderer.invoke('p9:xfer', 'folders', kind, at), // U4: the remote picker's walk, kind 'folders' or 'list'
   xferRun: (id, choice, deleteToo) => ipcRenderer.invoke('p9:xfer', 'run', id, choice, deleteToo),
   onXfer: (callback) => { ipcRenderer.on('p9:xfer', (_event, progress) => callback(progress)); },

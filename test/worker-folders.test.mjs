@@ -409,7 +409,7 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: insta
   .then((result) => ({ ...result, body: result.text ? JSON.parse(result.text) : null }));
 async function agent(t, instance) {
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
-  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp' });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', mode: 'Auto' });
   let after = 0, hit;
   for (let i = 0; i < 40 && !hit; i += 1) {
     const { body } = await call(instance, `/chat/events?after=${after}&wait=2000`);

@@ -6,6 +6,7 @@
 // own started where (link_workers) and the last piece of news it delivered (link_seen). News is delivered, then its number
 // is stored, then the next poll tells the other side: a stop in between delivers again, never loses it.
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { FRONT_NAME } from './agents.mjs';
 import { LINK_ROUNDS } from './links.mjs';
 import { quote } from './macro-tools.mjs';
@@ -110,7 +111,6 @@ export function createLinkChats({ db, chat, links, d }) {
     const tier = mode === undefined ? undefined : d.runsIn(target.provider, mode);
     return tier === undefined || tier > ceiling ? { error: 'mode-escalation', detail: 'That machine offers no mode for it that is not wider than yours.' } : { mode };
   };
-  const last = (id) => { const info = chat.info(id); return { ...info, mode: info.mode ?? chat.lastMode?.(id) ?? null }; };
 
   // May this link act on that chat? tasks: only on a worker the asking chat started. full: on any chat here.
   function mayAct(peer, body, level = links.levelOf(peer.machine_id)) {
@@ -136,7 +136,20 @@ export function createLinkChats({ db, chat, links, d }) {
     return Promise.race([jobs.get(key), pause(HOLD_MS).then(() => ({ pending: true }))]);
   }
 
+  const approvedFolders = new Map();
+  async function workerFolder(peer, folder) {
+    const level = links.levelOf(peer.machine_id);
+    if (!level || level === 'read') return { error: 'link-read-only' };
+    if (chat.lock().on) return locked;
+    if (!str(folder, 4096) || folder.includes('\0')) return { error: 'request-refused' };
+    const name = path.isAbsolute(folder) ? chat.workspaceFolderName(folder) : folder;
+    if (!path.isAbsolute(name)) return { folder: name };
+    const target = await chat.outsideFolder(name);
+    return target ? { folder: target.folder, outside: target } : { error: 'folder-refused', detail: 'Choose an existing folder outside P9’s private data.' };
+  }
+
   async function openHere(peer, body) {
+    if (body.chatSafety !== 1) return { error: 'machine-too-old', detail: 'Update the linked parent machine before starting its worker.' };
     const machine = peer.machine_id;
     const had = one('SELECT * FROM link_children WHERE machine = ? AND req = ?', machine, body.req);
     if (had) return had.chat && had.sent ? { chat: had.chat, title: chat.info(had.chat)?.title, state: d.stateOf(chat.info(had.chat) ?? { state: 'stopped' }) } : { error: 'chat-not-sendable', ...(had.chat && { chat: had.chat }), detail: 'It was not started.' };
@@ -166,12 +179,20 @@ export function createLinkChats({ db, chat, links, d }) {
     if (args.effort !== undefined && !picked.effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet on that machine; leave effort out.' };
     // The mode the parent's machine picked, held here to the tier it has there and to the parent's own: the two machines'
     // lists of modes may differ. One the parent named is refused above that; one it did not name comes down.
-    const limit = Math.min(body.ceiling, body.tier ?? body.ceiling), over = (m) => { const t = d.runsIn(picked.provider, m); return t === undefined || t > limit; };
+    const live = await links.chats(machine, { op: 'parent-tier', req: body.req, parent: body.parent }).catch(() => null);
+    if (!Number.isInteger(live?.tier) || live.tier < 0 || live.tier > 4)
+      return { error: 'parent-mode-unknown', detail: 'Reconnect the parent machine and start the worker again.' };
+    const limit = Math.min(body.ceiling, body.tier ?? body.ceiling, live.tier), over = (m) => { const t = d.runsIn(picked.provider, m); return t === undefined || t > limit; };
     let mode = args.mode;
     if (mode === undefined || (!body.named && over(mode))) mode = d.under(picked.provider, limit);
     const tier = mode === undefined ? undefined : d.runsIn(picked.provider, mode);
     if (tier === undefined) return { error: 'request-refused', detail: 'mode: that machine does not offer it.' };
     if (tier > limit) return { error: 'mode-escalation', detail: 'A worker is never wider than you, and that mode is wider on that machine than on yours.' };
+    const target = args.folder === undefined ? null : await workerFolder(peer, args.folder);
+    if (target?.error) return target;
+    if (target?.outside && (live.folder?.folder !== target.folder
+      || JSON.stringify(live.folder?.identity) !== JSON.stringify(target.outside.identity)))
+      return { error: 'folder-refused', detail: 'The worker folder changed. Choose the folder again on the destination.' };
     const again = gate() ?? crowded(machine);
     if (again) return again;
     const title = clean(args.title ?? args.text.trim().split('\n')[0].slice(0, 60)), from = senderOf(machine, body);
@@ -179,10 +200,10 @@ export function createLinkChats({ db, chat, links, d }) {
     run('INSERT INTO link_children (machine, req, parent, parent_title, depth, created) VALUES (?, ?, ?, ?, ?, ?)', machine, body.req, body.parent, clean(body.parentTitle), body.depth, Date.now());
     const undo = () => run('DELETE FROM link_children WHERE machine = ? AND req = ?', machine, body.req);
     let made;
-    try { made = await chat.create({ provider: picked.provider, title, ...(args.folder !== undefined && { folder: args.folder }) }, undefined, { far: { machine, chat: body.parent } }); } catch (error) { undo(); throw error; }
+    try { made = await chat.create({ provider: picked.provider, title, ...(target && { folder: target.folder }) }, undefined, { far: { machine, chat: body.parent }, ceiling: limit, outside: target?.outside }); } catch (error) { undo(); throw error; }
     if (made.status !== 201) { undo(); return { error: args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' }; }
     if (!run('UPDATE link_children SET chat = ? WHERE machine = ? AND req = ?', made.conversation, machine, body.req).changes) return { error: 'machine-not-linked' }; // unlinked meanwhile: the chat is the user's, never prompted
-    chat.startNote(made.conversation, `[P9: you were started by the chat "${clean(body.parentTitle)}" (chat ${body.parent}) on the linked machine ${clean(peer.name)}. send_chat to that chat id reaches it, also when that machine is off: it is kept here until it is back. It reads your reply when your turn ends. Its files are on its machine, not here.]\n\n`);
+    chat.startNote(made.conversation, `[P9: you were started by the chat "${clean(body.parentTitle)}" (chat ${body.parent}) on the linked machine ${clean(peer.name)}. send_chat to that chat id reaches it when that machine is online. It reads your reply when your turn ends. Its files are on its machine, not here.]\n\n`);
     const { model, effort, effortId } = picked;
     const sent = await chat.prompt(made.conversation, { text: args.text, mode, ...(model && { model }), ...(effort && effortId && { config: { [effortId]: effort } }) }, undefined, from);
     if (sent.status !== 202) return { error: sent.error ?? 'chat-not-sendable', chat: made.conversation, detail: 'The chat was made, but the message was not sent; send_chat can try again.' };
@@ -196,7 +217,7 @@ export function createLinkChats({ db, chat, links, d }) {
     if (may.error) return may;
     if (chat.lock().on) return locked;
     if (!str(body.text, TEXT) || !Number.isSafeInteger(body.ceiling) || !['auto', 'steer', 'queue', 'now', 'note'].includes(body.when ?? 'auto')) return { error: 'request-refused' };
-    const target = last(body.chat), from = senderOf(peer.machine_id, body);
+    const target = { ...chat.info(body.chat), mode: chat.ownModeName(body.chat) }, from = senderOf(peer.machine_id, body);
     if (d.shelved(body.chat)) return { error: 'chat-archived', detail: 'It is archived. Bring it back first: archive_chat with archived: false.' };
     if (body.when === 'note') {
       if (body.text.length > d.NOTE_MAX) return { error: 'request-refused', detail: `A note is at most ${d.NOTE_MAX} characters.` };
@@ -308,7 +329,16 @@ export function createLinkChats({ db, chat, links, d }) {
     if (!body || typeof body !== 'object') return { error: 'request-refused' };
     if (['open', 'send', 'stop', 'archive', 'answer'].includes(body.op) && !ID.test(body.parent ?? '')) return { error: 'request-refused' };
     switch (body.op) {
-      case 'hello': return { level: links.levelOf(peer.machine_id), workers: chat.delegation().start !== 'off', lock: Boolean(chat.lock().on) };
+      case 'hello': return { level: links.levelOf(peer.machine_id), workers: chat.delegation().start !== 'off', lock: Boolean(chat.lock().on), chatSafety: 1 };
+      case 'worker-folder': return workerFolder(peer, body.folder);
+      case 'parent-tier': {
+        const worker = ID.test(body.req ?? '') && one('SELECT * FROM link_workers WHERE machine = ? AND req = ?', peer.machine_id, body.req);
+        if (!worker || worker.archived || worker.stopping || worker.parent !== body.parent || worker.chat && worker.chat !== body.chat)
+          return { error: 'link-not-yours' };
+        const parent = await chat.actionParent(worker.parent);
+        const tier = chat.providerCeiling(worker.parent, parent), approved = approvedFolders.get(body.req);
+        return { tier, toolTier: chat.providerCeiling(worker.parent, parent, true), ...(approved && approved.current() && approved.tier <= chat.actionTier(worker.parent, parent) && { folder: approved.folder }) };
+      }
       case 'list': return listHere(peer);
       case 'read': return ID.test(body.chat ?? '') && chat.info(body.chat) && !chat.hidden?.(body.chat) ? d.readPage(body.chat, body) : { error: 'chat-not-found' };
       case 'state': return stateHere(peer, body);
@@ -344,11 +374,14 @@ export function createLinkChats({ db, chat, links, d }) {
   function toParent(caller, args) {
     const child = childOf(caller);
     if (!child || child.parent !== args.chat) return null;
+    return sendParent(caller, child, args);
+  }
+  async function sendParent(caller, child, args) {
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
-    const note = args.when === 'note', me = last(caller), tier = d.tierOf(me.provider, me.mode);
+    const note = args.when === 'note', tier = await chat.sendCeiling(caller);
     const most = note ? d.NOTE_MAX : 50_000;
     if (!str(args.text, most) || chat.quoted(args.text).length > TEXT) return { error: 'request-refused', detail: `A ${note ? 'note' : 'message'} to a chat on another machine is at most ${most} characters.` };
-    if (tier === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
+    if (tier === 0 && !note) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
     put(child, note ? 'note' : 'message', { text: args.text, tier });
     return { chat: args.chat, machine: nameOf(child.machine), sent: 'kept here until ' + nameOf(child.machine) + ' has it; it asks for news about every 10 s while it is on' };
   }
@@ -405,12 +438,15 @@ export function createLinkChats({ db, chat, links, d }) {
     };
     const stop = stops.get(caller), same = await existing();
     if (same) return same;
-    return d.startFar(caller, args, signal, { name, started: workersOf(caller).length > 0, start: async ({ me, provider, mode, ceiling, depth, title, text }) => {
-      // Asked before anything is kept or sent: a machine that is off or too old gets nothing, and nothing starts elsewhere.
-      const there = await links.chats(machine, { op: 'hello' });
-      if (there.error) return said(machine, there);
-      if (there.level === 'read') return said(machine, { error: 'link-read-only' });
-      if (there.lock) return { ...locked, machine: name };
+    const there = await links.chats(machine, { op: 'hello' });
+    if (there.error) return said(machine, there);
+    if (there.level === 'read') return said(machine, { error: 'link-read-only' });
+    if (there.lock) return { ...locked, machine: name };
+    if (there.chatSafety !== 1) return said(machine, { error: 'machine-too-old' });
+    const target = args.folder === undefined ? null : await links.chats(machine, { op: 'worker-folder', folder: args.folder });
+    if (target?.error) return said(machine, target);
+    if (signal?.aborted || stops.get(caller) !== stop) return { error: 'cancelled' };
+    return d.startFar(caller, args, signal, { name, target, scope: 'worker:' + machine, started: workersOf(caller).length > 0, start: async ({ me, provider, mode, ceiling, depth, title, text, approvalTier }) => {
       while (keyed()) { const other = await existing(); if (other) return other; }
       const still = d.stillFar(caller, args, { provider, mode }); // no wait from here to the row
       if (still.error) return still;
@@ -418,8 +454,14 @@ export function createLinkChats({ db, chat, links, d }) {
       const req = randomUUID();
       run("INSERT INTO link_workers (machine, req, parent, key, title, provider, state, created) VALUES (?, ?, ?, ?, ?, ?, 'starting', ?)", machine, req, caller, args.key ?? null, title, provider, Date.now());
       const pick = (keys, from) => Object.fromEntries(keys.filter((k) => from[k] !== undefined && from[k] !== null).map((k) => [k, from[k]]));
-      const made = await change(machine, { op: 'open', req, ...asking(caller), ceiling: Math.min(ceiling, still.ceiling), tier: d.runsIn(provider, mode), depth: depth + 1, named: args.mode !== undefined,
-        me: pick(['provider', 'model', 'effort'], me), args: { ...pick(['provider', 'model', 'effort', 'folder'], args), text, title, mode } }, signal);
+      if (target?.outside) approvedFolders.set(req, { tier: approvalTier, folder: target.outside, current: chat.actionAuthority(caller) });
+      let made;
+      try {
+        made = await change(machine, { op: 'open', chatSafety: 1, req, ...asking(caller), ceiling: Math.min(ceiling, still.ceiling), tier: d.runsIn(provider, mode), depth: depth + 1, named: args.mode !== undefined,
+          me: pick(['provider', 'model', 'effort'], me), args: { ...pick(['provider', 'model', 'effort', 'folder'], args), text, title, mode } }, signal);
+      } finally {
+        approvedFolders.delete(req);
+      }
       if (made.chat) run('UPDATE link_workers SET chat = ?, title = ?, provider = ?, state = ? WHERE machine = ? AND req = ?', made.chat, clean(made.title ?? title), word(made.provider ?? provider), made.error ? 'idle' : 'working', machine, req);
       else if (!['machine-unreachable', 'still-working'].includes(made.error)) run('DELETE FROM link_workers WHERE machine = ? AND req = ?', machine, req);
       if (made.chat && !made.error && chat.front(caller)) chat.ledger(caller, (l) => { l.workers[made.chat] = { title: clean(title), status: 'started', open: true, at: Date.now() }; });
@@ -453,8 +495,8 @@ export function createLinkChats({ db, chat, links, d }) {
     const base = { op, chat: args.chat, ...asking(caller) };
     if (op === 'send') {
       if (['provider', 'model', 'effort', 'key', 'replaces'].some((k) => args[k] !== undefined)) return { error: 'request-refused', detail: 'A message to another machine takes chat, text and when only.' };
-      const me = last(caller), ceiling = d.tierOf(me.provider, me.mode);
-      if (ceiling === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
+      const ceiling = await chat.sendCeiling(caller);
+      if (ceiling === 0 && args.when !== 'note') return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
       const worker = workerOf(args.chat), mine = worker?.parent === caller && args.when !== 'note';
       const place = mine && worker.state === 'stopped' ? d.take(caller) : null; // started again, it takes a place as a new one does
       if (place?.error) return place;
@@ -583,7 +625,7 @@ export function createLinkChats({ db, chat, links, d }) {
       } catch {}
       return (await chat.note(parent.id, said, 'p9')).status === 202;
     }
-    const target = last(parent.id), tier = Number.isSafeInteger(item.tier) ? item.tier : -1, mode = fit(target, tier);
+    const target = { ...chat.info(parent.id), mode: chat.ownModeName(parent.id) }, tier = Number.isSafeInteger(item.tier) ? item.tier : -1, mode = fit(target, tier);
     if (item.kind === 'message' && !mode.error && d.up(parent.id) && !(d.stateOf(target) === 'working' && !(d.tierOf(target.provider, target.mode) <= tier))
       && (await chat.prompt(parent.id, { text, mode: mode.mode }, undefined, from)).status === 202) return true;
     return (await chat.note(parent.id, text, from)).status === 202;
@@ -671,8 +713,22 @@ export function createLinkChats({ db, chat, links, d }) {
   }
   const soon = () => { setTimeout(() => { for (const machine of machines('')) void poll(machine).catch(() => {}); }, 1000).unref?.(); };
 
+  async function checkParent(id) {
+    const child = childOf(id);
+    if (!child || !['tasks', 'full'].includes(links.levelOf(child.machine))) return null;
+    const got = await links.chats(child.machine, { op: 'parent-tier', req: child.req, chat: id, parent: child.parent }).catch(() => null);
+    return Number.isInteger(got?.tier) && got.tier >= 0 && got.tier <= 4
+      ? { id, machine: child.machine, req: child.req, tier: got.tier,
+        toolTier: Number.isInteger(got.toolTier) && got.toolTier >= 0 ? Math.min(got.tier, got.toolTier) : got.tier } : null;
+  }
+  function parentTier(id, grant, tools = false) {
+    const now = childOf(id);
+    return now?.machine === grant.machine && now?.req === grant.req && ['tasks', 'full'].includes(links.levelOf(now.machine))
+      ? (tools ? grant.toolTier ?? grant.tier : grant.tier) : 0;
+  }
+
   return {
-    serve, route, tick, childOf, workerOf, workersOf, running, nameOf, near, stopped, word: heard, limitNews,
+    serve, route, tick, childOf, checkParent, parentTier, workerOf, workersOf, running, nameOf, near, stopped, word: heard, limitNews,
     // The name a far sender goes by in the chat it wrote to.
     titleOf: (from) => {
       const [, machine, id] = String(from).split(':');

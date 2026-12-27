@@ -81,14 +81,13 @@ test('save_reply copies the newest finished reply to a new file in the caller’
 
 test('save_reply writes to a worker worktree and a back lane’s own temp folder', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
   const repo = path.join(instance.workspace, 'repo');
   fs.mkdirSync(repo);
   const git = (...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: repo });
   git('init', '-q', '-b', 'main');
   git('commit', '-qm', 'Initial commit', '--allow-empty');
 
-  const front = await agent(t, instance, { front: true });
+  const front = await agent(t, instance, { front: true, mode: 'Auto' });
   const worker = await front.tool('open_chat', { text: 'prepare', folder: 'repo', worktree: true, key: 'builder' });
   assert.ok(worker.chat, JSON.stringify(worker));
   await front.done(worker.chat);

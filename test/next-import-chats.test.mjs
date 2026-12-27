@@ -177,6 +177,26 @@ test('Not now, on a phone too, is asked once; nothing to bring in and the open s
   await phone.page.getByRole('button', { name: 'Settings', exact: true }).click();
   await part(phone.page).getByRole('button', { name: 'Bring them in' }).click();
   await part(phone.page).getByText('6 chats brought in.').waitFor({ timeout: 30000 });
+  assert.equal(await phone.page.locator('[data-slot="remote-folders"]').count(), 0);
   await part(phone.page).getByRole('button', { name: 'Show folders' }).click();
   await part(phone.page).scrollIntoViewIfNeeded(); await shot(phone.page, 'import-settings-phone');
+});
+
+test('Settings checks for newer chats and reuses an approved outside project', { timeout: 180000 }, async (t) => {
+  const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home')]);
+  const made = await m.peer.desk('/projects', 'POST', { name: 'Garden', work: { kind: 'linked', folder: m.away } });
+  assert.equal(made.status, 201);
+  const { page, errors } = await desktop(browser, server, m.peer);
+  await question(page).getByRole('button', { name: 'Not now' }).click({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await part(page).getByRole('button', { name: 'Bring them in' }).click();
+  await part(page).getByText('6 chats brought in.').waitFor({ timeout: 30000 });
+  m.old.codex(m.away, ['Plan the pond', { agent: 'Lilies.' }, 'Thanks']);
+  await part(page).getByRole('button', { name: 'Check for new ones' }).click();
+  await part(page).getByText('1 chat brought in.').waitFor({ timeout: 30000 });
+  const garden = (await m.list()).filter((chat) => chat.folder === m.away);
+  assert.equal(garden.length, 4);
+  assert.ok(garden.every((chat) => chat.project === made.body.project.id));
+  assert.equal(await page.locator('[data-slot="remote-folders"]').count(), 0);
+  assert.deepEqual(errors, []);
 });

@@ -9,13 +9,14 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { startPeer, restartPeer, linkPeers } from './link-peers.mjs';
-import { agent, connect, call, until, rows, events, pause } from './delegate-helpers.mjs';
+import { agent as connectAgent, connect, call, until, rows, events, pause } from './delegate-helpers.mjs';
 import { ledgerPath, passkeyDevice, enrollDevice, stopChild } from './helpers.mjs';
 
 const FAST = { agents: true };
+const agent = (t, instance, more) => connectAgent(t, instance, { mode: 'Bypass permissions', ...more });
 async function pair(t, options = FAST) {
   const [a, b] = await Promise.all([startPeer(t, 'alpha', null, options), startPeer(t, 'bravo', null, options)]);
-  // Unrestricted on both: starting a worker does not stop to ask. The names are the ones the link tells.
+  // The names are the ones the link tells. Chat modes are chosen when the test starts the agent.
   for (const [peer, name] of [[a, 'Alpha'], [b, 'Bravo']]) {
     assert.equal((await peer.desk('/file-protection', 'POST', { on: false })).status, 200);
     assert.equal((await peer.desk('/machine', 'POST', { name })).status, 200);
@@ -78,31 +79,48 @@ test('a worker on a linked machine: started by name, read, messaged, and its end
   assert.equal((await p.tool('list_chats')).onMachines, undefined);
 });
 
+test('Auto confirms a wide worker folder on its destination and remembers that folder', async (t) => {
+  const { a, b } = await pair(t);
+  const parent = await agent(t, a, { mode: 'Auto' });
+  const args = { machine: 'Bravo', folder: b.directory, text: 'mcp' };
+  const start = parent.tool('open_chat', args);
+  const { hit } = await until(a, (event) => event.conversation === parent.conversation
+    && event.type === 'approval' && event.data.toolCall?.title.includes('Open all of'));
+  assert.ok(hit.data.toolCall.title.includes(b.directory));
+  assert.ok(hit.data.toolCall.title.includes('Bravo'));
+  assert.equal((await rows(b)).length, 0);
+  const answer = await call(a, '/chat/' + parent.conversation + '/answer', 'POST',
+    { request: hit.data.request, answer: { optionId: 'allow' } });
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  const first = await start;
+  assert.equal(first.folder, b.directory, JSON.stringify(first));
+  await parent.done(first.chat);
+  const second = await parent.tool('open_chat', args);
+  assert.equal(second.folder, b.directory, JSON.stringify(second));
+  await parent.done(second.chat);
+});
+
 test('the worker never runs in a wider mode than its parent', async (t) => {
   const { a, b } = await pair(t);
-  const p = await agent(t, a);
-  await call(a, `/chat/${p.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
-  await until(a, (e) => e.conversation === p.conversation && e.data?.content?.text === 'mode:plan');
-  assert.equal((await p.tool('open_chat', { machine: 'Bravo', text: 'mode', mode: 'Auto' })).error, 'mode-escalation');
+  const p = await agent(t, a, { mode: 'Auto' });
+  assert.equal((await p.tool('open_chat', { machine: 'Bravo', text: 'mode', mode: 'Bypass permissions' })).error, 'mode-escalation');
   assert.equal((await rows(b)).length, 0);
   const made = await p.tool('open_chat', { machine: 'Bravo', text: 'mode' });
   assert.ok(made.chat && !made.error, JSON.stringify(made));
   await p.done(made.chat);
-  assert.match(await seen(b, made.chat), /mode:plan/);
-  // The user widens the worker by hand; a message from its Plan parent brings that turn down to Plan again.
-  await call(b, `/chat/${made.chat}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
-  await until(b, (e) => e.conversation === made.chat && e.data?.content?.text === 'mode:auto');
-  await p.done(made.chat);
-  const before = times(await seen(b, made.chat), 'mode:plan');
-  const sent = await p.tool('send_chat', { chat: made.chat, text: 'mode' });
-  assert.ok(!sent.error, JSON.stringify(sent));
-  await p.done(made.chat);
-  assert.ok(times(await seen(b, made.chat), 'mode:plan') > before, 'that turn ran in Plan');
+  assert.match(await seen(b, made.chat), /mode:auto/);
+  const before = times(await seen(b, made.chat), 'mode:bypassPermissions');
+  const wider = await call(b, `/chat/${made.chat}/prompt`, 'POST', { text: 'mode', mode: 'Bypass permissions' });
+  if (wider.status < 400) await until(b, (e) => e.conversation === made.chat && e.type === 'error');
+  assert.equal(times(await seen(b, made.chat), 'mode:bypassPermissions'), before);
+  await call(a, `/chat/${p.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
+  await until(a, (e) => e.conversation === p.conversation && e.data?.content?.text === 'mode:plan');
+  assert.equal((await p.tool('open_chat', { machine: 'Bravo', text: 'mode' })).error, 'read-only');
 
-  // Bravo holds the ceiling itself: a mode above it is refused whatever the other machine says it checked.
-  const ask = { op: 'open', req: randomUUID(), parent: p.conversation, parentTitle: 'x', ceiling: 0, depth: 1, named: true, me: { provider: 'claude' }, args: { text: 'x', mode: 'Auto' } };
+  // Bravo verifies the authenticated parent and request before trusting any claimed tier.
+  const ask = { op: 'open', chatSafety: 1, req: randomUUID(), parent: p.conversation, parentTitle: 'x', ceiling: 0, depth: 1, named: true, me: { provider: 'claude' }, args: { text: 'x', mode: 'Auto' } };
   const count = (await rows(b)).length;
-  assert.equal((await forged(a, b, ask)).error, 'mode-escalation');
+  assert.equal((await forged(a, b, ask)).error, 'parent-mode-unknown');
   assert.equal((await forged(a, b, { ...ask, req: randomUUID(), ceiling: undefined })).error, 'request-refused');
   assert.equal((await forged(a, b, { ...ask, req: randomUUID(), depth: 9 })).error, 'too-many-chats');
   assert.equal((await rows(b)).length, count);
@@ -128,7 +146,7 @@ test('levels: tasks reaches only its own workers, read starts nothing, full reac
   assert.equal((await level(b, idA, 'read')).status, 200);
   assert.equal((await linkOf(a)).level, 'tasks', 'the other way is its own setting');
   for (const [tool, args] of [['open_chat', { machine: 'Bravo', text: 'x' }], ['send_chat', { chat: made.chat, text: 'x' }], ['stop_chat', { chat: made.chat }]]) assert.equal((await p.tool(tool, args)).error, 'link-read-only', tool);
-  assert.equal((await forged(a, b, { op: 'open', req: randomUUID(), parent: p.conversation, ceiling: 3, depth: 1, me: { provider: 'claude' }, args: { text: 'x' } })).error, 'link-read-only');
+  assert.equal((await forged(a, b, { op: 'open', chatSafety: 1, req: randomUUID(), parent: p.conversation, ceiling: 3, depth: 1, me: { provider: 'claude' }, args: { text: 'x' } })).error, 'link-read-only');
   assert.ok((await p.tool('read_chat', { chat: made.chat })).messages.length);
 
   assert.equal((await level(b, idA, 'full')).status, 200);
@@ -171,9 +189,9 @@ test('a phone, a linked machine\'s window and an agent cannot raise a link\'s le
 test('a worker\'s approval: the user answers it there at tasks, and at full only after their yes here', async (t) => {
   const { a, b, idA } = await pair(t);
   const p = await agent(t, a);
-  const made = await p.tool('open_chat', { machine: 'Bravo', text: 'hi', title: 'Asker' });
+  const made = await p.tool('open_chat', { machine: 'Bravo', text: 'hi', title: 'Asker', mode: 'Manual' });
   await p.done(made.chat);
-  // Only bravo asks before it acts. Alpha stays Unrestricted: its user is asked all the same before a yes goes to bravo.
+  // The Manual worker asks. The Bypass parent still needs its owner's consent to forward a linked approval.
   assert.equal((await b.desk('/file-protection', 'POST', { on: true })).status, 200);
   const waiting = async (text) => {
     const sent = await p.tool('send_chat', { chat: made.chat, text });
@@ -285,7 +303,7 @@ test('a start whose answer was lost: the worker is found again, and asking again
   assert.equal((await rows(b)).length, count);
 });
 
-test('the parent\'s machine is off while the worker ends and writes: each arrives once when it is back', async (t) => {
+test('an offline parent suspends worker actions and an owner-started turn still reports its end once', async (t) => {
   const { a, b, idA } = await pair(t);
   const p = await agent(t, a);
   const made = await p.tool('open_chat', { machine: 'Bravo', text: 'mcp', title: 'Late one' });
@@ -293,19 +311,30 @@ test('the parent\'s machine is off while the worker ends and writes: each arrive
   const w = await connect(t, b, made.chat);
   await p.done(made.chat);
   await stopChild(a.child);
-  await call(b, `/chat/${made.chat}/prompt`, 'POST', { text: 'title Renamed there' });
-  const kept = await w.tool('send_chat', { chat: p.conversation, text: 'said while alpha was off' });
-  assert.match(kept.sent, /kept here until Alpha has it/);
-  await pause(5000); // past the time an end is held for
+  const url = `/chat/${made.chat}/prompt`;
+  const wider = await call(b, url, 'POST', { text: 'Must wait', mode: 'Manual' });
+  assert.equal(wider.status, 409, JSON.stringify(wider.body));
+  assert.match(wider.body.detail ?? wider.body.message ?? '', /parent.*machine is offline/i);
+  const owner = await call(b, url, 'POST', { text: 'title Renamed there', mode: 'Plan' });
+  assert.equal(owner.status, 202, JSON.stringify(owner.body));
+  const blocked = await w.tool('send_chat', { chat: p.conversation, text: 'said while alpha was off' });
+  assert.equal(blocked.error, 'read-only');
+  await eventually('the worker end is saved while offline', () => {
+    const db = new DatabaseSync(ledgerPath(b), { readOnly: true });
+    const end = db.prepare("SELECT count(*) AS n FROM link_outbox WHERE chat = ? AND kind = 'ended'").get(made.chat);
+    db.close();
+    return end.n > 0;
+  });
   // Bravo stops too: what it keeps is on disk.
   await stopChild(b.child);
   const b2 = await restartPeer(t, b, 'state-b2');
   const a2 = await restartPeer(t, a, 'state-a2');
-  await eventually('the message', async () => (await seen(a2, p.conversation)).includes('said while alpha was off'));
-  await eventually('the end', async () => /\(on Bravo\) ended its turn/.test(await seen(a2, p.conversation)));
+  await eventually('the end', async () => (await seen(a2, p.conversation)).includes('(on Bravo) ended its turn'));
   await eventually('an empty outbox', async () => { const db = new DatabaseSync(ledgerPath(b2), { readOnly: true }); const { n } = db.prepare('SELECT count(*) AS n FROM link_outbox').get(); db.close(); return n === 0; });
   await pause(3000);
-  assert.equal(times(await seen(a2, p.conversation), 'said while alpha was off'), 1);
+  const reported = await seen(a2, p.conversation);
+  assert.equal(times(reported, 'said while alpha was off'), 0);
+  assert.equal(times(reported, '(on Bravo) ended its turn'), 1);
 
   // Unlinked: the link's rows go on both sides, and the chat stays the owner's.
   const idB = (await b2.desk('/machine')).body.id;

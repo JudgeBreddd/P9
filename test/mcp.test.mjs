@@ -51,9 +51,9 @@ async function until(instance, match, after = 0) {
   throw new Error('event-timeout');
 }
 // A chat, the MCP entry its agent was handed, and the SDK client started from exactly that entry.
-async function agent(t, instance, provider = 'claude', project) {
+async function agent(t, instance, provider = 'claude', project, mode) {
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider, ...(project && { project }) });
-  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp' });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', ...(mode && { mode }) });
   const { hit, cursor } = await until(instance, (event) => event.conversation === conversation && event.data?.content?.text?.startsWith('mcp:'));
   const [entry] = JSON.parse(hit.data.content.text.slice(4));
   const client = new Client({ name: 'p9-test', version: '1' });
@@ -66,6 +66,23 @@ async function agent(t, instance, provider = 'claude', project) {
   return { conversation, entry, client, tool, cursor };
 }
 const file = (instance, relative) => readFile(path.join(instance.workspace, relative), 'utf8');
+
+test('Auto runs a Mission script while File protection stays on', async (t) => {
+  const instance = await start(t);
+  const { conversation, tool, cursor } = await agent(t, instance, 'claude', undefined, 'Auto');
+  const result = await tool('run_script', { id: 'mark' }, { timeout: 5000 });
+  assert.deepEqual([result.done, result.code], [true, 0], JSON.stringify(result));
+  assert.equal((await call(instance, '/file-protection')).body.on, true);
+  assert.equal(await file(instance, 'marker'), 'ran');
+  assert.equal((await call(instance, '/chat-safety', 'POST', { keepAsking: true })).body.keepAsking, true);
+  const pending = tool('run_script', { id: 'mark' });
+  const { hit } = await until(instance, (event) => event.conversation === conversation && event.type === 'approval', cursor);
+  assert.deepEqual(hit.data.options.map((item) => item.name), ['Allow once', 'Cancel']);
+  await call(instance, `/chat/${conversation}/answer`, 'POST', { request: hit.data.request, answer: { optionId: 'reject' } });
+  assert.equal((await pending).error, 'not-allowed');
+  await call(instance, '/chat-safety', 'POST', { keepAsking: false });
+  assert.equal((await tool('run_script', { id: 'mark' })).code, 0);
+});
 
 test('MCP: each chat gets its own token; the server answers the SDK client, and a wrong or stopped token gets 401', async (t) => {
   const instance = await start(t);
@@ -142,13 +159,11 @@ test('MCP over HTTP (O316): an agent that takes HTTP MCP gets the loopback URL a
   console.log('PASS MCP over HTTP: loopback ' + url.host + ', SDK client listed and called tools; Origin 403, bad/stopped token 401, tokenless open body 401 unread, GET 405');
 });
 
-test('MCP writes: File protection and the agent lock refuse them; the parser, a stale hash and a clashing ID keep the file', async (t) => {
+test('MCP writes: Accept edits works with File protection on and Agent lock refuses; the parser, a stale hash and a clashing ID keep the file', async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  let { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const before = await file(instance, SETTINGS.registry);
   const record = { id: 'build', title: 'Build', cmd: ['make'] };
-  assert.equal((await tool('add_button', { record })).error, 'registry-read-only');
-  await call(instance, '/file-protection', 'POST', { on: false });
   const typo = await tool('add_button', { record: { ...record, comand: ['x'] } });
   assert.equal(typo.error, 'invalid-record');
   assert.match(typo.detail, /^comand is not a field of this record\. Did you mean cmd\?/);
@@ -156,6 +171,7 @@ test('MCP writes: File protection and the agent lock refuse them; the parser, a 
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.equal((await tool('add_button', { record })).error, 'agent-lock-on');
   await call(instance, '/agent-lock', 'POST', { on: false });
+  ({ tool } = await agent(t, instance, 'claude', undefined, 'Accept edits'));
   assert.equal(await file(instance, SETTINGS.registry), before);
 
   const stale = await tool('add_button', { record, hash: hash('something else') });
@@ -175,7 +191,7 @@ test('MCP writes: File protection and the agent lock refuse them; the parser, a 
   assert.equal((await tool('remove_button', { id: 'build' })).records[0].id, 'build');
   assert.equal((await tool('remove_section', { title: 'Ops' })).action, 'removed');
   assert.deepEqual(JSON.parse(await file(instance, SETTINGS.space)).sections, []);
-  console.log('PASS MCP writes: protection and lock refused, typo and missing cmd named, stale hash and cross-file ID refused, add/remove landed');
+  console.log('PASS MCP writes: Agent lock refused, typo and missing cmd named, stale hash and cross-file ID refused, add/remove landed');
 });
 
 test('MCP run_script and answer_needs_you run only after Allow in the chat; Reject, a cancel and the lock run nothing', async (t) => {
@@ -278,12 +294,10 @@ test('MCP: the phone listener has no MCP server, even for an enrolled phone hold
 
 // ME4: update_* edit a title or icon through the same guarded edit(); the tools reach Claude's and Codex's chats alike.
 for (const provider of ['claude', 'codex']) {
-  test(`MCP update tools (${provider} chat): title and icon change through the guarded edit; bad icons, stale hashes and protection keep the file`, async (t) => {
+  test(`MCP update tools (${provider} chat): title and icon change through the guarded edit; bad icons and stale hashes keep the file`, async (t) => {
     const instance = await start(t);
-    const { tool } = await agent(t, instance, provider);
+    const { tool } = await agent(t, instance, provider, undefined, provider === 'claude' ? 'Accept edits' : 'Workspace access');
     const before = await file(instance, SETTINGS.registry);
-    assert.equal((await tool('update_button', { id: 'hello', icon: '👋' })).error, 'registry-read-only');
-    await call(instance, '/file-protection', 'POST', { on: false });
     const done = await tool('update_button', { id: 'hello', title: 'Say hello', icon: '👋', hash: hash(before) });
     assert.deepEqual([done.isError, done.action, done.record.icon, done.record.title], [false, 'updated', '👋', 'Say hello']);
     const text = await file(instance, SETTINGS.registry);
@@ -348,9 +362,9 @@ for (const provider of ['claude', 'codex']) {
 // AR2 (threat model row 42): pin_card and unpin_card reach Claude's and Codex's chats alike. A card is a chat event, so
 // the ledger replays it in order, and the strip renders the text through md(), which shows HTML as text.
 for (const provider of ['claude', 'codex']) {
-  test(`MCP pin_card (${provider} chat): cards replace by id, the 8 KB cap counts UTF-8 bytes, the lock does not stop them, unpin replays`, async (t) => {
+  test(`MCP pin_card (${provider} chat): cards replace by id, the 8 KB cap counts UTF-8 bytes, the lock stops changes, unpin replays`, async (t) => {
     const instance = await start(t);
-    const { conversation, tool } = await agent(t, instance, provider);
+    const { conversation, tool } = await agent(t, instance, provider, undefined, provider === 'claude' ? 'Accept edits' : 'Workspace access');
     assert.equal((await tool('pin_card', { id: 'todo', kind: 'checklist', text: '- [ ] one' })).pinned, 'todo');
     const hostile = '- [x] one\n\n<img src=x onerror="alert(1)"> <script>alert(2)</script> [link](javascript:alert(3))';
     assert.equal((await tool('pin_card', { id: 'todo', kind: 'checklist', text: hostile })).pinned, 'todo');
@@ -363,11 +377,9 @@ for (const provider of ['claude', 'codex']) {
       assert.notEqual((await tool('pin_card', args)).isError, false, JSON.stringify(args));
     }
     assert.notEqual((await tool('unpin_card', { id: '../x' })).isError, false);
-    // Pinning writes no file, so the agent lock leaves it alone.
-    await call(instance, '/agent-lock', 'POST', { on: true });
-    assert.equal((await tool('pin_card', { id: 'locked', kind: 'table', text: '| a |\n|---|\n| 1 |' })).pinned, 'locked');
-    await call(instance, '/agent-lock', 'POST', { on: false });
     assert.equal((await tool('unpin_card', { id: 'big' })).unpinned, 'big');
+    await call(instance, '/agent-lock', 'POST', { on: true });
+    assert.equal((await tool('pin_card', { id: 'locked', kind: 'table', text: '| a |\n|---|\n| 1 |' })).error, 'agent-lock-on');
     const { hit } = await until(instance, (event) => event.conversation === conversation && event.type === 'unpin');
     assert.deepEqual(hit.data, { id: 'big' });
 
@@ -375,12 +387,12 @@ for (const provider of ['claude', 'codex']) {
     const all = [];
     for (let after = 0, page; (page = (await call(instance, `/chat/events?after=${after}&only=${conversation}`)).body).events.length; after = page.cursor) all.push(...page.events);
     const cards = all.filter((event) => event.type === 'card' || event.type === 'unpin');
-    assert.deepEqual(cards.map((event) => event.type + ':' + event.data.id), ['card:todo', 'card:todo', 'card:big', 'card:wide', 'card:locked', 'unpin:big']);
+    assert.deepEqual(cards.map((event) => event.type + ':' + event.data.id), ['card:todo', 'card:todo', 'card:big', 'card:wide', 'unpin:big']);
     assert.deepEqual(cards[1].data, { id: 'todo', kind: 'checklist', text: hostile });
     const s = { events: [] };
     for (const event of cards) applyCard(s, event.type, event.data);
-    assert.deepEqual([...s.cards.keys()], ['todo', 'wide', 'locked']);
-    console.log(`PASS MCP pin_card (${provider}): replace by id, 8192 bytes in and 8193 (or 4097 x é) refused, bad id/kind/text refused, lock did not stop it, replay dropped the unpinned card`);
+    assert.deepEqual([...s.cards.keys()], ['todo', 'wide']);
+    console.log(`PASS MCP pin_card (${provider}): replace by id, 8192 bytes in and 8193 (or 4097 x é) refused, bad id/kind/text refused, lock refused changes, replay dropped the unpinned card`);
   });
 }
 
@@ -388,7 +400,7 @@ test('BL2: a registry and a space saved with a BOM load and take an edit', async
   const instance = await start(t, '\uFEFF');
   assert.equal((await call(instance, '/mission')).body.scripts.length, 4);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const { tool } = await agent(t, instance);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const added = await tool('add_button', { record: { id: 'build', title: 'Build', cmd: ['make'] } });
   assert.equal(added.isError, false, JSON.stringify(added));
   assert.equal((await tool('update_section', { title: 'Ops', icon: '🛠' })).isError, false);
@@ -419,20 +431,19 @@ test('M1 describe_mission: a tools-only client gets the schema, an example of ev
 });
 
 // Threat model row 69: no space in settings, so the first space write makes an owner-only file beside settings.json.
-test('M1 first space write: makes mission-space.json at mode 600 and names it in settings; never under the lock or File protection', { timeout: 60000 }, async (t) => {
+test('M1 first space write: makes mission-space.json at mode 600 and names it in settings; Agent lock stops creation', { timeout: 60000 }, async (t) => {
   const { space: ignored, ...bare } = SETTINGS;
   const instance = await start(t, '', bare, '.config/p9');
-  const { tool } = await agent(t, instance);
+  let { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const made = path.join(instance.directory, '.config/p9/mission-space.json'), settingsFile = path.join(instance.directory, '.config/p9/settings.json');
   const none = await tool('validate_space');
   assert.equal(none.error, 'no-space-file');
   assert.match(none.detail, /^There is no space file yet\. The first add_section creates .*mission-space\.json/);
   assert.match((await tool('status')).space, /no space file yet/);
-  assert.equal((await tool('add_section', { title: 'Home' })).error, 'registry-read-only');
-  await call(instance, '/file-protection', 'POST', { on: false });
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.equal((await tool('add_section', { title: 'Home' })).error, 'agent-lock-on');
   await call(instance, '/agent-lock', 'POST', { on: false });
+  ({ tool } = await agent(t, instance, 'claude', undefined, 'Accept edits'));
   await assert.rejects(access(made), 'nothing made while refused');
   // Wall 8 (walls table 8): a scratch space is checked on its own, with no Main space file.
   assert.match((await tool('validate_space', { space: 'scratch' })).detail, /No scratch space named scratch yet/);
@@ -451,7 +462,7 @@ test('M1 first space write: makes mission-space.json at mode 600 and names it in
   // An absolute space path is only ever P9's own file name.
   assert.throws(() => parseSettings(JSON.stringify({ ...bare, space: '/etc/other.json' })), /invalid-settings/);
   assert.equal(parseSettings(JSON.stringify({ ...bare, space: made })).space, made);
-  console.log('PASS M1 first write: refused under protection and the lock with nothing made, then ' + made.slice(instance.directory.length) + ' at 600, in settings, kept 600');
+  console.log('PASS M1 first write: Agent lock refused with nothing made, then ' + made.slice(instance.directory.length) + ' at 600, in settings, kept 600');
 });
 
 // Plain words for each broken state of the space file, never a bare parser message.
@@ -478,7 +489,7 @@ test('M1 space errors: a missing, an empty and a broken space file each say what
 // Strict validation: unknown fields named (with a guess), a repeated title or id refused; old files get ids, a copy kept first.
 test('M1 strict space: unknown fields and duplicates come back named; an old file gets ids with every section kept and a backup', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const strict = await tool('validate_space', { text: JSON.stringify({ sections: [{ title: 'Feed', feed: 'x', titel: 'y' }, { title: 'Feed' }, { id: 'same', title: 'One' }, { id: 'same', title: 'Two' }] }) });
   const details = strict.invalid.map((entry) => entry.detail);
   assert.equal(strict.ok, false);
@@ -504,7 +515,7 @@ test('M1 strict space: unknown fields and duplicates come back named; an old fil
 // (order, widgets, frame): checked, documented, set and removed by the tools, and handed to the page.
 test('W-F and shape fields: unknown keys survive a read and MCP writes; order, widgets and frame are checked, documented, settable and reach /mission', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   await call(instance, '/file-protection', 'POST', { on: false });
   const space = JSON.parse(await file(instance, SETTINGS.space));
   space.sections.push({ id: 'rev', title: 'Reviews', mood: 'calm', order: ['cards', 'folders', 'nope'], widgets: ['notifications'],
@@ -554,15 +565,14 @@ test('W-F and shape fields: unknown keys survive a read and MCP writes; order, w
 
 test('M3 set_section_items: data tiles and links go in through the lock and File protection; a javascript: link is refused by name', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  let { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const kinds = (await tool('describe_mission')).items.map((item) => item.item);
   assert.ok(kinds.includes('data') && kinds.includes('links'), kinds.join());
   const tiles = { title: 'Ops', kind: 'data', items: [{ id: 'inbox', title: 'Inbox', script: 'count-inbox' }] };
-  assert.equal((await tool('set_section_items', tiles)).error, 'registry-read-only', 'File protection on');
-  await call(instance, '/file-protection', 'POST', { on: false });
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.equal((await tool('set_section_items', tiles)).error, 'agent-lock-on');
   await call(instance, '/agent-lock', 'POST', { on: false });
+  ({ tool } = await agent(t, instance, 'claude', undefined, 'Accept edits'));
   const evil = await tool('set_section_items', { title: 'Ops', kind: 'links', items: [{ id: 'evil', title: 'Evil', url: 'javascript:alert(1)' }] });
   assert.deepEqual([evil.error, evil.index], ['invalid-item', 0]);
   assert.match(evil.detail, /^url: An http:\/\/ or https:\/\/ address/);
@@ -580,7 +590,7 @@ test('M3 set_section_items: data tiles and links go in through the lock and File
 // a space button keeps its own group and names its section.
 test('W-C and W-J: sections by id, a repeated title both draw, an ambiguous title names the ids; a space button keeps its group', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   await call(instance, '/file-protection', 'POST', { on: false });
   const second = await tool('add_section', { title: 'Ops' });
   assert.deepEqual([second.isError, second.record.id], [false, 'ops-2']);
@@ -604,13 +614,12 @@ test('W-C and W-J: sections by id, a repeated title both draw, an ambiguous titl
 // W-E, W-N, W-O: one patch for any field of a section or record, moves, and no limit tighter than the file's.
 test('W-E patch and move: any section field (unknown kept and named), items whole, records by their table; sections and buttons reorder; no tighter limits', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  let { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const sections = async () => JSON.parse(await file(instance, SETTINGS.space)).sections;
-  assert.equal((await tool('patch_section', { section: 'Ops', set: { text: 'x' } })).error, 'registry-read-only', 'File protection on');
-  await call(instance, '/file-protection', 'POST', { on: false });
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.equal((await tool('patch_section', { section: 'Ops', set: { text: 'x' } })).error, 'agent-lock-on');
   await call(instance, '/agent-lock', 'POST', { on: false });
+  ({ tool } = await agent(t, instance, 'claude', undefined, 'Accept edits'));
   const patched = await tool('patch_section', { section: 'Ops', set: { text: 'Ops text', quick_note: { root: 'vault', path: 'inbox' }, order: ['buttons', 'text'], widgets: ['notifications', 'waiting'],
     data: [{ id: 'tile', title: 'Tile', script: 'mark', frame: false }], mood: 'calm' } });
   assert.deepEqual([patched.isError, patched.action, patched.unknown.map((entry) => entry.detail.split(' ')[0])], [false, 'patched', ['mood']]);
@@ -667,7 +676,7 @@ test('W-E patch and move: any section field (unknown kept and named), items whol
 // protection keeps it in the browser), place_tile moves one tile under the agent's rules, and a bad board is named, never drawn.
 test('a section an agent built with the old Mission UI\'s tiles: a rename or patch takes and drops them; naming one is refused', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   await call(instance, '/file-protection', 'POST', { on: false });
   const space = JSON.parse(await file(instance, SETTINGS.space));
   space.sections.push({ id: 'ideas', title: 'Ideas', widget: 'idea' }, { id: 'run', title: 'Run', widgets: ['sprint', 'waiting', 'edit'] }, { id: 'old', title: 'Old', widgets: ['sprint'] });
@@ -686,13 +695,12 @@ test('a section an agent built with the old Mission UI\'s tiles: a rename or pat
 
 test('#661 Bento board: kept in the space; the desktop saves it, place_tile places one tile, a bad one is named', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  let { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const space = async () => JSON.parse(await file(instance, SETTINGS.space));
   const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } }, hidden: [], sections: [{ id: 's1', name: 'Top', folded: false }] }] };
   const save = (body) => call(instance, '/mission/board', 'POST', body);
   assert.equal((await call(instance, '/mission')).body.board, null);
   assert.deepEqual([(await save({ space: null, board })).status, (await save({ space: null, board })).body.error], [403, 'registry-read-only'], 'File protection on: the board stays in the browser');
-  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only');
   await call(instance, '/file-protection', 'POST', { on: false });
   assert.equal((await save({ space: null, board, extra: 1 })).status, 400);
   assert.equal((await save({ space: null })).status, 400);
@@ -706,6 +714,7 @@ test('#661 Bento board: kept in the space; the desktop saves it, place_tile plac
   assert.deepEqual((await call(instance, '/mission')).body.board, board);
   assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'agent-lock-on');
   await call(instance, '/agent-lock', 'POST', { on: false });
+  ({ tool } = await agent(t, instance, 'claude', undefined, 'Accept edits'));
 
   // place_tile: one tile at a time, in the shown layout or a named one (added when missing); bad places refused with a reason.
   const placed = await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4, section: 's1' });
@@ -745,7 +754,7 @@ test('#661 Bento board: kept in the space; the desktop saves it, place_tile plac
 // edited (Bento's board save, the show_layout tool, the file editor's save). Anything else in the same write is still refused.
 test('Bento layout pick: a write that changes only the board\'s active layout passes File protection, any other change with it is refused', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  let { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const space = async () => JSON.parse(await file(instance, SETTINGS.space));
   const items = { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } };
   const board = { active: 'Main', layouts: [{ name: 'Main', items, hidden: [], sections: [] }, { name: 'School', items, hidden: [], sections: [] }] };
@@ -764,7 +773,6 @@ test('Bento layout pick: a write that changes only the board\'s active layout pa
   assert.deepEqual([both.status, both.body.error, (await space()).board], [403, 'registry-read-only', school], 'active and a tile together are refused');
   assert.equal((await save({ space: null, board: { ...school, layouts: [...school.layouts, { name: 'Home', items: {}, hidden: [], sections: [] }] }, base: school })).status, 403, 'a new layout is refused');
   assert.equal((await save({ space: null, board: null, base: school })).status, 403, 'dropping the board is refused');
-  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only', 'other tools stay guarded');
 
   // The show_layout tool: the same pick, under the agent's rules (the agent lock still stops it).
   const shown = await tool('show_layout', { layout: ' Main ' });
@@ -773,6 +781,7 @@ test('Bento layout pick: a write that changes only the board\'s active layout pa
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.equal((await tool('show_layout', { layout: 'School' })).error, 'agent-lock-on');
   await call(instance, '/agent-lock', 'POST', { on: false });
+  ({ tool } = await agent(t, instance, 'claude', undefined, 'Accept edits'));
 
   // The file editor's save of the space file: active alone passes, active and a section title is refused.
   const disk = await file(instance, SETTINGS.space), now = JSON.parse(disk);
@@ -819,7 +828,7 @@ test('Bento layout pick: a write that changes only the board\'s active layout pa
 // Bento shows: the board save keeps them, place_tile sets and returns one tile's view and Minimal width, a bad one is named.
 test('Bento views: the board save keeps a layout\'s views, place_tile sets and returns a tile\'s view and Minimal width, set_section_view a section\'s, bad views are named', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const space = async () => JSON.parse(await file(instance, SETTINGS.space));
   const views = { tiles: { 'section:ops': 'min' }, secs: { s1: 'exp' }, mins: { 'section:ops': { w: 10 } } };
   const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 }, 'p9:usage': { x: 12, y: 0, w: 6, h: 4 } }, hidden: [], sections: [], views }] };
@@ -910,10 +919,8 @@ test('community_widget: installs main\'s copy into the board\'s pins, removes it
   await new Promise((resolve) => gh.listen(0, '127.0.0.1', resolve));
   t.after(() => gh.close());
   const instance = await start(t, '', SETTINGS, '', { P9_GITHUB_API: 'http://127.0.0.1:' + gh.address().port });
-  const { tool } = await agent(t, instance);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const space = async () => JSON.parse(await file(instance, SETTINGS.space));
-  assert.equal((await tool('community_widget', { slug: 'tide' })).error, 'registry-read-only');
-  assert.equal(asked, 0, 'File protection refused it before any GitHub read');
   await call(instance, '/file-protection', 'POST', { on: false });
   const own = await tool('community_widget', { slug: 'clock' });
   assert.deepEqual([own.isError, own.unchanged, asked, (await space()).board], [false, true, 0, undefined], 'a widget that comes with P9 keeps its own copy, as Add does');
@@ -950,14 +957,13 @@ test('community_widget: installs main\'s copy into the board\'s pins, removes it
 // template keeps its board; the overview's board and space name come from one read.
 test('#667 board save: base conflict, confirm past File protection, first Main file, template board', { timeout: 90000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   const space = async () => JSON.parse(await file(instance, SETTINGS.space));
   const board = { active: 'Main', layouts: [{ name: 'Main', items: { 'section:ops': { x: 0, y: 0, w: 12, h: 6 } }, hidden: [], sections: [] }] };
   const save = (body, at = instance) => call(at, '/mission/board', 'POST', body);
   assert.equal((await save({ space: null, board, base: null })).status, 403);
   assert.equal((await save({ space: null, board, base: null, confirm: 'yes' })).status, 400);
   assert.deepEqual([(await save({ space: null, board, base: null, confirm: true })).status, (await space()).board], [200, board], 'the user confirmed: saved past File protection');
-  assert.equal((await tool('place_tile', { tile: 'p9:usage', x: 0, y: 6, w: 6, h: 4 })).error, 'registry-read-only', 'File protection is still on');
   await call(instance, '/file-protection', 'POST', { on: false });
 
   // An agent places a tile after the page drew the board: the page's save from the old board is refused, and says what the file has.
@@ -991,18 +997,17 @@ test('#667 board save: base conflict, confirm past File protection, first Main f
   assert.deepEqual(JSON.parse(await readFile(path.join(fresh.directory, '.config/p9/mission-space.json'), 'utf8')).board, board);
 });
 
-test('U3: in Unrestricted mode run_script, answer_needs_you and allow_folder act without asking', async (t) => {
+test('Bypass permissions: run_script, answer_needs_you and allow_folder act without asking', async (t) => {
   const instance = await start(t);
-  const { conversation, tool, cursor } = await agent(t, instance);
+  const { conversation, tool: manual, cursor } = await agent(t, instance);
   const settingsFile = path.join(instance.directory, 'settings.json');
-  assert.equal((await tool('allow_folder', { name: 'home', folder: instance.directory })).error, 'root-refused', 'mode off: home refused as before');
-  const pending = tool('run_script', { id: 'mark' });
+  const pending = manual('run_script', { id: 'mark' });
   const asked = await until(instance, (event) => event.conversation === conversation && event.type === 'approval', cursor);
   await call(instance, `/chat/${conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'reject' } });
   assert.equal((await pending).error, 'not-allowed', 'mode off: it asked');
   await assert.rejects(access(path.join(instance.workspace, 'marker')));
 
-  assert.equal((await call(instance, '/file-protection', 'POST', { on: false })).body.on, false);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Bypass permissions');
   const ran = await tool('run_script', { id: 'mark' });
   assert.deepEqual([ran.done, ran.code], [true, 0], JSON.stringify(ran));
   assert.equal(await file(instance, 'marker'), 'ran');
@@ -1017,14 +1022,14 @@ test('U3: in Unrestricted mode run_script, answer_needs_you and allow_folder act
   assert.equal((await tool('allow_folder', { name: 'state', folder: instance.state })).error, 'root-refused', 'P9\'s own folders stay refused');
   await call(instance, '/agent-lock', 'POST', { on: true });
   assert.equal((await tool('run_script', { id: 'mark' })).error, 'agent-lock-on');
-  console.log('PASS U3: off, home refused and run_script asked; on, run_script, answer_needs_you and allow_folder(home) acted unasked, a stale hash and state still refused');
+  console.log('PASS Bypass: Manual asked. Bypass ran a script, answered an item and granted a notes folder. A stale hash and P9 state stayed guarded');
 });
 
 // Wave 3 (MCP side): W-G columns and span, a Fields save racing another edit merged when the
 // fields it sets did not change (base), the desktop form for buttons (registry and space), #5 preview_card, and every new field documented.
 test('Wave 3: col6 and span, base merges a racing save, preview_card', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool, client } = await agent(t, instance);
+  const { tool, client } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   await call(instance, '/file-protection', 'POST', { on: false });
   const sections = async () => JSON.parse(await file(instance, SETTINGS.space)).sections;
   // W-G: up to six columns, and span 1 to 6.
@@ -1082,7 +1087,7 @@ test('Wave 3: col6 and span, base merges a racing save, preview_card', { timeout
 // MC-6, MC-9: add_section's set makes a whole section (icon, widget, buttons, data, cards) in one write, checked as patch_section checks it.
 test('MC-6 MC-9: add_section with set writes a whole section once; a bad button, a picture or a clashing id writes nothing', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  const { tool } = await agent(t, instance);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Accept edits');
   await call(instance, '/file-protection', 'POST', { on: false });
   const before = await file(instance, SETTINGS.space);
   // Each refused set leaves the file as it was.
@@ -1182,13 +1187,11 @@ test('U11 PR6a list_macros unit: a chat moved during the read gets project-chang
 test('U11 PR6 MCP macro tools: lock refuses add and run, list reads; the approval in the chat is the whole command, uncut', async (t) => {
   const instance = await start(t);
   const project = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
-  const { conversation, tool, cursor } = await agent(t, instance, 'claude', project);
+  const { conversation, tool, cursor } = await agent(t, instance, 'claude', project, 'Accept edits');
   const answer = (request, optionId) => call(instance, `/chat/${conversation}/answer`, 'POST', { request, answer: { optionId } });
   assert.deepEqual(await tool('list_macros'), { project: 'Site', macros: [], runs: [], refused: 'macros-need-tmux', isError: false });
 
   const command = 'echo start && ' + Array.from({ length: 120 }, (_, i) => `test -f part-${i}.txt`).join(' && ') + ' && echo "the end"';
-  assert.equal((await tool('add_macro', { name: 'Check', kind: 'command', command })).error, 'file-protection-on');
-  await call(instance, '/file-protection', 'POST', { on: false });
   const added = await tool('add_macro', { name: 'Check', kind: 'command', command });
   assert.deepEqual([added.action, added.macro.by, added.macro.command], ['added', 'agent', command], JSON.stringify(added));
   await call(instance, '/file-protection', 'POST', { on: true });
@@ -1206,5 +1209,17 @@ test('U11 PR6 MCP macro tools: lock refuses add and run, list reads; the approva
   assert.ok(command.length > 2500 && title.includes('\nCommand: ' + JSON.stringify(command) + '\n'), 'the whole command: ' + title.slice(-120));
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await running).error, 'not-allowed');
-  console.log('PASS U11 PR6 MCP: list read, protection refused the add, Unrestricted added it marked by agent, the lock refused add and run, run asked with the whole ' + command.length + '-character command');
+  console.log('PASS U11 PR6 MCP: Accept edits added a macro with File protection on, the lock refused add and run, run asked with the whole ' + command.length + '-character command');
+});
+
+test('review: a Manual chat can pin, update and unpin its own chat card directly', { timeout: 30000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Manual');
+  const card = { id: 'todo', kind: 'checklist', text: '- [ ] Check the example' };
+  for (const text of [card.text, '- [x] Check the example']) {
+    const result = await tool('pin_card', { ...card, text }, { timeout: 2500 });
+    assert.equal(result.pinned, card.id, JSON.stringify(result));
+  }
+  const result = await tool('unpin_card', { id: card.id }, { timeout: 2500 });
+  assert.equal(result.unpinned, card.id, JSON.stringify(result));
 });

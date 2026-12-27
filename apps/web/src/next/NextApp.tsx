@@ -64,11 +64,11 @@ import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
 import { MacroCard, type MacroItem } from "@/components/ui/macro-card"
 import {
-  ModelMenu,
   type ModelAgent,
   type ModelConfig,
   type ModelOption,
 } from "@/components/ui/model-menu"
+import { ChatModelMenu } from "./chat-model-menu"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ProjectIcon } from "./project-icon"
@@ -188,6 +188,7 @@ import { ChatSearch, type SearchHit } from "./chat-search"
 import { useWelcome } from "./welcome"
 import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
+const SafetyUpdateNote = lazy(() => import("./safety-update"), "SafetyUpdateNote")
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
@@ -630,6 +631,7 @@ type ChatThread = {
   pickNote?: string | null
   handoverBack?: boolean // live: the x on that line can still take the switch back whole
   handoverTo?: string | { writing: string; to: string } | null // live: a switched chat's new agent, still owed its handover: it goes with the next message; both agents while the old one writes its own
+  folderToConfirm?: string
   folderPick?: boolean // live: an empty chat outside a project, which can start again in another folder
   fresh?: boolean // live: an empty chat, which can start again on another machine (the box's machine chip)
 }
@@ -1661,10 +1663,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setInputsAsk({ macro, done: (v) => { setInputsAsk(null); done(v) } }))), [store])
   React.useEffect(() => pane ? undefined : (store as { onOpenPreview?: (fn: (m: { id: string; url: string; name: string }, chat: string) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
   const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
-  React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb) => new Promise((done) => setServerFolders({
+  React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string, authorize?: import("./remote-folders").FolderAuthorize, exact?: string) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb, authorize, exact) => new Promise((done) => setServerFolders({
     // A phone asks its own listener's routes, the ones the window's bridge asks for it.
     ask: (kind, path) => isPhone ? phoneRequest("GET", `/files/${kind}?` + new URLSearchParams({ path })) : (window as any).p9.mission(kind, { path }),
-    title: title ?? (isPhone ? "Start chat in" : undefined), verb,
+    title: title ?? (isPhone ? "Start chat in" : undefined), verb, authorize, exact, workspaceRelative: true,
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
@@ -3632,8 +3634,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
                 onClose={() => setProjectPage(null)}
                 locate={isLive ? async (pid) => {
-                  const live = store as unknown as { pickDir: (title: string, verb: string) => Promise<string | null | undefined>; locateProject: (id: string, folder: string) => Promise<{ status?: number; body?: { project?: never; error?: string } }> }
-                  const f = await live.pickDir("Locate the project's folder", "Use")
+                  const live = store as unknown as { pickDir: (title: string, verb: string, kind: string) => Promise<string | null | undefined>; locateProject: (id: string, folder: string) => Promise<{ status?: number; body?: { project?: never; error?: string } }> }
+                  const f = await live.pickDir("Locate the project's folder", "Use", "project")
                   return typeof f === "string" ? live.locateProject(pid, f) : f
                 } : undefined}
                 onOpenFolder={(dir) => {
@@ -4071,6 +4073,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               )}
               {(() => { const held = activeChat?.messages.flatMap((m) => (m.held ? [m.held] : [])) ?? []; return held.length > 0 && <QueuedLine held={held} /> })()}
               {/* A pick no longer offered gets its own line, so an error or Sending… never hides what the next message goes without. */}
+              {activeChat?.folderToConfirm && <Button type="button" size="sm" variant="outline" className="self-center"
+                title={activeChat.folderToConfirm} onClick={() => void (store as { confirmSavedFolder?: (id: string) => Promise<void> }).confirmSavedFolder?.(activeChat.id)}>
+                Confirm working folder
+              </Button>}
               {activeChat?.pickNote && <div data-slot="pick-note" role="status" className="text-center text-[12.5px] text-muted-foreground">{activeChat.pickNote}</div>}
               {activeChat?.handoverTo && <SwitchPart to={activeChat.handoverTo} cancel={activeChat.handoverBack ? () => (store as { cancelSwitch?: (id: string) => void }).cancelSwitch?.(activeChat.id) : undefined} />}
               {activeChat?.goal && (
@@ -4190,14 +4196,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 className="border border-transparent focus-within:border-ring/50"
                 trailing={
                   <>
-                  <ModelMenu
+                  <ChatModelMenu
                     agents={snap.agents as ModelAgent[]}
                     models={snap.models as ModelOption[]}
                     config={snap.modelConfig as ModelConfig}
                     onChange={(patch) => store.setModelConfig(patch)}
                     onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
                     className="min-w-0 shrink" // a long model name cuts short instead of wrapping the row on a phone
-                    {...(snap as { modelMenu?: Partial<React.ComponentProps<typeof ModelMenu>> }).modelMenu}
+                    {...(snap as { modelMenu?: Partial<React.ComponentProps<typeof ChatModelMenu>> }).modelMenu}
                   />
                   {/* The paperclip sits by the send mark. */}
                   <Button
@@ -4446,7 +4452,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} from={{ cmds, snap, store, project: pickedProject(), chats, all: withPast, newChat: newAgentChat, openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) } }} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow lib={lib} closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
-          follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
           stop={(store as { stopAll?: () => void }).stopAll} /></React.Suspense>}
@@ -4471,6 +4476,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       </header>}
       {!pane && liveAway && <div data-slot="offline-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">Offline: showing stale data</div>}
       {!pane && liveMemory && <div data-slot="memory-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">{liveMemory}</div>}
+
+      {isLive && !pane && <React.Suspense fallback={null}><SafetyUpdateNote /></React.Suspense>}
 
       {/* Main body: Desktop uses shadcn ResizablePanelGroup; <48rem uses phone drawers */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">

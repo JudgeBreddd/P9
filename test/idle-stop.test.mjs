@@ -14,7 +14,6 @@ import { idleStop, scopeJobOf } from '../apps/server/idle-stop.mjs';
 
 test('#646: a save stops the running chats idle past the set minutes, quietly, workers on their own clock, and leaves the ones in use, waiting, with a background task or a running sprint worker; a message resumes one', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false }); // so open_chat below does not ask first
   const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
   const make = async () => (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
   const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
@@ -36,13 +35,13 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, w
   const codex = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation;
   await said(codex, 'hello');
   // A chat and the worker its agent opened, both idle: both stop.
-  const a = await agent(t, instance), parent = a.conversation, child = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
+  const a = await agent(t, instance, { mode: 'Auto' }), parent = a.conversation, child = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   for (const id of [parent, child]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
   // A worker idle past the minutes under a lead used just now: the worker stops on its own clock, the lead runs on.
-  const b = await agent(t, instance), lead = b.conversation, kept = (await b.tool('open_chat', { text: 'hello', key: 'k' })).chat;
+  const b = await agent(t, instance, { mode: 'Auto' }), lead = b.conversation, kept = (await b.tool('open_chat', { text: 'hello', key: 'k' })).chat;
   for (const id of [lead, kept]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
   // A sprint worker (opened with an item) and its lead, both idle: the worker is kept, so Sprint View keeps its buttons, and holds its lead.
-  const sp = await agent(t, instance), sLead = sp.conversation, sWorker = (await sp.tool('open_chat', { text: 'hello', item: 'S1', done_means: 'x', checks: ['Tests pass'] })).chat;
+  const sp = await agent(t, instance, { mode: 'Auto' }), sLead = sp.conversation, sWorker = (await sp.tool('open_chat', { text: 'hello', item: 'S1', done_means: 'x', checks: ['Tests pass'] })).chat;
   assert.ok(sWorker, 'no sprint worker');
   for (const id of [sLead, sWorker]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
   for (const id of [old, waiting, bg, parent, child, kept, codex, sLead, sWorker]) age(id);

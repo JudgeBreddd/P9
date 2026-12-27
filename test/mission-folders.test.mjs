@@ -170,7 +170,7 @@ test('allow_folder: nothing is added without the user\'s yes; P9\'s own folders 
 
   let pending = tool('allow_folder', { name: 'other', folder: other });
   let asked = await approval(cursor);
-  assert.equal(asked.hit.data.toolCall.title, 'P9 Mission Control: let Mission list the folder ' + JSON.stringify(await realpath(other)) + ', named "other". Mission reads it, a checklist in your space can change the review and mark lines of files in it, '
+  assert.equal(asked.hit.data.toolCall.title, 'Let Mission list the folder ' + JSON.stringify(await realpath(other)) + ', named "other". Mission reads it, a checklist in your space can change the review and mark lines of files in it, '
     + 'a Quick note can add new files of any type to it, and an Archive button can move a listed file into its archive subfolder and back. Nothing in it is replaced or deleted.');
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
@@ -183,9 +183,17 @@ test('allow_folder: nothing is added without the user\'s yes; P9\'s own folders 
   await assert.rejects(pending);
   assert.equal(await readFile(settingsFile, 'utf8'), before);
 
-  // Refused with no prompt (a prompt here would hang the call): a folder holding the workspace, a drive root, a relative path, a taken name.
-  assert.equal((await tool('allow_folder', { name: 'wide2', folder: instance.directory })).error, 'root-refused');
-  assert.equal((await tool('allow_folder', { name: 'top', folder: '/' })).error, 'root-refused');
+  for (const [name, folder] of [['wide2', instance.directory], ['top', path.parse(instance.directory).root]]) {
+    pending = tool('allow_folder', { name, folder });
+    asked = await approval(asked.cursor);
+    const canonical = await realpath(folder);
+    assert.ok(asked.hit.data.toolCall.title.startsWith('Open all of ' + JSON.stringify(canonical) + ' on '));
+    assert.match(asked.hit.data.toolCall.title, /Let Mission list the folder.*Nothing in it is replaced or deleted/);
+    await answer(asked.hit.data.request, 'reject');
+    assert.equal((await pending).error, 'not-allowed');
+  }
+
+  assert.equal((await tool('allow_folder', { name: 'private-p9', folder: instance.state })).error, 'root-refused');
   assert.equal((await tool('allow_folder', { name: 'rel', folder: 'other' })).error, 'request-refused');
   assert.equal((await tool('allow_folder', { name: 'vault', folder: other })).error, 'name-taken');
   assert.equal(await readFile(settingsFile, 'utf8'), before);
@@ -240,4 +248,15 @@ test('folder lists on a phone\'s /next Bento board at 390x844', { timeout: 90000
   assert.equal(await create({ root: 'vault', path: 'plans/sub/deeper.md', content: 'x' }), 404, 'a subfolder is outside too');
   assert.equal(await create({ root: 'vault', path: 'plans/big.md', content: 'x'.repeat(70 * 1024) }), 413, 'size cap');
   console.log('PASS phone: counts 3/3/2/refused, 3 refs + not found, files newest first, one opens read-only');
+});
+
+test('chat safety: Settings can confirm the same saved wide notes root', async (t) => {
+  const instance = await start(t);
+  const disk = JSON.parse(await readFile(path.join(instance.directory, 'settings.json'), 'utf8'));
+  const settings = { notes_roots: disk.notes_roots };
+  const preview = await call(instance, '/setup/settings', 'POST', settings);
+  assert.equal(preview.status, 409, JSON.stringify(preview.body));
+  assert.equal(preview.body.error, 'folder-confirmation-required');
+  assert.equal((await call(instance, '/setup/settings', 'POST', { ...settings, _confirm: preview.body.grant })).status, 200);
+  assert.equal((await call(instance, '/setup/settings', 'POST', settings)).status, 200);
 });

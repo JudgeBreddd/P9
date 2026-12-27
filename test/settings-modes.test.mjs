@@ -1,8 +1,6 @@
 // settings-modes: the Settings window on /next in real Electron, where a stand-in bridge cannot show it: main's settings
 // handler and file, main's File protection warning, the daemon's lock, the Bento Pick refusals. The old screen's tests
-// went to /next here and in next-live (the mode a new chat starts in; Unrestricted taking a Codex chat out of Plan); the
-// old loosened-mode and New chats start in tests are covered by next-live-3 "Settings → Chat Focus sets each agent's
-// New chats start in" and next-live "the Permission control offers the agent's modes".
+// went to /next here and in the next-live suites. They cover each agent’s available modes and new-chat defaults.
 // The old mid-turn queued mode was the old screen's: /next sends the mode with every message.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,11 +24,8 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: path.
   body: body === undefined ? undefined : JSON.stringify(body) }).then((result) => JSON.parse(result.text));
 
 
-// The /next window in real Electron: main's settings handler and the saved file are the same for any screen. Covered
-// elsewhere on /next: every Settings page and its saves (next-live-3 "the Settings window has the old six pages"), Updates
-// (next-live-3 "the Maintenance group"), Pets and petdex (next-live-3 "pets are off by default"), Anymouse (next-live-3
-// "Anymouse in the top bar"). Close on send was the old bell window's: /next's bell opens the chat itself.
-test('Settings on /next: refused shapes leave the file alone; zoom, focus modes and the agent lock survive a restart; saves at once all keep', { timeout: 120000 }, async (t) => {
+// Native Electron File protection still asks. Keep asking updates chat approvals independently.
+test('Settings on /next: Agent lock, zoom, Bento and pet settings persist across restarts', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-settings-')), profile = path.join(home, 'profile');
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -137,10 +132,8 @@ test('Settings on /next: refused shapes leave the file alone; zoom, focus modes 
   console.log('PASS settings on /next: 41 bad IPC shapes refused, nothing written; zoom 1.2, Bento off, agent lock via the daemon, docs; all kept after a restart; 20 saves at once all kept in order');
 });
 
-// The /next window in real Electron: File protection goes through main's native warning and both settings live in the
-// daemon, which next-live-3's Security test stands in for with a bridge. Open chats following Unrestricted on and off:
-// next-live "Unrestricted mode moves the open chats to the loosest mode and back".
-test('Security settings on /next: Unrestricted asks once through main\'s File protection warning, Keep changes nothing, Turn off frees all and new chats start loosened; off puts the defaults back; with protection already off it asks itself (threat model row 66)', { timeout: 120000 }, async (t) => {
+// File protection uses Electron’s native warning. Keep asking and Agent lock each have their own daemon setting.
+test('Security settings on /next: File protection keeps its native warning and Keep asking leaves other settings alone', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-sec-')), profile = path.join(home, 'profile');
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -157,41 +150,34 @@ test('Security settings on /next: Unrestricted asks once through main\'s File pr
     dialog.showMessageBox = async (_window, options) => { globalThis.asked.push(options.title); return { response: list.shift() ?? 0 }; };
   }, list);
   const asked = () => app.evaluate(() => globalThis.asked);
-  const NAMES = ['Agent lock', 'File protection', 'Warn before Full access and Bypass permissions', 'Unrestricted mode'];
-  const boxes = () => page.evaluate((names) => names.map((n) => document.querySelector(`[data-slot="settings-security"] [role="checkbox"][aria-label="${n}"]`)?.getAttribute('aria-checked') === 'true'), NAMES);
+  const NAMES = ['Agent lock', 'File protection', 'Warn before Full access and Bypass permissions', 'Keep asking'];
   const settled = (want) => page.waitForFunction(([names, want]) => JSON.stringify(names.map((n) => { const b = document.querySelector(`[data-slot="settings-security"] [role="checkbox"][aria-label="${n}"]`);
     return b && !b.hasAttribute('data-disabled') && b.getAttribute('aria-checked') === 'true'; })) === JSON.stringify(want), [NAMES, want], { timeout: 10000 });
-  const click = (name) => page.locator('[data-slot="settings-security"]').getByRole('checkbox', { name, exact: true }).click();
-  const daemonSide = async () => [(await call(instance, '/agent-lock')).on, (await call(instance, '/file-protection')).on];
+  const controls = page.locator('[data-slot="settings-security"]');
+  const click = (name) => controls.getByRole('checkbox', { name, exact: true }).click();
+  const daemonSide = async () => [(await call(instance, '/agent-lock')).on, (await call(instance, '/file-protection')).on, (await call(instance, '/chat-safety')).keepAsking];
   const local = () => page.evaluate(() => ['p9-mode-ok:Full access', 'p9-mode-ok:Bypass permissions', 'p9-mode-default:codex', 'p9-mode-default:claude'].map((k) => localStorage.getItem(k)));
   await page.locator('[data-slot="focus-switcher"]').waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   await settled([false, true, true, false]);
-  assert.equal(await page.locator('[data-slot="settings-security"] [role="checkbox"][aria-label="Ask before opening agent links"]').getAttribute('aria-checked'), 'true', 'agent links ask by default');
-  // Unrestricted mode with the lock on: "Keep protection on" changes nothing at all.
-  await click(NAMES[0]); await settled([true, true, true, false]);
+  assert.equal(await controls.getByRole('checkbox', { name: 'Unrestricted mode', exact: true }).count(), 0);
+  await click(NAMES[0]);
+  await settled([true, true, true, false]);
   await answers([0]);
-  await click(NAMES[3]); await settled([true, true, true, false]);
-  assert.deepEqual([await asked(), await daemonSide(), await local()], [['Turn off file protection?'], [true, true], [null, null, null, null]]);
-  // "Turn off protection": every restriction off, and new chats start in Full access and Bypass permissions.
+  await click(NAMES[1]);
+  await settled([true, true, true, false]);
+  assert.deepEqual([await asked(), await daemonSide()], [['Turn off file protection?'], [true, true, false]]);
   await answers([1]);
-  await click(NAMES[3]); await settled([false, false, false, true]);
-  assert.deepEqual([(await asked()).length, await daemonSide(), await local()], [1, [false, false], ['1', '1', 'Full access', 'Bypass permissions']]);
-  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT next-security-unrestricted ' + (await page.screenshot()).toString('base64')); }
-  // Off: protection back on without asking, the warnings on, new chats in the agents' own modes; the lock stays off.
+  await click(NAMES[1]);
+  await settled([true, false, true, false]);
+  assert.deepEqual([await asked(), await daemonSide()], [['Turn off file protection?'], [true, false, false]]);
   await answers([]);
-  await page.evaluate(() => localStorage.setItem('p9-link-ok', '1')); // "don't ask again" was pressed meanwhile
-  await click(NAMES[3]); await settled([false, true, true, false]);
-  assert.deepEqual([await asked(), await daemonSide(), await local()], [[], [false, true], [null, null, null, null]]);
-  assert.equal(await page.evaluate(() => localStorage.getItem('p9-link-ok')), null, 'off asks before agent links again');
-  // Protection already off: no native warning comes, so Unrestricted asks once itself; Cancel changes nothing.
-  await answers([1]); await click(NAMES[1]); await settled([false, false, true, false]);
-  // The page's confirm() is answered in the page: Playwright's dialog events in this Electron window are not reliable.
-  await page.evaluate(() => { window.__confirms = []; window.confirm = (text) => { window.__confirms.push(text); return false; }; });
-  await click(NAMES[3]); await settled([false, false, true, false]);
-  const confirms = await page.evaluate(() => window.__confirms);
-  assert.equal(confirms.length, 1); assert.match(confirms[0], /^Turn on Unrestricted mode\?/);
-  assert.deepEqual([(await asked()).length, await daemonSide(), await local()], [1, [false, false], [null, null, null, null]]);
+  await click(NAMES[3]);
+  await settled([true, false, true, true]);
+  assert.deepEqual([await asked(), await daemonSide(), await local()], [[], [true, false, true], [null, null, null, null]]);
+  await click(NAMES[3]);
+  await settled([true, false, true, false]);
+  assert.deepEqual([await asked(), await daemonSide()], [[], [true, false, false]]);
   assert.deepEqual(errors, []);
 });
 

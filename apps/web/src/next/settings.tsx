@@ -18,7 +18,8 @@ import { PING_NOTE } from "../helpers.mjs"
 import { FILE_PROTECTION_RISK, serverUpdateNotice } from "../../../../packages/protocol/index.mjs"
 import { read as readUpdate, started, useServerUpdate } from "./server-update"
 import { phoneRequest } from "./phone-chat.mjs"
-import { SECURITY, warnsLoose, setWarnsLoose, setStarts, unrestricted, freeLocked, modesKnown, modesNote, changeFree } from "../security.mjs"
+import { chatSafety } from "./safety-update"
+import { SECURITY, warnsLoose, setWarnsLoose, modesKnown, modesNote } from "../security.mjs"
 import { applyTheme, spaceArt } from "./look"
 import { Box, PAGES, cleanName, focusOn, onIOS, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 export { Box, PAGES, cleanName, focusOn, onIOS, onPhone, save, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt }
@@ -65,7 +66,22 @@ export function FocusBox({ f }: { f: Focus }) {
 // The two daemon settings General shows: the window's bridge, else a phone's own request; nothing in a page with neither.
 const greetingCall = (body?: { show: boolean }): any => p9() ? p9().terminal?.("greeting", body ?? {}) : onPhone() ? phoneRequest(body ? "POST" : "GET", "/terminal-greeting", body) : undefined
 const usageCall = (): any => p9() ? p9().usage?.() : onPhone() ? phoneRequest("GET", "/usage") : undefined
-function General({ follow, runners, close, stop, show }: { follow: (on: boolean) => void; runners: () => Runners; close: () => void; stop?: () => void; show?: boolean }) {
+function DevFolderTrust() {
+  const [skipped, setSkipped] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+  React.useEffect(() => { void p9()?.devFolderTrust?.().then((r: { skipped?: boolean }) => setSkipped(r.skipped === true)).catch(() => {}) }, [])
+  const restore = async () => {
+    setBusy(true)
+    const reply = await p9().devFolderTrust(false).catch(() => null)
+    if (reply) setSkipped(reply.skipped === true)
+    setBusy(false)
+  }
+  return skipped && <Row title="Outside folders" note="Dev Focus skips folder warnings on this machine.">
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void restore()}>Restore warnings</Button>
+  </Row>
+}
+
+function General({ runners, close, stop, show }: { runners: () => Runners; close: () => void; stop?: () => void; show?: boolean }) {
   const s = React.useSyncExternalStore(settings.subscribe, settings.get)
   // null: P9 did not answer, so the row is off until Settings opens again (the old screen's rule).
   const [greet, setGreet] = React.useState<boolean | null | undefined>(undefined)
@@ -139,7 +155,7 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
       <React.Suspense fallback={null}><Sprints /></React.Suspense>
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
       {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
-      <Security follow={follow} />
+      <Security />
       <Privacy />
       <React.Suspense fallback={null}><Sessions stop={stop} show={show} /></React.Suspense>
       <Maintenance />
@@ -164,12 +180,6 @@ export function Pick({ label, value, choices, off, change }: { label: string; va
     </DropdownMenu>
   )
 }
-// The old screen's Security settings (security.mjs, shared with the phone): the daemon's agent lock and File protection,
-// this device's warnings and link question, and Unrestricted mode for all of them at once.
-const START = "p9-mode-default:" // Unrestricted mode sets the mode new chats start in, as the old screen
-const OPEN_TOO = " On this computer the chats already open switch too, and back when it is turned off."
-// A phone switches the chats open on P9's computer the same way (follow), so it says so in its own words.
-const OPEN_TOO_PHONE = " The chats already open switch too, and back when it is turned off."
 type OnOff = boolean | null | undefined // undefined: still reading; null: P9 did not answer
 type Key = "lock" | "protect"
 const answer = (p: Promise<any>) => p.then((r) => (r?.status === 200 ? r.body : { error: r?.body?.error }), () => ({}))
@@ -179,7 +189,15 @@ const where = (key: Key) => (key === "protect" ? "/file-protection" : "/agent-lo
 const read = (key: Key) => answer(!p9() ? phoneRequest("GET", where(key)) : key === "protect" ? p9().fileProtection() : p9().chat("lock", {}))
 const write = (key: Key, want: boolean, rev?: string) => answer(!p9() ? phoneRequest("POST", where(key), { on: want, ...(rev && { rev }) })
   : key === "protect" ? p9().fileProtection(want, ...(rev ? [rev] : [])) : p9().chat("setLock", { on: want, ...(rev && { rev }) }))
-function Security({ follow }: { follow: (on: boolean) => void }) {
+function Security() {
+  const [keepAsking, setKeepAsking] = React.useState<boolean | null>(null)
+  React.useEffect(() => { void chatSafety().then((state) => setKeepAsking(typeof state.keepAsking === "boolean" ? state.keepAsking : null)) }, [])
+  const keep = async (on: boolean) => {
+    setBusy(true)
+    const state = await chatSafety({ keepAsking: on })
+    if (typeof state.keepAsking === "boolean") setKeepAsking(state.keepAsking)
+    setBusy(false)
+  }
   const [state, setState] = React.useState<{ lock: OnOff; protect: OnOff }>({ lock: undefined, protect: undefined })
   const [busy, setBusy] = React.useState(false)
   const [, redraw] = React.useReducer((n: number) => n + 1, 0)
@@ -206,23 +224,9 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
     setState((s) => ({ ...s, [key]: onOf(b) ?? s[key] }))
   }
   const { lock, protect } = state, known = modesKnown()
-  const free = async (on: boolean) => {
-    if (on && freeLocked(lock ?? null, protect ?? null)) return redraw()
-    // With protection already off, main's own warning never shows, so this asks once itself.
-    if (on && (protect === false || phone) && !confirm("Turn on Unrestricted mode?\n\n" + SECURITY.unrestricted[1] + (phone ? OPEN_TOO_PHONE + "\n\n" + FILE_PROTECTION_RISK : OPEN_TOO))) return redraw()
-    setBusy(true); writes.current++
-    const r = await changeFree(on, { lock, protect }, write, read)
-    setState({ lock: r.state.lock, protect: r.state.protect })
-    setBusy(false)
-    if (r.note) say({ kind: "security", txt: "Unrestricted mode: " + r.note, level: "bad" }, true)
-    if (!r.ok) return
-    setWarnsLoose(!on); setStarts(on, START); follow(on)
-    if (!on) localStorage.removeItem("p9-link-ok") // off asks before agent links again
-    redraw()
-  }
   return (
     <div data-slot="settings-security" className="flex flex-col divide-y divide-border">
-      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Security settings</span>
+      <span className="pt-3 pb-1 text-xs font-medium text-muted-foreground">Safety</span>
       {hasLock && (
         <Box title={SECURITY.lock[0]} on={lock === true} busy={busy || lock == null} change={(v) => one("lock", v)}
           note={lock === null ? SECURITY.unknown : SECURITY.lock[1]} />
@@ -237,10 +241,8 @@ function Security({ follow }: { follow: (on: boolean) => void }) {
         <Box title={SECURITY.links[0]} on={!localStorage.getItem("p9-link-ok")} busy={busy} note={SECURITY.links[1]}
           change={(v) => { if (v) localStorage.removeItem("p9-link-ok"); else localStorage.setItem("p9-link-ok", "1"); redraw() }} />
       )}
-      {hasLock && hasProtect && (
-        <Box title={SECURITY.unrestricted[0]} on={unrestricted(lock ?? null, protect ?? null, START)} busy={busy || freeLocked(lock ?? null, protect ?? null)}
-          change={free} note={(known ? SECURITY.unrestricted[1] : modesNote()) + (phone ? OPEN_TOO_PHONE : OPEN_TOO)} />
-      )}
+      <Box title="Keep asking" on={keepAsking === true} busy={busy || keepAsking === null}
+        change={(on) => void keep(on)} note="Use Manual approvals for P9 tools on this machine. Read-only and Bypass chats keep their own rules." />
     </div>
   )
 }
@@ -405,7 +407,7 @@ function SkillsPage({ api, projects, machines = [] }: { api?: SkillsApi; project
   )
 }
 
-export function SettingsWindow({ open, close, closed, follow, runners, at, reloadProfiles, stop, skills, projects, machines, lib }: { lib?: import("./library-rows").Lib; open: boolean; close: () => void; closed: () => void; follow: (on: boolean) => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
+export function SettingsWindow({ open, close, closed, runners, at, reloadProfiles, stop, skills, projects, machines, lib }: { lib?: import("./library-rows").Lib; open: boolean; close: () => void; closed: () => void; runners: () => Runners; at?: SettingsAt | null; reloadProfiles: () => unknown; stop?: () => void; skills?: SkillsApi; projects: SkillProject[]; machines?: SkillMachine[] }) {
   const [page, setPage] = React.useState<(typeof PAGES)[number]>("General")
   React.useEffect(() => { if (open && at) setPage(at.page) }, [open, at])
   // A phone has every page but Dev Focus, which holds only this computer's own switches; the window has its own notices, so
@@ -424,10 +426,10 @@ export function SettingsWindow({ open, close, closed, follow, runners, at, reloa
             ))}
           </nav>}
           <section aria-label={page} className="next-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-3 [scrollbar-gutter:stable]">
-            {page === "General" ? <General follow={follow} runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
+            {page === "General" ? <General runners={runners} close={close} stop={stop} show={at?.id === "session-controls"} />
               : page === "Chat Focus" ? <React.Suspense fallback={null}><FocusBox f="chat" /><ChatFocusPage lib={lib} /><Profiles reload={reloadProfiles} /></React.Suspense>
               : page === "Skills" ? <SkillsPage api={skills} projects={projects} machines={machines} />
-              : page === "Dev Focus" ? <FocusBox f="dev" />
+              : page === "Dev Focus" ? <><FocusBox f="dev" /><DevFolderTrust /></>
               : page === "Git" ? <React.Suspense fallback={null}><GitPage /></React.Suspense>
               : page === "Alerts" ? <React.Suspense fallback={null}><AlertsPage /></React.Suspense>
               : page === "Remote Connect" ? <React.Suspense fallback={null}><RemotePage at={at} /></React.Suspense>

@@ -102,11 +102,11 @@ test('skills: added off, listed in the note once on, read only while unchanged, 
   console.log('PASS skills: refusals, off by default, note on switch, read_skill list-only, changed refused, remove');
 });
 
-test('add_skill asks the user every time (Unrestricted too) and is refused under the agent lock and outside a project', { timeout: 180000 }, async (t) => {
+test('add_skill asks in Auto and installs directly in Bypass and is refused under the agent lock and outside a project', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: the other tools would not ask
   const id = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
-  const a = await agent(t, instance, { project: id });
+  const a = await agent(t, instance, { project: id, mode: 'Auto' });
   const approval = (after) => until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', after);
   const answer = (request, optionId) => call(instance, `/chat/${a.conversation}/answer`, 'POST', { request, answer: { optionId } });
   const folder = await skill(instance, 'lint', { files: { 'rules.txt': 'no tabs\n' } });
@@ -135,7 +135,7 @@ test('add_skill asks the user every time (Unrestricted too) and is refused under
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
 
-  // A parent chat cannot answer its worker's add_skill, even in Unrestricted mode: only the user can.
+  // A parent chat cannot answer its worker's add_skill, in Auto: only the user can.
   const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid' });
   const kid = await connect(t, instance, made.chat);
   pending = kid.tool('add_skill', { folder: long });
@@ -181,7 +181,9 @@ test('add_skill asks the user every time (Unrestricted too) and is refused under
   asked = await approval(asked.cursor);
   await answer(asked.hit.data.request, 'reject');
   assert.equal((await pending).error, 'not-allowed');
-  console.log('PASS add_skill: asked in Unrestricted, reject adds nothing, allow adds the shown copy on, lock and no project refused');
+  const bypass = await agent(t, instance, { project: id, mode: 'Bypass permissions' });
+  const direct = await bypass.tool('add_skill', { folder: await skill(instance, 'direct') });
+  assert.equal(direct.name, 'direct', JSON.stringify(direct));
 });
 
 test('all-chats skills reach a chat outside a project; a project skill of the same name wins; open_chat skills narrows a worker; delete clears it', { timeout: 180000 }, async (t) => {
@@ -196,7 +198,7 @@ test('all-chats skills reach a chat outside a project; a project skill of the sa
   assert.match(said, /\[P9: skills for this chat\.\n[\s\S]*- shared: All chats\.\n- notes: Write notes\.\n[\s\S]*hi$/);
 
   const id = (await call(instance, '/projects', 'POST', { name: 'Site', work: { kind: 'p9' } })).body.project.id;
-  const a = await agent(t, instance, { project: id }); // its first message carried the note; a change sends it again
+  const a = await agent(t, instance, { project: id, mode: 'Auto' }); // its first message carried the note; a change sends it again
   await call(instance, `/projects/${id}/skills`, 'POST', { folder: await skill(instance, 'shared') });
   await switchOn(instance, `/projects/${id}/skills`, 'shared');
   const note = await turn(instance, a.conversation, 'two');

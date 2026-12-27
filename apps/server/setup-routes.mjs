@@ -114,7 +114,7 @@ export function setupRoutes(outer) {
     if (!outer.settings) {
       outer.settings = disk.parsed ?? paths;
       outer.settingsInvalid = false;
-      outer.server.mission = outer.mission = createMission({ workspace: outer.workspace, recovery: outer.recovery, settings: outer.settings, instance: outer.instance, lifecycle: outer.lifecycle, allowed: outer.allowed, drafts: outer.drafts, lastRuns: outer.lastRuns, loose: outer.loose });
+      outer.server.mission = outer.mission = createMission({ workspace: outer.workspace, recovery: outer.recovery, settings: outer.settings, instance: outer.instance, lifecycle: outer.lifecycle, allowed: outer.allowed, drafts: outer.drafts, lastRuns: outer.lastRuns, notesRootAllowed: outer.notesRootAllowed });
     }
     return c.json({ created, settings: true }, 201);
   });
@@ -128,8 +128,11 @@ export function setupRoutes(outer) {
     return c.json({ settings: disk.parsed ?? null, error: disk.error ?? null, ...(outer.remote && !c.get('device') ? { remoteOrigin: outer.remote.origin } : {}) });
   });
   outer.api.post('/setup/settings', async (c) => {
-    const body = await outer.json(c);
-    if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.keys(body).length || !Object.keys(body).every((key) => Object.hasOwn(SETTINGS, key))) return c.json({ error: 'request-refused' }, 400);
+    const input = await outer.json(c);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return c.json({ error: 'request-refused' }, 400);
+    const { _confirm, ...body } = input;
+    if (!Object.keys(body).length || !Object.keys(body).every((key) => Object.hasOwn(SETTINGS, key))
+        || (_confirm !== undefined && (typeof _confirm !== 'string' || !Object.hasOwn(body, 'notes_roots')))) return c.json({ error: 'request-refused' }, 400);
     if (!outer.settingsFile) return c.json({ error: 'settings-file-unknown' }, 409);
     // One save at a time: each reads the file the one before it wrote, so quick saves of different keys all land.
     const turn = outer.settingsSaves.then(async () => {
@@ -141,7 +144,10 @@ export function setupRoutes(outer) {
       for (const [key, value] of Object.entries(body)) { if (value === null) delete next[key]; else next[key] = value; }
       let parsed;
       try { parsed = parseSettings(JSON.stringify(next)); } catch (error) { return c.json({ error: 'settings-refused', detail: error.detail ?? error.message }, 400); }
-      await outer.replaceSettings(disk.text, parsed);
+      const roots = Object.hasOwn(body, 'notes_roots')
+        ? await outer.approveNotesRoots(disk.parsed.notes_roots, parsed.notes_roots, _confirm, c.get('device')) : {};
+      if (roots.error) return outer.reply(c, roots);
+      await outer.replaceSettings(disk.text, parsed, roots.keep);
       return c.json({ settings: parsed });
     });
     outer.settingsSaves = turn.then(() => {}, () => {});

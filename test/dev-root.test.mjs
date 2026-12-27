@@ -19,7 +19,7 @@ const call = async (instance, route, method = 'GET', body) => {
 };
 const folderLink = (target, link) => symlink(target, link, win ? 'junction' : undefined);
 
-test('dev root: only the desktop sets it, never on home, a drive root, the workspace or P9\'s own folders', { timeout: 60000 }, async (t) => {
+test('dev root: home and a drive root need confirmation, the workspace and P9\'s own folders use their existing guards', { timeout: 60000 }, async (t) => {
   const instance = await daemon(t), dir = instance.directory; // the daemon's home is this folder (test/home-fixture.mjs)
   const ownership = win ? path.join(dir, 'local-app-data', 'P9') : path.join(dir, '.local', 'state', 'p9-foundation');
   const set = (folder) => call(instance, '/dev/root', 'POST', { path: folder });
@@ -28,7 +28,12 @@ test('dev root: only the desktop sets it, never on home, a drive root, the works
   await unset('nothing set yet');
   for (const inner of [path.join(instance.state, 'inner'), path.join(instance.recovery, 'inner'), path.join(ownership, 'inner'), path.join(instance.workspace, 'sub')]) await mkdir(inner, { recursive: true });
   await writeFile(path.join(dir, 'file.txt'), 'x');
-  const refused = { home: dir, 'drive root': path.parse(dir).root, workspace: instance.workspace, state: instance.state, 'inside state': path.join(instance.state, 'inner'),
+  for (const wide of [dir, path.parse(dir).root]) {
+    assert.deepEqual(await set(wide), { status: 409, body: { error: 'folder-confirmation-required' } });
+    await unset('a wide root was not confirmed');
+  }
+  assert.deepEqual(await set(instance.workspace), { status: 409, body: { error: 'inside-workspace' } });
+  const refused = { state: instance.state, 'inside state': path.join(instance.state, 'inner'),
     recovery: instance.recovery, 'inside recovery': path.join(instance.recovery, 'inner'), ownership, 'inside ownership': path.join(ownership, 'inner'), 'a file': path.join(dir, 'file.txt') };
   for (const [name, folder] of Object.entries(refused)) {
     assert.deepEqual(await set(folder), { status: 403, body: { error: 'root-refused' } }, name);
@@ -38,7 +43,7 @@ test('dev root: only the desktop sets it, never on home, a drive root, the works
   assert.deepEqual(await set(path.join(dir, 'missing')), { status: 404, body: { error: 'root-not-found' } });
   for (const body of [{ path: 'relative' }, { path: dir, extra: 1 }, { path: 1 }, ['x']]) assert.equal((await call(instance, '/dev/root', 'POST', body)).status, 400, JSON.stringify(body));
   await unset('after the bad requests');
-  console.log('PASS dev root refused: home, drive root, workspace, state, recovery, ownership (and inside them), a file, inside the workspace, missing, bad shapes');
+  console.log('PASS dev root offers wide folders for confirmation and refuses private folders and invalid paths');
 });
 
 // Server mode's Open Folder (rows 41/50 adds): main asks where a typed path really is before it asks the user, so a link inside
@@ -50,11 +55,14 @@ test('dev root check: a link inside the workspace that points outside is outside
   await folderLink(path.join(instance.workspace, 'src'), path.join(instance.workspace, 'near'));
   const check = (folder) => call(instance, '/dev/root', 'POST', { path: folder, check: true });
   const ws = await realpath(instance.workspace), real = await realpath(outside);
-  assert.deepEqual(await check(path.join(instance.workspace, 'away')), { status: 200, body: { root: real, workspace: ws, inside: false } }, 'the link is outside');
+  const off = await check(path.join(instance.workspace, 'away'));
+  assert.deepEqual([off.status, off.body.root, off.body.workspace, off.body.inside, off.body.wide], [200, real, ws, false, false]);
+  assert.ok(off.body.grant, 'the outside folder has a confirmation preview');
   assert.deepEqual(await call(instance, '/files', 'PUT', { path: 'a.txt', hash: hash(''), content: 'x', root: real }), { status: 409, body: { error: 'dev-root-unset' } }, 'the check set no root');
   assert.deepEqual(await check(path.join(instance.workspace, 'near')), { status: 200, body: { root: path.join(ws, 'src'), workspace: ws, inside: true } });
   assert.deepEqual(await check(instance.workspace), { status: 200, body: { root: ws, workspace: ws, inside: true } });
-  assert.deepEqual(await check(dir), { status: 403, body: { error: 'root-refused' } }, 'home is still refused');
+  const home = await check(dir);
+  assert.deepEqual([home.status, home.body.wide], [200, true], 'home has a wide-folder warning');
   assert.deepEqual(await check(path.join(dir, 'missing')), { status: 404, body: { error: 'root-not-found' } });
   for (const body of [{ path: 'relative', check: true }, { path: dir, check: true, extra: 1 }]) assert.equal((await call(instance, '/dev/root', 'POST', body)).status, 400, JSON.stringify(body));
 });
@@ -173,18 +181,21 @@ test('P15: the phone opens its own outside folder (checked as Dev Focus\'s), rea
   t.after(() => browser.close());
   const session = await enrollDevice(server, await passkeyDevice(browser, server, 'phone'));
   const op = () => ({ 'x-p9-op': crypto.randomUUID() });
-  const setRoot = (value) => server.remote('/files/root', { method: 'POST', session, body: { path: value }, headers: op() });
+  const setRoot = (value, extra) => server.remote('/files/root', { method: 'POST', session, body: { path: value, ...extra }, headers: op() });
   const save = (root, file = 'a.txt', from = 'one\n') => server.remote('/files', { method: 'PUT', session, body: { path: file, hash: hash(from), content: 'phone\n', root }, headers: op() });
   const desktopRoot = (await server.desk('/dev/root', 'POST', { path: desk })).body.root;
   // Dev Focus's routes stay desktop-only, and its folder is not the phone's.
   assert.equal((await server.remote('/dev/root', { method: 'POST', session, body: { path: server.directory }, headers: op() })).status, 404);
   assert.deepEqual([(await save(desktopRoot, 'd.txt', 'desk\n')).status, (await save('dev')).status], [409, 409]);
-  // The same refusals as Dev Focus: the home folder (it holds the workspace and P9's state), a folder in the workspace, a relative path.
-  assert.deepEqual([(await setRoot(server.directory)).body.error, (await setRoot(server.workspace)).body.error, (await setRoot('outside')).status], ['root-refused', 'root-refused', 400]);
+  // A broad root waits for a separate confirmation. Private and workspace roots and relative paths are refused.
+  assert.deepEqual([(await setRoot(server.directory)).body.error, (await setRoot(server.workspace)).body.error, (await setRoot('outside')).status], ['folder-confirmation-required', 'inside-workspace', 400]);
   await mkdir(path.join(server.workspace, 'inner'));
   assert.equal((await setRoot(path.join(server.workspace, 'inner'))).body.error, 'inside-workspace');
   // Opened: it lists, reads and saves there, by the path the daemon returned.
-  const opened = await setRoot(outside);
+  assert.equal((await setRoot(outside)).body.error, 'folder-confirmation-required');
+  const preview = await setRoot(outside, { check: true });
+  assert.equal(preview.body.wide, false);
+  const opened = await setRoot(outside, { grant: preview.body.grant });
   assert.deepEqual([opened.status, opened.body.root], [200, await realpath(outside)]);
   assert.deepEqual((await server.remote('/files/root', { session })).body, { root: opened.body.root });
   const q = (route, file) => server.remote(route + '?' + new URLSearchParams({ path: file, root: opened.body.root }), { session });
@@ -216,7 +227,12 @@ test('P15: each paired phone has its own outside folder; another phone can neith
   const phoneB = await passkeyDevice(browser, server, 'phone-b'), b = await enrollDevice(server, phoneB);
   const op = () => ({ 'x-p9-op': crypto.randomUUID() });
   const send = (session, method, route, body) => server.remote(route, { method, session, body, headers: op() });
-  const root = (await send(a, 'POST', '/files/root', { path: mine })).body.root;
+  const pick = async (session, path) => {
+    const preview = await send(session, 'POST', '/files/root', { path, check: true });
+    assert.equal(preview.status, 200, preview.text);
+    return send(session, 'POST', '/files/root', { path, grant: preview.body.grant });
+  };
+  const root = (await pick(a, mine)).body.root;
   assert.equal(root, await realpath(mine));
   assert.deepEqual([(await server.remote('/files/root', { session: a })).body, (await server.remote('/files/root', { session: b })).body], [{ root }, { root: null }], 'A sees its folder, B none');
   // B naming A's folder is refused for a list, a read, a save, create, rename and delete, and A's file is untouched.
@@ -226,7 +242,7 @@ test('P15: each paired phone has its own outside folder; another phone can neith
   assert.deepEqual((await readdir(mine)).sort(), ['a.txt']);
   assert.equal(await readFile(path.join(mine, 'a.txt'), 'utf8'), 'one\n');
   // B opening its own folder leaves A's as it was; A still saves there.
-  assert.equal((await send(b, 'POST', '/files/root', { path: theirs })).status, 200);
+  assert.equal((await pick(b, theirs)).status, 200);
   assert.deepEqual((await server.remote('/files/root', { session: a })).body, { root });
   assert.equal((await send(a, 'POST', '/files', { path: 'mine.txt', content: 'a', root })).status, 201);
   // Locking B drops its folder (it reads none once signed in again) and leaves A's.
@@ -246,15 +262,16 @@ test('P15: each paired phone has its own outside folder; another phone can neith
 
 // v0.1.6 U1/U5: Unrestricted mode (agent lock off and File protection off) lets home be the root; saves and new files work
 // in it, never inside P9's state, recovery or ownership folder. Either switch back on refuses home again.
-test('U1: in Unrestricted mode home is a root and saves work in it; U5: never inside P9\'s own folders', { timeout: 60000 }, async (t) => {
+test('confirmed home root saves work with both switches on and P9\'s own folders stay private', { timeout: 60000 }, async (t) => {
   const instance = await daemon(t), dir = instance.directory;
   const ownership = win ? path.join(dir, 'local-app-data', 'P9') : path.join(dir, '.local', 'state', 'p9-foundation');
   const set = (folder) => call(instance, '/dev/root', 'POST', { path: folder });
-  assert.deepEqual(await set(dir), { status: 403, body: { error: 'root-refused' } }, 'mode off: home refused as before');
-  assert.equal((await call(instance, '/file-protection', 'POST', { on: false })).body.on, false);
-  assert.equal((await call(instance, '/agent-lock')).body.on, false);
+  assert.deepEqual(await set(dir), { status: 409, body: { error: 'folder-confirmation-required' } });
+  await call(instance, '/agent-lock', 'POST', { on: true });
   const real = await realpath(dir);
-  assert.deepEqual(await set(dir), { status: 200, body: { root: real } }, 'mode on: home is a root');
+  const checked = await call(instance, '/dev/root', 'POST', { path: dir, check: true });
+  assert.equal(checked.body.wide, true);
+  assert.deepEqual(await call(instance, '/dev/root', 'POST', { path: real, grant: checked.body.grant }), { status: 200, body: { root: real } });
   const dev = (method, body) => call(instance, '/files', method, { ...body, root: real });
   assert.equal((await dev('POST', { path: 'made.txt', content: 'one\n' })).status, 201);
   assert.equal((await dev('PUT', { path: 'made.txt', hash: hash('one\n'), content: 'two\n' })).body.kind, 'saved', 'a save in a root that holds recovery');
@@ -287,10 +304,7 @@ test('U1: in Unrestricted mode home is a root and saves work in it; U5: never in
   }
   assert.ok((await readdir(instance.workspace)).includes('inner'));
   assert.deepEqual(await set(instance.state), { status: 403, body: { error: 'root-refused' } }, 'a root inside state is still refused');
-  await call(instance, '/agent-lock', 'POST', { on: true });
-  assert.deepEqual(await set(dir), { status: 403, body: { error: 'root-refused' } }, 'agent lock on: home refused again');
-  await call(instance, '/agent-lock', 'POST', { on: false });
-  await call(instance, '/file-protection', 'POST', { on: true });
-  assert.deepEqual(await set(dir), { status: 403, body: { error: 'root-refused' } }, 'File protection on: home refused again');
-  console.log('PASS U1/U5: home refused with the mode off and with either switch on; with it on, home is a root, create and save work, 12 writes into state, recovery, ownership and the desktop folders refused');
+  await set(null);
+  assert.deepEqual(await set(dir), { status: 409, body: { error: 'folder-confirmation-required' } }, 'opening home again requires a fresh confirmation');
+  console.log('PASS home warning is independent of both switches and protected paths remain guarded');
 });

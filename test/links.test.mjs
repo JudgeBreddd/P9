@@ -18,7 +18,7 @@ async function two(t) {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = async (name) => (await call(instance, '/projects', 'POST', { name, work: { kind: 'new', parent: '', name: name.toLowerCase() } })).body.project.id;
-  const a = await agent(t, instance, { project: await project('One'), title: 'Alpha' }), b = await agent(t, instance, { project: await project('Two'), title: 'Beta' });
+  const a = await agent(t, instance, { project: await project('One'), title: 'Alpha', mode: 'Auto' }), b = await agent(t, instance, { project: await project('Two'), title: 'Beta', mode: 'Auto' });
   await settled(instance, a.conversation); await settled(instance, b.conversation);
   const link = async (text = 'see the other chat') => { const sent = await say(instance, a.conversation, text, { links: [b.conversation] }); assert.equal(sent.status, 202, JSON.stringify(sent.body)); await settled(instance, a.conversation); };
   return { instance, a, b, A: a.conversation, B: b.conversation, link };
@@ -260,7 +260,7 @@ test('links: the user writing instead of answering the loop question takes it ba
 test('links: a worker reaches its lead no more than before when the user links the two', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const lead = await agent(t, instance, { title: 'Lead' });
+  const lead = await agent(t, instance, { title: 'Lead', mode: 'Auto' });
   await settled(instance, lead.conversation);
   const made = await lead.tool('open_chat', { text: 'mcp', title: 'Kid' }); assert.ok(made.chat, JSON.stringify(made));
   const kid = await connect(t, instance, made.chat);

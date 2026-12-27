@@ -10,7 +10,9 @@ import { hash } from '../packages/files/index.mjs';
 // How long a second daemon may take to start and refuse (O4b). It loads the whole daemon first. The refusal alone took
 // 286-352 ms in the dev space; on GitHub's Linux runners the whole test took 860 ms when it passed and 1,943 ms when a
 // refusal went past the old 1 s limit (2026-11-09).
-const REFUSAL_MS = 5000;
+// On GitHub's macOS runners the whole test passed in 3.6 s and 8.6 s, and took 9.0 s when the
+// second daemon hit the old 5 s limit (2026-12-27).
+const REFUSAL_MS = process.platform === 'darwin' ? 15000 : 5000;
 
 test('different XDG state homes cannot bypass the home-directory daemon lock', async (t) => {
   const first = await daemon(t);

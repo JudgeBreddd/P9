@@ -594,17 +594,18 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   assert.deepEqual(await page.evaluate(async () => [await window.p9.repairService(), await window.p9.workspaceChange(), await window.p9.pickFolder(),
     await window.p9.server('-oProxyCommand=x').then(() => 'taken', e => e.message.includes('ipc-sender-refused'))]),
   [{ error: 'server-mode-local-only' }, { error: 'server-mode-local-only' }, { remote: true }, true]);
-  // U4: New chat's Choose folder... opens a folder dialog over the remote's own folders (before, no
-  // window opened; a plain file picker beats clicking ".."). With File protection on it walks the workspace
-  // and says why it cannot go higher; a click selects, a double click opens, a breadcrumb goes back.
+  // U4: the owner browses folders on the server with File protection on. A click selects, a double click opens,
+  // and a breadcrumb goes back. Any needed approval happens when the owner selects the working folder.
   await mkdir(path.join(remote.workspace, 'proj', 'sub'), { recursive: true });
   const dlg = page.locator('[data-slot="remote-folders"]'), row = name => dlg.locator('[data-fdir]', { hasText: new RegExp('^' + name + '$') });
   const folder = page.locator('[data-slot="chat-folder"] button'), why = dlg.locator('[data-slot="dialog-description"]'), up = dlg.getByRole('button', { name: 'Up', exact: true });
   const bar = dlg.getByLabel('Folder path'), crumbs = dlg.locator('nav[aria-label="Folder"]');
   const choose = async () => { if (!await folder.isVisible()) await page.getByRole('button', { name: 'New chat', exact: true }).click(); await folder.click(); };
   await choose();
-  await why.filter({ hasText: 'agent lock or File protection is on' }).waitFor({ timeout: 10000 });
-  assert.equal(await up.isDisabled(), true, 'the workspace top: Up is off, and the dialog says why');
+  const workspaceCrumb = crumbs.getByRole('button', { name: path.basename(remote.workspace), exact: true });
+  await workspaceCrumb.waitFor({ timeout: 10000 });
+  assert.equal(await up.isEnabled(), true, 'the owner can browse above the workspace');
+  assert.equal(await why.isVisible(), false);
   await row('proj').dblclick({ timeout: 10000 });
   await row('sub').click({ timeout: 10000 });
   assert.equal(await row('sub').getAttribute('aria-pressed'), 'true', 'one click selects, it does not open');
@@ -612,9 +613,9 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   if (process.env.CI !== 'true') console.log('P9_SHOT remote-folder ' + (await page.screenshot()).toString('base64'));
   await row('sub').dblclick();
   await crumbs.locator('[aria-current]', { hasText: /^sub$/ }).waitFor({ timeout: 10000 });
-  assert.deepEqual(await crumbs.locator('button').allTextContents(), ['Workspace', 'proj', 'sub']);
+  assert.deepEqual((await crumbs.locator('button').allTextContents()).slice(-3), [path.basename(remote.workspace), 'proj', 'sub']);
   // A breadcrumb goes back up; Up goes one folder up.
-  await crumbs.locator('button', { hasText: /^Workspace$/ }).click();
+  await workspaceCrumb.click();
   await row('proj').waitFor({ timeout: 10000 });
   await row('proj').dblclick(); await row('sub').waitFor({ timeout: 10000 });
   await up.click();
@@ -628,10 +629,10 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
   await dlg.waitFor({ state: 'hidden', timeout: 5000 });
   assert.match(await folder.innerText(), /proj/, 'Cancel changes nothing');
-  // In Unrestricted mode the walk starts at the workspace's full path and goes up past it (a picker
-  // that clicks in and out of folders); a folder outside it goes as its full path.
-  await http({ socketPath: path.join(remote.state, 'daemon.sock'), route: '/file-protection', method: 'POST',
-    headers: { ...authenticated(remote.credentials), 'content-type': 'application/json' }, body: JSON.stringify({ on: false }) });
+  // Outside the workspace, Select confirms the exact folder on the server. File protection stays on.
+  const protection = await http({ socketPath: path.join(remote.state, 'daemon.sock'), route: '/file-protection',
+    headers: authenticated(remote.credentials) });
+  assert.equal(JSON.parse(protection.text).on, true);
   await mkdir(path.join(path.dirname(remote.workspace), 'outside-ws'), { recursive: true });
   await choose();
   await crumbs.locator('[aria-current]', { hasText: new RegExp('^' + path.basename(remote.workspace) + '$') }).waitFor({ timeout: 10000 });
@@ -1354,7 +1355,7 @@ test('xfer window: the first-send and conflict prompts ask in words, and a limit
   await shot('xfer-first-send');
   await dialog.locator('[data-xfer-choice="newer"]').click();
   for (const end = Date.now() + 20000; (await title.innerText()) !== 'Sent'; await new Promise((resolve) => setTimeout(resolve, 100))) assert.ok(Date.now() < end, 'sent: ' + await dialog.innerText());
-  assert.match(await said.innerText(), /2 sent, 1 taken from the remote, 2 old copies kept in recovery/);
+  assert.equal(await said.innerText(), "2 sent, 1 protected file skipped, 1 taken from the remote, 2 old copies kept in recovery.");
   const read = (box, name) => readFile(path.join(box.workspace, name), 'utf8');
   assert.deepEqual([await read(laptop, 'docs/a.md'), await read(server, 'docs/plan.md'), await read(server, 'src/new.js')], ['# A, the server\'s', 'plan, laptop', 'new']);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click(); await dialog.waitFor({ state: 'detached' });
@@ -1489,9 +1490,9 @@ test('xfer window move: the prompt comes before the freeze, the folder goes firs
   console.log('PASS xfer window move: a Syncthing folder moved with no prompt and no files');
 });
 
-// U4: a chat started outside the workspace. Its folder there: no question. Not there: the remote folder
-// picker opens before anything freezes; Cancel keeps the chat here, a picked folder gets the files and the chat.
-test('Send to remote from outside the workspace in the window: the same folder needs no question, else the picker; Cancel keeps it here', { skip, timeout: 90000 }, async (t) => {
+// U4: a Bypass chat can move to the same folder without asking. A Manual chat with no usable destination
+// opens the picker before freezing, then gets a confirmation for the exact outside folder.
+test('Send to remote from outside the workspace in the window: Bypass uses the same folder; Manual can cancel or approve a different destination', { skip, timeout: 90000 }, async (t) => {
   const fill = async ({ workspace, directory }) => {
     const files = { 'hub/registry.json': JSON.stringify({ scripts: [], apps: [], pages: [] }), 'projects/AGENTS.md': '# Projects\n', 'uuid-sessions': '', 'claude-home': '' };
     for (const [name, text] of Object.entries(files)) { await mkdir(path.dirname(path.join(workspace, name)), { recursive: true }); await writeFile(path.join(workspace, name), text); }
@@ -1508,11 +1509,20 @@ test('Send to remote from outside the workspace in the window: the same folder n
     assert.fail('timed out: ' + what);
   };
   const listed = async (instance, id) => (await call(instance, '/chat')).conversations.find((c) => c.id === id);
-  for (const d of [laptop, server]) assert.equal((await call(d, '/file-protection', 'POST', { on: false })).status, 200);
-  const chat = async (folder) => {
+  for (const d of [laptop, server]) assert.equal((await call(d, '/file-protection')).on, true);
+  const chat = async (folder, mode) => {
     await mkdir(folder, { recursive: true });
-    const id = (await call(laptop, '/chat', 'POST', { provider: 'claude', folder })).conversation;
-    assert.equal((await call(laptop, '/chat/' + id + '/prompt', 'POST', { text: 'edit notes.md' })).status, 202);
+    const empty = await call(laptop, '/chat', 'POST', { provider: 'claude' });
+    assert.equal(empty.status, 201, JSON.stringify(empty));
+    const check = { chat: empty.conversation, path: folder };
+    const preview = await call(laptop, '/chat-folder', 'POST', { ...check, check: true });
+    assert.equal(preview.status, 200, JSON.stringify(preview));
+    const approved = await call(laptop, '/chat-folder', 'POST', { ...check, token: preview.token });
+    assert.equal(approved.status, 200, JSON.stringify(approved));
+    const made = await call(laptop, '/chat', 'POST', { provider: 'claude', folder, replaces: empty.conversation });
+    assert.equal(made.status, 201, JSON.stringify(made));
+    const id = made.conversation;
+    assert.equal((await call(laptop, '/chat/' + id + '/prompt', 'POST', { text: 'edit notes.md', mode })).status, 202);
     await until(async () => (await call(laptop, '/chat/events?after=0&only=' + id)).events.some((e) => e.type === 'turn-end'), 'the edit answered');
     assert.equal((await call(laptop, '/chat/' + id + '/rename', 'POST', { title: 'chat ' + id })).status, 200); // the sidebar card to press
     return id;
@@ -1520,11 +1530,36 @@ test('Send to remote from outside the workspace in the window: the same folder n
   const s = await stage(server), profile = path.join(s.directory, 'profile');
   await mkdir(profile);
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: null, last: 'test-host' }));
-  const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, TZ: 'UTC' }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, TZ: 'UTC', GTK_THEME: 'Adwaita:dark' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', laptop.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
+  await app.evaluate(({ dialog, desktopCapturer }) => {
+    globalThis.folderApprovals = [];
+    globalThis.wideReview = null;
+    globalThis.wideShot = null;
+    const original = dialog.showMessageBox.bind(dialog);
+    dialog.showMessageBox = async (win, options) => {
+      if (options.message.startsWith('Open all of / on ')) {
+        globalThis.wideReview = options;
+        if (process.platform === 'linux' && !process.env.GITHUB_ACTIONS) {
+          const stop = new AbortController();
+          const displayed = original(win, { ...options, signal: stop.signal });
+          try {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            const [source] = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1280, height: 1024 } });
+            globalThis.wideShot = source?.thumbnail.toPNG().toString('base64');
+          } catch {} finally { stop.abort(); await displayed; }
+        }
+        return { response: 1 };
+      }
+      if (options.message !== 'Use these folders outside the workspace?') return original(win, options);
+      globalThis.folderApprovals.push(options.detail);
+      return { response: 1 };
+    };
+  });
+  const approvals = () => app.evaluate(() => globalThis.folderApprovals);
   await page.setViewportSize({ width: 1280, height: 800 });
   const shot = async (name) => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
   const picker = page.locator('[data-slot="remote-folders"]');
@@ -1541,19 +1576,20 @@ test('Send to remote from outside the workspace in the window: the same folder n
   };
 
   // The same folder is on the remote (one computer plays both): it goes there, no picker.
-  const same = path.join(laptop.directory, 'experiments'), first = await chat(same);
+  const same = path.join(laptop.directory, 'experiments'), first = await chat(same, 'Bypass permissions');
   await press(first);
   await moved(first);
   assert.equal(await picker.isVisible(), false, 'no picker when the folder is there');
   assert.equal((await listed(server, first)).folder, same);
+  assert.deepEqual(await approvals(), [], 'Bypass did not ask');
   console.log('PASS outside window: the same folder on the remote took the chat with no question');
 
   // Not usable there (inside the remote's own recovery folder): the picker, saying why, before anything freezes.
-  const outside = path.join(server.recovery, 'experiments'), id = await chat(outside);
+  const outside = path.join(server.recovery, 'experiments'), id = await chat(outside, 'Manual');
   await press(id);
   await picker.waitFor({ timeout: 20000 });
   assert.equal(await picker.locator('[data-slot="dialog-title"]').innerText(), 'Choose where the chat goes on the remote');
-  assert.match(await picker.locator('[data-slot="dialog-description"]').innerText(), /Pick where the chat goes there\./);
+  await picker.getByText('Choose an existing folder on the remote.', { exact: true }).waitFor({ timeout: 10000 });
   await shot('outside-picker');
   await picker.getByRole('button', { name: 'Cancel' }).click();
   await page.waitForTimeout(800);
@@ -1562,6 +1598,17 @@ test('Send to remote from outside the workspace in the window: the same folder n
   assert.ok(!(await call(laptop, '/chat/events?after=0&only=' + id)).events.some((e) => e.type === 'moving'), 'Cancel froze it for a moment');
   assert.equal(await listed(server, id), undefined);
   console.log('PASS outside window: Cancel in the picker kept the chat here');
+  // The native Send files/Send to remote review offers a narrower destination before comparing a whole drive.
+  const wider = await page.evaluate(({ source, chatId }) => window.p9.xferPlan(source, '/', chatId), { source: outside, chatId: id });
+  assert.deepEqual([wider.error, wider.chooseAgain], ['pick-folder', true]);
+  const wide = await app.evaluate(() => globalThis.wideReview);
+  assert.deepEqual(wide.buttons, ['Cancel', 'Choose a folder instead', 'Open whole drive']);
+  assert.equal(wide.defaultId, 0);
+  assert.equal(wide.cancelId, 0);
+  assert.match(wide.detail, /The agent works in this whole drive[\s\S]*keys and saved logins/);
+  assert.ok(wide.detail.includes('From: ' + outside + ' on ') && wide.detail.includes('\nTo: / on '), wide.detail);
+  const wideShot = await app.evaluate(() => globalThis.wideShot);
+  if (wideShot) console.log('P9_SHOT o787-native-transfer-wide-dark ' + wideShot);
   const landing = path.join(server.directory, 'landing');
   await mkdir(landing);
   await press(id);
@@ -1572,6 +1619,9 @@ test('Send to remote from outside the workspace in the window: the same folder n
   await picker.getByRole('button', { name: 'Select' }).click();
   await moved(id);
   assert.equal((await listed(server, id)).folder, landing);
+  const confirmed = await approvals();
+  assert.equal(confirmed.length, 1);
+  assert.ok(confirmed[0].startsWith('From: ' + outside + ' on ') && confirmed[0].includes('\nTo: ' + landing + ' on '), confirmed[0]);
   assert.equal(await readFile(path.join(landing, 'notes.md'), 'utf8'), await readFile(path.join(outside, 'notes.md'), 'utf8'));
   console.log('PASS outside window: the picked folder got the files and the chat');
 });

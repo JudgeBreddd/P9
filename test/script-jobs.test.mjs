@@ -219,18 +219,15 @@ test('edited between the check and the start: the new text never runs', async (t
   assert.equal(s.of(id).paused, true);
 });
 
-test('Unrestricted runs a changed macro and an agent\'s own job, and approves neither', async (t) => {
+test('An old job needs consent and a changed command needs review even with the legacy switches off', async (t) => {
   const s = await setup(t), m = await s.macro({ command: 'echo one >> ran' }), id = await s.job(m);
   const theirs = await s.job(m, {}, { by: 'c1', approved: false });
   assert.deepEqual([s.of(theirs).script.by, s.of(theirs).script.byTitle], ['c1', 'Chat c1']);
   s.loose = true;
   await s.macro({ command: 'echo two >> ran' }, m.id, 'agent');
-  for (const j of [id, theirs]) { assert.equal(await s.due(j), 'started'); await s.end(j); }
-  assert.equal(await fsp.readFile(path.join(s.work, 'ran'), 'utf8'), 'two\ntwo\n');
-  assert.equal(JSON.parse(s.schedules.row(id).script).rev, m.rev, 'an Unrestricted run became the approval');
-  s.loose = false;
   assert.match(await s.due(id), /^not sent: macro-changed/);
   assert.match(await s.due(theirs), /^not sent: not-approved/);
+  await assert.rejects(fsp.access(path.join(s.work, 'ran')));
   assert.deepEqual([s.of(id).paused, s.of(theirs).paused], [true, true]);
   // Both wait for an answer, so both still ask when the macro could run by now: in Unrestricted again, or saved by the user.
   const asks = async () => [(await s.jobs.detail(id)).ask, (await s.jobs.detail(theirs)).ask];

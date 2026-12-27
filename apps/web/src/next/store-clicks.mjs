@@ -84,10 +84,10 @@ export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, ed
   async pickRepo(store, id, clear) {
     const s = chats.get(id); if (!s) return;
     if (s.swapNote) { s.swapNote = null; emit(); }
-    const picked = clear ? null : await store.pickDir('Git repository folder', 'Use for git', 'repo');
+    const picked = clear ? null : await store.pickDir('Git repository folder', 'Use for git', 'repo', id);
     if (picked === undefined || !clear && picked === s.repo) return;
     const why = picked === null && !clear ? 'folder-unavailable' : await store.chatAction(id, 'repo', picked);
-    if (why) { s.swapNote = 'P9 cannot use that folder for git' + (why === 'folder-unavailable' ? ': choose one in the workspace, or turn off both restrictions.' : ' (' + why + ').'); return emit(); }
+    if (why) { s.swapNote = 'P9 cannot use that folder for git' + (why === 'folder-unavailable' ? ': choose the folder again and confirm it.' : ' (' + why + ').'); return emit(); }
     card.gitMoved(s);
   },
 });

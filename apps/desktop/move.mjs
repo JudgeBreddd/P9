@@ -25,7 +25,7 @@ const CANCELLED = 'You cancelled the move. The chat stays here.';
 // to (U4): where a chat started outside the workspace lands on the remote, as planFolder settled it (a full path, or a
 // workspace folder there). The chat's edited files are named from its own folder, so they are checked from that one there.
 export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), syncWait = SYNC_WAIT,
-  onProgress = () => {}, signal, heartbeat = HEARTBEAT, files = null, to }) {
+  onProgress = () => {}, signal, heartbeat = HEARTBEAT, files = null, to, transferTicket, confirmFolder = async () => false }) {
   let seq = 0, beat, last;
   const send = () => { try { onProgress({ id, seq: ++seq, host, ...last, bytes: { ...last.bytes } }); } catch {} };
   const tell = (phase, percent = last.percent, bytes = last.bytes, extra) => {
@@ -43,10 +43,12 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
     const work = files?.work, fileBytes = work ? [...work.toServer.map((i) => i.laptop.size), ...work.toLaptop.map((i) => i.server.size)].reduce((a, b) => a + b, 0) : 0;
     const total = fileBytes + manifest.parts.transcript.bytes + manifest.parts.events.bytes;
     tell('stopping', 0, { sent: 0, total });
+    let protectedSkipped = files?.plan.protectedSkipped ?? 0;
+    const unverifiedSkipped = files?.plan.unverifiedSkipped ?? 0;
     // Settles this computer's copy: moved for good, or runnable here again with the reason.
     const settle = async (ok, message, extra) => {
       await daemonRequest(local, 'POST', `/chat/${id}/moved`, { ok, host, ...(message && { message: message.slice(0, 600) }) }).catch(() => {});
-      if (ok) tell('done', 100, { sent: total, total }); else tell('failed', undefined, undefined, { error: 'move-failed', message, ...extra });
+      if (ok) tell('done', 100, { sent: total, total }, { protectedSkipped, unverifiedSkipped }); else tell('failed', undefined, undefined, { error: 'move-failed', message, ...extra });
       return ok ? { status: 200, body: { moved: true, host } } : { status: 409, body: { error: 'move-failed', message, ...extra } };
     };
     if (files && files.plan.folder !== manifest.folder) return settle(false, 'The files checked were not this chat\'s folder. Press Send to remote again. The chat stays here.');
@@ -67,13 +69,36 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
       return !(answer.status === 409 && answer.body.error === 'already-here');
     };
     try {
+      let folderResult;
+      const reviewFolder = async () => {
+        if (!isFull(manifest.folder ?? '')) return;
+        const preview = await server(`/chat-import/${id}`, { ...manifest, folderReview: true, check: true, transferTicket });
+        if (preview.status !== 200 || !preview.body.already && (!preview.body.token || transferTicket && !preview.body.approved)) {
+          folderResult = await settle(false, 'The remote could not confirm ' + manifest.folder + '. Pick a workspace folder or update P9 on the remote.');
+        } else if (preview.body.token) {
+          const answer = signal?.aborted ? false : manifest.bypassFolderReview || preview.body.approved || await confirmFolder(preview.body);
+          if (answer === 'pick-folder')
+            folderResult = await settle(false, 'The chat stays here. Choose a narrower destination in Send to remote.', { cancelled: true });
+          else if (answer !== true)
+            folderResult = await settle(false, CANCELLED, { cancelled: true });
+          else {
+            manifest.folder = preview.body.folder;
+            manifest.folderToken = preview.body.token;
+          }
+        }
+      };
       // The chat's files first: a chat that lands before them would run on the server's old copies.
       if (files) {
-        const sent = await runPlan({ local, host, userData: files.userData, plan: files.plan, work, ssh, runtime, signal,
+        const sent = await runPlan({ local, host, userData: files.userData, plan: files.plan, work, ssh, runtime, signal, onLanded: reviewFolder,
           onProgress: (bytes) => tell('uploading', total ? Math.floor(99 * bytes.sent / total) : 0, { sent: bytes.sent, total }) });
+        protectedSkipped += sent.skipped ?? 0;
         if (sent.error === 'cancelled') return settle(false, CANCELLED, { cancelled: true });
         if (sent.error) return settle(false, 'The files of ' + (manifest.folder || 'the workspace') + ' did not all reach the remote: ' + sent.message + ' The chat stays here.');
+      } else {
+        await reviewFolder();
+        if (transferTicket) await server('/xfer/root', { root: manifest.folder, ticket: transferTicket, release: true }).catch(() => {});
       }
+      if (folderResult) return folderResult;
       for (let round = 0; ; round++) {
         // The pieces. A 409 with a size is the server saying how much it has: carry on from there.
         let done = 0;
@@ -112,7 +137,7 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
             : 'The remote does not have the latest copy of ' + names + '. Let the sync finish, then send the chat again. The chat stays here.');
         }
         if (landed.body.error === 'folder-missing') return settle(false, 'The remote has no folder ' + landed.body.folder + (isFull(landed.body.folder) ? '' : ' in its workspace') + '. The chat stays here.');
-        if (landed.body.error === 'outside-locked') return settle(false, 'The remote has the agent lock or File protection on, so it takes a chat only into a folder in its workspace, not ' + landed.body.folder + '. Turn both off on the remote, or send again and pick a workspace folder. The chat stays here.');
+        if (['outside-locked', 'folder-confirmation-required'].includes(landed.body.error)) return settle(false, 'Confirm the destination folder again on the remote, or pick a workspace folder. The chat stays here.');
         return settle(false, refusal(landed.body.error));
       }
     } catch {

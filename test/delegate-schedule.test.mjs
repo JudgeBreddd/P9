@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import path from 'node:path';
 import { writeFileSync } from 'node:fs';
+import { mkdir, realpath } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { restart } from './helpers.mjs';
 import { start, call, pause, until, events, agent, connect, rows, watchSprint } from './delegate-helpers.mjs';
@@ -57,8 +58,7 @@ test('O140: a scheduled prompt fires at its time and every minute, across a daem
 // woken by one takes a place under the worker cap, so at the limit it starts nothing.
 test('O140 FIX1: a worker\'s scheduled prompt waits while its sprint is paused and goes on Resume; a stopped worker\'s at the worker cap starts nothing', { timeout: 200000 }, async (t) => {
   const instance = await start(t, { P9_MAX_CHILDREN: '1' }); // the runaway guard at 1
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'mcp', key: 'w' }), w = await connect(t, instance, made.chat);
   await a.done(made.chat);
   const soon = (s) => new Date(Date.now() + s * 1000).toISOString();
@@ -90,8 +90,7 @@ test('O140 FIX1: a worker\'s scheduled prompt waits while its sprint is paused a
 // target keeps it until its turn ends; a once prompt goes once and leaves the owner's list.
 test('O140 other chat: a once prompt scheduled to a busy chat waits for its turn to end, arrives once from its owner, and is gone', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'tools 3', title: 'Busy' }); // three 3 s tool calls: a turn of about 9 s
   const busy = await until(instance, (e) => e.conversation === made.chat && e.type === 'update' && e.data.sessionUpdate === 'tool_call');
   const later = await a.tool('schedule_prompt', { chat: made.chat, text: 'later', at: new Date(Date.now() + 2000).toISOString() });
@@ -192,18 +191,18 @@ test('O246: a P9 notice and the user\'s message waiting behind a turn go as two 
   await call(instance, '/file-protection', 'POST', { on: false });
   const a = await agent(t, instance);
   const chat = a.conversation;
-  assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate', mode: 'Plan' })).status, 202);
-  await until(instance, (e) => e.conversation === chat && e.data?.content?.text === 'gating');
   const mark = (await call(instance, '/chat/events?after=0')).body.cursor;
-  const notice = await a.tool('schedule_prompt', { text: 'notice', at: new Date(Date.now() + 1000).toISOString() });
+  const notice = await a.tool('schedule_prompt', { text: 'notice', at: new Date(Date.now() + 3000).toISOString() });
   assert.equal(notice.action, 'scheduled', JSON.stringify(notice));
+  assert.equal((await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'gate', mode: 'Plan' })).status, 202);
+  const { cursor: gate } = await until(instance, (e) => e.conversation === chat && e.data?.content?.text === 'gating');
   const held = async (text) => (await events(instance, chat)).some((e) => e.cursor > mark && e.type === 'held' && String(e.data?.text).endsWith(text));
   for (let i = 0; !(await held('\n\nnotice')) && i < 300; i += 1) await pause(100);
   assert.ok(await held('\n\nnotice'), 'the P9 notice did not wait behind the turn');
   const mine = await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'mode', mode: 'Auto', when: 'queue' });
   assert.ok(mine.body.held, JSON.stringify(mine.body));
   writeFileSync(path.join(instance.workspace, 'go'), ''); // a chat with no project works in the workspace
-  const after = async () => (await events(instance, chat)).filter((e) => e.cursor > mark);
+  const after = async () => (await events(instance, chat)).filter((e) => e.cursor > gate);
   for (let i = 0; !(await after()).some((e) => e.data?.content?.text === 'mode:auto') && i < 300; i += 1) await pause(100);
   await pause(1500); // nothing more comes after the two prompts
   const trail = (await after()).filter((e) => e.type === 'user' || e.type === 'mode').map((e) => e.type === 'mode' ? 'mode:' + e.data.name : e.data.from === 'p9' && e.data.text.endsWith('\n\nnotice') ? 'p9 notice' : e.data.from === undefined && e.data.text === 'mode' ? 'user mode' : JSON.stringify(e.data));
@@ -397,4 +396,22 @@ test('the Library lists every chat\'s scheduled prompts and runs the person\'s o
   const routes = projectRoutes((v) => /^[0-9a-f-]{36}$/.test(v ?? ''));
   assert.deepEqual([routes.allSchedules({}), routes.runSchedule({ schedule: job.id })], [['GET', '/schedules'], ['POST', '/schedules/' + job.id + '/run']]);
   assert.deepEqual([routes.runSchedule({ schedule: '../x' }), routes.runSchedule({}), routes.runSchedule({ schedule: job.id, id: 'x' }), routes.allSchedules({ id: 'x' })], [false, false, false, false]);
+});
+
+test('review: a scheduled chat uses its project’s exact saved outside folder in Plan', { timeout: 45000 }, async (t) => {
+  const instance = await start(t);
+  const folder = path.join(instance.directory, 'outside-work');
+  await mkdir(folder);
+  const made = await call(instance, '/projects', 'POST', { name: 'Example', work: { kind: 'linked', folder: await realpath(folder) } });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const project = made.body.project.id;
+  const job = await call(instance, '/jobs', 'POST', { text: 'Check the example', at: new Date(Date.now() + 60000).toISOString(), start: { provider: 'claude', project, mode: 'Plan' } });
+  assert.equal(job.status, 200, JSON.stringify(job.body));
+  const ran = await call(instance, '/schedules/' + job.body.id + '/run', 'POST', {});
+  assert.equal(ran.status, 200, JSON.stringify(ran.body));
+  const { hit } = await until(instance, (event) => event.type === 'user' && event.data.text === 'Check the example');
+  const row = (await rows(instance)).find((chat) => chat.id === hit.conversation);
+  assert.deepEqual([row.project, row.folder], [project, await realpath(folder)]);
+  const mode = await until(instance, (event) => event.conversation === row.id && event.type === 'mode' && event.data.name === 'Plan');
+  assert.ok(mode.hit);
 });

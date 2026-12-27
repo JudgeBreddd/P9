@@ -15,7 +15,8 @@ export function serverPath(typed) {
 export function folderError(error, server) {
   const there = server ? ' on the server' : '';
   return {
-    'root-refused': 'P9 does not open that folder: it holds the workspace, your home folder or P9\'s own files. Turn on Unrestricted mode in Settings' + there + ' to open it; P9\'s own folders stay closed even then.',
+    'root-refused': 'P9 keeps that folder private' + there + '. Choose a project folder or use Recovery for saved copies.',
+    'folder-confirmation-required': 'This folder changed while you were reviewing it' + there + '. Pick it again to review its current path.',
     'root-not-found': 'No folder at that path' + there + '.',
     'path-not-absolute': 'Type the folder\'s full path on the server, starting with /.',
     'request-refused': 'That is not a folder path P9 can open.',
@@ -70,6 +71,18 @@ export async function unrestricted(get, untrust) {
   return loose;
 }
 
+// The same checked target and warning are shown by the native desktop dialog and the web clients.
+export function wideFolderWarning(path, machine, kind, agent) {
+  const target = kind ?? (path === '/' || /^[a-z]:[/\\]$/i.test(path) ? 'drive' : /^[/\\]{2}[^/\\]+[/\\][^/\\]+[/\\]?$/u.test(path) ? 'share' : 'folder');
+  const name = path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
+  const title = `Open all of ${path} on ${machine ?? 'this computer'}?`;
+  const body = `P9 can show and change files throughout this ${target}. P9's file views hide protected files. Terminals and editor extensions have their own access.`;
+  const volume = target === 'drive' ? 'This is a whole drive.' : '';
+  const risk = agent ? `The agent works in this whole ${target}. In some modes it can change files anywhere in it without asking. P9 can't stop its commands from reading or changing your keys and saved logins.` : '';
+  const open = { drive: 'Open whole drive', share: 'Open share', folder: `Open ${name}` }[target];
+  return { title, body, volume, risk, open };
+}
+
 // New chat folder (threat model row 24), after the system dialog: an inside folder relative to the workspace, or an outside one
 // only for a new chat (setup false): in Unrestricted mode, or once the user allows that one folder (allow:
 // allowFolder below, given for the chat's own folder pick alone). The daemon checks it again when the chat is made.
@@ -83,16 +96,23 @@ export async function chatFolder(root, real, sep, setup, loose, allow = async ()
 // The question for a chat's folder outside the workspace, with both restrictions on: the folder's daemon-checked path, or null when P9
 // may not use it (refused before the question), { failed: true } when the daemon could not say, or undefined on Cancel, which changes
 // nothing. The yes is for that folder and the chat that replaces the empty one, chat; the daemon keeps it (POST /chat-folder), and the page is never asked or told how.
-export async function allowFolder(o, real, chat) {
-  const send = body => o.request('POST', '/chat-folder', body).catch(o.failedReply);
+export async function allowFolder(o, real, chat, use = 'work') {
+  const project = use === 'project', scope = project ? {} : { chat, use };
+  const send = body => o.request('POST', project ? '/project-folder' : '/chat-folder', { ...body, ...scope }).catch(o.failedReply);
   const found = await send({ path: real, check: true });
   const no = r => [403, 404].includes(r.status) && /^root-/.test(r.body?.error) ? null : { failed: true };
   if (found.status !== 200) return no(found);
-  const { response } = await o.ask({ type: 'warning', title: 'Use a folder outside the workspace?', message: 'Let this chat work in ' + found.body.folder + '?',
-    detail: 'It is outside the workspace. Only this chat, and copies you make of it, may use it; your other settings stay as they are.',
-    buttons: ['Cancel', 'Use this folder'], defaultId: 0, cancelId: 0, noLink: true });
-  if (response !== 1) return undefined;
-  const set = await send({ path: found.body.folder, chat });
+  if (!found.body.bypass) {
+    const wide = found.body.wide && wideFolderWarning(found.body.folder, found.body.machine, found.body.wideKind, true);
+    const { response } = await o.ask({ type: wide ? 'error' : 'warning', title: wide ? wide.title : 'Use a folder outside the workspace?',
+      message: wide ? wide.title : 'Let this chat work in ' + found.body.folder + '?',
+      detail: wide ? [wide.body, wide.volume, wide.risk].filter(Boolean).join('\n\n') : 'This lets this chat and copies you make of it use this folder.',
+      buttons: wide ? ['Cancel', 'Choose a folder instead', wide.open] : ['Cancel', 'Use this folder'],
+      defaultId: 0, cancelId: 0, noLink: true });
+    if (wide && response === 1) return o.chooseAgain?.();
+    if (response !== (wide ? 2 : 1)) return undefined;
+  }
+  const set = await send({ path: found.body.folder, token: found.body.token });
   if (set.status !== 200) return no(set);
   return set.body.folder === found.body.folder ? set.body.folder : null; // only the folder the question named
 }
@@ -110,7 +130,7 @@ export async function openFolder(o, args, given = null) {
   const fail = error => ({ error, server: Boolean(o.server) });
   const status = await o.health().catch(() => null);
   if (!status?.workspace) return fail('daemon-unavailable');
-  let workspace, real, key = p => p, sep = '/';
+  let workspace, real, checked, key = p => p, sep = '/';
   if (o.server) {
     if (!args.length && !given) return { pathNeeded: true, value: o.folder?.path ?? status.workspace };
     const typed = serverPath(given ?? args[0]);
@@ -118,7 +138,8 @@ export async function openFolder(o, args, given = null) {
     // Where it really is, from the server (a link inside the workspace may point outside); the check sets nothing.
     const found = await o.request('POST', '/dev/root', { path: typed.real, check: true }).catch(o.failedReply);
     if (found.status !== 200) return fail(found.body?.error === 'request-refused' ? 'daemon-outdated' : found.body?.error ?? 'daemon-unavailable');
-    ({ workspace, root: real } = found.body);
+    checked = found.body;
+    ({ workspace, root: real } = checked);
   } else {
     workspace = await o.realpath(status.workspace);
     const pick = given ? { filePaths: [given] } : await o.pick({ title: 'Open Folder', buttonLabel: 'Open', properties: ['openDirectory'], defaultPath: o.folder?.path ?? workspace });
@@ -132,24 +153,28 @@ export async function openFolder(o, args, given = null) {
   if (given && key(real) === open) return { ok: true };
   let set; // the daemon's answer: the root as it stores it, which saves must name exactly
   if (outside) {
-    // A folder the daemon would refuse (one holding the workspace, or P9's own) is refused before the question, as in server mode.
-    if (!o.server) {
+    if (!checked) {
       const found = await o.request('POST', '/dev/root', { path: real, check: true }).catch(o.failedReply);
       if (found.status !== 200) return fail(found.body?.error === 'request-refused' ? 'daemon-outdated' : found.body?.error ?? 'daemon-unavailable');
+      checked = found.body;
     }
-    const loose = await o.loose();
-    if (!(loose && await o.trustAll())) {
-      const { response, checkboxChecked } = await o.ask(loose
-        ? { type: 'question', title: 'Trust this folder?', message: 'Trust ' + real + (o.server ? ' on ' + o.server : '') + ' and open it in Dev Focus?',
-          detail: 'It is outside the workspace. Saves there still go through P9\'s guarded save; P9\'s own folders stay closed.',
-          buttons: ['Cancel', 'Trust and open'], defaultId: 1, cancelId: 0, noLink: true, checkboxLabel: 'Don\'t ask again', checkboxChecked: false }
-        : { type: 'warning', title: 'Open a folder outside the workspace?', message: 'Open ' + real + (o.server ? ' on ' + o.server : '') + ' in Dev Focus?',
-          detail: 'It is outside the workspace. Saves there still go through P9\'s guarded save. P9 keeps it open until you restart or open the workspace again.',
-          buttons: ['Cancel', 'Open folder'], defaultId: 0, cancelId: 0, noLink: true });
-      if (response !== 1) return { ok: false };
-      if (loose && checkboxChecked) await o.trust(true);
+    const trusted = await o.trustAll();
+    if (!trusted && !checked.remembered) {
+      const machine = checked.machine ?? o.server ?? 'this computer';
+      const wide = checked.wide && wideFolderWarning(checked.root, machine, checked.wideKind, false);
+      const { response } = await o.ask({
+        type: wide ? 'error' : 'warning',
+        title: wide ? wide.title : 'Open a folder outside the workspace?',
+        message: wide ? wide.title : 'Open ' + checked.root + ' on ' + machine + '?',
+        detail: wide ? [wide.body, wide.volume].filter(Boolean).join('\n\n')
+          : "It is outside the workspace. Saves there still go through P9's guarded save.",
+        buttons: wide ? ['Cancel', 'Choose a folder instead', wide.open] : ['Cancel', 'Open folder'],
+        defaultId: 0, cancelId: 0, noLink: true,
+      });
+      if (wide && response === 1 && !given) return o.server ? { pathNeeded: true, value: checked.root } : openFolder(o, []);
+      if (response !== (wide ? 2 : 1)) return { ok: false };
     }
-    set = await o.request('POST', '/dev/root', { path: real }).catch(o.failedReply);
+    set = await o.request('POST', '/dev/root', { path: checked.root, ...(trusted ? { trusted: true } : checked.grant ? { grant: checked.grant } : {}) }).catch(o.failedReply);
     if (set.status !== 200) return fail(set.body?.error ?? 'daemon-unavailable');
   } else if (o.folder?.outside) await o.request('POST', '/dev/root', { path: null }).catch(() => null);
   // Inside: kept as the part after the workspace, so the page gets the daemon's own spelling of it (Windows case, a linked workspace).

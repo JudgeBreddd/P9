@@ -4,6 +4,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { carry, carrying, keepHere } from "./carry.mjs"
+import { wideFolderWarning } from "../../../desktop/dev-folder.mjs"
 
 type Call = (action: string, body: object) => Promise<{ status: number; body: any }>
 type Machine = { id: string; name: string; status: string }
@@ -17,9 +18,43 @@ const size = (n: number) => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " 
 const isPhone = () => !!document.querySelector('meta[name="p9-remote"]')
 const useLive = (id: string) => React.useSyncExternalStore(carrying.subscribe, () => carrying.get(id))
 const homeOf = (m: Machines, chat: CarryChat) => chat.machineId ?? m.primary().id
-const send = (m: Machines, chat: CarryChat, target: { id: string; name: string }) => {
+type Destination = { folder: string; wide: boolean; wideKind?: string | null; machine: string }
+type Decision = boolean | "pick-folder"
+type ApproveFolder = (folder: Destination, signal?: AbortSignal) => Promise<Decision>
+const send = (m: Machines, chat: CarryChat, target: { id: string; name: string }, confirmFolder: ApproveFolder) => {
   const from = m.transportOf(homeOf(m, chat)), to = m.transportOf(target.id)
-  return from && to ? carrying.run(chat.id, target.name, (o) => carry({ from, to, id: chat.id, target, ...o })) : null
+  return from && to ? carrying.run(chat.id, target.name, (o) => carry({ from, to, id: chat.id, target, confirmFolder, ...o })) : null
+}
+
+function useDestinationReview() {
+  const [ask, setAsk] = React.useState<(Destination & { done: (answer: Decision) => void }) | null>(null)
+  const pending = React.useRef<((answer: Decision) => void) | undefined>(undefined)
+  React.useEffect(() => () => pending.current?.(false), [])
+  const review: ApproveFolder = (destination, signal) => new Promise((resolve) => {
+    if (signal?.aborted) return resolve(false)
+    const cancel = () => done(false)
+    const done = (yes: Decision) => {
+      signal?.removeEventListener("abort", cancel)
+      pending.current = undefined
+      setAsk(null)
+      resolve(yes)
+    }
+    pending.current = done
+    signal?.addEventListener("abort", cancel, { once: true })
+    setAsk({ ...destination, done })
+  })
+  const warning = ask?.wide && wideFolderWarning(ask.folder, ask.machine, ask.wideKind, true)
+  return { review, prompt: ask && <Dialog open onOpenChange={(open) => { if (!open) ask.done(false) }}>
+    <DialogContent data-slot="move-folder-review" showCloseButton={false} className={warning ? "sm:max-w-lg border-2! border-destructive" : undefined}>
+      <DialogTitle className={warning ? "wrap-anywhere text-destructive" : "wrap-anywhere"}>{warning ? warning.title : `Open ${ask.folder} on ${ask.machine}?`}</DialogTitle>
+      <DialogDescription className="whitespace-pre-line">{warning ? [warning.body, warning.volume, warning.risk].filter(Boolean).join("\n\n") : "This folder is outside the destination workspace."}</DialogDescription>
+      <DialogFooter>
+        <Button type="button" autoFocus variant="outline" onClick={() => ask.done(false)}>Cancel</Button>
+        {warning && <Button type="button" variant="outline" onClick={() => ask.done("pick-folder")}>Choose a folder instead</Button>}
+        <Button type="button" variant={warning ? "destructive" : "default"} className="h-auto min-h-8 whitespace-normal wrap-anywhere" onClick={() => ask.done(true)}>{warning ? warning.open : "Use this folder"}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog> }
 }
 
 export function CarryDialog({ store, chat, onClose }: { store: Store; chat: CarryChat; onClose: (sent: boolean) => void }) {
@@ -28,6 +63,7 @@ export function CarryDialog({ store, chat, onClose }: { store: Store; chat: Carr
   const [pick, setPick] = React.useState(targets[0]?.id)
   const [info, setInfo] = React.useState<{ bytes?: number; no?: string } | null>(null)
   const [said, setSaid] = React.useState<string | null>(null)
+  const folder = useDestinationReview()
   const live = useLive(chat.id), target = targets.find((x) => x.id === pick)
   const busy = !!live?.going, open = React.useRef(true)
   React.useEffect(() => { open.current = true; return () => { open.current = false } }, [])
@@ -45,12 +81,13 @@ export function CarryDialog({ store, chat, onClose }: { store: Store; chat: Carr
   const leave = () => { if (busy) carrying.cancel(chat.id); onClose(false) }
   const go = async () => {
     setSaid(null)
-    const out = await send(m, chat, target!)
+    const out = await send(m, chat, target!, folder.review)
     if (!open.current) return // it went on in the strip; the user may be in another chat by now
-    if (!out || out.refused) setSaid(out?.message ?? "Could not reach both machines.")
+    if (!out || out.refused || out.kept) setSaid(out?.message ?? "Could not reach both machines.")
     else onClose(true)
   }
   const note = said ?? info?.no
+  if (folder.prompt) return folder.prompt
   return (
     <Dialog open onOpenChange={(open) => { if (!open) leave() }}>
       <DialogContent data-slot="carry-dialog">
@@ -81,6 +118,7 @@ const WHAT: Record<string, string> = { checking: "Checking both machines…", st
 
 export function CarryStrip({ store, chat }: { store: Store; chat: CarryChat }) {
   const m = store.machines, live = useLive(chat.id), going = !!live?.going
+  const folder = useDestinationReview()
   const from = m?.transportOf(homeOf(m, chat)) ?? null
   const [at, setAt] = React.useState<{ move: string; to: { machineId: string; name: string } | null; heard: number | null } | null>(null)
   React.useEffect(() => {
@@ -92,6 +130,7 @@ export function CarryStrip({ store, chat }: { store: Store; chat: CarryChat }) {
     return () => { on = false; clearInterval(t) }
   }, [chat.id, going, from])
   const box = "flex flex-wrap items-center gap-2 rounded-xl border border-border bg-panel/95 px-3 py-2 text-sm"
+  if (folder.prompt) return folder.prompt
   if (going) return (
     <div data-slot="carry-strip" role="status" className={box}>
       <div className="min-w-0 flex-1 basis-48">
@@ -114,7 +153,7 @@ export function CarryStrip({ store, chat }: { store: Store; chat: CarryChat }) {
         <p className="font-medium">Move paused</p>
         <p className="text-muted-foreground">{(own && live?.message) || `This chat was on its way to ${name}.`}{to ? "" : ` ${name} is not connected here: both buttons need it.`}</p>
       </div>
-      <Button type="button" size="sm" disabled={!to} onClick={() => void send(m, chat, { id: at.to!.machineId, name })}>Continue</Button>
+      <Button type="button" size="sm" disabled={!to} onClick={() => void send(m, chat, { id: at.to!.machineId, name }, folder.review)}>Continue</Button>
       <Button type="button" variant="outline" size="sm" disabled={!to} onClick={() => void carrying.run(chat.id, name, () => keepHere({ from, to: to!, id: chat.id, move: at.move, name }))}>Keep it here</Button>
     </div>
   )

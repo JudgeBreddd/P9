@@ -5,6 +5,7 @@
 // A repeat is every so many minutes, or days and a clock time on this computer's clock (clock). A row with a script
 // (script-jobs.mjs) runs a command macro instead of sending text; a once one stays listed after it ran, paused, with its result.
 import { randomUUID } from 'node:crypto';
+import { authority } from './authority.mjs';
 
 export const SCHEDULE_TEXT_MAX = 4000, SCHEDULES_MAX = 20, EVERY_MIN = 1, EVERY_MAX = 7 * 24 * 60; // minutes
 const MINUTE = 60_000, CHECK_MS = 60_000, AGAIN_MS = 10_000; // the timer is armed at most a minute ahead, so a changed clock is caught
@@ -57,7 +58,7 @@ export function createSchedules({ db, fire, wait = () => false, now = () => Date
     clearTimeout(timer);
     const first = db.prepare('SELECT min(next) AS next FROM schedules WHERE paused = 0').get().next;
     if (first === null || first === undefined) return;
-    timer = setTimeout(run, Math.max(0, Math.min(first - now(), CHECK_MS)));
+    timer = authority.exit(() => setTimeout(run, Math.max(0, Math.min(first - now(), CHECK_MS))));
     timer.unref?.();
   }
   // failed: what a once row's paused is when it was not sent.

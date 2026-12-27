@@ -18,7 +18,7 @@ async function setup(t) {
   process.env.P9_TEST_HOME = home;
   const ledger = openLedger(path.join(home, 'ledger.db')), tapped = [];
   ledger.tap = (event) => tapped.push(event);
-  const chat = createChat({ ledger, workspace: root, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), ownership: path.join(home, 'state'), instance: 'import-' + process.pid, lifecycle: createLifecycle() });
+  const chat = createChat({ ledger, workspace: root, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), ownership: path.join(home, 'state'), recovery: made.folder(path.join(home, 'recovery')), instance: 'import-' + process.pid, lifecycle: createLifecycle() });
   t.after(async () => { await chat.shutdown(); ledger.db.close(); if (was === undefined) delete process.env.P9_TEST_HOME; else process.env.P9_TEST_HOME = was; fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
   const db = ledger.db, all = (sql, ...with_) => db.prepare(sql).all(...with_).map((row) => ({ ...row }));
   const shop = made.folder(path.join(root, 'shop'), '.git/');
@@ -148,4 +148,38 @@ test('an old chat is not archived for its dates, and only the user deleting it k
   for (const { id } of made) await s.chat.projects.chats.delete(s.idOf(id));
   const again = await s.imports.bring();
   assert.deepEqual([again.chats, again.left], [1, { deleted: 1 }]); assert.ok(s.idOf(made[0].id));
+});
+
+test('review: an earlier chat from an approved outside project keeps its provider session', { timeout: 30000 }, async (t) => {
+  const s = await setup(t);
+  const folder = s.folder(path.join(s.home, 'garden'), '.git/');
+  const grant = await s.chat.outsideFolder(folder);
+  assert.ok(grant?.identity);
+  const made = await s.chat.projects.create({ name: 'Garden', work: { kind: 'linked', folder } }, async () => grant);
+  assert.equal(made.status, 201, JSON.stringify(made));
+  const old = s.claude(folder, ['Plan the garden', { agent: 'Done.' }, 'Check the example']);
+  assert.equal((await s.imports.bring()).chats, 1);
+  const id = s.idOf(old.id);
+  assert.deepEqual(s.all('SELECT folder, project FROM conversations WHERE id = ?', id), [{ folder, project: made.project.id }]);
+  const [{ value }] = s.all('SELECT value FROM prefs WHERE key = ?', 'fork:' + id);
+  const { start, history } = JSON.parse(value);
+  assert.deepEqual([start, history], [folder, undefined]);
+});
+
+test('an unopened outside folder stays recorded for later even though import grants no access', { timeout: 30000 }, async (t) => {
+  const s = await setup(t), folder = s.folder(path.join(s.home, 'garden'), '.git/');
+  const chats = [1, 2, 3].map((days) => s.claude(folder, ['Garden notes', 'Check the example'], { days }));
+  const found = await s.imports.find();
+  assert.deepEqual(found.outside, [{ folder, chats: 3 }]);
+  assert.equal('review' in found, false);
+  assert.equal((await s.imports.bring()).chats, 3);
+  for (const chat of chats) {
+    const id = s.idOf(chat.id);
+    assert.deepEqual(s.all('SELECT folder, project FROM conversations WHERE id = ?', id), [{ folder: '', project: null }]);
+    const [{ value }] = s.all('SELECT value FROM prefs WHERE key = ?', 'imported:' + id);
+    assert.deepEqual([JSON.parse(value).folder, JSON.parse(value).start, JSON.parse(value).shut], [folder, folder, folder]);
+    assert.equal(s.all('SELECT value FROM prefs WHERE key = ?', 'outside:' + id).length, 0);
+  }
+  assert.equal((await s.chat.projects.list()).projects.length, 0);
+  assert.equal((await s.chat.search('Garden notes')).matches.length, 3);
 });

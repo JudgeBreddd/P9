@@ -81,7 +81,7 @@ export const DELEGATE_TOOLS = (input) => {
   };
   return [
     ['open_chat', 'Start a worker: a new chat in your project that begins work on text, on this machine or, with machine, on one the user linked (it has its own files and folders; no worktree, skills, rules, budget or goal there; a machine that is off or refuses starts nothing). Left out, provider is yours and model and effort are what the user set for new chats (Settings > New chats start in), else yours. Any provider P9 runs may be named (list_providers), a profile as profile:<id>; one signed out or at 0% of its plan left is refused (provider-refused, with the reason), never swapped. Pick it by work left (plan_usage workLeft; plans differ in size, so a lower % left can hold more; by % left where a size is not known) and the task\'s size: a quick task can run on a plan with little left, a long one needs a plan with much more. mode and folder are yours. At most ' + MAX_CHILDREN + ' of your workers run at once. mode may be narrower '
-      + 'than yours, never wider. The same key from you returns the chat it made before instead of a second one. The user is asked first, except in Unrestricted mode. '
+      + 'than yours, never wider. The same key from you returns the chat it made before instead of a second one. Manual asks before starting a worker. Auto and Bypass follow the worker start setting. Opening an outside folder follows the chat’s folder permissions. '
       + 'rules replaces your sprint rules (see set_rules). Returns the chat\'s ID, the folder it works in and your sprint\'s folder: sprint.md there is your plan to fill in, rules.md your sprint rules, '
       + 'roles/<key>.instructions.md what a worker gets at its start and roles/<key>.rules.md what it gets with your rules; notes/<key>.md (notes/<chat ID>.md without a key) is the worker\'s own. Follow it with wait_chat.',
     input({ text: { type: 'string', description: 'The first message: the whole task, since the worker knows nothing of your chat.' },
@@ -187,7 +187,7 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat, text: { type: 'string', description: 'The whole question: the helper knows nothing of your chat.' }, cancel: { type: 'boolean' },
         timeoutMs: { type: 'integer', minimum: 0, maximum: WAIT_MS, description: 'How long this call waits for the answer (default and most: ' + WAIT_MS + '). 0 asks and returns at once.' } })],
     ['answer_chat', 'Answer a question a chat you started is waiting on (wait_chat\'s waiting, kind question or approval). Answer an approval only when what it asks is within the task you gave that chat; '
-      + 'otherwise leave it for the user, who sees it in that chat. For an approval P9 asks the user in your chat first, except in Unrestricted mode.',
+      + 'otherwise leave it for the user, who sees it in that chat. For an approval P9 asks the user in Manual and Auto. Bypass can answer ordinary approvals. User-only approvals always go to the user.',
       input({ chat, machine, request: { type: 'string', description: 'waiting.request from wait_chat.' },
         answer: { type: 'object', description: 'An approval: { "optionId": one of waiting.options[].optionId }. A question: { "action": "accept", "content": { field: value } } with the fields of waiting.form, or { "action": "decline" }.' } }, ['chat', 'request', 'answer'])],
     ['new_sprint', 'Make a sprint to prepare, in your project: returns its id and its folder. Fill in the folder\'s files before start_sprint: sprint.md the plan; roles.json one row per chat, '
@@ -262,7 +262,7 @@ const ghPr = (repo, number) => exec('gh', ['api', `repos/${repo}/pulls/${number}
   .then((r) => r.stdout.trim(), () => null);
 // P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
 export const PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
-export function createDelegate({ chat, allowed, usage, macros = null, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
+export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = null, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
   const readyTurns = new Map();
   let far = null; // child chats on linked machines (link-chats.mjs), made last: it uses what is below
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
@@ -408,18 +408,19 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
   chat.links?.gone((a, b) => { for (const act of userAsks?.lower(wakeOf((x) => [a, b].includes(x.from) && [a, b].includes(x.to) && !near(x.from, x.to))) ?? []) wakeTell(act, 'that chat and yours are no longer linked.'); });
   const lastLine = (reply) => reply.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? '';
   // The mode a message from caller may run target in: the target's own, brought down to the caller's tier.
-  const modeFor = (caller, target, asked) => {
-    const info = chat.info(caller), mine = { ...info, mode: info.mode ?? chat.lastMode?.(caller) ?? null }, ceiling = tierOf(mine.provider, mine.mode); // stopped (a back lane's front chat): its last mode
-    if (ceiling === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
+  const modeFor = (caller, target, asked, limit = 4) => {
+    const info = chat.info(caller), mine = { ...info, mode: info.mode ?? chat.lastMode?.(caller) ?? null }, chosen = tierOf(mine.provider, mine.mode); // stopped (a back lane's front chat): its last mode
+    if (chosen === undefined) return { error: 'mode-unknown', detail: 'Your own mode is not known yet; send again.' };
+    const ceiling = Math.min(chosen, limit);
     const want = asked ?? (target.mode && tierOf(target.provider, target.mode) <= ceiling ? target.mode
-      : target.provider === mine.provider ? mine.mode : under(target.provider, ceiling));
+      : target.provider === mine.provider && chosen <= ceiling ? mine.mode : under(target.provider, ceiling));
     const tier = runsIn(target.provider, want);
     if (tier === undefined) return { error: 'request-refused', detail: 'mode: one of ' + modesOf(target.provider).join(', ') };
     if (tier > ceiling) return { error: 'mode-escalation', detail: 'A worker is never wider than you: your mode is ' + mine.mode + '.' };
     return { mode: want, ceiling };
   };
 
-  // O137 (the owner, 2026-11-19): under Unrestricted a new worker with no mode asked (by open_chat or its roles.json row)
+  // In Bypass, a new worker with no mode requested (by open_chat or its roles.json row)
   // starts in the Settings > New chats start in mode the user saved for its agent, else the agent's Auto, never wider than
   // its parent (a narrower parent's own mode). Restricted, it takes the parent's mode, as before (modeFor).
   const startMode = (caller, provider, asked) => {
@@ -582,10 +583,17 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     const asked = startMode(caller, provider, args.mode), picked = modeFor(caller, { provider, mode: null }, asked);
     if (picked.error) return picked;
     if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
-    const folder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // ':…' is a project's own files: the project places the chat
+    const namedFolder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // a project's own files are placed by the project
+    const folder = namedFolder && path.isAbsolute(namedFolder) ? chat.workspaceFolderName(namedFolder) : namedFolder;
+    const outside = folder && path.isAbsolute(folder);
+    const target = outside ? await chat.outsideFolder(folder) : null;
+    if (outside && !target) return { error: 'folder-refused', detail: 'Choose an existing folder outside P9’s private data.' };
+    const remember = target && tier() === 3;
+    const saved = remember && chat.folderConsent(caller, 'worker', target.folder, target.identity);
     const title = args.title ?? args.text.trim().split('\n')[0].slice(0, 60);
-    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(chat.profiles.list().profiles.find((p) => p.id === profile.profile)?.name ?? 'profile') : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
-      + (args.folder ? ', folder ' + quote(args.folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '');
+    const ask = (target?.wide ? 'Open all of ' + quote(target.folder) + ' on ' + chat.machineName + '? The worker can use this whole folder. P9 file views hide protected files. ' : '')
+      + 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(chat.profiles.list().profiles.find((p) => p.id === profile.profile)?.name ?? 'profile') : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
+      + (folder ? ', folder ' + quote(folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '');
     // Ask me first (the default): the user is asked before the first worker of a chat the user started (O225: not a sprint's start),
     // in every mode, Unrestricted too. Later ones, and Agent decides, follow the same check as every acting P9 tool.
     const starts = set.start === 'ask' && depth === 0 && !family.some((c) => c.parent === caller);
@@ -594,7 +602,8 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     const request = { toolCallId: 'p9-mcp-' + randomUUID(), title: (starts ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + ask, kind: 'execute' };
     // The front chat (CAPCOM-PLAN phase 3): the user chose a front chat when the chat started, which is the yes for its workers.
     const front = chat.front(caller);
-    if (!approved && !front && !await (starts ? chat.approve(caller, request, signal) : allowed(caller, request, signal))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    if ((!approved || target) && (!front || target) && !await (starts && !front ? chat.approve(caller, request, signal)
+      : allowed(caller, request, signal, target && !saved ? 4 : 3))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // Checked again after the user was asked, and again after a worker folder's clone and setup (which can take
     // minutes): the agent lock, workers turned off, the cap, this chat's own mode, a cancelled call.
     const still = () => {
@@ -627,7 +636,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
       const set = me.project ? await chat.projects.sprintSet(me.project) : null;
       // The address decides the repository: a folder passed as well would be dropped without a word, so it is refused.
       if (set?.source && args.folder !== undefined) return { error: 'folder-refused', detail: 'This project\'s sprints are cloned from the address its owner set. Leave folder out.' };
-      const source = set?.source ? null : folder === undefined ? await chat.startFolder(caller) : await chat.checkedFolder(folder);
+      const source = set?.source ? null : folder === undefined ? await chat.startFolder(caller) : target?.folder ?? await chat.checkedFolder(folder);
       if (!set?.source && !source) return { error: 'folder-refused', detail: 'A worker folder is made from the folder the worker would start in; P9 could not use that folder.' };
       own = await chat.workers.make(caller, args.key, source, set?.setup || '', set?.source ?? '');
       if (own.error) return { ...own, detail: own.detail ?? 'Give the worker a key that is also a git branch name.' };
@@ -637,8 +646,9 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     }
     // A front chat's worker is filed under the project that owns its folder (any project); others under the caller's.
     const project = (front && args.folder !== undefined && await chat.projects.chats.owning(args.folder)) || me.project;
-    const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key });
+    const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key, ceiling: picked.ceiling, outside: target });
     if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
+    if (remember) chat.folderConsent(caller, 'worker', target.folder, target.identity, true);
     if (args.skills !== undefined) chat.projects.setChildSkills(made.conversation, [...new Set(args.skills)]);
     if (args.item) chat.setSprint(made.conversation, { task: { item: args.item, doneMeans: args.done_means, checks: args.checks } });
     if (args.budget !== undefined) chat.setSprint(made.conversation, { budget: args.budget });
@@ -674,6 +684,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     return shutFor(caller);
   };
   async function startFar(caller, args, signal, go) {
+    const folder = go.target?.folder ?? args.folder, target = go.target?.outside;
     const no = farRefusal(caller, true), me = chat.info(caller), set = chat.delegation(), family = chat.family();
     if (no) return no;
     if (me.project && (await chat.projects.record(me.project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a chat.' };
@@ -691,13 +702,18 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     holding.set(caller, [...(holding.get(caller) ?? []), place]);
     try {
       const first = set.start === 'ask' && depth === 0 && !family.some((c) => c.parent === caller) && !go.started;
-      const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute', title: (first ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + 'P9 Delegate: start a ' + SHORT[provider] + ' worker ' + quote(title) + ' on the linked machine ' + quote(go.name)
-        + ' in mode ' + quote(picked.mode) + (args.folder ? ', folder ' + quote(args.folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '') };
-      if (!chat.front(caller) && !await (first ? chat.approve(caller, request, signal) : allowed(caller, request, signal))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+      const remember = target && tier() === 3;
+      const saved = remember && chat.folderConsent(caller, go.scope, target.folder, target.identity);
+      const wide = target?.wide ? 'Open all of ' + quote(target.folder) + ' on ' + quote(go.name) + '? The worker can use this whole folder. P9 file views hide protected files. ' : '';
+      const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute', title: wide + (first ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + 'P9 Delegate: start a ' + SHORT[provider] + ' worker ' + quote(title) + ' on the linked machine ' + quote(go.name)
+        + ' in mode ' + quote(picked.mode) + (folder ? ', folder ' + quote(folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '') };
+      if ((!chat.front(caller) || target) && !await (first && !chat.front(caller) ? chat.approve(caller, request, signal) : allowed(caller, request, signal, target && !saved ? 4 : 3))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
       if (signal?.aborted) return { error: 'cancelled' };
       const now = chat.info(caller), brief = task.length ? `Item: ${args.item}\nDone means: ${args.done_means}\nChecks:\n${args.checks.map((c) => '- ' + c).join('\n')}\n\n${args.text}` : args.text;
-      return await go.start({ me: { provider: now.provider, model: now.profile ? undefined : now.model, effort: now.effort?.id && typeof now.effort.value === 'string' ? { id: now.effort.id, value: now.effort.value } : undefined },
-        provider, mode: picked.mode, ceiling: picked.ceiling, depth, title, text: brief });
+      const started = await go.start({ me: { provider: now.provider, model: now.profile ? undefined : now.model, effort: now.effort?.id && typeof now.effort.value === 'string' ? { id: now.effort.id, value: now.effort.value } : undefined },
+        provider, mode: picked.mode, ceiling: picked.ceiling, depth, title, text: brief, approvalTier: tier() });
+      if (remember && !started.error) chat.folderConsent(caller, go.scope, target.folder, target.identity, true);
+      return started;
     } finally { const left = holding.get(caller); left.splice(left.indexOf(place), 1); if (!left.length) holding.delete(caller); }
   }
   // Read again once the user and the other machine have answered.
@@ -1477,8 +1493,8 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
       prepare: (script, caller) => scriptJobs.prepare(script, { by: caller, approved: false }),
       dry: (args) => schedules.save(JOBS, args, '', true),
       // Nothing awaited in here: what the tool checked just before still holds.
-      save: (args, approved) => {
-        const saved = schedules.save(JOBS, { ...args, script: { ...args.script, approved } }, '');
+      save: (args, consent) => {
+        const saved = schedules.save(JOBS, { ...args, script: { ...args.script, approved: true, consent } }, '');
         if (saved.error) return saved;
         scriptJobs.well(saved.id);
         chat.wakeAll?.();
@@ -1535,7 +1551,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
   // the agent does not list is refused here, never after the switch. A worker kept waiting by a pause takes no switch:
   // what is kept for it was written for the agent it is on. The agent it is on already is no switch ({ same }), so a
   // call sent twice is safe.
-  function moveTo(caller, target, args) {
+  function moveTo(caller, target, args, ceiling) {
     if (target.parent !== caller) return { error: 'request-refused', detail: 'Only the chat that started a worker can change its provider.' };
     const named = PROFILE.test(args.provider) ? chat.profiles.list().profiles.find((p) => p.id === args.provider.slice(8)) : null;
     if (PROFILE.test(args.provider) && !named) return { error: 'provider-refused', field: 'provider', detail: `${args.provider}: no provider profile by that id (list_providers).` };
@@ -1568,7 +1584,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     if (effort !== undefined && !levels?.options?.some((o) => o.value === effort))
       return { error: 'provider-refused', field: 'effort', detail: `${to} has no effort "${effort}" (${(levels?.options ?? []).map((o) => o.value).join(', ')}).` };
     // The message will run no wider than its sender: an agent with no mode that narrow takes no switch from it.
-    const fits = modeFor(caller, { provider: to, mode: null });
+    const fits = modeFor(caller, { provider: to, mode: null }, undefined, ceiling);
     if (fits.error) return fits.error === 'request-refused' ? { error: 'mode-refused', detail: 'That agent has no mode as narrow as yours, so the worker stays on the agent it is on.' } : fits;
     const profile = named && { id: named.id, model };
     return { to, mode: fits.mode, model: model ?? null, effort: effort ?? null, from: agentKey(target.provider, was), key: agentKey(to, profile), body: { provider: to, ...(named && { profile: named.id, model }) },
@@ -1640,7 +1656,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     // Only a chat's lead and its workers steer it: chat.mjs makes any other chat's message wait for the turn's end, behind
     // what the user has waiting there, whatever when says.
     const peer = chat.links?.peer(caller, args.chat) === true, when = peer ? 'queue' : args.when;
-    const target = chat.info(args.chat), picked = modeFor(caller, target);
+    const target = chat.info(args.chat), picked = modeFor(caller, target, undefined, await chat.sendCeiling?.(caller));
     if (picked.error) return picked;
     // A message to a working chat joins the turn it is in (from its lead or its worker), or the next one with whatever else
     // waits, in that turn's mode and not the one picked above. So a chat working wider than the sender (or in a mode not known yet) takes nothing. Not a
@@ -1650,7 +1666,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     }
     // A switch to another agent (provider), checked before anything changes: one signed out or with none of its plan left
     // is refused here, as open_chat refuses it. The switch itself comes last, just before the message.
-    const move = args.provider !== undefined ? moveTo(caller, target, args) : null;
+    const move = args.provider !== undefined ? moveTo(caller, target, args, picked.ceiling) : null;
     if (move?.error) return move;
     const limits = move?.body && usage ? (await Promise.resolve().then(usage).catch(() => null))?.limits ?? null : null;
     const full = move?.body && !move.body.profile ? noRoom(limits, move.to) : null;
@@ -1672,7 +1688,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
       if (chat.quoted(args.text).length > 100_000) return long;
       const name = (key) => (key.startsWith('profile:') ? quote(chat.profiles.list().profiles.find((x) => x.id === key.slice(8).split('/')[0])?.name ?? 'profile') : SHORT[key] ?? key);
       const title = `P9 Delegate: switch the worker ${quote(target.title)} from ${name(move.from)} to ${name(move.key)}. Its chat so far goes to ${name(move.key)} as a handover.`;
-      if (!chat.front(caller) && !await allowed(caller, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+      if (!chat.front(caller) && !await allowed(caller, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal, 3)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
       const refused = await hooks.fire(caller, 'before-new-worker', { key: args.key ?? target.key ?? null, chat: target.id, provider: move.to, profile: move.body.profile ?? null, model: move.model, effort: move.effort, mode: move.mode });
       if (refused) return refused;
     }
@@ -1705,8 +1721,9 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
       if (move?.body) {
         // What the prompt would refuse for its length is refused here, with the worker still on its agent.
         if ((told + chat.quoted(args.text)).length > 100_000) { back(); return long; }
-        const moved = await chat.switch(args.chat, move.body, { limits, by: caller });
-        const fits = moved.status === 200 ? modeFor(caller, { provider: moved.provider, mode: moved.mode }) : null;
+        const ceiling = Math.min(picked.ceiling, await chat.sendCeiling?.(caller) ?? 4);
+        const moved = await chat.switch(args.chat, move.body, { limits, by: caller, ceiling });
+        const fits = moved.status === 200 ? modeFor(caller, { provider: moved.provider, mode: moved.mode }, undefined, ceiling) : null;
         if (!fits || fits.error) {
           back();
           if (fits) return { ...fits, detail: NOT_SENT };
@@ -1802,7 +1819,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     const insideTemp = inTemp && !inTemp.startsWith('..' + path.sep) && inTemp !== '..' && !path.isAbsolute(inTemp);
     const destination = insideTemp ? { root: temp, privateRoot: true } : await chat.startTarget(caller);
     if (!destination) return { error: 'folder-unavailable' };
-    const { root, privateRoot } = destination;
+    const { root, ...options } = destination;
     const relative = absolute ? path.relative(root, file) : file;
     if (!near(caller, target)) return { error: 'chat-not-found' };
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
@@ -1810,7 +1827,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     if (reply === null) return { error: 'no-finished-reply' };
     const bytes = Buffer.from(reply, 'utf8');
     stillAuthorized();
-    await createFile(root, relative.split(path.sep).join('/'), bytes, { privateRoot });
+    await createFile(root, relative.split(path.sep).join('/'), bytes, options);
     return { path: path.join(root, relative), size: bytes.length };
   }
 
@@ -1846,7 +1863,9 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     if (args.close !== undefined && typeof args.close !== 'boolean') return { error: 'request-refused' };
     // The chats it started first, deepest last in the list, so they end before the one that would restart them.
     const all = [...below(found.family, args.chat).reverse(), args.chat], stopped = [];
+    const stopOnly = chat.lock(caller).on;
     for (const id of all) {
+      stillAuthorized();
       const no = settled && all.map(blocks).find(Boolean);
       if (no) return { ...no, stopped };
       if (args.close) limitResume?.drop(id);
@@ -1858,7 +1877,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     if (!args.close) return { chat: args.chat, action: 'interrupted', chats: stopped };
     // O132 / row 721: a close also archives what it stopped, so it leaves the card, the sidebar and the pinned report and
     // stays gone after a reload. archive_chat with archived: false brings one back. A locked agent may still stop, not archive.
-    if (chat.lock(caller).on) return { chat: args.chat, action: 'stopped', chats: stopped, archived: [], note: 'The agent lock is on: stopped, not archived.' };
+    if (stopOnly || chat.lock(caller).on) return { chat: args.chat, action: 'stopped', chats: stopped, archived: [], note: 'The agent lock is on: stopped, not archived.' };
     return { chat: args.chat, action: 'stopped', chats: stopped, ...shelve(stopped) };
   }
 
@@ -2279,9 +2298,12 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     const own = limitResume?.view(parent.id);
     if (own && (own.waiting || own.resetsAt > Date.now())) return void chat.note(parent.id, line, 'p9').catch(() => {});
     const replacing = waitingNote.has(id) ? { replaces: waitingNote.get(id) } : {};
-    chat.prompt(parent.id, { text: line, ...(parent.state === 'turn' && { when: 'steer' }), ...replacing }, undefined, 'p9')
-      .then((sent) => (sent.status === 409 ? chat.prompt(parent.id, { text: line, when: 'queue', ...replacing }, undefined, 'p9') : sent))
-      .then((sent) => { if (id === undefined) return; if (sent.held) waitingNote.set(id, sent.held); else waitingNote.delete(id); }).catch(() => {}); // no key: nothing to replace later
+    // The daemon generates this notice after the worker's turn. It has no tool request to carry into the parent's turn.
+    authority.exit(() => {
+      chat.prompt(parent.id, { text: line, ...(parent.state === 'turn' && { when: 'steer' }), ...replacing }, undefined, 'p9')
+        .then((sent) => (sent.status === 409 ? chat.prompt(parent.id, { text: line, when: 'queue', ...replacing }, undefined, 'p9') : sent))
+        .then((sent) => { if (id === undefined) return; if (sent.held) waitingNote.set(id, sent.held); else waitingNote.delete(id); }).catch(() => {});
+    }); // no key: nothing to replace later
   }
 
   // The front chat's two lanes. Each worker event of a front chat goes to its back lane, a hidden chat (no

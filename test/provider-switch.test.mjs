@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { linkPeers, startPeer } from './link-peers.mjs';
 import { daemon, ledgerPath, restart, root } from './helpers.mjs';
 import { agent, call, connect, events, fake, pause, rows, until } from './delegate-helpers.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
@@ -390,8 +392,7 @@ test('Switch: an agent signed out, or with none of its plan left, is refused wit
   assert.deepEqual([await providerOf(instance, id), (await switches(instance, id)).length], ['claude', 0]);
   // A worker's starter gets the same refusal through send_chat, by field.
   await call(instance, '/delegation', 'POST', { start: 'agent' });
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
+  const a = await agent(t, instance, { mode: 'Auto' }), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
   await a.done(kid);
   const none = await a.tool('send_chat', { chat: kid, text: 'again', provider: 'codex' });
   assert.deepEqual([none.error, none.field, none.detail, await providerOf(instance, kid)], ['provider-refused', 'provider', spent.body.detail, 'claude'], JSON.stringify(none));
@@ -498,11 +499,9 @@ test('Switch by send_chat: a worker\'s starter moves it to another agent with a 
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
-  const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' }), kid = made.chat;
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { project });
+  const made = await a.tool('open_chat', { text: 'hello', title: 'Kid', mode: 'Manual' }), kid = made.chat;
   assert.match((await a.done(kid)).last, /^echo:hello/);
-  // The user widens the worker past its starter.
-  assert.equal(await turn(instance, kid, 'mode', { mode: 'Bypass permissions' }), 'mode:bypassPermissions');
   const state = async () => [await providerOf(instance, kid), (await switches(instance, kid)).length, (await events(instance, kid)).filter((e) => e.type === 'user').length];
   const before = await state();
   const no = async (who, args, error, field) => {
@@ -529,8 +528,8 @@ test('Switch by send_chat: a worker\'s starter moves it to another agent with a 
   assert.deepEqual([await providerOf(instance, kid), (await switches(instance, kid)).length], ['claude', 0]);
   await call(instance, `/chat/${kid}/cancel`, 'POST', {});
   assert.equal((await a.done(kid)).state, 'idle');
-  // The switch and its message: Codex takes the handover with it, in a mode no wider than the starter's own. The starter
-  // is in Manual, and Read-only is Codex's widest mode under that.
+  // The switch and its message: Codex takes the handover with it, in a mode no wider than the starter's own. The worker
+  // keeps its narrower Manual tier. Codex offers Read-only under that tier.
   const moved = await a.tool('send_chat', { chat: kid, text: 'mode', provider: 'codex' });
   assert.deepEqual([moved.sent, moved.switched], ['started a turn', { from: 'claude', to: 'codex', mode: 'Read-only', resumes: false, narrowed: true }], JSON.stringify(moved));
   assert.match((await a.done(kid)).last, /^mode:read-only/, 'the message ran wider than the chat that sent it');
@@ -576,7 +575,7 @@ test('Switch by send_chat: a worker\'s starter moves it to another agent with a 
   console.log('PASS Switch by send_chat: refused as a note, from another chat, mid-turn, signed out; switched in ' + moved.switched.mode + ' with one handover; same agent sends only; ' + history.length + ' switches listed');
 });
 
-test('Switch by send_chat: outside Unrestricted the user is asked first, as for a new worker, and a no leaves the worker where it was', { timeout: 180000 }, async (t) => {
+test('Switch by send_chat: in Manual the user is asked first, as for a new worker, and a no leaves the worker where it was', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   const a = await agent(t, instance);
@@ -670,8 +669,7 @@ test('Handover: the agent the chat leaves writes it once, at the first message, 
 test('Handover: a stop while the old agent writes hands the message back, a restart loses none, and send_chat with a provider answers before the handover is written', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/delegation', 'POST', { start: 'agent' });
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
+  const a = await agent(t, instance, { mode: 'Auto' }), kid = (await a.tool('open_chat', { text: 'hello', title: 'Kid' })).chat;
   await a.done(kid);
   flag(instance, 'handover-hold', true);
   const moved = await a.tool('send_chat', { chat: kid, text: 'mode', provider: 'codex' });
@@ -753,6 +751,61 @@ test('Handover: a stop while the old agent writes hands the message back, a rest
   assert.deepEqual(await wrote(instance, two), ['handing', 'handover p9 stopped']);
   flag(instance, 'handover-hold', false);
   console.log('PASS Handover waits: send_chat answered first; a stop handed the message back and failed no worker; a restart kept "lost words" as history; Stop All was not held');
+});
+
+test('Handover: a switched linked worker gets its first prompt before a steer during the final parent check', { timeout: 120000 }, async (t) => {
+  const [parent, worker] = await Promise.all([
+    startPeer(t, 'alpha', null, { agents: true }), startPeer(t, 'bravo', null, { agents: true }),
+  ]);
+  await worker.desk('/machine', 'POST', { name: 'Bravo' });
+  assert.equal((await linkPeers(parent, worker)).status, 200);
+  const lead = await agent(t, parent, { mode: 'Auto' });
+  const made = await lead.tool('open_chat', { machine: 'Bravo', text: 'hello' });
+  assert.ok(made.chat, JSON.stringify(made));
+  const id = made.chat;
+  await lead.done(id);
+  assert.equal((await switchTo(worker, id, { provider: 'codex' })).status, 200);
+  fs.writeFileSync(path.join(worker.workspace, 'order.log'), '');
+
+  const checking = Promise.withResolvers(), release = Promise.withResolvers();
+  let checks = 0;
+  const proxy = createServer(async (request, response) => {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const result = await parent.remote(request.url, { method: request.method, omitOrigin: true,
+        headers: { authorization: request.headers.authorization }, body });
+      if (body.op === 'parent-tier' && body.chat === id && ++checks === 2) {
+        checking.resolve();
+        await release.promise;
+      }
+      response.writeHead(result.status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(result.body));
+    } catch {
+      response.writeHead(502).end();
+    }
+  });
+  await once(proxy.listen(0, '127.0.0.1'), 'listening');
+  t.after(() => { release.resolve(); proxy.closeAllConnections(); proxy.close(); });
+  const db = new DatabaseSync(ledgerPath(worker), { timeout: 5000 });
+  try {
+    // A separate hostname keeps either peer’s periodic sync from replacing the proxy with the parent’s real address.
+    db.prepare("UPDATE machine_links SET origin = ? WHERE state = 'active'").run(`http://handover.p9.localhost:${proxy.address().port}`);
+  } finally { db.close(); }
+
+  await send(worker, id, 'message one');
+  try {
+    assert.ok(await Promise.race([checking.promise.then(() => true), pause(8000).then(() => false)]), 'the final parent check did not run');
+    assert.deepEqual(await wrote(worker, id), ['handing', 'handover agent']);
+    const second = await call(worker, `/chat/${id}/prompt`, 'POST', { text: 'message two', when: 'steer' });
+    assert.equal(second.status, 202, JSON.stringify(second.body));
+  } finally { release.resolve(); }
+  await until(worker, (e) => e.conversation === id && /message two$/.test(e.data?.content?.text ?? ''));
+  const order = lines(worker, 'order.log');
+  const first = order.findIndex((line) => line.startsWith('prompt ') && line.includes('message one'));
+  const second = order.findIndex((line) => line.includes('message two'));
+  assert.ok(first >= 0 && second > first, 'the second message passed the first: ' + JSON.stringify(order));
 });
 
 test('Handover: when the agent the chat left cannot be asked, a second message sent as the turn starts still goes after the first', { timeout: 180000 }, async (t) => {

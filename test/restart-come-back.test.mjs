@@ -116,8 +116,7 @@ test('a goal chat whose last turn the user interrupted is not started again afte
 
 test('a worker whose goal a paused sprint refuses after a restart is named to its lead', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const lead = await agent(t, instance);
+  const lead = await agent(t, instance, { mode: 'Auto' });
   const kid = await lead.tool('open_chat', { text: 'goal {"objective":"slow","status":"active"}', title: 'Goal kid' });
   await lead.done(kid.chat);
   const now = async () => (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
@@ -139,8 +138,7 @@ test('a worker whose goal a paused sprint refuses after a restart is named to it
 
 test('a lead outside a sprint whose first turn never ended is still told of a worker not started again', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const lead = await agent(t, instance);
+  const lead = await agent(t, instance, { mode: 'Auto' });
   const kid = await lead.tool('open_chat', { text: 'slow', title: 'Cut kid' });
   await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'working');
   instance.child.kill('SIGTERM');

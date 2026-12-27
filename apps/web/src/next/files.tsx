@@ -9,7 +9,7 @@ import { ChevronDownIcon, ChevronRightIcon, CornerLeftUpIcon, FileDiffIcon, File
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { deletedWords, explorerName, explorerWords } from "../../../desktop/dev-folder.mjs"
+import { deletedWords, explorerName, explorerWords, wideFolderWarning } from "../../../desktop/dev-folder.mjs"
 import { runsWith } from "../../../../packages/protocol/index.mjs"
 import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
@@ -106,12 +106,13 @@ const scratchFiles = (send: (body: { type?: string; folder?: string }) => Promis
 
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
 // host: the remote P9's name, for the save words. name: this machine's, for a file it does not have.
-export function desktopFiles(mission: Mission, host?: string, name?: string): Files {
+export function desktopFiles(mission: Mission, host?: string, name?: string, chat?: string): Files {
+  const source = (path: string) => chat && /^(?:[/\\]|[a-z]:[/\\])/i.test(path) ? { source: chat } : {};
   const ask = (a: string, b: Record<string, unknown>) => mission(a, b).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
   const terminal = (a: string, b: Record<string, unknown> = {}) => Promise.resolve().then(() => (window as unknown as { p9: { terminal: Mission } }).p9.terminal(a, b)).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
   const at = (action: string, name: string) => {
     const m = PROJECT.exec(name), c = CHAT.exec(name)
-    return m ? ask("project" + action[0].toUpperCase() + action.slice(1), { project: m[1], path: m[2] || "" }) : c ? ask(action, { path: c[2], chat: c[1] }) : ask(action, { path: name })
+    return m ? ask("project" + action[0].toUpperCase() + action.slice(1), { project: m[1], path: m[2] || "" }) : c ? ask(action, { path: c[2], chat: c[1] }) : ask(action, { path: name, ...source(name) })
   }
   return {
     on: { name: name || host, far: false },
@@ -119,7 +120,7 @@ export function desktopFiles(mission: Mission, host?: string, name?: string): Fi
     read: async (name) => textOf(await at("read", name)),
     image: async (name) => imageOf(await at("image", name)),
     save: async (path, hash, content) => {
-      const r = await ask("save", { path, hash, content })
+      const r = await ask("save", { path, hash, content, ...source(path) })
       return r.status === 200 ? saved(r) : r.status === 409 ? { conflict: { diskContent: r.body?.diskContent as string, diskHash: r.body?.diskHash as string | undefined } } : { error: saveWords(r, host) }
     },
     edit: {
@@ -815,7 +816,7 @@ export async function openReplyPath(chat: string, text: string, project: string 
 export function ReplyFile({ name, line, n, host, phone, chat, home: { on, name: machine }, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; chat: string; home: Home; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
   const files = React.useMemo(() => on ? farFiles({ on, name: machine }, chat, (action, body) => shownChat.file?.(chat, on, action, body))
-    : phone ? { ...phoneFiles(null, () => {}), on: { name: machine, far: false } } : mission ? desktopFiles(mission, host, machine) : null, [phone, mission, host, chat, on, machine])
+    : phone ? { ...phoneFiles(null, () => {}), on: { name: machine, far: false } } : mission ? desktopFiles(mission, host, machine, chat) : null, [phone, mission, host, chat, on, machine])
   return files && <FileEditor files={files} name={name} line={line} n={n} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
 
@@ -963,7 +964,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
 const unsureSaves = new Map<string, string>()
 
 // The old phone page's words for a refused folder.
-const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "root-refused": "Not that folder: it holds P9's own files or your home folder.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
+const FOLDER_REFUSED: Record<string, string> = { "root-not-found": "No folder there.", "root-refused": "P9 keeps that folder private. Choose a project folder.", "inside-workspace": "That folder is in the workspace: open it from the list.", "request-refused": "Type the full path, starting with /." }
 
 // The phone's Files tab: the workspace (or the outside folder it was changed to), search, the tree, and the editor. The
 // daemon keeps the phone's folder until it restarts, so it is read first; then the drafts kept through a sign-in come back,
@@ -984,6 +985,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   const [far, setFar] = React.useState<{ name: string; chat: string; home: Home } | null>(null) // a linked machine's file, open when the sign-in ended
   const [asking, setAsking] = React.useState(false)
   const [typed, setTyped] = React.useState("")
+  const [folderPreview, setFolderPreview] = React.useState<{ root: string; grant: string; wide: boolean; wideKind?: string | null; machine: string } | null>(null)
   const [note, setNote] = React.useState("")
   React.useEffect(() => {
     void phoneRequest("GET", "/files/root", undefined, net).then((r) => {
@@ -1002,11 +1004,17 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   }, [net])
   const lost = React.useCallback(() => { setPlace(null); setOpenName(null); say({ kind: "files", txt: "Outside folder closed: back in the workspace.", level: "warn" }, true) }, [])
   const files = React.useMemo(() => place === undefined ? null : phoneFiles(place, lost, net, () => recount.current?.()), [place, lost, net])
-  const change = async (path: string | null) => {
-    const r = await phoneRequest("POST", "/files/root", { path }, net)
-    if (r.status !== 200) { setNote(FOLDER_REFUSED[r.body?.error ?? ""] ?? "Not opened: " + why(r)); return }
-    setPlace(typeof r.body?.root === "string" ? r.body.root : null); setOpenName(null); setAsking(false)
+  const change = async (path: string | null, grant?: string): Promise<void> => {
+    const preview = path !== null && !grant
+    const r = await phoneRequest("POST", "/files/root", { path, ...(preview ? { check: true } : grant ? { grant } : {}) }, net)
+    if (r.status !== 200) { setFolderPreview(null); setNote(FOLDER_REFUSED[r.body?.error ?? ""] ?? "Try picking the folder again."); return }
+    if (preview) {
+      if (r.body?.remembered && typeof r.body.root === "string" && typeof r.body.grant === "string") return change(r.body.root, r.body.grant)
+      setFolderPreview(r.body); return
+    }
+    setFolderPreview(null); setPlace(typeof r.body?.root === "string" ? r.body.root : null); setOpenName(null); setAsking(false)
   }
+  const warning = folderPreview?.wide && wideFolderWarning(folderPreview.root, folderPreview.machine, folderPreview.wideKind, false)
   const label = place ? place.split("/").filter(Boolean).pop() || place : "Workspace"
   return (
     <div data-slot="footer-page" data-page="files" className="mt-6 flex flex-col gap-2 rounded-2xl border border-border bg-panel p-4">
@@ -1029,8 +1037,17 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
         : <p className="text-xs text-muted-foreground">Loading…</p>}
       {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd ask={ask} />}
       {far && <ReplyFile {...far} phone onClose={() => setFar(null)} ask={ask} />}
-      <Dialog open={asking} onOpenChange={setAsking}>
-        <DialogContent data-slot="files-folder" className="sm:max-w-md">
+      <Dialog open={asking} onOpenChange={(open) => { setAsking(open); if (!open) setFolderPreview(null) }}>
+        <DialogContent data-slot="files-folder" className={folderPreview?.wide ? "sm:max-w-md border-2! border-destructive" : "sm:max-w-md"}>
+          {folderPreview ? <>
+            <DialogTitle className={warning ? "wrap-anywhere text-destructive" : "wrap-anywhere"}>{warning ? warning.title : `Open ${folderPreview.root} on ${folderPreview.machine}?`}</DialogTitle>
+            <DialogDescription className="whitespace-pre-line">{warning ? [warning.body, warning.volume].filter(Boolean).join("\n\n") : "This folder is outside the workspace."}</DialogDescription>
+            <DialogFooter>
+              <Button variant="outline" autoFocus onClick={() => { setFolderPreview(null); setAsking(false) }}>Cancel</Button>
+              {warning && <Button variant="outline" onClick={() => setFolderPreview(null)}>Choose a folder instead</Button>}
+              <Button variant={warning ? "destructive" : "default"} className="h-auto min-h-8 whitespace-normal wrap-anywhere" onClick={() => void change(folderPreview.root, folderPreview.grant)}>{warning ? warning.open : "Open folder"}</Button>
+            </DialogFooter>
+          </> : <>
           <DialogTitle>Folder</DialogTitle>
           <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void change(typed.trim() || null) }}>
             <label htmlFor="files-folder-path" className="text-xs text-muted-foreground">A folder on the computer P9 runs on, by its full path</label>
@@ -1042,6 +1059,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
               <Button type="submit">Open folder</Button>
             </DialogFooter>
           </form>
+          </>}
         </DialogContent>
       </Dialog>
     </div>

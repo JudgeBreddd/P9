@@ -39,9 +39,9 @@ async function until(instance, match, after = 0) {
   throw new Error('event-timeout');
 }
 // A chat the user made in the project, and the SDK client from the MCP entry its agent was handed.
-async function agent(t, instance, project) {
+async function agent(t, instance, project, mode) {
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude', project });
-  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp' });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', ...(mode && { mode }) });
   return attach(t, instance, conversation);
 }
 // The same for a chat already sent "mcp" (a worker whose task was that word).
@@ -330,9 +330,15 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
   assert.equal((await rows(instance)).length, n4 + 1, 'the sprint started under Off did not make its lead');
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   // 3 levels deep: a chat 2 deep cannot start a sprint with chats under its lead (they would be 4 deep).
+  const modeFrom = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
+  assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'config', mode: 'Auto' })).status, 202);
+  const settledAuto = await until(instance, (e) => e.conversation === a.conversation && e.type === 'mode' && e.data.mode === 'auto', modeFrom);
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'turn-end', settledAuto.cursor);
   const k1 = await a.tool('open_chat', { text: 'mcp', title: 'k1', key: 'k1' });
+  assert.ok(k1.chat, JSON.stringify(k1));
   const c1 = await attach(t, instance, k1.chat);
   const k2 = await c1.tool('open_chat', { text: 'mcp', title: 'k2', key: 'k2' });
+  assert.ok(k2.chat, JSON.stringify(k2));
   const c2 = await attach(t, instance, k2.chat);
   const s6 = await c2.tool('new_sprint', { title: 'S6' });
   assert.match(s6.sprint ?? '', /^[0-9a-f-]{36}$/, JSON.stringify(s6));
@@ -488,7 +494,7 @@ test('Sprint roles: a worker the lead opens for a role starts on its roles.json 
   assert.equal(added.error, undefined, 'a refusal took a worker place: ' + JSON.stringify(added));
   assert.match(await config(instance, added.chat), /^config:model=haiku,effort=low,/);
   // A plain chat (no sprint made by New sprint, no roles.json) is unchanged: its keyed worker starts on what it names.
-  await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'mcp' });
+  await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'mcp', mode: 'Auto' });
   const plain = await (await attach(t, instance, first)).tool('open_chat', { text: 'config', key: 'late', model: 'opus', effort: 'high' });
   assert.equal(plain.error, undefined, JSON.stringify(plain));
   assert.match(await config(instance, plain.chat), /^config:model=opus,effort=high,/, 'a plain chat\'s worker did not start on what it named');
@@ -525,7 +531,7 @@ test('Sprint O174: Start and a sprint lead\'s workers go ahead under Delegation 
   assert.equal(w2.error, undefined, 'Delegation refused the sprint lead\'s worker: ' + JSON.stringify(w2));
   assert.match(await config(instance, w2.chat), /^config:model=haiku,effort=low,/, 'the sprint\'s worker left its role row');
   // A plain chat beside it: its worker starts on what it names.
-  await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'mcp' });
+  await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'mcp', mode: 'Auto' });
   const P = await attach(t, instance, first);
   const d1 = await P.tool('open_chat', { text: 'config', model: 'opus', effort: 'high' });
   assert.equal(d1.error, undefined, JSON.stringify(d1));
@@ -549,7 +555,7 @@ test('Sprint O174 FIX1: a plain chat or a worker that writes its own roles.json 
   const first = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
   await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'config' });
   await config(instance, first);
-  await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'mcp' });
+  await call(instance, `/chat/${first}/prompt`, 'POST', { text: 'mcp', mode: 'Auto' });
   const P = await attach(t, instance, first);
   const row = (key) => ({ key, provider: 'claude', model: 'haiku', effort: 'low' });
   const promote = async (A) => {
@@ -619,7 +625,7 @@ test('Sprint O174 FIX1: a sprint lead past Delegation still stops at 20 running 
   // 3 deep: a chain of plain workers, then the user's Start press makes the one at depth 3 a sprint lead.
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   // In the project, as a sprint's chats are.
-  let at = await agent(t, instance, project), id;
+  let at = await agent(t, instance, project, 'Auto'), id;
   for (let depth = 1; depth <= 3; depth += 1) {
     const made = await at.tool('open_chat', { text: 'mcp' });
     assert.equal(made.error, undefined, 'depth ' + depth + ': ' + JSON.stringify(made));
@@ -704,7 +710,7 @@ test('Sprint O207: Start (the press, or the lead\'s own start_sprint on the user
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const project = (await call(instance, '/projects', 'POST', { name: 'Adopt', work: { kind: 'new', parent: '', name: 'adopt' } })).body.project.id;
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance, project);
+  const a = await agent(t, instance, project, 'Auto');
   const cx = (await call(instance, '/chat', 'POST', { provider: 'codex' })).body.conversation; // P9 reads codex's model list
   await call(instance, `/chat/${cx}/prompt`, 'POST', { text: 'config' }); await config(instance, cx);
   await call(instance, '/delegation', 'POST', { start: 'agent' });
@@ -775,7 +781,7 @@ test('Sprint O207 FIX1: the question names a role whose first message never arri
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const project = (await call(instance, '/projects', 'POST', { name: 'Undelivered', work: { kind: 'new', parent: '', name: 'undelivered' } })).body.project.id;
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance, project);
+  const a = await agent(t, instance, project, 'Auto');
   const row = (key) => ({ key, provider: 'claude', model: 'haiku', effort: 'low' });
   // The sprint folder is made by the lead's first open_chat (a chat running before Start).
   await call(instance, '/delegation', 'POST', { start: 'agent' });

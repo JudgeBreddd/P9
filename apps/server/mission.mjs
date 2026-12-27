@@ -6,8 +6,8 @@ import { stillAuthorized, captureAuthority } from './authority.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { realpath, readdir as fsReaddir, readFile as fsReadFile, writeFile as fsWriteFile, rename as fsRename } from 'node:fs/promises';
-import { readFile, listDirectory, guardedSave, createFile, createDirectory, moveFile, lockedName, WALK_SKIP } from '../../packages/files/index.mjs';
+import { realpath, stat, readdir as fsReaddir, readFile as fsReadFile, writeFile as fsWriteFile, rename as fsRename } from 'node:fs/promises';
+import { readFile, listDirectory, guardedSave, createFile, createDirectory, moveFile, lockedName, isGuarded, WALK_SKIP } from '../../packages/files/index.mjs';
 const SPACE = { space: true }; // P11: Mission's reads of the folders a space names see _private (packages/files spaceLocked)
 import { launchTree, endTree, stopScopes, system32, windowsArgv, windowsJobCommand } from './process-tree.mjs';
 import { ID, web, problem, unknownFields, boardProblem, extras, sectionId, dataShape, RECORD, PAGE, SECTION, FOLDER, CHECKLIST, MARK, DATA, CARD, CARD_BYTES, WEBLINK, DATA_LIMITS, SETTINGS, spaceName, portableName } from './mission-fields.mjs';
@@ -297,6 +297,20 @@ export const inside = (parent, child) => { const relative = path.relative(parent
 // then refuses every path inside P9's own folders (U5). One inside recovery or `also` is refused either way.
 // A whole drive or share, "/" too. p: the path rules, for a test of Windows' on another system.
 export const driveRoot = (folder, p = path) => p.parse(folder).root === folder;
+export const wideFolder = async (root, workspace) => Boolean(await wideFolderKind(root, workspace));
+export async function wideFolderKind(root, workspace) {
+  const home = await realpath(os.homedir()).catch(() => os.homedir());
+  if (driveRoot(root)) return process.platform === 'win32' && root.startsWith('\\\\') ? 'share' : 'drive';
+  try {
+    const [here, parent] = await Promise.all([stat(root), stat(path.dirname(root))]);
+    if (here.dev !== parent.dev) return 'drive';
+    if (process.platform === 'linux') {
+      const mounts = await fsReadFile('/proc/self/mountinfo', 'utf8');
+      if (mounts.split('\n').some((line) => line.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))) === root)) return 'drive';
+    }
+    return inside(root, home) || inside(root, workspace) ? 'folder' : null;
+  } catch { return 'folder'; }
+}
 export async function rootRefused(root, { workspace, recovery, also = [], loose = false }) {
   const home = await realpath(os.homedir()).catch(() => os.homedir());
   return (!loose && [workspace, recovery, home, ...also].some((guarded) => inside(root, guarded))) || [recovery, ...also].some((folder) => inside(folder, root));
@@ -308,7 +322,7 @@ export async function rootRefused(root, { workspace, recovery, also = [], loose 
 // Quick note's file limit; server.mjs sizes the attach route's body limit from it (review #659 5).
 export const ATTACH_LIMIT = 8 * 1024 * 1024;
 // configReadOnly: server.mjs's File protection rule for the space and script registry (a workspace path), so a Mission move or new file never reaches them.
-export function createMission({ workspace, recovery, settings, instance = 'test', lifecycle, allowed, drafts, lastRuns, loose = () => false, configReadOnly = () => false }) {
+export function createMission({ workspace, recovery, settings, instance = 'test', lifecycle, allowed, drafts, lastRuns, loose = () => false, notesRootAllowed = () => loose(), configReadOnly = () => false }) {
   // The settings file is read again when it changes (M2); setSettings swaps the parsed value, the next request sees it.
   const setSettings = (next) => { settings = next; plansCache.at = 0; };
   const runs = new Map();
@@ -476,9 +490,11 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     if (!folder) return { status: 404, error: 'unknown-root' };
     let root;
     try { root = await realpath(folder); } catch { return { status: 404, error: 'root-not-found' }; }
-    if (await rootRefused(root, { workspace, recovery, loose: loose() })) return { status: 403, error: 'root-refused' };
+    const wide = await wideFolder(root, workspace);
+    if (isGuarded(root) || await rootRefused(root, { workspace, recovery, loose: true }) || !await notesRootAllowed(name, root, wide))
+      return { status: 403, error: 'root-refused', detail: 'Confirm this folder in Settings first.' };
     if (write && (!samePath(root, path.resolve(folder)) || root.split(path.sep).some((part) => part && lockedName(part)))) return { status: 403, error: 'root-refused' };
-    return { root };
+    return { root, wide };
   }
   // ponytail: a breadth-first walk of at most 2,000 folders, 8 deep; the newest 500 notes are sent, with the total found.
   const NOTES_SHOWN = 500, NOTES_FOLDERS = 2000, NOTES_DEPTH = 8;
@@ -489,7 +505,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     for (let walked = 0; folders.length && walked < NOTES_FOLDERS; walked++) {
       const folder = folders.shift();
       let entries;
-      try { entries = await listDirectory(target.root, folder, SPACE); } catch (error) { if (!folder) throw error; continue; }
+      try { entries = await listDirectory(target.root, folder, { ...SPACE, workspace, wide: target.wide }); } catch (error) { if (!folder) throw error; continue; }
       for (const entry of entries) {
         if (entry.name.startsWith('.')) continue;
         const relative = folder ? `${folder}/${entry.name}` : entry.name;
@@ -516,7 +532,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     for (let walked = 0; folders.length && walked < NOTES_FOLDERS; walked++) {
       const folder = folders.shift();
       let entries;
-      try { entries = await listDirectory(target.root, folder, SPACE); } catch { if (folder === base) return { status: 404, error: 'not-found' }; continue; }
+      try { entries = await listDirectory(target.root, folder, { ...SPACE, workspace, wide: target.wide }); } catch { if (folder === base) return { status: 404, error: 'not-found' }; continue; }
       const skip = folder === base && item.archive ? archiveFolder(entries, item.archive) : null;
       for (const entry of entries) {
         if (entry.name.startsWith('.')) continue;
@@ -533,13 +549,13 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
       partial ||= files.length > FOLDER_MATCHED;
       found = [];
       for (const file of files.slice(0, FOLDER_MATCHED)) {
-        try { if ((await readFile(target.root, file.path, SPACE)).content.split('\n').some((text) => text.trim() === line)) found.push(file); } catch {}
+        try { if ((await readFile(target.root, file.path, { ...SPACE, workspace, wide: target.wide })).content.split('\n').some((text) => text.trim() === line)) found.push(file); } catch {}
       }
     }
-    return { status: 200, root: target.root, files: found.slice(0, NOTES_SHOWN), total: found.length, shown: NOTES_SHOWN, partial, ...(item.fix ? { fix: item.fix } : {}) };
+    return { status: 200, root: target.root, wide: target.wide, files: found.slice(0, NOTES_SHOWN), total: found.length, shown: NOTES_SHOWN, partial, ...(item.fix ? { fix: item.fix } : {}) };
   }
   async function folderList(id) {
-    const { root, ...list } = await folderFiles(id);
+    const { root, wide, ...list } = await folderFiles(id);
     return list;
   }
   // Folder archive: a folder list with archive moves one file listed directly in its folder into that subfolder;
@@ -562,7 +578,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     // exact spelling (round 5: a new _archive beside _Archive cannot turn Undo of _Archive/a.md onto another a.md).
     // ponytail: Windows Archive lists the base folder here and again in folderFiles; one more directory read per click.
     let entries = [];
-    if (windows) try { entries = await listDirectory(target.root, base, SPACE); } catch {}
+    if (windows) try { entries = await listDirectory(target.root, base, { ...SPACE, workspace, wide: target.wide }); } catch {}
     // Round 6: on Windows, Undo needs that exact folder; gone (renamed away) is 404, never another folder's file of that name.
     const named = path.posix.basename(path.posix.dirname(body.path));
     if (windows && body.back && !entries.some((entry) => entry.dir && entry.name === named)) return { status: 404, error: 'not-found' };
@@ -578,13 +594,13 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     } else if (item.match) {
       const line = item.match.trim();
       let held = false;
-      try { held = (await readFile(target.root, source, SPACE)).content.split('\n').some((text) => text.trim() === line); } catch {}
+      try { held = (await readFile(target.root, source, { ...SPACE, workspace, wide: target.wide })).content.split('\n').some((text) => text.trim() === line); } catch {}
       if (!held) return { status: 404, error: 'not-found' };
     }
     stillAuthorized();
     try {
-      if (!body.back) await createDirectory(target.root, box).catch((error) => { if (error.code !== 'EEXIST') throw error; });
-      await moveFile(target.root, source, moved);
+      if (!body.back) await createDirectory(target.root, box, { workspace, wide: target.wide }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
+      await moveFile(target.root, source, moved, { workspace, wide: target.wide });
     } catch (error) {
       if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
       // movedBack: the file that was at the old name came back beside it under this name (the move raced another program);
@@ -601,7 +617,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const list = await folderFiles(id);
     if (list.error) return list;
     if (!list.files.some((file) => file.path === relative)) return { status: 404, error: 'not-found' };
-    try { return { status: 200, text: (await readFile(list.root, relative, toAgent ? {} : SPACE)).content, ...(list.fix ? { fix: list.fix } : {}) }; } catch (error) {
+    try { return { status: 200, text: (await readFile(list.root, relative, { ...(toAgent ? {} : SPACE), workspace, wide: list.wide })).content, ...(list.fix ? { fix: list.fix } : {}) }; } catch (error) {
       if (toAgent && error.message === 'locked-path') return { status: 403, error: 'file-protection', detail: 'File protection is on, so this file is not sent to an agent. Turn it off in Settings to use Fix.' };
       return { status: 404, error: 'not-found' };
     }
@@ -620,7 +636,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     let paths = [[base, path.posix.basename(base)]];
     if (item.file) {
       let entries;
-      try { entries = await listDirectory(target.root, base, SPACE); } catch { return { status: 404, error: 'not-found' }; }
+      try { entries = await listDirectory(target.root, base, { ...SPACE, workspace, wide: target.wide }); } catch { return { status: 404, error: 'not-found' }; }
       let names = entries.filter((entry) => entry.dir && !entry.name.startsWith('.')).map((entry) => entry.name).sort();
       // Newest is the last date-named folder (YYYY-MM-DD...): a run folder like backfill-undated sorts after every date.
       if (item.newest) names = names.filter((name) => /^\d{4}-\d{2}-\d{2}/.test(name)).slice(-1);
@@ -629,10 +645,10 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const files = [];
     for (const [relative, name] of paths) {
       let file;
-      try { file = await readFile(target.root, relative, SPACE); } catch { if (!item.file) return { status: 404, error: 'not-found' }; continue; }
+      try { file = await readFile(target.root, relative, { ...SPACE, workspace, wide: target.wide }); } catch { if (!item.file) return { status: 404, error: 'not-found' }; continue; }
       files.push({ path: relative, name, ...file, ...checklistParse(file.content, item) });
     }
-    return { status: 200, root: target.root, files };
+    return { status: 200, root: target.root, wide: target.wide, files };
   }
   async function checklistItem(id) {
     if (typeof id !== 'string' || !ID.test(id)) return refused;
@@ -644,7 +660,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const list = await checklistFiles(item);
     if (list.error) return list;
     return { status: 200, marks: item.marks ?? null, review: item.review ?? null, apply: Boolean(item.apply),
-      files: list.files.map(({ path: relative, name, hash, review, rows }) => ({ path: relative, name, hash, review, rows: rows.map(({ n, mark, text }) => ({ n, mark, text })), ...(readOnly(relative) ? { readOnly: true } : {}) })) };
+      files: list.files.map(({ path: relative, name, hash, review, rows }) => ({ path: relative, name, hash, review, rows: rows.map(({ n, mark, text }) => ({ n, mark, text })), ...(configFile(list.root, relative) || readOnly(relative) ? { readOnly: true } : {}) })) };
   }
   async function checklistSet(body) {
     const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join(',') : '';
@@ -656,6 +672,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     if (list.error) return list;
     const file = list.files.find((entry) => entry.path === body.path);
     if (!file) return { status: 404, error: 'not-found' };
+    if (configFile(list.root, file.path)) return { status: 403, error: 'registry-read-only' };
     if (file.hash !== body.hash) return { status: 409, kind: 'conflict', reason: 'hash-conflict', diskHash: file.hash };
     const pieces = file.content.split(BREAKS);
     if (kind === 'mark') {
@@ -674,7 +691,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     const content = pieces.join('');
     if (!oneLineChange(file.content, content, kind === 'mark' ? 'mark' : 'review')) return refused;
     stillAuthorized();
-    const saved = await guardedSave(list.root, file.path, body.hash, content, recovery, stillAuthorized);
+    const saved = await guardedSave(list.root, file.path, body.hash, content, recovery, stillAuthorized, { workspace, wide: list.wide });
     if (saved.kind !== 'saved') return { status: saved.kind === 'conflict' ? 409 : 500, ...saved };
     // O238: the write changed files the section's tiles and cards may read, so their next ask runs again, past the 30 s answer.
     for (const section of (await registry()).space) if ((section.checklists ?? []).some((record) => record.id === body.id)) for (const record of [...(section.data ?? []), ...(section.cards ?? [])]) tileRuns.delete(record.id);
@@ -692,8 +709,9 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     if (quick && Buffer.byteLength(body.content) > 64 * 1024) return { status: 413, error: 'too-large' };
     const target = quick ? await namedRoot(body.root) : await notesRoot(body.root);
     if (target.error) return target;
+    if (configFile(target.root, body.path)) return { status: 403, error: 'registry-read-only' };
     stillAuthorized();
-    try { return { status: 201, path: body.path, hash: (await createFile(target.root, body.path, body.content)).hash }; }
+    try { return { status: 201, path: body.path, hash: (await createFile(target.root, body.path, body.content, { workspace, wide: target.wide })).hash }; }
     catch (error) {
       if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
       if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return { status: 404, error: 'no-such-folder' };
@@ -718,7 +736,7 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     if (target.error) return target;
     if (configFile(target.root, body.path)) return { status: 403, error: 'registry-read-only' };
     stillAuthorized();
-    try { return { status: 201, path: body.path, hash: (await createFile(target.root, body.path, bytes)).hash }; }
+    try { return { status: 201, path: body.path, hash: (await createFile(target.root, body.path, bytes, { workspace, wide: target.wide })).hash }; }
     catch (error) {
       if (error.code === 'EEXIST') return { status: 409, error: 'exists' };
       if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return { status: 404, error: 'no-such-folder' };
@@ -790,13 +808,15 @@ export function createMission({ workspace, recovery, settings, instance = 'test'
     return { item, argv, cwd: path.join(root(), item.cwd ?? '') };
   }
 
-  async function run(id, body) {
+  async function run(id, body, matches) {
     await recovered;
     const release = lifecycle.begin();
     if (!release) return { status: 503, error: lifecycle.refusal() };
     try {
     const target = await resolve('scripts', id, body, ['args', 'confirm']);
     if (target.error) return target;
+    if (matches && !matches(target)) return { status: 409, error: 'changed-since-allowed', detail: 'The command or working folder changed. Review the current button and try again.' };
+    stillAuthorized();
     if (target.item.terminal) { if (!await terminal(target.argv, target.cwd)) return notStarted; await remember(id, { at: Date.now(), terminal: true }); return { status: 200, launched: true }; }
     if ([...runs.values()].filter((entry) => entry.done === false).length >= MAX_RUNNING) return { status: 429, error: 'too-many-runs' };
     // ponytail: runs live in memory (latest 20); a daemon restart forgets them, the hub never kept them either.

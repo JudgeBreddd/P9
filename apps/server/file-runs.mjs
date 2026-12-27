@@ -38,7 +38,7 @@ export function fileRunRoutes({ api, json, reply, db, workspace, terminals, writ
     const line = runLine(input.path.split('/').pop(), platform);
     if (!line) return c.json({ error: 'not-runnable' }, 400);
     return reply(c, await inTurn(async () => {
-      const now = await readFile(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened });
+      const now = await readFile(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide });
       if (now.hash !== input.hash) return { status: 409, error: 'file-changed' };
       stillAuthorized(); // a phone signed out during the read runs nothing
       const file = path.join(target.root, input.path), last = db.prepare('SELECT terminal FROM file_runs WHERE file = ?').get(file)?.terminal;

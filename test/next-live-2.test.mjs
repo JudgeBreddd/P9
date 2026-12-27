@@ -285,7 +285,7 @@ test('every desktop call a /next page makes reaches a handler that checks it com
   assert.deepEqual(open, [], 'these take a call from any frame');
   // The folder picker takes a kind from the loaded page (Settings, Bento page, Pick) and nothing from any other.
   const pick = main.slice(main.indexOf("ipcMain.handle('p9:pick-folder'"), main.indexOf("ipcMain.handle('p9:pick-folder'") + 900);
-  assert.match(pick, /senderFrame\.url !== PAGE_URL\s*\|\| args\.length !== \(args\[0\] === 'chat' \? 2 : args\.length && 1\) \|\| \(args\.length && !Object\.hasOwn\(PICKS, args\[0\]\)\)/, 'a pick with a kind is taken from /next');
+  assert.match(pick, /senderFrame\.url !== PAGE_URL\s*\|\| args\.length !== \(\['chat', 'repo'\]\.includes\(args\[0\]\) \? 2 : args\.length && 1\) \|\| \(args\.length && !Object\.hasOwn\(PICKS, args\[0\]\)\)/, 'chat and Git root picks carry their chat ID and come from /next');
   assert.doesNotMatch(main, /APP_URL|fromApp\(/, 'no old screen address is left');
 });
 
@@ -1923,7 +1923,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   await page.locator('[data-slot="focus-switcher"] button', { hasText: /^Chat$/ }).click();
   // The Workspace card's Open in Dev asks the desktop to open this chat's folder there; a refusal is said, and Chat stays.
   await page.locator('[data-slot="workspace-open-dev"]').click();
-  await page.getByText("Dev Focus did not open this chat's folder: it holds the workspace", { exact: false }).waitFor();
+  await page.getByText("Dev Focus did not open this chat's folder: this folder is protected. Choose a project folder", { exact: false }).waitFor();
   assert.deepEqual((await page.evaluate(() => window.__dev))[2], ['chat', A]);
   await shot('next-workspace-dev-refused');
 });
@@ -3615,7 +3615,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   // whose list comes after this window loads. sky: the hole's sky is drawn. This browser has no graphics card, so the
   // processors draw it and every press waits behind it (45 s over this test): only the part that looks at the sky has it.
   const open = async (list, { after = null, late = false, sky = false } = {}) => {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: sky ? 'no-preference' : 'reduce' });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "dark", reducedMotion: sky ? 'no-preference' : 'reduce' });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
@@ -3676,7 +3676,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await ask.getByRole('button', { name: 'Keep the remote\'s' }).click();
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'sendToServer'));
   assert.deepEqual(await calls(page, 'sendToServer'), [[A, plan.id, 'server', true]]);
-  assert.deepEqual(await calls(page, 'xferPlan'), [['/w']]);
+  assert.deepEqual(await calls(page, 'xferPlan'), [['/w', undefined, A]], 'the plan belongs to the chat being moved');
   // main answered: the notice goes and the button is back.
   await page.getByText(/^Moving this chat to box\./).waitFor({ state: 'detached' });
   assert.equal(await btn.isDisabled(), false);
@@ -3707,9 +3707,11 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await page.locator('[data-slot="chat-main"][data-pulled]').waitFor({ state: 'attached' });
 
   // Landed: Open it on box?, Don't show again kept with Open it; main switches the window.
-  await move(page, { id: A, phase: 'done', host: 'box', percent: 100 });
+  await move(page, { id: A, phase: 'done', host: 'box', percent: 100, protectedSkipped: 2 });
   const after = page.locator('[data-slot="move-ask"]');
   await after.getByText('Open it on box?', { exact: true }).waitFor();
+  assert.match(await after.locator('[data-slot="dialog-description"]').innerText(), /2 protected files skipped/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-move-protected-done ' + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
   await after.getByRole('checkbox', { name: 'Don\'t show again' }).click();
   await after.getByRole('button', { name: 'Open it' }).click();
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'server' && c.length === 2));
@@ -3742,11 +3744,17 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await pick.locator('[data-fdir="/srv/w/app"]').dblclick();
   await pick.getByText('No folders here.', { exact: true }).waitFor();
   assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Lands in: /srv/w/app');
+  await page.evaluate(() => { window.__plan = { error: 'pick-folder', chooseAgain: true, message: 'Choose a narrower folder on the remote.' }; });
+  await pick.getByRole('button', { name: 'Select' }).click();
+  await pick.getByText('Choose a narrower folder on the remote.', { exact: true }).waitFor();
+  await pick.locator('[data-fdir="/srv/w/app"]').dblclick();
+  await pick.getByText('No folders here.', { exact: true }).waitFor();
+  await page.evaluate(() => { window.__plan = { error: 'pick-folder', message: 'The remote has no folder /w.' }; });
   await pick.getByRole('button', { name: 'Select' }).click();
   await page.getByText('Not sent to the remote: The remote has no folder /w.', { exact: true }).waitFor();
   // A send that failed gives the message box back (the note is drawn a moment before the press's finally lets it go).
   await page.waitForFunction(() => !document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]').disabled, null, { timeout: 5000 });
-  assert.deepEqual((await calls(page, 'xferPlan')).at(-1).slice(1), ['/srv/w/app'], 'the plan again, to the folder picked');
+  assert.deepEqual((await calls(page, 'xferPlan')).at(-1), ['/w', '/srv/w/app', A], 'the new plan binds the chat to the destination picked');
   await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0 }; window.__sent = { status: 413, body: { error: 'limit', message: 'One file is over the 64 GiB limit.' } }; }, plan);
   await btn.click();
   await page.locator('[data-slot="xfer-ask"]').getByText('One file is over the 64 GiB limit.', { exact: true }).waitFor();

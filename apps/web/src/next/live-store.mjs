@@ -14,7 +14,7 @@ import { liveCard } from './live-card.mjs';
 const PROFILE_AGENT = 'claude';
 import { ownPrompts } from './prompt-recall.mjs';
 import { isReport, openReport, reportKey, SHUT } from '../pinned.mjs';
-import { fillAgents, sentMode, startMode, NO_MOVE, LOOSEST } from '../security.mjs';
+import { fillAgents, sentMode, startMode, NO_MOVE } from '../security.mjs';
 import { lastModels, lastPickers, listState, listsAt, listDef, listMark, takeLists, newLists, pickerKind } from '../model-lists.mjs';
 import { readPhoneCache, writePhoneCache } from './phone-cache.mjs';
 import { shownChat } from './phone-chat.mjs';
@@ -587,6 +587,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The agent's slash commands (name and what it does), or the last list this agent kind sent before this chat sends its
     // own, as the old screen's lastCommands: the list above the box, and a command goes without the box's quotes.
     commands: s.commands ?? lastCommands[s.agent],
+    ...(s.id === active && s.folderToConfirm && { folderToConfirm: s.folderToConfirm }),
     folderPick: !s.project && fresh(s), // an empty chat outside a project can start again in another folder (pickFolder)
     fresh: fresh(s), // an empty chat, which can start again on another machine (the box's machine chip)
     // The lost picks, also on the line above the box: a send from the box with the menu shut still says what goes without.
@@ -682,8 +683,20 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const st = s?.profile ? '' : listState[a], gone = own && v && !options.some(o => o.value === v) ? s.model || v : '';
     const status = st === 'loading' ? `Reading ${name}'s models…`
       : st === 'failed' ? (options.length ? `Could not read ${name}'s models just now. This is the last list it reported.` : `Could not read ${name}'s models. Is ${name} signed in?`) : '';
-    // The Permission control: the agent's modes, each said by its tier (the catalog's words), a loosened one by its warning.
-    const perms = [...(s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: LOOSE[m.name] || TIERS[m.tier] || '' })),
+    const readP9Permissions = s ? async () => {
+      const r = await call('chatSafety', { id: s.id });
+      if (r?.status !== 200) return 'P9 permissions could not be checked.';
+      const { tier, locked, keepAsking, capped } = r.body;
+      if (locked) return 'Agent lock is on. P9 tools can read.';
+      const selected = modeNow === 'Plan' ? 0 : agentModes[a]?.find(m => m.name === modeNow)?.tier;
+      const effective = tier ?? (keepAsking && selected > 0 && selected < 4 ? 1 : selected);
+      const hint = ['P9 tools can read.', 'P9 asks before making changes.',
+        'P9 allows project edits and asks before running commands.', 'P9 allows routine work and asks before sensitive changes.',
+        'P9 allows routine and sensitive actions. Owner-only actions still need you.'][effective];
+      if (!hint) return 'P9 will check permissions when this chat starts.';
+      return [keepAsking && effective === 1 && 'Keep asking is on.', capped && 'This worker is limited by its parent chat.', hint].filter(Boolean).join(' ');
+    } : undefined;
+    const perms = [...(s && agentModes[a] || []).filter(m => modes[a]?.includes(m.name)).map(m => ({ value: m.name, label: m.name, tier: m.tier, hint: LOOSE[m.name] || TIERS[m.tier] })),
       ...(plan && modes[a]?.length ? [{ value: 'Plan', label: 'Plan', tier: 0, hint: 'Plans with you first: changes nothing until you go on.' }] : []),
       // An agent with no Plan mode of its own (Codex) whose running chat has not offered its collaboration picker yet: Plan is
       // shown off, with why (the old Mode menu's noPlan).
@@ -711,7 +724,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         .map(function (r) { const g = agentList?.find(x => x.id === r.agentId)?.name || profiles.find(p => 'profile:' + p.id === r.agentId)?.name || r.agentId, b = r.name.trim(); let n = b, k = 1;
           while (this.has(n)) n = `${b} (${g}${k > 1 ? ' ' + k : ''})`, k++; this.add(n); return n === r.name ? r : { ...r, name: n }; }, new Set()),
       modelConfig: { agentId: (offers(s) && swaps.has(s.id) ? s.swapTo : me) ?? '', modelId: v ?? '', effort: eff ? val(eff) : '', speed: fast ? val(fast) : '', permission: modeNow || '' },
-      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, note, byName: offers(s), leaving: swaps.has(s?.id) },
+      modelMenu: { efforts: choices(eff), speeds: choices(fast), permission: !!perms.length, permissions: perms, readP9Permissions, p9Chat: s?.id, note, byName: offers(s), leaving: swaps.has(s?.id) },
     };
   };
   // Every chat is settled before each draw: a report, history or list read for one chat changes the agent's shared list,
@@ -1489,7 +1502,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // Locate…: a project whose folder moved points at the picked one; its chats in the old folder start in the new one.
     async projectGithub(id, unlink) {
-      const folder = unlink ? null : await this.pickDir('GitHub checkout', 'Link checkout', 'repo');
+      const folder = unlink ? null : await this.pickDir('GitHub checkout', 'Link checkout', 'project');
       if (folder === undefined || (!unlink && folder === null)) return folder;
       const r = await call('projectGithub', { id, folder });
       if (r?.status === 200) loadProjects();
@@ -1774,7 +1787,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     async pickDir(title, verb, ...kind) {
       // No window picker (a phone): its folders are the server's, so the page's server folder walk picks.
       const picked = pickFolder ? await pickFolder(...kind).catch(() => undefined) : { remote: true };
-      return picked?.remote ? remotePick ? await remotePick(title, verb).catch(() => undefined) : undefined : picked;
+      if (!picked?.remote) return picked;
+      const [kindName, chat] = kind;
+      const authorize = kindName === 'project'
+        ? (path, token) => call('allowProjectFolder', { path, ...(token ? { token } : { check: true }) })
+        : chat && (kindName === 'chat' || kindName === 'repo')
+        ? (path, token) => call('allowFolder', { chat, use: kindName === 'repo' ? 'repo' : 'work', path, ...(token ? { token } : { check: true }) })
+        : undefined;
+      return remotePick?.(title, verb, authorize).catch(() => undefined);
     },
     // The old screen's folder button on an empty chat (pickChatFolder): the window's folder picker, then the empty chat is
     // replaced by one in that folder, the same agent and profile. null: refused by the window's folder rules.
@@ -1787,6 +1807,21 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (!sw) await needSw();
       if (sw) return sw.folder(s, picked);
       s.swapNote = NOSWAP; emit();
+    },
+    async confirmSavedFolder(id) {
+      const s = chats.get(id);
+      const folder = s?.folderToConfirm;
+      if (!folder || !remotePick) return;
+      const authorize = (path, token) => call('allowFolder', { chat: id, use: 'work', path, ...(token ? { token } : { check: true }) });
+      const picked = await remotePick('Confirm this chat’s folder', 'Use this folder', authorize, folder).catch(() => undefined);
+      if (picked === undefined) return;
+      if (picked === folder && s.folderToConfirm === folder) {
+        s.folderToConfirm = null;
+        s.folderAsked = false;
+        s.swapNote = null;
+        refused.delete(id);
+      } else s.swapNote = 'Select the folder already saved for this chat.';
+      emit();
     },
     // The chat's git repository folder, from the Workspace card's menu: the window's folder picker (clear: the chat's own
     // folder again), checked by the daemon as a chat folder is. A refusal is said on the line above the box (swapNote).
@@ -1849,16 +1884,6 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // The question before a switch, answered ('yes' switches), and the x on "Handover to … when you send" (switch-store.mjs).
     answerSwitch(answer) { sw?.answer(answer); },
     cancelSwitch(id) { sw?.cancel(chats.get(id)); },
-    // Settings' Unrestricted mode: the chats already open follow it (the old screen's rule). On: each goes to its agent's
-    // loosest mode. Off: one on that mode, or with it picked, goes back to the mode a new chat starts in. A profile chat
-    // keeps its profile's mode.
-    followFree(on) {
-      for (const s of chats.values()) {
-        const m = LOOSEST[s.agent]; if (!m || s.profile) continue;
-        const to = on ? m : (s.modePick || s.mode) === m ? startMode(s.agent) : null; if (to) setMode(s, to);
-      }
-      emit();
-    },
     // A sprint's role rows: the agents and provider profiles a worker can run on (each agent's models and efforts are
     // model-lists' tables, filled as its chats report them).
     // The row menu's Hand off to Remote Control: an agent the catalog says can (GET /agents handOff).

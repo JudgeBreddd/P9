@@ -1,7 +1,6 @@
 import { modes, LOOSE, LOOSE_SAID, AUTO } from './helpers.mjs';
 
 // Settings > Security settings (c18, threat model row 66), on the desktop and the phone.
-// One toggle per restriction, and an Unrestricted mode toggle that turns them all off, so nobody hunts for them.
 // The defaults are unchanged: agent lock off, File protection on, the red warnings on, new chats in the agents' asking modes.
 // The lock and protection are the daemon's (one for every device); the warnings and the new-chat mode are this device's
 // own storage (rows 25, 25a).
@@ -13,23 +12,21 @@ export const SECURITY = {
   protectOff: 'Off: the editor, here and on your phone, can open and change any file, including secrets and .git.',
   warn: ['Warn before Full access and Bypass permissions', 'A red warning before a chat switches to one of them, on this device unless your machines share settings.',
     'On: picking Codex Full access or Claude Bypass permissions asks first, in red. Off: it never asks.'],
-  unrestricted: ['Unrestricted mode', 'Turns all of the above off, and new chats started here start in Codex Full access and Claude Bypass permissions. Off puts File protection and the warnings back on.',
-    'Every restriction above off at once. Turning it off puts the defaults back: File protection on, the warnings on, new chats in the agents\' own modes; the agent lock stays off.'],
   // Review 3 L5: "Open, don't ask again" in the link question, shown and undone here (desktop only; the phone never asks).
   links: ['Ask before opening agent links', 'A link in an agent reply opens in your browser only after a question showing its whole address, on this computer unless your machines share settings.',
-    'On: a link in an agent reply asks first, showing its whole address. Off: it opens on a click. Turning Unrestricted mode off turns this back on.'],
+    'On: a link in an agent reply asks first, showing its whole address. Off: it opens on a click.'],
   unknown: 'Unknown: the daemon did not answer. Reopen Settings to check.',
   noModes: 'Waiting for the agents\' modes from P9; open Settings again in a moment.',
   noLoose: 'Unavailable: no agent P9 lists has a mode that acts without asking.', // review 14: the catalog answered with none
 };
-// The mode Unrestricted mode starts new chats in, per agent: its tier-4 mode (fillAgents).
+// The tier-4 mode for each agent (fillAgents).
 export const LOOSEST = {};
 // CAT-2: GET /agents (the catalog, apps/server/agents.mjs publicAgents) is the only list of each agent's modes: its answer
 // replaces helpers' modes, AUTO and LOOSE and this LOOSEST, so a renamed or new mode is offered, warns and starts as the
 // catalog says. Desktop and phone. ponytail: LOOSE is keyed by mode name, so a name two agents
 // share warns for both.
 // Review 13: ours says the modes came from the daemon in use (its GET /agents answered, or the desktop's own catalog while
-// that daemon is this computer's). Only then may they change what that daemon enforces (Unrestricted, the warnings):
+// that daemon is this computer's). Only then can this window set its warnings for those modes:
 // a desktop on a remote starts from this computer's catalog, which the remote's may not match.
 export const CATALOG = { ours: false };
 // Review 670 #7: agents whose chats cannot move to a server (GET /agents' moves: false; an older daemon names none, all move).
@@ -51,17 +48,7 @@ export const fillAgents = (agents, ours = true) => {
 // The warnings are on while any loosened mode still asks ("Don't show again" not set for it).
 export const warnsLoose = () => Object.keys(LOOSE).some((m) => !ls('p9-mode-ok:' + m));
 export const setWarnsLoose = (on) => Object.keys(LOOSE).forEach((m) => lsSet('p9-mode-ok:' + m, !on && '1'));
-// startKey: where this device keeps the mode a new chat starts in (the desktop's p9-mode-default:, the phone's p9-mode:).
-// Off removes only the loosest mode, so a mode picked by hand stays.
-export const setStarts = (on, startKey) => Object.entries(LOOSEST).forEach(([a, m]) => (on || ls(startKey + a) === m) && lsSet(startKey + a, on && m));
-// Review 12: Unrestricted mode switches new chats to each agent's loosest mode, so with none known (GET /agents not read, or
-// it lists none) the switch is off and cannot be turned on: it never turns the lock and File protection off by itself.
-// Review 13: known means from the daemon in use (CATALOG.ours). The warning switch is disabled by the same test.
-// Desktop and phone; each checks freeLocked again before every change it commits.
 export const modesKnown = () => CATALOG.ours && Object.keys(LOOSEST).length > 0;
-export const freeLocked = (lock, protect) => lock === null || protect === null || !modesKnown();
-// Why the warnings and Unrestricted are disabled with no loosened mode known: still loading, or (the daemon in use answered)
-// none listed. Review 14.
 // Review 14/15: the mode a prompt carries. Once the daemon in use has listed its modes, one it does not list (retired by an
 // update, kept by replay for display) is left out, so the chat stays in its current mode instead of the prompt being refused.
 // Before that (a remote's GET /agents not answered yet) the pick goes as is: this computer's catalog cannot judge it.
@@ -74,48 +61,3 @@ export const defaultMode = agent => { const m = ls('p9-mode-default:' + agent); 
 export const startMode = agent => { const last = ls('p9-mode:' + agent), m = defaultMode(agent) || (!LOOSE[last] || ls('p9-mode-ok:' + last) ? last : ''); return modes[agent]?.includes(m) ? m : AUTO[agent] ?? ''; };
 export const sentMode = (agent, mode) => (!CATALOG.ours || modes[agent]?.includes(mode)) && mode || undefined;
 export const modesNote = () => CATALOG.ours ? SECURITY.noLoose : SECURITY.noModes;
-// Review 14: Unrestricted mode as one change of the daemon's two settings, File protection then the agent lock (the
-// desktop's and the phone's Settings). write(key, on, rev) makes one change and answers the daemon's { on, rev } (the
-// setting as it now is), or { error } when it was refused or not answered; read(key) answers the same without a change.
-// A refusal, a "keep it" answer (on comes back unchanged), or (turning on) no loosened mode known once the writes are done
-// (the catalog can land meanwhile) puts back every setting this changed, newest first, and names any it could not put back.
-// ok: both are as asked, so the device may set its own part.
-// O267b: a write with no { on } may still have been made (its reply lost on the way back), so the setting is read. A read
-// shows the setting, not who set it (another device may have set the same value), so a change found that way is shown and
-// left as it is, never put back. Only a write whose own reply came back with its own rev is put back, with that rev, so a
-// newer change (another device, another switch) stays. rev: null, a newer change came after this one: shown, not put
-// back. No rev at all, an older daemon: its put-back is plain, as before. cancelled (the desktop's "Keep protection on"):
-// no write was made, so it stops there. Not read either: it shows unknown (null), never the old value, and the note says to
-// reopen Settings, which reads it again.
-export async function changeFree(on, state, write, read) {
-  const now = { ...state }, done = [], left = [], names = { protect: SECURITY.protect[0], lock: SECURITY.lock[0] };
-  const known = (r) => typeof r?.on === 'boolean', both = (l) => l.join(' and '), is = (key) => names[key] + ' is now ' + (now[key] ? 'on' : 'off');
-  let note = null;
-  for (const [key, want] of [['protect', !on], ...(on ? [['lock', false]] : [])]) {
-    if (now[key] === want) continue;
-    const w = await write(key, want);
-    if (w?.cancelled) { if (known(w)) now[key] = w.on; note = ''; break; }
-    const r = known(w) ? w : await read(key);
-    now[key] = known(r) ? r.on : null;
-    if (now[key] === null) { note = 'Stopped: P9 did not say whether ' + names[key] + ' changed. Reopen Settings to check.'; break; }
-    if (known(w) && w.rev === null) { note = is(key) + ': another change came after this one. Left as it is.'; break; }
-    if (now[key] !== want) { note = known(w) ? '' : 'Not changed: ' + (w?.error || 'P9 did not answer') + '.'; break; }
-    if (known(w)) done.push([key, w.rev]); else left.push(is(key) + ' (P9\'s answer was lost; it may have been another device). Left as it is.');
-  }
-  if (note === null && on && !modesKnown()) note = 'Not changed: the agents\' modes changed meanwhile.';
-  if (note === null) return { ok: true, state: now, note: '' };
-  const lost = [], unsure = [];
-  for (const [key, rev] of done.reverse()) {
-    const w = await write(key, state[key], rev), r = known(w) ? w : await read(key);
-    now[key] = known(r) ? r.on : null;
-    if (now[key] !== state[key]) (now[key] === null ? unsure : lost).push(names[key]);
-  }
-  const add = (more) => { note = (note ? note + ' ' : '') + more; };
-  left.forEach(add);
-  if (lost.length) add('Could not put back ' + both(lost) + ': set ' + (lost.length > 1 ? 'them' : 'it') + ' again above.');
-  if (unsure.length) add('P9 did not say whether ' + both(unsure) + ' went back. Reopen Settings to check.');
-  return { ok: false, state: now, note };
-}
-// Before GET /agents answers there are no loosened modes to check, so it reads off.
-export const unrestricted = (lock, protect, startKey) => lock === false && protect === false && modesKnown() && !warnsLoose()
-  && Object.entries(LOOSEST).every(([a, m]) => ls(startKey + a) === m);

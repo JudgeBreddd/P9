@@ -44,9 +44,23 @@ async function writeRecord(userData, host, record, pair) {
 // A file changed only on the server stays as it is: a Send goes one way.
 export function plan(laptop, server, record, folder) {
   const L = new Map(laptop.files.map((f) => [f.path, f])), S = new Map(server.files.map((f) => [f.path, f]));
+  const exclusions = (side) => Array.isArray(side.protected) ? side.protected : null;
+  const here = exclusions(laptop), there = exclusions(server);
+  const blocked = new Set([...(here ?? []), ...(there ?? [])]);
+  const isProtected = (name) => {
+    for (let at = name; at !== '.'; at = path.posix.dirname(at)) {
+      if (blocked.has(at)) return true;
+      if (at === '/') break;
+    }
+    return false;
+  };
   const send = [], deletes = [], conflicts = [], first = [], same = [];
+  let unverifiedSkipped = 0;
   for (const name of [...new Set([...L.keys(), ...S.keys()])].sort()) {
+    if (isProtected(name)) continue;
     const l = L.get(name), s = S.get(name), r = record?.[name];
+    // A legacy manifest cannot distinguish protection from deletion. Keep the record until both can answer.
+    if (r !== undefined && (!l && !here || !s && !there)) { unverifiedSkipped++; continue; }
     if (l && s && l.sha256 === s.sha256) { same.push({ path: name, sha256: l.sha256 }); continue; }
     const item = { path: name, laptop: l ?? null, server: s ?? null };
     if (l && s) {
@@ -65,7 +79,7 @@ export function plan(laptop, server, record, folder) {
   const count = (list, side) => list.filter((item) => newer(item) === side).length;
   return { folder, send, deletes, conflicts, first, same,
     summary: { laptopNewer: count([...conflicts, ...first], 'laptop'), serverNewer: count([...conflicts, ...first], 'server') },
-    skipped: laptop.skipped, truncated: laptop.truncated || server.truncated,
+    protectedSkipped: blocked.size, unverifiedSkipped, skipped: laptop.skipped, truncated: laptop.truncated || server.truncated,
     syncthing: { laptop: laptop.syncthing ?? [], server: server.syncthing ?? [] } };
 }
 
@@ -134,35 +148,54 @@ export const isFull = (folder) => path.posix.isAbsolute(folder) || path.win32.is
 // pick-folder, the window's remote folder picker opens, and the plan is made again with to, the folder picked there (a full
 // path, or a remote workspace folder, '' its top). The files go by the same rules as a workspace chat's; their paths are
 // relative to the two folders (roots).
-const LOCKED_THERE = 'The remote has the agent lock or File protection on, so it takes a chat only into a folder in its workspace.';
-export async function planFolder({ local, host, folder, to, userData, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir() }) {
-  const outside = isFull(folder), here = outside ? { root: folder, folder: '' } : { folder };
-  const laptop = await tagSide('local', daemonRequest(local, 'POST', '/xfer/manifest', here, undefined, LONG));
-  if (laptop.status !== 200) return { error: laptop.body.error, message: laptop.body.message ?? 'This computer could not list ' + (folder || 'the workspace') + ' (' + laptop.body.error + ').' };
+export async function planFolder({ local, host, folder, to, chat, confirmFolders = async () => false, userData, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir() }) {
+  const outside = isFull(folder);
+  const here = outside ? { root: folder, folder: '' } : { folder };
+  const laptopCall = (method, route, body) => tagSide('local', daemonRequest(local, method, route, body, undefined, LONG));
+  const localReview = outside ? await laptopCall('POST', '/xfer/root', { root: folder, chat }) : null;
+  if (localReview && localReview.status !== 200)
+    return { error: localReview.body?.error, message: 'Choose an existing folder on this computer.' };
+  const localManifest = () => laptopCall('POST', '/xfer/manifest', here);
+  const workspaceManifest = outside ? null : await localManifest();
   let link;
   try { link = await open({ local, host, ssh, runtime }); }
   catch (error) { return { error: 'unreachable', message: 'Could not reach the remote (' + error.message + ').' }; }
   try {
-    if (outside && to === undefined) {
-      const same = await link.serverCall('GET', '/files/folders?' + new URLSearchParams({ path: folder }));
-      if (same.status !== 200) return { error: 'pick-folder', locked: same.body?.error === 'unrestricted-only', message: same.body?.error === 'unrestricted-only' ? LOCKED_THERE + ' Pick one there, or turn both off on the remote.'
-        : same.status === 404 ? 'The remote has no folder ' + folder + '. Pick where the chat goes there.'
-        : same.body?.error === 'private-folder' ? 'On the remote, ' + folder + ' holds P9\'s own files. Pick where the chat goes there.'
-        : 'The remote cannot use ' + folder + ' (' + (same.body?.error ?? same.status) + '). Pick where the chat goes there.' };
-      to = same.body.path;
+    let there = { folder };
+    if (outside) {
+      there = { root: to ?? folder, folder: '' };
+      const remoteReview = isFull(there.root) ? await link.serverCall('POST', '/xfer/root', { root: there.root, chat }) : null;
+      if (remoteReview && remoteReview.status !== 200)
+        return { error: to === undefined ? 'pick-folder' : remoteReview.body.error, message: 'Choose an existing folder on the remote.' };
+      const view = chat ? await laptopCall('GET', '/chat/' + chat + '/move') : null;
+      const bypass = view?.body?.folder === folder && view.body.bypassFolderReview === true;
+      if (!bypass) {
+        const answer = await confirmFolders(localReview.body, remoteReview?.body, there.root);
+        if (answer === 'pick-folder') return { error: answer, chooseAgain: true, message: 'Choose a narrower folder on the remote.' };
+        if (answer === 'pick-source') return { error: answer, message: chat
+          ? 'This chat stays here. Start a chat in the narrower source folder to send it.'
+          : 'Select a narrower source folder in Files, then press Send files.' };
+        if (answer !== true) return { error: 'cancelled' };
+      }
+      here.root = localReview.body.folder;
+      here.ticket = localReview.body.ticket;
+      if (remoteReview) {
+        there.root = remoteReview.body.folder;
+        there.ticket = remoteReview.body.ticket;
+      }
+      to = there.root;
     }
-    const there = outside ? { root: to, folder: '' } : { folder };
+    const laptop = workspaceManifest ?? await localManifest();
+    if (laptop.status !== 200) return { error: laptop.body.error, message: laptop.body.message ?? 'This computer could not list ' + (folder || 'the workspace') + '.' };
     const server = await link.serverCall('POST', '/xfer/manifest', there);
-    if (outside && server.status !== 200) return { error: server.body.error === 'unrestricted-only' ? 'outside-locked' : server.body.error,
-      message: server.body.error === 'unrestricted-only' ? LOCKED_THERE + ' Pick a workspace folder, or turn both off on the remote.'
-        : server.body.error === 'folder-missing' ? 'The remote has no folder ' + (to || 'workspace') + '.' : 'The remote could not list ' + (to || 'its workspace') + ' (' + server.body.error + ').' };
-    if (server.status === 409 && server.body.error === 'folder-missing') server.body = { files: [], skipped: {}, truncated: false, syncthing: [] };
-    else if (server.status !== 200) return { error: server.body.error, message: 'The remote could not list ' + (folder || 'its workspace') + ' (' + server.body.error + ').' };
+    if (server.status === 409 && server.body.error === 'folder-absent' && !outside)
+      server.body = { files: [], protected: [], skipped: {}, truncated: false, syncthing: [] };
+    else if (server.status !== 200) return { error: server.body.error, message: server.body.message ?? 'The remote could not list ' + (to || folder || 'its workspace') + '.' };
     const pair = outside ? folder + '\0' + to : undefined, record = await readRecord(userData, host, pair);
     // Nothing recorded under this folder yet: a first send for it.
     const entries = Object.entries(record ?? {}).filter(([name]) => outside || !folder || name.startsWith(folder + '/'));
     const p = plan(laptop.body, server.body, entries.length ? Object.fromEntries(entries) : null, folder);
-    return { plan: outside ? { ...p, roots: { laptop: folder, server: to }, pair } : p };
+    return { plan: outside ? { ...p, roots: { laptop: here.root, server: to }, tickets: { laptop: here.ticket, server: there.ticket }, chat, pair } : p };
   } finally { await link.tunnel.close().catch(() => {}); }
 }
 
@@ -181,7 +214,7 @@ async function copy(from, to, id, file, counted, signal) {
 
 // Sends the files one way and commits them in batches. Returns what landed and what changed meanwhile.
 async function oneWay(from, to, files, deletes, onBytes, signal) {
-  const id = randomUUID(), landed = { written: [], removed: [], changed: [], replaced: [] };
+  const id = randomUUID(), landed = { written: [], removed: [], changed: [], replaced: [], skipped: 0 };
   try {
     for (let round = 0; ; round++) {
       for (const f of files) await copy(from, to, id, f.source, onBytes, signal);
@@ -193,6 +226,7 @@ async function oneWay(from, to, files, deletes, onBytes, signal) {
         const done = await to('POST', '/xfer/' + id + '/commit', body);
         if (done.status === 409 && done.body.error === 'upload-mismatch') { mismatch.push(...done.body.files); continue; }
         if (done.status !== 200 && done.body.error !== 'changed') throw Object.assign(new Error('commit'), { code: done.body.error });
+        landed.skipped += done.body.skipped ?? 0;
         landed.written.push(...done.body.written); landed.removed.push(...done.body.removed.map((r) => r.path));
         landed.replaced.push(...done.body.replaced, ...done.body.removed.filter((r) => r.recovery));
         if (done.body.error === 'changed') landed.changed.push(...done.body.files);
@@ -208,7 +242,7 @@ async function oneWay(from, to, files, deletes, onBytes, signal) {
 
 // Runs a resolved plan. onProgress({ total, sent }) as bytes are acknowledged by the receiving daemon. signal: a move's Cancel,
 // checked before each piece; what was committed already stays.
-export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), onProgress = () => {}, signal }) {
+export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), onProgress = () => {}, signal, onLanded }) {
   const total = [...work.toServer.map((i) => i.laptop.size), ...work.toLaptop.map((i) => i.server.size)].reduce((a, b) => a + b, 0);
   let sent = 0;
   const counted = (bytes) => { sent += bytes; onProgress({ total, sent }); };
@@ -217,9 +251,10 @@ export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh
   try { link = await open({ local, host, ssh, runtime }); }
   catch (error) { return { error: 'unreachable', message: 'Could not reach the remote (' + error.message + '). Nothing was sent.' }; }
   // U4: each side's folder goes with its file reads and commits (planFolder roots); a workspace plan has none.
-  const rooted = (call, root) => root === undefined ? call : (method, route, body) => call(method, route.startsWith('/xfer/file?') ? route + '&root=' + encodeURIComponent(root) : route,
-    route.endsWith('/commit') ? { ...body, root } : body);
-  const laptopCall = rooted(link.laptopCall, p.roots?.laptop), serverCall = rooted(link.serverCall, p.roots?.server);
+  const rooted = (call, root, ticket) => root === undefined ? call : (method, route, body) =>
+    call(method, route.startsWith('/xfer/file?') ? route + '&' + new URLSearchParams({ root, ...(ticket && { ticket }) }) : route,
+      /\/(commit|part)$/.test(route) ? { ...body, root, ticket } : body);
+  const laptopCall = rooted(link.laptopCall, p.roots?.laptop, p.tickets?.laptop), serverCall = rooted(link.serverCall, p.roots?.server, p.tickets?.server);
   const record = { ...(await readRecord(userData, host, p.pair) ?? {}) };
   const result = { sent: [], received: [], deletedOnServer: [], deletedHere: [], recovery: { server: [], laptop: [] }, changed: [] };
   try {
@@ -235,13 +270,18 @@ export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh
       work.laptopDeletes.map((i) => ({ path: i.path, expect: i.laptop.sha256 })), counted, signal);
     for (const name of down.written) record[name] = work.toLaptop.find((i) => i.path === name).server.sha256;
     for (const name of down.removed) delete record[name];
+    const skipped = up.skipped + down.skipped;
+    if (skipped) result.skipped = skipped;
     Object.assign(result, { received: down.written, deletedHere: down.removed, changed: [...result.changed, ...down.changed] });
     result.recovery.laptop = down.replaced;
+    if (!result.changed.length) await onLanded?.();
     return result.changed.length ? { ...result, error: 'changed', message: result.changed.length + ' file(s) changed while sending; nothing was written over them. Send again to see them.' } : result;
   } catch (error) {
     return { ...result, error: error.code ?? 'lost', message: error.file ? error.file + ': ' + (error.code ?? error.message) + '. The rest was not sent; send again.'
       : 'The send stopped (' + (error.code ?? error.message) + '). Files already written are kept; send again to finish.' };
   } finally {
+    await Promise.all([[link.laptopCall, p.roots?.laptop, p.tickets?.laptop], [link.serverCall, p.roots?.server, p.tickets?.server]]
+      .filter(([, , ticket]) => ticket).map(([call, root, ticket]) => call('POST', '/xfer/root', { root, ticket, release: true }).catch(() => {})));
     await writeRecord(userData, host, record, p.pair).catch(() => {});
     await link.tunnel.close().catch(() => {});
   }

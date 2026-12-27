@@ -457,7 +457,7 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
   assert.deepEqual(errors, []);
 });
 
-test('a phone\'s /next Settings switches the agent lock, File protection and Unrestricted on the daemon, rebuilds, and reports errors', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next Settings switches Agent lock, File protection and Keep asking independently, rebuilds, and reports errors', { timeout: 120000 }, async (t) => {
   const { server, page, errors } = await phoneWithChat(t, 'next-phone-extras');
   // An error on the phone's /next goes to the daemon's journal as the phone page's do: structure only, never its words.
   const report = page.waitForRequest((r) => r.url().endsWith('/phone-error') && r.method() === 'POST', { timeout: 15000 });
@@ -488,12 +488,15 @@ test('a phone\'s /next Settings switches the agent lock, File protection and Unr
   await box('File protection').click(); await shows('File protection', false);
   assert.deepEqual(await daemon(), { lock: false, protect: false });
   await box('File protection').click(); await shows('File protection', true);
-  // Unrestricted turns both off as one, after its own question.
-  await box('Unrestricted mode').click(); await shows('Unrestricted mode', true);
-  assert.deepEqual(await daemon(), { lock: false, protect: false });
-  assert.match(asked.at(-1), /^Turn on Unrestricted mode\?[\s\S]*File protection stops/);
-  await box('Unrestricted mode').click(); await shows('Unrestricted mode', false);
-  assert.deepEqual(await daemon(), { lock: false, protect: true }, 'off puts protection back');
+  // Keep asking applies to the daemon's P9 approvals. The other settings stay put.
+  await shows('Keep asking', false);
+  await box('Keep asking').click(); await shows('Keep asking', true);
+  assert.equal((await server.desk('/chat-safety')).body.keepAsking, true);
+  assert.deepEqual(await daemon(), { lock: false, protect: true });
+  await box('Keep asking').click(); await shows('Keep asking', false);
+  assert.equal((await server.desk('/chat-safety')).body.keepAsking, false);
+  assert.deepEqual(await daemon(), { lock: false, protect: true });
+  assert.equal(asked.length, 2, 'only File protection needed a confirmation');
   // Rebuild + reload: this checkout runs from source, so it is offered; the daemon's answer (stood in for here, so no
   // build runs) reloads the page with the new build.
   const rebuild = win.getByRole('button', { name: 'Rebuild', exact: true });
@@ -856,7 +859,8 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await page.keyboard.press('Escape');
   // GET /files/image reads under the phone's outside folder only by the exact root the daemon returned (threat model row 41).
   const op = () => ({ 'x-p9-op': crypto.randomUUID() });
-  const placed = (await server.remote('/files/root', { method: 'POST', session, body: { path: outside }, headers: op() })).body.root;
+  const preview = await server.remote('/files/root', { method: 'POST', session, body: { path: outside, check: true }, headers: op() });
+  const placed = (await server.remote('/files/root', { method: 'POST', session, body: { path: outside, grant: preview.body.grant }, headers: op() })).body.root;
   const image = (file, at) => server.remote('/files/image?' + new URLSearchParams({ path: file, ...(at === undefined ? {} : { root: at }) }), { session });
   assert.deepEqual(await image('away.png', placed).then((r) => [r.status, r.body.mimeType, r.body.data]), [200, 'image/png', (await readFile(path.join(outside, 'away.png'))).toString('base64')]);
   assert.deepEqual((await image('away.png', outside + '/')).body, { error: 'dev-root-changed' }, 'another spelling of the root is refused');
@@ -1146,6 +1150,9 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await view.getByRole('button', { name: 'Change folder' }).click();
   await page.locator('#files-folder-path').fill(outside);
   await page.getByRole('button', { name: 'Open folder' }).click();
+  const confirmFolder = page.getByRole('heading', { name: /^Open / });
+  await confirmFolder.waitFor();
+  await page.locator('[data-slot="files-folder"]').getByRole('button', { name: 'Open folder', exact: true }).click();
   await view.locator('[data-slot="files-where"]').getByText('outside', { exact: true }).waitFor();
   await view.getByRole('button', { name: 'New file' }).click();
   await name.fill('away.txt');
@@ -1292,12 +1299,12 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
     await mkdir(outside, { recursive: true }); await writeFile(path.join(outside, 'away.txt'), 'away\n');
     return setup(paths);
   } });
-  // Unrestricted mode, so the daemon finds the outside file at all.
+  // This chat runs in Bypass, so the daemon can classify the outside link for the phone.
   assert.equal((await server.desk('/agent-lock', 'POST', { on: false })).status, 200);
   assert.equal((await server.desk('/file-protection', 'POST', { on: false })).status, 200);
   const away = path.join(outside, 'away.txt');
   const created = await server.desk('/chat', 'POST', { provider: 'claude' });
-  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt`, `notes/sub`, `notes/doc.pdf` and `' + away + '`' })).status, 202);
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt`, `notes/sub`, `notes/doc.pdf` and `' + away + '`', mode: 'Bypass permissions' })).status, 202);
   const { browser, device, session } = await signedIn(t, server, 'next-paths');
   const { page } = device;
   const errors = [];
@@ -1352,7 +1359,7 @@ test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with t
   assert.equal((await server.desk('/projects/' + project + '/sprints', 'POST', { title: 'Ship' })).status, 201);
   // A chat of the project whose agent pins a card (the fake agent answers "mcp" with its MCP entry).
   const chat = (await server.desk('/chat', 'POST', { provider: 'claude', project })).body.conversation;
-  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'mcp' })).status, 202);
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'mcp', mode: 'Auto' })).status, 202);
   let entry;
   for (let after = 0, i = 0; !entry && i < 40; i++) {
     const { body } = await server.desk(`/chat/events?after=${after}&wait=2000`); after = body.cursor;
@@ -1362,7 +1369,8 @@ test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with t
   const client = new Client({ name: 'p9-test', version: '1' });
   await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
   t.after(() => client.close());
-  await client.callTool({ name: 'pin_card', arguments: { id: 'todo', kind: 'checklist', text: '- [ ] pack the boxes' } });
+  const pinned = await client.callTool({ name: 'pin_card', arguments: { id: 'todo', kind: 'checklist', text: '- [ ] pack the boxes' } });
+  assert.notEqual(pinned.isError, true, pinned.content[0]?.text);
   const { device, session } = await signedIn(t, server, 'next-sheets');
   const { page } = device;
   const errors = [];
@@ -1399,8 +1407,9 @@ test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with t
   await where.click();
   const dialog = page.locator('[data-slot="remote-folders"]');
   await dialog.getByText('Start chat in', { exact: true }).waitFor({ timeout: 10000 });
-  // Not Unrestricted: the walk stays in the workspace and says why.
-  await dialog.getByText('Only the workspace is shown because', { exact: false }).waitFor({ timeout: 10000 });
+  // An empty Manual chat starts its picker in the workspace and can browse its parent.
+  await dialog.getByText('Start in: Workspace', { exact: true }).waitFor({ timeout: 10000 });
+  assert.ok(await dialog.getByRole('button', { name: 'Up', exact: true }).isEnabled());
   await dialog.locator('[data-fdir="site"]').click();
   await shot(page, 'phone-next-start-chat-in');
   await dialog.getByRole('button', { name: 'Select', exact: true }).click();

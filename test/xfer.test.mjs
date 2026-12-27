@@ -2,14 +2,17 @@
 // and send in desktop main (apps/desktop/xfer.mjs) over the stand-in ssh, and the file tree leaving heavy folders out.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, link, mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile, rm } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, rename, stat, symlink, writeFile, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { XFER_LIMITS, describe, overLimit, plan, planFolder, resolve, runPlan } from '../apps/desktop/xfer.mjs';
+
+import { createXfer } from '../apps/server/xfer.mjs';
 
 const skip = process.platform === 'win32' ? 'Unix sockets and sh; the receiver is Linux-only (replaceFile)' : false;
 const sum = (data) => createHash('sha256').update(data).digest('hex');
@@ -41,6 +44,27 @@ test('xfer check 1: every /xfer route needs the desktop cookie and is not on the
   }
   assert.equal((await call(server, '/xfer/manifest', 'POST', { folder: '' })).status, 200);
   console.log('PASS xfer check 1: 401 without the cookie, 404 for a logged-in phone, 200 on the desktop socket');
+});
+
+test('outside transfers pin the root and hide credentials through home', { skip, timeout: 60000 }, async (t) => {
+  const box = await daemon(t);
+  await mkdir(path.join(box.directory, '.ssh'));
+  await writeFile(path.join(box.directory, '.ssh', 'test-key'), 'synthetic');
+  await writeFile(path.join(box.directory, 'sample.txt'), 'sample');
+  const root = box.directory;
+  const preview = await call(box, '/xfer/root', 'POST', { root });
+  assert.equal(preview.status, 200, JSON.stringify(preview));
+  assert.equal(preview.wide, true);
+  const { ticket } = preview;
+  const manifest = (root, token) => call(box, '/xfer/manifest', 'POST', { folder: '', root, ticket: token });
+  assert.equal((await manifest(root)).error, 'folder-confirmation-required');
+  assert.equal((await manifest(box.workspace, ticket)).error, 'folder-confirmation-required');
+  const list = await manifest(root, ticket);
+  assert.equal(list.status, 200, JSON.stringify(list));
+  assert.ok(list.files.some((file) => file.path === 'sample.txt'));
+  assert.ok(list.files.every((file) => !file.path.startsWith('.ssh/')));
+  const query = new URLSearchParams({ path: '.ssh/test-key', root, ticket, offset: '0' });
+  assert.equal((await call(box, '/xfer/file?' + query)).status, 403);
 });
 
 test('xfer checks 2-5: manifest skips, pieces resume at the size, commit refuses a changed file, recovery keeps old bytes', { skip, timeout: 60000 }, async (t) => {
@@ -155,7 +179,7 @@ test('xfer checks 2-5: manifest skips, pieces resume at the size, commit refuses
 // The plan alone (no daemons): what is asked, what each choice does, and the limits.
 test('xfer plan: a first send asks, a laptop delete asks, delete against change is a conflict, a limit names its Setting', { timeout: 60000 }, () => {
   const H = (c) => c.repeat(64), f = (name, c, mtimeMs = 1000, size = 10) => ({ path: name, size, sha256: H(c), mtimeMs });
-  const side = (...files) => ({ files, skipped: {}, truncated: false, syncthing: [] }), names = (list) => list.map((i) => i.path);
+  const side = (...files) => ({ files, protected: [], skipped: {}, truncated: false, syncthing: [] }), names = (list) => list.map((i) => i.path);
   // No record: a file on both that differs is asked; only on the laptop is sent; only on the server is left alone.
   const first = plan(side(f('a', '1', 2000), f('b', '2')), side(f('a', '3', 1000), f('c', '4')), null, '');
   assert.deepEqual([names(first.first), names(first.send), first.deletes, first.conflicts], [['a'], ['b'], [], []]);
@@ -275,4 +299,120 @@ test('xfer no answer: an older daemon here or there is named, with what to do', 
   assert.match(noAnswer(there, 'box'), /^P9 on box is older than this app/);
   assert.match(noAnswer(Object.assign(new Error('timeout'), { side: 'remote' }), 'box'), /^P9 on box did not answer \(timeout\)/);
   console.log('PASS xfer no answer: the old daemon here and there each named');
+});
+
+
+test('chat safety: transfer manifests count protected configuration as skipped and keep ordinary files', { skip }, async (t) => {
+  const box = await daemon(t);
+  const file = 'space.json';
+  await writeFile(path.join(box.workspace, file), '{}');
+  const xfer = createXfer({ workspace: box.workspace, ownership: box.state, recovery: box.recovery,
+    configReadOnly: (_root, name) => name === file });
+  const list = await xfer.manifest({ folder: '' });
+  assert.deepEqual(list.files.map(({ path }) => path), ['note.txt']);
+  assert.equal(list.skipped.locked, 1);
+});
+
+test('chat safety: protection on either side cannot turn a send into a deletion', { skip }, async (t) => {
+  const box = await daemon(t);
+  const locked = 'space.json', record = { [locked]: sum('previous') };
+  for (const [protectedHere, protectedThere] of [[true, false], [false, true]]) {
+    const [laptop, server] = await Promise.all([protectedHere, protectedThere].map(async (on, index) => {
+      const root = path.join(box.directory, index ? 'send-there' : 'send-here');
+      await mkdir(root, { recursive: true });
+      await writeFile(path.join(root, locked), index ? 'there' : 'here');
+      return createXfer({ workspace: root, configReadOnly: (_root, name) => on && name === locked }).manifest({ folder: '' });
+    }));
+    const p = plan(laptop, server, record, '');
+    for (const key of ['send', 'deletes', 'conflicts', 'first', 'same']) assert.deepEqual(p[key], [], key);
+    assert.equal(p.protectedSkipped, 1);
+    assert.deepEqual((protectedHere ? laptop : server).protected, [locked]);
+  }
+});
+
+test('chat safety: absence in a legacy transfer manifest cannot offer a deletion', () => {
+  const entry = { path: 'space.json', size: 3, sha256: sum('new'), mtimeMs: 0 };
+  const record = { [entry.path]: sum('previous') };
+  const older = { files: [], skipped: {}, truncated: false };
+  const modern = { files: [entry], protected: [], skipped: {}, truncated: false };
+  for (const [here, there] of [[older, modern], [modern, older]]) {
+    const p = plan(here, there, record, '');
+    assert.deepEqual([p.conflicts, p.deletes], [[], []]);
+    assert.equal(p.unverifiedSkipped, 1);
+  }
+});
+
+test('review: Send compares a truly absent remote folder but refuses a protected or invalid folder', { skip, timeout: 60000 }, async (t) => {
+  const { laptop, server, planned, run } = await pair(t, { 'example/note.txt': 'original' }, {});
+  const first = await planned('example');
+  assert.equal((await run(first, resolve(first, 'laptop', false))).error, undefined);
+  await rename(path.join(server.workspace, 'example'), path.join(server.workspace, 'old-example'));
+  await writeFile(path.join(laptop.workspace, 'example/note.txt'), 'changed');
+  const missing = await planned('example');
+  assert.deepEqual(missing.conflicts.map(({ path }) => path), ['example/note.txt']);
+  assert.equal(missing.unverifiedSkipped, 0);
+
+  await symlink(path.join(server.workspace, 'old-example'), path.join(server.workspace, 'example'));
+  await assert.rejects(planned('example'), /could not list/);
+  const locked = await call(server, '/xfer/manifest', 'POST', { folder: 'old-example/.git' });
+  assert.notEqual(locked.error, 'folder-absent');
+});
+
+test('review: an active send renews exact-folder approval while validating its identity', { skip }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'p9-active-send-'));
+  const outside = path.join(root, 'data');
+  await mkdir(outside);
+  await writeFile(path.join(outside, 'note.txt'), 'sample');
+  const xfer = createXfer({ workspace: path.join(root, 'workspace') });
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const review = await xfer.review({ root: outside });
+  assert.equal(review.status, 200, JSON.stringify(review));
+  const { folder, ticket } = review;
+  assert.equal((await xfer.manifest({ folder: '', root: folder, ticket })).status, 200);
+  now += 45 * 60 * 1000;
+  assert.equal((await xfer.file('note.txt', 0, folder, ticket)).status, 200);
+  now += 45 * 60 * 1000;
+  assert.equal((await xfer.file('note.txt', 0, folder, ticket)).status, 200);
+  await rename(outside, outside + '-old');
+  await mkdir(outside);
+  assert.equal((await xfer.manifest({ folder: '', root: folder, ticket })).error, 'folder-confirmation-required');
+  const next = await xfer.review({ root: folder });
+  assert.equal((await xfer.review({ root: folder, ticket: next.ticket, release: true })).status, 200);
+  assert.equal((await xfer.manifest({ folder: '', root: folder, ticket: next.ticket })).error, 'folder-confirmation-required');
+});
+
+test('review: an unreadable file is skipped instead of offering to delete the other copy', { skip: skip || process.getuid?.() === 0 }, async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-xfer-unreadable-'));
+  const name = 'note.txt', text = 'original';
+  const file = path.join(directory, name);
+  await writeFile(file, text, { mode: 0o000 });
+  t.after(() => chmod(file, 0o600));
+  const xfer = createXfer({ workspace: directory });
+  const here = await xfer.manifest({ folder: '' });
+  assert.equal(here.status, 200, JSON.stringify(here));
+  const there = { files: [{ path: name, size: text.length, sha256: sum(text), mtimeMs: 0 }], protected: [], skipped: {} };
+  const planned = plan(here, there, { [name]: sum(text) }, '');
+  assert.deepEqual(planned.deletes, []);
+  assert.equal(planned.protectedSkipped, 1);
+});
+
+test('review: one wide manifest resolves credential names once', { skip }, async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-wide-manifest-'));
+  const workspace = path.join(home, 'workspace');
+  await mkdir(workspace);
+  for (const name of ['a', 'b', 'c']) await writeFile(path.join(home, name), name);
+  t.mock.method(os, 'homedir', () => home);
+  const xfer = createXfer({ workspace });
+  const review = await xfer.review({ root: home });
+  assert.equal(review.wide, true, JSON.stringify(review));
+  const original = realpathSync.native;
+  let resolutions = 0;
+  t.mock.method(realpathSync, 'native', (name, ...args) => {
+    if (name === path.join(home, '.ssh')) resolutions++;
+    return original(name, ...args);
+  });
+  const manifest = await xfer.manifest({ root: home, ticket: review.ticket, folder: '' });
+  assert.deepEqual(manifest.files.map(({ path }) => path), ['a', 'b', 'c']);
+  assert.equal(resolutions, 1);
 });

@@ -158,6 +158,7 @@ const missionDaemon = (t, signedIn, args = []) => daemon(t, undefined, false, as
   const file = path.join(directory, '.config', 'p9', 'settings.json');
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(MISSION_FILES));
+  await mkdir(path.join(directory, 'notes'));
   await writeFile(path.join(workspace, 'AGENTS.md'), '# Top\n');
   await mkdir(path.join(workspace, 'mission')); await mkdir(path.join(workspace, 'needs-you')); await mkdir(path.join(workspace, 'inbox'));
   await writeFile(path.join(workspace, 'mission/registry.json'), '{"scripts":[],"apps":[],"pages":[]}');

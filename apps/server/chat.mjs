@@ -4,7 +4,7 @@
 // versions and the rules followed here are pinned in contracts.md.
 import { execFile } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, unlink } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
 import { found, agentCli, pathless, older } from './deps.mjs';
 import { appendPiece, linkOrCopy, validPiece } from './pieces.mjs';
@@ -27,7 +27,7 @@ export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because
 export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because macOS has none P9 can set for one program. A tool that grows very '
   + 'large can slow this Mac down and make P9 stop answering. Watch it in Activity Monitor, and press Stop on the chat to end it.';
 import { listDirectory } from '../../packages/files/index.mjs';
-import { driveRoot, inside, rootRefused } from './mission.mjs';
+import { inside, rootRefused, wideFolderKind } from './mission.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
 import { createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
@@ -198,7 +198,7 @@ const OWN_RUNS = ['task-notification', 'peer', 'coordinator', 'observer', 'obser
 export const rawResults = OWN_RUNS.map((origin) => ({ type: 'result', origin }));
 const mcpRelay = fileURLToPath(new URL('./mcp-relay.mjs', import.meta.url));
 // The approval a P9 MCP tool asks for (run_script, answer_needs_you): the chat's own prompt, two buttons.
-const MCP_OPTIONS = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }];
+const MCP_OPTIONS = [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject', name: 'Cancel', kind: 'reject_once' }];
 export const adapterEntry = (provider) => ADAPTER[provider] ? fileURLToPath(new URL(`../../node_modules/@agentclientprotocol/${ADAPTER[provider]}/dist/index.js`, import.meta.url)) : null;
 const refused = (status, error) => ({ status, error });
 // Refused while another front chat is open (create and unarchive): two would spend one plan unaware of each other.
@@ -404,6 +404,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const holderArgv = holders.enabled ? holders.argv : null;
   const KEPT = KEPT_KEYS;
   const db = ledger.db;
+  db.prepare("INSERT OR IGNORE INTO prefs (key, value) VALUES ('chat-safety', ?)").run(JSON.stringify({
+    keepAsking: false,
+    notice: Boolean(db.prepare('SELECT 1 FROM conversations LIMIT 1').get()),
+  }));
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
   // A live chat's systemd scope unit, or null. A shared scope counts only while one chat uses it, so a read is never another chat's.
   const scopeUnit = (s) => (s?.shared && s.shared.users.size !== 1 ? null : s?.proc.unit) ?? null;
@@ -1432,7 +1436,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // ponytail: in memory, never pruned (two numbers per chat stopped or prompted since start); a restart ends every pending hook anyway.
   const gens = new Map(), bump = (id, kind) => { const g = gens.get(id) ?? { stop: 0, turn: 0 }; g[kind] += 1; gens.set(id, g); };
   // The name of the mode last set on a chat's agent (its 'mode' event), so a sender not running still has one.
-  const lastMode = (id) => db.prepare("SELECT data ->> '$.name' AS name FROM events WHERE conversation = ? AND type = 'mode' AND json_valid(data) ORDER BY cursor DESC LIMIT 1").get(id)?.name ?? null;
+  const lastMode = (id) => db.prepare("SELECT data ->> '$.name' AS name FROM events WHERE conversation = ? AND type = 'mode' AND json_valid(data) AND COALESCE(data ->> '$.lock', 0) = 0 ORDER BY cursor DESC LIMIT 1").get(id)?.name ?? null;
   // A7 sprint rules (SECURITY.md § Delegate): one text per parent chat, the sprint folder's rules.md (D3; before it, prefs
   // under rules:<parent>, still read until the first set_rules); never set, it is DEFAULT_RULES, and '' is none. It rides
   // as its own block with every message that chat's agent sends a chat it started (a compaction in the worker cannot lose
@@ -1889,25 +1893,61 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A chat's folder (threat model row 24): workspace-relative, walked like GET /files/list; in Unrestricted mode (v0.1.6 U4)
   // also an absolute path to any real directory (no links: listDirectory wants its realpath; not inside P9's own folders).
   // A typed full path is resolved first: "/x/y/" with its trailing slash failed the walk's realpath match.
-  const folderCheck = (folder) => (path.isAbsolute(folder) ? (loose() ? listDirectory(path.resolve(folder), '') :Promise.reject(new Error('unsafe-path'))) : listDirectory(workspace, folder));
+  const folderCheck = (folder) => path.isAbsolute(folder) ? Promise.reject(new Error('unsafe-path')) : listDirectory(workspace, folder);
   const folderThere = (folder) => folderCheck(folder).then(() => true, () => false);
   const folderPath = (folder) => path.resolve(workspace, folder ?? '');
-  // One folder outside the workspace that the user allowed for one chat (threat model row 24), both restrictions still
-  // on: its real path in the prefs row outside:<chat>, checked again at every start. folderCheck above knows nothing of it,
-  // so a git folder, a move and a worker stay inside. Never a whole drive, nor one holding the workspace, home or P9's own folders.
-  const outsideOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('outside:' + id)?.value ?? null;
-  const outsideCheck = async (folder) => {
-    await listDirectory(folder, ''); // a real folder at its real path (no link), not one of P9's own
+  // An owner's folder grant is keyed to the chat and the chosen directory's identity.
+  const outsideOf = (id) => {
+    const saved = db.prepare('SELECT value FROM prefs WHERE key = ?').get('outside:' + id)?.value;
+    if (!saved) return null;
+    return keptPref('outside:' + id) ?? { folder: saved };
+  };
+  const outsideCheck = async (folder, expected) => {
+    await listDirectory(folder, '');
     const also = await Promise.all([state, ownership].filter(Boolean).map((own) => realpath(own).catch(() => own)));
     const root = await realpath(workspace);
-    if (!recovery || driveRoot(folder) || inside(root, folder) || await rootRefused(folder, { workspace: root, recovery: await realpath(recovery).catch(() => recovery), also })) throw new Error('unsafe-path');
+    if (!recovery || await rootRefused(folder, { workspace: root, recovery: await realpath(recovery).catch(() => recovery), also, loose: true })) throw new Error('unsafe-path');
+    const info = await stat(folder, { bigint: true });
+    const identity = String(info.dev) + ':' + String(info.ino);
+    if (!info.isDirectory() || (expected && identity !== expected)) throw new Error('unsafe-path');
+    const wideKind = await wideFolderKind(folder, root);
+    return { folder, identity, wide: Boolean(wideKind), wideKind };
   };
-  // The yeses not taken yet: the empty chat the user was asked for -> its folder and when it lapses. In memory only.
-  const allowed = new Map(), ALLOW_MS = 2 * 60000;
+  // Carry forward exact outside folders already saved before the update. A missing grant after that
+  // update is a refusal, including when a previously saved grant has been taken back.
+  if (keptPref('outside-chat-grants-v1') === null) {
+    const save = db.prepare('INSERT OR IGNORE INTO prefs (key, value) VALUES (?, ?)');
+    db.exec('BEGIN');
+    try {
+      for (const { id, folder } of db.prepare('SELECT id, folder FROM conversations WHERE folder IS NOT NULL').iterate()) {
+        if (!path.isAbsolute(folder)) continue;
+        let info;
+        try {
+          if (realpathSync.native(folder) !== folder) continue;
+          info = statSync(folder, { bigint: true });
+        } catch {
+          continue; // A disconnected or unreadable mount must not prevent startup.
+        }
+        if (info.isDirectory()) save.run('outside:' + id, JSON.stringify({ folder, identity: String(info.dev) + ':' + String(info.ino) }));
+      }
+      save.run('outside-chat-grants-v1', 'true');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  const projectPrFolders = new Map();
+  const allowed = new Map(), folderPreviews = new Map(), ALLOW_MS = 2 * 60000;
   // A chat's git repository folder (prefs repo:<chat>), set by the user when the repository P9's git card, gh and the
   // agent should use is not the chat's own folder. Checked like the chat folder at every use; null when unset or gone.
   const repoOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo:' + id)?.value ?? null;
-  const repoDir = async (id) => { const repo = repoOf(id); return repo === null ? null : folderCheck(repo).then(() => folderPath(repo), () => null); };
+  const repoDir = async (id) => {
+    const repo = repoOf(id);
+    if (repo === null) return null;
+    if (!path.isAbsolute(repo)) return folderCheck(repo).then(() => folderPath(repo), () => null);
+    return outsideCheck(repo, keptPref('outside-repo:' + id)?.identity).then((found) => found.folder, () => null);
+  };
   // A chat whose git repository was cleared while no agent ran: told at its next start, as a resumed history still names the old one.
   // ponytail: kept in memory; a daemon restart before that start drops the note.
   const repoCleared = new Set(), CLEARED = "This chat's git repository is its working folder again.";
@@ -1924,7 +1964,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const folderInfo = async (conversation) => {
     try { const folder = await startOf(conversation), b = await git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'], { timeout: 5000 });
       return { folder, branch: b.code === 0 && b.out.trim() || null }; }
-    catch { return { folder: null, branch: null }; }
+    catch { return { folder: null, branch: null, ...(path.isAbsolute(conversation.folder ?? '') && { folderToConfirm: conversation.folder }) }; }
   };
   // Its newest 'folder' event. What was read is kept, so the next read walks only the chat's events since, not all of a
   // long chat's (the GitHub page asks for every chat of a repository each minute).
@@ -1942,13 +1982,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const conversation = row(id); if (!conversation) return null;
       const now = await folderInfo(conversation); if (!row(id)) return null; // deleted during the probe: nothing written back (#618 r1)
       const last = lastFolder(id);
-      if (!last || last.folder !== now.folder || last.branch !== now.branch) emit(id, 'folder', now);
+      if (!last || last.folder !== now.folder || last.branch !== now.branch || last.folderToConfirm !== now.folderToConfirm) emit(id, 'folder', now);
       return lastFolder(id);
     });
     folderQueue.set(id, step.catch(() => {}));
     return step;
   };
-  const startTarget = async (conversation) => {
+  const startTarget = async (conversation, importFallback = false) => {
     if (conversation.folder === IN_P9) {
       const root = await projects.filesStart(conversation.project);
       if (root) return { root, privateRoot: true };
@@ -1961,9 +2001,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!root) throw new Error('unsafe-path');
       return { root, privateRoot: true };
     }
-    if (!loose() && path.isAbsolute(conversation.folder ?? '') && outsideOf(conversation.id) === conversation.folder) await outsideCheck(conversation.folder);
-    else await folderCheck(conversation.folder ?? '');
-    return { root: folderPath(conversation.folder) };
+    if (path.isAbsolute(conversation.folder ?? '')) {
+      const grant = outsideOf(conversation.id);
+      const target = grant?.folder === conversation.folder && await outsideCheck(conversation.folder, grant.identity).catch(() => null);
+      if (target) return { root: target.folder, workspace, wide: target.wide };
+      const fork = importFallback && !conversation.session && forkOf(conversation.id);
+      if (!fork?.imported || fork.start !== conversation.folder) throw new Error('unsafe-path');
+      await folderCheck('');
+      return { root: workspace, workspace };
+    }
+    await folderCheck(conversation.folder ?? '');
+    return { root: folderPath(conversation.folder), workspace };
   };
   const startOf = async (conversation) => (await startTarget(conversation)).root;
   // Step 1d (threat model row N1d; moving a chat into a project is the permission): while a chat is in a project,
@@ -2053,6 +2101,78 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // widen it (a read-only prompt needs read-only, as the lock does; Accept edits may go in Manual, a lower tier, never in
   // Auto). A mode P9 does not know has no tier and is refused. 'unconfirmed'. null: go.
   const tierOf = (provider, value) => TIER[provider]?.[Object.keys(MODES[provider] ?? {}).find((k) => MODES[provider][k] === value)];
+  const safetyState = () => keptPref('chat-safety') ?? { keepAsking: false, notice: false };
+  const ownMode = (id) => {
+    const provider = row(id)?.provider, session = live.get(id);
+    const value = session?.ready ? session.preLockMode ?? session.back ?? session.mode : MODES[provider]?.[lastMode(id)];
+    return { provider, value, tier: tierOf(provider, value) ?? 0 };
+  };
+  const requestedTier = (session) => tierOf(session.provider, session.back ?? session.mode) ?? 4;
+  const modeTier = (session) => {
+    const tier = tierOf(session.provider, session.mode) ?? 0;
+    return UNPROVEN[session.provider] && !session.confirmedMode ? Math.min(tier, 1) : tier;
+  };
+  const reconcileWorkers = (session, dropped = false) => {
+    if (!session.ready || session.stopping || locked || session.preLockMode !== undefined || session.back !== undefined) return;
+    const now = ownMode(session.id).tier, below = [session.id];
+    for (const [id, child] of live) {
+      for (let parent = row(id)?.parent; parent; parent = row(parent)?.parent) {
+        if (parent !== session.id) continue;
+        below.push(id);
+        if (child.ready && requestedTier(child) > now) void stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }).catch(() => {});
+        break;
+      }
+    }
+    if (!dropped) return;
+    for (const id of below) {
+      for (const ask of live.get(id)?.pending.values() ?? []) {
+        if (ask.kind === 'approval' && ask.request.userOnly) ask.withdraw();
+      }
+    }
+    far?.stopped(below);
+  };
+  const setActionMode = (session, value, confirmed) => {
+    const was = ownMode(session.id).tier;
+    session.mode = value;
+    session.confirmedMode = confirmed;
+    if (session.turn) {
+      session.turnActionTier = Math.min(session.turnActionTier ?? 0, modeTier(session));
+      session.turnProviderTier = Math.min(session.turnProviderTier ?? 0, tierOf(session.provider, value) ?? 0);
+    }
+    if (ownMode(session.id).tier < was) reconcileWorkers(session, true);
+  };
+  // A provider can run at its requested mode even when P9 limits its own tools to a lower tier.
+  // A parent's temporary answering mode does not change the mode allowed to its workers.
+  const providerCeiling = (id, linked, tools = false) => {
+    if (locked) return 0;
+    let tier = 4, depth = 0;
+    for (let site = id; site; site = row(site)?.parent) {
+      const session = live.get(site), own = ownMode(site);
+      if (++depth > 4) return 0;
+      const remote = far?.childOf(site);
+      if (remote && linked?.id !== site) return 0;
+      const answering = Boolean(session?.back !== undefined || answers(site));
+      const current = tools && UNPROVEN[own.provider] && !(session?.ready && !answering && session.confirmedMode)
+        ? Math.min(own.tier, 1) : own.tier;
+      const turn = session?.turn && !answering ? (tools ? session.turnActionTier : session.turnProviderTier) ?? 0 : 4;
+      if (session?.setWaits || (site === id && (session?.stopping || (tools && answering)))) return 0;
+      const parent = remote ? far.parentTier(site, linked, tools) : 4;
+      tier = Math.min(tier, keptPref('worker-mode-ceiling:' + site) ?? 4, current, turn, parent);
+    }
+    return tier;
+  };
+  const workerCeiling = (id, linked) => {
+    const parent = row(id)?.parent;
+    const remote = far?.childOf(id);
+    if (!parent && !remote) return 4;
+    if (remote && !linked) return -1;
+    return Math.min(keptPref('worker-mode-ceiling:' + id) ?? 4,
+      parent ? providerCeiling(parent, linked) : far.parentTier(id, linked));
+  };
+  const actionTier = (id, linked) => {
+    const tier = providerCeiling(id, linked, true);
+    return tier > 0 && tier < 4 && safetyState().keepAsking ? 1 : tier;
+  };
   const admit = (session, want) => {
     if (session.setWaits) return 'unsettled';
     const need = locked ? NARROW[session.provider] : want;
@@ -2080,10 +2200,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const setMode = (session, provider, value = modeFor(provider), tell = true, ms, strict = false) => setOption(session, 'mode', value, (result) => {
     const named = result?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
     if (named !== value && (value === NARROW[provider] || (strict && (named === undefined ? !UNPROVEN[provider] : FALLBACK[provider]?.[value] !== named)))) {
-      session.mode = named;
+      setActionMode(session, named, named !== undefined);
       throw strict && !locked ? restoreFailed(modeName(provider, value)) : new Error('The agent did not confirm its no-write mode.');
     }
-    session.mode = named ?? value;
+    setActionMode(session, named ?? value, named !== undefined);
     if (tell) tellMode(session, provider, value); // P6: the phone's pill shows the mode set
     return result;
   }, ms);
@@ -2092,7 +2212,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const modeAfterModel = (session, provider, result) => {
     const asked = session.mode, named = result?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
     if (named === undefined || FALLBACK[provider]?.[asked] !== named) return;
-    session.mode = named;
+    setActionMode(session, named, true);
     tellMode(session, provider, asked);
   };
   // The chat's Mode picker, sent with each desktop prompt (Auto still asked before every command). Codex's
@@ -2710,6 +2830,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The check above is the one wait before this start registers itself: a start or Stop that came meanwhile wins.
     if (live.has(conversation.id)) return live.get(conversation.id);
     if (stops.has(conversation.id) || wanted?.() === false) throw Object.assign(new Error('stopping'), { status: 409 });
+    const previousTier = ownMode(conversation.id).tier;
     // O311: ENV, the catalog's start environment per agent. An SDK run of Claude Code gets its checklist tools (TaskCreate,
     // TaskUpdate, TaskList, TaskGet) only when CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show;
     // claude-agent-acp turns that checklist into the plan update the strip above the composer draws (pinned.mjs).
@@ -2835,8 +2956,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // The agent changed its own mode (Claude's ExitPlanMode, approved): the header, the phone and the next prompt's mode
         // check follow it, as they do a mode P9 set. A helper agent's, tagged with its tool call, is not the chat's.
         if (!restoring && update?.sessionUpdate === 'current_mode_update' && !update._meta?.claudeCode?.parentToolUseId && typeof update.currentModeId === 'string'
-          && Object.values(MODES[conversation.provider] ?? {}).includes(update.currentModeId) && update.currentModeId !== session.mode && !session.setWaits) {
-          session.mode = update.currentModeId;
+          && Object.values(MODES[conversation.provider] ?? {}).includes(update.currentModeId) && (update.currentModeId !== session.mode || !session.confirmedMode) && !session.setWaits) {
+          setActionMode(session, update.currentModeId, true);
           tellMode(session, conversation.provider);
         }
         // Both adapters name the chat after its first turn (session_info_update.title); kept so the tab and list show it.
@@ -2921,7 +3042,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const init = await bounded(pool ? (pool.init ??= start()) : start());
       if (pool) pool.ready = true;
       // The chat's folder, checked again at every start like a file path (threat model row 24): a folder since swapped for a link fails.
-      const cwd = await bounded(startOf(conversation));
+      const cwd = (await bounded(startTarget(conversation, true))).root;
       session.cwd = cwd; // MC-15: where a turn's shell edits are looked for (shell-edits.mjs)
       session.capabilities = init.agentCapabilities ?? {};
       session.steering = init._meta?.steering?.supported === true;
@@ -2975,7 +3096,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const startMode = (was) => setMode(session, conversation.provider, undefined, false, undefined, true).catch((error) => {
           const next = selection?.mode ?? was.mode;
           if (locked || error?.code === -32000 || next === START[conversation.provider] || !Object.values(MODES[conversation.provider]).includes(next)) throw error;
-          session.mode = undefined;
+          setActionMode(session, undefined, false);
         });
         if (conversation.session) {
           const was = lastPicks(conversation.id);
@@ -2984,7 +3105,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const resumed = await bounded(session.agent.resumeSession({ sessionId: conversation.session, cwd, mcpServers: mcpServers(), ...extra, ...(_meta && { _meta }) }));
           if (noted && fresh) chatNotes.made(conversation.id, noted);
           if (pool && session.stopping) await closeLate();
-          session.mode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
+          const resumedMode = resumed?.configOptions?.find((o) => o.id === 'mode')?.currentValue;
+          setActionMode(session, resumedMode, resumedMode !== undefined);
           session.sessionId = conversation.session;
           // contracts.md rule 2 holds on resume too: the adapter's own default auto-approves.
           // Publish the mode after restore, so a failed start leaves the saved mode available for retry.
@@ -3021,7 +3143,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const min = FORK_STEPS[conversation.provider], version = /^\d+\.\d+\.\d+/.exec(init.agentInfo?.version ?? '')?.[0];
           const step = fork?.step && min && version && !older(version, min) ? fork.step : null;
           // Its folder may have been moved, linked elsewhere or shut since the import: then its session is not asked for.
-          const shut = fork?.imported && !fork.history && !await folderThere(fork.start);
+          const importedOutside = fork?.imported && path.isAbsolute(fork.start ?? '');
+          const canForkOutside = importedOutside && conversation.folder === cwd && cwd === fork.start
+            && outsideOf(conversation.id)?.identity && await startOf(conversation).catch(() => null) === cwd;
+          const shut = fork?.imported && !fork.history && !(importedOutside ? canForkOutside : await folderThere(fork.start));
           let created = null;
           if (fork && !fork.history && !shut && init.agentCapabilities?.sessionCapabilities?.fork && (fork.imported || (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through)))) {
             // Its own no only (an ACP error): no answer in time, a dead process or a missing sign-in fails the start, and the next message tries again.
@@ -3071,7 +3196,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           }
           // Kept only now: a session that never had a turn cannot be resumed (Claude), so a start that stopped here starts a new one,
           // or makes the fork again.
-          const keep = () => { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); };
+          const keep = () => {
+            db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
+            if (importedOutside && cwd === workspace && fork.start === conversation.folder) db.prepare("UPDATE conversations SET folder = '' WHERE id = ?").run(conversation.id);
+            db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id);
+          };
           if (fromHistory) {
             // late: the fork's own line did not say so yet, so the chat says it here.
             if (!emit(conversation.id, 'from-history', { handover: fromHistory, since: fork.since ?? forkedAt(conversation.id), ...((!fork.history || fork.imported) && { late: true }), ...(fork.imported && { imported: true }) }, () => { keep(); oweHandover(conversation.id); }, true)) throw new Error('P9 could not save the start of this fork.');
@@ -3086,6 +3215,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       }
       if (!session.stopping) setState(conversation.id, 'running');
       session.ready = true; // #540 review 13: started; until now an Interrupt is refused (prompt), as with no session yet
+      reconcileWorkers(session, ownMode(session.id).tier < previousTier);
       return session;
     } catch (error) {
       // Stopped mid-start: Stop owns the cleanup and the row state.
@@ -3278,6 +3408,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // and Stop All with it.
     if (session.handing === turn) return refused(409, 'turn-running');
     if (archivedFor(id, body)) return refused(409, 'chat-archived');
+    if (row(id)?.parent || far?.childOf(id)) {
+      const linked = await api.actionParent(id);
+      if (session.turn !== turn || session.stopping || (tierOf(session.provider, session.mode) ?? 4) > workerCeiling(id, linked)) return refused(409, 'turn-running');
+    }
     // O275: nor while a setting is unanswered or the lock unconfirmed (admit), read with no await from here to the
     // request: a steer never waits, so a Stop never misses one. 409: the message waits for the turn's end (the caller holds
     // it) and goes as a prompt, which meets the barrier. Round 3: never while the lock is on, even confirmed: an agent
@@ -3349,7 +3483,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // O255: a held message that leaves Codex's plan switch out goes as it was when sent, never joined to (or run after, in) one
     // sent with Plan picked: an empty pick means the session's, which that one may have changed by the time this goes.
     for (const p of session.pickers ?? []) if (p.category === 'collaboration_mode' && body.config?.[p.id] === undefined) body.config = { ...body.config, [p.id]: p.current };
-    const item = { id: randomUUID(), body, images, allowed: captureAuthority(), was };
+    const item = { id: randomUUID(), body, images, allowed: captureAuthority({ acceptedPrompt: true }), was };
     const old = waitingReplace(session, body);
     // FIX2: a replacement takes the replaced message's place and delivery: queued stays queued (never steered in now).
     const oldQueued = old !== undefined && session.queued.includes(old);
@@ -3527,7 +3661,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const importsLeaving = new Set(); // the imported chats being taken out now (import-chats.mjs)
-  const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
+  const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, outsideCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
     everyOn: () => pages.learn() !== 'off', dropped: (id) => { pages.dropped(id); db.prepare('DELETE FROM prefs WHERE key = ?').run('seed-try:' + id); },
     changed: (id) => { if (id) pages.touch(id); projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
@@ -3546,7 +3680,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const copy of copiesOf(id)) Promise.resolve().then(() => projects.chats.delete(copy)).catch(() => {});
       // An earlier chat the user deleted is not brought in again.
       if (!byP9) db.prepare("INSERT OR IGNORE INTO prefs (key, value) SELECT 'import-gone:' || (value ->> '$.session'), '1' FROM prefs WHERE key = ?").run('imported:' + id);
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('imported:' + id, 'lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id, 'copyof:' + id, 'limit-wait:' + id, 'outside:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('imported:' + id, 'lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id, 'copyof:' + id, 'limit-wait:' + id, 'outside:' + id, 'outside-repo:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3588,7 +3722,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   };
   const api = {
     // The chats from before P9 (SECURITY.md § Earlier chats): { find, bring, remove }.
-    importChats: () => imports ??= import('./import-chats.mjs').then(({ createImportChats }) => createImportChats({ db, ledger, projects, workspace, folderCheck,
+    importChats: () => imports ??= import('./import-chats.mjs').then(({ createImportChats }) => createImportChats({ db, ledger, projects, workspace, folderCheck, outsideFolder: api.outsideFolder,
       home: process.env.P9_TEST_HOME || os.homedir(), apart: [...new Set([ownership, state].filter(Boolean))], leaving: importsLeaving, unlearn: () => pages.unseed(), stopping: () => closing,
       projectHome: (ownership || state) && path.join(ownership || state, 'projects') })),
     importRun,
@@ -3607,9 +3741,62 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       status: s.shared ? null : s.proc.status ?? null })),
     // With a chat's id: also on while that chat's turn answers another chat's question (peer help), for P9's own tools.
     lock: (id) => ({ status: 200, on: locked || answers(id), rev: lockRev }),
-    // Unrestricted mode (v0.1.6 U1-U5): the agent lock off and File protection off, the two switches the mode turns off and the
-    // daemon holds. Folder roots may hold home and the workspace, P9's MCP tools stop asking, a chat may start in any folder.
-    loose: (id) => loose() && !answers(id),
+    // Legacy owner notes roots still use their previous eligibility. Agent approvals use the chat's effective mode.
+    loose: (id) => id === undefined ? loose() : actionTier(id) === 4,
+    machineName: os.hostname(),
+    folderConsent(id, scope, folder, identity, remember = false) {
+      const key = 'folder-grant:' + id + ':' + scope + ':' + createHash('sha256').update(folder).digest('hex');
+      const subject = JSON.stringify({ folder, identity, project: row(id)?.project ?? null });
+      if (remember) {
+        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, subject);
+        return true;
+      }
+      return db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value === subject;
+    },
+    actionTier,
+    providerCeiling,
+    ownModeName(id) {
+      const { provider, value } = ownMode(id);
+      return provider && value ? modeName(provider, value) : null;
+    },
+    async sendCeiling(id) { return providerCeiling(id, await api.actionParent(id)); },
+    outsideFolder: async (folder, expected) => {
+      const root = await realpath(folder).catch(() => null);
+      return root && root === path.resolve(folder) ? outsideCheck(root, expected).catch(() => null) : null;
+    },
+    async actionParent(id) {
+      for (let depth = 0; id && depth < 4; depth++, id = row(id)?.parent) {
+        const session = live.get(id);
+        if (session?.setWaits) await settled(session);
+        if (far?.childOf(id)) return far.checkParent(id);
+      }
+      return null;
+    },
+    safetyState,
+    async safetyFor(id) {
+      if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
+      const linked = await api.actionParent(id), effective = providerCeiling(id, linked, true);
+      const tier = actionTier(id, linked);
+      const known = live.get(id)?.ready || lastMode(id) !== null || row(id)?.parent || far?.childOf(id);
+      return {
+        status: 200, tier: known || locked ? tier : null, locked,
+        keepAsking: tier !== effective || !known && safetyState().keepAsking,
+        capped: effective < ownMode(id).tier && Boolean(row(id)?.parent || far?.childOf(id)),
+      };
+    },
+    setSafety(body) {
+      const fields = body && typeof body === 'object' && Object.keys(body).join();
+      if (!((fields === 'keepAsking' && typeof body.keepAsking === 'boolean') || (fields === 'notice' && body.notice === false)))
+        return refused(400, 'request-refused');
+      const saved = { ...safetyState(), ...body, ...(fields === 'keepAsking' && body.keepAsking && { notice: false }) };
+      stillAuthorized();
+      db.prepare("INSERT INTO prefs (key, value) VALUES ('chat-safety', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(saved));
+      return { status: 200, ...saved };
+    },
+    actionAuthority(id) {
+      const session = live.get(id), turn = session?.turn;
+      return () => Boolean(session && live.get(id) === session && session.turn === turn && !session.stopping);
+    },
     // O249: an agent's picture by its place (ledger.mjs parsed): the nth image of that update, which must be this chat's.
     shot(id, cursor, n) {
       if (!ID.test(id) || !/^\d{1,15}$/.test(cursor) || !/^\d{1,2}$/.test(n)) return refused(404, 'not-found');
@@ -3661,7 +3848,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (rev !== undefined && rev !== lockRev) return { status: 200, on: locked, rev: lockRev };
       // O267b: this write's own rev, taken before any await. The reply gives the lock as it is now (locked), and rev only
       // while this write is still the last one; a newer write meanwhile makes it rev: null (changed after, not to put back).
-      const mine = lockRev = randomUUID(); locked = on;
+      const wasLocked = locked, mine = lockRev = randomUUID(); locked = on;
       db.prepare("INSERT INTO prefs (key, value) VALUES ('agent-lock', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(locked ? 'on' : 'off');
       await Promise.all([...live].map(async ([id, session]) => {
         if (!session.sessionId || session.stopping) return; // still starting: connect reads the new value itself
@@ -3670,13 +3857,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           pending.resolve(reject(pending.request));
           emit(id, 'answered', { request, answer: reject(pending.request) });
         }
-        // A turn answering another chat is in the no-write mode already and stays there: unlocking only changes where it returns to.
-        if ((session.solo || session.copy) && !locked) { session.back = modeFor(row(id).provider); return; }
+        if (on && !wasLocked) session.preLockMode = session.back ?? session.mode;
+        const provider = session.provider;
+        const restore = on ? undefined : session.preLockMode ?? MODES[provider]?.[lastMode(id)];
+        // A turn answering another chat stays read-only, and resumes the chosen mode on the next turn.
+        if ((session.solo || session.copy) && !on) { session.back = restore ?? modeFor(row(id).provider); session.preLockMode = undefined; return; }
         if (!session.solo) session.back = undefined;
         // O273: a failed set stops the chat only while this toggle is the newest; a newer one's own set, behind this one on
         // the chain, decides (it stops the chat itself if the lock is on and that set fails too).
-        try { await setMode(session, row(id).provider, undefined, true, 5000); }
+        try { await setMode(session, row(id).provider, restore, true, 5000); }
         catch { if (locked && lockRev === mine) await stopConversation(id); }
+        finally { if (!on && lockRev === mine) session.preLockMode = undefined; }
       }));
       return { status: 200, on: locked, rev: lockRev === mine ? mine : null };
     },
@@ -3766,7 +3957,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // window keeps whichever is newer, this answer or a later event.
       const last = await folderPublish(id).catch(() => null);
       if (!last) return refused(404, 'unknown-conversation'); // deleted while it was read
-      if (!last.folder) return { ...refused(404, 'folder-unavailable'), cursor: last.cursor };
+      if (!last.folder) return { ...refused(404, 'folder-unavailable'), cursor: last.cursor,
+        ...(last.folderToConfirm && { folderToConfirm: last.folderToConfirm }) };
       return { status: 200, folder: last.folder, branch: last.branch, workspace, cursor: last.cursor };
     },
     // F10 b: which of the paths an agent wrote exist where this chat could read them (path-links.mjs), for its links and
@@ -3779,7 +3971,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const start = await startOf(conversation).catch(() => null);
       const project = conversation.project ? await projects.readRoot(conversation.project).catch(() => null) : null;
       const own = project?.privateRoot ? await realpath(project.root).catch(() => null) : null;
-      const o = { workspace: await realpath(workspace), home: os.homedir(), loose, bases: [start, project?.root], own, mine: await mineOf(id) };
+      const o = { workspace: await realpath(workspace), home: os.homedir(), loose: () => !locked && providerCeiling(id) === 4, bases: [start, project?.root], own, mine: await mineOf(id) };
       const found = await Promise.all([...new Set(list)].map((text) => resolvePath(text, o).catch(() => null)));
       return { status: 200, found: found.filter(Boolean) };
     },
@@ -3812,19 +4004,51 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
       } finally { await file.close(); }
     },
-    // The user's yes to a folder outside the workspace (POST /chat-folder, the desktop alone): the chat that replaces the
-    // empty one (chat) within two minutes may start in exactly that folder. check: true sets nothing. The yes takes a real path only: a
-    // folder that became a link while the question was open is not the one the user saw.
-    async allowFolder(body) {
-      const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
-      if ((!(keys === 'chat,path' && typeof body.chat === 'string' && ID.test(body.chat)) && !(keys === 'check,path' && body.check === true)) || typeof body.path !== 'string' || body.path.length > 4096 || !path.isAbsolute(body.path)) return refused(400, 'request-refused');
-      let folder; try { folder = await realpath(body.path); } catch { return refused(404, 'root-not-found'); }
-      try { if (!body.check && folder !== body.path) throw new Error('unsafe-path'); await outsideCheck(folder); } catch { return refused(403, 'root-refused'); }
-      if (!body.check) { for (const [chat, yes] of allowed) if (yes.until < Date.now()) allowed.delete(chat); allowed.set(body.chat, { folder, until: Date.now() + ALLOW_MS }); }
+    // Confirm a token tied to the chat and directory. A used chat can only reconfirm its own work folder.
+    async allowFolder(body, device = '') {
+      const fields = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).filter((k) => k !== 'use').sort().join();
+      const use = body?.use ?? 'work', conversation = ID.test(body?.chat ?? '') && row(body.chat);
+      if (!conversation || !['work', 'repo'].includes(use)
+          || !(fields === 'chat,check,path' && body.check === true || fields === 'chat,path,token' && ID.test(body.token))
+          || typeof body.path !== 'string' || body.path.length > 4096 || !path.isAbsolute(body.path)) return refused(400, 'request-refused');
+      const folder = await realpath(body.path).catch(() => null);
+      if (!folder) return refused(404, 'root-not-found');
+      const target = await outsideCheck(folder).catch(() => null);
+      if (!target) return refused(403, 'root-refused');
+      const current = row(body.chat), used = use === 'work' && projects.chats.sentTo(body.chat);
+      if (!current || (used && current.folder !== folder)) return refused(400, 'request-refused');
+      if (body.check === true) {
+        const token = randomUUID();
+        for (const [key, preview] of folderPreviews) if (preview.until < Date.now()) folderPreviews.delete(key);
+        folderPreviews.set(token, { ...target, chat: body.chat, use, device, until: Date.now() + ALLOW_MS });
+        const selected = api.newChatDefaults()[conversation.provider]?.mode;
+        const bypass = !used && (live.has(body.chat) ? actionTier(body.chat) === 4 : !locked && !conversation.parent && !far?.childOf(body.chat)
+          && (TIER[conversation.provider]?.[lastMode(body.chat) ?? selected] === 4));
+        return { status: 200, folder, wide: target.wide, wideKind: target.wideKind, token, bypass, machine: os.hostname() };
+      }
+      const preview = folderPreviews.get(body.token);
+      if (!preview || preview.chat !== body.chat || preview.use !== use || preview.device !== device || preview.until < Date.now() || preview.folder !== folder
+          || preview.identity !== target.identity) return refused(409, 'folder-changed');
+      folderPreviews.delete(body.token);
+      for (const [chat, yes] of allowed) if (yes.until < Date.now()) allowed.delete(chat);
+      stillAuthorized();
+      if (used) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+        .run('outside:' + body.chat, JSON.stringify({ folder, identity: target.identity }));
+      else allowed.set(JSON.stringify([body.chat, use, device]), { ...target, until: Date.now() + ALLOW_MS });
       return { status: 200, folder };
     },
     // Delegate lineage is supplied internally. lineage.from: the chat a fork is made from.
-    async create(body, op, lineage) {
+    async workPrFolder(id, folder, device) {
+      if (!path.isAbsolute(folder)) return true;
+      const project = row(id)?.project, target = project && await outsideCheck(folder).catch(() => null);
+      if (!target || target.wide) return false;
+      stillAuthorized();
+      const now = Date.now();
+      for (const [key, receipt] of projectPrFolders) if (receipt.until < now) projectPrFolders.delete(key);
+      projectPrFolders.set(JSON.stringify([device, project, folder]), { ...target, until: now + ALLOW_MS });
+      return true;
+    },
+    async create(body, op, lineage, device) {
       // A window or phone one build behind sends the front chat as prime: true, v0.1.9's name for it.
       if (body?.prime !== undefined && body.front === undefined) { const { prime, ...rest } = body; body = { ...rest, front: prime }; }
       const project = body?.project === undefined ? null : await projects.record(body.project);
@@ -3844,15 +4068,28 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // A folder outside the workspace: the user's yes for the empty chat, taken once and never by a project's chat, or the yes of the chat this one goes on from: its fork, its
       // hidden copy, its back lane, or the empty chat it replaces. A worker (lineage.parent) has neither.
       const before = lineage ? lineage.from ?? lineage.copy ?? lineage.lane : body.replaces && !projects.chats.sentTo(body.replaces) ? body.replaces : null;
-      const given = !lineage && !project && before ? allowed.get(before) : null;
-      const outside = !!before && typeof folder === 'string' && path.isAbsolute(folder)
-        && ((given?.folder === folder && given.until >= Date.now() && allowed.delete(before)) || outsideOf(before) === folder);
-      const there = () => outside && !loose() ? outsideCheck(folder).then(() => true, () => false) : (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
+      const slot = JSON.stringify([before, 'work', device]);
+      const given = !lineage && !project && before ? allowed.get(slot) : null;
+      const inherited = before && outsideOf(before);
+      let outside = typeof folder === 'string' && path.isAbsolute(folder)
+        && (lineage?.outside?.folder === folder ? lineage.outside
+          : given?.folder === folder && given.until >= Date.now() ? given : inherited?.folder === folder ? inherited : null);
+      const workPrSlot = JSON.stringify([device, project?.id ?? null, folder]);
+      const workPr = !lineage && device !== undefined && projectPrFolders.get(workPrSlot);
+      if (!outside && typeof folder === 'string' && path.isAbsolute(folder) && project) {
+        if (workPr?.until >= Date.now()) outside = workPr;
+        else if (projects.startFolder(project) === folder) outside = await outsideCheck(folder, project.work.identity).catch(() => null);
+      }
+      const there = () => outside ? outsideCheck(folder, outside.identity).then(() => true, () => false)
+        : (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
       // A folder that is not there is folder-unavailable (the window gives folder advice on that code only); a malformed one,
       // or a worker folder asked without its key, is request-refused.
       if (typeof folder !== 'string' || !await there()) return refused(400, typeof folder === 'string' && body.folder !== WORKER ? 'folder-unavailable' : 'request-refused');
       // The front chat: only while its switch is on (Chat settings, off until set), and one open at a time. Checked after
       // the last await, so two creates racing from two devices cannot both pass.
+      stillAuthorized();
+      if (given && outside === given && allowed.get(slot) !== given) return refused(409, 'folder-changed');
+      if (workPr && outside === workPr && projectPrFolders.get(workPrSlot) !== workPr) return refused(409, 'folder-changed');
       if (body.front && !api.frontOn()) return { ...refused(409, 'front-off'), detail: FRONT_NAME + ' is off. Turn it on in Settings > Chat Focus.' };
       if (body.front && api.openFront()) return frontOpen(api.openFront());
       // lineage.id (Start sprint only, never a body field): the lead's chat takes its sprint's id, so the prep's folder is its own.
@@ -3860,7 +4097,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       try { db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project, parent, key) VALUES (?, ?, ?, 'idle', ?, ?, ?, ?, ?)").run(id, body.provider, title, Date.now(), folder, project?.id ?? null, lineage?.parent ?? null, lineage?.key ?? null); }
       catch (error) { if ((lineage?.key || lineage?.id) && /UNIQUE/.test(String(error.message))) return refused(409, 'key-taken'); throw error; }
       if (profile) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('profile:' + id, JSON.stringify(profile));
-      if (outside) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('outside:' + id, folder);
+      if (Number.isInteger(lineage?.ceiling)) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('worker-mode-ceiling:' + id, JSON.stringify(lineage.ceiling));
+      if (outside) {
+        if (outside === given) allowed.delete(slot);
+        if (outside === workPr) projectPrFolders.delete(workPrSlot);
+        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('outside:' + id, JSON.stringify({ folder, identity: outside.identity }));
+      }
       // The front chat (CAPCOM-PLAN phase 3): set at create only and never changed, so a chat cannot become one mid-way.
       // Its key stays prime:<chat>, the name v0.1.9 shipped it under, so a chat marked then is still one.
       if (body.front) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('prime:' + id, 'on');
@@ -3899,6 +4141,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!release) return refused(503, lifecycle.refusal());
       let conversation = ID.test(id) && row(id);
       if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
+      if (path.isAbsolute(conversation.folder ?? '') && !await startTarget(conversation, true).catch(() => null)) {
+        release();
+        return { ...refused(409, 'folder-unavailable'), detail: 'Ask the user to select and approve this folder.' };
+      }
       if (archivedFor(id, body)) { release(); return refused(409, 'chat-archived'); }
       const agentAt = switchedAt(id); // the chat's agent as read here; a switch (api.switch) before this prompt claims the chat refuses it
       let images = body?.images ?? [];
@@ -3969,6 +4215,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         release();
         if (solo || idle) return refused(409, 'sprint-paused');
         if (pausing.length >= 100) return refused(409, 'sprint-paused-full'); // SECURITY.md § Pause sprint
+        stillAuthorized();
         // O267b: seq, the order it was kept in (keptSeq), so Close's merge of two kept lists (release) keeps it.
         const item = { id: randomUUID(), seq: keptSeq(), chat: id, held: held ?? null, from: from ?? null, fromTitle: titles.get(body) ?? null, mixed: mixed.get(body) ?? null,
           body: { text: body.text, ...(body.typed && { typed: body.typed }), ...(images.length && { images }), ...(body.mode !== undefined && { mode: body.mode }), ...(body.model !== undefined && { model: body.model }), ...(body.config !== undefined && { config: body.config }), ...(repeats.has(body) && { repeat: true }) } };
@@ -3984,7 +4231,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }
         crashAt('pause-write');
-        heldAuthority.set(item.id, captureAuthority()); // a phone's line in it, from a phone revoked by Resume, sends nothing
+        heldAuthority.set(item.id, captureAuthority({ acceptedPrompt: true })); // a phone's line in it, from a phone revoked by Resume, sends nothing
         // Messages that waited for a turn's end are on the window already, under their own IDs.
         if (!held?.length) emit(id, 'held', { id: item.id, text: body.text, ...shown(images), when: 'pause', ...sender(body) });
         return { status: 202, held: item.id, when: 'pause' };
@@ -4130,6 +4377,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const sentNote = typedCommand ? lastNote : project?.hash || (project && lastNote && 'gone'), changedNote = !!lastNote && !!project && project.hash !== lastNote;
       let projectText = typedCommand || !project ? null : !project.text ? (changedNote ? NOTE_GONE : null) : changedNote ? NOTE_NEW + project.text : project.hash !== lastNote || pages.again(id) ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
+      const source = authority.getStore();
+      const acceptedWorker = from === conversation.parent && Boolean(from) && source?.afterBriefAccepted;
+      if (acceptedWorker && !source()) { setState(id, conversation.state); release(); return refused(403, 'session-ended'); }
+      const permitted = acceptedWorker || captureAuthority();
+      const authorityLost = acceptedWorker ? 'The parent chat can no longer send this brief.' : 'This device was signed out; nothing was sent.';
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
       emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(sentNote && { projectNote: sentNote }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
         // U11 (#645 R2-7): a prompt macro is its project's last-run one in the same write as its message, never when only held.
@@ -4172,10 +4424,23 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             if (waiting()) drain(id, session);
           });
       };
+      const ownerOfflineRead = own && !relayed.has(body) && body.macro === undefined;
+      const parentIssue = async () => {
+        if (!conversation.parent && !far?.childOf(id)) return null;
+        const linked = await api.actionParent(id);
+        if (locked) return null;
+        const ceiling = workerCeiling(id, linked), tier = tierOf(session.provider, session.mode) ?? 4;
+        if (ceiling < 0) return ownerOfflineRead && tier === 0 ? null
+          : { error: 'parent-offline', message: "The parent’s machine is offline. Ask it to reconnect or send your own message in read-only mode." };
+        return tier > ceiling
+          ? { error: 'mode-escalation', message: 'The parent chat has tighter permissions. Start this worker in a mode the parent allows.' }
+          : null;
+      };
       let begun = false, want; // want: the mode this prompt goes in (admit, here and in dispatch)
       try {
         if (session.stopping) return unsent(409, 'stopping');
-        stillAuthorized();
+        if (!acceptedWorker) stillAuthorized();
+        else if (!permitted()) { emit(id, 'error', { message: authorityLost, ends: true }); return unsent(403, 'session-ended'); }
         setState(id, 'turn');
         // A mode that cannot be set stops the turn: running it in another mode could do what Plan or Manual would not.
         // A question to the user that the agent raised on its own stays open: another chat's question does not decline it.
@@ -4200,7 +4465,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           try { await setMode(session, conversation.provider, want, !solo, 5000); }
           catch { emit(id, 'error', { message: 'Mode ' + want + ' could not be set; nothing was sent.', ends: true }); return unsent(500, 'mode-failed'); }
         }
-        if (!solo) session.back = undefined;
+        if (!solo && session.back !== undefined) {
+          const before = ownMode(id).tier;
+          session.back = undefined;
+          if (ownMode(id).tier < before) reconcileWorkers(session, true);
+        }
         // MC-3: a prompt with no mode, or with the one the session is already in, set none; the pill learns it here once.
         if (!solo && !session.told && session.mode) tellMode(session, conversation.provider);
         const setPicker = (picker, value) => setOption(session, picker.id, value, (result) => {
@@ -4233,17 +4502,25 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // on the chain, so a set that timed out earlier and answers late lands before this turn, never during it. A set
         // added after the 202 (a lock pressed during the start snapshot below) meets the same barrier in dispatch (O275).
         if (session.setWaits) await settled(session);
+        const parentRefusal = conversation.parent || far?.childOf(id) ? await parentIssue() : null;
+        if (parentRefusal) {
+          emit(id, 'error', { message: parentRefusal.message, ends: true });
+          return { ...unsent(409, parentRefusal.error), detail: parentRefusal.message };
+        }
         // Again after the mode, model and effort awaits (up to 5 s each): a device revoked meanwhile sends nothing, and nor
         // does a chat closed, stopped or exited meanwhile (#540 review 14: it answered 202 for a turn on a removed session).
         if (gone()) return unsent(409, 'stopping');
         const why = admit(session, want);
         if (why === 'unsettled') { emit(id, 'error', { message: 'An earlier setting has not answered; nothing was sent.', ends: true }); return unsent(500, 'config-failed'); }
         if (why) { emit(id, 'error', { message: 'The agent did not confirm mode ' + (locked ? NARROW[conversation.provider] : want) + '; nothing was sent.', ends: true }); return unsent(500, 'mode-failed'); }
-        stillAuthorized();
+        if (!acceptedWorker) stillAuthorized();
+        else if (!permitted()) { emit(id, 'error', { message: authorityLost, ends: true }); return unsent(403, 'session-ended'); }
         begun = true;
       } finally { if (!begun) startFailed(); }
       decline(id, session, body);
       const turn = session.turn = randomUUID();
+      session.turnActionTier = modeTier(session);
+      session.turnProviderTier = tierOf(session.provider, session.mode) ?? 0;
       // MC-15: the folder's state as the turn starts; Shell edits at its end are what changed since (shell-edits.mjs).
       const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set(), runs: new Map() };
       // Taken in dispatch, after the agent the chat left has written its own part (agentHandover); sentAt: this message's event.
@@ -4254,10 +4531,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let page = null, pageSent = false;
       const handing = !bare && (!!fromFor(body, id) || !TYPED_COMMAND.test(body.text.trimStart())), sentAt = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor;
       // The agent a switched chat left writes its handover before the prompt goes; a stop or a skip ends the wait.
-      let began; const asked = new Promise((resolve) => { began = () => { session.handing = turn; resolve(); }; });
-      const ready = handing ? shellFrom.then(() => agentHandover(id, session.cwd, () => session.cut === turn || live.get(id) !== session || session.stopping, began)) : shellFrom;
-      // A steer waits for the prompt as before, but for a handover only until its writer is asked: from there it is refused (steer).
-      session.starting = handing ? Promise.race([ready, asked]).catch(() => {}) : shellFrom;
+      // Wait until dispatch queues the prompt, including its final permission check. If a handover writer is needed,
+      // release steering as soon as it is asked so the message can wait for the turn's end instead.
+      const steeringReady = Promise.withResolvers();
+      session.starting = steeringReady.promise;
+      const ready = handing ? shellFrom.then(() => agentHandover(id, session.cwd, () => session.cut === turn || live.get(id) !== session || session.stopping, () => {
+        session.handing = turn;
+        steeringReady.resolve();
+      })) : shellFrom;
       act(id);
       // O176: a prompted turn ends the unprompted run; the agent's next one has a new ID (ownRun), never the old one back.
       session.unprompted = null;
@@ -4322,9 +4603,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         throw Object.assign(new Error(message ?? 'stopping'), { told: true, ...(ends && { stopped: true }), ...(ends && !message && !images?.length && { ends: true }) });
       };
       let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
+      const endHandover = () => { if (session.handing === turn) session.handing = null; };
       const dispatch = async () => {
-        // The mark stays until here, past a writer that ended at once: a steer let through in between would pass this prompt.
-        let waited; try { waited = await ready; page = await paged; } finally { if (session.handing === turn) session.handing = null; }
+        const waited = await ready;
+        page = await paged;
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
         // await from it to the prompt, so a toggle is either seen here or reaches the agent after the prompt.
         if (session.setWaits) await settled(session);
@@ -4334,9 +4616,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (session.cut === turn) return { stopReason: 'cancelled' };
         // A stop meanwhile: the message is handed back, not lost. At shutdown it is not (the restart's cut line says it).
         if (gone()) { if (closing) throw new Error('stopping'); handBack(null); }
+        const parentRefusal = conversation.parent || far?.childOf(id) ? await parentIssue() : null;
+        if (parentRefusal) handBack(parentRefusal.message);
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
-        try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
+        if (!permitted()) handBack(authorityLost);
         // A script's note for a chat archived now is dropped, and said so: its note event alone would read as told.
         const dropped = told.filter((n) => archivedFor(id, n));
         told = told.filter((n) => !dropped.includes(n));
@@ -4350,9 +4634,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
         const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
         if (page) { pages.sent(id, page.keep); pageSent = !!(page.text || projectText); }
-        return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
+        // A steer during the parent check must still wait behind the prompt carrying the handover.
+        endHandover();
+        const prompted = session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
+        steeringReady.resolve();
+        return prompted;
       };
-      dispatch().then(
+      dispatch().finally(() => {
+        endHandover();
+        steeringReady.resolve();
+      }).then(
         (result) => shellEdits().then(() => result), (error) => shellEdits().then(() => { throw error; }),
       ).then(
         done,
@@ -4558,7 +4849,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // limits: GET /usage's. by: 'user', or the chat whose agent asked. body.mode: the mode the user's window shows.
     // Skip, while the agent the chat left writes its handover: the message goes on with P9's own record.
     skipHandover(id) { const skip = writing.get(id); skip?.(); return skip ? { status: 200 } : refused(409, 'not-writing'); },
-    async switch(id, body, { limits = null, by = 'user' } = {}) {
+    async switch(id, body, { limits = null, by = 'user', ceiling = 4 } = {}) {
       await recovered;
       await restarted(id);
       await live.get(id)?.warm?.done;
@@ -4599,7 +4890,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           && !db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? LIMIT 1").get(id, back.cursor);
         // Unless the Mode menu shows a narrower one, picked on the agent between and not sent: that pick holds.
         const picked = undo && shown && shown !== back.mode && tier < TIER[to][back.fromMode];
-        const mode = undo && !picked ? back.fromMode : modeUnder(to, tier, offered);
+        const mode = undo && !picked && TIER[to][back.fromMode] <= ceiling ? back.fromMode : modeUnder(to, Math.min(tier, ceiling), offered);
         return mode === undefined ? refused(409, 'mode-refused') : { c, was, mode, fromMode, narrowed: TIER[to][mode] < tier };
       };
       let plan = check();
@@ -4700,7 +4991,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       flushChunks(id);
       const now = row(id), cut = now && (copy ?? forkPoint(now, body.at));
       if (!cut) { await projects.chats.delete(fork); return refused(409, 'fork-unavailable'); }
-      const repo = repoOf(id);
       const working = row(id).state === 'turn';
       // The agent that wrote the reply: the one the next switch left, when that reply is older than a switch.
       const old = cut.through <= switchedAt(id) ? JSON.parse(db.prepare("SELECT data FROM events WHERE conversation = ? AND type = 'switched' AND cursor > ? ORDER BY cursor LIMIT 1").get(id, cut.through)?.data ?? 'null') : null;
@@ -4712,7 +5002,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (old) for (const type of ['config', 'mode']) { db.prepare('DELETE FROM events WHERE conversation = ? AND type = ?').run(fork, type); const now = lastOf(id, type); if (now) ledger.append(fork, type, now); }
         const since = db.prepare('SELECT MAX(cursor) AS c FROM events WHERE conversation = ?').get(fork).c;
         db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: now.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }), ...(cut.step && { step: cut.step }), ...(cut.history && { history: true }), text, since }));
-        if (repo) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('repo:' + fork, repo);
+        const copyRepo = db.prepare('INSERT INTO prefs (key, value) SELECT ?, value FROM prefs WHERE key = ?');
+        for (const key of ['repo:', 'outside-repo:']) copyRepo.run(key + fork, key + id);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
       if (!copy) {
@@ -4763,11 +5054,20 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // Git actions run in the chat's git repository folder when one is set (a gone or refused one is unavailable, never
       // the chat folder's repository in its place), else where the chat starts.
       githubOf: (conversation) => projects.githubOf(conversation.project), projectGithub: (id) => projects.githubOf(id) ?? undefined,
-      gitCheckout: async (folder) => { await folderCheck(folder); return folderPath(folder); },
-      gitCwd: async (conversation) => { const repo = repoOf(conversation.id); if (repo === null) return startOf(conversation); await folderCheck(repo); return folderPath(repo); },
+      gitCheckout: async (folder, identity) => {
+        if (path.isAbsolute(folder)) return (await outsideCheck(folder, identity)).folder;
+        await folderCheck(folder);
+        return folderPath(folder);
+      },
+      gitCwd: async (conversation) => { if (repoOf(conversation.id) === null) return startOf(conversation); const repo = await repoDir(conversation.id); if (!repo) throw new Error('unsafe-path'); return repo; },
       // Work on PR: the folder a new chat would start in for this absolute path (workspace-relative inside the workspace),
       // or a rejection under the same rules as a chat folder.
-      chatFolder: async (dir) => { const rel = path.relative(workspace, dir), at = rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)) ? rel : dir; await folderCheck(at); return at; },
+      chatFolder: async (dir, outside = false) => {
+        const at = inside(workspace, dir) ? path.relative(workspace, dir).split(path.sep).join('/') : dir;
+        if (outside && path.isAbsolute(at)) await outsideCheck(at);
+        else await folderCheck(at);
+        return at;
+      },
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       // The Git card's worktree list and the GitHub page: each open chat with the folder and branch it was last shown in
       // (its newest 'folder' event). of: only the chats it says yes to. archived: the archived ones instead.
@@ -5166,15 +5466,24 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { status: 200, on: body.on };
     },
     // The chat's git repository folder (prefs repo:<chat>; the person's, from the desktop or a phone): { folder } checked like a chat's folder
-    // (workspace-relative, or absolute in Unrestricted mode), or { folder: null } for the chat's own folder again. A running
+    // (workspace-relative, or an approved absolute folder), or { folder: null } for the chat's own folder again. A running
     // agent is told with its next message; a new start is given the folder (startAgent).
-    async setRepo(id, body) {
+    async setRepo(id, body, device = '') {
       if (!ID.test(id ?? '') || !row(id)) return refused(404, 'unknown-conversation');
       if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'folder') return refused(400, 'request-refused');
       const folder = typeof body.folder === 'string' ? body.folder.trim() : body.folder;
       if (folder !== null && (typeof folder !== 'string' || folder.length > 4096)) return refused(400, 'request-refused'); // '' is the workspace itself
-      if (folder !== null && !(await folderThere(folder))) return refused(409, 'folder-unavailable');
+      const slot = JSON.stringify([id, 'repo', device]);
+      const given = folder && path.isAbsolute(folder) ? allowed.get(slot) : null;
+      if (folder && path.isAbsolute(folder)) {
+        if (given?.folder !== folder || given.until < Date.now() || !await outsideCheck(folder, given.identity).catch(() => null)
+            || allowed.get(slot) !== given) return refused(409, 'folder-unavailable');
+      } else if (folder !== null && !(await folderThere(folder))) return refused(409, 'folder-unavailable');
       stillAuthorized();
+      if (given) {
+        allowed.delete(slot);
+        db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('outside-repo:' + id, JSON.stringify({ identity: given.identity }));
+      } else db.prepare('DELETE FROM prefs WHERE key = ?').run('outside-repo:' + id);
       if (folder === null) db.prepare('DELETE FROM prefs WHERE key = ?').run('repo:' + id);
       else db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('repo:' + id, folder);
       const session = live.get(id);
@@ -5362,6 +5671,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     startTarget: (id) => startTarget(row(id)).catch(() => null),
     tempFolder: (id) => ownFolder(tmpRoot, tmpName(id)),
     // A folder a chat asked for, as its full path once it passes the "Start in" check (row 24), else null.
+    workspaceFolderName: (folder) => {
+      const relative = path.relative(workspace, folder);
+      return relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) ? folder : relative;
+    },
     checkedFolder: (folder) => folderCheck(folder).then(() => folderPath(folder), () => null),
     workers,
     modes: MODES,
@@ -5406,7 +5719,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     stopAll,
     projects,
     ...(() => {
-      const move = createMove({ db, ledger, chatNotes, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, loose, owed: handoverDue,
+      const move = createMove({ db, ledger, chatNotes, workspace, ownership, row, emit, stopConversation: (id) => stopConversation(id, { quiet: true }), recovered, outsideFolder: (folder) => outsideCheck(folder).catch(() => null),
+        bypassMode: (id) => !locked && !row(id)?.parent && !far?.childOf(id) && TIER[row(id)?.provider]?.[lastMode(id)] === 4, owed: handoverDue,
         idleDone: (id) => api.idleDone(id) });
       // O48: the key does not travel, so a profile chat stays on this computer.
       const PROFILE = 'A chat on a provider profile cannot be sent to a remote: its key stays on this computer.', keyed = (id) => ID.test(id) && profileOf(id);

@@ -22,12 +22,11 @@ const bridgeTo = (peer) => {
 test('/next: a linked machine\'s worker sits under its parent with that machine\'s symbol, and Settings changes what the link allows', { timeout: 180000 }, async (t) => {
   const [a, b] = await Promise.all([startPeer(t, 'alpha', null, { agents: true }), startPeer(t, 'bravo', null, { agents: true })]);
   for (const [peer, name, kind] of [[a, 'Home Server', 'server'], [b, 'Workshop PC', 'desktop']]) {
-    assert.equal((await peer.desk('/file-protection', 'POST', { on: false })).status, 200);
     assert.equal((await peer.desk('/machine', 'POST', { name, kind })).status, 200);
   }
   assert.equal((await linkPeers(a, b)).status, 200);
   const callA = bridgeTo(a), callB = bridgeTo(b);
-  const p = await agent(t, a);
+  const p = await agent(t, a, { mode: 'Auto' });
   await callA('renameChat', { id: p.conversation, title: 'Release checks' });
   const near = await p.tool('open_chat', { text: 'hi', title: 'Lint worker' });
   const { server, browser } = await openDist(t);

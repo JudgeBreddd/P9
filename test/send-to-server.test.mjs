@@ -29,9 +29,9 @@ const until = async (check, what, ms = 15000) => {
 const events = async (instance, id) => (await call(instance, '/chat/events?after=0&only=' + id)).events;
 const listed = async (instance, id) => (await call(instance, '/chat')).conversations.find((c) => c.id === id);
 const said = async (instance, id) => (await events(instance, id)).filter((e) => e.type === 'update' && e.data.sessionUpdate === 'agent_message_chunk').map((e) => e.data.content.text);
-async function turn(instance, id, text) {
+async function turn(instance, id, text, mode) {
   const ends = async () => (await events(instance, id)).filter((e) => e.type === 'turn-end').length, before = await ends();
-  const sent = await call(instance, '/chat/' + id + '/prompt', 'POST', { text });
+  const sent = await call(instance, '/chat/' + id + '/prompt', 'POST', { text, ...(mode && { mode }) });
   assert.equal(sent.status, 202, JSON.stringify(sent));
   await until(async () => await ends() > before, text + ' answered');
 }
@@ -433,24 +433,29 @@ test('Send to server with the chat folder: the edited file goes over P9\'s tunne
   assert.equal((await listed(server, id)).state, 'stopped');
 });
 
-// U4: a chat started outside the workspace (Unrestricted mode) can Send to remote. The same full
+// U4: a chat with an approved outside folder can Send to remote. The same full
 // path on the remote when it is there and usable, else the window's remote picker gives one (planFolder's pick-folder); its
 // folder's files go by the same rules as a workspace chat's, relative to the two folders. The window's half is remote.test.mjs.
-const unrestricted = (...instances) => Promise.all(instances.map((d) => call(d, '/file-protection', 'POST', { on: false })));
-async function outsideChat(laptop, folder) {
+async function outsideChat(laptop, folder, mode) {
   await mkdir(folder, { recursive: true });
-  const made = await call(laptop, '/chat', 'POST', { provider: 'claude', folder });
+  const empty = await call(laptop, '/chat', 'POST', { provider: 'claude' });
+  assert.equal(empty.status, 201, JSON.stringify(empty));
+  const check = { chat: empty.conversation, path: folder };
+  const preview = await call(laptop, '/chat-folder', 'POST', { ...check, check: true });
+  assert.equal(preview.status, 200, JSON.stringify(preview));
+  const approved = await call(laptop, '/chat-folder', 'POST', { ...check, token: preview.token });
+  assert.equal(approved.status, 200, JSON.stringify(approved));
+  const made = await call(laptop, '/chat', 'POST', { provider: 'claude', folder, replaces: empty.conversation });
   assert.equal(made.status, 201, JSON.stringify(made));
-  await turn(laptop, made.conversation, 'hello');
-  await turn(laptop, made.conversation, 'edit notes.md');
+  await turn(laptop, made.conversation, 'hello', mode);
+  await turn(laptop, made.conversation, 'edit notes.md', mode);
   return made.conversation;
 }
 
 test('Send to remote from outside the workspace: the same folder on the remote, the chat lands there and resumes in it', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, directory, ssh, local, move } = await pair(t);
-  await unrestricted(laptop, server);
-  const outside = path.join(directory, 'experiments'), id = await outsideChat(laptop, outside), userData = path.join(directory, 'user-data');
-  const got = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, userData, ssh, runtime: local });
+  const outside = path.join(directory, 'experiments'), id = await outsideChat(laptop, outside, 'Bypass permissions'), userData = path.join(directory, 'user-data');
+  const got = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, chat: id, userData, ssh, runtime: local });
   assert.equal(got.error, undefined, JSON.stringify(got));
   assert.deepEqual(got.plan.roots, { laptop: outside, server: outside });
   assert.ok(got.plan.same.some((f) => f.path === 'notes.md'), 'paths are relative to the chat folder');
@@ -466,23 +471,21 @@ test('Send to remote from outside the workspace: the same folder on the remote, 
 
 test('Send to remote from outside the workspace: no usable same folder, the picked one gets the files and the chat; nothing frozen before', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, directory, ssh, local, move } = await pair(t);
-  await unrestricted(laptop, server);
   // One computer plays both, so "not on the remote" is a folder the remote keeps to itself (inside its recovery folder, U5).
   const outside = path.join(server.recovery, 'experiments'), id = await outsideChat(laptop, outside), userData = path.join(directory, 'user-data');
-  const asked = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, userData, ssh, runtime: local });
+  const asked = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, chat: id, userData, ssh, runtime: local });
   assert.equal(asked.error, 'pick-folder', JSON.stringify(asked));
-  assert.equal(asked.locked, false);
-  assert.match(asked.message, /Pick where the chat goes there/);
+  assert.match(asked.message, /Choose an existing folder on the remote/);
   // Asking froze nothing: Cancel in the picker leaves the chat here, runnable, and the remote has nothing.
   assert.equal((await listed(laptop, id)).state, 'running');
   assert.ok(!(await events(laptop, id)).some((e) => e.type === 'moving'));
   assert.equal(await listed(server, id), undefined);
   const picked = path.join(directory, 'landing');
   await mkdir(picked);
-  const got = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, to: picked, userData, ssh, runtime: local });
+  const got = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, to: picked, chat: id, confirmFolders: async () => true, userData, ssh, runtime: local });
   assert.equal(got.error, undefined, JSON.stringify(got));
   assert.deepEqual(got.plan.send.map((f) => f.path), ['notes.md']);
-  const moved = await move(id, { files: { userData, plan: got.plan, work: resolve(got.plan, null, false) }, to: picked });
+  const moved = await move(id, { files: { userData, plan: got.plan, work: resolve(got.plan, null, false) }, to: picked, transferTicket: got.plan.tickets.server });
   assert.deepEqual(moved, { status: 200, body: { moved: true, host: 'test-host' } });
   assert.equal(await readFile(path.join(picked, 'notes.md'), 'utf8'), await readFile(path.join(outside, 'notes.md'), 'utf8'));
   assert.equal((await listed(server, id)).folder, picked);
@@ -492,35 +495,32 @@ test('Send to remote from outside the workspace: no usable same folder, the pick
   await turn(server, id, 'cwd');
   assert.ok((await said(server, id)).some((text) => text.startsWith('cwd:') && text.endsWith(picked)), JSON.stringify(await said(server, id)));
   // Sent again later: the record for this pair of folders knows notes.md went, so nothing is asked.
-  const again = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, to: picked, userData, ssh, runtime: local });
+  const again = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, to: picked, chat: id, confirmFolders: async () => true, userData, ssh, runtime: local });
   assert.deepEqual([again.plan.first.length, again.plan.conflicts.length, again.plan.same.length], [0, 0, 1]);
 });
 
-test('Send to remote from outside the workspace: the remote\'s switches on, it says so in words; a workspace folder there still takes it', { skip, timeout: 60000 }, async (t) => {
+test('Send to remote from outside the workspace: File protection stays on and the destination still needs approval', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, directory, ssh, local, move } = await pair(t);
-  await unrestricted(laptop); // the remote keeps File protection on
   const outside = path.join(directory, 'experiments'), id = await outsideChat(laptop, outside), userData = path.join(directory, 'user-data');
-  const plan = (to) => planFolder({ local: laptop.state, host: 'test-host', folder: outside, to, userData, ssh, runtime: local });
-  const asked = await plan();
-  assert.deepEqual([asked.error, asked.locked], ['pick-folder', true], JSON.stringify(asked));
-  assert.match(asked.message, /^The remote has the agent lock or File protection on, so it takes a chat only into a folder in its workspace\./);
-  const full = await plan(outside);
-  assert.equal(full.error, 'outside-locked', JSON.stringify(full));
-  assert.match(full.message, /agent lock or File protection on.*Pick a workspace folder, or turn both off on the remote\./);
-  // A switch turned on after the plan: the landing refuses in words, and the chat runs here again.
-  const late = await move(id, { to: outside });
-  assert.equal(late.body.error, 'move-failed', JSON.stringify(late));
-  assert.match(late.body.message, /agent lock or File protection on, so it takes a chat only into a folder in its workspace, not .*experiments/);
-  // No landing folder at all (an older window): said in words too.
+  const plan = (to) => planFolder({ local: laptop.state, host: 'test-host', folder: outside, chat: id, to, userData, ssh, runtime: local });
+  assert.equal((await call(server, '/file-protection')).on, true);
+  assert.equal((await plan(outside)).error, 'cancelled');
+  const declined = await move(id, { to: outside });
+  assert.equal(declined.body.cancelled, true, JSON.stringify(declined));
+  assert.match(declined.body.message, /cancelled the move/);
   assert.match((await move(id)).body.message, /outside the workspace: pick where it goes on the remote/);
   assert.equal((await listed(laptop, id)).state, 'stopped');
   assert.equal(await listed(server, id), undefined);
-  // A folder in the remote's workspace is no restriction's business: the files and the chat land there.
-  await mkdir(path.join(server.workspace, 'landing'));
-  const got = await plan('landing');
+  const picked = path.join(directory, 'landing');
+  await mkdir(picked);
+  const got = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, chat: id, to: picked,
+    userData, ssh, runtime: local, confirmFolders: async (_local, remote) => remote?.folder === picked });
   assert.equal(got.error, undefined, JSON.stringify(got));
-  const moved = await move(id, { files: { userData, plan: got.plan, work: resolve(got.plan, null, false) }, to: 'landing' });
+  const moved = await move(id, {
+    files: { userData, plan: got.plan, work: resolve(got.plan, null, false) }, to: picked, transferTicket: got.plan.tickets.server,
+  });
   assert.deepEqual(moved, { status: 200, body: { moved: true, host: 'test-host' } });
-  assert.equal(await readFile(path.join(server.workspace, 'landing', 'notes.md'), 'utf8'), await readFile(path.join(outside, 'notes.md'), 'utf8'));
-  assert.equal((await listed(server, id)).folder, 'landing');
+  assert.equal(await readFile(path.join(picked, 'notes.md'), 'utf8'), await readFile(path.join(outside, 'notes.md'), 'utf8'));
+  assert.equal((await listed(server, id)).folder, picked);
+  assert.equal((await call(server, '/file-protection')).on, true);
 });

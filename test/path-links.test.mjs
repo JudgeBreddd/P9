@@ -150,32 +150,55 @@ test('path links: a markdown link to a path is marked, a program is text, an svg
   console.log('PASS path links marks: markdown and file:// links are paths, other schemes stay dead, programs are text, svg is a picture');
 });
 
-test('path links: a file outside the workspace is read and saved by its path only in Unrestricted mode', { timeout: 60000 }, async (t) => {
-  const instance = await daemon(t);
+test('path links: an outside file needs the source chat to be in Bypass at the time of each read or save', { timeout: 60000 }, async (t) => {
+  const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const call = (route, method = 'GET', body) => http({ socketPath: path.join(instance.state, 'daemon.sock'), route, method,
     headers: { ...authenticated(instance.credentials), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
     .then((r) => ({ ...r, body: JSON.parse(r.text) }));
+  const id = (await call('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  assert.ok(id);
+  const setMode = async (mode, previousEnds) => {
+    const sent = await call('/chat/' + id + '/prompt', 'POST', { text: 'mode for this turn', mode });
+    assert.equal(sent.status, 202, sent.text);
+    for (let i = 0; i < 100; i++) {
+      const { events } = (await call('/chat/events?after=0&only=' + id)).body;
+      if (events.filter((e) => e.type === 'turn-end').length > previousEnds) {
+        assert.equal(events.filter((e) => e.type === 'mode').at(-1)?.data.name, mode);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.fail('mode turn did not finish: ' + mode);
+  };
   const far = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-far-'))), file = path.join(far, 'far.txt');
-  await writeFile(file, 'far away\n'); await writeFile(path.join(far, 'p.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
-  const read = (p) => call('/files?' + new URLSearchParams({ path: p }));
-  assert.deepEqual([(await read(file)).status, (await read(file)).body.error], [400, 'request-refused'], 'mode off: refused as before');
-  assert.equal((await call('/files', 'PUT', { path: file, hash: 'x', content: 'no' })).status, 400);
+  await writeFile(file, 'far away\n');
+  await writeFile(path.join(far, 'p.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  await writeFile(path.join(far, '.env'), 'synthetic fixture\n');
+  const read = (p) => call('/files?' + new URLSearchParams({ path: p, source: id }));
+  const save = (hash, content) => call('/files', 'PUT', { path: file, source: id, hash, content });
+  assert.equal((await call('/files?' + new URLSearchParams({ path: file }))).status, 400, 'an absolute path alone proves no chat authority');
+  assert.equal((await read(file)).status, 403, 'an unknown mode grants no outside access');
+  assert.equal((await save('x', 'no')).status, 403);
   assert.equal(await readFile(file, 'utf8'), 'far away\n');
-  assert.equal((await call('/file-protection', 'POST', { on: false })).body.on, false);
+
+  await setMode('Bypass permissions', 0);
+  assert.equal((await call('/file-protection')).body.on, true);
   const got = await read(file);
   assert.equal(got.body.content, 'far away\n', got.text);
-  assert.equal((await call('/files/image?' + new URLSearchParams({ path: path.join(far, 'p.svg') }))).body.mimeType, 'image/svg+xml');
-  assert.equal((await call('/files', 'PUT', { path: file, hash: got.body.hash, content: 'edited\n' })).status, 200);
+  const image = new URLSearchParams({ path: path.join(far, 'p.svg'), source: id });
+  assert.equal((await call('/files/image?' + image)).body.mimeType, 'image/svg+xml');
+  assert.equal((await save(got.body.hash, 'edited\n')).status, 200);
+  assert.equal((await save(got.body.hash, 'stale\n')).status, 409, 'an old hash cannot overwrite the edit');
   assert.equal(await readFile(file, 'utf8'), 'edited\n');
-  assert.equal((await call('/files', 'PUT', { path: file, hash: got.body.hash, content: 'stale\n' })).status, 409, 'an old hash: a conflict, no overwrite');
+  for (const protectedPath of [path.join(instance.state, 'daemon.sock'), path.join(far, '.env')]) {
+    assert.deepEqual((await read(protectedPath)).body, { error: 'locked-path' });
+  }
+  for (const p of [path.join(far, 'gone.txt'), 'relative/x.txt']) assert.notEqual((await read(p)).status, 200, p);
+
+  await setMode('Manual', 1);
+  assert.equal((await read(file)).status, 403, 'the previous Bypass turn grants no access in Manual');
+  assert.equal((await save(got.body.hash, 'no')).status, 403);
   assert.equal(await readFile(file, 'utf8'), 'edited\n');
-  // Locked names (.env, .git) follow File protection, which this mode turns off, as the link check does; P9's own folders never open.
-  assert.deepEqual((await read(path.join(instance.state, 'daemon.sock'))).body, { error: 'locked-path' }, 'P9\'s own folder');
-  for (const p of [path.join(far, 'gone.txt'), 'relative/x.txt'])
-    assert.notEqual((await read(p)).status, 200, p);
-  await call('/file-protection', 'POST', { on: true });
-  assert.equal((await read(file)).status, 400, 'mode back on: refused again at the next read');
-  console.log('PASS path links outside: read, picture and hash-guarded save by absolute path in Unrestricted only; locked and P9 paths refused');
 });
 
 test('path links: on /next in the window a markdown link, an svg, a pdf, another kind and an outside file all open', { timeout: 150000 }, async (t) => {
@@ -190,9 +213,10 @@ test('path links: on /next in the window a markdown link, an svg, a pdf, another
   await writeFile(path.join(pl, 'payload.pyw'), 'print(1)\n'); await writeFile(path.join(pl, 'r.docx'), 'PK');
   const far = await realpath(await mkdtemp(path.join(os.tmpdir(), 'p9-far-'))), farFile = path.join(far, 'far.txt');
   await writeFile(farFile, 'far away\n');
-  await call('/file-protection', 'POST', { on: false });
+  assert.equal((await call('/file-protection')).body.on, true);
   const id = (await call('/chat', 'POST', { provider: 'claude', folder: 'pl' })).body.conversation;
-  await call('/chat/' + id + '/prompt', 'POST', { text: `see [the notes](notes.txt), pic.svg, doc.pdf, pack.zip, payload.pyw, r.docx and ${farFile}` });
+  const sent = await call('/chat/' + id + '/prompt', 'POST', { mode: 'Bypass permissions', text: `see [the notes](notes.txt), pic.svg, doc.pdf, pack.zip, payload.pyw, r.docx and ${farFile}` });
+  assert.equal(sent.status, 202, sent.text);
   for (let i = 0; i < 150; i++) { const ev = (await call('/chat/events?after=0&only=' + id)).body; if (JSON.stringify(ev).includes('echo:see')) break; await new Promise((r) => setTimeout(r, 100)); }
   const top = await mkdtemp(path.join(os.tmpdir(), 'p9-paths-')), profile = path.join(top, 'profile'), opener = path.join(top, 'open');
   await writeFile(opener, `#!/bin/sh\necho "$1" >> "${top}/opened"\n`); await chmod(opener, 0o755);
@@ -377,13 +401,13 @@ test('path links: a signed-in phone gets a workspace pdf in pieces, never a file
   // A piece is a read: nothing kept in the operation ledger (it would hold 4 MiB of base64 for a week).
   const db = new DatabaseSync(path.join(server.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 });
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations WHERE id = ?').get(op).n, 0);
+  db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)')
+    .run(CHAT, 'mode', JSON.stringify({ name: 'Bypass permissions' }), Date.now());
   db.close();
-  // Outside the workspace (Unrestricted mode): the desktop finds it, the phone does not; a link to it from the workspace is
-  // its real path, so the same; a file this machine could run is refused.
-  assert.equal((await server.desk('/file-protection', 'POST', { on: false })).body.on, false);
+  // The source chat's Bypass mode lets the desktop find an outside file. A phone still cannot read it, even through a symlink.
+  assert.equal((await server.desk('/file-protection')).body.on, true);
   assert.equal((await server.desk('/chat/' + CHAT + '/found-piece', 'POST', { text: path.join(far, 'far.pdf'), offset: 0 })).status, 200, 'the desktop reads it');
   assert.deepEqual([(await piece(path.join(far, 'far.pdf'), 0)).body.error, (await piece('link.pdf', 0)).body.error], ['gone', 'gone']);
-  await server.desk('/file-protection', 'POST', { on: true });
   assert.deepEqual([(await piece('run.zip', 0)).status, (await piece('run.zip', 0)).body.error], [403, 'program']);
   // No CSRF token: refused before it is read.
   assert.equal((await piece('doc.pdf', 0, { token: session.token, csrf: 'wrong' })).status, 403);

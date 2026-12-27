@@ -16,7 +16,7 @@ import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDir
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
-import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, inside, draftAt, stripBom } from './mission.mjs';
+import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, wideFolder, wideFolderKind, inside, draftAt, stripBom } from './mission.mjs';
 import { SETTINGS, SPACES_DIR, activeOnly, pickedText } from './mission-fields.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
@@ -203,7 +203,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     get ledger() { return ledger; }, get lifecycle() { return lifecycle; }, get loose() { return loose; },
     get mcp() { return mcp; }, get mission() { return mission; }, set mission(v) { mission = v; }, get planFor() { return planFor; }, get present() { return present; },
     get recovery() { return recovery; }, get reloadSettings() { return reloadSettings; }, get remote() { return remote; },
-    get replaceSettings() { return replaceSettings; }, get reply() { return reply; }, get server() { return server; },
+    get replaceSettings() { return replaceSettings; }, get approveNotesRoots() { return approveNotesRoots; }, get notesRootAllowed() { return notesRootAllowed; }, get reply() { return reply; }, get server() { return server; },
     get settings() { return settings; }, set settings(v) { settings = v; }, get settingsFile() { return settingsFile; },
     get settingsInvalid() { return settingsInvalid; }, set settingsInvalid(v) { settingsInvalid = v; }, get settingsOnDisk() { return settingsOnDisk; },
     get settingsSaves() { return settingsSaves; }, set settingsSaves(v) { settingsSaves = v; }, get terminals() { return terminals; },
@@ -217,7 +217,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const lastRuns = settingsFile ? path.join(path.dirname(settingsFile), 'mission-runs.json') : undefined;
   // Unrestricted mode (v0.1.6 U1): chat is made on the next line; Mission asks only at request time.
   const loose = () => chat.loose();
-  let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose, configReadOnly: (file) => readOnly(file) });
+  let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, notesRootAllowed: (...args) => notesRootAllowed(...args), configReadOnly: (file) => readOnly(file) });
   const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership, recovery });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const deleteArchived = () => deleteOld({ chat, ledger }).catch(() => []); // the next daily run tries again
@@ -257,7 +257,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     archivedNow = [id];
     setImmediate(() => { const ids = archivedNow; archivedNow = null; try { idleStop(ids); } catch { /* the 5-minute check tries again */ } });
   });
-  const xfer = createXfer({ workspace, ownership, recovery, loose });
+  const xfer = createXfer({ workspace, ownership, recovery, configReadOnly: (root, file) => readOnlyAt(root, file) });
   const update = createUpdate({ ownership, state, chat, lifecycle, version: updateVersion, root: updateRoot, archive: updateArchive, releases: updateReleases, turnLimit: updateTurnMs, nightly: () => nightlyHere() });
   // Rebuild + reload (remoteApp /rebuild): source checkouts only, as on the desktop (main.mjs source). A bundled daemon has no
   // lockfile or web sources; P9_PACKAGED=1 lets a test see what one answers (under the test home only, as P9_BUILD). Fixed argv, no shell, 10 minutes, one at a
@@ -409,6 +409,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     || (settings?.space && name === settings.space.toLowerCase())
     // workspace-hub still runs its own Python beside its registry until it retires, so the same rule covers that file.
     || (settings?.registry !== undefined && name === path.posix.join(path.posix.dirname(settings.registry), 'mission_control.py').toLowerCase()));
+  const workspaceFile = (root, file) => {
+    const absolute = path.resolve(root, file);
+    return inside(workspace, absolute) ? path.relative(workspace, absolute).split(path.sep).join('/') : null;
+  };
+  const readOnlyAt = (root, file) => readOnly(workspaceFile(root, file) ?? '');
   // The space P9 made on the first space write (threat model row 69) goes into settings.json through the same queue as Settings saves.
   const useSpace = (file) => {
     const turn = settingsSaves.then(async () => {
@@ -420,7 +425,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     settingsSaves = turn.then(() => {}, () => {});
     return turn;
   };
-  const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, links, readOnly, protection, useSpace, changeSettings: (change) => changeSettings(change), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community, github });
+  const mcp = createMcp({ workspace, recovery, state, settingsFile, settings: () => settings, mission: () => mission, chat, links, readOnly, protection, useSpace, changeSettings: (change, granted) => changeSettings(change, granted), usage: async () => ({ ...await usageNow(), planSizes: sizes?.() }), macros, community, github });
   // SECURITY.md § A pull request's news. An answered Ask takes the news held for it along.
   const prWake = createPrWake({ db: ledger.db, chat, link: chat.macroLink, find: prReview.find, gate: (id) => mcp.ownerAsks?.gate(id, true) ?? null, askOpen: (id) => Boolean(mcp.ownerAsks?.unanswered(id)) });
   mcp.ownerAsks?.onAnswered((id) => prWake.along(id));
@@ -454,33 +459,125 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     let root;
     try { root = await realpath(folder); } catch { return { status: 404, error: 'root-not-found' }; }
     const also = [state, ownership && await realpath(ownership).catch(() => ownership)].filter(Boolean);
-    if (!(await stat(root)).isDirectory()) return { status: 403, error: 'root-refused' };
+    const info = await stat(root, { bigint: true }).catch(() => null);
+    if (!info?.isDirectory()) return { status: 403, error: 'root-refused' };
     // An In P9 project's own files/ sits in P9's state, which rootRefused refuses: exactly that
     // folder, found again from its project id (filesStart: a real folder, no link), is allowed; nothing else inside the state.
-    if (await ownProjectFiles(root)) return { root, privateRoot: true };
-    if (await rootRefused(root, { workspace, recovery, also, loose: loose() })) return { status: 403, error: 'root-refused' };
+    const identity = String(info.dev) + ':' + String(info.ino);
+    if (await ownProjectFiles(root)) return { root, identity, privateRoot: true };
+    if (await rootRefused(root, { workspace, recovery, also, loose: true })) return { status: 403, error: 'root-refused' };
     // A folder inside the workspace is opened as the workspace, with its own guards (File protection's read-only files).
     if (inside(await realpath(workspace), root)) return { status: 409, error: 'inside-workspace' };
     // A folder the person opened: their own files, so File protection locks no name in it (packages/files { opened }).
-    return { root, opened: true };
+    const wideKind = await wideFolderKind(root, await realpath(workspace));
+    return { root, opened: true, identity, wide: Boolean(wideKind), wideKind };
+  };
+  const notesKey = (name) => 'notes-root:' + name;
+  const notesRootAllowed = async (name, root, wide) => {
+    const saved = ledger.db.prepare('SELECT value FROM prefs WHERE key = ?').get(notesKey(name))?.value;
+    if (!saved) return !wide || loose() || !await rootRefused(root, { workspace, recovery });
+    if (isGuarded(root)) return false;
+    const info = await stat(root, { bigint: true }).catch(() => null);
+    return info?.isDirectory() && saved === JSON.stringify([root, String(info.dev), String(info.ino)]);
+  };
+  const rootConsentForNotes = (name, root, identity) => ledger.db.prepare('SELECT value FROM prefs WHERE key = ?')
+    .get(notesKey(name))?.value === JSON.stringify([root, ...identity]);
+  const keepNotesRoot = (name, root, identity) => ledger.db.prepare(
+    'INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+  ).run(notesKey(name), JSON.stringify([root, ...identity]));
+  async function approveNotesRoots(before, next, token, device) {
+    const changed = [];
+    for (const [name, folder] of Object.entries(next ?? {})) {
+      const same = before?.[name] === folder;
+      const root = await realpath(folder).catch(() => null);
+      if ((!root || isGuarded(root)) && same) continue;
+      if (!root || isGuarded(root)) return { status: 403, error: 'root-refused', detail: 'Choose a folder outside P9’s private data.' };
+      const info = await stat(root, { bigint: true }).catch(() => null);
+      if (!info?.isDirectory()) return { status: 404, error: 'root-not-found', detail: 'Choose an existing folder.' };
+      const identity = [String(info.dev), String(info.ino)], wide = await wideFolder(root, await realpath(workspace));
+      if (same && (!wide || rootConsentForNotes(name, root, identity))) continue;
+      changed.push({ name, root, identity, wide });
+    }
+    const wide = changed.filter((target) => target.wide);
+    const keep = () => { for (const { name, root, identity } of changed) keepNotesRoot(name, root, identity); };
+    if (!wide.length) return { keep };
+    const surface = 'notes:' + (device ?? 'desktop');
+    const target = { root: JSON.stringify(wide.map(({ name, root }) => [name, root])), identity: JSON.stringify(wide), wide: true };
+    if (!confirmRoot(surface, { grant: token }, target)) {
+      const { grant, machine } = previewRoot(surface, target);
+      return { status: 409, error: 'folder-confirmation-required', grant, machine, folders: wide.map(({ root }) => root) };
+    }
+    return { keep };
+  }
+  const rootChanged = { status: 409, error: 'dev-root-changed' };
+  const rooted = async (granted) => {
+    const target = await devCheck(granted.root);
+    return target.root === granted.root && target.identity === granted.identity ? target : rootChanged;
   };
   const devTarget = (body) => {
     if (!body || typeof body !== 'object' || !Object.hasOwn(body, 'root')) return { root: workspace };
     if (!devRoot) return { status: 409, error: 'dev-root-unset' };
-    return body.root === devRoot ? devCheck(devRoot) : { status: 409, error: 'dev-root-changed' };
+    return body.root === devRoot.root ? rooted(devRoot) : rootChanged;
   };
-  // P15: the phone's own outside folder (threat model row 41, changed 2026-10-28: the owner wants the phone to edit files
-  // outside the workspace "just like the desktop app"). The phone sets it (POST /files/root), with Dev Focus's checks; it is
-  // kept in memory only and apart from Dev Focus's, so neither moves the other's saves. A read or save names it by the
-  // path the daemon returned; another path is dev-root-changed, as on the desktop. One folder per signed-in device, so a
-  // phone never acts in another phone's folder; a lock, revoke or reset of the device drops its folder with its sessions.
   const phoneRoots = new Map();
   const phoneTarget = (c, root) => {
     const own = phoneRoots.get(c.get('device'));
-    return root === undefined ? { root: workspace } : !own ? { status: 409, error: 'dev-root-unset' } : root === own ? devCheck(own) : { status: 409, error: 'dev-root-changed' };
+    return root === undefined ? { root: workspace } : !own ? { status: 409, error: 'dev-root-unset' } : root === own.root ? rooted(own) : rootChanged;
   };
+  // A preview can be confirmed once, by the same owner surface, for the directory identity it showed.
+  const rootPreviews = new Map();
+  const rootConsentKey = (surface, root) => 'folder-consent:' + JSON.stringify([surface, root]);
+  const rootConsent = ledger.db.prepare('SELECT value FROM prefs WHERE key = ?');
+  const saveRootConsent = ledger.db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  const rememberedRoot = (surface, target) => !target.wide && rootConsent.get(rootConsentKey(surface, target.root))?.value === target.identity;
+  const rememberRoot = (surface, target) => {
+    if (!target.wide) saveRootConsent.run(rootConsentKey(surface, target.root), target.identity);
+  };
+  function previewRoot(surface, target) {
+    const until = Date.now() + 120000;
+    for (const [key, preview] of rootPreviews) if (preview.until < Date.now() || key === surface) rootPreviews.delete(key);
+    const grant = randomUUID();
+    rootPreviews.set(surface, { grant, until, root: target.root, identity: target.identity });
+    return { root: target.root, wide: target.wide ?? false, wideKind: target.wideKind ?? null, grant, machine: os.hostname(), ...(rememberedRoot(surface, target) && { remembered: true }) };
+  }
+  function confirmRoot(surface, input, target) {
+    const preview = rootPreviews.get(surface);
+    if (!preview || preview.grant !== input.grant || preview.until < Date.now()) return false;
+    rootPreviews.delete(surface);
+    return preview.root === target.root && preview.identity === target.identity;
+  }
+  const projectPicks = new Map();
+  const projectSurface = (c) => 'project:' + (c.get('device') ?? 'desktop');
+  const projectPick = (c) => async (folder) => {
+    if (!path.isAbsolute(folder)) {
+      await listDirectory(workspace, folder);
+      return null;
+    }
+    const target = await chat.outsideFolder(folder);
+    const surface = projectSurface(c), confirmed = projectPicks.get(surface);
+    if (!target || (target.wide && !(confirmed?.root === target.folder && confirmed.identity === target.identity && confirmed.until >= Date.now())))
+      throw new Error('unsafe-path');
+    if (target.wide) projectPicks.delete(surface);
+    return target;
+  };
+  api.post('/project-folder', async (c) => {
+    const body = await json(c), fields = body && Object.keys(body).sort().join();
+    if (!['check,path', 'path,token'].includes(fields) || typeof body.path !== 'string' || !path.isAbsolute(body.path) ||
+        (fields === 'check,path' ? body.check !== true : typeof body.token !== 'string')) return c.json({ error: 'request-refused' }, 400);
+    const found = await chat.outsideFolder(body.path);
+    if (!found) return c.json({ error: 'root-refused' }, 403);
+    const target = { ...found, root: found.folder }, surface = projectSurface(c);
+    if (body.check) {
+      const { grant, machine, wide, wideKind } = previewRoot(surface, target);
+      return c.json({ folder: found.folder, token: grant, machine, wide, wideKind, bypass: !wide });
+    }
+    if (!confirmRoot(surface, { grant: body.token }, target)) return c.json({ error: 'folder-changed' }, 409);
+    for (const [key, receipt] of projectPicks) if (receipt.until < Date.now()) projectPicks.delete(key);
+    if (target.wide) projectPicks.set(surface, { ...target, until: Date.now() + 120000 });
+    return c.json({ folder: found.folder });
+  });
   // A file a chat's reply links outside the workspace is read and saved by its absolute path,
-  // the desktop's only, and only in Unrestricted mode, asked again at each read and save. Its folder passes Dev Focus's root
+  // the desktop's only, with authority from the chat that linked it. Its folder passes Dev Focus's root
   // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
   const absTarget = async (file) => {
     if (file.length > 4096 || file.includes('\0')) return { status: 400, error: 'request-refused' };
@@ -488,15 +585,19 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (!real) return { status: 404, error: 'not-found' };
     if (isGuarded(real) || real.split(path.sep).some((part) => part && lockedName(part))) return { status: 403, error: 'locked-path' };
     const target = await devCheck(path.dirname(real));
-    return target.error ? target : { root: target.root, file: path.basename(real) };
+    return target.error ? target : { ...target, file: path.basename(real) };
   };
-  // Out of Unrestricted mode an absolute path takes the workspace route, which refuses it as before (request-refused).
-  const outsidePath = (c, file) => loose() && !c.get('device') && typeof file === 'string' && path.isAbsolute(file);
+  const outsidePath = (c, file, source) => !c.get('device') && CHAT_ID.test(source ?? '')
+    && typeof file === 'string' && path.isAbsolute(file) && chat.providerCeiling(source) === 4;
   // The desktop's reads stay in the workspace (its outside folder is read by Dev Focus's editor); a root here is the phone's.
   const readTarget = async (c) => {
     // A file in a chat's own temp or attachments folder, linked in its reply: the desktop's only, in any mode, read-only.
     if (c.req.query('chat') !== undefined) return c.get('device') ? { status: 404, error: 'not-found' } : chat.mine(c.req.query('chat'), c.req.query('path'));
-    if (c.req.query('project') === undefined && outsidePath(c, c.req.query('path'))) return absTarget(c.req.query('path'));
+    if (c.req.query('source') !== undefined) {
+      const source = c.req.query('source'), file = c.req.query('path');
+      const target = outsidePath(c, file, source) ? await absTarget(file) : null;
+      return target && outsidePath(c, file, source) ? target : { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' };
+    }
     const project = c.req.query('project');
     if (project !== undefined) {
       if (c.get('device')) return { status: 404, error: 'not-found' };
@@ -508,7 +609,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return c.get('device') ? phoneTarget(c, c.req.query('root')) : { root: workspace };
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
+    try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide })); }
     catch (error) {
       if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); // not there, not a disk fault
@@ -518,7 +619,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
   api.get('/files/image', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
-    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
+    try { return c.json(await readWorkspaceImage(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide })); }
     catch (error) {
       if (error.message === 'not-an-image') return c.json({ error: 'not-an-image' }, 415);
       if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404);
@@ -529,7 +630,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/files/list', async (c) => {
     const target = await readTarget(c); if (target.error) return reply(c, target);
     let entries;
-    try { entries = await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened }); }
+    try { entries = await listDirectory(target.root, c.req.query('path') ?? '', { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }); }
     catch (error) { if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); throw error; }
     return c.json({ entries: entries.filter((entry) => !(entry.dir && HEAVY.includes(entry.name))) });
   });
@@ -537,65 +638,83 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // desktop's New chat picker walks the whole computer, folders only, from an absolute path ('': the workspace). Links are
   // not listed; the chat's own start check (chat.mjs folderCheck) still decides. Off: refused.
   api.get('/files/folders', async (c) => {
-    if (!loose()) return c.json({ error: 'unrestricted-only' }, 403);
     const asked = c.req.query('path') || workspace;
     if (!path.isAbsolute(asked) || asked.length > 4096 || asked.includes('\0')) return c.json({ error: 'request-refused' }, 400);
     let at; try { at = await realpath(asked); } catch { return c.json({ error: 'not-found' }, 404); }
     // Review 3 L8: P9's own folders (U5) are neither walked nor listed; a chat cannot start in one either (folderCheck).
     if (isGuarded(at)) return c.json({ error: 'private-folder' }, 403);
-    const entries = await readdir(at, { withFileTypes: true }).catch(() => null);
+    const entries = await listDirectory(at, '', { wide: true, workspace, opened: true }).catch(() => null);
     if (!entries) return c.json({ error: 'not-readable' }, 403);
     const parent = path.dirname(at);
     return c.json({ path: at, workspace: await realpath(workspace), parent: parent === at ? null : parent,
-      dirs: entries.filter((e) => e.isDirectory() && !isGuarded(path.join(at, e.name))).map((e) => e.name).sort().map((name) => ({ name, path: path.join(at, name) })) });
+      dirs: entries.filter((e) => e.dir && !isGuarded(path.join(at, e.name))).map((e) => e.name).sort().map((name) => ({ name, path: path.join(at, name) })) });
   });
-  api.get('/files/root', (c) => (c.get('device') ? c.json({ root: phoneRoots.get(c.get('device')) ?? null }) : c.json({ error: 'not-found' }, 404)));
+  api.get('/files/root', (c) => (c.get('device') ? c.json({ root: phoneRoots.get(c.get('device'))?.root ?? null }) : c.json({ error: 'not-found' }, 404)));
   api.post('/files/root', async (c) => {
     if (!c.get('device')) return c.json({ error: 'not-found' }, 404); // the desktop's is POST /dev/root, from main
-    const input = await json(c);
-    if (!input || typeof input !== 'object' || Object.keys(input).join() !== 'path' || (input.path !== null && (typeof input.path !== 'string' || !path.isAbsolute(input.path)))) return c.json({ error: 'request-refused' }, 400);
-    phoneRoots.delete(c.get('device'));
-    if (input.path === null) return c.json({ root: null });
+    const input = await json(c), device = c.get('device');
+    const fields = input && typeof input === 'object' && Object.keys(input).sort().join();
+    if (input?.path === null && fields === 'path') {
+      phoneRoots.delete(device);
+      rootPreviews.delete(device);
+      return c.json({ root: null });
+    }
+    const preview = fields === 'check,path' && input.check === true;
+    if ((!preview && fields !== 'grant,path' && fields !== 'path') || typeof input?.path !== 'string' || !path.isAbsolute(input.path))
+      return c.json({ error: 'request-refused' }, 400);
     const target = await devCheck(input.path);
     if (target.error) return reply(c, target);
-    stillAuthorized(); // a device revoked during the check gets no folder back
-    phoneRoots.set(c.get('device'), target.root);
+    stillAuthorized();
+    if (preview) return c.json(previewRoot(device, target));
+    if (!confirmRoot(device, input, target) && !(fields === 'path' && rememberedRoot(device, target))) return c.json({ error: 'folder-confirmation-required' }, 409);
+    rememberRoot(device, target);
+    phoneRoots.set(device, target);
     return c.json({ root: target.root });
   });
   const withoutRoot = (body) => (body && typeof body === 'object' && Object.hasOwn(body, 'root') ? Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'root')) : body);
   // The folder a save or a run of this body acts in, and the body with its path a name in that folder.
   const writeTarget = async (c, body) => {
-    const dev = Boolean(body) && typeof body === 'object' && Object.hasOwn(body, 'root'), outside = !dev && outsidePath(c, body?.path);
-    const target = await (outside ? absTarget(body.path) : c.get('device') ? phoneTarget(c, dev ? body.root : undefined) : devTarget(body));
-    return { target, dev, outside, input: outside ? { ...body, path: target.file } : withoutRoot(body) };
+    const dev = Boolean(body) && typeof body === 'object' && Object.hasOwn(body, 'root');
+    if (!dev && body?.source !== undefined && c.req.method === 'PUT') {
+      const { source, path: file, ...values } = body;
+      const valid = () => outsidePath(c, file, source);
+      const target = valid() ? await absTarget(file) : null;
+      if (!target || !valid()) return { target: { status: 403, error: 'outside-folder', detail: 'Open this folder in Dev Focus.' } };
+      return { target, dev, outside: true, input: { ...values, path: target.file }, check: () => {
+        stillAuthorized();
+        if (!valid()) throw new Error('session-ended');
+      } };
+    }
+    const target = await (c.get('device') ? phoneTarget(c, dev ? body.root : undefined) : devTarget(body));
+    return { target, dev, outside: false, input: withoutRoot(body) };
   };
   const fileRuns = fileRunRoutes({ api, json, reply, db: ledger.db, workspace, terminals, writeTarget, readOnly: (file) => readOnly(file), platform: terminalPlatform });
   api.put('/files', async (c) => {
     if (c.req.header('content-type') !== 'application/json') return c.json({ error: 'json-required' }, 415);
-    const { target, dev, outside, input: given } = await writeTarget(c, await c.req.json());
+    const { target, input: given, check = stillAuthorized } = await writeTarget(c, await c.req.json());
     if (target.error) return reply(c, target);
     const input = parseSave(given);
     await reloadSettings();
-    // Read-only names are workspace paths; the second root and a file outside the workspace have none. The space file still
+    // The space file still
     // takes a pick of the board's active layout alone, checked against the exact bytes the save replaces (its hash). The server
     // writes its own text (pickedText), the file as read with only active changed: the sent bytes could hide more in a repeated key.
     // null: not a pick, so File protection refuses it.
     const activePick = async () => {
-      if (!settings?.space || input.path.toLowerCase() !== settings.space.toLowerCase()) return null;
+      if (!settings?.space || workspaceFile(target.root, input.path)?.toLowerCase() !== settings.space.toLowerCase()) return null;
       try {
-        const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened });
+        const disk = await readWorkspaceFile(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide });
         const was = JSON.parse(stripBom(disk.content)), now = JSON.parse(stripBom(input.content));
         return disk.hash === input.hash && activeOnly(was, now) ? pickedText(was, now) : null;
       } catch { return null; }
     };
     let content = input.content;
-    if (!dev && !outside && readOnly(input.path)) {
+    if (readOnlyAt(target.root, input.path)) {
       const picked = await activePick();
       if (!picked) return c.json({ error: 'registry-read-only' }, 403);
       if (picked.problem) return c.json({ error: 'request-refused', detail: picked.problem }, 400);
       content = picked.text;
     }
-    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, stillAuthorized, { privateRoot: target.privateRoot, opened: target.opened });
+    const result = await guardedSave(target.root, input.path, input.hash, content, recovery, check, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide });
     if (result.draftRetained) console.error(JSON.stringify({ event: 'P9_DRAFT_RETAINED' }));
     if (result.kind === 'failed') console.error(JSON.stringify({ event: 'P9_REQUEST_FAILED', code: result.code }));
     // A text other than the one sent comes back, so the editor shows what the file holds.
@@ -614,8 +733,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     const folder = Object.keys(input ?? {}).sort().join() === 'folder,path' && input.folder === true;
     if (!input || typeof input !== 'object' || (!folder && Object.keys(input).sort().join() !== 'content,path') || typeof input.path !== 'string' || (!folder && typeof input.content !== 'string')) return c.json({ error: 'request-refused' }, 400);
     if (target.error) return reply(c, target);
-    if (target.root === workspace && readOnly(input.path)) return c.json({ error: 'registry-read-only' }, 403);
-    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot, opened: target.opened }), 201); }
+    if (readOnlyAt(target.root, input.path)) return c.json({ error: 'registry-read-only' }, 403);
+    try { return folder ? (await createDirectory(target.root, input.path, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }), c.json({ kind: 'created' }, 201)) : c.json(await createFile(target.root, input.path, input.content, { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide }), 201); }
     catch (error) { if (error.code === 'EEXIST') return c.json({ error: 'file-exists' }, 409); throw error; }
   });
   // Rename or move (PATCH { path, to }) and delete (POST /files/remove { path, hash }) of one file, through packages/files'
@@ -631,9 +750,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     if (![undefined, true].includes(folder) || ![undefined, ...(deleting ? [true] : [])].includes(permanent) || Object.keys(input).sort().join() !== (folder ? keys.replace('hash,', '') : keys) || Object.values(input).some((value) => typeof value !== 'string')) return { status: 400, error: 'request-refused' };
     if (target.error) return target;
     // A whole folder is renamed or deleted only in a folder opened outside the workspace, and never one holding the workspace.
-    if (folder && (!target.opened || holdsWorkspace(path.resolve(target.root, ...input.path.split('/')), workspace, savedWorkspace))) return { status: 403, error: 'folder-in-workspace' };
-    if (target.root === workspace && [input.path, input.to].some((name) => name !== undefined && readOnly(name))) return { status: 403, error: 'registry-read-only' };
-    return { root: target.root, input, folder, permanent: permanent === true, options: { privateRoot: target.privateRoot, opened: target.opened, folder } };
+    if (folder && (!target.opened || [input.path, input.to].some((name) => name !== undefined && holdsWorkspace(path.resolve(target.root, name), workspace, savedWorkspace)))) return { status: 403, error: 'folder-in-workspace' };
+    if ([input.path, input.to].some((name) => name !== undefined && readOnlyAt(target.root, name))) return { status: 403, error: 'registry-read-only' };
+    return { root: target.root, input, folder, permanent: permanent === true, options: { privateRoot: target.privateRoot, opened: target.opened, workspace, wide: target.wide, folder } };
   };
   // A folder moved into itself (EINVAL), a recovery folder on another drive (EXDEV), a folder with a file open inside it
   // (EBUSY; Windows says EACCES or EPERM): refused in words, nothing moved.
@@ -784,6 +903,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/runs/:id', (c) => reply(c, mission.output(c.req.param('id'), Number(c.req.query('from') ?? 0))));
   api.post('/apps/:id/launch', async (c) => reply(c, await mission.launch('apps', c.req.param('id'), await json(c))));
   api.post('/pages/:id/launch', async (c) => reply(c, await mission.launch('pages', c.req.param('id'), await json(c))));
+  api.get('/chat-safety', async (c) => {
+    const id = c.req.query('chat');
+    return id === undefined ? c.json(chat.safetyState()) : reply(c, await chat.safetyFor(id));
+  });
+  api.post('/chat-safety', async (c) => reply(c, chat.setSafety(await json(c))));
   api.get('/agent-lock', (c) => reply(c, chat.lock()));
   api.get('/agents', (c) => c.json(publicAgents(chat.offeredModes()))); // CAT-1: the agent catalog, no paths or commands
   // Settings > Security (c18, threat model rows 15, 4, 49 and 66): the phone changes the agent lock, File protection and
@@ -831,7 +955,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/next-message', (c) => c.json(chat.nextMessage()));
   api.post('/next-message', async (c) => { const b = await json(c).catch(() => null);
     return reply(c, { status: 200, ...(b?.codex !== undefined ? chat.setCodexGuess(b.codex) : chat.setNextMessage(b?.on)) }); });
-  api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'))));
+  api.post('/chat', async (c) => reply(c, await chat.create(await json(c), c.req.header('x-p9-op'), undefined, c.get('device') ?? '')));
   api.get('/chat/events', async (c) => { const only = c.req.query('only'), look = c.req.query('look')?.split(',').filter((id) => CHAT_ID.test(id)).slice(0, 16), until = c.req.query('until'), tail = c.req.query('tail');
     // look: the chats a focused window has on screen as it asks, so an alert about one is not sent (push.mjs).
     if (look?.length) push.look(look);
@@ -965,10 +1089,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // N1 (threat model row N1): projects and a chat's project, title, archive and delete, on both listeners like the chat
   // routes (the phone's list groups by project). Shapes: apps/server/projects.mjs; every POST carries its x-p9-op.
   api.get('/projects', async (c) => reply(c, await chat.projects.list()));
-  api.post('/projects', async (c) => reply(c, await chat.projects.create(await json(c))));
+  api.post('/projects', async (c) => reply(c, await chat.projects.create(await json(c), projectPick(c))));
   api.get('/projects/:id', async (c) => reply(c, await chat.projects.get(c.req.param('id'))));
   api.post('/projects/:id', async (c) => reply(c, await chat.projects.update(c.req.param('id'), await json(c))));
-  api.post('/projects/:id/locate', async (c) => reply(c, await chat.projects.relocate(c.req.param('id'), await json(c))));
+  api.post('/projects/:id/locate', async (c) => reply(c, await chat.projects.relocate(c.req.param('id'), await json(c), projectPick(c))));
   api.post('/projects/:id/delete', async (c) => reply(c, await chat.projects.remove(c.req.param('id'), await json(c))));
   api.post('/projects/:id/sprint-file', async (c) => reply(c, await chat.projects.sprintFile(c.req.param('id'), await json(c))));
   api.post('/projects/:id/files', async (c) => reply(c, await chat.projects.addFile(c.req.param('id'), await json(c))));
@@ -995,12 +1119,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/pr-wake', async (c) => reply(c, chat.setPrWake(c.req.param('id'), await json(c)))); // the chat menu: a PR's news may wake it
   api.post('/chat/:id/unlink', async (c) => reply(c, chat.unlink(c.req.param('id'), await json(c)))); // made by a message's links (prompt)
   api.post('/chat/:id/pin', async (c) => reply(c, chat.setPinned(c.req.param('id'), await json(c))));
-  api.post('/chat/:id/repo', async (c) => reply(c, await chat.setRepo(c.req.param('id'), await json(c)))); // the chat's git repository folder
+  api.post('/chat/:id/repo', async (c) => reply(c, await chat.setRepo(c.req.param('id'), await json(c), c.get('device') ?? ''))); // the chat's git repository folder
   api.post('/chat/:id/delete', async (c) => reply(c, await chat.projects.chats.delete(c.req.param('id'), await json(c))));
   api.get('/chat/:id/images/:hash', async (c) => reply(c, await chat.image(c.req.param('id'), c.req.param('hash'))));
   api.get('/chat/:id/shots/:cursor/:n', (c) => reply(c, chat.shot(c.req.param('id'), c.req.param('cursor'), c.req.param('n'))));
   api.post('/projects/:id/github', async (c) => reply(c,
-    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => githubCheckout(folder, await chat.checkedFolder(folder)))));
+    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => {
+      let picked;
+      try { picked = await projectPick(c)(folder); } catch { return { error: 'folder-unavailable' }; }
+      const checked = await githubCheckout(folder, picked?.folder ?? await chat.checkedFolder(folder));
+      return picked && !checked.error ? { ...checked, identity: picked.identity } : checked;
+    })));
   // U11 Macros: listed, saved, removed and run on both listeners.
   api.get('/projects/:id/macros', async (c) => reply(c, await macros.list(c.req.param('id'))));
   // rev: an edit's, the entry as the form opened it; the rest is the macro.
@@ -1094,6 +1223,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
   api.get('/chat/:id/git/pr', async (c) => reply(c, await git.pr(c.req.param('id'))));
   api.post('/chat/:id/git', async (c) => { const id = c.req.param('id'), body = await json(c).catch(() => null), r = await git.act(id, body);
+    if (body?.action === 'work-pr' && r.status === 200 && !await chat.workPrFolder(id, r.folder, c.get('device') ?? ''))
+      return c.json({ error: 'folder-refused' }, 409);
     if (body?.action === 'open-pr' && r.status === 200 && r.pr && !r.reused) prReview.opened(id, r.pr.repo, r.pr.number);
     return reply(c, r); });
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal
@@ -1184,8 +1315,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // The person's machines on the tailnet, for the list Link starts from: the desktop's, before the shared route that gives a phone the name alone.
   app.get('/machines/tailnet', async (c) => c.json(await tailnet({ hosts: await sshHosts() })));
   // Send files over the tunnel (item 23, xfer.mjs): desktop main copies a folder between two daemons; never the phone's.
+  app.post('/xfer/root', async (c) => reply(c, await xfer.review(await json(c))));
   app.post('/xfer/manifest', async (c) => reply(c, await xfer.manifest(await json(c))));
-  app.get('/xfer/file', async (c) => reply(c, await xfer.file(c.req.query('path'), Number(c.req.query('offset')), c.req.query('root'))));
+  app.get('/xfer/file', async (c) => reply(c, await xfer.file(c.req.query('path'), Number(c.req.query('offset')), c.req.query('root'), c.req.query('ticket'))));
   app.post('/xfer/:id/part', async (c) => reply(c, await xfer.part(c.req.param('id'), await json(c))));
   app.post('/xfer/:id/commit', async (c) => reply(c, await xfer.commit(c.req.param('id'), await json(c))));
   app.post('/xfer/:id/abort', async (c) => reply(c, await xfer.abort(c.req.param('id'))));
@@ -1211,19 +1343,24 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       const real = await realpath(workspace);
       if (inside(real, root)) return (await stat(root)).isDirectory() ? c.json({ root, workspace: real, inside: true }) : c.json({ error: 'root-refused' }, 403);
       const target = await devCheck(root);
-      return target.error ? reply(c, target) : c.json({ root: target.root, workspace: real, inside: false });
+      return target.error ? reply(c, target) : c.json({ ...previewRoot('desktop', target), workspace: real, inside: false });
     }
-    if (!input || typeof input !== 'object' || Object.keys(input).join() !== 'path' || (input.path !== null && (typeof input.path !== 'string' || !path.isAbsolute(input.path)))) return c.json({ error: 'request-refused' }, 400);
-    devRoot = null;
-    if (input.path === null) return c.json({ root: null });
+    const fields = input && typeof input === 'object' && Object.keys(input).sort().join();
+    if (input?.path === null && fields === 'path') { devRoot = null; rootPreviews.delete('desktop'); return c.json({ root: null }); }
+    if (!['grant,path', 'path', 'path,trusted'].includes(fields) || typeof input?.path !== 'string' || !path.isAbsolute(input.path))
+      return c.json({ error: 'request-refused' }, 400);
     const target = await devCheck(input.path);
     if (target.error) return reply(c, target);
-    devRoot = target.root;
-    return c.json({ root: devRoot });
+    const sameRoot = devRoot?.root === target.root && devRoot.identity === target.identity;
+    const confirmed = fields === 'grant,path' && confirmRoot('desktop', input, target);
+    if (fields === 'grant,path' && !confirmed || target.wide && !sameRoot && input.trusted !== true && !confirmed)
+      return c.json({ error: 'folder-confirmation-required' }, 409);
+    if (confirmed) rememberRoot('desktop', target);
+    devRoot = target;
+    return c.json({ root: target.root });
   });
-  // The user's yes to one folder outside the workspace for one new chat (threat model row 24): desktop-only, as /dev/root is.
-  // Main sends it after the system dialog and its own question; check: true only answers whether P9 could use the folder.
-  app.post('/chat-folder', async (c) => reply(c, await chat.allowFolder(await json(c))));
+  // An authenticated owner's approval for an exact chat folder. The preview binds the device, chat, use and directory identity.
+  api.post('/chat-folder', async (c) => reply(c, await chat.allowFolder(await json(c), c.get('device') ?? '')));
   // Server mode's Dev Focus (threat model row 50): the desktop asks the server's daemon for its editor, which listens on
   // editor.sock (0600) in the state folder; the tunnel's second forward carries it. Same answer as the desktop's own start:
   // the token, the release and the data folder; a failure names the cause as Dev Focus's page does, and whether Install can fix it.
@@ -1262,10 +1399,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     try { return { text, parsed: parseSettings(text) }; } catch (error) { return { text, error: String(error.message).slice(0, 200) }; }
   };
   // The old file is kept as settings.json.bak (an older .bak is replaced); the new one lands by rename, never half written.
-  const replaceSettings = async (old, next) => {
+  const replaceSettings = async (old, next, accept) => {
     if (old !== undefined) await writeFile(settingsFile + '.bak', old, { mode: 0o600 });
     const file = await open(settingsFile + '.tmp', 'w', 0o600);
     try { await file.writeFile(JSON.stringify(next, null, 2) + '\n'); await file.sync(); } finally { await file.close(); }
+    stillAuthorized();
+    await accept?.();
+    stillAuthorized();
     await rename(settingsFile + '.tmp', settingsFile);
     await reloadSettings();
   };
@@ -1343,25 +1483,30 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   let settingsSaves = Promise.resolve();
   // A settings.json change from the daemon itself (allow_folder, row 69), in the same queue and writer as this route.
   // change(parsed, text) returns the next settings, or an { error } that writes nothing.
-  function changeSettings(change) {
+  function changeSettings(change, granted) {
     const turn = settingsSaves.then(async () => {
       await reloadSettings();
       const disk = await settingsOnDisk();
       if (disk.error || !disk.parsed) return { error: 'settings-invalid', ...(disk.error ? { detail: disk.error } : {}) };
-      const next = change(disk.parsed, disk.text);
+      const next = await change(disk.parsed, disk.text);
       if (next.error) return next;
       let parsed;
       try { parsed = parseSettings(JSON.stringify(next)); } catch (error) { return { error: 'settings-refused', detail: error.detail ?? error.message }; }
       stillAuthorized(); // a caller gone meanwhile (a revoked phone, a dropped MCP call) writes nothing
-      await replaceSettings(disk.text, parsed);
+      await replaceSettings(disk.text, parsed, granted && (async () => {
+        const info = await stat(granted.root, { bigint: true }).catch(() => null);
+        if (!info?.isDirectory() || await realpath(granted.root).catch(() => null) !== granted.root
+            || String(info.dev) !== granted.identity[0] || String(info.ino) !== granted.identity[1]) throw new Error('folder-changed');
+        stillAuthorized();
+        keepNotesRoot(granted.name, granted.root, granted.identity);
+      }));
       return { settings: parsed };
     });
     settingsSaves = turn.then(() => {}, () => {});
     return turn;
   }
   // O267b: rev names the last change (new at each write and each daemon start). A write that sends rev changes nothing
-  // unless it is still that one, so Settings' put-back (security.mjs changeFree) never undoes a newer change from another
-  // device or switch. Same on POST /agent-lock (chat.mjs setLock).
+  // unless that revision is still current. POST /agent-lock uses the same check.
   let protectRev = randomUUID();
   const protect = (on) => {
     ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('file-protection', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off');
@@ -1400,7 +1545,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat/:id/moved', async (c) => reply(c, await chat.moved(c.req.param('id'), await json(c), !!c.get('device'))));
   api.post('/chat-import/:id/part', async (c) => reply(c, await chat.take(c.req.param('id'), await json(c))));
   api.post('/chat-import/:id/cancel', async (c) => reply(c, await chat.cancelUpload(c.req.param('id'), await optional(c))));
-  api.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c))));
+  api.post('/chat-import/:id', async (c) => reply(c, await chat.land(c.req.param('id'), await json(c), c.get('device') ?? '', xfer.confirmedMove)));
   // Devices and linked machines: the desktop, or a signed-in phone. A linked machine's window (link:<id>) reads them and
   // changes nothing here: what it approved would outlive its own unlinking.
   const actor = (c) => c.get('device') ?? 'desktop';

@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 test('O109: a message held for a turn\'s end survives a daemon restart and is delivered exactly once, under its own sender', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'gate', title: 'Target' });
   await until(instance, (event) => event.conversation === made.chat && event.data?.content?.text?.includes('gating'));
   const mine = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'held from the user', when: 'queue' });
@@ -47,7 +47,7 @@ test('O109: a message held for a turn\'s end survives a daemon restart and is de
 test('A2 step 3: a queued message edited before a daemon restart goes once after it, with the edited words', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'gate', title: 'Target' });
   await until(instance, (event) => event.conversation === made.chat && event.data?.content?.text?.includes('gating'));
   const mine = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'held before the edit', when: 'queue' });
@@ -72,7 +72,7 @@ test('O125 point 5: 40 notes from 4 workers and 2 coordinator messages, the seco
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   const folder = path.join(instance.workspace, 'fresh');
   for (const dir of [instance.workspace, folder]) fs.writeFileSync(path.join(dir, 'no-steering'), ''); // the adapter's own cwd
-  const lead = await agent(t, instance, { project }), coordinator = await agent(t, instance, { project });
+  const lead = await agent(t, instance, { mode: 'Auto', project }), coordinator = await agent(t, instance, { mode: 'Auto', project });
   assert.equal((await call(instance, `/chat/${lead.conversation}/prompt`, 'POST', { text: 'gate' })).status, 202);
   await until(instance, (event) => event.conversation === lead.conversation && event.data?.content?.text?.includes('gating'));
   // Each worker's turn ends one at a time, and the next turn waits until the lead holds a note for that end, so 40
@@ -317,7 +317,7 @@ test('O109 FIX1: a full-limit message that may be a repeat is sent whole with th
 test('O73 FIX1: a waiting message keeps the title its sender had when it sent it, through a rename, a restart, a parked note and a delete', { timeout: 300000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  let a = await agent(t, instance, { title: 'First' });
+  let a = await agent(t, instance, { mode: 'Auto', title: 'First' });
   const made = await a.tool('open_chat', { text: 'gate', title: 'Target' });
   await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text?.includes('gating'));
   const go = () => path.join(instance.workspace, 'go');
@@ -460,7 +460,7 @@ test('O141 review 9: a worker\'s plan in list_chats; a hold still waiting is rep
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   const folder = path.join(instance.workspace, 'fresh');
   for (const dir of [instance.workspace, folder]) fs.writeFileSync(path.join(dir, 'no-steering'), '');
-  const lead = await agent(t, instance, { project });
+  const lead = await agent(t, instance, { mode: 'Auto', project });
   const made = await lead.tool('open_chat', { text: 'gate', title: 'Worker' });
   await until(instance, (e) => e.conversation === made.chat && e.data?.content?.text?.includes('gating'));
   assert.equal((await lead.tool('list_chats')).chats.find((c) => c.id === made.chat)?.plan, 'claude', 'a Claude worker does not name the plan it spends');

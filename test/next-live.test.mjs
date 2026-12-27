@@ -3382,7 +3382,7 @@ test('/next: New project\'s Choose a folder on the server fits the window with a
     const page = await browser.newPage({ viewport: { width, height } });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(({ LIST, HISTORY, ws, name, deep }) => {
-      // The window's picker says the agent is on the server, so the page's server folder walk picks (Unrestricted: the whole server).
+      // The desktop uses the server folder walk. Picks inside its workspace stay relative for project creation.
       window.p9 = { pickFolder: async () => ({ remote: true }),
         mission: async (kind, { path: at }) => kind !== 'folders' ? new Promise(() => {})
           : { status: 200, body: { workspace: ws, path: at || ws, parent: (at || ws).replace(/\/[^/]*$/, '') || '/', dirs: at === deep ? [] : [{ path: (at || ws) + '/' + name, name }] } },
@@ -3407,10 +3407,10 @@ test('/next: New project\'s Choose a folder on the server fits the window with a
     await dlg.getByRole('button', { name: 'Browse…' }).click();
     const pick = page.locator('[data-slot="remote-folders"]');
     await pick.getByText('Choose a folder on the server', { exact: true }).waitFor();
-    await pick.locator(`[data-fdir="${ws}/${name}"]`).dblclick();
-    await pick.locator(`[data-fdir="${deep}"]`).click();
+    await pick.locator(`[data-fdir="${name}"]`).dblclick();
+    await pick.locator(`[data-fdir="${name}/${name}"]`).click();
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
-    assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Folder: ' + deep);
+    assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), `Folder: ${name}/${name}`);
     assert.deepEqual(await sticksOut(page, '[data-slot="remote-folders"]'), [], `nothing sticks out at ${width}`);
     for (const b of ['Up', 'Cancel', 'Select']) assert.ok(await pick.getByRole('button', { name: b, exact: true }).isVisible(), b);
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT folder-picker-long-${width} ` + (await page.screenshot()).toString('base64'));
@@ -5314,7 +5314,14 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   const A = 'chat-m12';
   const list = [{ id: A, provider: 'twelfth', title: 'Twelfth chat', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' }];
   const agents = [{ id: 'twelfth', name: 'Twelfth', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }];
-  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'ask', name: 'Ask' })], act: a => a === 'agents' ? { status: 200, body: { agents } } : a === 'prompt' && { status: 202, body: {} } });
+  const b = bridge({ list, history: [ev(1, A, 'mode', { mode: 'ask', name: 'Ask' })], act: (action, body) => {
+    if (action === 'agents') return { status: 200, body: { agents } };
+    if (action === 'chatSafety') {
+      assert.equal(body.id, A);
+      return { status: 200, body: { tier: 1, keepAsking: false, locked: false, capped: false } };
+    }
+    return action === 'prompt' && { status: 202, body: {} };
+  } });
   const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start();
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
@@ -5322,7 +5329,8 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   assert.deepEqual(menu().permissions.map(p => [p.value, p.tier]), [['Look', 0], ['Ask', 1], ['Free', 4]]);
   assert.equal(menu().permission, true);
   assert.equal(mode(), 'Ask', 'the chat\'s own mode is checked');
-  assert.match(menu().permissions[2].hint, /acts without asking first/, 'a loosened mode is said by its warning');
+  assert.match(menu().permissions[2].hint, /acts without asking first/, 'a loosened provider mode retains its warning');
+  assert.equal(await menu().readP9Permissions(), 'P9 asks before making changes.', 'the P9 summary uses the current chat instead of the candidate mode');
   // A pick is pending and goes with the next send, by name (the daemon maps it); a mode the agent does not list is not taken.
   store.setModelConfig({ permission: 'Nope' });
   assert.equal(mode(), 'Ask');
@@ -5340,7 +5348,8 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   assert.equal(sends(b).at(-1).mode, 'Look', 'the mode always goes, so messages waiting under two modes are never run as one');
   // A loosened mode asks first: Cancel keeps the mode as it was; Turn on picks it.
   store.setModelConfig({ permission: 'Free' });
-  assert.deepEqual(store.getState().modeAsk, { title: 'Turn on Free for Twelfth?', text: menu().permissions[2].hint });
+  assert.equal(store.getState().modeAsk.title, 'Turn on Free for Twelfth?');
+  assert.match(store.getState().modeAsk.text, /acts without asking first/);
   assert.equal(mode(), 'Look', 'nothing picked until the answer');
   store.answerMode('no');
   assert.equal(store.getState().modeAsk, null);
@@ -5439,10 +5448,15 @@ test('live store: a new chat starts in the last mode picked, a loosened one only
   assert.equal(startMode('twelfth'), 'Ask', 'back to Last mode picked: the last pick');
 });
 
-// Settings' Unrestricted mode moves the chats already open (the old screen's rule): on, each to its agent's loosest mode;
-// off, one on that mode back to the mode a new chat starts in. A profile chat keeps its profile's mode.
-test('live store: Unrestricted mode moves the open chats to the loosest mode and back; a profile chat keeps its own', async (t) => {
-  const A = 'chat-f1', P = 'chat-f2';
+test('live store: switching one chat to Bypass keeps the other chat’s mode and the provider default', async (t) => {
+  const A = 'chat-f1', P = 'chat-f2', key = 'p9-mode-default:twelfth';
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const kept = new Map([[key, 'Ask']]);
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: name => kept.get(name) ?? null, setItem: (name, value) => kept.set(name, String(value)) },
+  });
+  t.after(() => { if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete globalThis.localStorage; });
   const list = [{ id: A, provider: 'twelfth', title: 'Plain', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' },
     { id: P, provider: 'twelfth', title: 'Profiled', folder: '/w', created: T0, used: T0 + 9000, state: 'idle', profile: { id: 'p', name: 'Careful', model: 'm' } }];
   const agents = [{ id: 'twelfth', name: 'Twelfth', first: 'Ask', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }];
@@ -5452,22 +5466,19 @@ test('live store: Unrestricted mode moves the open chats to the loosest mode and
   t.after(() => { store.stop(); b.push(); });
   await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 3);
   const mode = () => store.getState().modelConfig.permission;
-  store.followFree(true);
-  assert.equal(mode(), 'Free', 'on: the open chat goes to the loosest mode, with no question');
-  assert.equal(store.getState().modeAsk, null);
+  store.setModelConfig({ permission: 'Free' });
+  assert.equal(mode(), 'Ask', 'the chat still asks until the user confirms the change');
+  store.answerMode('yes');
+  assert.equal(mode(), 'Free');
   assert.equal(await store.sendMessage(A, 'Go'), null);
   assert.equal(sends(b).at(-1).mode, 'Free');
-  store.followFree(false);
-  assert.equal(mode(), 'Ask', 'off: back to the mode a new chat starts in');
+  assert.equal(startMode('twelfth'), 'Ask', 'new chats still use the selected default');
   store.selectChat(P);
   await until(store, s => s.activeChatId === P && s.modelConfig.permission === 'Look');
-  store.followFree(true);
-  assert.equal(mode(), 'Look', 'a profile chat keeps its own mode');
+  assert.equal(mode(), 'Look', 'the other chat keeps its own mode');
 });
 
-// MC-4 on /next: Unrestricted takes a Codex chat in Plan out of it, to the loosest mode, Plan off with the next send
-// (running or not: the mode always goes with a send and the daemon applies it at the turn's start); off, back to the start mode.
-test('live store: Unrestricted takes a Codex chat out of Plan to its loosest mode, Plan off with the next send; off puts it back', async (t) => {
+test('live store: a Codex chat leaves Plan only when its user chooses another mode', async (t) => {
   const A = 'chat-f3';
   const list = [{ id: A, provider: 'codex', title: 'Planned', folder: '/w', created: T0, used: T0 + 9500, state: 'running' }];
   const catalog = [{ name: 'Read only', tier: 0 }, { name: 'Workspace', tier: 2 }, { name: 'Full access', tier: 4 }];
@@ -5478,15 +5489,16 @@ test('live store: Unrestricted takes a Codex chat out of Plan to its loosest mod
   t.after(() => { store.stop(); b.push(); });
   const mode = () => store.getState().modelConfig.permission;
   await until(store, s => s.activeChatId === A && s.modelMenu.permissions?.length === 4 && s.modelConfig.permission === 'Plan');
-  store.followFree(true);
-  assert.equal(mode(), 'Full access', 'out of Plan, to the loosest mode');
-  assert.equal(store.getState().modeAsk, null, 'no question in Unrestricted mode');
+  store.setModelConfig({ permission: 'Full access' });
+  assert.equal(mode(), 'Plan', 'Plan stays until the user confirms');
+  store.answerMode('yes');
+  assert.equal(mode(), 'Full access');
   assert.equal(await store.sendMessage(A, 'Go'), null);
   assert.deepEqual([sends(b).at(-1).mode, sends(b).at(-1).config], ['Full access', { collab: 'default' }]);
   b.push(ev(20, A, 'config', { pickers: [collab('default')] }), ev(21, A, 'mode', { mode: 'full-access', name: 'Full access' }));
   await until(store, s => !/pending/.test(s.modelMenu.note ?? ''));
-  store.followFree(false);
-  assert.equal(mode(), 'Read only', 'off: back to the mode a new chat starts in');
+  store.setModelConfig({ permission: 'Read only' });
+  assert.equal(mode(), 'Read only');
 });
 
 // A chat that has reported no mode starts as a new chat does (startMode: here the catalog's first); Codex's Plan is its

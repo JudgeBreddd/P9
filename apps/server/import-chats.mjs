@@ -17,7 +17,7 @@ const busy = { status: 409, error: 'import-busy' };
 // leaving: the chats "Remove" is taking out now; chat.mjs reads it, so those are not kept as deleted by the user.
 // unlearn(): what the memory took from imported chats that are gone goes too.
 // stopping: P9 is shutting down, so no further chat is started on.
-export function createImportChats({ db, ledger, projects, workspace, home, apart, projectHome, leaving, unlearn = () => {}, folderCheck, stopping = () => false, now = Date.now, open = openOldChats }) {
+export function createImportChats({ db, ledger, projects, workspace, home, apart, projectHome, leaving, unlearn = () => {}, folderCheck, outsideFolder, stopping = () => false, now = Date.now, open = openOldChats }) {
   const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   const add = db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project) VALUES (?, ?, ?, 'idle', ?, ?, ?)");
   const drop = db.prepare('DELETE FROM prefs WHERE key = ?');
@@ -48,12 +48,17 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   // One folder under two names (a link, a short name) is one place.
   async function look(reader) {
     const on = new Map();
-    for (const p of await projects.records()) if (typeof p.work?.folder === 'string') on.set(path.resolve(workspace, p.work.folder), p.id);
+    for (const p of await projects.records()) if (typeof p.work?.folder === 'string') on.set(path.resolve(workspace, p.work.folder), p);
     const { chats, left } = await reader.scan({ known: known(), projects: [...on.keys()], apart, now: now() });
     const places = new Map();
     for (const { folder } of chats) if (folder && !places.has(folder)) {
-      const at = stored(folder), project = on.get(path.resolve(workspace, at)) ?? null;
-      places.set(folder, [...places.values()].find((p) => p.at === at) ?? { at, folder, project, shut: !project && !await allowed(at), chats: 0 });
+      const at = stored(folder), saved = on.get(path.resolve(workspace, at));
+      const same = [...places.values()].find((p) => p.at === at);
+      if (same) { places.set(folder, same); continue; }
+      const outside = path.isAbsolute(at), expected = saved?.work.identity;
+      const grant = outside && expected ? await outsideFolder?.(at, expected) : null;
+      const shut = outside ? !grant : !saved && !await allowed(at);
+      places.set(folder, { at, folder, project: shut ? null : saved?.id ?? null, shut, grant, chats: 0 });
     }
     for (const chat of chats) if (chat.folder) places.get(chat.folder).chats += 1;
     return { chats, left, places };
@@ -78,7 +83,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   // One chat, whole or not at all. Its session is not made P9's own, so P9 never writes to the original: the first message
   // forks it. There is a session to fork only in the folder it started in (home: whether the chat has that one); any other
   // chat starts from its text. start: that folder, looked at again before the fork. said, used: an open window lists the chat from this event alone.
-  function copy(chat, turns, project, folder, home, shut) {
+  function copy(chat, turns, project, folder, home, shut, grant) {
     const said = turns.findLast((t) => t.role === 'user' && t.at)?.at ?? chat.first;
     const id = randomUUID(), events = [{ type: 'created', at: chat.first, data: { provider: chat.provider, title: chat.title, folder, ...(project && { project }), imported: true, said, used: chat.last ?? said } }];
     let at = chat.first, open = false;
@@ -100,6 +105,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     try {
       add.run(id, chat.provider, chat.title, chat.first, folder, project);
       made = ledger.bring(id, events);
+      if (grant) put.run('outside:' + id, JSON.stringify({ folder, identity: grant.identity }));
       put.run('imported:' + id, JSON.stringify({ session: chat.session, start: chat.start, folder: chat.folder, at: now(), last: made.last, ...(shut && { shut }) }));
       put.run('fork:' + id, JSON.stringify({ session: chat.session, imported: true, through: made.last, since: made.last, ...(home ? { start: folder } : { history: true }) }));
       db.exec('COMMIT');
@@ -107,16 +113,23 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     // The watcher learns which agent the chat has, so a turn sent in it later is counted under that agent.
     try { ledger.tap?.({ cursor: made.first, conversation: id, ...events[0] }); } catch {}
   }
+  async function find(reader) {
+    return { status: 200, ...told(await look(reader)) };
+  }
   async function bring(reader) {
     const seen = await look(reader), made = { chats: 0, failed: 0 }, starts = new Map(), joined = new Set();
     for (const chat of seen.chats) {
       if (stopping()) break;
       try {
         const turns = await reader.read(chat);
-        const place = chat.folder ? seen.places.get(chat.folder) : null, project = place && await projectOn(place), start = stored(chat.start);
-        if (!starts.has(start)) starts.set(start, await allowed(start));
+        const place = chat.folder ? seen.places.get(chat.folder) : null, start = stored(chat.start);
+        if (place?.grant && !await outsideFolder(place.at, place.grant.identity)) { place.shut = true; place.project = null; }
+        const project = place && await projectOn(place);
+        const grant = project && start === place.at && place.grant;
+        if (!starts.has(start) && !path.isAbsolute(start)) starts.set(start, await allowed(start));
+        const home = Boolean(grant || starts.get(start));
         if (has.get(chat.session).n) continue; // it came in another way meanwhile
-        copy(chat, turns, project, starts.get(start) ? start : '', starts.get(start), place?.shut && place.folder);
+        copy(chat, turns, project, home ? start : '', home, place?.shut && place.folder, grant);
         made.chats += 1;
         if (project) joined.add(project);
       } catch (error) { made.failed += 1; console.error('P9_IMPORT_FAILED', error?.code ?? error?.message); }
@@ -158,14 +171,14 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   }
 
   let running = false;
-  const alone = (work) => async () => {
+  const alone = (work) => async (...args) => {
     if (running) return busy;
     running = true;
-    try { return await work(); } finally { running = false; }
+    try { return await work(...args); } finally { running = false; }
   };
   const reading = (work) => alone(async () => {
     const reader = open({ home });
     try { return await work(reader); } finally { await reader.close(); }
   });
-  return { find: reading(async (reader) => ({ status: 200, ...told(await look(reader)) })), bring: reading(bring), remove: alone(remove) };
+  return { find: reading(find), bring: reading(bring), remove: alone(remove) };
 }

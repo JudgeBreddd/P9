@@ -45,7 +45,7 @@ function words(name, body) {
     return name + ' does not have the latest copy of ' + body.files.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') + '. Get the files there first, then send the chat again. The chat stays here.';
   }
   if (error === 'folder-missing') return name + ' has no folder ' + (body.folder || 'for this chat') + '. The chat stays here.';
-  if (error === 'outside-locked') return name + ' has the agent lock or File protection on, so it takes a chat only into its workspace, not ' + body.folder + '. The chat stays here.';
+  if (['outside-locked', 'folder-confirmation-required'].includes(error)) return 'Confirm the destination folder on ' + name + ' and send the chat again. The chat stays here.';
   if (error === 'moved-away') return 'This chat came here from ' + name + ', and a chat cannot go back. The chat stays here.';
   if (error === 'move-too-large' || error === 'body-too-large') return 'This chat is too large to move. The chat stays here.';
   return name + ' refused the chat (' + (error || 'no reason given') + '). The chat stays here.';
@@ -74,7 +74,7 @@ async function finish({ from, id, move, name, pause }) {
 
 // tell(phase, sent, total): for drawing only. signal: Cancel, checked between calls, so a chat the other machine has taken
 // is never cancelled half way.
-/** @param {{ from: Call, to: Call, id: string, target: { id: string, name: string }, tell?: (phase: string, sent: number, total: number) => void, signal?: AbortSignal, syncWait?: number, pause?: number }} o @returns {Promise<Outcome>} */
+/** @param {{ from: Call, to: Call, id: string, target: { id: string, name: string }, tell?: (phase: string, sent: number, total: number) => void, confirmFolder?: (folder: { folder: string, machine: string, wide: boolean, wideKind?: string | null }, signal?: AbortSignal) => Promise<boolean | 'pick-folder'>, signal?: AbortSignal, syncWait?: number, pause?: number }} o @returns {Promise<Outcome>} */
 export async function carry(o) {
   /** @type {ReturnType<typeof setInterval> | undefined} */
   let beat;
@@ -84,7 +84,7 @@ export async function carry(o) {
 }
 
 /** @param {Parameters<typeof carry>[0]} o @param {(move: string) => void} hold @returns {Promise<Outcome>} */
-async function carryOn({ from, to, id, target, tell = () => {}, signal, syncWait = SYNC_WAIT, pause = PAUSE }, hold) {
+async function carryOn({ from, to, id, target, tell = () => {}, confirmFolder, signal, syncWait = SYNC_WAIT, pause = PAUSE }, hold) {
   const name = target.name;
   // Before the chat is paused: both machines answer, both know these routes, and the other does not have the chat.
   tell('checking', 0, 0);
@@ -116,6 +116,21 @@ async function carryOn({ from, to, id, target, tell = () => {}, signal, syncWait
   const total = parts.transcript.bytes + parts.events.bytes;
   hold(move);
   const giveUp = (/** @type {string} */ message) => keepHere({ from, to, id, move, name, message, pause });
+
+  if (/^(?:[\\/]|[A-Za-z]:[\\/])/.test(manifest.folder ?? '')) {
+    const reviewed = await ask(to, 'moveLand', { id, ...manifest, folderReview: true, check: true }, pause, signal);
+    if (unanswered(reviewed) || signal?.aborted) return giveUp(signal?.aborted ? CANCELLED : 'Could not check the destination folder on ' + name + '.');
+    if (reviewed.status !== 200) return giveUp(words(name, reviewed.body));
+    if (reviewed.body.token) {
+      if (!manifest.bypassFolderReview) {
+        const answer = await confirmFolder?.(reviewed.body, signal);
+        if (answer === 'pick-folder') return giveUp('The chat stays here. Use Send to remote on desktop to choose a different destination folder.');
+        if (answer !== true) return giveUp(CANCELLED);
+      }
+      manifest.folder = reviewed.body.folder;
+      manifest.folderToken = reviewed.body.token;
+    } else if (!reviewed.body.already) return giveUp('Update P9 on ' + name + ' to confirm an outside folder, or use a workspace folder.');
+  }
 
   // The commit, and the same question before any piece goes out (check). Files still on their way there are waited for.
   const land = async (/** @type {boolean} */ check) => {

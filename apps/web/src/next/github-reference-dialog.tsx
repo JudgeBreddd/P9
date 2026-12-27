@@ -306,7 +306,7 @@ const WORK_WHY: Record<string, string> = {
   "pr-closed": "This pull request is closed.",
   "bad-branch": "Git does not accept this pull request's branch name.",
   "folder-exists": "A folder with that name is already beside the checkout. P9 leaves it alone.",
-  "folder-refused": "A chat may not start in that folder. Folders outside the workspace need Unrestricted mode.",
+  "folder-refused": "Choose a folder in this workspace or locate the project’s checkout again.",
   "github-reference-unavailable": "GitHub did not find this pull request.",
 }
 

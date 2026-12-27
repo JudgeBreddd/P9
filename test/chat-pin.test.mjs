@@ -8,7 +8,6 @@ import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs'
 
 test('O305: a pin is kept on the list row and logged; the unused-chats check leaves a pinned chat and its workers, and takes them once unpinned', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false }); // so open_chat below does not ask first
   const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
   const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
   const ended = async (id) => { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); };
@@ -18,7 +17,7 @@ test('O305: a pin is kept on the list row and logged; the unused-chats check lea
   const pin = (id, body) => call(instance, `/chat/${id}/pin`, 'POST', body);
 
   const kept = await make(), plain = await make();
-  const a = await agent(t, instance), parent = a.conversation, worker = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
+  const a = await agent(t, instance, { mode: 'Auto' }), parent = a.conversation, worker = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   const other = (await a.tool('open_chat', { text: 'hello', key: 'w2' })).chat; // #607 r2 #2: a second, unpinned worker
   await ended(parent); await ended(worker); await ended(other);
 

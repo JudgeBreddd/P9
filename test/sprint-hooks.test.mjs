@@ -30,9 +30,9 @@ async function replied(instance, id, start) {
   }
   throw new Error('no ' + start + ' reply from ' + id);
 }
-async function attach(t, instance, conversation) {
+async function attach(t, instance, conversation, after = 0) {
   let hit;
-  for (let i = 0; i < 150 && !hit; i += 1) { hit = (await events(instance, conversation)).find((e) => e.data?.content?.text?.startsWith('mcp:')); if (!hit) await new Promise((r) => setTimeout(r, 200)); }
+  for (let i = 0; i < 150 && !hit; i += 1) { hit = (await events(instance, conversation)).find((e) => e.cursor > after && e.data?.content?.text?.startsWith('mcp:')); if (!hit) await new Promise((r) => setTimeout(r, 200)); }
   assert.ok(hit, 'no mcp reply from ' + conversation);
   const [entry] = JSON.parse(hit.data.content.text.slice(4));
   const client = new Client({ name: 'p9-test', version: '1' });
@@ -181,15 +181,25 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
     await ran('before-start'); await during(); fs.rmSync(hold);
     const reply = await run; fs.rmSync(outFile); return reply;
   };
-  // The caller's mode narrowed while the script runs (the lock on and off again leaves a chat in Manual): the lead's
-  // row asks for Auto, now wider than its caller, so nothing is recorded or made.
-  await call(instance, `/chat/${asker}/prompt`, 'POST', { text: 'config', mode: 'Auto' }); await replied(instance, asker, 'config:'); // the lock above left it in Manual
+  // The caller's mode narrows while the script runs: the lead's row is now wider, so nothing is recorded or made.
+  const setMode = async (mode, id) => {
+    const before = (await events(instance, asker)).at(-1)?.cursor ?? 0;
+    const changed = await call(instance, `/chat/${asker}/prompt`, 'POST', { text: 'config', mode });
+    assert.equal(changed.status, 202, JSON.stringify(changed.body));
+    await eventually(async () => {
+      const list = (await events(instance, asker)).filter((e) => e.cursor > before);
+      const change = list.find((e) => e.type === 'mode' && e.data.mode === id);
+      return change && list.some((e) => e.type === 'turn-end' && e.cursor > change.cursor);
+    }, mode + ' turn ends');
+  };
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [{ ...lead, mode: 'Auto' }] }));
-  got = await heldStart(async () => { for (const on of [true, false]) assert.equal((await call(instance, '/agent-lock', 'POST', { on })).status, 200); });
-  assert.deepEqual([got.error, got.role, got.field], ['role-refused', 'lead', 'mode'], JSON.stringify(got)); assert.match(got.detail, /never wider than you: your mode is Manual/);
+  got = await heldStart(() => setMode('Manual', 'default'));
+  assert.deepEqual([got.error, got.role, got.field], ['role-refused', 'lead', 'mode'], JSON.stringify(got));
+  assert.match(got.detail, /never wider than you: your mode is Manual/);
   assert.equal((await page()).started, undefined, 'a start wider than its caller left an approval record');
   assert.equal((await rows(instance)).length, before + 1, 'a start wider than its caller made a chat');
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [lead] }));
+  await setMode('Auto', 'auto');
   // One worker running under the asker (no Workers per chat to lower any more: the later counts expect it).
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const kid = await A.tool('open_chat', { text: 'x', title: 'Kid', key: 'kid' }); assert.ok(kid.chat, JSON.stringify(kid));
@@ -267,9 +277,19 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
   assert.equal((await L.tool('send_chat', { chat: made.chat, text: 'mcp' })).error, undefined);
   const W = await attach(t, instance, made.chat);
   await eventually(async () => (await turns()) >= 2, 'the worker\'s second turn');
-  await L.tool('send_chat', { chat: made.chat, text: 'late' }); // the fake agent's long turn: ready is called inside a turn
   const head = g(made.folder, 'rev-parse', 'HEAD');
-  const ready = await W.tool('ready', { commit: head, results: [{ check: 'check', result: 'passed' }], weakest: 'not live' });
+  const sentToPlan = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'late', mode: 'Plan' });
+  assert.equal(sentToPlan.status, 202, JSON.stringify(sentToPlan.body));
+  await eventually(async () => (await events(instance, made.chat)).some((e) => e.type === 'mode' && e.data.mode === 'plan'), 'Plan took effect');
+  const refusedReady = await W.tool('ready', { commit: head, results: [{ check: 'check', result: 'passed' }], weakest: 'not live' });
+  assert.equal(refusedReady.error, 'read-only', JSON.stringify(refusedReady));
+  assert.ok(!out().some((r) => r.point === 'before-ready'), 'the Plan call did not start the script');
+  assert.equal((await call(instance, `/chat/${made.chat}/stop`, 'POST')).status, 200);
+  const stoppedAt = (await events(instance, made.chat)).at(-1).cursor;
+  const sentToWork = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'mcp', mode: 'Manual' });
+  assert.equal(sentToWork.status, 202, JSON.stringify(sentToWork.body));
+  const resumed = await attach(t, instance, made.chat, stoppedAt);
+  const ready = await resumed.tool('ready', { commit: head, results: [{ check: 'check', result: 'passed' }], weakest: 'not live' });
   assert.ok(ready.ready, JSON.stringify(ready));
   const br = await ran('before-ready');
   assert.deepEqual([br.script.name, br.blocking, br.subject.chat, br.subject.key, br.subject.item, br.subject.commit], ['rdy', false, made.chat, 'w1', 'B4', head]);
@@ -444,8 +464,9 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', () => { fs.ap
   assert.equal((await call(instance, '/agent-lock', 'POST', { on: false })).status, 200);
   assert.deepEqual((await call(instance, '/sprint-scripts')).body.library.map((x) => x.name), ['mine']); assert.deepEqual(B.file(), [kept]);
   assert.equal(manual().length, 2, 'a locked run ran'); assert.equal(await asks(B.chat), 3, 'a locked run asked');
-  // Unrestricted mode (the user turned the asks off): the approved script runs with no question; the refusal stays.
-  assert.equal((await call(instance, '/file-protection', 'POST', { on: false })).status, 200);
+  // Bypass: the approved script runs with no question; the refusal stays.
+  assert.equal((await call(instance, `/chat/${B.chat}/prompt`, 'POST', { text: 'config', mode: 'Bypass permissions' })).status, 202);
+  await eventually(async () => (await events(instance, B.chat)).filter((e) => e.type === 'mode').at(-1)?.data.mode === 'bypassPermissions', 'Bypass mode');
   got = await B.tool('run_sprint_script', { name: 'notify', sprint: B.sprint });
   assert.deepEqual([got.exit, manual().length, await asks(B.chat)], [0, 3, 3], JSON.stringify(got));
   assert.equal((await B.tool('run_sprint_script', { name: 'mine', sprint: B.sprint })).error, 'script-not-approved');

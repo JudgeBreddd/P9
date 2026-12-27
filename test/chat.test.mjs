@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile, readFile, readdir, mkdir, chmod, unlink, symlink, rename, truncate, utimes, rm, stat, mkdtemp } from 'node:fs/promises';
+import { writeFile, readFile, readdir, mkdir, chmod, unlink, symlink, rename, truncate, utimes, rm, stat, mkdtemp, realpath } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, readFileSync } from 'node:fs';
@@ -1646,15 +1646,15 @@ for (const provider of ['claude', 'codex']) {
   });
 }
 
-// v0.1.6 U4 (threat model row 24): in Unrestricted mode (agent lock off and File protection off) a new chat may start in any
-// folder, by its absolute path; off, that path is refused as before, and a chat made in one is refused at its next start.
-test('U4: a chat starts in a folder outside the workspace only in Unrestricted mode', async (t) => {
+// O787: the owner approves an exact outside folder, independently of File protection.
+test('U4: an approved outside folder works with File protection on', async (t) => {
   const instance = await start(t);
   const outside = path.join(instance.directory, 'elsewhere');
   await mkdir(outside);
-  assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', folder: outside })).status, 400, 'mode off: refused as before');
-  assert.equal((await call(instance, '/files/folders?path=')).status, 403, 'mode off: no walk past the workspace');
+  assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', folder: outside })).status, 400, 'an unconfirmed folder is refused');
   assert.equal(JSON.parse((await call(instance, '/file-protection', 'POST', { on: false })).text).on, false);
+  assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', folder: outside })).status, 400, 'turning off File protection supplies no approval');
+  await call(instance, '/file-protection', 'POST', { on: true });
   // The picker's walk (click in and out of folders): '' is the workspace, '..' is its parent, folders only.
   await writeFile(path.join(instance.directory, 'loose.txt'), 'x');
   const home = await json(call(instance, '/files/folders?path='));
@@ -1673,9 +1673,15 @@ test('U4: a chat starts in a folder outside the workspace only in Unrestricted m
     assert.deepEqual([r.status, r.body.error], [400, 'folder-unavailable'], folder); // the window's folder advice keys on this code
   }
   assert.equal((await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: 7 }))).body.error, 'request-refused', 'a malformed folder is not folder advice');
-  // Typed with a trailing slash (it was refused with "Chat create: request-refused"): the same folder.
-  assert.equal((await call(instance, '/chat', 'POST', { provider: 'claude', folder: outside + '/' })).status, 201, 'trailing slash');
-  const made = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: outside }));
+  // The check and approval accept a trailing slash as the same exact folder.
+  const replaces = await create(instance);
+  const place = { path: outside + '/', chat: replaces };
+  const checked = await json(call(instance, '/chat-folder', 'POST', { ...place, check: true }));
+  assert.equal(checked.status, 200, checked.text);
+  assert.equal(checked.body.folder, await realpath(outside));
+  assert.equal(checked.body.bypass, false);
+  assert.equal((await call(instance, '/chat-folder', 'POST', { ...place, token: checked.body.token })).status, 200);
+  const made = await json(call(instance, '/chat', 'POST', { provider: 'claude', folder: checked.body.folder, replaces }));
   assert.equal(made.status, 201, made.text);
   const id = made.body.conversation;
   assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'cwd' })).status, 202);
@@ -1683,9 +1689,12 @@ test('U4: a chat starts in a folder outside the workspace only in Unrestricted m
   assert.equal(hit.hit.data.content.text, 'cwd:new:' + outside);
   await until(instance, (e) => e.type === 'turn-end' && e.conversation === id, hit.cursor - 1);
   assert.equal((await call(instance, `/chat/${id}/stop`, 'POST')).status, 200);
+  await call(instance, '/file-protection', 'POST', { on: false });
   await call(instance, '/file-protection', 'POST', { on: true });
-  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'cwd' })).status, 502, 'mode off again: refused at start');
-  console.log('PASS U4: outside folder 400 with the mode off; with it on, 3 bad folders 400 and the agent starts in it; off again, refused at start');
+  const after = (await json(call(instance, '/chat/events?after=0'))).body.cursor;
+  assert.equal((await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'cwd' })).status, 202, 'the saved consent survives changing File protection');
+  const resumed = await until(instance, said(id, 'cwd:'), after);
+  assert.equal(resumed.hit.data.content.text, 'cwd:resume:' + outside);
 });
 
 // O32: a chat on a model, effort and mode other than the agent's own defaults is resumed on them after a restart (the Claude
@@ -1815,7 +1824,7 @@ test('O134 gauge: list_chats skips a stored helper config and still shows a chat
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const lead = await create(instance);
-  assert.equal((await call(instance, `/chat/${lead}/prompt`, 'POST', { text: 'mcp' })).status, 202);
+  assert.equal((await call(instance, `/chat/${lead}/prompt`, 'POST', { text: 'mcp', mode: 'Auto' })).status, 202);
   const [entry] = JSON.parse((await until(instance, said(lead, 'mcp:'))).hit.data.content.text.slice(4));
   const client = new Client({ name: 'p9-test', version: '1' });
   await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
