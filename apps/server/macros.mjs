@@ -14,7 +14,7 @@ import { hasUserManager } from './process-tree.mjs';
 import { canonKey, previewUrl } from '../../packages/protocol/index.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export const LIMITS = { macros: 50, text: 100000, live: 8, lines: 40, tail: 4000 };
+export const LIMITS = { macros: 50, text: 100000, live: 8, lines: 40, tail: 4000, jobRuns: 20 };
 // A command's first line "#!<interpreter> [one argument]", as the kernel reads it: the run starts that interpreter on the
 // saved script, so a pasted Python or Bash script runs as it is. null when the command has none.
 export const shebang = (command) => {
@@ -224,9 +224,17 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   // note O282 hooks, rule 1).
   if (!db.prepare('PRAGMA table_info(macro_runs)').all().some((c) => c.name === 'epoch')) db.exec('ALTER TABLE macro_runs ADD COLUMN epoch INTEGER');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS macro_runs_settle ON macro_runs (chat, epoch) WHERE epoch IS NOT NULL');
+  // A scheduled job's run has no chat: its chat column is 'job:<schedule id>'. due: the time it was set for; until:
+  // when it is stopped if it is still going. A run that never started (its macro was changed, the last one still going) is a row too, with why.
+  for (const name of ['due', 'until']) if (!db.prepare('PRAGMA table_info(macro_runs)').all().some((c) => c.name === name)) db.exec(`ALTER TABLE macro_runs ADD COLUMN ${name} INTEGER`);
+  const isJob = (chat) => chat.startsWith('job:');
+  let jobEnded = null; const early = []; // runs that ended before the jobs were there to hear of it (a daemon's start)
+  // A job keeps its newest runs only; one still going is never dropped. A skipped time is no run: it goes with the run it waited for.
+  const trim = (chat) => db.prepare(`DELETE FROM macro_runs WHERE chat = ?1 AND state NOT IN ('starting', 'running', 'ending')
+    AND (ended, rowid) < (SELECT ended, rowid FROM macro_runs WHERE chat = ?1 AND state <> 'skipped' ORDER BY ended IS NULL DESC, ended DESC, rowid DESC LIMIT 1 OFFSET ${LIMITS.jobRuns - 1})`).run(chat);
   const get = (id) => db.prepare('SELECT * FROM macro_runs WHERE id = ?').get(id);
   const liveRows = () => db.prepare("SELECT * FROM macro_runs WHERE state IN ('starting', 'running', 'ending')").all();
-  const view = ({ session: _, pane: __, ...run }) => run;
+  const view = ({ session: _, pane: __, due, until, ...run }) => ({ ...run, ...(due != null && { due }), ...(until != null && { until }) });
   const UNREAD = '(output could not be read)';
   // One conditional step into ending, with why (stop, exit, launch or lost) and, for an exit, its code and tail. false:
   // another path got there first, and the caller settles anyway.
@@ -297,9 +305,9 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   function finish(id) {
     const before = get(id);
     if (before?.state !== 'ending') return before;
-    const state = before.why === 'exit' ? (before.code === 0 ? 'exited' : 'failed') : { stop: 'stopped', launch: 'failed', lost: 'lost' }[before.why];
+    const state = before.why === 'exit' ? (before.code === 0 ? 'exited' : 'failed') : { stop: 'stopped', time: 'stopped', launch: 'failed', lost: 'lost' }[before.why];
     let run, parked = null;
-    link.flush?.(before.chat); // the chat's held text is written first, so a rollback here cannot take it along
+    if (!isJob(before.chat)) link.flush?.(before.chat); // the chat's held text is written first, so a rollback here cannot take it along
     db.exec('BEGIN');
     try {
       db.prepare("UPDATE macro_runs SET state = ?, ended = ? WHERE id = ? AND state = 'ending'").run(state, Date.now(), id);
@@ -313,8 +321,24 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     misses.delete(id);
     if (scripts) rm(path.join(scripts, id), { force: true }).catch(() => {});
     if (!run.deleted) { link.publish(run.chat, 'macro'); parked?.(); }
+    if (isJob(run.chat)) { trim(run.chat); const { deleted: _, ...ended } = run; if (jobEnded) jobEnded(view(ended)); else early.push(view(ended)); }
     return get(id);
   }
+  // A stopped job's command may take its time to end (up to 5 s, then it is killed): its run has ended only once the step
+  // that ends it is gone too, so the next run never works beside it. One wait a run: the poll and a Stop share it.
+  // ponytail: the poll waits with it, so another run's end can show that much later; at most 8 s.
+  const leaving = new Map();
+  const running = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  async function killJob(row) {
+    const [session, pid] = row.pane ? (await tmux(['display-message', '-p', '-t', row.pane, '#{session_name} #{pane_pid}']).catch(() => ({ stdout: '' }))).stdout.trim().split(' ') : [];
+    await kill(row);
+    if (session === row.session && Number(pid) > 1) for (let i = 0; i < 80 && running(Number(pid)); i += 1) await new Promise((done) => setTimeout(done, 100));
+  }
+  const leave = (row) => {
+    if (proc || !isJob(row.chat) || row.why === 'exit') return kill(row);
+    if (!leaving.has(row.id)) leaving.set(row.id, killJob(row).finally(() => leaving.delete(row.id)));
+    return leaving.get(row.id);
+  };
   // Kill the session, confirm it is gone, then finish. A dead pane with no exit recorded yet (a failed run stopped
   // within a poll of its exit) records its code and tail first, so it still ends failed with its note.
   async function settle(id) {
@@ -324,10 +348,12 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       const pane = paneOf(await panes(), row); // a failed read throws: the row stays ending and the next try still sees the exit
       if (pane?.exited) db.prepare("UPDATE macro_runs SET why = 'exit', code = ?, tail = ? WHERE id = ? AND state = 'ending' AND why <> 'exit'")
         .run(pane.code, await capture(row).catch(() => UNREAD), id);
+      // A job's run stopped by the person or its time limit has no card to look at: the end of its output is kept.
+      else if (pane && !proc && isJob(row.chat)) db.prepare("UPDATE macro_runs SET tail = ? WHERE id = ? AND state = 'ending' AND tail IS NULL").run(await capture(row).catch(() => UNREAD), id);
     }
-    const out = await kill(row);
+    const out = await leave(row);
     // proc has no terminal to watch, so a stopped run keeps the end of its output too, read once it has ended: its only Output.
-    if (proc && row.why === 'stop' && typeof out === 'string') db.prepare("UPDATE macro_runs SET tail = ? WHERE id = ? AND state = 'ending' AND tail IS NULL").run(cut(out), id);
+    if (proc && ['stop', 'time'].includes(row.why) && typeof out === 'string') db.prepare("UPDATE macro_runs SET tail = ? WHERE id = ? AND state = 'ending' AND tail IS NULL").run(cut(out), id);
     return finish(id);
   }
 
@@ -344,8 +370,10 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     if (row.state === 'running') {
       const pane = paneOf(now, row);
       // B3: a run whose chat was deleted is stopped, except that chat's settle run, which has settleMs to clean up.
-      if (pane && !pane.dead && (link.row(row.chat) || (row.trigger === 'settle' && Date.now() - row.started < settleMs))) return;
-      if (pane && !pane.exited) toEnding(row.id, 'running', 'stop');
+      // A job's run has no chat: it goes on until its time limit.
+      const late = isJob(row.chat) && Date.now() >= row.until;
+      if (pane && !pane.dead && (isJob(row.chat) ? !late : link.row(row.chat) || (row.trigger === 'settle' && Date.now() - row.started < settleMs))) return;
+      if (pane && !pane.exited) toEnding(row.id, 'running', late ? 'time' : 'stop');
       else if (pane && !pane.dead) return; // exited, its status not read yet: the next poll has it
       else if (!pane) toEnding(row.id, 'running', 'lost');
       else {
@@ -397,9 +425,11 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   // the daemon's shutdown (#648 r1c 2).
   // check: run_macro's, asked at the claim: why the agent may no longer run it (409), or null.
   // inputs: one string per entry of the macro's args (a click, key, phone or agent run); none for a macro without them.
-  async function run(chat, mid, trigger, rev, hook, check, inputs) {
+  // job: { project, minutes, due }, a scheduled job's run (script-jobs.mjs): chat is 'job:<schedule id>', it runs in the
+  // project's work folder, and check is told whether the entry is the one P9 last saved (trusted). again: try it once more soon.
+  async function run(chat, mid, trigger, rev, hook, check, inputs, job) {
     const release = lifecycle.begin();
-    if (!release) return refused(503, lifecycle.refusal());
+    if (!release) return { ...refused(503, lifecycle.refusal()), ...(job && { again: true }) };
     let unlock = null;
     try {
       if (proc) await ready();
@@ -409,12 +439,12 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
         // Only a server P9's unit owns (no user manager or a failed query is not active): tmux would otherwise start one of its own.
         if (await serverState().catch(() => 'query-failed') !== 'active') return refused(503, 'macros-need-tmux');
       }
-      const at = link.row(chat) ?? hook?.at;
+      const at = job ? { project: job.project } : link.row(chat) ?? hook?.at;
       if (!at) return refused(404, 'unknown-conversation');
       if (['moving', 'moved'].includes(at.state)) return refused(409, 'chat-moving');
       if (!at.project || !home) return refused(409, 'no-project');
       unlock = link.lock(at.project); // nothing awaited since the read above
-      if (!unlock) return refused(409, 'chat-changed');
+      if (!unlock) return { ...refused(409, 'chat-changed'), ...(job && { again: true }) };
       // A damaged file's valid entries still run. Two entries with one id (a hand edit): the one whose rev was shown.
       const same = (await read(at.project)).macros.filter((m) => m.id === mid), macro = same.find((m) => revOf(m) === rev);
       if (!same.length) return refused(404, 'unknown-macro');
@@ -427,22 +457,23 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       let cwd, folder;
       // Only a deleted chat's settle (its row gone, the snapshot standing in) may fall back to the project folder; a chat that
       // still exists runs in its own folder or not at all (#648 r1 9).
-      try { [cwd, folder] = await Promise.all([link.cwd(at).catch((error) => { if (!hook?.at || link.row(chat)) throw error; return null; }), link.projectFolder(at.project)]); } catch { return refused(409, 'folder-unavailable'); }
+      try { [cwd, folder] = await Promise.all([job ? null : link.cwd(at).catch((error) => { if (!hook?.at || link.row(chat)) throw error; return null; }), link.projectFolder(at.project)]); } catch { return refused(409, 'folder-unavailable'); }
       if (!(cwd ??= folder)) return refused(409, 'folder-unavailable');
       // The entry as the file holds it now: a hand edit during the lookups runs nothing (the trust hash would not see it).
       const fresh = await read(at.project).catch(() => null);
       if (!fresh?.macros.some((m) => m.id === mid && revOf(m) === rev)) return refused(409, 'macro-changed');
       // Nothing is awaited from here to tx1. A chat deleted, moved or given another folder meanwhile is refused.
-      const now = link.row(chat) ?? hook?.at;
+      const now = job ? at : link.row(chat) ?? hook?.at;
       if (!now || now.project !== at.project || now.folder !== at.folder || ['moving', 'moved'].includes(now.state)) return refused(409, 'chat-changed');
       stillAuthorized();
-      const no = check?.({ cwd, folder });
-      if (no) return refused(409, no);
       const kept = hashes(at.project)[mid];
+      const no = check?.({ cwd, folder, trusted: kept === rev });
+      if (no) return refused(409, no);
       if ((hook || approved) && kept !== rev) return refused(409, hook && kept === undefined ? 'untrusted' : 'macro-changed');
       if (hook && link.closing()) return refused(503, 'shutting-down');
       if (hook && Object.entries(hook.gen).some(([k, v]) => link.gen(chat)[k] !== v)) return refused(409, 'lifecycle-changed');
-      const live = db.prepare("SELECT state FROM macro_runs WHERE chat = ? AND macro = ? AND state IN ('starting', 'running', 'ending')").get(chat, mid);
+      // A job runs one at a time, whichever macro it was set to before.
+      const live = db.prepare("SELECT state FROM macro_runs WHERE chat = ?1 AND (?3 OR macro = ?2) AND state IN ('starting', 'running', 'ending')").get(chat, mid, job ? 1 : 0);
       if (live) return { status: 409, error: live.state, ...(trigger === 'key' && { quiet: true }) };
       if (liveRows().length >= LIMITS.live) return refused(429, 'too-many-runs');
       // The command runs from its script file (writeScript), as the pane's own process, never typed: "$SHELL <file>", or the
@@ -457,12 +488,18 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       // The program, its file and the inputs ($1.. and "$@"; fish's $argv; Python's sys.argv[1:]) are each an octal-escaped
       // tmux argument the /bin/sh step decodes into its own word: no input is ever shell text.
       const sh = 'cd "$P9_CHAT_FOLDER" || exit 1\nn=$#\nwhile [ "$n" -gt 0 ]; do v=$(printf \'%bx\' "$1"); set -- "$@" "${v%x}"; shift; n=$((n-1)); done\nexec "$@"';
+      // A job's command has no one to type for it: it runs in a session of its own with no terminal to ask on and nothing on its
+      // standard input, so sudo and the like fail at once instead of waiting. The sh step stays as the pane's process: it
+      // ends the command's whole group when the run is stopped (HUP) and whatever the command left running when it ends.
+      // (dash's kill takes no "--" after a signal.) A HUP that comes before setsid has made the group ends the process itself.
+      const alone = sh.replace(/exec "\$@"$/, () => 'c=\nover() { kill -TERM "-$c" 2>/dev/null; i=0; while kill -0 "-$c" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i+1)); done; kill -KILL "-$c" 2>/dev/null; }\n'
+        + 'trap \'trap "" HUP TERM; [ -n "$c" ] && { kill -0 "-$c" 2>/dev/null || kill -TERM "$c" 2>/dev/null; over; }; exit 143\' HUP TERM\nsetsid "$@" </dev/null &\nc=$!\nwait "$c"; code=$?\nover\nexit "$code"');
       const args = proc ? null : ['-N', 'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', session, '-c', tmuxPath(cwd), ...Object.entries(env).flatMap(([k, v]) => ['-e', k + '=' + v]),
-        '--', '/bin/sh', '-c', sh, 'p9-macro', ...[...(bang ?? [childEnv().SHELL || '/bin/sh']), file, ...values].map(octal), ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
+        '--', '/bin/sh', '-c', job ? alone : sh, 'p9-macro', ...[...(bang ?? [childEnv().SHELL || '/bin/sh']), file, ...values].map(octal), ';', 'set-option', '-t', '=' + session + ':', 'remain-on-exit', 'on'];
       if (args?.some((arg) => arg !== ';' && arg.endsWith(';'))) return refused(409, 'unsafe-folder');
       try {
-        db.prepare("INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, session, started, epoch) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?)")
-          .run(id, chat, at.project, mid, macro.name, macro.command, trigger, session, Date.now(), hook?.epoch ?? null);
+        db.prepare("INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, session, started, epoch, due, until) VALUES (?, ?, ?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?)")
+          .run(id, chat, at.project, mid, macro.name, macro.command, trigger, session, Date.now(), hook?.epoch ?? null, job?.due ?? null, job ? Date.now() + job.minutes * 60_000 : null);
       } catch (error) { if (/macro_runs\.epoch/.test(error.message)) return refused(409, 'hook-fired'); throw error; } // claimed already
       unlock();
       launching.add(id);
@@ -483,7 +520,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       } catch { return refused(500, 'macro-start-failed'); } // a write failed: the row stays starting, the poll or Stop ends it
       finally { launching.delete(id); }
       const started = get(id);
-      try { put('macro-last:' + at.project, mid); } catch {} // the card's split button; a failed write only forgets it
+      if (!job) try { put('macro-last:' + at.project, mid); } catch {} // the card's split button; a failed write only forgets it
       if (link.row(chat)) try { link.record(chat, 'macro', { run: view(started) }); link.publish(chat, 'macro'); } catch {} // the card's own; its end is the one kept
       return { status: 201, run: view(started) };
     } finally { unlock?.(); release(); }
@@ -544,6 +581,27 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     runOf: (id) => { const row = get(id); return row ? view(row) : null; },
     stop,
     hooks,
+    // Scheduled jobs (script-jobs.mjs). ended: told of every job run's end. note: a run that never started, kept in the
+    // job's list. runs: newest first, output included. last: the one still going, whatever was noted since, else the newest that is no skipped time. stop: its live run, if any. drop: a removed job's rows.
+    jobs: {
+      ended: (fn) => { jobEnded = fn; for (const run of early.splice(0)) fn(run); },
+      note: (id, project, macro, trigger, state, why, due) => {
+        const now = Date.now(), run = randomUUID();
+        // The times one run made P9 skip are one row, counted in code, so a long run of a frequent job stays in sight.
+        if (state === 'skipped' && db.prepare(`UPDATE macro_runs SET code = COALESCE(code, 1) + 1, ended = ?2, due = ?3
+          WHERE state = 'skipped' AND rowid = (SELECT MAX(rowid) FROM macro_runs WHERE chat = ?1)`).run('job:' + id, now, due ?? null).changes) return;
+        db.prepare('INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, why, session, started, ended, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(run, 'job:' + id, project, macro.id, macro.name, macro.command, trigger, state, why, 'p9m-' + run, now, now, due ?? null);
+        trim('job:' + id);
+      },
+      runs: (id) => db.prepare('SELECT * FROM macro_runs WHERE chat = ? ORDER BY started DESC, rowid DESC').all('job:' + id).map(view),
+      last: (id) => { const row = db.prepare('SELECT id, state, why, code, started, ended, due FROM macro_runs WHERE chat = ? AND state <> \'skipped\' ORDER BY ended IS NULL DESC, ended DESC, rowid DESC LIMIT 1').get('job:' + id); return row ?? null; },
+      stop: async (id) => {
+        const live = liveRows().find((row) => row.chat === 'job:' + id);
+        return live ? stop(live.chat, live.macro, live.id) : { status: 200, run: null };
+      },
+      drop: (id) => db.prepare("DELETE FROM macro_runs WHERE chat = ? AND state NOT IN ('starting', 'running', 'ending')").run('job:' + id),
+    },
     // refused: why no command can run here, known without starting anything (no tmux, or no user manager, so P9's
     // tmux unit cannot be asked; never with proc). saved: runs are proc's, whose output is shown once they end. A unit that is down is learned from a run's 503. goal: the chat's goal line (the card's).
     // Every live run and the newest run of each macro (#645 B9: a row limit never hides a run that still runs).

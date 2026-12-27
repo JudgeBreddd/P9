@@ -145,9 +145,9 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
   )
 }
 
-export function Pick({ label, value, choices, off, change }: { label: string; value: string; choices: [string, string][]; off: boolean; change: (v: string) => void }) {
+export function Pick({ label, value, choices, off, change }: { label: string; value: string; choices: [string, React.ReactNode][]; off: boolean; change: (v: string) => void }) {
   // A saved value no longer offered (a model the agent dropped) is still shown, as the old screen does.
-  const all = value && !choices.some(([v]) => v === value) ? [...choices, [value, value] as [string, string]] : choices
+  const all = value && !choices.some(([v]) => v === value) ? [...choices, [value, value] as [string, React.ReactNode]] : choices
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" size="sm" aria-label={label} data-value={value} disabled={off} className="max-w-48 justify-between" />}>

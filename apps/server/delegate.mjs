@@ -22,6 +22,7 @@ import { decide } from './carry.mjs';
 import { usageReport, noRoom } from './limits.mjs';
 import { TIER, AUTO, modeTier, modesIn, modeUnder, CATALOG, AGENT_IDS, SHORT, GOALS, PROFILE_AGENT, FRONT_NAME, PROVIDER_RULE, agentKey } from './agents.mjs';
 import { EVERY_MAX, SCHEDULES_MAX, SCHEDULE_TEXT_MAX, createSchedules } from './schedules.mjs';
+import { createScriptJobs } from './script-jobs.mjs';
 import { MAX_FILE, SENT, hashOf, notesLine, planItems } from './sprint-files.mjs';
 import { BLOCKING, EVERY_MAX as SCRIPT_EVERY_MAX, EVERY_MIN as SCRIPT_EVERY_MIN, POINTS, REPORTED as SCRIPT_REPORTED, createHooks, parse as parseScripts, said as scriptSaid } from './sprint-hooks.mjs';
 
@@ -117,9 +118,9 @@ export const DELEGATE_TOOLS = (input) => {
     input({ askId: { type: 'string' }, choice: { type: 'string', maxLength: CHOICE_MAX }, why: { type: 'string', maxLength: WHY_MAX } }, ['askId', 'choice'])],
     ['withdraw_ask', 'Withdraw one of your open Asks, or one of a chat you started (list_chats lists them on its row, asks: id and question), once its answer is no longer needed: it leaves the user\'s list, and that chat is told. '
       + 'One already answered or withdrawn returns ask-closed.', input({ askId: { type: 'string' } }, ['askId'])],
-    ['list_schedules', 'The prompts you scheduled (by: agent), then the ones the user scheduled on this chat (by: you), each soonest first: id, chat, text, once or every minutes, next run, paused, and the last run\'s result.', input({})],
-    ['pause_schedule', 'Pause one of your scheduled prompts, or one the user scheduled on this chat, by id. Only the user resumes or removes theirs.', input({ id: { type: 'string' } }, ['id'])],
-    ['remove_schedule', 'Delete one of your scheduled prompts by id.', input({ id: { type: 'string' } }, ['id'])],
+    ['list_schedules', 'The prompts you scheduled (by: agent), then the ones the user scheduled on this chat (by: you), each soonest first: id, chat, text, once or every minutes, next run, paused, and the last run\'s result. macros: the macros you put on a schedule (schedule_macro), each with its last run.', input({})],
+    ['pause_schedule', 'Pause one of your scheduled prompts or macros, or one the user scheduled on this chat, by id. Only the user resumes or removes theirs.', input({ id: { type: 'string' } }, ['id'])],
+    ['remove_schedule', 'Delete one of your scheduled prompts or macros by id; a macro still running is stopped.', input({ id: { type: 'string' } }, ['id'])],
     ['set_rules', 'Replace your sprint rules: one text, at most ' + MAX_RULES + ' characters, that P9 sends along with every message you send a chat you started, so a worker '
       + 'keeps them through a long task. Until you set them, P9 sends its own short default (state the folder and branch first, wait for what you started, end with pass or fail). '
       + 'An empty text sends none. Without rules, it returns the text in force and changes nothing.',
@@ -259,7 +260,7 @@ const ghPr = (repo, number) => git('gh', ['api', `repos/${repo}/pulls/${number}`
 // P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
 export const PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
-export function createDelegate({ chat, allowed, usage, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
+export function createDelegate({ chat, allowed, usage, macros = null, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
   const readyTurns = new Map();
   let far = null; // child chats on linked machines (link-chats.mjs), made last: it uses what is below
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
@@ -1303,8 +1304,8 @@ export function createDelegate({ chat, allowed, usage, github = null, links = nu
   // as P9's: no agent lock or worker place, as when they press Send; a closed sprint's or archived chat gets none.
   // JOBS: the person's scheduled jobs (on the Library page), set in no chat: each run is a new chat, set up in full.
   const USER = 'user:', JOBS = 'jobs:';
-  const schedules = chat.db ? createSchedules({ db: chat.db, wait: (s) => s.owner !== JOBS && Boolean(asleep(s.chat)?.again || (!s.owner.startsWith(USER) && asleep(s.owner)?.again)), fire: async (s) => {
-    if (s.owner === JOBS) return startRun(s);
+  const schedules = chat.db ? createSchedules({ db: chat.db, wait: (s) => s.owner !== JOBS && Boolean(asleep(s.chat)?.again || (!s.owner.startsWith(USER) && asleep(s.owner)?.again)), fire: async (s, byHand) => {
+    if (s.owner === JOBS) return s.script ? scriptJobs.fire(s, byHand) : startRun(s);
     if (s.owner.startsWith(USER)) {
       const stop = asleep(s.chat) ?? (shelved(s.chat) ? SHELVED : null);
       if (stop) return stop;
@@ -1322,6 +1323,8 @@ export function createDelegate({ chat, allowed, usage, github = null, links = nu
     const sent = await chat.prompt(s.owner, { text: '[P9: your scheduled prompt ' + s.id + ' (list_schedules). It is not a message from the user.]\n\n' + s.text, when: 'queue' }, undefined, 'p9').finally(() => place?.release());
     return sent.status === 202 || sent.status === 200 ? { sent: sent.when === 'pause' ? 'kept for the sprint\'s resume' : true } : { error: sent.error ?? 'refused' };
   } }) : null;
+  // The jobs that run a macro instead (script-jobs.mjs; SECURITY.md § Scheduled macros).
+  const scriptJobs = schedules && createScriptJobs({ chat, macros, schedules: () => schedules });
   // A schedule with start makes a new chat at each run, as New chat does: same project, the agent's saved Default model
   // and effort (lists' mark), the mode picked for it or else Settings > New chats start in; the prompt goes as the person's own.
   async function startRun(s) {
@@ -1421,14 +1424,66 @@ export function createDelegate({ chat, allowed, usage, github = null, links = nu
   const jobStart = (st) => st && typeof st === 'object' && !Array.isArray(st) && !Object.keys(st).some((k) => !['provider', 'mode', 'model', 'effort', 'project'].includes(k))
     && chat.modeNames(st.provider).length && (st.mode === undefined || runsIn(st.provider, st.mode) !== undefined)
     && ['model', 'effort', 'project'].every((k) => st[k] === undefined || word(st[k]));
+  // One with a script runs a command macro: the same times, or days and a clock time, named after its macro. A job
+  // keeps its kind. Saving script is the person's approval of the macro as its rev names it.
+  const jobRow = (sid) => { const row = typeof sid === 'string' && schedules.row(sid); return row && row.owner === JOBS ? row : null; };
+  const allJobs = () => schedules.list(JOBS).map(scriptJobs.listed);
+  const NO_JOB = { error: 'schedule-not-found' };
+  async function saveScript(args, old, how) {
+    const { script, ...rest } = args, made = script === undefined ? null : await scriptJobs.prepare(script, how);
+    if (made?.error) return made;
+    const saved = schedules.save(JOBS, { ...rest, ...(made && { text: made.macro.name, script: made.script }) }, '');
+    if (saved.error) return saved;
+    if (old && args.paused !== true) scriptJobs.well(old.id);
+    chat.wakeAll?.();
+    return { action: saved.action, ...allJobs().find((x) => x.id === saved.id) };
+  }
   const jobs = {
-    list: () => (schedules ? { jobs: schedules.list(JOBS) } : NO_SCHEDULES),
-    save: (args) => {
-      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some((k) => !['id', 'text', 'at', 'every', 'paused', 'start'].includes(k))
-        || (args.start !== undefined || args.id === undefined) && !jobStart(args.start)) return { status: 400, error: 'request-refused' };
-      return schedules ? schedules.save(JOBS, args, '') : NO_SCHEDULES;
+    list: () => (schedules ? { jobs: allJobs() } : NO_SCHEDULES),
+    save: async (args) => {
+      if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some((k) => !['id', 'text', 'at', 'every', 'clock', 'paused', 'start', 'script'].includes(k))) return { status: 400, error: 'request-refused' };
+      if (!schedules) return NO_SCHEDULES;
+      const old = args.id === undefined ? null : jobRow(args.id);
+      if (args.id !== undefined && !old) return NO_JOB;
+      if (old ? old.script : args.script !== undefined) {
+        if (args.start !== undefined || args.text !== undefined) return { status: 400, error: 'request-refused' };
+        return saveScript(args, old, { by: old && JSON.parse(old.script).by });
+      }
+      if (args.script !== undefined || (args.start !== undefined || !old) && !jobStart(args.start)) return { status: 400, error: 'request-refused' };
+      return schedules.save(JOBS, args, '');
     },
-    remove: (sid) => (schedules ? schedules.remove(JOBS, sid) : NO_SCHEDULES),
+    // A macro's run is stopped first, so nothing is left running with no row to show it.
+    remove: async (sid) => {
+      if (!schedules) return NO_SCHEDULES;
+      const row = jobRow(sid);
+      if (!row) return NO_JOB;
+      if (row.script) { const stopped = await scriptJobs.stop(sid); if (stopped.error) return stopped; }
+      const gone = schedules.remove(JOBS, sid);
+      if (row.script) { scriptJobs.drop(sid); chat.wakeAll?.(); }
+      return gone;
+    },
+    // A macro job's runs with their output, and its macro as approved beside the macro as it is now.
+    detail: async (sid) => (!schedules ? NO_SCHEDULES : jobRow(sid) ? scriptJobs.detail(sid) : NO_JOB),
+    stop: async (sid) => (!schedules ? NO_SCHEDULES : jobRow(sid)?.script ? scriptJobs.stop(sid) : NO_JOB),
+    notices: () => scriptJobs?.notices() ?? {},
+    // Not on any route: what an agent's schedule_macro (macro-tools.mjs) checks and saves. An agent reaches only the macro
+    // jobs its own chat set. Its save is approved only as that tool says, after the user was asked.
+    agent: {
+      list: (caller) => (schedules ? allJobs().filter((x) => x.script?.by === caller) : []),
+      row: (caller, sid) => { const row = schedules && jobRow(sid); return row?.script && JSON.parse(row.script).by === caller ? row : null; },
+      shut: (caller) => (schedules ? asleep(caller) : NO_SCHEDULES),
+      prepare: (script, caller) => scriptJobs.prepare(script, { by: caller, approved: false }),
+      dry: (args) => schedules.save(JOBS, args, '', true),
+      // Nothing awaited in here: what the tool checked just before still holds.
+      save: (args, approved) => {
+        const saved = schedules.save(JOBS, { ...args, script: { ...args.script, approved } }, '');
+        if (saved.error) return saved;
+        scriptJobs.well(saved.id);
+        chat.wakeAll?.();
+        return { action: saved.action, ...allJobs().find((x) => x.id === saved.id) };
+      },
+      pause: (sid) => { const saved = schedules.save(JOBS, { id: sid, paused: true }, ''); chat.wakeAll?.(); return saved.error ? saved : { action: saved.action, ...allJobs().find((x) => x.id === sid) }; },
+    },
   };
   // The Library page: every chat's scheduled prompts in one list, each with the chat it is kept in (home), its title and
   // project; a deleted chat's are left out. run: Run now on a job or one of the person's own; an agent's own is theirs only to
@@ -2402,11 +2457,12 @@ export function createDelegate({ chat, allowed, usage, github = null, links = nu
       return out;
     }),
     schedule_prompt: (args, caller) => schedulePrompt(caller, args),
-    list_schedules: (args, caller) => (schedules ? { schedules: [...schedules.list(caller).map((x) => ({ ...x, by: 'agent' })), ...schedules.list(USER + caller).map((x) => ({ ...x, by: 'you' }))] } : NO_SCHEDULES),
+    list_schedules: (args, caller) => (schedules ? { schedules: [...schedules.list(caller).map((x) => ({ ...x, by: 'agent' })), ...schedules.list(USER + caller).map((x) => ({ ...x, by: 'you' }))], macros: jobs.agent.list(caller) } : NO_SCHEDULES),
     // Pause only: the user's schedule on this chat is theirs to resume, change or remove.
     pause_schedule: (args, caller) => {
       if (chat.lock(caller).on) return { error: 'agent-lock-on' };
       if (!schedules) return NO_SCHEDULES;
+      if (jobs.agent.row(caller, args.id)) return jobs.agent.pause(args.id);
       const mine = schedules.save(caller, { id: args.id, paused: true }, caller);
       return mine.error === 'schedule-not-found' ? schedules.save(USER + caller, { id: args.id, paused: true }, caller) : mine;
     },
@@ -2415,7 +2471,7 @@ export function createDelegate({ chat, allowed, usage, github = null, links = nu
     worker_goal: (args, caller) => workerGoal(caller, args),
     chose_ask: (args, caller) => (userAsks ? userAsks.chose(caller, args) : NO_ASKS),
     withdraw_ask: (args, caller) => { if (!userAsks) return NO_ASKS; const { status, ...r } = userAsks.withdraw(args.askId, 'agent', caller); return r; },
-    remove_schedule: (args, caller) => (chat.lock(caller).on ? { error: 'agent-lock-on' } : schedules ? schedules.remove(caller, args.id) : NO_SCHEDULES),
+    remove_schedule: (args, caller) => (chat.lock(caller).on ? { error: 'agent-lock-on' } : !schedules ? NO_SCHEDULES : jobs.agent.row(caller, args.id) ? jobs.remove(args.id) : schedules.remove(caller, args.id)),
     wait_chat: either('wait_chat', (args, caller, signal) => waitChat(caller, args, signal)),
     read_chat: either('read_chat', (args, caller) => readChat(caller, args)),
     save_reply: (args, caller, _signal, conversation) => saveReply(caller, conversation, args),

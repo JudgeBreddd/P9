@@ -136,3 +136,16 @@ export function serverUpdateNotice(u) {
   const a = { kind: u.phase === 'dropped' ? 'remote' : 'remote update', txt: say[0], level: say[1], ...(steps ? { steps, after: 'Then connect again: from 0.1.6 on, it updates itself when you connect.' } : {}), ...(u.fix ? { start: u.fix } : {}) };
   return { a, keep: !!say[2] };
 }
+
+// The files a command macro names that its approval does not cover, since they can change with no change to the
+// macro: what it calls by path, runs with an interpreter, or names by a script's extension. At most 5.
+// ponytail: a hint, not a check: a name built at run time is not seen, and a script named in plain text is.
+const SCRIPT = /\.(?:sh|bash|zsh|fish|py|[cm]?js|ts|rb|pl|php|lua|ps1|bat|cmd|exe)$/i;
+export function outsideFiles(command) {
+  const text = String(command ?? '').split('\n').filter((line) => !/^\s*#/.test(line)).join('\n'), found = new Set();
+  const add = (w) => { if (w && !/^[a-z][\w+.-]*:\/\//i.test(w) && !/^\/(?:usr\/(?!local\/)|bin\/|sbin\/|dev\/|proc\/)/.test(w) && found.size < 5) found.add(w); };
+  for (const [, w] of text.matchAll(/(?:^|[;|&({`]|\b(?:then|do|else|exec|sudo|nohup|time|env|command)[ \t])[ \t]*["']?((?:~|\.{1,2}|\$\{?\w+\}?)?\/[^\s"'|&;()<>`]+)/gm)) add(w);
+  for (const [, flags, w] of text.matchAll(/(?:^|[\s;|&(`])(?:\.|source|(?:ba|z|da|fi)?sh|python[\d.]*|node|ruby|perl|php|bun)((?:[ \t]+-[\w-]+)*)[ \t]+["']?([^\s"'|&;()<>`-][^\s"'|&;()<>`]*)/gm)) if (!/-[a-z]*[cem]\b/.test(flags)) add(w);
+  for (const [w] of text.matchAll(/[^\s"'`|&;()<>=,[\]{}]+/g)) if (SCRIPT.test(w)) add(w);
+  return [...found];
+}

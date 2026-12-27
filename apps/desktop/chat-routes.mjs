@@ -137,6 +137,7 @@ export const NEXT_ACTIONS = [
   'saveSchedule',
   'removeSchedule',
   'jobs',
+  'jobRuns',
   'allSchedules', 'runSchedule',
   'createProject',
   'startedIn',
