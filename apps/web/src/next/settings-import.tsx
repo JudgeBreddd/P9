@@ -25,7 +25,7 @@ export default function EarlierChats() {
     if (r?.status === 202) setNow(r.body); else if (r?.status !== 409) return setBad("P9 did not answer; try again in a moment.")
     await watch() // 409: another window started something, which is shown to its end
   }
-  if (!now || now.off) return null
+  if (!now) return null
   const running = now.running ?? null, ended = running ? null : now.ended
   const said = bad || (ended?.error ? "That did not work; try again in a moment."
     : ended?.do === "bring" ? broughtText(ended)
@@ -51,7 +51,7 @@ export default function EarlierChats() {
         </div>
       )}
       {!!now.imported && !running && (
-        <Row title="Remove imported chats" note={asking ? `Removes ${plural(now.imported, "imported chat")} and the projects made for them. Chats and projects you have used since then stay. Your originals aren't touched.` : `${plural(now.imported, "chat")} from before P9.`}>
+        <Row title="Remove imported chats" note={asking ? `Removes ${plural(now.imported, "imported chat")}, the projects made for them and what P9 learned from them. Chats and projects you have used since then stay. Your originals aren't touched.` : `${plural(now.imported, "chat")} from before P9.`}>
           {asking ? <><Button variant="ghost" size="sm" onClick={() => setAsking(false)}>Cancel</Button><Button variant="destructive" size="sm" onClick={() => begin("remove")}>Remove</Button></>
             : <Button variant="outline" size="sm" onClick={() => setAsking(true)}>Remove…</Button>}
         </Row>

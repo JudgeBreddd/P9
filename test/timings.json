@@ -330,6 +330,7 @@
   "scanner.test.mjs": 1,
   "schedules.test.mjs": 1,
   "script-say.test.mjs": 5,
+  "seed-memory.test.mjs": 10,
   "self-update.test.mjs": 79,
   "send-to-server.test.mjs": 38,
   "served-pages.test.mjs": 1,

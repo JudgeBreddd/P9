@@ -14,7 +14,6 @@ import { startPeer } from './link-peers.mjs';
 import { bridge, openDist, until as state, waitFor } from './next-live-shared.mjs';
 import { oldHome } from './old-chats-helpers.mjs';
 
-const ON = { P9_IMPORT: '1' };
 const until = async (what, fn) => { for (const end = Date.now() + 30000; !await fn();) { assert.ok(Date.now() < end, what); await new Promise((r) => setTimeout(r, 150)); } };
 const shot = async (page, name) => {
   // The test's own folder is not a path for a picture.
@@ -24,8 +23,8 @@ const shot = async (page, name) => {
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${mode} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
   }
 };
-async function machine(t, name, env = ON) {
-  const peer = await startPeer(t, name, null, { agents: true, env }), root = fs.realpathSync.native(peer.workspace), old = oldHome(path.dirname(root));
+async function machine(t, name) {
+  const peer = await startPeer(t, name, null, { agents: true }), root = fs.realpathSync.native(peer.workspace), old = oldHome(path.dirname(root));
   const shop = old.folder(path.join(root, 'corner-shop'), '.git/'), away = old.folder(path.join(old.home, 'garden'), '.git/');
   for (const [n, title] of ['Fix the zebra cart', 'Add a wish list', 'Speed up checkout'].entries()) old.claude(shop, [title, { agent: 'Done.' }, 'And the tests', { agent: 'They pass.' }], { days: n + 2 });
   for (const n of [1, 2, 3]) old.codex(away, ['Plan bed ' + n, { agent: 'Tulips.' }, 'Thanks'], { days: n + 2 });
@@ -132,7 +131,7 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await part(page).getByRole('button', { name: 'Remove…' }).click();
-  await part(page).getByText("Removes 6 imported chats and the projects made for them. Chats and projects you have used since then stay. Your originals aren't touched.").waitFor();
+  await part(page).getByText("Removes 6 imported chats, the projects made for them and what P9 learned from them. Chats and projects you have used since then stay. Your originals aren't touched.").waitFor();
   assert.equal((await m.state()).imported, 6, 'one press removes nothing');
   await shot(page, 'import-remove');
   await part(page).getByRole('button', { name: 'Remove', exact: true }).click();
@@ -142,7 +141,7 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
 });
 
 test('Not now, on a phone too, is asked once; nothing to bring in and the open setup wizard ask nothing', { timeout: 180000 }, async (t) => {
-  const [{ server, browser }, m, bare] = await Promise.all([openDist(t), machine(t, 'home'), startPeer(t, 'bare', null, { env: ON })]);
+  const [{ server, browser }, m, bare] = await Promise.all([openDist(t), machine(t, 'home'), startPeer(t, 'bare', null)]);
   const phone = await passkeyDevice(browser, m.peer, 'pocket', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), session = await enrollDevice(m.peer, phone);
   await phone.context.addCookies([{ name: 'p9s', value: session.token, url: m.peer.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await phone.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
@@ -168,14 +167,4 @@ test('Not now, on a phone too, is asked once; nothing to bring in and the open s
   await part(phone.page).getByText('6 chats brought in.').waitFor({ timeout: 30000 });
   await part(phone.page).getByRole('button', { name: 'Show folders' }).click();
   await part(phone.page).scrollIntoViewIfNeeded(); await shot(phone.page, 'import-settings-phone');
-});
-
-test('not offered: no question, nothing in Settings, and the route starts nothing', { timeout: 120000 }, async (t) => {
-  const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home', {})]), { page, errors } = await desktop(browser, server, m.peer);
-  assert.deepEqual(await m.state(), { off: true });
-  for (const what of ['find', 'bring']) assert.equal((await m.peer.desk('/import-chats', 'POST', { do: what })).status, 404);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByText('Zoom', { exact: true }).first().waitFor(); await page.waitForTimeout(2500);
-  assert.equal(await question(page).count() + await part(page).count(), 0);
-  assert.deepEqual([await m.list(), errors], [[], []]);
 });
