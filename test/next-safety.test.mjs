@@ -36,6 +36,28 @@ async function security(page, device) {
   await screenshots(page, 'safety-' + device + '-settings');
 }
 
+async function modePicker(page, device) {
+  await slot(page, 'model-menu-trigger').click();
+  await slot(page, 'permissions-trigger').click();
+  const panel = slot(page, 'permissions-panel');
+  await panel.getByText(/P9 asks before making changes/).waitFor({ timeout });
+  await screenshots(page, 'safety-' + device + '-mode');
+  await page.keyboard.press('Escape');
+  await slot(page, 'model-menu-popover').waitFor({ state: 'detached', timeout });
+}
+
+async function wideWarning(picker, agent) {
+  await picker.getByRole('heading', { name: /^Open all of \/ on / }).waitFor({ timeout });
+  await picker.getByText(/P9 can show and change files throughout this drive/).waitFor({ timeout });
+  await picker.getByText(/This is a whole drive/).waitFor({ timeout });
+  const risk = picker.getByText(/P9 can't stop its commands from reading or changing your keys and saved logins/);
+  assert.equal(await risk.count(), agent ? 1 : 0);
+  assert.equal(await picker.getByRole('button', { name: 'Open whole drive', exact: true }).count(), 1);
+  assert.equal(await picker.getByRole('button', { name: 'Choose a folder instead', exact: true }).count(), 1);
+  const cancel = picker.getByRole('button', { name: 'Cancel', exact: true });
+  assert.equal(await cancel.evaluate((button) => button === document.activeElement), true);
+}
+
 test('desktop safety update, Settings and wide chat folder confirmation', { timeout: 120000 }, async (t) => {
   const instance = await remoteDaemon(t, { setup });
   const created = await instance.desk('/chat', 'POST', { provider: 'claude', title: 'Workspace chat' });
@@ -43,6 +65,7 @@ test('desktop safety update, Settings and wide chat folder confirmation', { time
   const preview = await instance.desk('/chat-folder', 'POST', { chat: created.body.conversation, path: '/', use: 'work', check: true });
   assert.equal(preview.status, 200, preview.text);
   assert.equal(preview.body.wide, true);
+  assert.equal(preview.body.wideKind, 'drive');
   const original = (await instance.desk('/chat')).body.conversations.find((chat) => chat.id === created.body.conversation).folder;
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
@@ -68,6 +91,7 @@ test('desktop safety update, Settings and wide chat folder confirmation', { time
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/next/#chat=' + created.body.conversation);
   await notice(page, 'desktop', 'Keep asking');
+  await modePicker(page, 'desktop');
   assert.equal((await instance.desk('/chat-safety')).body.keepAsking, true);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await security(page, 'desktop');
@@ -81,18 +105,27 @@ test('desktop safety update, Settings and wide chat folder confirmation', { time
   await input.press('Enter');
   await picker.getByText('Start in: /', { exact: true }).waitFor({ timeout });
   await picker.getByRole('button', { name: 'Select', exact: true }).click();
-  await picker.getByRole('heading', { name: 'Open this wide folder?' }).waitFor({ timeout }).catch(async (error) => {
-    throw new Error(error.message + '\n' + (await picker.isVisible() ? await picker.innerText() : 'The folder picker closed.'));
-  });
+  await wideWarning(picker, true);
   await screenshots(page, 'safety-desktop-wide');
-  await picker.getByRole('button', { name: 'Choose another folder' }).click();
+  await picker.getByRole('button', { name: 'Choose a folder instead', exact: true }).click();
+  await input.waitFor({ timeout });
+  await picker.getByRole('button', { name: 'Select', exact: true }).click();
+  await wideWarning(picker, true);
+  await page.keyboard.press('Enter');
+  await picker.waitFor({ state: 'detached', timeout });
   assert.equal((await instance.desk('/chat')).body.conversations.find((chat) => chat.id === created.body.conversation).folder, original);
 });
 
 test('phone safety update, Settings and wide Files folder confirmation', { timeout: 120000 }, async (t) => {
   const instance = await remoteDaemon(t, { setup });
+  const created = await instance.desk('/chat', 'POST', { provider: 'claude', title: 'Workspace chat' });
+  assert.equal(created.status, 201, created.text);
+  const sent = await instance.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'Check the project', mode: 'Manual' });
+  assert.equal(sent.status, 202, sent.text);
   const { page } = await phonePage(t, instance, 'safety', { hasTouch: true, isMobile: true });
   await notice(page, 'phone', 'Dismiss');
+  assert.equal((await instance.desk('/chat-safety')).body.keepAsking, false);
+  await modePicker(page, 'phone');
   await page.getByRole('button', { name: 'Open threads sidebar' }).click();
   await slot(page, 'sidebar-footer-settings').click();
   await security(page, 'phone');
@@ -103,7 +136,7 @@ test('phone safety update, Settings and wide Files folder confirmation', { timeo
   await page.locator('#files-folder-path').fill('/');
   const picker = slot(page, 'files-folder');
   await picker.getByRole('button', { name: 'Open folder', exact: true }).click();
-  await picker.getByRole('heading', { name: /^Open all of / }).waitFor({ timeout });
+  await wideWarning(picker, false);
   await screenshots(page, 'safety-phone-wide');
   await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
   await picker.waitFor({ state: 'detached', timeout });

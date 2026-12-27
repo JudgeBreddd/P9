@@ -89,7 +89,7 @@ test('Dev Focus owner confirmation preserves existing trust and asks explicitly 
   const wide = { status: 200, body: { root: '/', machine: 'example', wide: true, grant: 'preview' } };
   r = await open({ picked: '/', found: wide, set: { status: 200, body: { root: '/' } }, answer: { response: 2 } });
   const red = r.calls.find(c => c[0] === 'ask')[1];
-  assert.deepEqual([red.type, red.message, red.buttons], ['error', 'Open all of / on example?', ['Cancel', 'Choose a folder instead', 'Open wide folder']]);
+  assert.deepEqual([red.type, red.message, red.buttons], ['error', 'Open all of / on example?', ['Cancel', 'Choose a folder instead', 'Open whole drive']]);
   assert.deepEqual(r.calls.find(c => c[0] === 'request' && !c[3].check)?.[3], { path: '/', grant: 'preview' });
   for (const loose of [false, true]) {
     r = await open({ loose, answer: { response: 0, checkboxChecked: true } });
@@ -155,6 +155,15 @@ test('a chat\'s folder outside the workspace: refused before the question, asked
   const q = r.calls[1][1];
   assert.deepEqual([q.buttons, q.defaultId, q.cancelId], [['Cancel', 'Use this folder'], 0, 0], 'Enter and Escape are Cancel');
   assert.match(q.message, /\/x/); assert.match(q.detail, /this chat and copies/);
+  const wide = { status: 200, body: { folder: '/', machine: 'example', token: 'preview', wide: true, wideKind: 'drive' } };
+  r = await go({ found: wide, response: 2 });
+  const red = r.calls[1][1];
+  assert.deepEqual([red.message, red.buttons, red.defaultId], ['Open all of / on example?', ['Cancel', 'Choose a folder instead', 'Open whole drive'], 0]);
+  assert.match(red.detail, /P9 can't stop its commands from reading or changing your keys and saved logins/);
+  assert.equal(r.got, '/');
+  r = await go({ found: wide, response: 1 });
+  assert.equal(r.got, undefined);
+  assert.equal(r.calls.length, 2, 'choosing another folder does not confirm the preview');
   r = await go({ response: 0 });
   assert.equal(r.got, undefined, 'Cancel is a cancelled pick, not a refusal'); assert.equal(r.calls.length, 2, 'nothing set');
   const gone = { status: 404, body: { error: 'root-not-found' } }, old = { status: 404, body: { error: 'not-found' } };

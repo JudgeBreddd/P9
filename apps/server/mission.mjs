@@ -297,18 +297,19 @@ export const inside = (parent, child) => { const relative = path.relative(parent
 // then refuses every path inside P9's own folders (U5). One inside recovery or `also` is refused either way.
 // A whole drive or share, "/" too. p: the path rules, for a test of Windows' on another system.
 export const driveRoot = (folder, p = path) => p.parse(folder).root === folder;
-export async function wideFolder(root, workspace) {
+export const wideFolder = async (root, workspace) => Boolean(await wideFolderKind(root, workspace));
+export async function wideFolderKind(root, workspace) {
   const home = await realpath(os.homedir()).catch(() => os.homedir());
-  if (driveRoot(root) || inside(root, home) || inside(root, workspace)) return true;
+  if (driveRoot(root)) return process.platform === 'win32' && root.startsWith('\\\\') ? 'share' : 'drive';
   try {
     const [here, parent] = await Promise.all([stat(root), stat(path.dirname(root))]);
-    if (here.dev !== parent.dev) return true;
+    if (here.dev !== parent.dev) return 'drive';
     if (process.platform === 'linux') {
       const mounts = await fsReadFile('/proc/self/mountinfo', 'utf8');
-      return mounts.split('\n').some((line) => line.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))) === root);
+      if (mounts.split('\n').some((line) => line.split(' ')[4]?.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))) === root)) return 'drive';
     }
-    return false;
-  } catch { return true; }
+    return inside(root, home) || inside(root, workspace) ? 'folder' : null;
+  } catch { return 'folder'; }
 }
 export async function rootRefused(root, { workspace, recovery, also = [], loose = false }) {
   const home = await realpath(os.homedir()).catch(() => os.homedir());

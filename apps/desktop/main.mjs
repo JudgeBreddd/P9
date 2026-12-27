@@ -1418,12 +1418,14 @@ export async function createDesktop({ state, open } = {}) {
     if (serverHost) return chatLike ? { remote: true } : undefined;
     const root = await realpath((await health(state)).workspace);
     const [title, buttonLabel, kind] = args.length ? PICKS[args[0]] : PICKS.chat;
-    const pick = await dialog.showOpenDialog(window, { title, buttonLabel, properties: [kind], defaultPath: root });
-    if (pick.canceled || !pick.filePaths[0]) return undefined;
-    // Inside: relative to the workspace; outside: in Unrestricted mode, never for Setup's picks; else only for a new chat ('chat'), once the user allows it (dev-folder.mjs).
     const chatPick = ['chat', 'repo'].includes(args[0]);
-    return chatFolder(root, await realpath(pick.filePaths[0]).catch(() => null), path.sep, !chatLike, chatPick ? () => false : looseNow,
-      chatPick ? real => allowFolder({ request: (...a) => daemonRequest(state, ...a), failedReply, ask: async options => dialog.showMessageBox(window, options) }, real, args[1], args[0] === 'repo' ? 'repo' : 'work') : undefined);
+    const chooseAgain = async () => {
+      const pick = await dialog.showOpenDialog(window, { title, buttonLabel, properties: [kind], defaultPath: root });
+      if (pick.canceled || !pick.filePaths[0]) return undefined;
+      return chatFolder(root, await realpath(pick.filePaths[0]).catch(() => null), path.sep, !chatLike, chatPick ? () => false : looseNow,
+        chatPick ? real => allowFolder({ request: (...a) => daemonRequest(state, ...a), failedReply, ask: options => dialog.showMessageBox(window, options), chooseAgain }, real, args[1], args[0] === 'repo' ? 'repo' : 'work') : undefined);
+    };
+    return chooseAgain();
   });
   // A folder dropped on a chat (preload droppedFolder): one path string, checked by dropped-folder.mjs; refused in Server mode.
   ipcMain.handle('p9:dropped-folder', async (event, ...args) => {

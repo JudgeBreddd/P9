@@ -16,7 +16,7 @@ import { readFile as readWorkspaceFile, readImage as readWorkspaceImage, listDir
 import { createXfer } from './xfer.mjs';
 import { createUpdate, toolPath } from './update.mjs';
 import { childEnv, TOOL_NAMES } from './child-env.mjs';
-import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, wideFolder, inside, draftAt, stripBom } from './mission.mjs';
+import { createMission, ATTACH_LIMIT, parseSettings, rootRefused, wideFolder, wideFolderKind, inside, draftAt, stripBom } from './mission.mjs';
 import { SETTINGS, SPACES_DIR, activeOnly, pickedText } from './mission-fields.mjs';
 import { openLedger, operations } from './ledger.mjs';
 import { createAnymouse } from './anymouse.mjs';
@@ -468,7 +468,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     // A folder inside the workspace is opened as the workspace, with its own guards (File protection's read-only files).
     if (inside(await realpath(workspace), root)) return { status: 409, error: 'inside-workspace' };
     // A folder the person opened: their own files, so File protection locks no name in it (packages/files { opened }).
-    return { root, opened: true, identity, wide: await wideFolder(root, await realpath(workspace)) };
+    const wideKind = await wideFolderKind(root, await realpath(workspace));
+    return { root, opened: true, identity, wide: Boolean(wideKind), wideKind };
   };
   const notesKey = (name) => 'notes-root:' + name;
   const notesRootAllowed = async (name, root, wide) => {
@@ -531,7 +532,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     for (const [key, preview] of rootPreviews) if (preview.until < Date.now() || key === surface) rootPreviews.delete(key);
     const grant = randomUUID();
     rootPreviews.set(surface, { grant, until, root: target.root, identity: target.identity });
-    return { root: target.root, wide: target.wide ?? false, grant, machine: os.hostname(), ...(rememberedRoot(surface, target) && { remembered: true }) };
+    return { root: target.root, wide: target.wide ?? false, wideKind: target.wideKind ?? null, grant, machine: os.hostname(), ...(rememberedRoot(surface, target) && { remembered: true }) };
   }
   function confirmRoot(surface, input, target) {
     const preview = rootPreviews.get(surface);

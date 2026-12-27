@@ -71,6 +71,18 @@ export async function unrestricted(get, untrust) {
   return loose;
 }
 
+// The same checked target and warning are shown by the native desktop dialog and the web clients.
+export function wideFolderWarning(path, machine, kind, agent) {
+  const target = kind ?? (path === '/' || /^[a-z]:[/\\]$/i.test(path) ? 'drive' : /^[/\\]{2}[^/\\]+[/\\][^/\\]+[/\\]?$/u.test(path) ? 'share' : 'folder');
+  const name = path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
+  const title = `Open all of ${path} on ${machine ?? 'this computer'}?`;
+  const body = `P9 can show and change files throughout this ${target}. P9's file views hide protected files. Terminals and editor extensions have their own access.`;
+  const volume = target === 'drive' ? 'This is a whole drive.' : '';
+  const risk = agent ? `The agent works in this whole ${target}. In some modes it can change files anywhere in it without asking. P9 can't stop its commands from reading or changing your keys and saved logins.` : '';
+  const open = { drive: 'Open whole drive', share: 'Open share', folder: `Open ${name}` }[target];
+  return { title, body, volume, risk, open };
+}
+
 // New chat folder (threat model row 24), after the system dialog: an inside folder relative to the workspace, or an outside one
 // only for a new chat (setup false): in Unrestricted mode, or once the user allows that one folder (allow:
 // allowFolder below, given for the chat's own folder pick alone). The daemon checks it again when the chat is made.
@@ -89,12 +101,16 @@ export async function allowFolder(o, real, chat, use = 'work') {
   const found = await send({ path: real, chat, use, check: true });
   const no = r => [403, 404].includes(r.status) && /^root-/.test(r.body?.error) ? null : { failed: true };
   if (found.status !== 200) return no(found);
-  const { response } = found.body.bypass ? { response: 1 } : await o.ask({ type: found.body.wide ? 'error' : 'warning', title: 'Use a folder outside the workspace?',
-    message: found.body.wide ? 'Open all of ' + found.body.folder + ' on ' + found.body.machine + '?' : 'Let this chat work in ' + found.body.folder + '?',
-    detail: found.body.wide ? 'This lets the chat work throughout this folder. Commands and editor extensions have their own access. P9 file pages hide protected files.'
-      : 'This lets this chat and copies you make of it use this folder.',
-    buttons: ['Cancel', 'Use this folder'], defaultId: 0, cancelId: 0, noLink: true });
-  if (response !== 1) return undefined;
+  if (!found.body.bypass) {
+    const wide = found.body.wide && wideFolderWarning(found.body.folder, found.body.machine, found.body.wideKind, true);
+    const { response } = await o.ask({ type: wide ? 'error' : 'warning', title: wide ? wide.title : 'Use a folder outside the workspace?',
+      message: wide ? wide.title : 'Let this chat work in ' + found.body.folder + '?',
+      detail: wide ? [wide.body, wide.volume, wide.risk].filter(Boolean).join('\n\n') : 'This lets this chat and copies you make of it use this folder.',
+      buttons: wide ? ['Cancel', 'Choose a folder instead', wide.open] : ['Cancel', 'Use this folder'],
+      defaultId: 0, cancelId: 0, noLink: true });
+    if (wide && response === 1) return o.chooseAgain?.();
+    if (response !== (wide ? 2 : 1)) return undefined;
+  }
   const set = await send({ path: found.body.folder, chat, use, token: found.body.token });
   if (set.status !== 200) return no(set);
   return set.body.folder === found.body.folder ? set.body.folder : null; // only the folder the question named
@@ -143,14 +159,15 @@ export async function openFolder(o, args, given = null) {
     }
     const trusted = await o.trustAll();
     if (!trusted && !checked.remembered) {
-      const wide = checked.wide;
+      const machine = checked.machine ?? o.server ?? 'this computer';
+      const wide = checked.wide && wideFolderWarning(checked.root, machine, checked.wideKind, false);
       const { response } = await o.ask({
         type: wide ? 'error' : 'warning',
-        title: wide ? 'Open a wide folder?' : 'Open a folder outside the workspace?',
-        message: (wide ? 'Open all of ' : 'Open ') + checked.root + ' on ' + (checked.machine ?? o.server ?? 'this computer') + '?',
-        detail: wide ? "P9 can show and change files throughout this folder. P9's file views hide protected files. Terminals and editor extensions have their own access."
+        title: wide ? wide.title : 'Open a folder outside the workspace?',
+        message: wide ? wide.title : 'Open ' + checked.root + ' on ' + machine + '?',
+        detail: wide ? [wide.body, wide.volume].filter(Boolean).join('\n\n')
           : "It is outside the workspace. Saves there still go through P9's guarded save.",
-        buttons: wide ? ['Cancel', 'Choose a folder instead', 'Open wide folder'] : ['Cancel', 'Open folder'],
+        buttons: wide ? ['Cancel', 'Choose a folder instead', wide.open] : ['Cancel', 'Open folder'],
         defaultId: 0, cancelId: 0, noLink: true,
       });
       if (wide && response === 1 && !given) return o.server ? { pathNeeded: true, value: checked.root } : openFolder(o, []);

@@ -27,7 +27,7 @@ export const UNCAPPED = 'P9: this chat runs without its 4 GB memory cap, because
 export const UNCAPPED_MAC = 'P9: this chat runs without a memory cap, because macOS has none P9 can set for one program. A tool that grows very '
   + 'large can slow this Mac down and make P9 stop answering. Watch it in Activity Monitor, and press Stop on the chat to end it.';
 import { listDirectory } from '../../packages/files/index.mjs';
-import { inside, rootRefused, wideFolder } from './mission.mjs';
+import { inside, rootRefused, wideFolderKind } from './mission.mjs';
 import { createMove, movedNote, failedMoveNote } from './move.mjs';
 import { NOTES_FROM, createChatNotes } from './chat-notes.mjs';
 import { createProjectMemory, joinTyped, typedOk } from './project-memory.mjs';
@@ -1905,7 +1905,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const info = await stat(folder, { bigint: true });
     const identity = String(info.dev) + ':' + String(info.ino);
     if (!info.isDirectory() || (expected && identity !== expected)) throw new Error('unsafe-path');
-    return { folder, identity, wide: await wideFolder(folder, root) };
+    const wideKind = await wideFolderKind(folder, root);
+    return { folder, identity, wide: Boolean(wideKind), wideKind };
   };
   const allowed = new Map(), folderPreviews = new Map(), ALLOW_MS = 2 * 60000;
   // A chat's git repository folder (prefs repo:<chat>), set by the user when the repository P9's git card, gh and the
@@ -3912,7 +3913,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const selected = api.newChatDefaults()[conversation.provider]?.mode;
         const bypass = live.has(body.chat) ? actionTier(body.chat) === 4 : !locked && !conversation.parent && !far?.childOf(body.chat)
           && (TIER[conversation.provider]?.[lastMode(body.chat) ?? selected] === 4);
-        return { status: 200, folder, wide: target.wide, token, bypass, machine: os.hostname() };
+        return { status: 200, folder, wide: target.wide, wideKind: target.wideKind, token, bypass, machine: os.hostname() };
       }
       const preview = folderPreviews.get(body.token);
       if (!preview || preview.chat !== body.chat || preview.use !== use || preview.device !== device || preview.until < Date.now() || preview.folder !== folder

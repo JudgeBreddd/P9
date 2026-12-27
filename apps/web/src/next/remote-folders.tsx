@@ -5,6 +5,7 @@ import { ArrowUpIcon, FolderIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
+import { wideFolderWarning } from "../../../desktop/dev-folder.mjs"
 import { FOLDER_WHY, folderRefused } from "../helpers.mjs"
 
 type Entry = { path: string; name: string }
@@ -12,7 +13,7 @@ export type FolderAnswer = { status?: number; body?: { error?: string; workspace
 export type FolderAsk = (kind: "folders" | "list", path: string) => Promise<FolderAnswer>
 // note: why it opened (Send to remote: the plan's words); verb names the foot ("Lands in"). done: the folder, the workspace
 // as "", or undefined for Cancel.
-export type FolderAuthorize = (path: string, token?: string) => Promise<{ status?: number; body?: { folder?: string; machine?: string; token?: string; wide?: boolean; bypass?: boolean } } | null>
+export type FolderAuthorize = (path: string, token?: string) => Promise<{ status?: number; body?: { folder?: string; machine?: string; token?: string; wide?: boolean; wideKind?: string | null; bypass?: boolean } } | null>
 export type FolderPick = { ask: FolderAsk; authorize?: FolderAuthorize; workspaceRelative?: boolean; title?: string; note?: string; verb?: string; done: (folder: string | undefined) => void }
 
 type View = { at: string; up: string | null; dirs: [string, string][] | null; picked: string | null; bar: string; why: string; drawn: boolean }
@@ -25,7 +26,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   // relative to it, "" its top). shown: the newest walk, so a slow older answer is not drawn over it.
   const w = React.useRef({ whole: null as boolean | null, ws: "", limit: "", shown: 0 })
   const [v, setV] = React.useState<View>(EMPTY)
-  const [review, setReview] = React.useState<{ path: string; token: string; machine?: string } | null>(null)
+  const [review, setReview] = React.useState<{ path: string; token: string; machine?: string; wideKind?: string | null } | null>(null)
   const [busy, setBusy] = React.useState(false)
   const note = pick?.note ?? ""
   const whole = !!w.current.whole
@@ -88,7 +89,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
     setBusy(true)
     try {
       const preview = review ?? await pick.authorize(f).then((r) => r?.status === 200 && r.body?.token && r.body?.folder
-        ? { path: r.body.folder, token: r.body.token, machine: r.body.machine, warn: r.body.wide && !r.body.bypass } : null)
+        ? { path: r.body.folder, token: r.body.token, machine: r.body.machine, wideKind: r.body.wideKind, warn: r.body.wide && !r.body.bypass } : null)
       if (!preview) throw new Error()
       if (!review && "warn" in preview && preview.warn) return setReview(preview)
       const saved = await pick.authorize(preview.path, preview.token)
@@ -102,15 +103,17 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
     }
   }
 
+  const warning = review && wideFolderWarning(review.path, review.machine, review.wideKind, true)
   return (
     <Dialog open={!!pick} onOpenChange={(open) => { if (!open) pick?.done(undefined) }}>
       <DialogContent data-slot="remote-folders" showCloseButton={false} className={review ? "sm:max-w-lg border-2! border-destructive" : "sm:max-w-lg"}>
-        {review ? <>
-          <DialogTitle className="text-destructive">Open this wide folder?</DialogTitle>
-          <DialogDescription>{review.path}{review.machine ? " on " + review.machine : ""} lets this chat work throughout the folder. P9’s file views hide protected files. Terminals and editor extensions have their own access.</DialogDescription>
+        {warning ? <>
+          <DialogTitle className="wrap-anywhere text-destructive">{warning.title}</DialogTitle>
+          <DialogDescription className="whitespace-pre-line">{[warning.body, warning.volume, warning.risk].filter(Boolean).join("\n\n")}</DialogDescription>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setReview(null)}>Choose another folder</Button>
-            <Button type="button" variant="destructive" disabled={busy} onClick={() => void select()}>Open folder</Button>
+            <Button type="button" variant="outline" autoFocus onClick={() => pick?.done(undefined)}>Cancel</Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setReview(null)}>Choose a folder instead</Button>
+            <Button type="button" variant="destructive" disabled={busy} className="h-auto min-h-8 whitespace-normal wrap-anywhere" onClick={() => void select()}>{warning.open}</Button>
           </DialogFooter>
         </> : <>
         <DialogTitle>{pick?.title ?? "Choose a folder on the server"}</DialogTitle>

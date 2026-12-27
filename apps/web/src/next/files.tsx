@@ -9,7 +9,7 @@ import { ChevronDownIcon, ChevronRightIcon, CornerLeftUpIcon, FileDiffIcon, File
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { deletedWords, explorerName, explorerWords } from "../../../desktop/dev-folder.mjs"
+import { deletedWords, explorerName, explorerWords, wideFolderWarning } from "../../../desktop/dev-folder.mjs"
 import { runsWith } from "../../../../packages/protocol/index.mjs"
 import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
@@ -985,7 +985,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   const [far, setFar] = React.useState<{ name: string; chat: string; home: Home } | null>(null) // a linked machine's file, open when the sign-in ended
   const [asking, setAsking] = React.useState(false)
   const [typed, setTyped] = React.useState("")
-  const [folderPreview, setFolderPreview] = React.useState<{ root: string; grant: string; wide: boolean; machine: string } | null>(null)
+  const [folderPreview, setFolderPreview] = React.useState<{ root: string; grant: string; wide: boolean; wideKind?: string | null; machine: string } | null>(null)
   const [note, setNote] = React.useState("")
   React.useEffect(() => {
     void phoneRequest("GET", "/files/root", undefined, net).then((r) => {
@@ -1014,6 +1014,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
     }
     setFolderPreview(null); setPlace(typeof r.body?.root === "string" ? r.body.root : null); setOpenName(null); setAsking(false)
   }
+  const warning = folderPreview?.wide && wideFolderWarning(folderPreview.root, folderPreview.machine, folderPreview.wideKind, false)
   const label = place ? place.split("/").filter(Boolean).pop() || place : "Workspace"
   return (
     <div data-slot="footer-page" data-page="files" className="mt-6 flex flex-col gap-2 rounded-2xl border border-border bg-panel p-4">
@@ -1039,12 +1040,12 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
       <Dialog open={asking} onOpenChange={(open) => { setAsking(open); if (!open) setFolderPreview(null) }}>
         <DialogContent data-slot="files-folder" className={folderPreview?.wide ? "sm:max-w-md border-2! border-destructive" : "sm:max-w-md"}>
           {folderPreview ? <>
-            <DialogTitle className={folderPreview.wide ? "text-destructive" : undefined}>Open {folderPreview.wide ? "all of " : ""}{folderPreview.root} on {folderPreview.machine}?</DialogTitle>
-            <DialogDescription>{folderPreview.wide ? "P9 can show and change files throughout this folder. P9’s file views hide protected files. Terminals and editor extensions have their own access." : "This folder is outside the workspace."}</DialogDescription>
+            <DialogTitle className={warning ? "wrap-anywhere text-destructive" : "wrap-anywhere"}>{warning ? warning.title : `Open ${folderPreview.root} on ${folderPreview.machine}?`}</DialogTitle>
+            <DialogDescription className="whitespace-pre-line">{warning ? [warning.body, warning.volume].filter(Boolean).join("\n\n") : "This folder is outside the workspace."}</DialogDescription>
             <DialogFooter>
               <Button variant="outline" autoFocus onClick={() => { setFolderPreview(null); setAsking(false) }}>Cancel</Button>
-              {folderPreview.wide && <Button variant="outline" onClick={() => setFolderPreview(null)}>Choose a folder instead</Button>}
-              <Button variant={folderPreview.wide ? "destructive" : "default"} onClick={() => void change(folderPreview.root, folderPreview.grant)}>{folderPreview.wide ? "Open wide folder" : "Open folder"}</Button>
+              {warning && <Button variant="outline" onClick={() => setFolderPreview(null)}>Choose a folder instead</Button>}
+              <Button variant={warning ? "destructive" : "default"} className="h-auto min-h-8 whitespace-normal wrap-anywhere" onClick={() => void change(folderPreview.root, folderPreview.grant)}>{warning ? warning.open : "Open folder"}</Button>
             </DialogFooter>
           </> : <>
           <DialogTitle>Folder</DialogTitle>
