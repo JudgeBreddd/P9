@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { FRONT_NAME, SHORT } from './agents.mjs';
 import { authority } from './authority.mjs';
+import { PR_URL } from './git-actions.mjs';
 import { createKeepWarm } from './keep-warm.mjs';
 
 export const QUESTION_MAX = 500, OPTION_MAX = 120, OPTIONS_MAX = 6, WHY_MAX = 500, OPEN_MAX = 10, ANSWER_MAX = 10_000;
@@ -37,7 +38,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // What the agent goes with when no answer comes. fallback and minutes: its ifNoAnswer (null: wait). due: when P9 goes
   // with fallback; set while the timer runs, and until the agent was told, so a restart in between tells it again. chosen: what
   // the agent went with, by P9's timer or chose_ask (chosenBy), with why and when. The Ask stays open: the user can still answer.
-  for (const [column, type] of Object.entries({ ticked: 'TEXT', perms: 'TEXT', fallback: 'TEXT', minutes: 'INTEGER', due: 'INTEGER', chosen: 'TEXT', chosenWhy: 'TEXT', chosenAt: 'INTEGER', chosenBy: 'TEXT', act: 'TEXT', warmOff: 'TEXT' }))
+  for (const [column, type] of Object.entries({ ticked: 'TEXT', perms: 'TEXT', fallback: 'TEXT', minutes: 'INTEGER', due: 'INTEGER', chosen: 'TEXT', chosenWhy: 'TEXT', chosenAt: 'INTEGER', chosenBy: 'TEXT', act: 'TEXT', warmOff: 'TEXT', merges: 'TEXT' }))
     if (!db.prepare('PRAGMA table_info(asks)').all().some((c) => c.name === column)) db.exec(`ALTER TABLE asks ADD COLUMN ${column} ${type}`);
   // An answer is 'delivering' between its claim and the chat taking it. A restart in that gap leaves the answer unknown:
   // open again, so the user can answer once more (at worst the chat gets it twice; never not at all).
@@ -46,7 +47,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const get = (id) => (typeof id === 'string' ? db.prepare('SELECT * FROM asks WHERE id = ?').get(id) : undefined);
   // opened and mode are internal (deliver); the rest is the Ask as the routes and the 'ask' event show it.
   const shown = (r) => ({ id: r.id, chat: r.chat, folder: r.folder, ...(r.project && { project: r.project }), question: r.question,
-    ...(r.recommended && { recommended: r.recommended }), ...(r.options && { options: JSON.parse(r.options) }), ...(r.why && { why: r.why }),
+    ...(r.recommended && { recommended: r.recommended }), ...(r.options && { options: JSON.parse(r.options) }), ...(r.why && { why: r.why }), ...(r.merges && { merges: r.merges }),
     ...(r.ticked !== null && { pick: 'some', ticked: JSON.parse(r.ticked) }), at: new Date(r.at).toISOString(), state: r.state, ...(r.act !== null && { p9: true }), ...(r.answer !== null && { answer: r.answer }),
     ...(r.answeredAt && { answeredAt: new Date(r.answeredAt).toISOString() }), ...(r.via && { via: r.via }), ...(r.withdrawnBy && { withdrawnBy: r.withdrawnBy }),
     // agent: the short name the Ask is shown with ("Claude went with ..."). ifNoAnswer: what P9 goes with, and when.
@@ -77,13 +78,14 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   // kept from the user (no list, no bell) until the front chat's back lane answers it or shows it (release).
   function ask(caller, args, perms, held) {
     if (!on()) return OFF;
-    const { question, recommended, options, why, pick, ticked } = args ?? {};
+    const { question, recommended, options, why, pick, ticked, merges } = args ?? {};
     if (!words(question, QUESTION_MAX)) return { error: 'request-refused', detail: 'question: 1 to ' + QUESTION_MAX + ' characters.' };
     if (recommended !== undefined && !words(recommended, OPTION_MAX)) return { error: 'request-refused', detail: 'recommended: 1 to ' + OPTION_MAX + ' characters.' };
     if (options !== undefined && (!Array.isArray(options) || !options.length || options.length > OPTIONS_MAX || !options.every((o) => words(o, OPTION_MAX))))
       return { error: 'request-refused', detail: 'options: 1 to ' + OPTIONS_MAX + ', each 1 to ' + OPTION_MAX + ' characters.' };
     if (why !== undefined && !words(why, WHY_MAX)) return { error: 'request-refused', detail: 'why: 1 to ' + WHY_MAX + ' characters.' };
     if (pick !== undefined && !['one', 'some'].includes(pick)) return { error: 'request-refused', detail: 'pick: one or some.' };
+    if (merges !== undefined && (typeof merges !== 'string' || !PR_URL.test(merges))) return { error: 'request-refused', detail: 'merges: a GitHub PR link, https://github.com/<owner>/<repo>/pull/<number>.' };
     const some = pick === 'some' || perms !== undefined;
     if (some && !options) return { error: 'request-refused', detail: 'pick some: options to tick.' };
     if (ticked !== undefined && (!some || !Array.isArray(ticked) || !ticked.every((o) => options.includes(o)))) return { error: 'request-refused', detail: 'ticked: some of options, with pick some.' };
@@ -103,10 +105,10 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
       return { error: 'asks-full', detail: 'This chat has ' + OPEN_MAX + ' open Asks. Withdraw one you no longer need (withdraw_ask), or wait for an answer.' };
     const id = randomUUID();
     // mode: the asker's, so a chat opened in its place (deliver) works no wider than the user let it.
-    db.prepare("INSERT INTO asks (id, chat, folder, project, provider, question, recommended, options, why, at, state, mode, ticked, perms, fallback, minutes, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    db.prepare("INSERT INTO asks (id, chat, folder, project, provider, question, recommended, options, why, at, state, mode, ticked, perms, fallback, minutes, due, merges) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(id, caller, me.folder ?? '', me.project ?? null, me.provider, question.trim(), recommended?.trim() ?? null, options ? JSON.stringify(options.map((o) => o.trim())) : null, why?.trim() ?? null, now(), held ? 'held' : 'open',
         me.mode ?? chat.lastMode?.(caller) ?? null, some ? JSON.stringify((ticked ?? []).map((o) => o.trim())) : null, perms ?? null,
-        fallback?.trim() ?? null, minutes, fallback === null || held ? null : now() + minutes * MINUTE); // held: its time starts when the user sees it (release)
+        fallback?.trim() ?? null, minutes, fallback === null || held ? null : now() + minutes * MINUTE, merges?.toLowerCase() ?? null); // held: its time starts when the user sees it (release)
     if (!held) { push(id); arm(); isOpen(id); }
     return { askId: id, detail: 'Asked. Keep working on what it does not touch: the answer comes into this chat as a message from the user.'
       + (fallback === null ? '' : ` With none ${minutes} min after the user sees it, P9 tells you to go on with your choice. Going on sooner: chose_ask.`) };
@@ -123,6 +125,19 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const raised = (match) => db.prepare(`SELECT id, act FROM asks WHERE act IS NOT NULL AND ${OPEN}`).all().map((r) => ({ id: r.id, act: JSON.parse(r.act) })).filter((r) => match(r.act));
   // Nothing left to decide (the link it was about is gone): taken back by P9.
   const lower = (match) => raised(match).filter(({ id }) => close(id, "state = 'withdrawn', withdrawnBy = 'p9'", []) && (push(id), true)).map((r) => r.act);
+
+  // P9 saw a pull request merged: the Asks to merge it (merges, set by the asker, never read from the words) are settled,
+  // whoever asked. Each asker is told, which starts no turn. One whose answer is being delivered is left to it.
+  function merged(repo, number) {
+    for (const { id, chat: asker, question } of db.prepare("SELECT id, chat, question FROM asks WHERE merges = ? AND state IN ('open', 'held')").all(`https://github.com/${repo}/pull/${number}`.toLowerCase())) {
+      if (!close(id, "state = 'withdrawn', withdrawnBy = 'merged'", [])) continue;
+      push(id); told('changed', get(id));
+      if (chat.info(asker)) chat.remark?.(asker, `Pull request #${number} was merged, so your Ask closed and no answer comes: ` + question).catch(() => {});
+    }
+  }
+
+  // The pull requests the Asks on the user's list would merge, each once: what P9 looks up (delegate.mjs prWatch).
+  const merging = () => db.prepare("SELECT DISTINCT merges FROM asks WHERE merges IS NOT NULL AND state = 'open'").all().map((r) => r.merges);
 
   // by: 'agent' (withdraw_ask: the asker, or a chat above it) or 'user' (the UI's dismiss). An asker that did not do it is told.
   function withdraw(id, by, caller) {
@@ -298,5 +313,5 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const unanswered = (one) => Boolean(db.prepare("SELECT 1 FROM asks WHERE chat = ? AND state = 'open' AND chosen IS NULL AND act IS NULL LIMIT 1").get(one));
   const perms = (key) => JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('perms:' + key)?.value ?? '[]');
   arm();
-  return { ask, raise, raised, lower, chose, withdraw, answer, list, setOn, perms, held, release, closeAll, reopen, openIn, openOf, unanswered, waiting, opened: (hook) => { openedHooks.add(hook); }, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
+  return { ask, raise, raised, lower, chose, merging, merged, withdraw, answer, list, setOn, perms, held, release, closeAll, reopen, openIn, openOf, unanswered, waiting, opened: (hook) => { openedHooks.add(hook); }, warm, gate, onAnswered: (hook) => answered.push(hook), stop: () => clearTimeout(timer) };
 }

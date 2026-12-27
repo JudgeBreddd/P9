@@ -22,7 +22,8 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   // Q1: asked in A's loaded transcript, open. Q2: A's, older, not in the loaded page (only the list has it). Q3: asked and
   // withdrawn in A's transcript (two events, one block).
   const q1 = { id: Q1, chat: A, folder: '/w', question: 'Ship the migration tonight or wait for the backup?', recommended: 'Wait for the backup', options: ['Ship tonight', 'Wait for the backup', long], why: 'The backup finishes at 02:00.', at: iso(5.5 * 60000), state: 'open' };
-  const q2 = { id: Q2, chat: A, folder: '/w', question: 'Which region first?', options: ['EU', 'US'], at: iso(3 * 3600000), state: 'open' };
+  const q2 = { id: Q2, chat: A, folder: '/w', question: 'Which region first?', options: ['EU', 'US'], merges: 'https://github.com/o/r/pull/8', at: iso(3 * 3600000), state: 'open' };
+  const MERGED = 'aaaaaaaa-0000-4000-8000-000000000009';
   const q3 = { id: Q3, chat: A, folder: '/w', question: 'Rename the table too?', at: iso(20 * 60000), state: 'open' };
   const ev = (cursor, conversation, type, data = {}) => ({ cursor, conversation, type, at: now - (10 - cursor) * 60000, data });
   const HISTORY = [
@@ -30,6 +31,7 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
     ev(2, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't3', title: 'ask_user', kind: 'other', status: 'completed' }),
     ev(3, A, 'ask', q3),
     ev(4, A, 'ask', { ...q3, state: 'withdrawn', withdrawnBy: 'agent' }),
+    ev(4.5, A, 'ask', { id: MERGED, chat: A, folder: '/w', question: 'Merge the phone fix?', merges: 'https://github.com/o/r/pull/7', at: iso(20 * 60000), state: 'withdrawn', withdrawnBy: 'merged' }),
     ev(5, A, 'update', { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'ask_user', kind: 'other', status: 'completed' }),
     ev(6, A, 'ask', q1),
     ev(7, A, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Asked; working on the schema meanwhile.' }, messageId: 'm1' }),
@@ -78,6 +80,13 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   const gone = page.locator(`[data-ask-block="${Q3}"]`);
   assert.equal(await gone.count(), 1);
   assert.equal((await gone.textContent()).trim(), 'Withdrawn: Rename the table too?');
+  assert.equal((await page.locator(`[data-ask-block="${MERGED}"]`).textContent()).trim(), 'PR #7 merged: Merge the phone fix?');
+  const shots = async name => { if (!process.env.GITHUB_ACTIONS) for (const look of ['light', 'dark']) {
+    await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark');
+    await page.waitForTimeout(600); // the colours fade
+    console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64'));
+  } };
+  await shots('ask-merged');
 
   // Asks (N) in the card and the chat list's count.
   await page.getByRole('button', { name: 'Asks (2)' }).waitFor({ timeout: 5000 });
@@ -90,6 +99,8 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   await list.waitFor();
   const shown = await list.locator('section[data-slot="panel"] p.text-sm').allTextContents();
   assert.deepEqual(shown, ['Which region first?', 'Ship the migration tonight or wait for the backup?'], 'oldest first');
+  assert.deepEqual(await list.locator('[data-ask-merges]').allTextContents(), ['Closes by itself once PR #8 is merged.'], 'the open Ask names its pull request');
+  await shots('ask-merges');
   assert.equal(await list.getByRole('button', { name: 'Show in chat' }).count(), 1, 'only the one in the loaded transcript has a jump');
 
   // A narrow screen: the block fits, its long option wraps inside it, every button is a full button's height.
