@@ -480,7 +480,7 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
   await shot('capcom-prompt-long-short-window');
   for (const b of ['reset', 'discard', 'save']) await inView(page, pop.locator(`[data-slot="front-prompt-${b}"]`));
-  await inView(page, pop.locator('textarea'));
+  await inView(page, pop.locator('textarea')); await inView(page, pop.locator('[data-slot="popover-title"]'));
   await page.setViewportSize({ width: 1280, height: 900 });
   await shot('capcom-prompt-long');
   for (const b of ['reset', 'discard', 'save']) await inView(page, pop.locator(`[data-slot="front-prompt-${b}"]`));

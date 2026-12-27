@@ -266,6 +266,9 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   await page.getByRole('dialog', { name: 'What every chat is told', exact: true }).getByRole('textbox', { name: 'Text', exact: true }).waitFor();
   const shown = async () => { for (const part of ['[data-slot="popover-title"]', '[data-slot="front-prompt-machine"]', 'textarea', '[data-slot="front-prompt-reset"]', '[data-slot="front-prompt-save"]']) await inView(page, pop.locator(part)); };
   await shown(); await shot('notes-text');
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 1280, height: 480 }); await shown(); await shot('notes-text-short');
+  await page.setViewportSize(wide);
   await pop.locator('textarea').fill('Keep notes.');
   await pop.getByRole('alert').waitFor();
   assert.ok(await pop.locator('[data-slot="front-prompt-save"]').isDisabled());
