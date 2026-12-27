@@ -383,7 +383,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // userName: Settings' "Your name", off the chat list (a phone's greeting); null until the first list is in or fails.
   // ponytail: read at load and at a full catch-up only, so a page left open keeps the old name until it is opened again.
   let userName = null;
-  let newSay = null, newWhy = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
+  let newSay = null, newWhy = null, newBusy = false, newWait = null, newOut = null, ready = false, making = null, starts = null;
   // The front chat's switch and name (GET /front), read once the daemon answers and again when Settings saves the switch
   // ('p9:front'); null until read or on a P9 without it, so its button stays hidden.
   let front = null;
@@ -1292,7 +1292,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // front (CAPCOM-PLAN phase 3): the chat starts as the front chat, set at create only.
   // mode: the chat's mode instead of startMode (Bento's approved sends), on this chat only: the agent's last pick is untouched.
   // folder (Work on PR): where the chat starts instead of its project's start folder; the daemon checks it as any chat folder.
-  const newChat = ({ projectId = null, agent: asked = null, title = null, quiet = false, front: asFront = false, mode, folder } = {}) => {
+  const makeChat = ({ projectId = null, agent: asked = null, title = null, quiet = false, front: asFront = false, mode, folder } = {}) => {
     const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
     const agent = asked ?? (ids.includes(last) ? last : ids[0]), project = projectId || null;
     newWhy = null;
@@ -1330,6 +1330,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       });
     });
   };
+  // newOut: the New chat the user has out, until its answer. join (Send with no chat open): that one's answer is this one's
+  // too, and so is a later press's that took its place while connecting.
+  const newChat = ({ join = false, ...opts } = {}) => {
+    const follow = out => out.then(id => id ?? (newOut && newOut !== out ? follow(newOut) : null));
+    if (join && newOut) return follow(newOut);
+    const mine = !opts.quiet && !newBusy, out = makeChat(opts);
+    if (mine) { newOut = out; out.then(() => { if (newOut === out) newOut = null; }); }
+    return join ? follow(out) : out;
+  };
   // The chat this New chat made takes the saved defaults its agent offers, once (the old screen's claimFresh and startDefaults);
   // a pick made in the chat after is never overwritten.
   const claim = (m, id) => {
@@ -1346,7 +1355,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!agentList?.find(a => a.id === agent)?.effortDefaultFrom && def.effort && eff?.options.some(o => o.value === def.effort)) s.pick = { ...s.pick, [eff.id]: def.effort };
   };
   // A press kept while connecting is made once the daemon answered and an agent is known.
-  const flushNew = () => { if (!newWait || !ready || stopped || !(agentList ?? preload?.agents ?? []).length) return; const w = newWait; newWait = null; newChat(w).then(w.res); };
+  const flushNew = () => { if (!newWait || !ready || stopped || !(agentList ?? preload?.agents ?? []).length) return; const w = newWait; newWait = null; makeChat(w).then(w.res); };
   // project:fields -> its newest updateProject call: a 409 retry it overtook hands back its answer. One entry per project
   // and field set, never cleared (a cleared one would leave that retry with no answer).
   const lastSave = new Map();
