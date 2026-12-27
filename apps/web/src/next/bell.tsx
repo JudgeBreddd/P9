@@ -1,5 +1,5 @@
 // The bell and the Notification Center: chats that need
-// you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
+// you, the waiting folder's items (waiting-items.ts), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
 // opens and shuts it, as the old palette's key. A finished or failed chat's x clears its unseen mark, so the side bar's
 // too; Dismiss all does that for each of them and for the kept notices, and leaves what is still true (a remote's missing
 // setup too, which has its own x). A finished worker under a front chat has no row, since that chat reports it; a failed one
@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { alertWindow, notices, say, type Notice } from "./say"
 import { lazy } from "./lazy"
-import { waiting, type Review } from "./waiting"
+import { waiting, type Review } from "./waiting-items"
 import { openSetup, useSetupRow } from "./setup-open"
 import { setupApply } from "./remote-notices"
 import { ago } from "./live-store.mjs"
