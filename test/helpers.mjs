@@ -358,3 +358,8 @@ export async function openFiles(page, timeout = 20000) {
 // The accessible name of a #N link in a message: "#13" until P9 has read its state, then "#13 (open)", "#13 (conflicts)" and
 // so on (refStateWord). P9 reads it once the pointer has rested on the link, so a lookup by "#13" alone can come too late.
 export const linkName = (n) => new RegExp(`^#${n}( \\([a-z ]+\\))?$`);
+// The whole element is inside the window: nothing of it is cut off, and it can be reached without scrolling.
+export async function inView(page, at) {
+  const b = await at.boundingBox(), v = page.viewportSize();
+  assert.ok(b && b.y >= 0 && b.x >= 0 && b.y + b.height <= v.height && b.x + b.width <= v.width, `off screen: ${at} ${JSON.stringify(b)}`);
+}
