@@ -1574,7 +1574,7 @@ test('Send to remote from outside the workspace in the window: Bypass uses the s
   await press(id);
   await picker.waitFor({ timeout: 20000 });
   assert.equal(await picker.locator('[data-slot="dialog-title"]').innerText(), 'Choose where the chat goes on the remote');
-  assert.match(await picker.locator('[data-slot="dialog-description"]').innerText(), /Pick where the chat goes there\./);
+  await picker.getByText('Choose an existing folder on the remote.', { exact: true }).waitFor({ timeout: 10000 });
   await shot('outside-picker');
   await picker.getByRole('button', { name: 'Cancel' }).click();
   await page.waitForTimeout(800);
