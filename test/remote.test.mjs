@@ -594,17 +594,18 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   assert.deepEqual(await page.evaluate(async () => [await window.p9.repairService(), await window.p9.workspaceChange(), await window.p9.pickFolder(),
     await window.p9.server('-oProxyCommand=x').then(() => 'taken', e => e.message.includes('ipc-sender-refused'))]),
   [{ error: 'server-mode-local-only' }, { error: 'server-mode-local-only' }, { remote: true }, true]);
-  // U4: New chat's Choose folder... opens a folder dialog over the remote's own folders (before, no
-  // window opened; a plain file picker beats clicking ".."). With File protection on it walks the workspace
-  // and says why it cannot go higher; a click selects, a double click opens, a breadcrumb goes back.
+  // U4: the owner browses folders on the server with File protection on. A click selects, a double click opens,
+  // and a breadcrumb goes back. Any needed approval happens when the owner selects the working folder.
   await mkdir(path.join(remote.workspace, 'proj', 'sub'), { recursive: true });
   const dlg = page.locator('[data-slot="remote-folders"]'), row = name => dlg.locator('[data-fdir]', { hasText: new RegExp('^' + name + '$') });
   const folder = page.locator('[data-slot="chat-folder"] button'), why = dlg.locator('[data-slot="dialog-description"]'), up = dlg.getByRole('button', { name: 'Up', exact: true });
   const bar = dlg.getByLabel('Folder path'), crumbs = dlg.locator('nav[aria-label="Folder"]');
   const choose = async () => { if (!await folder.isVisible()) await page.getByRole('button', { name: 'New chat', exact: true }).click(); await folder.click(); };
   await choose();
-  await why.filter({ hasText: 'agent lock or File protection is on' }).waitFor({ timeout: 10000 });
-  assert.equal(await up.isDisabled(), true, 'the workspace top: Up is off, and the dialog says why');
+  const workspaceCrumb = crumbs.getByRole('button', { name: path.basename(remote.workspace), exact: true });
+  await workspaceCrumb.waitFor({ timeout: 10000 });
+  assert.equal(await up.isEnabled(), true, 'the owner can browse above the workspace');
+  assert.equal(await why.isVisible(), false);
   await row('proj').dblclick({ timeout: 10000 });
   await row('sub').click({ timeout: 10000 });
   assert.equal(await row('sub').getAttribute('aria-pressed'), 'true', 'one click selects, it does not open');
@@ -612,9 +613,9 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   if (process.env.CI !== 'true') console.log('P9_SHOT remote-folder ' + (await page.screenshot()).toString('base64'));
   await row('sub').dblclick();
   await crumbs.locator('[aria-current]', { hasText: /^sub$/ }).waitFor({ timeout: 10000 });
-  assert.deepEqual(await crumbs.locator('button').allTextContents(), ['Workspace', 'proj', 'sub']);
+  assert.deepEqual((await crumbs.locator('button').allTextContents()).slice(-3), [path.basename(remote.workspace), 'proj', 'sub']);
   // A breadcrumb goes back up; Up goes one folder up.
-  await crumbs.locator('button', { hasText: /^Workspace$/ }).click();
+  await workspaceCrumb.click();
   await row('proj').waitFor({ timeout: 10000 });
   await row('proj').dblclick(); await row('sub').waitFor({ timeout: 10000 });
   await up.click();
@@ -628,10 +629,10 @@ test('Server mode in the window: badge, status, local-only actions, switch back'
   await dlg.getByRole('button', { name: 'Cancel', exact: true }).click();
   await dlg.waitFor({ state: 'hidden', timeout: 5000 });
   assert.match(await folder.innerText(), /proj/, 'Cancel changes nothing');
-  // In Unrestricted mode the walk starts at the workspace's full path and goes up past it (a picker
-  // that clicks in and out of folders); a folder outside it goes as its full path.
-  await http({ socketPath: path.join(remote.state, 'daemon.sock'), route: '/file-protection', method: 'POST',
-    headers: { ...authenticated(remote.credentials), 'content-type': 'application/json' }, body: JSON.stringify({ on: false }) });
+  // Outside the workspace, Select confirms the exact folder on the server. File protection stays on.
+  const protection = await http({ socketPath: path.join(remote.state, 'daemon.sock'), route: '/file-protection',
+    headers: authenticated(remote.credentials) });
+  assert.equal(JSON.parse(protection.text).on, true);
   await mkdir(path.join(path.dirname(remote.workspace), 'outside-ws'), { recursive: true });
   await choose();
   await crumbs.locator('[aria-current]', { hasText: new RegExp('^' + path.basename(remote.workspace) + '$') }).waitFor({ timeout: 10000 });
