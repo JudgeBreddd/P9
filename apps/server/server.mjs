@@ -1413,9 +1413,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // claimHash is for the check link-over-ssh.mjs makes through the desktop socket; no other caller gets it.
   api.get('/machines/links', (c) => {
     const all = links.list(), device = c.get('device');
-    if (!device) return c.json(all);
+    if (!device) return c.json({ ...all, group: links.groupView() });
     // A linked machine's window can neither finish nor cancel a request made here, so it hears of none.
-    return c.json({ ...all, requests: all.requests.map(({ claimHash, ...request }) => request), outbound: device.startsWith('link:') ? [] : all.outbound, self: device });
+    return c.json({ ...all, group: links.groupView(), requests: all.requests.map(({ claimHash, ...request }) => request), outbound: device.startsWith('link:') ? [] : all.outbound, self: device });
   });
   api.get('/machines/tailnet', async (c) => c.json({ suffix: (await tailnet()).suffix }));
   api.post('/machines/links/request', async (c) => {
@@ -1423,10 +1423,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return reply(c, asked);
   });
   api.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId, actor(c))));
-  api.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'), actor(c))));
-  api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'), actor(c))));
+  api.post('/machines/links/requests/:id/approve', async (c) => reply(c, await links.answerRequest(c.req.param('id'), 'approve', actor(c), c.req.header('content-type') === 'application/json' ? (await json(c))?.with : undefined)));
+  api.post('/machines/links/requests/:id/refuse', async (c) => reply(c, await links.answerRequest(c.req.param('id'), 'refuse', actor(c))));
   api.post('/machines/links/requests/:id/cancel', async (c) => reply(c, await links.cancelRequest(c.req.param('id'))));
   api.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'), actor(c))));
+  // Remove from my machines, and Link them (link-group.mjs). Never an agent's: no tool calls these.
+  api.post('/machines/links/:id/remove', async (c) => reply(c, await links.group.remove(c.req.param('id'), (await json(c))?.also, actor(c))));
+  api.post('/machines/links/:id/join', async (c) => reply(c, await links.group.connect(c.req.param('id'), (await json(c))?.with)));
   api.post('/machines/links/:id/level', async (c) => reply(c, links.setLevel(c.req.param('id'), (await json(c))?.level, actor(c))));
   // The switch and what only a window keeps (WINDOW). { on } is the user's switch; { window: { name.. } } a window's own values.
   const fleetNow = () => ({ on: fleet.on(), window: fleetHas.window() });
@@ -1513,6 +1516,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
   // While an update of all machines has something to do here. A machine with no address of its own hears of one at its sync.
   archiveTimers.push(setInterval(() => { if (fleetUpdate.busy()) void fleetUpdate.tick(); }, Math.min(3000, P9_LINK_SYNC_MS)));
+  // A machine that is to join and was off is linked soon after it is back.
+  archiveTimers.push(setInterval(() => links.group.tick(), Math.min(30_000, P9_LINK_SYNC_MS)));
   let heardAt = 0;
   archiveTimers.push(setInterval(() => { if (!remote?.origin && !fleet.on() && Date.now() - heardAt > 30_000 && links.list().links.length) { heardAt = Date.now(); linkSync(); } }, Math.min(10_000, P9_LINK_SYNC_MS)));
   // While settings are shared, sooner: a machine that was asleep follows within 30 s, and one no other can call (it has no
@@ -1612,7 +1617,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.res = new Response(gz, { status: res.status, headers });
     });
     const LINK_COMPLETE_RE = /^\/machines\/link\/([^/]+)\/complete$/;
-    const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/update', '/machines/pass', '/machines/unlink', '/machines/chats']);
+    const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/update', '/machines/pass', '/machines/unlink', '/machines/chats', '/machines/answer']);
     const isLinkDaemonPath = (p) => LINK_DAEMON_PATHS.has(p) || LINK_COMPLETE_RE.test(p);
     const setCors = (c, origin) => {
       c.header('Access-Control-Allow-Origin', origin);
@@ -1644,6 +1649,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     linkDaemonApp.post('/machines/update', requirePeer, linkLimit, async (c) => reply(c, fleetUpdate.answer(await json(c))));
     linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, async (c) => reply(c, links.receivePass(c.get('peer'), await json(c))));
     linkDaemonApp.post('/machines/unlink', requirePeer, linkLimit, async (c) => reply(c, links.receiveUnlink(c.get('peer'))));
+    linkDaemonApp.post('/machines/answer', requirePeer, linkLimit, async (c) => reply(c, links.receiveAnswer(c.get('peer'), await json(c))));
     linkDaemonApp.post('/machines/chats', requirePeer, linkLimit, async (c) => reply(c, { status: 200, ...await mcp.linkChats.serve(c.get('peer'), await json(c)) }));
     remoteApp.use('*', async (c, next) => (isLinkDaemonPath(c.req.path) ? linkDaemonApp.fetch(c.req.raw) : next()));
     remoteApp.use('*', async (c, next) => {
