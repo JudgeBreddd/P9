@@ -1,6 +1,7 @@
 // chat-events.mjs alone: one daemon event applied to one chat's state, with no window around it, the way /next uses it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { applyEvent, prependPage, answerContent } from '../apps/web/src/chat-events.mjs';
 import { toMessages, apply, laneStart } from '../apps/web/src/next/live-store.mjs';
 import { cutText, grow, inputText } from '../apps/web/src/helpers.mjs';
@@ -491,6 +492,8 @@ test('lane line: what P9 tells the user stays in the thread, as does a scheduled
   applyEvent(s, { conversation: 'c1', type: 'uncapped', data: { text: 'No memory cap here.', from: 'p9' }, at: 1 });
   applyEvent(s, { conversation: 'c1', type: 'user', data: { from: 'p9', text: '[P9: your scheduled prompt s1 (list_schedules). It is not a message from the user.]\n\nCheck the build.\n\n[P9: kept]' }, at: 2 });
   reply(s, 'green', 'm1');
+  // The screen knows a scheduled prompt by the words the daemon puts before it: a rewording there changes live-store's too.
+  assert.ok(readFileSync(new URL('../apps/server/delegate.mjs', import.meta.url), 'utf8').includes(`'[P9: your scheduled prompt ' + s.id + ' (list_schedules). It is not a message from the user.]\\n\\n' + s.text`), 'delegate.mjs words it as live-store.mjs reads it');
   assert.deepEqual(toMessages(s).map((m) => [m.role, m.text, m.author]), [['user', 'No memory cap here.', 'P9'], ['user', 'Check the build.\n\n[P9: kept]', 'Scheduled prompt'], ['assistant', 'green', 'Claude']]);
 });
 
