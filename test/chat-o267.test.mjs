@@ -646,25 +646,22 @@ test('O275 T5: a held steer refused while a set is unanswered, then Stop, starts
   console.log('PASS O275 T5: no new turn after the Stop; the held message came back once');
 });
 
-test('O275 T6: a read-only prompt is not sent in a wider mode after a lock and unlock during its snapshot', { timeout: 60000 }, async (t) => {
+test('O275 T6: lock and unlock during a snapshot preserve the read-only prompt’s Plan mode', { timeout: 60000 }, async (t) => {
   const { chat, dir, id, seen, until } = await setup(t, 'o275-t6', true, { P9_SHELL_START_MS: '1500' });
   await writeFile(path.join(dir, 'order.log'), '');
   const r = await chat.prompt(id, { text: 'mode', mode: 'Plan' });
   assert.equal(r.status, 202, JSON.stringify(r));
   assert.equal((await chat.setLock({ on: true })).on, true); // another window, during the snapshot
   await writeFile(path.join(dir, 'hang-mode'), 'default');
-  const unlock = chat.setLock({ on: false }); // its set is unanswered when the snapshot ends
+  const unlock = chat.setLock({ on: false }); // restoring Manual here would widen the queued Plan turn
   await pause(2500);
   await unlink(path.join(dir, 'hang-mode'));
-  await unlock;
-  await until((e, i, all) => (e.type === 'unheld' && e.data?.id === r.turn) || all.filter((x) => x.type === 'turn-end').length >= 2, 'handed back or ran');
-  await pause(500);
-  await until(() => true, 'read the events since');
+  assert.equal((await unlock).on, false);
+  await until(said('mode:plan'), 'the prompt ran in Plan after unlocking');
   const log = await order(dir);
-  assert.ok(!log.some((l) => l.startsWith('prompt ')), 'the read-only prompt went in a wider mode: ' + JSON.stringify(log));
-  assert.equal(unheldOf(seen, r.turn).length, 1, JSON.stringify(unheldOf(seen, r.turn)));
-  assert.equal(unheldOf(seen, r.turn)[0].data.text, 'mode');
-  console.log('PASS O275 T6: not sent after the unlock; handed back once');
+  assert.equal(log.filter((line) => line.startsWith('prompt ')).length, 1, JSON.stringify(log));
+  assert.ok(!log.includes('set mode=default'), 'unlock restored a wider mode: ' + JSON.stringify(log));
+  assert.equal(unheldOf(seen, r.turn).length, 0);
 });
 
 test('O275 T7: a held steer out when Stop came is handed back, not sent as a new turn', { timeout: 60000 }, async (t) => {
