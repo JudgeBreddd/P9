@@ -81,11 +81,12 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   assert.equal(await gone.count(), 1);
   assert.equal((await gone.textContent()).trim(), 'Withdrawn: Rename the table too?');
   assert.equal((await page.locator(`[data-ask-block="${MERGED}"]`).textContent()).trim(), 'PR #7 merged: Merge the phone fix?');
-  if (!process.env.GITHUB_ACTIONS) for (const look of ['light', 'dark']) {
+  const shots = async name => { if (!process.env.GITHUB_ACTIONS) for (const look of ['light', 'dark']) {
     await page.evaluate(d => document.documentElement.classList.toggle('dark', d), look === 'dark');
     await page.waitForTimeout(600); // the colours fade
-    console.log(`P9_SHOT ask-merged-${look} ` + (await page.screenshot()).toString('base64'));
-  }
+    console.log(`P9_SHOT ${name}-${look} ` + (await page.screenshot()).toString('base64'));
+  } };
+  await shots('ask-merged');
 
   // Asks (N) in the card and the chat list's count.
   await page.getByRole('button', { name: 'Asks (2)' }).waitFor({ timeout: 5000 });
@@ -99,6 +100,7 @@ test('/next Asks: the block under its message, Asks N and the chat badge, an ans
   const shown = await list.locator('section[data-slot="panel"] p.text-sm').allTextContents();
   assert.deepEqual(shown, ['Which region first?', 'Ship the migration tonight or wait for the backup?'], 'oldest first');
   assert.deepEqual(await list.locator('[data-ask-merges]').allTextContents(), ['Closes by itself once PR #8 is merged.'], 'the open Ask names its pull request');
+  await shots('ask-merges');
   assert.equal(await list.getByRole('button', { name: 'Show in chat' }).count(), 1, 'only the one in the loaded transcript has a jump');
 
   // A narrow screen: the block fits, its long option wraps inside it, every button is a full button's height.
