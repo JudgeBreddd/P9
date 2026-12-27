@@ -1312,52 +1312,59 @@ jobs:
         with:
           pattern: feed-*
           path: feed
-      # Before anything goes up: each build's feed may name its own files of this version and nothing else, or this stops.
-      - name: Check the update feeds
+      # Before anything goes up: every file is there under its exact name, in its own build's folder, and each build's feed
+      # names its own files of this version and nothing else. Only the files listed here go on the release.
+      - name: Check the files and the update feeds
+        env:
+          NOTES: ${{ inputs.notes }}
         run: |
           mkdir -p out
-          version=${TAG#v} macs=()
+          version=${TAG#v} feeds=() missing=()
+          p9="p9-event-horizon-$version"
+          list() { printf "feed/feed-$1/%s\n" "${@:2}"; }
+          {
+            for arch in x64 arm64; do list "windows-$arch" "$p9-windows-$arch.exe" "$p9-windows-$arch.exe.blockmap" "SHA256SUMS-$arch"; done
+            list linux-x64 "$p9-linux-x86_64.AppImage" SHA256SUMS-linux-x64
+          } > out/installers
+          for chip in x64 arm64; do
+            if [ "$chip" = x64 ]; then word=intel; else word=apple-chip; fi
+            if [ -f "feed/feed-mac-$chip/latest-mac.yml" ]; then
+              feeds+=("feed/feed-mac-$chip/latest-mac.yml")
+              list "mac-$chip" "$p9-mac-$word.dmg" "$p9-mac-$chip.zip" "$p9-mac-$chip.zip.blockmap" "SHA256SUMS-mac-$chip"
+            else missing+=("$chip"); fi
+          done > out/macs
+          if [ ${#missing[@]} -gt 0 ]; then
+            if [ -z "$NOTES" ]; then echo "::error::A Mac build is missing (${missing[*]}): rerun the failed Mac jobs, then this one"; exit 1; fi
+            echo "::warning::$TAG goes out without the Mac files for ${missing[*]}: that build is missing"
+          fi
+          while read -r file; do
+            if [ ! -f "$file" ]; then echo "::error::A build did not hand over ${file#feed/}: nothing was uploaded"; exit 1; fi
+          done < <(cat out/installers out/macs)
           node scripts/merge-latest.mjs out/latest.yml "$version" feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
           node scripts/merge-latest.mjs out/latest-linux.yml "$version" feed/feed-linux-x64/latest-linux.yml
-          for chip in x64 arm64; do if [ -f "feed/feed-mac-$chip/latest-mac.yml" ]; then macs+=("feed/feed-mac-$chip/latest-mac.yml"); fi; done
-          if [ ${#macs[@]} -gt 0 ]; then node scripts/merge-latest.mjs out/latest-mac.yml "$version" "${macs[@]}"; fi
+          if [ ${#feeds[@]} -gt 0 ]; then node scripts/merge-latest.mjs out/latest-mac.yml "$version" "${feeds[@]}"; fi
       - name: Attach the Windows and Linux files
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.ref }}
         run: |
           if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
-          # gh reads file#label as that file with a label, so such a name could put one build's file over another's.
-          if [ -n "$(find feed -name '*#*')" ]; then echo "::error::A build handed over a file with # in its name"; exit 1; fi
           # --clobber deletes before it uploads: a file already there with the same checksum is left alone, so a rerun for a
           # Mac build never takes an installer off a public release.
           have=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | .assets[] | \"\(.digest) \(.name)\"")
           files=()
-          for file in feed/feed-windows-x64/{*-x64.exe,*-x64.exe.blockmap,SHA256SUMS-x64} feed/feed-windows-arm64/{*-arm64.exe,*-arm64.exe.blockmap,SHA256SUMS-arm64} feed/feed-linux-x64/{*.AppImage,SHA256SUMS-linux-x64}; do
+          while read -r file; do
             sum=$(sha256sum < "$file")
             grep -qxF "sha256:${sum%% *} ${file##*/}" <<< "$have" || files+=("$file")
-          done
+          done < out/installers
           if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; fi
       - name: Attach the Mac files and the update feeds
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ inputs.notes }}
           REF: ${{ inputs.ref }}
         run: |
           if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
-          version=${TAG#v} missing=() files=()
-          for chip in x64 arm64; do
-            from="feed/feed-mac-$chip" name="p9-event-horizon-$version-mac"
-            if [ "$chip" = x64 ]; then word=intel; else word=apple-chip; fi
-            if [ -f "$from/latest-mac.yml" ]; then
-              # By name, from its own folder: one chip's build cannot bring the other's files.
-              files+=("$from/$name-$word.dmg" "$from/$name-$chip.zip" "$from/$name-$chip.zip.blockmap" "$from/SHA256SUMS-mac-$chip")
-            else missing+=("$chip"); fi
-          done
-          if [ ${#missing[@]} -gt 0 ]; then
-            if [ -z "$NOTES" ]; then echo "::error::A Mac build is missing (${missing[*]}): rerun the failed Mac jobs, then this one"; exit 1; fi
-            echo "::warning::$TAG goes out without the Mac files for ${missing[*]}: that build is missing"
-          fi
+          mapfile -t files < out/macs
           if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; fi
           cat out/*.yml
           gh release upload "$TAG" out/*.yml --clobber
