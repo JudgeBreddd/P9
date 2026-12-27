@@ -9,9 +9,9 @@ import { start, call, agent, connect, until, pause } from './delegate-helpers.mj
 
 test('A2 goal: an agent\'s goal reaches read_chat, list_chats and wait_chat; none, cleared and junk give none; a restart keeps it', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  let a = await agent(t, instance);
+  let a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'title Kid', title: 'Kid', key: 'kid' });
+  assert.ok(made.chat, JSON.stringify(made));
   const kid = made.chat;
   const goalIn = async () => {
     const read = await a.tool('read_chat', { chat: kid }), row = (await a.tool('list_chats')).chats.find((c) => c.id === kid), wait = await a.done(kid);

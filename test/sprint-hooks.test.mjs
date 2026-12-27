@@ -181,15 +181,18 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
     await ran('before-start'); await during(); fs.rmSync(hold);
     const reply = await run; fs.rmSync(outFile); return reply;
   };
-  // The caller's mode narrowed while the script runs (the lock on and off again leaves a chat in Manual): the lead's
-  // row asks for Auto, now wider than its caller, so nothing is recorded or made.
-  await call(instance, `/chat/${asker}/prompt`, 'POST', { text: 'config', mode: 'Auto' }); await replied(instance, asker, 'config:'); // the lock above left it in Manual
+  // The caller's mode narrows while the script runs: the lead's row is now wider, so nothing is recorded or made.
+  const setMode = async (mode, id) => {
+    assert.equal((await call(instance, `/chat/${asker}/prompt`, 'POST', { text: 'config', mode })).status, 202);
+    await eventually(async () => (await events(instance, asker)).filter((e) => e.type === 'mode').at(-1)?.data.mode === id, mode + ' mode');
+  };
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [{ ...lead, mode: 'Auto' }] }));
-  got = await heldStart(async () => { for (const on of [true, false]) assert.equal((await call(instance, '/agent-lock', 'POST', { on })).status, 200); });
+  got = await heldStart(() => setMode('Default', 'default'));
   assert.deepEqual([got.error, got.role, got.field], ['role-refused', 'lead', 'mode'], JSON.stringify(got)); assert.match(got.detail, /never wider than you: your mode is Manual/);
   assert.equal((await page()).started, undefined, 'a start wider than its caller left an approval record');
   assert.equal((await rows(instance)).length, before + 1, 'a start wider than its caller made a chat');
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [lead] }));
+  await setMode('Auto', 'auto');
   // One worker running under the asker (no Workers per chat to lower any more: the later counts expect it).
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const kid = await A.tool('open_chat', { text: 'x', title: 'Kid', key: 'kid' }); assert.ok(kid.chat, JSON.stringify(kid));
@@ -444,8 +447,9 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', () => { fs.ap
   assert.equal((await call(instance, '/agent-lock', 'POST', { on: false })).status, 200);
   assert.deepEqual((await call(instance, '/sprint-scripts')).body.library.map((x) => x.name), ['mine']); assert.deepEqual(B.file(), [kept]);
   assert.equal(manual().length, 2, 'a locked run ran'); assert.equal(await asks(B.chat), 3, 'a locked run asked');
-  // Unrestricted mode (the user turned the asks off): the approved script runs with no question; the refusal stays.
-  assert.equal((await call(instance, '/file-protection', 'POST', { on: false })).status, 200);
+  // Bypass: the approved script runs with no question; the refusal stays.
+  assert.equal((await call(instance, `/chat/${B.chat}/prompt`, 'POST', { text: 'config', mode: 'Bypass permissions' })).status, 202);
+  await eventually(async () => (await events(instance, B.chat)).filter((e) => e.type === 'mode').at(-1)?.data.mode === 'bypassPermissions', 'Bypass mode');
   got = await B.tool('run_sprint_script', { name: 'notify', sprint: B.sprint });
   assert.deepEqual([got.exit, manual().length, await asks(B.chat)], [0, 3, 3], JSON.stringify(got));
   assert.equal((await B.tool('run_sprint_script', { name: 'mine', sprint: B.sprint })).error, 'script-not-approved');
