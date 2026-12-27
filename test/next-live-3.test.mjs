@@ -5006,7 +5006,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   assert.match(await ask.locator('[data-slot="dialog-description"]').innerText(), /2 protected files skipped, 1 file could not be compared/);
   assert.match(await ask.locator('[data-xfer-syncthing]').innerText(), /Syncthing already syncs this folder.*docs \(server\)/s);
   assert.equal(await btn.isDisabled(), true, 'one send at a time from the panel');
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-ask ' + (await page.screenshot()).toString('base64'));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-ask ' + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
   await ask.getByRole('checkbox', { name: /Delete on the remote too/ }).click();
   await ask.getByRole('button', { name: 'Keep the remote\'s' }).click();
   // The send: its bar from main's p9:xfer events (another send's are not drawn), then what was done.
@@ -5018,6 +5018,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   const reads = (await calls(page, 'mission')).filter(c => c[0] === 'list').length;
   await page.evaluate(() => window.__done({ sent: 2, received: 1, deletedOnServer: 1, deletedHere: 0, kept: 1 }));
   await ask.getByText('Sent', { exact: true }).waitFor();
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-protected-done ' + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
   assert.ok(await ask.getByText('2 protected files skipped, 1 file could not be compared, 2 sent, 1 taken from the remote, 1 deleted on the remote, 1 old copy kept in recovery.', { exact: true }).isVisible());
   await page.waitForFunction(n => window.__calls.filter(c => c[0] === 'mission' && c[1] === 'list').length > n, reads);
   assert.equal(await btn.isDisabled(), false);
@@ -5029,7 +5030,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await btn.click();
   await ask.getByText('Nothing to send', { exact: true }).waitFor();
   assert.ok(await ask.getByText('No eligible files need sending. 2 protected files skipped, 1 file could not be compared.', { exact: true }).isVisible());
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-protected-nothing ' + (await page.screenshot()).toString('base64'));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-protected-nothing ' + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
   await ask.getByRole('button', { name: 'Close' }).click();
   // Nothing to ask: sent at once; a limit's refusal names its Setting.
   await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0, syncthing: { laptop: [], server: [] } }; window.__run = { error: 'limit', setting: 'fileMiB', message: 'One file is over the 512 MiB limit.' }; }, plan);

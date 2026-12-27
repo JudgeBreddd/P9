@@ -3711,7 +3711,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   const after = page.locator('[data-slot="move-ask"]');
   await after.getByText('Open it on box?', { exact: true }).waitFor();
   assert.match(await after.locator('[data-slot="dialog-description"]').innerText(), /2 protected files skipped/);
-  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-move-protected-done ' + (await page.screenshot()).toString('base64'));
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-move-protected-done ' + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
   await after.getByRole('checkbox', { name: 'Don\'t show again' }).click();
   await after.getByRole('button', { name: 'Open it' }).click();
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'server' && c.length === 2));
