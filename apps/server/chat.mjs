@@ -2981,8 +2981,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // An imported chat's original is no chat of P9's: it is forked whole, with what was said in it since the import.
           const min = FORK_STEPS[conversation.provider], version = /^\d+\.\d+\.\d+/.exec(init.agentInfo?.version ?? '')?.[0];
           const step = fork?.step && min && version && !older(version, min) ? fork.step : null;
+          // Its folder may have been moved, linked elsewhere or shut since the import: then its session is not asked for.
+          const shut = fork?.imported && !fork.history && !await folderThere(fork.start);
           let created = null;
-          if (fork && !fork.history && init.agentCapabilities?.sessionCapabilities?.fork && (fork.imported || (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through)))) {
+          if (fork && !fork.history && !shut && init.agentCapabilities?.sessionCapabilities?.fork && (fork.imported || (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through)))) {
             // Its own no only (an ACP error): no answer in time, a dead process or a missing sign-in fails the start, and the next message tries again.
             created = await bounded(session.agent.forkSession({ sessionId: fork.session, ...(fork.cursorId && { cursorId: fork.cursorId }), ...start, ...(step && { _meta: { ...start._meta, jetbrains: { air: { fork: { messageId: step } } } } }) })).catch((error) => {
               if (session.stopping || !Number.isInteger(error?.code) || error.code === -32000) throw error;
@@ -3532,7 +3534,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     skip: (id) => !row(id) || Boolean(api.hidden(id)), tell: (id, text) => tellNotes(id, text, true),
   });
   let imports = null; // import-chats.mjs, loaded on first use
-  const importRun = createImportRun({ db, load: () => api.importChats(), stopping: () => closing, done: () => { indexLater(); wakeAll('imported'); } });
+  const importRun = createImportRun({ db, load: () => api.importChats(), stopping: () => closing, done: () => { indexLater(); wakeAll('imported'); }, tell: (id) => emit(id, 'opened') });
   const api = {
     // The chats from before P9 (SECURITY.md § Earlier chats): { find, bring, remove }.
     importChats: () => imports ??= import('./import-chats.mjs').then(({ createImportChats }) => createImportChats({ db, ledger, projects, workspace, folderCheck,

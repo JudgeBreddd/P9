@@ -424,7 +424,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // Picked for you: the chat last written in that is not archived, else any; a pin does not open it first.
   const pick = () => { const o = order().sort((a, b) => saidAt(b) - saidAt(a)); return o.find(s => !s.archived)?.id ?? o[0]?.id ?? null; };
   // emit may open a linked chat instead (want); then that one's history is read, not this one's.
-  const show = id => { const was = active; active = id; newSay = null; const c = chats.get(id); if (c) { c.quiet = false; if (c.past) { c.past = false; call('importChats', { opened: id }); } } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); };
+  // An earlier chat the user opened: listed from now on, also after the next read of the list, once the daemon has it.
+  const openedHere = async c => { if (!c?.past) return; c.past = false; for (let i = 0; i < 5 && !stopped; i++) { const r = await call('importChats', { opened: c.id }); if (r?.status === 200 || r?.status === 404) return; await pause(2000); } };
+  const show = id => { const was = active; active = id; newSay = null; const c = chats.get(id); if (c) { c.quiet = false; openedHere(c); } if (was !== id) { drop(was); saveCache(); } emit(); if (id && active === id) load(chats.get(id)); };
   // A chat left on no pane, grown past one page (Show earlier, or a long run while open), keeps only what an unopened one
   // would: its newest TAIL boxes and its open asks; it is read again when opened. One page or less stays loaded, so
   // switching between two chats does not read each again.
@@ -533,13 +535,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The chats with a worker still running (busy or holding background tasks): their side bar menu offers Stop session.
   const workersRunning = () => new Set([...chats.values()].filter(c => c.parent && (busy(c) || c.tasks) && c.state !== 'stopped').map(c => c.parent));
   const rows = () => { const held = workersRunning(); return order().map(s => thread(s, held)); };
-  const pastRows = () => [...chats.values()].filter(c => c.past && c.id !== active && !hidden.has(c.id)).sort((a, b) => saidAt(b) - saidAt(a)).map(s => thread(s, new Set()));
+  const pastRows = () => [...chats.values()].filter(c => c.past && c.id !== active && !hidden.has(c.id)).sort((a, b) => saidAt(b) - saidAt(a)).map(s => ({ ...head(s), state: state(s) }));
   // The linked chats' names its messages may hold: as they are called now, and as they were when a link in what is loaded was made.
   const namesOf = s => [...new Map([...(s.linkNames ?? []), ...(s.links ?? []).flatMap(id => chats.get(id)?.title ? [[chats.get(id).title, id]] : [])])].map(([title, id]) => ({ title, agent: chats.get(id)?.agent }));
-  const thread = (s, held) => ({
-    id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', projectId: s.project,
-    projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), branch: s.branch ?? '',
-    updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), pinned: !!s.pinned, repo: s.repo ?? null, archived: !!s.archived, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? s.far ?? null, ...(s.far && { far: true }), ...(s.sprint && { sprint: s.sprint }),
+  // What a list, a search and a project's page draw of a chat: all an earlier one that nobody opened needs, however many there are.
+  const head = s => ({ id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, projectId: s.project,
+    projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), pinned: !!s.pinned, archived: !!s.archived });
+  const thread = (s, held) => ({ ...head(s),
+    lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', branch: s.branch ?? '',
+    asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), repo: s.repo ?? null, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? s.far ?? null, ...(s.far && { far: true }), ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
     ...(s.sprintClosed && { sprintClosed: true }), // a closed sprint's lead: its Workers keep Clear this chat
     cards: [...(s.cards?.values() ?? [])].filter(c => !isReport(c.id)),
@@ -859,6 +863,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (c) { parked.set(h, { chat: ev.conversation, text, files: c.files, keep: c.keep }); flush(ev.conversation, false); }
       else { taken.set(h, 1); if (filing.get(ev.conversation)) parked.set(h, { chat: ev.conversation, text }); else back(ev.conversation, text, []); }
     }
+    if (ev.type === 'opened') s.past = false; // an earlier chat, opened in any window
     if (ev.type === 'user') s.quiet = s.past = false; // a message reached it (sent from elsewhere too): listed again, as the old panel's sent rule
     if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash) | reads.delete(i?.hash)) imgs.delete(i.hash);
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
@@ -1088,6 +1093,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (o?.loaded && isRemotePhone()) Object.assign(s, { events: o.events, held: o.held ?? [], more: o.more, early: o.early, loaded: true, stale: true });
       chats.set(c.id, s);
     }
+    openedHere(chats.get(active)); // opened while the daemon could not be told
     cachedConvs = l.body.conversations ?? [];
     saveCache();
     readLists(l.body.lists);

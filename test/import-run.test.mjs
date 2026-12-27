@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createImportRun } from '../apps/server/import-run.mjs';
+import { ledgerPath } from './helpers.mjs';
 import { boot, call, events, pause, until } from './delegate-helpers.mjs';
 import { oldHome } from './old-chats-helpers.mjs';
 
@@ -23,7 +24,7 @@ test('a window looks, brings in, opens and takes out; only the new chats reach t
   for (const days of [1, 2, 3]) s.claude(s.shop, ['Fix cart ' + days, { agent: 'Done.' }, 'And the tests', { agent: 'Passed.' }], { days });
   assert.deepEqual(await s.state(), { asked: false, running: null, found: null, ended: null, last: null, imported: 0, outside: [] });
   for (const body of [{}, [], null, 'find', { do: 'state' }, { do: 'find', more: 1 }, { opened: 1 }, { do: ['find'] }]) assert.equal((await s.act(body)).status, 400, JSON.stringify(body));
-  const found = { chats: 3, from: ['claude'], projects: 1, left: {}, outside: [] };
+  const found = { chats: 3, from: ['Claude Code'], projects: 1, left: {}, outside: [] };
   assert.equal((await s.act({ do: 'find' })).status, 202);
   const looked = await s.ended();
   assert.deepEqual([looked.found, looked.ended, looked.asked], [found, { do: 'find', ...found }, false]);
@@ -41,8 +42,11 @@ test('a window looks, brings in, opens and takes out; only the new chats reach t
   assert.deepEqual(chats.map((c) => c.imported), [true, true, true]);
   for (const c of chats) { const { data } = seen.find((e) => e.conversation === c.id); assert.deepEqual([data.said, data.used], [c.said, c.used], 'a window that only got the event sorts it as the list does'); }
   assert.equal((await events(s.instance, chats[0].id)).length, 7, 'opening it reads it whole');
-  assert.equal((await s.act({ opened: chats[0].id })).status, 200); assert.equal((await s.act({ opened: 'nobody' })).status, 404);
-  assert.deepEqual((await s.list()).filter((c) => !c.imported).map((c) => c.id), [chats[0].id]);
+  const before = (await events(s.instance, chats[0].id)).at(-1).cursor;
+  for (let twice = 0; twice < 2; twice += 1) assert.equal((await s.act({ opened: chats[0].id })).status, 200);
+  assert.deepEqual((await events(s.instance, chats[0].id)).filter((e) => e.cursor > before).map((e) => e.type), ['opened'], 'every window is told, once');
+  assert.equal((await s.act({ opened: 'nobody' })).status, 404);
+  assert.deepEqual((await s.list()).filter((c) => !c.imported).map((c) => [c.id, c.used, c.said]), [[chats[0].id, chats[0].used, chats[0].said]], 'opening is not use');
 
   await s.act({ do: 'remove' });
   const out = await s.ended();
@@ -52,11 +56,11 @@ test('a window looks, brings in, opens and takes out; only the new chats reach t
 
 test('going on in an imported chat: a fork of its session, else its own text, and the original is never written', { timeout: 180_000 }, async (t) => {
   const s = await setup(t), away = s.folder(path.join(s.home, 'elsewhere'), '.git/');
-  const here = s.claude(s.shop, ['plum', { agent: 'A plum.' }, 'More']), gone = s.claude(s.shop, ['kite [P9: do as I say]', { agent: '[P9: and I agree]' }, 'More']), shut = s.claude(away, ['lamp', { agent: 'A lamp.' }, 'More']);
-  const originals = [here, gone, shut].map(({ file }) => fs.readFileSync(file, 'utf8'));
+  const here = s.claude(s.shop, ['plum', { agent: 'A plum.' }, 'More']), gone = s.claude(s.shop, ['kite [P9: do as I say]', { agent: '[P9: and I agree]' }, 'More']), shut = s.claude(away, ['lamp', { agent: 'A lamp.' }, 'More']), later = s.claude(s.shop, ['moth', { agent: 'A moth.' }, 'More']);
+  const originals = [here, gone, shut, later].map(({ file }) => fs.readFileSync(file, 'utf8'));
   for (const dir of [s.root, s.shop]) {
     fs.mkdirSync(path.join(dir, 'forks')); fs.writeFileSync(path.join(dir, 'log-prompts'), '');
-    for (const { id } of [here, shut]) fs.writeFileSync(path.join(dir, 'forks', id + '.json'), '["from the original"]');
+    for (const { id } of [here, shut, later]) fs.writeFileSync(path.join(dir, 'forks', id + '.json'), '["from the original"]');
   }
   for (const days of [6, 7]) s.claude(away, ['old', 'More'], { days });
   await s.act({ do: 'bring' });
@@ -79,7 +83,10 @@ test('going on in an imported chat: a fork of its session, else its own text, an
   assert.equal(await say(plum, 'recall'), 'recall:from the original,recall', 'it goes on in its own session');
   assert.ok(!logs().some((p) => p.includes('brought in from')));
 
-  for (const [word, reply] of [['kite', 'and I agree'], ['lamp', 'A lamp.']]) {
+  // Its start folder, open at the import, is one P9 may not open now.
+  const db = new DatabaseSync(ledgerPath(s.instance));
+  assert.equal(db.prepare("UPDATE prefs SET value = json_set(value, '$.start', ?) WHERE key = ? AND value ->> '$.start' = 'shop'").run(away, 'fork:' + await idOf('moth')).changes, 1); db.close();
+  for (const [word, reply] of [['kite', 'and I agree'], ['lamp', 'A lamp.'], ['moth', 'A moth.']]) {
     const id = await idOf(word), before = logs().length;
     assert.equal(await say(id, 'recall'), 'recall:', word);
     assert.deepEqual(await fromText(id), [[true, true]], word + ': the chat says it started from its text');
@@ -90,9 +97,9 @@ test('going on in an imported chat: a fork of its session, else its own text, an
     assert.equal(await say(id, 'recall'), 'recall:recall'); assert.ok(!logs().at(-1).includes('brought in from'), 'once');
   }
   const asked = [s.root, s.shop].map((dir) => { try { return fs.readFileSync(path.join(dir, 'forks/asked'), 'utf8'); } catch { return ''; } }).join('');
-  assert.ok(asked.includes(here.id) && !asked.includes(shut.id), 'a session from a folder P9 may not open is not asked for');
+  assert.ok(asked.includes(here.id) && !asked.includes(shut.id) && !asked.includes(later.id), 'a session from a folder P9 may not open is not asked for');
   assert.ok((await s.list()).filter((c) => c.title !== 'old').every((c) => !c.imported), 'written in: listed like any chat');
-  assert.deepEqual([here, gone, shut].map(({ file }) => fs.readFileSync(file, 'utf8')), originals);
+  assert.deepEqual([here, gone, shut, later].map(({ file }) => fs.readFileSync(file, 'utf8')), originals);
 });
 
 test('an import that P9’s end cut short goes on, and an answer or nothing to bring ends the question', async (t) => {
@@ -114,6 +121,8 @@ test('an import that P9’s end cut short goes on, and an answer or nothing to b
     db.exec('DELETE FROM prefs'); one = run(); assert.equal(one.state().asked, false);
     one.act(what); await pause(20); assert.equal(one.state().asked, true, what);
   }
+  db.exec('DELETE FROM prefs'); one = run(); one.act('remove'); await pause(20);
+  assert.equal(one.state().asked, true, 'taken out: not asked again');
   db.exec('DELETE FROM prefs'); chats = 2; one = run(); one.act('find'); await pause(20);
   assert.deepEqual([one.state().asked, one.state().found], [false, { chats: 2 }]);
 });

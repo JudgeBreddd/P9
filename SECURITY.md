@@ -1872,9 +1872,10 @@ short goes on after the next start, on the yes already given.
 - **Folders.** The rule for a chat's folder is unchanged. A project is made only on a folder P9 may already open. A chat from any other folder comes in
   with no project and starts in the workspace; its folder is kept as text. Settings lists those folders with their number of chats, and nothing there
   allows one.
-- **Where they show.** On their project's page and in search. The list on the left has one only after you open it or write in it.
-- **Going on in one.** The first message asks the agent to fork the original's session, so the original is not written to. When the session is gone, the agent
-  cannot fork, or the chat started in a folder P9 may not open (that session is not asked for), the chat starts from its copied text, marked as history and not
+- **Where they show.** On their project's page and in search. The list on the left has one only after you open it or write in it, in any window.
+- **Going on in one.** The first message asks the agent to fork the original's session, so the original is not written to. The fork is of the whole
+  session as it stands then, not of P9's copy: the agent gets its tool output, text the secret scan never saw and anything said in it since the import. When the
+  session is gone, the agent cannot fork, or the chat started in a folder P9 may not open, looked at at the import and again now (that session is not asked for), the chat starts from its copied text, marked as history and not
   instructions, with any "[P9:" in it quoted, and the chat says so.
 - **Going back.** An imported chat is P9's copy: P9 does not keep the original's session as its own, so it writes nothing to it. "Remove" takes the
   imported chats and the projects made for them, but not one you have used since: a chat you wrote in, renamed, pinned, moved or put a schedule on,
