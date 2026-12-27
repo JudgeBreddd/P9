@@ -188,7 +188,7 @@ import { ChatSearch, type SearchHit } from "./chat-search"
 import { useWelcome } from "./welcome"
 import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
-const SafetyUpdateNote = lazy(() => import("./settings"), "SafetyUpdateNote")
+const SafetyUpdateNote = lazy(() => import("./safety-update"), "SafetyUpdateNote")
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
@@ -1652,7 +1652,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string, authorize?: import("./remote-folders").FolderAuthorize) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb, authorize) => new Promise((done) => setServerFolders({
     // A phone asks its own listener's routes, the ones the window's bridge asks for it.
     ask: (kind, path) => isPhone ? phoneRequest("GET", `/files/${kind}?` + new URLSearchParams({ path })) : (window as any).p9.mission(kind, { path }),
-    title: title ?? (isPhone ? "Start chat in" : undefined), verb, authorize,
+    title: title ?? (isPhone ? "Start chat in" : undefined), verb, authorize, workspaceRelative: true,
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {

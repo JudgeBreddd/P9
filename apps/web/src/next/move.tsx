@@ -98,14 +98,14 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   // Main's plan for a folder. U4: a folder outside the workspace that the remote does not have (or may not use): pick where
   // it lands there, then plan again (again: what shows while it does). null: the pick was cancelled, nothing frozen, nothing sent.
   const plan = async (folder: string, title: string, again?: () => void, chat?: string): Promise<Plan | null> => {
-    const p = await p9.xferPlan!(folder, undefined, chat).catch(failed)
+    const p = await (chat ? p9.xferPlan!(folder, undefined, chat) : p9.xferPlan!(folder)).catch(failed)
     if (p.error === 'cancelled') return null
     if (p.error !== "pick-folder" || !p9.xferFolders) return p
     setXfer(null)
     const to = await pickRemote({ ask: p9.xferFolders, title, note: p.message, verb: "Lands in" })
     if (to === undefined) return null
     again?.()
-    const picked = await p9.xferPlan!(folder, to, chat).catch(failed)
+    const picked = await (chat ? p9.xferPlan!(folder, to, chat) : p9.xferPlan!(folder, to)).catch(failed)
     return picked.error === 'cancelled' ? null : picked
   }
   const sendAway = async (id: string, folder: string) => {

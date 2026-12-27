@@ -458,7 +458,7 @@ test('a phone shows the front chat\'s headset on its row, its header and the but
   assert.deepEqual(errors, []);
 });
 
-test('a phone\'s /next Settings switches the agent lock, File protection and Unrestricted on the daemon, rebuilds, and reports errors', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next Settings switches Agent lock, File protection and Keep asking independently, rebuilds, and reports errors', { timeout: 120000 }, async (t) => {
   const { server, page, errors } = await phoneWithChat(t, 'next-phone-extras');
   // An error on the phone's /next goes to the daemon's journal as the phone page's do: structure only, never its words.
   const report = page.waitForRequest((r) => r.url().endsWith('/phone-error') && r.method() === 'POST', { timeout: 15000 });
@@ -489,12 +489,15 @@ test('a phone\'s /next Settings switches the agent lock, File protection and Unr
   await box('File protection').click(); await shows('File protection', false);
   assert.deepEqual(await daemon(), { lock: false, protect: false });
   await box('File protection').click(); await shows('File protection', true);
-  // Unrestricted turns both off as one, after its own question.
-  await box('Unrestricted mode').click(); await shows('Unrestricted mode', true);
-  assert.deepEqual(await daemon(), { lock: false, protect: false });
-  assert.match(asked.at(-1), /^Turn on Unrestricted mode\?[\s\S]*File protection stops/);
-  await box('Unrestricted mode').click(); await shows('Unrestricted mode', false);
-  assert.deepEqual(await daemon(), { lock: false, protect: true }, 'off puts protection back');
+  // Keep asking applies to the daemon's P9 approvals. The other settings stay put.
+  await shows('Keep asking', false);
+  await box('Keep asking').click(); await shows('Keep asking', true);
+  assert.equal((await server.desk('/chat-safety')).body.keepAsking, true);
+  assert.deepEqual(await daemon(), { lock: false, protect: true });
+  await box('Keep asking').click(); await shows('Keep asking', false);
+  assert.equal((await server.desk('/chat-safety')).body.keepAsking, false);
+  assert.deepEqual(await daemon(), { lock: false, protect: true });
+  assert.equal(asked.length, 2, 'only File protection needed a confirmation');
   // Rebuild + reload: this checkout runs from source, so it is offered; the daemon's answer (stood in for here, so no
   // build runs) reloads the page with the new build.
   const rebuild = win.getByRole('button', { name: 'Rebuild', exact: true });

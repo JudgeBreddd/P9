@@ -18,7 +18,7 @@ export type FolderAsk = (kind: "folders" | "list", path: string) => Promise<Fold
 // note: why it opened (Send to remote: the plan's words); verb names the foot ("Lands in"). done: the folder, the workspace
 // as "", or undefined for Cancel.
 export type FolderAuthorize = (path: string, token?: string) => Promise<{ status?: number; body?: { folder?: string; machine?: string; token?: string; wide?: boolean; bypass?: boolean } } | null>
-export type FolderPick = { ask: FolderAsk; authorize?: FolderAuthorize; title?: string; note?: string; verb?: string; done: (folder: string | undefined) => void }
+export type FolderPick = { ask: FolderAsk; authorize?: FolderAuthorize; workspaceRelative?: boolean; title?: string; note?: string; verb?: string; done: (folder: string | undefined) => void }
 
 type View = { at: string; up: string | null; dirs: [string, string][] | null; picked: string | null; bar: string; why: string; drawn: boolean }
 const EMPTY: View = { at: "", up: null, dirs: null, picked: null, bar: "", why: "", drawn: false }
@@ -32,6 +32,12 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   const [busy, setBusy] = React.useState(false)
   const note = pick?.note ?? ""
   const whole = !!w.current.whole
+  const asWorkspace = (path: string) => {
+    if (!pick?.workspaceRelative || !w.current.whole || !w.current.ws) return path
+    const ws = w.current.ws.replace(/[/\\]+$/, "")
+    if (path === w.current.ws) return ""
+    return path.startsWith(ws + "/") || path.startsWith(ws + "\\") ? path.slice(ws.length + 1).replaceAll("\\", "/") : path
+  }
   const label = (f: string) => w.current.whole ? f : f ? "Workspace/" + f : "Workspace"
   // A relative path typed in whole-server mode is taken from the folder shown.
   const typed = () => { const t = v.bar.trim().replace(/(.)\/+$/, "$1"); return whole && t && !t.startsWith("/") ? (v.at === "/" ? "" : v.at) + "/" + t : t.replace(/^\.\/?/, "") }
@@ -75,7 +81,8 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   const f = chosen()
   const select = async () => {
     if (!pick || busy) return
-    if (!pick.authorize || f === "" || !whole) return pick.done(f)
+    const name = asWorkspace(f)
+    if (!pick.authorize || f === "" || !whole || name !== f) return pick.done(name)
     setBusy(true)
     try {
       const preview = review ?? await pick.authorize(f).then((r) => r?.status === 200 && r.body?.token && r.body?.folder
@@ -124,7 +131,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           {!v.drawn ? <p className="p-2 text-sm text-muted-foreground">Loading…</p>
             : v.dirs && !v.dirs.length ? <p className="p-2 text-sm text-muted-foreground">No folders here.</p>
             : v.dirs?.map(([key, name]) => (
-              <Button key={key} type="button" variant="ghost" size="sm" aria-pressed={v.picked === key} data-fdir={key}
+              <Button key={key} type="button" variant="ghost" size="sm" aria-pressed={v.picked === key} data-fdir={asWorkspace(key)}
                 className="justify-start gap-2 font-normal aria-pressed:bg-foreground/10"
                 onClick={() => setV((o) => ({ ...o, picked: key }))}
                 onDoubleClick={() => void go(key)}
@@ -134,7 +141,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
             ))}
         </div>
         <DialogFooter className="items-center sm:justify-between">
-          <span data-slot="folder-at" className="min-w-0 wrap-anywhere text-sm text-muted-foreground">{v.drawn ? (pick?.verb ?? "Start in") + ": " + (f === "" ? "Workspace" : f) : ""}</span>
+          <span data-slot="folder-at" className="min-w-0 wrap-anywhere text-sm text-muted-foreground">{v.drawn ? (pick?.verb ?? "Start in") + ": " + (asWorkspace(f) || "Workspace") : ""}</span>
           <div className="flex shrink-0 gap-2">
             <Button type="button" variant="outline" onClick={() => pick?.done(undefined)}>Cancel</Button>
             <Button type="button" disabled={busy} onClick={() => void select()}>Select</Button>

@@ -3396,13 +3396,13 @@ test('/next: the Updates popover checks and installs P9 through the updater; Set
   assert.deepEqual(off.errors, []);
 });
 
-test('/next: Settings → General has the Security settings: the lock and File protection through the daemon, Unrestricted mode as one change', { timeout: 60000 }, async (t) => {
+test('/next: Settings → General controls Agent lock, File protection and Keep asking independently', { timeout: 60000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => {
     window.calls = []; window.refuse = false;
-    let lock = false, prot = true;
+    let lock = false, prot = true, keepAsking = false;
     const agents = [{ id: 'claude', name: 'Claude', first: 'Ask', modes: [{ name: 'Ask', tier: 1 }, { name: 'Wide open', tier: 4 }] }];
     window.p9 = {
       version: '0.1.9',
@@ -3421,6 +3421,13 @@ test('/next: Settings → General has the Security settings: the lock and File p
         if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
         if (action === 'projects') return { status: 200, body: { projects: [] } };
         if (action === 'agents') return { status: 200, body: { agents } };
+        if (action === 'chatSafety') {
+          if (typeof body.keepAsking === 'boolean') {
+            window.calls.push(['keepAsking', body.keepAsking]);
+            keepAsking = body.keepAsking;
+          }
+          return { status: 200, body: { keepAsking, notice: false } };
+        }
         if (action === 'lock') return { status: 200, body: { on: lock } };
         if (action === 'setLock') { window.calls.push(['lock', body]); lock = body.on; return { status: 200, body: { on: lock, rev: 'l' + window.calls.length } }; }
         if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor: 1 } };
@@ -3437,36 +3444,41 @@ test('/next: Settings → General has the Security settings: the lock and File p
     return b && (b.hasAttribute('data-disabled') ? 'off-limits' : b.getAttribute('aria-checked')); }, name);
   const settled = (name, want) => page.waitForFunction(([n, w]) => { const b = document.querySelector(`[data-slot="settings-security"] [role="checkbox"][aria-label="${n}"]`);
     return b && !b.hasAttribute('data-disabled') && b.getAttribute('aria-checked') === w; }, [name, want]);
-  const [LOCK, PROT, WARN, LINKS, FREE] = ['Agent lock', 'File protection', 'Warn before Full access and Bypass permissions', 'Ask before opening agent links', 'Unrestricted mode'];
-  // Read from the daemon: the lock off, protection on; the device's warnings and link question on; Unrestricted off.
+  const [LOCK, PROT, WARN, LINKS, KEEP] = ['Agent lock', 'File protection', 'Warn before Full access and Bypass permissions', 'Ask before opening agent links', 'Keep asking'];
+  // Read the daemon's settings and the device's existing warning preferences.
   await settled(LOCK, 'false'); await settled(PROT, 'true'); await settled(LINKS, 'true');
-  // Unrestricted and the warnings wait for the agents' modes, then open.
-  await settled(WARN, 'true'); await settled(FREE, 'false');
+  await settled(WARN, 'true'); await settled(KEEP, 'false');
+  assert.equal(await box('Unrestricted mode').count(), 0);
   if (!process.env.GITHUB_ACTIONS) { await win.scrollIntoViewIfNeeded(); await page.waitForTimeout(800); console.log('P9_SHOT security ' + (await page.screenshot()).toString('base64')); }
   // One switch: the lock goes to the daemon and shows its answer.
   await box(LOCK).click();
   await settled(LOCK, 'true');
   await box(LOCK).click();
   await settled(LOCK, 'false');
-  // Unrestricted on: File protection off (the lock is already off), then the device's part: no warnings, new chats loosest.
-  await box(FREE).click();
-  await settled(FREE, 'true');
-  assert.deepEqual([await state(PROT), await state(WARN)], ['false', 'false']);
-  await win.getByText('Off: the editor, here and on your phone, can open and change any file, including secrets and .git.').waitFor();
-  assert.equal(await page.evaluate(() => localStorage.getItem('p9-mode-default:claude')), 'Wide open');
-  // Off puts the defaults back, the link question too.
+  // Keep asking changes the daemon's P9 approvals without changing defaults or other safety settings.
+  await box(KEEP).click();
+  await settled(KEEP, 'true');
+  assert.deepEqual([await state(PROT), await state(WARN), await state(LINKS), await state(LOCK)], ['true', 'true', 'true', 'false']);
   await box(LINKS).click();
   await settled(LINKS, 'false');
-  await box(FREE).click();
-  await settled(FREE, 'false');
-  assert.deepEqual([await state(PROT), await state(WARN), await state(LINKS), await state(LOCK)], ['true', 'true', 'true', 'false'], 'the lock stays off');
+  await box(KEEP).click();
+  await settled(KEEP, 'false');
+  assert.deepEqual([await state(PROT), await state(WARN), await state(LINKS), await state(LOCK)], ['true', 'true', 'false', 'false']);
   assert.equal(await page.evaluate(() => localStorage.getItem('p9-mode-default:claude')), null);
-  // A refusal changes nothing and says why.
+  // File protection remains a separate daemon setting. A refused write keeps its previous value.
+  await box(PROT).click();
+  await settled(PROT, 'false');
+  await win.getByText('Off: the editor, here and on your phone, can open and change any file, including secrets and .git.').waitFor();
+  await box(PROT).click();
+  await settled(PROT, 'true');
   await page.evaluate(() => { window.refuse = true; });
-  await box(FREE).click();
-  await page.locator('[data-slot="toast"]').filter({ hasText: 'Unrestricted mode: Not changed: refused.' }).waitFor();
-  await settled(FREE, 'false');
-  assert.deepEqual(await page.evaluate(() => window.calls), [['lock', { on: true }], ['lock', { on: false }], ['protect', false], ['protect', true], ['protect', false]]);
+  await box(PROT).click();
+  await page.waitForFunction(() => window.calls.filter(c => c[0] === 'protect').length === 3);
+  await settled(PROT, 'true');
+  assert.deepEqual(await page.evaluate(() => window.calls), [
+    ['lock', { on: true }], ['lock', { on: false }], ['keepAsking', true], ['keepAsking', false],
+    ['protect', false], ['protect', true], ['protect', false],
+  ]);
   assert.deepEqual(errors, []);
 });
 
