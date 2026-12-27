@@ -120,7 +120,7 @@ export function sourceOf(words, date, sources, own = false) {
 // Words that only answer or point ("yes", "do it", "the first one"): they say nothing without the question, and the line's
 // topic, which an agent words, would say it for them. So a quote of nothing else is an agent's reading. A short quote that
 // names a thing ("Use Postgres") is the user's.
-const BARE = new Set(('none of yes yep yeah yup ya y ok okay k sure fine good great perfect nice cool right correct agreed agree exactly absolutely definitely please thanks thank you no nope n '
+const BARE = new Set(('none of yes yep yeah yup ya y ok okay k sure fine good great perfect nice cool right correct agreed agree exactly absolutely definitely alright lgtm yours you decide can later not yet please thanks thank you no nope n '
   + 'do does it its that thats this those these them one ones first second third last both all either option recommended recommendation your the a an b c d i me we to so too now then just also and '
   + 'go going ahead on with for sounds sound looks look lets let s is works work approve approved allow allowed accept accepted confirm confirmed continue proceed merge ship send push delete remove run start stop').split(' '));
 export const bare = (words) => keyOf(words).split(' ').every((word) => BARE.has(word) || /^\d+$/.test(word));
@@ -180,7 +180,7 @@ export function createProjectMemory({ db, now = Date.now }) {
   // An answer without the options in it, each a whole line or lines (ticked, they come one a line): what the user typed.
   const typedIn = (d) => {
     let rest = `\n${d.answer}\n`;
-    for (const o of [...(Array.isArray(d.options) ? d.options : []), d.recommended].filter((o) => typeof o === 'string' && o.trim()).map((o) => o.trim()).sort((a, b) => b.length - a.length))
+    for (const o of [...(Array.isArray(d.options) ? d.options : []), d.recommended, d.chose?.choice, d.ifNoAnswer?.choice].filter((o) => typeof o === 'string' && o.trim()).map((o) => o.trim()).sort((a, b) => b.length - a.length))
       for (let i; (i = rest.indexOf(`\n${o}\n`)) >= 0;) rest = rest.slice(0, i) + rest.slice(i + o.length + 1);
     return rest.trim();
   };
@@ -255,8 +255,8 @@ export function createProjectMemory({ db, now = Date.now }) {
           if (!old && (count >= MEMORY.lines || mine.size >= MEMORY.lines * 5)) continue; // the ones let go or replaced count only so far
           const find = (all, own) => sourceOf(line.words, line.date, all, own);
           if (line.quote) from ??= sources(chat);
-          // "No, forget it" may let go what the user said in this same chat; it may not word anything new.
-          const said = !line.quote || (bare(line.words) && !(line.mark === 'dropped' && old?.checked)) ? null : line.kind === 'habit' ? from.filter((s) => !s.copied) : from;
+          // "No, forget it" may let go what the user said in this same chat and still holds; it may not word anything new, nor end what they said elsewhere since.
+          const said = !line.quote || (bare(line.words) && !(line.mark === 'dropped' && old?.checked && old.state === 'live')) ? null : line.kind === 'habit' ? from.filter((s) => !s.copied) : from;
           const source = !said ? null : line.kind === 'habit' ? find(said.filter((s) => !s.picked), true) ?? find(said, true) : find(said);
           if (!source && worker) continue;
           const words = scrub(line.words), topic = scrub(line.topic), at = now();
@@ -272,7 +272,7 @@ export function createProjectMemory({ db, now = Date.now }) {
           if (!above) for (const r of rivals) {
             turn.run('replaced', at, r.id);
             if (r.kind === line.kind && line.kind === 'decision' && r.state === 'live' && row.checked && r.chat && r.chat !== chat && keyOf(r.words) !== keyOf(words)) stale.push({ chat: r.chat, topic, words, dropped: state === 'dropped', said: row.said });
-          } else if (above.chat !== chat && above.checked && line.kind === 'decision' && keyOf(above.words) !== keyOf(words)) stale.push({ chat, topic: above.topic, words: above.words, dropped: above.state !== 'live', said: above.said });
+          } else if (above.chat !== chat && above.checked && !(line.mark === 'dropped' && above.state !== 'live') && line.kind === 'decision' && keyOf(above.words) !== keyOf(words)) stale.push({ chat, topic: above.topic, words: above.words, dropped: above.state !== 'live', said: above.said });
           if (old) db.prepare('DELETE FROM project_memory WHERE id = ?').run(old.id); else count += 1;
           put.run(randomUUID(), line.kind, project, chat, topic, line.key, words, row.checked, source?.picked ? 1 : 0, line.mark, line.date, row.said, state, raw, at);
           changed = true;

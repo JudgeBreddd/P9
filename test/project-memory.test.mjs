@@ -171,7 +171,7 @@ test('An option of an Ask is never the user’s own words, ticked with others or
     const s = setup(); s.add(A, 'ask', { id: 'x', state: 'answered', answer, options, pick: 'some', via: 'desktop', answeredAt: new Date(T0).toISOString(), ...more });
     s.memory.take(A, P, works(`Style (2026-01-05): "${words}"`)); return learned(s).length;
   };
-  for (const [answer, more] of [['Always use tabs'], ['Always use tabs\nShort lists'], ['Short lists\nAlways use tabs\nand something I typed'], ['Always use tabs\nand wide ones\nShort lists'], ['Always use tabs\nfine', { options: undefined, recommended: 'Always use tabs' }]]) assert.equal(learnt(answer, 'Always use tabs', more), 0, answer);
+  for (const [answer, more] of [['Always use tabs'], ['Always use tabs\nShort lists'], ['Short lists\nAlways use tabs\nand something I typed'], ['Always use tabs\nand wide ones\nShort lists'], ['Always use tabs\nfine', { options: undefined, recommended: 'Always use tabs' }], ...[undefined, ['Red', 'Blue']].map((options) => ['Always use tabs', { options, chose: { choice: 'Always use tabs', by: 'timer' } }])]) assert.equal(learnt(answer, 'Always use tabs', more), 0, answer);
   assert.equal(learnt('Short lists\nalways answer in English', 'always answer in English'), 1);
   assert.equal(learnt('Short lists\nalways answer in English', 'Short lists always answer in English'), 0, 'over both');
   // A decision may rest on an option: the user chose it.
@@ -231,7 +231,11 @@ test('Letting go counts from the words that did it, over a later line in another
     s.clock.at += DAY; if (words) s.say(A, words); s.memory.take(A, P, decided(line)); return [live(s.memory), s.memory.letGo(A).size];
   };
   assert.deepEqual(run('forget Postgres for now', 'Database (2026-01-07): "forget Postgres for now" dropped'), [[], 1]);
-  assert.deepEqual(run('no', 'Database (2026-01-07): "no" dropped'), [[], 1], 'a bare no, in the chat that decided it');
+  assert.deepEqual(run('no', 'Database (2026-01-07): "no" dropped'), [['Database|Use Postgres 17|user'], 0], 'a bare no ends no newer decision of another chat');
+  { const s = setup(); s.say(A, 'Use Postgres'); s.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"')); s.say(A, 'no'); s.memory.take(A, P, decided('Database (2026-01-05): "no" dropped')); assert.deepEqual(live(s.memory), [], 'a bare no, in the chat whose line it is'); }
+  { const s = setup(); s.say(A, 'Use Postgres'); s.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"')); s.clock.at += DAY; s.say(B, 'Use Postgres 17'); s.memory.take(B, P, decided('Database (2026-01-06): "Use Postgres 17"'));
+    s.clock.at += DAY; s.say(A, 'forget Postgres for now'); assert.equal(s.memory.take(A, P, decided('Database (2026-01-07): "forget Postgres for now" dropped')).stale.length, 1);
+    assert.deepEqual(s.memory.take(B, P, decided('Database (2026-01-06): "Use Postgres 17" dropped')).stale, [], 'told once: it did as it was told'); }
   assert.deepEqual(run(null, 'Database (2026-01-05): "Use Postgres" dropped'), [['Database|Use Postgres 17|user'], 0], 'its agent tidying up ends no newer decision');
   assert.deepEqual(run("don't forget Postgres", 'Database (2026-01-07): "forget Postgres" dropped')[0], ['Database|Use Postgres 17|user']);
   const s = setup(); s.say(A, 'Use Postgres'); s.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"')); s.say(B, 'yes'); s.memory.take(B, P, decided('Database (2026-01-05): "yes" dropped'));

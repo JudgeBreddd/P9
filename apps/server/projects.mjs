@@ -553,7 +553,9 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
         + (skills.length ? '\nSkills (read one with the read_skill tool when the work calls for it):\n' + skills.map((s) => '- ' + s.name + ': ' + s.description).join('\n') + '\n' : '');
       // Nothing to send: no hash, so a chat that was sent something is told it no longer holds (chat.mjs prompt).
       const hash = body && createHash('sha256').update((value?.id ?? '') + '\n' + body).digest('hex');
-      return { hash, text: body ? (value ? `[P9: this chat is in the project "${value.name}".\n` : every ? '[P9: for this chat.\n' : '[P9: skills for this chat.\n') + body + ']\n\n' : null };
+      // blank: what an older P9 kept for a project with nothing to send.
+      const blank = value && createHash('sha256').update(value.id + '\n').digest('hex');
+      return { hash, blank, text: body ? (value ? `[P9: this chat is in the project "${value.name}".\n` : every ? '[P9: for this chat.\n' : '[P9: skills for this chat.\n') + body + ']\n\n' : null };
     },
   };
 

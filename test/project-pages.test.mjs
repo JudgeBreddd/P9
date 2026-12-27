@@ -1,12 +1,14 @@
 // The project pages, the router and what each chat is told of them (apps/server/project-pages.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createProjectMemory } from '../apps/server/project-memory.mjs';
 import { boot, call, events, pause } from './delegate-helpers.mjs';
+import { ledgerPath } from './helpers.mjs';
 import { FRAMES, PAGES, byDay, createProjectPages } from '../apps/server/project-pages.mjs';
 
 const DAY = 86_400_000, T0 = new Date(2026, 0, 5, 12).getTime();
@@ -233,6 +235,13 @@ test('In the running app: nothing goes in front of a typed command, rules that e
   await say('context-429'); assert.ok(!(await say('again')).includes('Write plainly.'), 'nothing was in the message that failed');
   await post('/work-memory', { text: 'Write shortly.' }); const next = await say('changed'); assert.ok(next.includes('this replaces the instructions') && next.includes('Write shortly.'), next);
   await post('/work-memory', { text: '' }); assert.ok((await say('ended')).includes('no longer hold.]')); assert.ok(!(await say('told once')).includes('no longer hold.]'));
+  await post('/work-memory', { text: 'Write plainly.' }); await say('back'); await post('/work-memory', { text: '' });
+  await say('context-429'); assert.ok((await say('after it failed')).includes('no longer hold.]'), 'said again, as that message failed'); assert.ok(!(await say('and once')).includes('no longer hold.]'));
+  // An older P9 kept a hash for a project with nothing to send: that is not something sent.
+  const project = (await post('/projects', { name: 'Shop', work: { kind: 'p9' } })).body.project.id; assert.equal((await post(`/chat/${id}/project`, { project })).status, 200); await say('in a project');
+  const db = new DatabaseSync(ledgerPath(s)), last = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id).cursor;
+  db.prepare("UPDATE events SET data = json_set(data, '$.projectNote', ?) WHERE cursor = ?").run(createHash('sha256').update(project + '\n').digest('hex'), last); db.close();
+  assert.ok(!(await say('after an update')).includes('no longer hold.]'));
 });
 
 test('With the notes off nothing is learned, kept or sent, and it goes on once they are on again', async (t) => {

@@ -1819,7 +1819,7 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
   own answer to one of its Asks. The window tells P9 which pieces of a message were typed; pasted, picked or inserted text, a
   message from another chat and one without that mark count for nothing. Any other line is marked `(reading)`: an agent's own conclusion.
   So is a quote that only answers or points ("yes", "do it", "the first one"): P9 can not tell what it was said to. Only the quote is checked, never the topic.
-  Options of an Ask you ticked are the agent's words, and never learned from.
+  Options of an Ask you ticked, and a choice the agent went on with that you kept, are the agent's words, and never learned from.
   Two limits: text a phone's keyboard puts in from its own clipboard list can reach the window as typing, and a quotation without quote marks reads as yours.
   The mark is the window's claim. A program with your signed-in session can make it, as it can send messages as you.
 - **Two chats, one topic.** Your words beat an agent's reading, and of two of a kind the newer wins. A chat whose notes hold the old one is

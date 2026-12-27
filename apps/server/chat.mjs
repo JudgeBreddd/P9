@@ -4034,10 +4034,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // Archived during the note read: refused before its user event, so the history never shows it as sent (archivedFor).
       if (archivedFor(id, body)) { setState(id, conversation.state); release(); return refused(409, 'chat-archived'); }
       if (stills.get(body)?.() === false) { setState(id, conversation.state); release(); return refused(409, 'cancelled'); }
-      const lastNote = project && lastNoteOf(id);
+      // 'gone': that message said the instructions no longer hold; said again only when it failed (pages.again).
+      const heldNote = project && lastNoteOf(id), lastNote = !heldNote || heldNote === project.blank || (heldNote === 'gone' && !pages.again(id)) ? null : heldNote;
       const typedCommand = !fromFor(body, id) && TYPED_COMMAND.test(body.text.trimStart()); // nothing P9 owes again goes in front of one
       // A typed command has nothing in front of it, or no agent reads it as one: its event keeps what was sent last.
-      const sentNote = typedCommand ? lastNote : project?.hash, changedNote = !!lastNote && !!project && project.hash !== lastNote;
+      const sentNote = typedCommand ? lastNote : project?.hash || (project && lastNote && 'gone'), changedNote = !!lastNote && !!project && project.hash !== lastNote;
       let projectText = typedCommand || !project ? null : !project.text ? (changedNote ? NOTE_GONE : null) : changedNote ? NOTE_NEW + project.text : project.hash !== lastNote || pages.again(id) ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
