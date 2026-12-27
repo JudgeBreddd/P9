@@ -1,5 +1,5 @@
 // The bell and the Notification Center: chats that need
-// you, the waiting folder's items (waiting.tsx), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
+// you, the waiting folder's items (waiting-items.ts), chats that finished off screen (the unseen mark), then the Set up row while a setup check fails, then notices kept from say() until dismissed. Ctrl+Shift+N
 // opens and shuts it, as the old palette's key. A finished or failed chat's x clears its unseen mark, so the side bar's
 // too; Dismiss all does that for each of them and for the kept notices, and leaves what is still true (a remote's missing
 // setup too, which has its own x). A finished worker under a front chat has no row, since that chat reports it; a failed one
@@ -11,20 +11,23 @@ import { BellIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { alertWindow, notices, say, type Notice } from "./say"
-import { ReviewWindow, waiting, type Review } from "./waiting"
+import { Later, lazy } from "./lazy"
+import { waiting, type Review } from "./waiting-items"
 import { openSetup, useSetupRow } from "./setup-open"
 import { setupApply } from "./remote-notices"
-import { SETUP_NAMES, WINDOW_ONLY } from "../helpers.mjs"
 import { ago } from "./live-store.mjs"
 import { serviceNote } from "./service-note.mjs"
 import { keyText } from "./keys.mjs"
 
-type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null; front?: boolean; archived?: boolean; parentId?: string | null }
-const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
-const when = (a: Notice) => { const t = ago(a.at); return t === "now" ? "just now" : t + " ago" }
+// The windows its rows open, loaded after the page's first draw: see Later.
+const BellWindows = lazy(() => import("./bell-windows"), "BellWindows")
+
+export type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null; front?: boolean; archived?: boolean; parentId?: string | null }
+export const LEVEL: Record<string, string> = { ok: "bg-success", warn: "bg-status-interrupted", bad: "bg-destructive" }
+export const when = (a: Notice) => { const t = ago(a.at); return t === "now" ? "just now" : t + " ago" }
 // A remote's setup notice dismissed stays dismissed for those commands (helpers.mjs setupStep), as on the old screen.
-const drop = (a: Notice) => { notices.dismiss(a); if (a.kind === "remote setup" && a.host) setupApply(a.host, { type: "dismiss", setup: a.setup }) }
-const clock = (a: Notice) => (a.at ? new Date(a.at).toLocaleString() : "")
+export const drop = (a: Notice) => { notices.dismiss(a); if (a.kind === "remote setup" && a.host) setupApply(a.host, { type: "dismiss", setup: a.setup }) }
+export const clock = (a: Notice) => (a.at ? new Date(a.at).toLocaleString() : "")
 const p9 = () => (window as any).p9
 // The Settings Maintenance restart (serviceNote): main asks first and answers once the new P9 answers.
 // Why one failed is in words that load once the page is up (Bell), or at a click before that. The restart never waits for
@@ -42,13 +45,9 @@ export const restart = async () => {
 export function Bell({ chats, open: openChat, clear, cmds }: { chats: Chat[]; open: (id: string) => void; clear: (id: string) => void; cmds?: { set: (group: string, entries: unknown[]) => void } }) {
   const [shown, setShown] = React.useState(false)
   const kept = React.useSyncExternalStore(notices.subscribe, notices.get)
-  const open = React.useSyncExternalStore(notices.subscribe, alertWindow.get)
-  const last = React.useRef(open) // the window's words stay through its own fade-out
-  if (open) last.current = open
-  const win = open ?? last.current
-  const leave = (back: boolean) => { alertWindow.close(); if (back) setShown(true) }
   const q = React.useSyncExternalStore(waiting.subscribe, waiting.get)
   const [review, setReview] = React.useState<Review>(null)
+  const notice = React.useSyncExternalStore(notices.subscribe, alertWindow.get)
   const needs = chats.filter((c) => c.state === "needs-review").map((c) => ({ c, title: `${c.agent} needs you` }))
   // The waiting folder's rows, between the chats that need you and the finished ones, as the old cardList.
   const fresh = q.queue.filter((x) => !q.quiet.has(x.name)), old = q.queue.length - fresh.length, folder = (q.dir ?? "waiting") + "/"
@@ -168,52 +167,7 @@ export function Bell({ chats, open: openChat, clear, cmds }: { chats: Chat[]; op
           )}
         </DialogContent>
       </Dialog>
-      <ReviewWindow at={review} set={setReview} back={() => { setReview(null); setShown(true) }} />
-      <Dialog open={!!open} onOpenChange={(o) => { if (!o) alertWindow.close() }}>
-        {win && (
-          <DialogContent data-slot="alert-window" data-level={win.a.level ?? ""} className="max-sm:z-[62] sm:max-w-md">
-            <DialogTitle className="flex items-center gap-2">
-              <span aria-hidden className={"size-2 rounded-full " + (LEVEL[win.a.level ?? ""] ?? "bg-muted-foreground")} />
-              {win.a.kind}
-            </DialogTitle>
-            <DialogDescription className="text-sm whitespace-pre-wrap text-foreground">{win.a.txt}</DialogDescription>
-            {win.a.setup && <SetupItems a={win.a} />}
-            {win.a.steps && (
-              <>
-                <ol data-slot="alert-steps" className="list-decimal space-y-1 pl-5 text-sm">{win.a.steps.map((s) => <li key={s}><code className="font-mono text-xs select-all">{s}</code></li>)}</ol>
-                {win.a.after && <p className="text-sm">{win.a.after}</p>}
-              </>
-            )}
-            {win.a.start && <p className="text-sm"><span className="font-medium">Where to start:</span> {win.a.start}</p>}
-            <span data-slot="alert-when" className="text-xs text-muted-foreground">{clock(win.a)} ({when(win.a)})</span>
-            <div className="flex items-center gap-2">
-              {win.back && <Button variant="outline" size="sm" onClick={() => leave(true)}>Back</Button>}
-              <span className="flex-1" />
-              {win.a.chat && chats.some((c) => c.id === win.a.chat) && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); openChat(win.a.chat!) }}>Open chat</Button>}
-              {win.a.command && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); void import("./stop-command").then((m) => m.stopCommand(win.a)) }}>Stop command</Button>}
-              {win.a.restart && p9()?.restartService && <Button variant="outline" size="sm" onClick={() => { alertWindow.close(); restart() }}>Restart P9</Button>}
-              <Button variant="outline" size="sm" onClick={() => { drop(win.a); leave(win.back) }}>Dismiss</Button>
-            </div>
-          </DialogContent>
-        )}
-      </Dialog>
+      <Later asked={!!(review || notice)} unask={() => { setReview(null); alertWindow.close() }}><BellWindows chats={chats} openChat={openChat} review={review} setReview={setReview} back={() => setShown(true)} /></Later>
     </>
-  )
-}
-// A remote's missing setup items (the old screen's setupHtml): each with why, and the command to paste there.
-function SetupItems({ a }: { a: Notice }) {
-  return (
-    <div data-slot="alert-setup" className="flex flex-col gap-2 text-sm">
-      <p>P9 never runs an admin command by itself. To add an item, paste its command in a terminal on {a.host}; it asks for that computer's password.</p>
-      {a.setup!.map((m) => (
-        <div key={m.id} className="flex flex-col gap-1">
-          <span className="font-medium">{(SETUP_NAMES as Record<string, string>)[m.id] ?? m.id}</span>
-          {m.why && <span>{m.why}</span>}
-          {WINDOW_ONLY.has(m.id) && <span className="text-xs text-muted-foreground">Nothing is broken on this connection without it.</span>}
-          {m.command ? <pre className="overflow-x-auto rounded-md bg-muted px-2 py-1 font-mono text-xs select-all">{m.command}</pre>
-            : m.id !== 'node' && <span className="text-xs text-muted-foreground">P9 knows no install command for this computer.</span>}
-        </div>
-      ))}
-    </div>
   )
 }
