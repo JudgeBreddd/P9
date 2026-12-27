@@ -183,6 +183,23 @@ test('in the daemon: sent unseen, the chat unmoved, tokens counted; a tool call 
   assert.equal(sends(over), 0, 'on extra usage');
 });
 
+test('a context size reported with no model call behind it (a reopened Claude chat) is not use, and does not put the keep-warm message off', { timeout: 120000 }, async (t) => {
+  const instance = await start(t, { P9_KEEP_WARM_MS: '200' });
+  const { db, count, settle, waiting } = await tools(t, instance);
+  const a = await waiting('long context late');
+  const readings = async () => (await events(instance, a.conversation)).filter((e) => e.data?.sessionUpdate === 'usage_update');
+  assert.deepEqual((await readings()).map((e) => e.data._meta?.['p9/ledger'] ?? false), [false], 'one in a turn counts');
+  const before = (await rows(instance)).find((c) => c.id === a.conversation);
+  fs.writeFileSync(path.join(a.folder, 'report-context'), '');
+  assert.ok(await settle(async () => (await readings()).length === 2));
+  const late = (await readings())[1], after = (await rows(instance)).find((c) => c.id === a.conversation);
+  assert.equal(late.data.used, 150001, 'the context meter gets it');
+  assert.equal(late.data._meta?.['p9/ledger'], true);
+  assert.deepEqual([after.state, after.used], [before.state, before.used]);
+  db.prepare('UPDATE events SET at = at - ? WHERE conversation = ? AND cursor < ?').run(56 * MIN, a.conversation, late.cursor);
+  assert.ok(await settle(async () => (await count(a.conversation, 'warm')) === 1), 'sent at 56 minutes from the last real request');
+});
+
 test('asking whether a chat may be sent to takes no worker place', (t) => {
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
   db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT)');

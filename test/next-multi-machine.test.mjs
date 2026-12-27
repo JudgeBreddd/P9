@@ -435,7 +435,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const saves = []; // every change a page sends to a machine's own record
   const record = (action, payload) => { if (action === 'machine' && Object.keys(payload ?? {}).length) saves.push(payload); };
   // One of the laptop's messages arrives as the error of a chat whose Codex is too old (the fake agent needs no Codex).
-  const TOO_OLD = 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.';
+  const TOO_OLD = 'Codex 0.150.0 is too old for P9, which needs 0.180.0 or newer.';
   const tooOld = (r) => ({ ...r, body: { ...r.body, ...(Array.isArray(r.body?.events) && { events: r.body.events.map((e) => e.type === 'user' && e.data?.text === TOO_OLD ? { ...e, type: 'error', data: { message: TOO_OLD } } : e) }) } });
   const wire = async (page) => {
   await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, payload); });

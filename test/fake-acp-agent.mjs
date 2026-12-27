@@ -186,7 +186,7 @@ const goalSays = async (sessionId, text) => {
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
 const connection = acp.connectAgent(stream, {
   async initialize(params) {
-    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.119.0 (test/real-adapter-steering.test.mjs).
+    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.119.2 (test/real-adapter-steering.test.mjs).
     // ponytail: it still answers protocol 1 and speaks v1; only the steering offer follows the version P9 asked for.
     steering = !existsSync('no-steering') && !(process.argv[2] === 'claude' && params?.protocolVersion >= 2);
     const declared = params?.clientCapabilities?._meta?.jetbrains?.air;
@@ -414,7 +414,11 @@ const connection = acp.connectAgent(stream, {
     }
     // Keep-warm: a chat with a long context ('over': on extra usage), and its reply to P9's keep-warm message.
     // A file in the chat's folder picks what that reply does: warm-tool, warm-cold, or warm-slow (held until 'go').
-    if (text === 'long context' || text === 'long context over') {
+    // 'late': once the turn is over and the file report-context is there, the context size again, as claude-agent-acp 0.119.2
+    // reports it for a reopened chat: no model call, no cost.
+    if (text === 'long context' || text === 'long context over' || text === 'long context late') {
+      if (text.endsWith('late')) { const report = setInterval(() => { if (!existsSync(path.join(folder, 'report-context'))) return; clearInterval(report);
+        connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150001, size: 200000 } }); }, 20); }
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150000, size: 200000, ...(text.endsWith('over') && { _meta: { '_claude/rateLimit': { status: 'allowed', isUsingOverage: true } } }) } });
       await say('long');
       return { stopReason: 'end_turn' };
