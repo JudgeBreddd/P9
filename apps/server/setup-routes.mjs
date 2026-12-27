@@ -306,6 +306,14 @@ export function setupRoutes(outer) {
     try { archived = outer.autoArchive().length; } catch { /* saved all the same: the hourly check tries again */ }
     return c.json({ hours, choices: ARCHIVE_HOURS, days: outer.chat.deleteAfter(), dayChoices: DELETE_DAYS, archived });
   });
+  // The chats from before P9 (import-run.mjs): where it stands, and { do: 'find' | 'bring' | 'remove' | 'later' } or
+  // { opened: <chat> }. Finding, bringing and removing answer at once and run on; a window reads this again for the end.
+  outer.api.get('/import-chats', (c) => c.json(outer.chat.importRun.state()));
+  outer.api.post('/import-chats', async (c) => {
+    const body = await outer.json(c), keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).join() : '';
+    const r = keys === 'do' ? outer.chat.importRun.act(body.do) : keys === 'opened' && typeof body.opened === 'string' ? outer.chat.importRun.opened(body.opened) : null;
+    return r ? c.json(r.body, r.status) : c.json({ error: 'bad-request' }, 400);
+  });
   // Settings > Chats (#646): the minutes a running chat sits unused before it is stopped quietly, one of
   // STOP_MINUTES (0 never). A save runs the check at once and says how many it stopped.
   outer.api.get('/idle-stop', (c) => c.json({ minutes: outer.chat.stopAfter(), choices: STOP_MINUTES }));

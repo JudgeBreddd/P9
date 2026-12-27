@@ -51,7 +51,8 @@ import { createLinks } from './links.mjs';
 import { MAX_PATHS, resolvePath } from './path-links.mjs';
 import { toolKind } from './heartbeat.mjs';
 import { FRONT_NAME, PROVIDER_RULE, agentKey, modeUnder, modesIn } from './agents.mjs';
-import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, agentLabel, handover, unanswered } from './handover.mjs';
+import { AGENT_MAX, HANDOVER, HANDOVER_ASK, HANDOVER_BY, HANDOVER_END, HANDOVER_MAX, HANDOVER_OWN, HISTORY, IMPORTED, agentLabel, handover, unanswered } from './handover.mjs';
+import { createImportRun } from './import-run.mjs';
 import { AGENT_IDS, GUESS_ASK, ADAPTER, BINARY, CLI, ACP_ARGS, SIGNED_OUT, SHORT, NARROW, START, FALLBACK, REFUSED, UNPROVEN, FORK_STEPS, MODES, TIER, LOGIN, SIGN_IN_KIND, SIGN_IN_FLAG, ACP, EFFORT_DEFAULT_FROM, TELL_START, RESULT_COPY, BYPASS_ASKS, ENV, PROFILE_AGENT, SHARED, GOALS, RECORDS_PROMPT, TASK_MARKS } from './agents.mjs';
 
 const run = promisify(execFile);
@@ -1747,7 +1748,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The agent's text gives up a little of its room when a message is owed its line, so a long handover never drops one.
     const wrote = (typeof own?.text === 'string' ? own.text : '').slice(0, AGENT_MAX - (lost.length ? LOST_ROOM : 0));
     const more = lost.length ? '\n\n' + quoted(unanswered(lost, AGENT_MAX - wrote.length - 100, d.history ? 'fork' : 'switch')) : '';
-    if (d.history) return HISTORY(SHORT[row(id)?.provider] ?? 'its agent') + d.handover + more + HANDOVER_END;
+    if (d.history) return (d.imported ? IMPORTED : HISTORY)(SHORT[row(id)?.provider] ?? 'its agent') + d.handover + more + HANDOVER_END;
     return HANDOVER(from, agentLabel(d.to, d.profile)) + (wrote ? HANDOVER_BY(from) + wrote + HANDOVER_OWN : '') + d.handover + more + HANDOVER_END;
   };
   // The agent a switched chat left writes a handover of its own, when it can: its kept session is resumed in a hidden
@@ -2150,7 +2151,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const lastPicks = (id) => ({ config: lastOf(id, 'config'), mode: lastOf(id, 'mode')?.mode });
   // A chat made by Fork that has not started yet: { from, session, through, cursorId?, step?, history?, text, since }: the original's session,
   // the last event the fork holds, the agent's point to cut at (or the reply's last step, FORK_STEPS), whether P9 knows already that the agent cannot (history), the
-  // history as text for when it cannot (historyOf), and the fork's own newest event as it was made.
+  // history as text for when it cannot (historyOf), and the fork's own newest event as it was made. imported: a chat from before P9
+  // (import-chats.mjs), forked from a session no chat of P9's holds, so from is not there; through and since are its last copied event.
   const forkedAt = (id) => db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'forked' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor ?? 0;
   const forkOf = (id) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get('fork:' + id)?.value ?? 'null'); } catch { return null; } };
   // Whether the chat's agent can fork its session, in a chat a fork can stand beside (fork, below).
@@ -2976,10 +2978,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // An agent of FORK_STEPS cuts at the reply's step from that version on; an older one takes the same request and forks the
           // whole session. Forking a session at work cancels its running step on disk, so the original must be at rest.
           // ponytail: a turn the original starts while this request runs is not held back; hold its prompt if one is ever cut.
+          // An imported chat's original is no chat of P9's: it is forked whole, with what was said in it since the import.
           const min = FORK_STEPS[conversation.provider], version = /^\d+\.\d+\.\d+/.exec(init.agentInfo?.version ?? '')?.[0];
           const step = fork?.step && min && version && !older(version, min) ? fork.step : null;
           let created = null;
-          if (fork && !fork.history && init.agentCapabilities?.sessionCapabilities?.fork && (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through))) {
+          if (fork && !fork.history && init.agentCapabilities?.sessionCapabilities?.fork && (fork.imported || (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through)))) {
             // Its own no only (an ACP error): no answer in time, a dead process or a missing sign-in fails the start, and the next message tries again.
             created = await bounded(session.agent.forkSession({ sessionId: fork.session, ...(fork.cursorId && { cursorId: fork.cursorId }), ...start, ...(step && { _meta: { ...start._meta, jetbrains: { air: { fork: { messageId: step } } } } }) })).catch((error) => {
               if (session.stopping || !Number.isInteger(error?.code) || error.code === -32000) throw error;
@@ -2987,7 +2990,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             });
           }
           // A fork an older P9 kept has no text with it: its own copied events are the same history.
-          const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
+          const fromHistory = fork && !created && (fork.text ?? historyOf(conversation.id, { through: fork.imported ? fork.through : forkedAt(conversation.id), max: HANDOVER_MAX - AGENT_MAX, leaving: agentLabel(conversation.provider, profile), chat: conversation.id }));
           if (!created) {
             created = await bounded(session.agent.newSession(start));
             pages.lost(conversation.id); // a session that starts empty was told nothing yet
@@ -3030,7 +3033,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const keep = () => { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); };
           if (fromHistory) {
             // late: the fork's own line did not say so yet, so the chat says it here.
-            if (!emit(conversation.id, 'from-history', { handover: fromHistory, since: fork.since ?? forkedAt(conversation.id), ...(!fork.history && { late: true }) }, () => { keep(); oweHandover(conversation.id); }, true)) throw new Error('P9 could not save the start of this fork.');
+            if (!emit(conversation.id, 'from-history', { handover: fromHistory, since: fork.since ?? forkedAt(conversation.id), ...((!fork.history || fork.imported) && { late: true }), ...(fork.imported && { imported: true }) }, () => { keep(); oweHandover(conversation.id); }, true)) throw new Error('P9 could not save the start of this fork.');
           } else {
             db.exec('BEGIN');
             try { keep(); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; }
@@ -3529,11 +3532,13 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     skip: (id) => !row(id) || Boolean(api.hidden(id)), tell: (id, text) => tellNotes(id, text, true),
   });
   let imports = null; // import-chats.mjs, loaded on first use
+  const importRun = createImportRun({ db, load: () => api.importChats(), stopping: () => closing, done: () => { indexLater(); wakeAll('imported'); } });
   const api = {
     // The chats from before P9 (SECURITY.md § Earlier chats): { find, bring, remove }.
     importChats: () => imports ??= import('./import-chats.mjs').then(({ createImportChats }) => createImportChats({ db, ledger, projects, workspace, folderCheck,
-      home: process.env.P9_TEST_HOME || os.homedir(), apart: [...new Set([ownership, state].filter(Boolean))], leaving: importsLeaving,
+      home: process.env.P9_TEST_HOME || os.homedir(), apart: [...new Set([ownership, state].filter(Boolean))], leaving: importsLeaving, stopping: () => closing,
       projectHome: (ownership || state) && path.join(ownership || state, 'projects') })),
+    importRun,
     socketPath, // O189: what a sprint script is given to reach its sprint's chats (sprint-hooks.mjs say); undefined without the daemon
     db, // O140: the schedules table (schedules.mjs) lives in the ledger's database
     login: loginRoutes,
@@ -3691,6 +3696,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...(prefMap.has('limit-wait:' + c.id) && { limit: limitView(db, c.id) }),
           ...(prefMap.has('sprint-close:' + c.id) && { sprintClosed: true }),
           ...(profile && { profile }),
+          ...(importRun.unopened(prefMap.get('imported:' + c.id), c.id, maxCur) && { imported: true }),
           goal: goalNow(c.id),
         };
       });
@@ -5358,17 +5364,27 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           || (tail !== undefined && (!Number.isSafeInteger(tail) || tail < 1 || tail > TAIL_MAX))) return refused(400, 'request-refused');
         return { status: 200, ...out(tail === undefined ? ledger.of(only, after, until) : ledger.tail(only, until, tail)) };
       }
-      let events = ledger.after(after);
+      // An imported chat's copied events are not news: each is read when its chat is opened. Only its 'created' goes out here.
+      let at = after;
+      const news = async () => {
+        for (;;) {
+          const page = ledger.after(at), out = page.filter((e) => !e.data?._meta?.['p9/import']);
+          if (page.length) at = page.at(-1).cursor;
+          if (out.length || !page.length) return out;
+          await new Promise(setImmediate);
+        }
+      };
+      let events = await news();
       if (!events.length && waitMs) {
         await new Promise((resolve) => {
           const done = () => { listeners.delete(done); clearTimeout(timer); resolve(); };
           const timer = setTimeout(done, Math.min(waitMs, 8000));
           listeners.add(done);
         });
-        events = ledger.after(after);
+        events = await news();
       }
       // closing: this daemon is shutting down (a restart, an update or a stop), so a screen can say so before it goes.
-      return { status: 200, ...out({ events }), cursor: events.length ? events.at(-1).cursor : after, projects: projectsSeen, quickNotes: quickNotesSeen, ...(closing && { closing: true }) };
+      return { status: 200, ...out({ events }), cursor: at, projects: projectsSeen, quickNotes: quickNotesSeen, ...(closing && { closing: true }) };
     },
     // Daemon shutdown: wake every long poll so the server can close, stop every session, and return 'cleanup-failed'
     // if any scope may still hold work (the next start stops leftover scopes again).

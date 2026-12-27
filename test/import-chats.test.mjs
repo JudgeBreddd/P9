@@ -30,7 +30,7 @@ async function setup(t) {
 test('chats come in once, whole, with their own dates and project', { timeout: 120_000 }, async (t) => {
   const s = await setup(t), made = [1, 2, 3].map((n) => s.work({ days: n }, 'Fix the zebra cart')), outside = s.folder(path.join(s.home, 'elsewhere'), '.git/');
   for (let n = 0; n < 3; n++) s.claude(outside, ['One', 'Two']);
-  const count = { chats: 6, projects: 1, left: {}, outside: [{ folder: outside, chats: 3 }] };
+  const count = { chats: 6, from: ['claude'], projects: 1, left: {}, outside: [{ folder: outside, chats: 3 }] };
   assert.deepEqual(await s.imports.find(), { status: 200, ...count });
   assert.equal(s.all('SELECT id FROM conversations').length, 0, 'looking brings nothing in');
   const [first, second] = await Promise.all([s.imports.bring(), s.imports.bring()]);
@@ -70,7 +70,7 @@ test('one folder under several names is one project', { timeout: 120_000 }, asyn
   const s = await setup(t), link = path.join(s.home, 'link');
   fs.symlinkSync(s.shop, link, 'junction');
   for (const at of [s.shop, link, path.join(s.typed, 'workspace', 'shop')]) for (const days of [1, 2]) s.claude(at, ['Fix the cart', 'And the tests'], { days }); // too few under any one name
-  assert.deepEqual(await s.imports.find(), { status: 200, chats: 6, projects: 1, left: {}, outside: [] });
+  assert.deepEqual(await s.imports.find(), { status: 200, chats: 6, from: ['claude'], projects: 1, left: {}, outside: [] });
   await s.imports.bring();
   assert.deepEqual((await s.chat.projects.list()).projects.map((p) => [p.work.folder, p.chats]), [['shop', 6]]);
   assert.deepEqual(s.all('SELECT DISTINCT folder FROM conversations'), [{ folder: 'shop' }]);
@@ -139,7 +139,11 @@ test('an old chat is not archived for its dates, and only the user deleting it k
   await s.imports.bring();
   s.chat.setArchiveAfter(24);
   assert.deepEqual(autoArchive({ chat: s.chat, db: s.db }), []);
-  assert.equal(autoArchive({ chat: s.chat, db: s.db, now: Date.now() + 25 * 3600_000 }).length, 2);
+  const later = Date.now() + 25 * 3600_000;
+  assert.deepEqual(autoArchive({ chat: s.chat, db: s.db, now: later }), [], 'nor one nobody opened yet');
+  for (const { id } of made) s.chat.importRun.opened(s.idOf(id));
+  assert.deepEqual(autoArchive({ chat: s.chat, db: s.db }), [], 'its hours start when it is opened');
+  assert.equal(autoArchive({ chat: s.chat, db: s.db, now: later }).length, 2);
   s.db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'on')").run('purging:' + s.idOf(made[0].id)); // as the cleanup of old chats does (retention.mjs)
   for (const { id } of made) await s.chat.projects.chats.delete(s.idOf(id));
   const again = await s.imports.bring();
