@@ -933,6 +933,7 @@ export async function createDesktop({ state, open } = {}) {
       remoteInstall = { phase: 'starting', started };
       busyWith(host, startServer(host, sshCommand).then(r => {
         if (serverHost !== host || remoteInstall?.started !== started) return;
+        if (r === 'mac') return void (remoteInstall = { phase: 'failed', error: 'mac', started });
         if (r !== 'ok') return void (answers ? (remoteInstall = { phase: 'failed', error: 'not-answering', started }) : runInstall());
         remoteInstall = { phase: 'starting', started, until: Date.now() + 30000 };
         return useServer(host);

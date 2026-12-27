@@ -48,8 +48,9 @@ const toolsStep = (admin, slim) => [
     : '  printf "%s" "$P9_TOOLS_NEED" | while IFS= read -r l; do echo "P9_ADMIN need $l"; done; if [ -n "$c" ]; then echo "P9_ADMIN command $c"; exit 5; fi',
   '  p9_tools' + (slim ? ' slim' : '') + '; [ -z "$P9_TOOLS_NEED" ] || { echo "P9_INSTALL missing-tools"; exit 4; }; fi',
 ];
-// P9 on a Mac is the app, which its user installs: nothing here runs there. What this app sent is read and dropped, so its sender ends.
-const ON_MAC = 'if [ "$(uname -s)" = Darwin ]; then cat > /dev/null; echo "P9_INSTALL mac"; exit 11; fi';
+// P9 on a Mac is the app, which its user installs: nothing here runs there. It says so at once, so installRemote
+// stops sending; what was sent by then is read and dropped.
+const ON_MAC = 'if [ "$(uname -s)" = Darwin ]; then echo "P9_INSTALL mac"; cat > /dev/null; exit 11; fi';
 // A slim P9 there (U8) runs as start's background daemon; stopped before a full install takes over its state folder.
 // Its background marker goes too, so a connect meanwhile does not start it again (READ); a failed install puts it back.
 const STOP_SLIM = 'z=; if [ -f "$s/run/start" ] && grep -qx slim=1 "$s/run/start"; then sh "$s/run/start" stop || { echo "P9_INSTALL busy"; exit 1; }; rm -f -- "$s/run/background"; z=1; fi';
@@ -205,6 +206,7 @@ export function installRemote({ host, ssh = 'ssh', version = null, archive = nul
       tail = (tail + chunk).slice(-KEEP);
       const line = tail.trimEnd().split('\n').pop();
       if (line && !done) tell({ phase: 'running', line: names([line])[0] });
+      if (archive && !archive.destroyed && /^P9_INSTALL mac$/m.test(tail)) { archive.unpipe(child.stdin); archive.destroy(); child.stdin.end(); }
     };
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     child.stdout.on('data', take); child.stderr.on('data', take);

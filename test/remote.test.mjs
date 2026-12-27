@@ -888,20 +888,28 @@ test('Remote mode connecting: a turning black hole and one line while P9 is set 
 // P9 on a Mac is the app: nothing is installed there over ssh, and the window says what to do on the Mac.
 test('Remote mode on a Mac: with no P9 running there the window says to open it there, and Try again connects once it runs', { skip, timeout: 120000 }, async (t) => {
   const local = await daemon(t), remote = await daemon(t), s = await stage(null), home = path.join(s.directory, 'home'), profile = path.join(s.directory, 'profile');
-  await mkdir(profile); await mkdir(home);
+  await mkdir(profile);
+  // A power cut there left the last P9's runtime file behind, so it looks started and does not answer.
+  const left = path.join(home, '.p9', 'p9-foundation');
+  await mkdir(left, { recursive: true });
+  await writeFile(path.join(left, 'desktop.json'), await readFile(path.join(remote.state, 'desktop.json')));
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: 'darwin-mini' }));
   const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, FAKE_HOME: home }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', local.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow(), retry = page.locator('[data-slot="connecting"] button', { hasText: 'Try again' });
-  await retry.waitFor({ timeout: 40000 });
+  await retry.waitFor({ timeout: 60000 });
   assert.equal(await page.locator('[data-slot="connecting"] [data-slot="dialog-description"]').textContent(),
     'P9 is not running on darwin-mini for the user ssh logs in as, and it could not be started from here. On that Mac, log in as that user and open P9 once, then press Try again.');
   assert.equal(await page.locator('[data-slot="conn-log"]').count(), 0, 'no log lines of an install that never ran');
   assert.ok(!existsSync(path.join(home, 'p9')) && !existsSync(path.join(home, '.local')), 'nothing installed there');
-  await evidence(page, 'o765-mac-none');
-  await mkdir(path.join(home, '.p9'));
+  for (const dark of [false, true]) {
+    await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
+    await page.waitForTimeout(500);
+    await evidence(page, 'o765-mac-none-' + (dark ? 'dark' : 'light'));
+  }
+  await rm(left, { recursive: true });
   await symlink(remote.state, path.join(home, '.p9', 'p9-foundation'));
   await retry.click();
   await page.locator('[data-slot="daemon-status"]', { hasText: 'Connected to darwin-mini' }).waitFor({ timeout: 45000 });

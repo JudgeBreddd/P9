@@ -124,8 +124,9 @@ if (/^(password-)?windows/.test(host) && !tunnel) {
 // A host named darwin* is a Mac: FAKE_HOME is its home, it has no $XDG_RUNTIME_DIR, uname says Darwin, and launchctl is a
 // stand-in that keeps its state in files there (Library/launchd): loaded, running, leaving (prints left until a bootout is
 // done: it answers before the service has gone, and a bootstrap before then is refused). A file named stuck: it never goes;
-// signed-out: nobody is logged in on its screen, so there is no gui domain. sleep takes no time.
+// signed-out: nobody is logged in on its screen, so there is no gui domain; root: ssh logs in as root. sleep takes no time.
 const DARWIN = `uname() { echo Darwin; }; sleep() { :; }
+id() { if [ -e "$HOME/Library/launchd/root" ]; then echo 0; else command id "$@"; fi; }
 launchctl() {
   l="$HOME/Library/launchd"; mkdir -p "$l"; [ "$1" = print ] || echo "$*" >> "$l/log"
   [ ! -e "$l/signed-out" ] || return 125

@@ -13,6 +13,7 @@ import os from 'node:os';
 import net from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { health, forgetCredentials, RESTART_UNIT, RESTART_GRACE } from '../server/daemon-client.mjs';
+import { LABEL } from '../server/launchd.mjs';
 // The admin password's shape (row I2): one line, at most 1024 characters. Also remote-install.mjs's.
 export const PASSWORD = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\0\r\n]/.test(value);
 
@@ -292,8 +293,9 @@ export function remoteDeps(host, ssh = 'ssh', password = null) {
 // A Mac's P9 is a LaunchAgent (apps/server/launchd.mjs, whose bootout and reload these are in sh): onMac(steps) runs them there and
 // ends, before anything that is Linux's. $s is the service, $p its plist, which the app writes at its first start; without one,
 // or with nobody logged in on the Mac's own screen (no gui/<uid> to load it into), there is nothing P9 can start from here.
+// Logged in as root it finds no plist, so root's launchd is never touched.
 // Every variable is quoted and nothing relies on word splitting: the login shell there is zsh.
-const onMac = (steps) => 'if [ "$(uname -s)" = Darwin ]; then g="gui/$(id -u)"; s="$g/com.judgebreddd.p9"; p="$HOME/Library/LaunchAgents/com.judgebreddd.p9.plist"; '
+const onMac = (steps) => 'if [ "$(uname -s)" = Darwin ]; then g="gui/$(id -u)"; s="$g/' + LABEL + '"; p="$HOME/Library/LaunchAgents/' + LABEL + '.plist"; [ "$(id -u)" != 0 ] || p=; '
   + 'there() { launchctl print "$s" >/dev/null 2>&1; }; '
   // bootout answers before the daemon has gone, and a bootstrap before then is refused: launchd is asked until it has.
   + 'out() { launchctl bootout "$s" >/dev/null 2>&1; i=0; while there; do i=$((i+1)); [ "$i" -lt 60 ] || return 1; sleep 0.5; done; }; '
@@ -302,15 +304,15 @@ const onMac = (steps) => 'if [ "$(uname -s)" = Darwin ]; then g="gui/$(id -u)"; 
 
 // startServer(host): Start P9 there, for a remote that answered without a running P9 (never a terminal command, row I1).
 // Its user service if one is installed and P9 is not in background mode, else the background start script. Fixed argv, BatchMode.
-// -> 'ok' | 'none' (nothing to start there: Install P9 there) | 'failed' (signal aborted too).
+// -> 'ok' | 'none' (nothing to start there: Install P9 there) | 'mac' (a Mac whose P9 can't be started from here) | 'failed' (signal aborted too).
 export function startServer(host, ssh = 'ssh', signal = undefined) {
   if (!HOST.test(host)) return Promise.resolve('failed');
-  const command = onMac('if [ -f "$p" ] && up; then echo P9_START ok; else echo P9_START none; fi; exit 0;')
+  const command = onMac('if [ -f "$p" ] && up; then echo P9_START ok; else echo P9_START mac; fi; exit 0;')
     + 'b=' + RUN + '; export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; '
     + 'if [ -e "$HOME/.config/systemd/user/p9-foundation.service" ] && [ ! -f "$b/background" ]; then systemctl --user start p9-foundation.service >/dev/null 2>&1; '
     + 'elif [ -f "$b/start" ]; then sh "$b/start" up >/dev/null 2>&1; else echo P9_START none; exit 0; fi && echo P9_START ok || echo P9_START failed';
   return new Promise(resolve => sshCall(execFile, ssh, host, [...sshOptions(), host, command], { timeout: 60000, signal }, (error, out) =>
-    resolve(/^P9_START (ok|none)$/m.exec(out ?? '')?.[1] ?? 'failed')));
+    resolve(/^P9_START (ok|none|mac)$/m.exec(out ?? '')?.[1] ?? 'failed')));
 }
 
 // O8 stopServer(host): Disconnect turns P9 off there (the owner's 2026-11-03 decision), Always on

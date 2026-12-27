@@ -422,6 +422,10 @@ test('On a Mac neither install runs: the source sent is read and dropped, nothin
   for (const more of [{ archive: s.archive() }, { archive: s.archive(), admin: 'pw' }, {}, { archive: slimArchive(folder), slim: true }, { archive: s.archive(), keep: true }])
     assert.deepEqual(await installRemote({ host: 'test-host', ssh: s.ssh, version: '0.1.6', ...more }), { phase: 'failed', error: 'mac' });
   assert.deepEqual(await readdir(s.home), [], 'nothing written there');
+  // The upload stops as soon as the Mac has said so: a source with no end would otherwise be sent until the time limit.
+  const endless = new Readable({ read() { setTimeout(() => this.push(Buffer.alloc(65536)), 1); } });
+  assert.deepEqual(await installRemote({ host: 'test-host', ssh: s.ssh, version: '0.1.6', archive: endless, limit: 10000 }), { phase: 'failed', error: 'mac' });
+  assert.ok(endless.destroyed);
   const said = installWhy('mini', { phase: 'failed', error: 'mac' });
   assert.match(said, /^P9 is not running on mini for the user ssh logs in as.* open P9 once, then press Try again\.$/);
   assert.match(installWhy('mini', { phase: 'failed', error: 'timed-out' }), /^Setting up P9 on mini stopped after 30 minutes/);

@@ -267,7 +267,7 @@ async function macHost() {
 
 test('A Mac: Start, Disconnect and Restart use its LaunchAgent; Disconnect waits until it has gone and leaves it set up', { skip, timeout: 60000 }, async () => {
   const m = await macHost(), uid = process.getuid();
-  assert.equal(await startServer('darwin-b', m.ssh), 'none', 'no P9 there');
+  assert.equal(await startServer('darwin-b', m.ssh), 'mac', 'no P9 there');
   assert.equal(await stopServer('darwin-b', m.ssh), 'none');
   assert.equal(await restartServer('darwin-b', m.ssh), false);
   assert.deepEqual(await m.ran(), []);
@@ -296,7 +296,12 @@ test('A Mac: Start, Disconnect and Restart use its LaunchAgent; Disconnect waits
   assert.equal(await stopServer('darwin-b', m.ssh), 'failed', 'one that never goes');
   assert.equal(await restartServer('darwin-b', m.ssh), false);
   await m.put('signed-out');
-  assert.equal(await startServer('darwin-b', m.ssh), 'none', 'nobody logged in there: nothing P9 can start');
+  assert.equal(await startServer('darwin-b', m.ssh), 'mac', 'nobody logged in there: nothing P9 can start');
+  for (const name of ['signed-out', 'stuck', 'leaving']) await m.drop(name);
+  await m.ran();
+  await m.put('root');
+  assert.deepEqual([await startServer('darwin-b', m.ssh), await stopServer('darwin-b', m.ssh), await restartServer('darwin-b', m.ssh)], ['mac', 'none', false], 'ssh logs in as root');
+  assert.deepEqual(await m.ran(), [], 'root\'s launchd is never asked');
 });
 
 test('A Mac: the machine menu finds its P9, and Always on or Temporary has its own words', { skip, timeout: 30000 }, async () => {

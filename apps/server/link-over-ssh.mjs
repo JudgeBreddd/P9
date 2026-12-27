@@ -140,7 +140,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       const started = await startServer(host, ssh, job.signal);
       live();
       if (started === 'ok') return connectSoon(host);
-      if (started === 'none') return install(host);
+      if (started === 'none' || started === 'mac') return install(host); // which stops on a Mac, with whose P9 was looked for
       throw new Error('server-not-answering');
     });
     try { return await first(); } catch (error) {

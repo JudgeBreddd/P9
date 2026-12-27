@@ -683,10 +683,6 @@ socket, mode 0600, in an owner-only folder; Windows: a named pipe) and writes th
 The password is never on a command line, in the environment, in a file or in a log; the helper's files hold only the
 socket's name and the app's path, and are removed when that ssh ends.
 
-On a Mac, P9 is found in the `.p9` folder of the user ssh logs in as, and Connect, Disconnect and Restart run `launchctl` on
-that user's own P9 service, never as root. The commands are fixed, nothing is installed or updated there over ssh, and
-Disconnect leaves the service set up.
-
 - **Linux and macOS.** The one login leaves an ssh control master (`ControlPersist`, 10 minutes idle) in the
   owner-only folder, and every later call rides it. P9 keeps no copy of the password.
 - **Windows** (its OpenSSH has no control master). P9 holds the password the login used **in its own memory**, for
@@ -708,6 +704,11 @@ Disconnect leaves the service set up.
   is trusted here, as with the control master on Linux. Another Windows user gets read access to a named pipe by
   default, which is not enough to ask (the helper must write first). A host whose only login is keyboard-interactive
   (a one-time code) cannot be reached by password from Windows; it needs a key.
+
+On a Mac, P9 is found in the `.p9` folder of the user ssh logs in as, and Connect, Disconnect and Restart run `launchctl` on
+that user's own P9 service, never as root: a login as root finds no P9 to start or stop. The commands are fixed. P9 itself is
+not installed or updated there over ssh (P9's ssh key and the editor's download can be put there, as on Linux), and
+Disconnect leaves the service set up.
 
 ## Phase 8 Dev Focus
 
