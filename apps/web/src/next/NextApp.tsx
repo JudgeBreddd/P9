@@ -121,7 +121,7 @@ import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, shownChat } fr
 import { askDrafts, useCantKeep } from "./cant-keep"
 import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
-import { chosenName, machineLine, machineName, type Machine } from "./machine"
+import { displayMachineName, machineLine, machineName, remoteHosts, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
@@ -756,19 +756,26 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [isPhone] = React.useState(onPhone)
   // The window's first draw is on screen and its buttons answer: test/next-bundle.test.mjs counts the JS parsed before it.
   React.useEffect(() => { if (!pane) performance.mark("p9-next-usable") }, [])
+  const noticeMachine = React.useRef<Machine | null | undefined>(undefined) // undefined: main has not answered yet
   // Load multi-machine client support after first paint so startup JS stays unchanged.
   React.useEffect(() => {
     if (pane) return
-    const p9 = (window as { p9?: { chat?: unknown; machineChat?: (addr: string, a: string, b?: unknown) => Promise<unknown> } }).p9
+    const p9 = (window as { p9?: { chat?: unknown; server?: unknown; machineChat?: (addr: string, a: string, b?: unknown) => Promise<unknown> } }).p9
     const primaryChat = p9?.chat ? p9.chat : document.querySelector('meta[name="p9-remote"]') ? phoneChat() : null
     if (!primaryChat) return
+    // P9's own notices wait for multi-store to know which machine they are from.
+    const { setNoticeFormatter } = store as { setNoticeFormatter?: (fn: (n: unknown, now?: boolean) => unknown) => void }
+    setNoticeFormatter?.((n, now) => now ? n : null)
     let dead = false
     let multi: { stop?: () => void } | null = null
     import("./multi-store.mjs").then(({ attachMultiMachine }) => {
       if (dead) return
-      multi = attachMultiMachine(store, primaryChat, { isDesktop: !!p9?.chat, machineChat: p9?.machineChat })
+      multi = attachMultiMachine(store, primaryChat, { isDesktop: !!p9?.chat, machineChat: p9?.machineChat, desktopMachine: (entry: { local?: boolean; name: string }) => {
+        const m = noticeMachine.current ?? null
+        return { count: m ? remoteHosts({ ...m, hosts: Object.keys(m.names ?? {}) }).length + Number(!noLocal()) : 0, name: displayMachineName(entry, m) }
+      }, named: () => !p9?.server || noticeMachine.current !== undefined })
       setStore(multi as unknown as Store)
-    }).catch(() => {})
+    }).catch(() => { setNoticeFormatter?.((n) => n) })
     return () => { dead = true; multi?.stop?.() }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1011,7 +1018,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
   // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
   const [machine, setMachine] = React.useState<Machine | null>(null)
-  const readMachine = React.useCallback(() => { (window as { p9?: { server?: () => Promise<Machine> } }).p9?.server?.().then((m) => { if (m) setMachine(m) }, () => {}) }, [])
+  const readMachine = React.useCallback(() => { (window as { p9?: { server?: () => Promise<Machine> } }).p9?.server?.().then((m) => { noticeMachine.current = m ?? noticeMachine.current ?? null; if (m) setMachine(m) }, () => { noticeMachine.current ??= null }) }, [])
   React.useEffect(() => {
     readMachine()
     for (const e of ["p9:machine-names", "p9:remote-up"]) addEventListener(e, readMachine)
@@ -2260,9 +2267,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const rowMachineIcon = (c: { machineId?: string; machineName?: string }) => {
     // A row with no machineId is this P9's own.
     const m = showMachineIcons ? rowMachines.find((x) => (c.machineId ? x.id === c.machineId : x.local)) : undefined
-    const host = machine?.host ?? ""
-    const name = m?.local ? chosenName(machine, host) || (m.name === "This computer" ? machineName(machine, host) : m.name) : m?.name
-    return name?.replace(/\..*\.ts\.net$/i, "") || undefined
+    return displayMachineName(m, machine)
   }
   // A chat waiting for its usage limit to reset wears a clock (limit-line.tsx).
   const resting = (t: ChatThread) => !!t.limit?.waiting && t.state !== "running" && t.state !== "needs-review"

@@ -13,7 +13,18 @@ export const READ_CALL = 'account/rateLimits/read';
 
 // One read: { primary, secondary } as Codex answers them ({ usedPercent, windowDurationMins, resetsAt in seconds }).
 // program: Codex's path; a .mjs or .js file runs with node (the tests' stand-in).
-export async function readOnce(program, timeout = TIMEOUT_MS) {
+export const readOnce = (program, timeout) => askOnce(program, { method: READ_CALL }, ({ rateLimits: limits }) => limits && typeof limits === 'object' && { primary: limits.primary, secondary: limits.secondary },
+  'no plan limits (signed out, or not a ChatGPT plan)', timeout);
+
+// The environment that starts Codex in folder cwd with no tools: config (agents.mjs noTools), and each MCP server it would
+// load there off by name, as Codex has no switch for all of them. Throws when Codex does not list them.
+export async function toolless(program, config, cwd) {
+  const servers = await askOnce(program, { method: 'config/read', params: { cwd, includeLayers: false } }, ({ config: now }) => now && typeof now === 'object' && Object.keys(now.mcp_servers ?? {}), 'no config');
+  return { CODEX_CONFIG: JSON.stringify({ ...config, mcp_servers: Object.fromEntries(servers.map((name) => [name, { enabled: false }])) }) };
+}
+
+// One call to a Codex app server started for it: what pick takes from the answer, or an error saying none.
+async function askOnce(program, call, pick, none, timeout = TIMEOUT_MS) {
   if (!program) {
     const cli = await agentCli('codex');
     if (cli.error) throw new Error('Codex ' + cli.error); // one log line per kind (createPoll), never a path
@@ -37,11 +48,11 @@ export async function readOnce(program, timeout = TIMEOUT_MS) {
       for (let at; (at = text.indexOf('\n')) >= 0; text = text.slice(at + 1)) {
         let message;
         try { message = JSON.parse(text.slice(0, at)); } catch { continue; }
-        if (message?.id === 1 && message.result) { send({ method: 'initialized' }); send({ id: 2, method: READ_CALL }); }
+        if (message?.id === 1 && message.result) { send({ method: 'initialized' }); send({ id: 2, ...call }); }
         else if (message?.id === 1 || message?.id === 2) {
-          const limits = message.result?.rateLimits;
+          const value = message.result && pick(message.result);
           // Never the error's own text: it can name the account.
-          return limits && typeof limits === 'object' ? end(null, { primary: limits.primary, secondary: limits.secondary }) : end(new Error('no plan limits (signed out, or not a ChatGPT plan)'));
+          return value ? end(null, value) : end(new Error(none));
         }
       }
     });

@@ -13,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { noLocal } from "./keys.mjs"
-import { machineLine, machineName, type Machine } from "./machine"
+import { machineLine, machineName, remoteHosts, type Machine } from "./machine"
 
 type Bridge = {
   server: (host?: string | null) => Promise<unknown>; serverOff?: () => Promise<unknown>
@@ -33,9 +33,9 @@ export default function ServerMenu({ line, machine, reread, addMachine }: {
   line: string; machine: Machine | null; reread: () => void; addMachine: () => void
 }) {
   const p9 = (window as unknown as { p9: Bridge }).p9
-  const { host = null, last = null, remotes = [], hosts = [] } = machine ?? {}
+  const { host = null, last = null, remotes = [] } = machine ?? {}
   // The remote in use and the last one used first, as the old menu.
-  const all = [...new Set([host, last, ...remotes, ...hosts])].filter((h): h is string => !!h)
+  const all = remoteHosts(machine)
   const go = (h: string | null) => { if (h !== host) void p9.server(h).catch(() => {}) }
   const [said, setSaid] = React.useState<Record<string, Said>>({})
   // Each check fills in only the menu it started in: a close and reopen starts again, and an older answer is dropped.

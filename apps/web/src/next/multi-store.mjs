@@ -16,7 +16,8 @@ export function attachMultiMachine(primaryStore, primaryChat, transportOrOpts) {
   ));
   const catalog = createMachineCatalog({ primaryChat, transportFor }).start();
   setActiveCatalog(catalog);
-  void syncLinkedPeers(catalog, primaryChat, { isDesktop: !!opts.isDesktop });
+  let read = false; // the linked machines are listed
+  void syncLinkedPeers(catalog, primaryChat, { isDesktop: !!opts.isDesktop }).finally(() => { read = true; });
   // Asked again at each use, so a machine unlinked since (here or there) is known: true, false, or null when this page's
   // own P9 does not say.
   const linked = async (id) => {
@@ -24,14 +25,14 @@ export function attachMultiMachine(primaryStore, primaryChat, transportOrOpts) {
     const list = res?.status === 200 && (opts.isDesktop ? res.body?.links : res.body?.peers);
     return Array.isArray(list) ? list.some((m) => m?.machineId === id) : null;
   };
-  return createMultiStore(primaryStore, catalog, { linked });
+  return createMultiStore(primaryStore, catalog, { linked, desktopMachine: opts.desktopMachine, named: () => read && (opts.named?.() ?? true) });
 }
 
 const STORE_HOOKS = ['onPutBack', 'onReplaced', 'onAskInputs', 'onOpenPreview', 'onPickRemote'];
 
 const makeHookMap = () => new Map(STORE_HOOKS.map((k) => [k, new Map()]));
 
-export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, linked = async () => false, createStore = createLiveStore } = {}) {
+export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, desktopMachine = (machine) => ({ count: 0, name: machine.name }), linked = async () => false, named = () => true, createStore = createLiveStore } = {}) {
   const listeners = new Set();
   const secondaries = new Map(); // machineId -> { store, unsub, hookUnsubs }
   const hookFns = Object.fromEntries(STORE_HOOKS.map((k) => [k, new Set()]));
@@ -86,6 +87,26 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     const m = can.find((x) => x.id === want) ?? can.find((x) => x.local) ?? can[0];
     return (m && storeFor(m.id)) ?? primaryStore;
   };
+  // null: this page's own machine is not known yet (its first answer, the linked machines, the window's: named), so the
+  // notice waits; now: said as well as it can be.
+  const formatNotice = (id) => (notice, now) => {
+    if (notice.key !== 'up' && !notice.key?.startsWith('health:')) return notice;
+    const machines = catalog.list();
+    const machine = machines.find((m) => m.id === id());
+    if (!machine) return notice;
+    if (!now && machine.local && (!named() || (machine.id === 'local' && machine.status === 'connecting'))) return null;
+    const { count, name } = desktopMachine(machine);
+    if (!name || Math.max(machines.length, count) < 2) return notice;
+    const txt = notice.txt.startsWith('This computer ')
+      ? name + notice.txt.slice('This computer'.length)
+      : `${name}: ${notice.txt}`;
+    // The notice window's maintenance actions target the daemon this window connects to.
+    return machine.local ? { ...notice, txt } :
+      { ...notice, key: `${machine.id}:${notice.key}`, restart: false, command: undefined,
+        txt: txt.replace(/(restart(?:ing)? P9) \(Settings > Maintenance > Restart daemon\)/gi, (_, action) => `${action} on ${name}`)
+          .replace('Settings > Remote Connect', () => `In P9 on ${name}, Settings > Remote Connect`) };
+  };
+  primaryStore.setNoticeFormatter?.(formatNotice(primaryId));
   primaryStore.setDrawn?.(() => ownerStore() === primaryStore);
   const rank = (st, id) => ({ moving: 2, moved: 0 })[st?.moveOf?.(id)?.state] ?? 1;
 
@@ -97,8 +118,15 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   };
 
   // Start a live store for each newly connected peer machine; stop stores for removed or outdated peers.
+  const wereLinked = new Set();
   const syncMachines = () => {
     const machines = catalog.list();
+    // Unlinked: its notices go. Looked at again once the bell is loaded: one whose address changed is removed and added back.
+    for (const id of wereLinked) if (!machines.some((m) => !m.local && m.id === id)) {
+      wereLinked.delete(id);
+      import('./say').then(({ notices }) => { if (catalog.get(id)?.local !== false) notices.clear(id); }, () => {});
+    }
+    for (const m of machines) if (!m.local) wereLinked.add(m.id);
     const activeIds = new Set();
     for (const m of machines) {
       if (m.local) continue;
@@ -107,7 +135,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         if (!secondaries.has(m.id)) {
           const transport = catalog.transportOf(m.id);
           if (transport) {
-            const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder, true).start();
+            const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder, true);
+            st.setNoticeFormatter?.(formatNotice(() => m.id), m.id);
+            st.start();
             st.setDrawn?.(() => ownerStore() === st);
             const unsub = st.subscribe(() => emit());
             const hookUnsubs = makeHookMap();
