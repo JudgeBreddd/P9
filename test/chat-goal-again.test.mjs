@@ -10,8 +10,7 @@ import { start, call, agent, until, rows } from './delegate-helpers.mjs';
 
 test('O265: Set again sends a stored active goal back once after a restart; a stored clear is not set again; Clear removes it', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const kid = (await a.tool('open_chat', { text: 'title Kid', title: 'Kid', key: 'kid' })).chat;
   await a.done(kid);
   const now = async () => (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;

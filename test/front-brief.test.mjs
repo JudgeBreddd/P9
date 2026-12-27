@@ -50,8 +50,7 @@ test('Capcom brief: a Claude worker gets its brief, then its /goal alone; archiv
   assert.ok(!later.some((e) => e.conversation === p.conversation && e.type === 'lane'), JSON.stringify(later.map((e) => [e.conversation, e.type])));
   assert.equal((await p.tool('ledger')).workers[w1].status, before, 'W1\'s line keeps its status');
   // A plain parent's worker gets no /goal.
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const plain = await agent(t, instance);
+  const plain = await agent(t, instance, { mode: 'Auto' });
   const kid = await plain.tool('open_chat', { text: 'hello', title: 'Kid' });
   await until(instance, (e) => e.conversation === kid.chat && e.data?.content?.text === 'echo:hello');
   assert.deepEqual(await said(instance, kid.chat), ['hello']);

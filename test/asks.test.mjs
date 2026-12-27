@@ -86,9 +86,8 @@ test('an answer steers into a working chat, and opens a new chat in the folder, 
 // A worker's Asks go with it. Nobody is left to need the answer once it is archived; only stopped, it may still need it.
 test('a worker archived withdraws its open Ask, and one only stopped keeps it; a chat above it, at any depth, withdraws its Ask and no other chat does', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false }); // a worker starts its own worker without asking first
   await call(instance, '/asks/setting', 'POST', { on: true });
-  const lead = await agent(t, instance), other = await agent(t, instance);
+  const lead = await agent(t, instance, { mode: 'Auto' }), other = await agent(t, instance);
   const worker = async (by, key) => { const { cursor } = (await call(instance, '/chat/events?after=0')).body, made = await by.tool('open_chat', { text: 'mcp', key, title: key });
     assert.ok(made.chat, JSON.stringify(made)); const w = await connect(t, instance, made.chat, cursor); await by.done(made.chat); return w; };
   const asks = async (w, question) => { const got = await w.tool('ask_user', { question, ifNoAnswer: 'wait' }); assert.ok(got.askId, JSON.stringify(got)); return got.askId; };
@@ -130,10 +129,9 @@ test('a worker archived withdraws its open Ask, and one only stopped keeps it; a
 // the list. Bringing the worker back brings them back. Under the agent lock it touches its own Asks only.
 test('a lead finds a worker\'s open Ask in list_chats and withdraws it, not under the agent lock; an archive names the Asks it withdrew, and bringing the worker back opens them again', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false }); // open_chat does not ask first
   await call(instance, '/asks/setting', 'POST', { on: true });
   const project = (await call(instance, '/projects', 'POST', { name: 'Asks', work: { kind: 'new', parent: '', name: 'asks' } })).body.project.id;
-  const lead = await agent(t, instance, { project }), other = await agent(t, instance, { project }), { chat } = await lead.tool('open_chat', { text: 'mcp', key: 'w' });
+  const lead = await agent(t, instance, { project, mode: 'Auto' }), other = await agent(t, instance, { project }), { chat } = await lead.tool('open_chat', { text: 'mcp', key: 'w' });
   const w = await connect(t, instance, chat, lead.cursor);
   await lead.done(chat);
   const listed = async (by) => (await by.tool('list_chats')).chats.find((c) => c.id === chat).asks;
@@ -195,10 +193,9 @@ test('asks store: a chat brought back opens the Asks its archive closed, their t
 // hooks again at that turn's end.
 test('a worker the user writes to after archiving it keeps the Ask it makes then', { timeout: 60000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false }); // open_chat does not ask first
   await call(instance, '/asks/setting', 'POST', { on: true });
   const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 }); t.after(() => db.close());
-  const lead = await agent(t, instance), { chat } = await lead.tool('open_chat', { text: 'mcp', key: 'w' });
+  const lead = await agent(t, instance, { mode: 'Auto' }), { chat } = await lead.tool('open_chat', { text: 'mcp', key: 'w' });
   const w = await connect(t, instance, chat, lead.cursor);
   await lead.done(chat);
   const { askId } = await w.tool('ask_user', { question: 'Asked after?', ifNoAnswer: 'wait' });
@@ -506,12 +503,11 @@ test('an Ask\'s timer leaves a chat the user stopped stopped: the Ask waits; onc
 
 // Each test sets an Ask's time back in the database and has another chat ask one, which arms the timer. next: when P9
 // tries that Ask again (null: it does not).
-async function timing(t, env) {
+async function timing(t, env, mode) {
   const instance = await start(t, env);
-  await call(instance, '/file-protection', 'POST', { on: false }); // open_chat without a question first
   await call(instance, '/asks/setting', 'POST', { on: true });
   const db = new DatabaseSync(ledgerPath(instance), { timeout: 5000 }); t.after(() => db.close());
-  const a = await agent(t, instance), b = await agent(t, instance);
+  const a = await agent(t, instance, { mode }), b = await agent(t, instance);
   const next = (id) => db.prepare('SELECT due FROM asks WHERE id = ?').get(id).due;
   const due = async (id) => { db.prepare('UPDATE asks SET due = 1 WHERE id = ?').run(id);
     const armed = await b.tool('ask_user', { question: 'Arms the timer', recommended: 'Yes', ifNoAnswer: {} });
@@ -557,7 +553,7 @@ test('an Ask\'s timer tells a stopped chat that fails to start once, not every m
 });
 
 test('an Ask\'s timer starts no worker in a paused sprint or past the worker limit; it tries again and goes once there is room', { timeout: 120000 }, async (t) => {
-  const { instance, a, due, later, told, idleStop } = await timing(t, { P9_MAX_CHILDREN: '1' });
+  const { instance, a, due, later, told, idleStop } = await timing(t, { P9_MAX_CHILDREN: '1' }, 'Auto');
   const { chat } = await a.tool('open_chat', { text: 'mcp', key: 'w' }), w = await connect(t, instance, chat);
   await a.done(chat);
   const { askId } = await w.tool('ask_user', { question: 'Which colour?', recommended: 'Blue', ifNoAnswer: {} });

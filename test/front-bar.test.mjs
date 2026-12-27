@@ -64,8 +64,7 @@ test('Capcom bar: a worker archived by Capcom is ticked with its status kept, re
   assert.equal(usedNow, ownLast, 'the bar or a lane row counted as use');
   assert.ok(usedNow >= used);
   // A plain parent's chat gets no bar from its worker.
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const plain = await agent(t, instance);
+  const plain = await agent(t, instance, { mode: 'Auto' });
   const kid = await plain.tool('open_chat', { text: 'hello', title: 'Kid' });
   assert.ok(kid.chat, JSON.stringify(kid));
   await until(instance, (e) => e.conversation === plain.conversation && e.type === 'note' && e.data.from === 'p9', plain.cursor);

@@ -24,8 +24,7 @@ const plant = (instance, chat, list) => { const db = dbOf(instance); db.prepare(
 // #559 r1: a model change whose config has no effort picker left the old effort on the worker row (sprint_status) and in list_chats.
 test('O274: a config with no effort picker clears the effort list_chats and the worker row show', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Worker' });
   await a.done(made.chat);
   const effort = async () => (await a.tool('list_chats')).chats.find((c) => c.id === made.chat).effort;
@@ -60,8 +59,7 @@ test('O274: a kept joined prompt (mixed) waiting behind a turn goes alone, apart
 // #562 r2: another chat's text is quoted before the size check, so one near the cap can go over it: refused by name.
 test('O274: an agent\'s message the quoting pushes over 100,000 characters is refused as text-too-long', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Target' });
   await a.done(made.chat);
   const text = '[P9:'.repeat(10) + 'x'.repeat(100_000 - 40); // the cap exactly, as sent

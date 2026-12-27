@@ -26,7 +26,6 @@ async function until(check, ms) {
 async function start(t, env, project) {
   const instance = await daemon(t, undefined, false, async ({ workspace }) => { fs.writeFileSync(path.join(workspace, 'profile.log'), ''); return { args: ['--acp-override', fake], env }; });
   await call(instance, '/delegation', 'POST', { start: 'agent' });
-  await call(instance, '/file-protection', 'POST', { on: false });
   const at = project && { project: (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id };
   const { id: lead, tool } = await agent(t, instance, at);
   return { instance, lead, tool, at };
@@ -35,7 +34,7 @@ async function start(t, env, project) {
 // A chat and its P9 tools.
 async function agent(t, instance, at) {
   const { body: { conversation: id } } = await call(instance, '/chat', 'POST', { provider: 'claude', ...at });
-  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mcp' });
+  await call(instance, `/chat/${id}/prompt`, 'POST', { text: 'mcp', mode: 'Auto' });
   const mcp = await until(async () => (await events(instance, id)).find((e) => e.data?.content?.text?.startsWith('mcp:')), 30000);
   const [entry] = JSON.parse(mcp.data.content.text.slice(4));
   const client = new Client({ name: 'p9-test', version: '1' });

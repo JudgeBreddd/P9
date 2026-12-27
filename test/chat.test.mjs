@@ -1815,7 +1815,7 @@ test('O134 gauge: list_chats skips a stored helper config and still shows a chat
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const lead = await create(instance);
-  assert.equal((await call(instance, `/chat/${lead}/prompt`, 'POST', { text: 'mcp' })).status, 202);
+  assert.equal((await call(instance, `/chat/${lead}/prompt`, 'POST', { text: 'mcp', mode: 'Auto' })).status, 202);
   const [entry] = JSON.parse((await until(instance, said(lead, 'mcp:'))).hit.data.content.text.slice(4));
   const client = new Client({ name: 'p9-test', version: '1' });
   await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));

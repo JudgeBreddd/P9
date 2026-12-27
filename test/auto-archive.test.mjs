@@ -12,7 +12,6 @@ const endLine = (instance, lead) => until(instance, (e) => e.conversation === le
 
 test('O302: a save archives the chats unused for the set hours and leaves the ones in use, waiting, with a worker listed, under a chat in use, never sent to or just brought back', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false }); // so open_chat below does not ask first
   const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
   const make = async (more = {}) => (await call(instance, '/chat', 'POST', { provider: 'claude', ...more })).body.conversation;
   const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type);
@@ -29,8 +28,8 @@ test('O302: a save archives the chats unused for the set hours and leaves the on
   for (const id of [old, fresh, back]) await said(id, 'hello');
   // A chat and the worker its agent opened, both old: the worker is archived, then at the next check the chat that
   // listed it. A second pair where only the worker is old: neither goes, the chat above it is in use.
-  const a = await agent(t, instance), parent = a.conversation, child = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
-  const b = await agent(t, instance), lead = b.conversation, idle = (await b.tool('open_chat', { text: 'hello', key: 'w' })).chat;
+  const a = await agent(t, instance, { mode: 'Auto' }), parent = a.conversation, child = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
+  const b = await agent(t, instance, { mode: 'Auto' }), lead = b.conversation, idle = (await b.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   for (const id of [parent, child, lead, idle]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
   await endLine(instance, parent);
   await said(waiting, 'ask', 'question');
@@ -66,7 +65,6 @@ test('O302: a save archives the chats unused for the set hours and leaves the on
 // Review round 1 (B2, B3, B4, B5): what the first test did not hold.
 test('O302: a paused sprint and a report with no verdict keep their chats; the owner\'s message brings a chat the check archived back; the daemon keeps the last check for a window that was closed', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
   const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
   const has = async (id, type) => (await events(instance, id)).some((e) => e.type === type), names = {}; // names: which chat a failed wait was for
   const ended = async (id) => { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end in ' + (names[id] ?? id) + ': ' + (await events(instance, id)).map((e) => e.type).join(' ')); };
@@ -79,8 +77,8 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
   await call(instance, `/chat/${solo}/prompt`, 'POST', { text: 'hello' });
   // Two leads, each with one worker, all unused for 100 hours. One sprint is paused; the other's worker reported ready
   // and has no verdict yet. Both are as P9 keeps them (prefs paused:<lead>, sprint:<chat>).
-  const p = await agent(t, instance), pausedLead = p.conversation, pausedWorker = (await p.tool('open_chat', { text: 'hello', key: 'w' })).chat;
-  const r = await agent(t, instance), readyLead = r.conversation, readyWorker = (await r.tool('open_chat', { text: 'hello', key: 'w' })).chat;
+  const p = await agent(t, instance, { mode: 'Auto' }), pausedLead = p.conversation, pausedWorker = (await p.tool('open_chat', { text: 'hello', key: 'w' })).chat;
+  const r = await agent(t, instance, { mode: 'Auto' }), readyLead = r.conversation, readyWorker = (await r.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   Object.assign(names, { [solo]: 'solo', [pausedLead]: 'pausedLead', [pausedWorker]: 'pausedWorker', [readyLead]: 'readyLead', [readyWorker]: 'readyWorker' });
   for (const id of [solo, pausedLead, pausedWorker, readyLead, readyWorker]) await ended(id);
   for (const id of [pausedLead, readyLead]) await endLine(instance, id);
@@ -136,12 +134,11 @@ test('O302: a paused sprint and a report with no verdict keep their chats; the o
 // An archive withdraws a worker's Asks, so the check would take a question from the user unseen.
 test('O625: a chat with an open Ask, a worker or not, is not archived as unused; once dismissed it is', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false }); // open_chat does not ask first
   await call(instance, '/asks/setting', 'POST', { on: true });
   const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
   const age = () => { db.prepare('UPDATE events SET at = at - ?').run(100 * 3600_000); db.prepare('UPDATE conversations SET created = created - ?').run(100 * 3600_000); };
   const archived = async (...ids) => { const all = await rows(instance); return ids.map((id) => all.find((c) => c.id === id).archived); };
-  const own = await agent(t, instance), lead = await agent(t, instance), plain = await agent(t, instance);
+  const own = await agent(t, instance), lead = await agent(t, instance, { mode: 'Auto' }), plain = await agent(t, instance);
   const { chat } = await lead.tool('open_chat', { text: 'mcp', key: 'w' });
   const worker = await connect(t, instance, chat, lead.cursor);
   await endLine(instance, lead.conversation);

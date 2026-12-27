@@ -12,13 +12,12 @@ import { createLifecycle } from '../apps/server/lifecycle.mjs';
 
 test('O304: said is the owner\'s newest message; an agent\'s message to a worker and the agent\'s work do not set it', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false }); // so open_chat below does not ask first
   const row = async (id) => (await rows(instance)).find((c) => c.id === id);
   const ends = async (id) => (await events(instance, id)).filter((e) => e.type === 'turn-end').length;
   const ended = async (id, n = 1) => { for (let i = 0; i < 300 && await ends(id) < n; i += 1) await pause(100); assert.ok(await ends(id) >= n, 'no turn-end'); };
   const unsent = (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
   assert.equal((await row(unsent)).said, null, 'a chat never written in has no said');
-  const a = await agent(t, instance), parent = a.conversation, worker = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
+  const a = await agent(t, instance, { mode: 'Auto' }), parent = a.conversation, worker = (await a.tool('open_chat', { text: 'hello', key: 'w' })).chat;
   await ended(parent); await ended(worker);
   const mine = (await events(instance, parent)).find((e) => e.type === 'user');
   const lead = await row(parent), kid = await row(worker);

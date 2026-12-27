@@ -17,8 +17,7 @@ const cursor = async (instance) => (await call(instance, '/chat/events?after=0')
 
 test('O231 steer: a message steered into a running turn says it is what cut a call short, not a stop from the user', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'slow', title: 'Worker' });
   const dir = path.resolve(instance.workspace, made.folder ?? '.');
   await until(instance, (e) => e.conversation === made.chat && e.type === 'user');
@@ -33,8 +32,7 @@ test('O231 steer: a message steered into a running turn says it is what cut a ca
 
 test('O231 stop_chat: the next prompt after another chat interrupted the turn names that chat, once; the user\'s own Stop adds nothing', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'slow', title: 'Worker' });
   const dir = path.resolve(instance.workspace, made.folder ?? '.');
   await until(instance, (e) => e.conversation === made.chat && e.type === 'user');
@@ -66,8 +64,7 @@ test('O231 stop_chat: the next prompt after another chat interrupted the turn na
 
 test('O231 restart: a chat a P9 restart cut mid-turn is told so with its next prompt, even after a second restart, once', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'slow', title: 'Worker' });
   const dir = path.resolve(instance.workspace, made.folder ?? '.');
   await until(instance, (e) => e.conversation === made.chat && e.type === 'user');
@@ -90,8 +87,7 @@ test('O231 restart: a chat a P9 restart cut mid-turn is told so with its next pr
 
 test('O231 failed prompt: a prompt that failed after taking the restart line leaves it for the next one', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
-  await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'slow', title: 'Worker' });
   const dir = path.resolve(instance.workspace, made.folder ?? '.');
   await until(instance, (e) => e.conversation === made.chat && e.type === 'user');
