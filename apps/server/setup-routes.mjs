@@ -145,7 +145,8 @@ export function setupRoutes(outer) {
       for (const [key, value] of Object.entries(body)) { if (value === null) delete next[key]; else next[key] = value; }
       let parsed;
       try { parsed = parseSettings(JSON.stringify(next)); } catch (error) { return c.json({ error: 'settings-refused', detail: error.detail ?? error.message }, 400); }
-      const roots = await outer.approveNotesRoots(disk.parsed.notes_roots, parsed.notes_roots, _confirm, c.get('device'));
+      const roots = Object.hasOwn(body, 'notes_roots')
+        ? await outer.approveNotesRoots(disk.parsed.notes_roots, parsed.notes_roots, _confirm, c.get('device')) : {};
       if (roots.error) return outer.reply(c, roots);
       await outer.replaceSettings(disk.text, parsed, roots.keep);
       return c.json({ settings: parsed });

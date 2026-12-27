@@ -249,3 +249,14 @@ test('folder lists on a phone\'s /next Bento board at 390x844', { timeout: 90000
   assert.equal(await create({ root: 'vault', path: 'plans/big.md', content: 'x'.repeat(70 * 1024) }), 413, 'size cap');
   console.log('PASS phone: counts 3/3/2/refused, 3 refs + not found, files newest first, one opens read-only');
 });
+
+test('chat safety: Settings can confirm the same saved wide notes root', async (t) => {
+  const instance = await start(t);
+  const disk = JSON.parse(await readFile(path.join(instance.directory, 'settings.json'), 'utf8'));
+  const settings = { notes_roots: disk.notes_roots };
+  const preview = await call(instance, '/setup/settings', 'POST', settings);
+  assert.equal(preview.status, 409, JSON.stringify(preview.body));
+  assert.equal(preview.body.error, 'folder-confirmation-required');
+  assert.equal((await call(instance, '/setup/settings', 'POST', { ...settings, _confirm: preview.body.grant })).status, 200);
+  assert.equal((await call(instance, '/setup/settings', 'POST', settings)).status, 200);
+});

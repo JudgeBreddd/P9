@@ -65,6 +65,7 @@ export default function BentoPage() {
                   defaultValue={shown} onBlur={(e) => leave(e.target.value)} />
               : <Input key={shown} aria-label={name} aria-invalid={!!errs[k] || undefined} title={shown} maxLength={400} autoComplete="off" spellCheck={false} className="w-72 font-mono text-xs"
                   defaultValue={shown} onBlur={(e) => leave(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} />}
+            {k === "notes_roots" && shown && <Button variant="outline" size="sm" onClick={() => put(k, files[k])}>Confirm folders</Button>}
             {p9()?.pickFolder && (kind ? <Button variant="outline" size="sm" aria-label={"Pick " + name} onClick={() => pick(k, kind)}>Pick</Button>
               : <Button variant="outline" size="sm" aria-hidden tabIndex={-1} className="invisible">Pick</Button>) /* an unseen Pick keeps the boxes in one column */}
           </Row>
@@ -75,7 +76,7 @@ export default function BentoPage() {
           <DialogTitle className="text-destructive">Open all of {review.folders.join(", ")} on {review.machine}?</DialogTitle>
           <DialogDescription>Bento can list notes and make changes throughout these folders. P9 file views hide protected files.</DialogDescription>
           <DialogFooter>
-            <Button variant="outline" onClick={() => { setReview(null); setReset((n) => n + 1) }}>Cancel</Button>
+            <Button variant="outline" autoFocus onClick={() => { setReview(null); setReset((n) => n + 1) }}>Cancel</Button>
             <Button variant="destructive" onClick={() => { setReview(null); void put(review.key, review.value, review.grant) }}>Open folders</Button>
           </DialogFooter>
         </DialogContent>

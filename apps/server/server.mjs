@@ -474,23 +474,28 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const notesKey = (name) => 'notes-root:' + name;
   const notesRootAllowed = async (name, root, wide) => {
     const saved = ledger.db.prepare('SELECT value FROM prefs WHERE key = ?').get(notesKey(name))?.value;
-    if (!saved) return !wide || loose(); // Previously usable named wide roots keep their legacy behavior.
+    if (!saved) return !wide || loose() || !await rootRefused(root, { workspace, recovery });
     if (isGuarded(root)) return false;
     const info = await stat(root, { bigint: true }).catch(() => null);
     return info?.isDirectory() && saved === JSON.stringify([root, String(info.dev), String(info.ino)]);
   };
+  const rootConsentForNotes = (name, root, identity) => ledger.db.prepare('SELECT value FROM prefs WHERE key = ?')
+    .get(notesKey(name))?.value === JSON.stringify([root, ...identity]);
   const keepNotesRoot = (name, root, identity) => ledger.db.prepare(
     'INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
   ).run(notesKey(name), JSON.stringify([root, ...identity]));
   async function approveNotesRoots(before, next, token, device) {
     const changed = [];
     for (const [name, folder] of Object.entries(next ?? {})) {
-      if (Object.hasOwn(before ?? {}, name) && before[name] === folder) continue;
+      const same = before?.[name] === folder;
       const root = await realpath(folder).catch(() => null);
+      if ((!root || isGuarded(root)) && same) continue;
       if (!root || isGuarded(root)) return { status: 403, error: 'root-refused', detail: 'Choose a folder outside P9’s private data.' };
       const info = await stat(root, { bigint: true }).catch(() => null);
       if (!info?.isDirectory()) return { status: 404, error: 'root-not-found', detail: 'Choose an existing folder.' };
-      changed.push({ name, root, identity: [String(info.dev), String(info.ino)], wide: await wideFolder(root, await realpath(workspace)) });
+      const identity = [String(info.dev), String(info.ino)], wide = await wideFolder(root, await realpath(workspace));
+      if (same && (!wide || rootConsentForNotes(name, root, identity))) continue;
+      changed.push({ name, root, identity, wide });
     }
     const wide = changed.filter((target) => target.wide);
     const keep = () => { for (const { name, root, identity } of changed) keepNotesRoot(name, root, identity); };
