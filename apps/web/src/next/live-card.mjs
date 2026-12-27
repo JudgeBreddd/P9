@@ -6,7 +6,7 @@ import { panelTabs } from './panel-tabs.mjs';
 import { mergeRun } from '../chat-events.mjs';
 import { folderTakes, paceOf, windowState, ageOf, cacheFrom } from '../helpers.mjs';
 import { RUN_LABEL, NEED_TMUX } from '../macro-words.mjs';
-import { keyHint } from '../macro-rules.mjs';
+import { keyHint } from './keys.mjs';
 import { artifactsIn, artSig as sigNow, KIND_NAMES } from '../artifact.mjs';
 // Kept per object (an artifact is never changed once parsed): the list and the turn-end check ask it on every draw. Here,
 // not in artifact.mjs, so the old shell page's JS does not grow.

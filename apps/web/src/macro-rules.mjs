@@ -1,8 +1,8 @@
 // The add/edit macro form's rules and words, used by /next's
 // (next/macro-form.tsx). The daemon checks every field again on save (apps/server/macros.mjs save); these say why first.
 import { canonKey } from '../../../packages/protocol/index.mjs';
+import { keyHint } from './next/keys.mjs';
 
-export const keyHint = k => canonKey(k).replaceAll('+', ' ');
 // Keys P9 handles outside the registry (the editor's and a chat box's own keydown handlers).
 export const OWN = [['Save (the editor, and a chat box\'s drafts)', k => /(Ctrl|Meta)\+/.test(k) && k.endsWith('+S')],
   ['Paste as plain text', k => /(Ctrl|Meta)\+/.test(k) && k.includes('Shift+') && k.endsWith('+V')],
