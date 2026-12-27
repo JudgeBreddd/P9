@@ -67,7 +67,7 @@ test('A3: turns from telemetry.db give the hand-worked tokens and dollars; no pr
   const old = new DatabaseSync(file);
   old.exec('CREATE TABLE turns (key INTEGER PRIMARY KEY); PRAGMA user_version = 1');
   old.close();
-  const read = (days, at = NOW) => readTurns({ file, exists: true, days, now: at });
+  const read = (days, at = NOW) => readTurns({ file, days, now: at });
   const telemetry = startTelemetry({ ledgerFile, file, delayMs: 1500 });
   const seen = [];
   let done = false;
@@ -161,12 +161,11 @@ test('A3: turns from telemetry.db give the hand-worked tokens and dollars; no pr
   await owing.close();
   assert.deepEqual([after.state, after.chats?.claude], ['ok', 6], 'the next sample removed chat B and marked the file');
 
-  const fresh = readTurns({ file: path.join(dir, 'missing.db'), exists: false, days: 7 });
-  assert.deepEqual([fresh.state, fresh.rows, fresh.chats], ['ok', [], {}], 'no telemetry.db yet (no turn recorded): empty, not an error');
+  assert.equal(readTurns({ file: path.join(dir, 'missing.db'), days: 7 }).state, 'unavailable', 'no telemetry.db yet: unavailable, not empty');
   const damaged = path.join(dir, 'damaged.db');
   await writeFile(damaged, 'not a database '.repeat(100));
-  assert.equal(readTurns({ file: damaged, exists: true, days: 7 }).state, 'unavailable', 'a file that is not a database: unavailable, not empty');
-  assert.equal(readTurns({ file: path.join(dir, 'nowhere', 'telemetry.db'), exists: true, days: 7 }).state, 'unavailable', 'there but cannot be opened: unavailable, not empty');
+  assert.equal(readTurns({ file: damaged, days: 7 }).state, 'unavailable', 'a file that is not a database: unavailable, not empty');
+  assert.equal(readTurns({ file: path.join(dir, 'nowhere', 'telemetry.db'), days: 7 }).state, 'unavailable', 'there but cannot be opened: unavailable, not empty');
 });
 
 // P9's own priced model, and the alias a profile chat's agent reports for whatever model the profile runs.
@@ -197,7 +196,7 @@ test('a profile chat\'s turn is priced from OpenRouter\'s list only when it ran 
   await telemetry.idle();
   await telemetry.close();
   const openRouter = { asOf: '2026-12-01', prices: { 'moonshot/kimi-k3': [3, 15, 0.3, 6] } };
-  const page = readTurns({ file, exists: true, days: 7, now: NOW, openRouter });
+  const page = readTurns({ file, days: 7, now: NOW, openRouter });
   assert.equal(page.openRouterPricesAsOf, '2026-12-01');
   // [model, profile, pool, turns, priced, variant]
   assert.deepEqual(page.rows.map((row) => [row.model, row.profile, row.pool, row.turns, row.priced, row.variant]), [
@@ -210,7 +209,7 @@ test('a profile chat\'s turn is priced from OpenRouter\'s list only when it ran 
   close(routed.saved, 0.24, 'its net cache saving: 110000 x $3 - 100000 x $0.30 - 10000 x $6, per 1M');
   close(own.usd, 0.004, 'a Claude chat keeps P9\'s own price');
   assert.deepEqual([ollama.usd, nitro.usd, older.usd, unlisted.usd, unlisted.total], [null, null, null, null, 30], 'no price is null, never $0; the tokens still show');
-  assert.equal(readTurns({ file, exists: true, days: 7, now: NOW }).rows[1].usd, null, 'no price list yet: no price');
+  assert.equal(readTurns({ file, days: 7, now: NOW }).rows[1].usd, null, 'no price list yet: no price');
   assert.ok(!JSON.stringify(page).includes(R), 'no chat id in the answer');
 });
 
@@ -220,7 +219,7 @@ test('A3: the daemon answers /usage/turns from its own telemetry.db', { timeout:
     headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
     body: body && JSON.stringify(body) }).then((r) => (/json/.test(r.headers['content-type'] ?? '') ? JSON.parse(r.text) : r.text));
   // The daemon answers before its watcher has finished the first replay, even of an empty ledger: until then a new file says
-  // 'rebuilding', or 'unavailable' while the watcher has it locked. Either may come first, with no rows; 'ok' follows.
+  // 'rebuilding', or 'unavailable' while there is none or the watcher has it locked. Either may come first, with no rows; 'ok' follows.
   let before = await call('/usage/turns?days=30');
   for (let i = 0; i < 80 && ['rebuilding', 'unavailable'].includes(before.state); i += 1) {
     assert.equal(before.rows, undefined, 'no rows before the first replay is done');

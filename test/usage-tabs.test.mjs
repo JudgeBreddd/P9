@@ -2,12 +2,13 @@
 // into telemetry.db, and /usage/turns answers the hand-worked figures below; the renderer's edge cases are at the end.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { historyHtml } from '../apps/web/src/usage-history.mjs';
@@ -97,6 +98,30 @@ test('A3 (2): /usage/turns gives the Tokens and Cost tabs\' figures from telemet
     assert.equal((await call('/usage')).body.telemetryTab, show, 'the daemon kept the switch');
   }
   for (const bad of [{ show: 'no' }, { show: false, more: 1 }, []]) assert.equal((await call('/telemetry-tab', 'POST', bad)).status, 400, JSON.stringify(bad));
+});
+
+// The watcher makes telemetry.db a moment after the daemon starts, once its first sample is written. A lock on the samples
+// file (the watcher waits a second for it) holds that moment open: the history is there, but no file says so yet.
+test('/usage/turns never says there are no turns before the watcher has made telemetry.db', { timeout: 120000 }, async (t) => {
+  let lock, file;
+  const instance = await daemon(t, undefined, false, async (paths) => {
+    const extra = await seeded()(paths), dir = path.join(paths.directory, 'ownership');
+    file = path.join(dir, 'telemetry.db');
+    lock = new DatabaseSync(path.join(dir, 'telemetry-samples.db'));
+    lock.exec('BEGIN EXCLUSIVE');
+    return extra;
+  });
+  t.after(() => { if (lock.isOpen) lock.close(); });
+  let page, early = 0;
+  for (const end = Date.now() + 60000; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) {
+    const missing = !existsSync(file);
+    page = JSON.parse((await http({ socketPath: instance.credentials.socketPath, route: '/usage/turns?days=7', method: 'GET', headers: authenticated(instance.credentials) })).text);
+    if (missing) early += 1; else if (lock.isOpen) lock.close();
+    assert.ok(page.state !== 'ok' || turnsOf(page) === 3, `ok only with the whole history (file ${missing ? 'not made yet' : 'there'}): ${JSON.stringify(page)}`);
+    if (page.state === 'ok') break;
+  }
+  t.diagnostic(`answers before the file was made: ${early}`);
+  assert.equal(page.state, 'ok');
 });
 
 // A3 (3): a paired phone reads the same /usage/turns and has the same switch, and turning it off hides the view only: the

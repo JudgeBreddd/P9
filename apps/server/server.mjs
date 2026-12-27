@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { constants as fsConstants, existsSync, realpathSync, statSync } from 'node:fs';
+import { constants as fsConstants, existsSync, realpathSync } from 'node:fs';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
@@ -895,11 +895,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/usage/turns', async (c) => {
     if (!ownership) return c.json({ state: 'unavailable' });
     const file = path.join(ownership, 'telemetry.db');
-    let exists = true; // only a confirmed absence (ENOENT) is no turns yet; a stat that fails otherwise lets the reader say unavailable
-    try { exists = Boolean(statSync(file, { throwIfNoEntry: false })); } catch {}
-    const days = c.req.query('days'), page = readTurns({ file, exists, days });
+    const days = c.req.query('days'), page = readTurns({ file, days });
     const openRouter = page.rows?.some((row) => row.pool === 'openrouter') ? await openRouterPrices(2000) : null;
-    const turns = openRouter ? readTurns({ file, exists, days, openRouter }) : page;
+    const turns = openRouter ? readTurns({ file, days, openRouter }) : page;
     const spend = history.readSpend(turns.days), profiles = chat.profiles.list().profiles, savedKey = (id) => chat.profileSavedKey(id);
     const gaps = ACCOUNTS.filter((a) => a.keySpend).map((a) => ({ name: a.name, reason: unreadKeyReason(a, profiles, savedKey) })).filter((g) => g.reason);
     const rows = spend.rows.map((row) => ({ ...row, name: ACCOUNTS.find((a) => a.id === row.provider)?.name ?? row.provider }));

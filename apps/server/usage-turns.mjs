@@ -24,10 +24,9 @@ const TYPES = ['input', 'output', 'cacheRead', 'cacheWrite'];
 // days: one of RANGES (anything else is 7), the window ending at now. Days are the daemon's local dates. Scope: the turns
 // the watcher recorded, of chats not deleted (a deleted chat's turns go with it, O35); a run the agent started itself (a
 // 'usage' event, no turn) is not here, so these are estimates beside the Usage view's totals, not the same figure.
-// exists: whether telemetry.db is there (the caller checks; the watcher makes it at the first turn it records). No file is
-// no turns yet (empty rows). A file whose first replay has not finished is { state: 'rebuilding' }. Any other failure
-// (busy, damaged, cannot open) is { state: 'unavailable' }, at once: the read never waits on a lock, as it runs on the
-// daemon's one thread.
+// A file whose first replay has not finished is { state: 'rebuilding' }. Any other failure (not there, busy, damaged, cannot
+// open) is { state: 'unavailable' }, at once: the read never waits on a lock, as it runs on the daemon's one thread. No file
+// is never "no turns": the watcher makes it at every start, turns or not, a moment after the daemon answers.
 // A profile chat's turn shows the model it ran and its account pool, as the turn recorded them (telemetry.mjs pool,
 // pool_model; the agent names the model only by alias); a turn from before that has neither, and no price.
 // openRouter: { asOf, prices } or null. variant: an OpenRouter row with no price whose model is a listed model with a
@@ -37,12 +36,11 @@ const TYPES = ['input', 'output', 'cacheRead', 'cacheWrite'];
 // only ones in cost, usd and saved; estimated, the priced turns whose counts include calls outside the main loop
 // (compactions, subagents), all priced at the chat's model though some may have run on another.
 const WHOLE = 'input_tokens IS NOT NULL AND output_tokens IS NOT NULL AND cached_read_tokens IS NOT NULL AND cached_write_tokens IS NOT NULL';
-export function readTurns({ file, exists, days, now = Date.now(), openRouter = null }) {
+export function readTurns({ file, days, now = Date.now(), openRouter = null }) {
   days = RANGES.includes(Number(days)) ? Number(days) : 7;
   // from, to: the range's first and last day as the rows date them (the daemon's local dates), the chart's axis.
   const since = now - days * 86400000, day = (t) => new Date(t).toLocaleDateString('sv');
   const empty = { state: 'ok', days, since, from: day(since), to: day(now), pricesAsOf: PRICES_AS_OF, openRouterPricesAsOf: openRouter?.asOf ?? null, rows: [], chats: {} };
-  if (!exists) return empty;
   let db;
   try { db = new DatabaseSync(file, { readOnly: true }); } catch { return { state: 'unavailable', days, since }; }
   try {
