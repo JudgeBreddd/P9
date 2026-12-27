@@ -36,7 +36,7 @@ On its first start it copies its daemon to `~/.local/share/p9/daemon`, installs 
 
 ### Mac
 
-P9 on a Mac runs agents, terminals and the Dev Focus editor on the Mac itself, and can work on the P9 on another machine you reach with ssh. The `.zip` files on the release page are for P9's own updates; you want a `.dmg`. If the latest release has none, take the newest nightly from [all releases](https://github.com/JudgeBreddd/P9/releases).
+P9 on a Mac runs agents, terminals and the Dev Focus editor on the Mac itself, and can work on the P9 on another machine you reach with ssh. The `.zip` files on the release page are for P9's own updates; you want a `.dmg`. If the latest release has none for your Mac's chip (step 1), take the newest nightly that has one from [all releases](https://github.com/JudgeBreddd/P9/releases).
 
 1. Pick the file for your Mac. Apple menu > **About This Mac**: if it says **Chip** (M1, M2 and so on), take the `.dmg` that ends in `mac-apple-chip`; if it says **Processor** (Intel), take the one that ends in `mac-intel`.
 2. Open the `.dmg` and drag P9 to **Applications**. Updates only work from there.

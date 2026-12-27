@@ -302,12 +302,24 @@ test('publishes only a draft whose feeds name this version and the files on it, 
   bad({ 'latest-linux.yml': files['latest-linux.yml'].replace(/^sha512: .*$/m, `sha512: ${b64('9')}`) }, /latest-linux\.yml's sha512 for .*AppImage is /);
   bad({}, /sha512 for .*x64\.exe is .*not the file's \(not downloaded\)/, { ...hashes, [exe('x64')]: undefined });
   assert.match(checkDraft(v, assets.filter(a => a.name !== 'latest.yml'), files, hashes).join(), /latest\.yml is not on the draft/);
-  // A nightly whose Mac build failed goes out with none of the Mac's files, never with some of them.
+  // A nightly with no Mac build goes out with none of the Mac's files, and a chip's are there all or none.
   const noMac = assets.filter(a => !a.name.includes('-mac')), { 'latest-mac.yml': _, 'SHA256SUMS-mac-x64': _x, 'SHA256SUMS-mac-arm64': _a, ...others } = files;
   assert.equal(noMac.length, assets.length - 9);
   assert.deepEqual(checkDraft(v, noMac, others, hashes), []);
   assert.match(checkDraft(v, [...noMac, { name: mac[0], size: 100 }], others, hashes).join('\n'), /latest-mac\.yml is not on the draft/);
   for (const { name } of noMac) assert.ok(checkDraft(v, noMac.filter(a => a.name !== name), others, hashes).includes(`${name} is not on the draft`), `without ${name} nothing goes out`);
+  // One chip's Mac build passed: its files go out alone, each of them, in a feed that holds older apps back.
+  for (const [arch, own, digits] of [['x64', mac.slice(0, 2), '45'], ['arm64', mac.slice(2), '67']]) {
+    const hold = 'minimumSystemVersion: 99.0.0\n', one = draftFiles(v, [arch]).map(name => ({ name, size: 100 }));
+    const alone = { ...others, [`SHA256SUMS-mac-${arch}`]: files[`SHA256SUMS-mac-${arch}`], 'latest-mac.yml': `version: ${v}\nfiles:\n${own.map(entry).join('')}path: ${own[0]}\nsha512: ${b64(digits[0])}\n${hold}` };
+    assert.equal(one.length, noMac.length + 5);
+    assert.deepEqual(checkDraft(v, one, alone, hashes), []);
+    for (const { name } of one) assert.ok(checkDraft(v, one.filter(a => a.name !== name), alone, hashes).includes(`${name} is not on the draft`), `${arch} without ${name}`);
+    assert.match(checkDraft(v, one, { ...alone, 'latest-mac.yml': alone['latest-mac.yml'].replace(hold, '') }, hashes).join('\n'), /does not hold older apps back/);
+    assert.match(checkDraft(v, one, { ...alone, 'latest-mac.yml': files['latest-mac.yml'] }, hashes).join('\n'), /which is not on the draft/);
+  }
+  // A file no feed or SHA256SUMS covers stops it too: the Mac's feed with no Mac, a chip nobody builds.
+  for (const name of ['latest-mac.yml', `p9-event-horizon-${v}-mac-universal.dmg`]) assert.deepEqual(checkDraft(v, [...noMac, { name, size: 100 }], others, hashes), [`${name} is on the draft, and nothing checks it`]);
   // The Mac's feed never names a file the release lacks.
   assert.match(checkDraft(v, assets.filter(a => a.name !== mac[2]), files, hashes).join('\n'), /latest-mac\.yml names .*mac-arm64\.zip, which is not on the draft/);
   // The command line: sha256sum and sha512sum output (hex) for the downloaded installers.
@@ -374,7 +386,7 @@ test('a retry never writes to a published nightly: each upload checks its releas
   }
 });
 
-test('a nightly goes out without the Mac when a Mac build is missing, with both chips\' files or neither\'s; a stable release waits', async () => {
+test('a nightly goes out with the Mac files of each chip that was built; a stable release waits for both', async () => {
   const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
   const [block] = runBlocks(yaml, 'merge-latest.mjs out/latest-mac.yml');
   const go = async (chips, NOTES) => {
@@ -395,8 +407,11 @@ test('a nightly goes out without the Mac when a Mac build is missing, with both 
   assert.equal(both.code, 0);
   for (const chips of [[], ['x64'], ['arm64']]) {
     const nightly = await go(chips, '["a"]');
-    assert.deepEqual([nightly.code, nightly.uploads], [0, 'release upload v1.0.0 out/latest-linux.yml out/latest.yml --clobber']);
-    assert.match(nightly.stdout, /::warning::v1\.0\.0 goes out for Windows and Linux only/);
+    const [chip] = chips, own = chip && `feed/feed-mac-${chip}/`;
+    assert.deepEqual([nightly.code, nightly.uploads], [0, chip
+      ? `release upload v1.0.0 ${own}${chip}.dmg ${own}${chip}.zip ${own}${chip}.zip.blockmap ${own}SHA256SUMS-mac-${chip} --clobber\nrelease upload v1.0.0 out/latest-linux.yml out/latest-mac.yml out/latest.yml --clobber`
+      : 'release upload v1.0.0 out/latest-linux.yml out/latest.yml --clobber']);
+    assert.match(nightly.stdout, new RegExp(`::warning::v1\\.0\\.0 goes out without the Mac files for ${['x64', 'arm64'].filter(c => c !== chip).join(' ')}:`));
     const stable = await go(chips, '');
     assert.deepEqual([stable.code, stable.uploads], [1, '']);
   }
