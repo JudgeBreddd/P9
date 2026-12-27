@@ -167,6 +167,10 @@ test('Not now, on a phone too, is asked once; nothing to bring in and the open s
   await until('it looked', async () => (await bare.desk('/import-chats')).body.asked);
   await again.page.getByRole('button', { name: 'Settings', exact: true }).waitFor(); await again.page.waitForTimeout(1500);
   assert.equal(await question(again.page).count() + await question(none.page).count(), 0);
+  // P9 answers nothing at all: Settings says so instead of leaving the part out.
+  await none.page.evaluate(() => { const chat = window.p9.chat; window.p9.chat = (action, payload) => action === 'importChats' ? Promise.resolve({ status: 503, body: {} }) : chat(action, payload); });
+  await none.page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await none.page.getByText('Earlier chats: P9 did not answer; try again in a moment.').waitFor({ timeout: 20000 });
   await phone.page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   await phone.page.getByRole('button', { name: 'Settings', exact: true }).click();
   await part(phone.page).getByRole('button', { name: 'Bring them in' }).click();

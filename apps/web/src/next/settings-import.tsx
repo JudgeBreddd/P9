@@ -25,7 +25,7 @@ export default function EarlierChats() {
     if (r?.status === 202) setNow(r.body); else if (r?.status !== 409) return setBad("P9 did not answer; try again in a moment.")
     await watch() // 409: another window started something, which is shown to its end
   }
-  if (!now) return null
+  if (!now) return bad ? <p role="status" className="py-2 text-xs text-destructive">Earlier chats: {bad}</p> : null
   const running = now.running ?? null, ended = running ? null : now.ended
   const said = bad || (ended?.error ? "That did not work; try again in a moment."
     : ended?.do === "bring" ? broughtText(ended)
