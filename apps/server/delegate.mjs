@@ -1863,7 +1863,9 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     if (args.close !== undefined && typeof args.close !== 'boolean') return { error: 'request-refused' };
     // The chats it started first, deepest last in the list, so they end before the one that would restart them.
     const all = [...below(found.family, args.chat).reverse(), args.chat], stopped = [];
+    const stopOnly = chat.lock(caller).on;
     for (const id of all) {
+      stillAuthorized();
       const no = settled && all.map(blocks).find(Boolean);
       if (no) return { ...no, stopped };
       if (args.close) limitResume?.drop(id);
@@ -1875,7 +1877,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     if (!args.close) return { chat: args.chat, action: 'interrupted', chats: stopped };
     // O132 / row 721: a close also archives what it stopped, so it leaves the card, the sidebar and the pinned report and
     // stays gone after a reload. archive_chat with archived: false brings one back. A locked agent may still stop, not archive.
-    if (chat.lock(caller).on) return { chat: args.chat, action: 'stopped', chats: stopped, archived: [], note: 'The agent lock is on: stopped, not archived.' };
+    if (stopOnly || chat.lock(caller).on) return { chat: args.chat, action: 'stopped', chats: stopped, archived: [], note: 'The agent lock is on: stopped, not archived.' };
     return { chat: args.chat, action: 'stopped', chats: stopped, ...shelve(stopped) };
   }
 

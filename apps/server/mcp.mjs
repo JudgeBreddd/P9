@@ -1042,14 +1042,16 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
         return { content: [{ type: 'text', text: JSON.stringify({ error: 'keep-warm', detail: 'This is P9\'s keep-warm message: use no tools, reply only: ok.' }, null, 2) }], isError: true };
       }
       try {
+        // Agent lock keeps the existing local emergency stop. Delegate will not archive in this case.
+        const lockedStop = params.name === 'stop_chat' && chat.lock().on && args.machine === undefined && Boolean(chat.info(args.chat));
         const reads = ANSWERING.has(params.name) || OWNER_REQUESTS.has(params.name) || READ_TOOLS.has(params.name);
         const sameSession = chat.actionAuthority(conversation);
-        const linked = reads ? null : await chat.actionParent(conversation);
-        const frontLinked = as === conversation ? linked : reads ? null : await chat.actionParent(as);
+        const linked = reads || lockedStop ? null : await chat.actionParent(conversation);
+        const frontLinked = as === conversation ? linked : reads || lockedStop ? null : await chat.actionParent(as);
         const contextTier = () => Math.min(chat.actionTier(conversation, linked), chat.actionTier(as, frontLinked));
         const initial = contextTier();
         const inherited = authority.getStore();
-        if (!reads && initial === 0) {
+        if (!reads && !lockedStop && initial === 0) {
           result = chat.lock().on
             ? { error: 'agent-lock-on', detail: 'Agent lock is on. Ask the user to make this change in P9.' }
             : { error: 'read-only', detail: 'This chat can only read. Ask the user to make this change in P9.' };
