@@ -1967,8 +1967,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const m = await import("../attach.mjs").catch(() => null)
     if (!m) return say("Could not load attaching; nothing was attached. Try again."), false
     const now = () => draftsRef.current[id]?.files ?? [], why: string[] = [], kept: string[] = []
+    say(null) // an older message is not about this pick
+    const slow = setTimeout(() => say("Adding…"), 300)
+    let reads = false // this browser made a picture of a HEIC in this pick, so the ones over the limit are refused unread
     for (const one of picked) {
+      const over = reads && m.isHeic(one) && m.attachFull({ type: "image/jpeg" }, now())
+      if (over) { why.push(over + "."); continue }
       const file = m.isHeic(one) ? await m.fromHeic(one) : one
+      if (file !== one) reads = true
       const full = m.attachFull(file, now())
       if (full) { why.push(full + "."); continue }
       try {
@@ -1976,9 +1982,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         if (late) throw new Error(late)
         draftsRef.current = { ...draftsRef.current, [id]: { ...(draftsRef.current[id] ?? { text: "", chips: [] }), files: [...now(), got] } }
         setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), files: [...(all[id]?.files ?? []), got] } }))
-        if (m.isHeic(file)) kept.push(`${file.name} is attached as a file, not a picture: this browser cannot read HEIC photos.`)
+        if (m.isHeic(file)) kept.push(`${file.name} is attached as a file, not a picture: it could not be read as a picture here.`)
       } catch (e) { why.push(`${file.name}: ${(e as Error)?.message || e}.`) }
     }
+    clearTimeout(slow)
     say([...(why.length ? [`Not attached: ${why.join(" ")}`] : []), ...kept].join(" ") || null)
     return !why.length
   }

@@ -2894,19 +2894,27 @@ test('a phone\'s paperclip keeps its input in the page until the pick or the can
   // A HEIC this browser cannot read goes as a file and says why it is not a picture.
   chooser = await open();
   await chooser.setFiles({ name: 'IMG_1.heic', mimeType: 'image/heic', buffer: Buffer.from('heic') });
-  await says.getByText('IMG_1.heic is attached as a file, not a picture: this browser cannot read HEIC photos.', { exact: true }).waitFor();
+  await says.getByText('IMG_1.heic is attached as a file, not a picture: it could not be read as a picture here.', { exact: true }).waitFor();
   await chips.filter({ hasText: 'IMG_1.heic' }).waitFor();
   await both(page, 'phone-next-pick-heic');
-  // Where the browser reads HEIC, as Safari does, it is sent as a picture.
+  // Where the browser reads HEIC, as Safari does, it is sent as a picture. A slow read says it is adding, over the old message.
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Send', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[data-slot="attach-chip"]'), null, { timeout: 30000 });
-  await page.evaluate((b64) => { const real = window.createImageBitmap.bind(window); window.createImageBitmap = async (f, ...a) => real(f.type === 'image/heic' ? new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]) : f, ...a); }, png.toString('base64'));
+  await page.evaluate((b64) => { const real = window.createImageBitmap.bind(window); window.heics = 0; window.made = []; window.createImageBitmap = async (f, ...a) => { const heic = f.type === 'image/heic'; if (heic && !window.heics++) await new Promise((ok) => setTimeout(ok, 1500)); const bmp = await real(heic ? new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]) : f, ...a); window.made.push(bmp); return bmp; }; }, png.toString('base64'));
   chooser = await open();
   await chooser.setFiles({ name: 'IMG_2.heic', mimeType: 'image/heic', buffer: Buffer.from('heic') });
+  await says.getByText('Adding…', { exact: true }).waitFor();
   await chips.filter({ hasText: 'IMG_2.jpg' }).waitFor();
+  assert.equal(await says.count(), 0, 'nothing left to say once it is attached');
   await page.locator('[data-slot="chat-dock"] textarea').first().fill('from the camera');
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Send', exact: true }).click();
   await page.getByText(/^echo:from the camera\[image image\/jpeg \d+\]$/).waitFor({ timeout: 30000 });
+  // Six at once: four go in, the two over the limit are refused without being read, and no decoded photo is kept in memory.
+  await page.evaluate(() => { window.heics = 1; window.made = []; });
+  chooser = await open();
+  await chooser.setFiles([1, 2, 3, 4, 5, 6].map((n) => ({ name: `ROLL_${n}.heic`, mimeType: 'image/heic', buffer: Buffer.from('heic') })));
+  await says.getByText('Not attached: Four images a message at most. Four images a message at most.', { exact: true }).waitFor();
+  assert.deepEqual([await chips.count(), ...await page.evaluate(() => [window.heics - 1, window.made.length, window.made.filter((b) => b.width).length])], [4, 4, 8, 0], 'four read, each bitmap closed');
   assert.deepEqual(errors, []);
 });
 
