@@ -1350,3 +1350,149 @@ test('/next: P9 notices name the linked machine even when its poll fails', { tim
     await page.close();
   }
 });
+
+// A desktop page whose own P9 and two linked ones are answered from here: each far.* and own can be changed as the test goes.
+// machine and server are what the page waits for before it knows its own machine's name.
+async function noticeDesk(t, { server: serverAnswer = null, own = {} } = {}) {
+  const { server, browser } = await openDist(t);
+  const make = (name, over) => ({ id: randomUUID(), name, address: `https://${name.split(' ')[0].toLowerCase()}.example.test`, health: {}, events: [], up: true,
+    chat: { id: randomUUID(), provider: 'claude', title: 'Copy to ' + name, state: 'idle', created: 1, used: 1, sent: true }, asked: 0, ready: Promise.resolve(), ...over });
+  const desk = { own: make('Cedar Desk', own), maple: make('Maple Server'), birch: make('Birch Server') };
+  let links = [desk.maple, desk.birch], cursor = 0;
+  const reply = async (m, action, body) => {
+    if (action === 'machine') m.asked++;
+    if (!m.up) return { status: 503, body: { error: 'daemon-unavailable' } };
+    if (action === 'machine') { await m.ready; return { status: 200, body: { id: m.id, name: m.name, protocol: 1 } }; }
+    if (action === 'machineLink' && m === desk.own) {
+      if (body?.unlink) links = links.filter((l) => l.id !== body.unlink);
+      return { status: 200, body: { links: links.map((l) => ({ machineId: l.id, name: l.name, origin: l.address })), requests: [], outbound: [] } };
+    }
+    if (action === 'list') return { status: 200, body: { conversations: m === desk.own ? [] : [m.chat], lists: {}, cursor } };
+    if (action === 'events') {
+      if (body?.wait) await new Promise((resolve) => setTimeout(resolve, 100));
+      const events = body?.wait ? m.events.splice(0).map((e) => ({ ...e, seq: ++cursor, at: Date.now() })) : [];
+      return { status: 200, body: { events, cursor, boot: 1, ...(body?.wait && Object.keys(m.health).length && { health: m.health }) } };
+    }
+    return { status: 404, body: {} };
+  };
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+  await page.clock.install();
+  await page.exposeFunction('ownReply', (action, body) => reply(desk.own, action, body));
+  await page.exposeFunction('peerReply', (address, action, body) => reply([desk.maple, desk.birch].find((m) => m.address === address), action, body));
+  await page.exposeFunction('serverReply', () => serverAnswer);
+  await page.addInitScript(() => {
+    window.said = []; // every toast's words, also one that is gone again
+    addEventListener('DOMContentLoaded', () => new MutationObserver(() => {
+      for (const el of document.querySelectorAll('[data-slot="toast"]')) if (!window.said.includes(el.textContent)) window.said.push(el.textContent);
+    }).observe(document.body, { childList: true, subtree: true, characterData: true }));
+    window.p9 = {
+      version: '0.2.0', chat: window.ownReply, machineChat: window.peerReply, server: window.serverReply,
+      getSettings: async () => ({ zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' }),
+      setSettings: async (s) => s, remotes: async () => ({ remotes: [], names: {} }), mission: async () => ({ status: 200, body: { queue: [] } }),
+    };
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+  const center = page.locator('[data-slot="notification-center"]');
+  return { ...desk, page, center,
+    toast: (text) => page.locator('[data-slot="toast"]').getByText(text, { exact: true }).first().waitFor({ timeout: 10000 }),
+    said: () => page.evaluate(() => window.said.join('\n')),
+    openCenter: async () => { await page.getByRole('button', { name: /^Notification Center/ }).click(); await center.waitFor(); },
+    has: (text) => center.getByText(text, { exact: true }).waitFor({ timeout: 5000 }),
+    gone: (text) => center.getByText(text, { exact: true }).waitFor({ state: 'detached', timeout: 5000 }),
+    shot: async (name) => { if (process.env.GITHUB_ACTIONS) return; await page.waitForTimeout(300); console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); } };
+}
+const standing = (txt, over) => ({ at: Date.now(), kind: 'P9', level: 'warn', txt, ...over });
+const SLOW = 'P9 is answering slowly.', LOW = 'This computer is low on memory: 1 GB left.';
+
+test('/next: a warning standing when the page opens is said once this machine\'s name is known, with it', { timeout: 60000 }, async (t) => {
+  for (const late of ['machine', 'server']) {
+    let answer; const wait = new Promise((resolve) => { answer = resolve; });
+    const ssh = { host: 'cedar', self: 'laptop', names: { cedar: 'Cedar Office' } };
+    const desk = await noticeDesk(t, { server: late === 'server' ? wait.then(() => ssh) : { host: null, self: 'cedar', names: {} },
+      own: { health: { loop: standing(SLOW), machine: standing(LOW) }, ...(late === 'machine' && { ready: wait }) } });
+    await desk.page.getByRole('button', { name: /^Notification Center/ }).waitFor();
+    await desk.page.waitForTimeout(1500);
+    assert.equal(await desk.said(), '', 'nothing is said under a wrong name while the name is not known: ' + late);
+    // Over before the name is known: neither the warning nor its end is news.
+    desk.own.health = { loop: desk.own.health.loop, machine: standing('This computer has enough memory again.', { at: Date.now() + 1, level: 'ok' }) };
+    await desk.page.waitForTimeout(500);
+    answer();
+    const name = late === 'server' ? 'Cedar Office' : 'Cedar Desk';
+    await desk.toast(`${name}: ${SLOW}`);
+    await desk.openCenter();
+    await desk.has(`${name}: ${SLOW}`);
+    assert.equal(await desk.center.getByText(SLOW).count(), 1);
+    assert.doesNotMatch(await desk.said(), /memory/);
+    await desk.shot('standing-' + late);
+    await desk.page.close();
+  }
+});
+
+test('/next: a warning is still said when this window does not learn which machine it shows', { timeout: 60000 }, async (t) => {
+  const desk = await noticeDesk(t, { server: new Promise(() => {}), own: { health: { loop: standing(SLOW) } } });
+  await desk.page.getByRole('button', { name: /^Notification Center/ }).waitFor();
+  await desk.page.waitForTimeout(1500);
+  assert.equal(await desk.said(), '');
+  await desk.page.clock.fastForward(16000);
+  await desk.toast(`Cedar Desk: ${SLOW}`);
+  await desk.page.close();
+});
+
+test('/next: a linked machine back after a long outage loses its own stale notices only', { timeout: 60000 }, async (t) => {
+  const desk = await noticeDesk(t, { server: { host: null, self: 'cedar', names: {} } });
+  for (const m of [desk.maple, desk.birch]) m.health = { loop: standing(SLOW), machine: standing(LOW), 'job:1': standing('"Backup": it failed.', { kind: 'Scheduled job', level: 'bad' }) };
+  for (const m of [desk.maple, desk.birch]) await desk.toast(`${m.name}: ${SLOW}`);
+  desk.maple.up = false;
+  const lost = 'Maple Server: P9 stopped answering. This window keeps trying and says when it is back.';
+  await desk.toast(lost);
+  const asked = desk.maple.asked;
+  await desk.page.clock.fastForward(31000); // the next look at each machine, which finds this one offline and ends its store
+  await waitFor(() => desk.maple.asked >= asked + 3, 'Maple Server called offline');
+  await desk.openCenter();
+  await desk.has(lost);
+  desk.maple.health = { machine: desk.maple.health.machine };
+  desk.maple.up = true;
+  await desk.gone(lost);
+  await desk.gone(`Maple Server: ${SLOW}`);
+  await desk.has('Maple Server is low on memory: 1 GB left.');
+  await desk.has('Maple Server: "Backup": it failed.');
+  for (const text of [`Birch Server: ${SLOW}`, 'Birch Server is low on memory: 1 GB left.', 'Birch Server: "Backup": it failed.']) await desk.has(text);
+  await desk.shot('back-after-outage');
+  await desk.page.close();
+});
+
+test('/next: unlinking a machine clears its notices only, also one with no machine in its words', { timeout: 60000 }, async (t) => {
+  const desk = await noticeDesk(t, { server: { host: null, self: 'cedar', names: {} }, own: { health: { loop: standing(SLOW) } } });
+  for (const m of [desk.maple, desk.birch]) {
+    m.health = { loop: standing(SLOW) };
+    m.events.push({ type: 'macro', conversation: m.chat.id, data: { run: { id: 'run-1', name: 'Copy to ' + m.name, state: 'exited', code: 0 } } });
+  }
+  for (const name of ['Cedar Desk', 'Maple Server', 'Birch Server']) await desk.toast(`${name}: ${SLOW}`);
+  for (const name of ['Maple Server', 'Birch Server']) await waitFor(async () => (await desk.said()).includes(`Copy to ${name} finished`), 'the macro end of ' + name);
+  const { page } = desk;
+  page.on('dialog', (d) => d.accept());
+  await page.locator('[data-slot="sidebar-footer-settings"]').click();
+  await page.getByRole('button', { name: 'Remote Connect' }).click();
+  await page.getByRole('button', { name: 'Unlink machine Maple Server' }).click();
+  await page.getByRole('button', { name: 'Unlink machine Maple Server' }).waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await desk.openCenter();
+  await desk.gone(`Maple Server: ${SLOW}`);
+  await desk.gone('Copy to Maple Server finished');
+  await desk.has('Copy to Birch Server finished');
+  for (const name of ['Cedar Desk', 'Birch Server']) await desk.has(`${name}: ${SLOW}`);
+  await desk.shot('after-unlink');
+  await page.close();
+});
+
+test('/next: a linked machine\'s tools server notice says to restart P9 there', { timeout: 60000 }, async (t) => {
+  const desk = await noticeDesk(t, { server: { host: null, self: 'cedar', names: {} } });
+  desk.maple.health = { 'tools-server': standing("P9's tools server could not start (EADDRINUSE), so agents reach P9's tools through the relay instead. Restarting P9 (Settings > Maintenance > Restart daemon) tries again.") };
+  const said = "Maple Server: P9's tools server could not start (EADDRINUSE), so agents reach P9's tools through the relay instead. Restarting P9 on Maple Server tries again.";
+  await desk.toast(said);
+  await desk.openCenter();
+  await desk.center.getByText(said, { exact: true }).click();
+  await desk.page.locator('[data-slot="alert-window"]').getByText(said, { exact: true }).waitFor();
+  await desk.shot('tools-server');
+  await desk.page.close();
+});
