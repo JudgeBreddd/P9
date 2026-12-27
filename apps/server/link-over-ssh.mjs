@@ -118,7 +118,11 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     live(); // a cancelled read says nothing, as a machine with no P9 does
     if (windows) return windows;
     // A Mac's P9 was looked for already (connect). It can be closed, or be another account's, which this login does not see.
-    if (system === 'Darwin') throw stop('failed', 'mac-not-found');
+    if (system === 'Darwin') {
+      const { user } = await sshTarget(host, ssh);
+      live();
+      throw stop('failed', 'mac-not-found', { user: user || undefined });
+    }
     if (system !== 'Linux') throw stop('failed', 'no-p9-there');
     set({ phase: 'installing' });
     const done = await installRemote({ host, ssh, version, keep: true, archive: packaged ? null : sourceArchive(root),
