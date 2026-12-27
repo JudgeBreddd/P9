@@ -89,7 +89,7 @@ const spaceLocked = (name) => locked(name) && !/^_private$/i.test(name);
 // (notPrivate), links are still not followed.
 const unlocked = (name) => protect && /^\.p9-/i.test(name);
 // Wide roots can reach credentials even when ordinary File protection is off.
-const credentialPaths = () => {
+export const credentialPaths = () => {
   const home = os.homedir();
   const config = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
   const data = process.env.XDG_DATA_HOME || path.join(home, '.local', 'share');
@@ -111,7 +111,7 @@ const credentialPaths = () => {
     ...(process.env.CLAUDE_CONFIG_DIR ? [path.join(process.env.CLAUDE_CONFIG_DIR, '.credentials.json')] : []),
   ].flatMap((name) => [path.resolve(name), realOf(path.resolve(name))]);
 };
-const lockOf = (root, relative, { opened = false, space = false, workspace, wide = false, folder = false } = {}, credentials = wide ? credentialPaths() : []) => {
+const lockOf = (root, relative, { opened = false, space = false, workspace, wide = false, folder = false, credentials = wide ? credentialPaths() : [] } = {}) => {
   const inWorkspace = workspace && typeof relative === 'string' && within(workspace, path.resolve(root, relative));
   const names = opened && !inWorkspace ? unlocked : space && !(wide && inWorkspace) ? spaceLocked : locked;
   if (!wide) return names;
@@ -233,10 +233,8 @@ export async function readFile(root, relative, { space = false, privateRoot = fa
 
 // Regular files and subdirectories directly inside one workspace directory ('' is the root), walked like resolveSafe
 // (no symlinks; locked names refused in the path and left out of the listing).
-export async function listDirectory(root, relative, { space = false, privateRoot = false, opened = false, workspace, wide = false } = {}) {
-  // Share one fresh credential resolution for this listing. A later operation resolves again.
-  const credentials = wide ? credentialPaths() : [];
-  const isLocked = lockOf(root, relative, { opened, space, workspace, wide }, credentials);
+export async function listDirectory(root, relative, { space = false, privateRoot = false, opened = false, workspace, wide = false, credentials = wide ? credentialPaths() : [] } = {}) {
+  const isLocked = lockOf(root, relative, { opened, space, workspace, wide, credentials });
   const parts = relative === '' ? [] : partsFor(relative, root, isLocked, privateRoot);
   if (credentials.some((secret) => within(secret, root))) throw new Error('locked-path');
   notPrivate(root, parts, privateRoot);

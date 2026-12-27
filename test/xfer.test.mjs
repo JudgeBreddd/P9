@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, link, mkdir, mkdtemp, readFile, readdir, rename, stat, symlink, writeFile, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -394,4 +395,24 @@ test('review: an unreadable file is skipped instead of offering to delete the ot
   const planned = plan(here, there, { [name]: sum(text) }, '');
   assert.deepEqual(planned.deletes, []);
   assert.equal(planned.protectedSkipped, 1);
+});
+
+test('review: one wide manifest resolves credential names once', { skip }, async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'p9-wide-manifest-'));
+  const workspace = path.join(home, 'workspace');
+  await mkdir(workspace);
+  for (const name of ['a', 'b', 'c']) await writeFile(path.join(home, name), name);
+  t.mock.method(os, 'homedir', () => home);
+  const xfer = createXfer({ workspace });
+  const review = await xfer.review({ root: home });
+  assert.equal(review.wide, true, JSON.stringify(review));
+  const original = realpathSync.native;
+  let resolutions = 0;
+  t.mock.method(realpathSync, 'native', (name, ...args) => {
+    if (name === path.join(home, '.ssh')) resolutions++;
+    return original(name, ...args);
+  });
+  const manifest = await xfer.manifest({ root: home, ticket: review.ticket, folder: '' });
+  assert.deepEqual(manifest.files.map(({ path }) => path), ['a', 'b', 'c']);
+  assert.equal(resolutions, 1);
 });

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { appendFile, lstat, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { HEAVY, listDirectory, pathFilter, handleHash, openSafe, removeFile, replaceFile } from '../../packages/files/index.mjs';
+import { HEAVY, credentialPaths, listDirectory, pathFilter, handleHash, openSafe, removeFile, replaceFile } from '../../packages/files/index.mjs';
 import { appendPiece, checkStaged, readPiece, validPiece } from './pieces.mjs';
 import { childEnv } from './child-env.mjs';
 import { runGit } from './git-program.mjs';
@@ -173,7 +173,7 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       const { base, wide, ...no } = await baseOf(body.root, body.ticket);
       if (!base) return no;
       // Checked as a chat's folder is (threat model row 24): no links, no locked names on the way.
-      const options = { wide, workspace };
+      const options = { wide, workspace, credentials: wide ? credentialPaths() : [] };
       try { await listDirectory(base, folder, options); }
       catch (error) {
         // Only a missing child of a reachable root can stand in for an empty manifest.
