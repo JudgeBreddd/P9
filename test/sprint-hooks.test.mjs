@@ -30,9 +30,9 @@ async function replied(instance, id, start) {
   }
   throw new Error('no ' + start + ' reply from ' + id);
 }
-async function attach(t, instance, conversation) {
+async function attach(t, instance, conversation, after = 0) {
   let hit;
-  for (let i = 0; i < 150 && !hit; i += 1) { hit = (await events(instance, conversation)).find((e) => e.data?.content?.text?.startsWith('mcp:')); if (!hit) await new Promise((r) => setTimeout(r, 200)); }
+  for (let i = 0; i < 150 && !hit; i += 1) { hit = (await events(instance, conversation)).find((e) => e.cursor > after && e.data?.content?.text?.startsWith('mcp:')); if (!hit) await new Promise((r) => setTimeout(r, 200)); }
   assert.ok(hit, 'no mcp reply from ' + conversation);
   const [entry] = JSON.parse(hit.data.content.text.slice(4));
   const client = new Client({ name: 'p9-test', version: '1' });
@@ -285,9 +285,11 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
   assert.equal(refusedReady.error, 'read-only', JSON.stringify(refusedReady));
   assert.ok(!out().some((r) => r.point === 'before-ready'), 'the Plan call did not start the script');
   assert.equal((await call(instance, `/chat/${made.chat}/stop`, 'POST')).status, 200);
-  const sentToWork = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'late', mode: 'Manual' });
+  const stoppedAt = (await events(instance, made.chat)).at(-1).cursor;
+  const sentToWork = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'mcp', mode: 'Manual' });
   assert.equal(sentToWork.status, 202, JSON.stringify(sentToWork.body));
-  const ready = await W.tool('ready', { commit: head, results: [{ check: 'check', result: 'passed' }], weakest: 'not live' });
+  const resumed = await attach(t, instance, made.chat, stoppedAt);
+  const ready = await resumed.tool('ready', { commit: head, results: [{ check: 'check', result: 'passed' }], weakest: 'not live' });
   assert.ok(ready.ready, JSON.stringify(ready));
   const br = await ran('before-ready');
   assert.deepEqual([br.script.name, br.blocking, br.subject.chat, br.subject.key, br.subject.item, br.subject.commit], ['rdy', false, made.chat, 'w1', 'B4', head]);
