@@ -9,7 +9,7 @@ import { say } from "./say"
 import { setupStore } from "./setup-open"
 
 export type Found = { chats: number; from: string[]; projects: number; review?: { folder: string; token: string; wide: boolean; wideKind: string | null; machine: string }[] }
-export type Import = { off?: boolean; asked: boolean; running: "find" | "bring" | "remove" | null; found: Found | null; imported: number; outside: { folder: string; chats: number }[]
+export type Import = { asked: boolean; running: "find" | "bring" | "remove" | null; found: Found | null; imported: number; outside: { folder: string; chats: number }[]
   ended: { do: string; error?: string; failed?: number; chats?: number; kept?: number; projects?: number } | null; last: { chats: number; failed: number; left: Record<string, number> } | null }
 const ask = (body = {}): Promise<Import | null> => ownCall("importChats", body).then((r: any) => (r?.status === 200 || r?.status === 202 ? r.body : null), () => null)
 // Reads until nothing runs; null when P9 stops answering.
@@ -26,7 +26,9 @@ export default function ImportAsk() {
   const setup = React.useSyncExternalStore(setupStore.subscribe, setupStore.isOpen)
   const [found, setFound] = React.useState<Found | null>(null)
   const box = React.useRef<HTMLDivElement>(null)
+  // Looked for once setup is closed: its folder screen can change the folder, and with it what is found.
   React.useEffect(() => {
+    if (setup) return
     let off = false
     void (async () => {
       const now = await ask()
@@ -35,8 +37,8 @@ export default function ImportAsk() {
       const end = now.found ? now : await settle(() => off)
       if (!off && end && !end.asked && end.found?.chats) setFound(end.found)
     })()
-    return () => { off = true }
-  }, [])
+    return () => { off = true; setFound(null) }
+  }, [setup])
   const later = () => { setFound(null); void ask({ do: "later" }) }
   const bring = async () => {
     setFound(null)

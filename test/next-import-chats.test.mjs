@@ -14,7 +14,6 @@ import { startPeer } from './link-peers.mjs';
 import { bridge, openDist, until as state, waitFor } from './next-live-shared.mjs';
 import { oldHome } from './old-chats-helpers.mjs';
 
-const ON = { P9_IMPORT: '1' };
 const until = async (what, fn) => { for (const end = Date.now() + 30000; !await fn();) { assert.ok(Date.now() < end, what); await new Promise((r) => setTimeout(r, 150)); } };
 const shot = async (page, name) => {
   // The test's own folder is not a path for a picture.
@@ -24,8 +23,8 @@ const shot = async (page, name) => {
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${mode} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
   }
 };
-async function machine(t, name, env = ON) {
-  const peer = await startPeer(t, name, null, { agents: true, env }), root = fs.realpathSync.native(peer.workspace), old = oldHome(path.dirname(root));
+async function machine(t, name) {
+  const peer = await startPeer(t, name, null, { agents: true }), root = fs.realpathSync.native(peer.workspace), old = oldHome(path.dirname(root));
   const shop = old.folder(path.join(root, 'corner-shop'), '.git/'), away = old.folder(path.join(old.home, 'garden'), '.git/');
   for (const [n, title] of ['Fix the zebra cart', 'Add a wish list', 'Speed up checkout'].entries()) old.claude(shop, [title, { agent: 'Done.' }, 'And the tests', { agent: 'They pass.' }], { days: n + 2 });
   for (const n of [1, 2, 3]) old.codex(away, ['Plan bed ' + n, { agent: 'Tulips.' }, 'Thanks'], { days: n + 2 });
@@ -33,25 +32,27 @@ async function machine(t, name, env = ON) {
   return { peer, old, shop, away, state: async () => (await peer.desk('/import-chats')).body, list: async () => (await peer.desk('/chat')).body.conversations };
 }
 // Short waits: a wrong selector fails in seconds.
-async function desktop(browser, server, peer, setup = { writable: true, claude: true, tmux: true }) {
-  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), errors = [], routes = chatRoutes(['claude', 'codex']);
+async function desktop(browser, server, peer, setup = { writable: true, claude: true, tmux: true }, app = 0) { // app: the desktop app, whose /setup answers after so many tries
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), errors = [], calls = [], routes = chatRoutes(['claude', 'codex']);
   page.setDefaultTimeout(10000); page.on('pageerror', (e) => errors.push(e.message));
   await page.exposeFunction('__chat', async (action, payload) => {
-    if (action === 'setup') return { status: 200, body: setup };
+    calls.push(action);
+    if (action === 'setup') return app > 0 && app-- > 1 ? { status: 503, body: { error: 'daemon-unavailable' } } : { status: 200, body: setup };
     const { op = randomUUID(), ...rest } = payload, route = routes[action]?.(rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     return peer.desk(route[1], route[0], route[2], { 'x-p9-op': op }).then((r) => ({ status: r.status, body: r.body ?? {} }), () => ({ status: 503, body: { error: 'daemon-unavailable' } }));
   });
   await page.addInitScript(() => { const kept = { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' };
     window.p9 = { version: '0.2.0', firstRun: true, getSettings: async () => kept, setSettings: async (s) => s, mission: async () => ({ status: 200, body: { queue: [] } }), chat: (action, payload) => window.__chat(action, payload ?? {}) }; });
+  if (app) await page.addInitScript(() => { window.p9.workspaceChange = async () => ({ changed: false }); });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
-  return { page, errors };
+  return { page, errors, calls };
 }
 const question = (page) => page.locator('[data-slot="import-ask"]'), part = (page) => page.locator('[data-slot="settings-import"]');
 
 test('the words', () => {
-  assert.equal(foundText({ chats: 84, from: ['Claude Code', 'Codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, and 9 projects. It copies them in and learns from them, using a little of your plan. Your originals aren't changed.");
-  assert.equal(foundText({ chats: 1, from: ['Codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in and learns from it, using a little of your plan. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 84, from: ['Claude Code', 'Codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, and 9 projects. It copies them in. Claude Code or Codex, whichever you use next, reads them to learn from them, even if that sends them to another company. That uses your plan or API key. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 1, from: ['Codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in. Claude Code or Codex, whichever you use next, reads it to learn from it, even if that sends it to another company. That uses your plan or API key. Your originals aren't changed.");
   assert.equal(broughtText({ chats: 84, failed: 0, projects: 9 }), "84 chats brought in. Find them in search or on their project's page.");
   assert.equal(broughtText({ chats: 1, failed: 2, projects: 0 }), '1 chat brought in. Find it in search. 2 chats could not be copied; try again in Settings > General.');
   assert.equal(broughtText({ chats: 0, failed: 0, projects: 0 }), 'Nothing new.');
@@ -91,7 +92,7 @@ test('earlier chats in the window: light rows, listed once opened in any window,
 test('a yes brings them in: on the project page and in search, in the sidebar once opened; Settings shows the rest and takes them out', { timeout: 180000 }, async (t) => {
   const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home')]), { page, errors } = await desktop(browser, server, m.peer);
   await question(page).waitFor({ timeout: 30000 });
-  assert.equal(await question(page).locator('p').innerText(), "P9 found 6 chats from Claude Code and Codex, and 1 project. It copies them in and learns from them, using a little of your plan. Your originals aren't changed.");
+  assert.equal(await question(page).locator('p').innerText(), "P9 found 6 chats from Claude Code and Codex, and 1 project. It copies them in. Claude Code or Codex, whichever you use next, reads them to learn from them, even if that sends them to another company. That uses your plan or API key. Your originals aren't changed.");
   assert.equal(await question(page).evaluate((box) => box === document.activeElement), true, 'a key typed as it comes up presses nothing');
   await shot(page, 'import-ask');
   await question(page).getByRole('button', { name: 'Bring them in' }).click();
@@ -132,7 +133,7 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await part(page).getByRole('button', { name: 'Remove…' }).click();
-  await part(page).getByText("Removes 6 imported chats and the projects made for them. Chats and projects you have used since then stay. Your originals aren't touched.").waitFor();
+  await part(page).getByText("Removes 6 imported chats, the projects made for them and what P9 learned from them. Chats and projects you have used since then stay. Your originals aren't touched.").waitFor();
   assert.equal((await m.state()).imported, 6, 'one press removes nothing');
   await shot(page, 'import-remove');
   await part(page).getByRole('button', { name: 'Remove', exact: true }).click();
@@ -142,7 +143,7 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
 });
 
 test('Not now, on a phone too, is asked once; nothing to bring in and the open setup wizard ask nothing', { timeout: 180000 }, async (t) => {
-  const [{ server, browser }, m, bare] = await Promise.all([openDist(t), machine(t, 'home'), startPeer(t, 'bare', null, { env: ON })]);
+  const [{ server, browser }, m, bare] = await Promise.all([openDist(t), machine(t, 'home'), startPeer(t, 'bare', null)]);
   const phone = await passkeyDevice(browser, m.peer, 'pocket', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), session = await enrollDevice(m.peer, phone);
   await phone.context.addCookies([{ name: 'p9s', value: session.token, url: m.peer.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
   await phone.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
@@ -155,6 +156,12 @@ test('Not now, on a phone too, is asked once; nothing to bring in and the open s
   assert.equal(await question(fresh.page).count(), 0, 'not over the wizard');
   await fresh.page.locator('[data-slot="setup-wizard"]').getByRole('button', { name: 'Skip' }).click();
   await question(fresh.page).waitFor({ timeout: 10000 });
+  // Nothing left to set up, and P9 answers late: no question before the folder screen or over it, one after Start.
+  const ready = await desktop(browser, server, m.peer, { workspace: '/work/P9', writable: true, claude: true, tmux: true, settingsPresent: false, found: {} }, 3), folder = ready.page.locator('[data-slot="setup-wizard"]');
+  await folder.getByText('Your workspace').waitFor({ timeout: 30000 }); await ready.page.waitForTimeout(1500);
+  assert.equal(await question(ready.page).count(), 0, 'not over the folder screen');
+  assert.equal(ready.calls.includes('importChats'), false, 'no look yet: that screen can change the folder, and with it what is found');
+  await folder.getByRole('button', { name: 'Start', exact: true }).click(); await question(ready.page).waitFor({ timeout: 10000 });
 
   await question(phone.page).getByRole('button', { name: 'Not now' }).click();
   await until('kept', async () => (await m.state()).asked); assert.equal((await m.state()).imported, 0);
@@ -162,6 +169,10 @@ test('Not now, on a phone too, is asked once; nothing to bring in and the open s
   await until('it looked', async () => (await bare.desk('/import-chats')).body.asked);
   await again.page.getByRole('button', { name: 'Settings', exact: true }).waitFor(); await again.page.waitForTimeout(1500);
   assert.equal(await question(again.page).count() + await question(none.page).count(), 0);
+  // P9 answers nothing at all: Settings says so instead of leaving the part out.
+  await none.page.evaluate(() => { const chat = window.p9.chat; window.p9.chat = (action, payload) => action === 'importChats' ? Promise.resolve({ status: 503, body: {} }) : chat(action, payload); });
+  await none.page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await none.page.getByText('Earlier chats: P9 did not answer; try again in a moment.').waitFor({ timeout: 20000 });
   await phone.page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   await phone.page.getByRole('button', { name: 'Settings', exact: true }).click();
   await part(phone.page).getByRole('button', { name: 'Bring them in' }).click();
@@ -190,14 +201,4 @@ test('Settings approves an exact outside folder for the earlier chats being impo
   const garden = (await m.list()).filter((chat) => chat.folder === m.away);
   assert.equal(garden.length, 3); assert.ok(garden.every((chat) => chat.project === garden[0].project && chat.project));
   assert.deepEqual(errors, []);
-});
-
-test('not offered: no question, nothing in Settings, and the route starts nothing', { timeout: 120000 }, async (t) => {
-  const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home', {})]), { page, errors } = await desktop(browser, server, m.peer);
-  assert.deepEqual(await m.state(), { off: true });
-  for (const what of ['find', 'bring']) assert.equal((await m.peer.desk('/import-chats', 'POST', { do: what })).status, 404);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByText('Zoom', { exact: true }).first().waitFor(); await page.waitForTimeout(2500);
-  assert.equal(await question(page).count() + await part(page).count(), 0);
-  assert.deepEqual([await m.list(), errors], [[], []]);
 });

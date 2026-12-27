@@ -19,6 +19,8 @@ import { crc32, deflateSync } from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
 import * as acp from '../apps/server/acp.mjs';
 
+// Asked as the installed Codex's app server (codex-usage.mjs toolless): the stand-in for that one answers.
+if (process.argv[2] === 'app-server') { await import('./fake-codex-app-server.mjs'); await new Promise(() => {}); }
 // Run as the adapter's login CLI (threat model row 31): records its arguments in fake-login-argv, prints the URL in
 // fake-login-url (else a claude.com one) and a paste prompt, and records each stdin line in fake-login-code; "done" exits 0.
 if (process.argv.includes('--cli') || process.argv[3] === 'cli') {
@@ -123,12 +125,16 @@ const listedModels = () => { try { return JSON.parse(readFileSync('models.json',
 const custom = process.env.ANTHROPIC_CUSTOM_MODEL_OPTION;
 // O190: like claude-agent-acp 0.106.0, it sends a raw SDK result as '_claude/sdkMessage' only when the session asked for it
 // (_meta.claudeCode.emitRawSDKMessages, new and resume), filtered by type and origin as the adapter's shouldEmitRawMessage.
-let rawAsked = false;
+const titled = new Set(); // sessions given a title before their first prompt, for which the real codex-acp starts no hidden one
+let rawAsked = false, toolsOff = false; // toolsOff: started with no tools (writeOnce tools: false), each agent by its own switch
 let replyTurns = 0; // the turn number of 'reply then tools'
 const rawWanted = (message) => rawAsked === true || (Array.isArray(rawAsked) && rawAsked.some((f) => f.type === message.type && (f.subtype === undefined || f.subtype === message.subtype) && (f.origin === undefined || f.origin === message.origin?.kind)));
 const provider = (what, params) => {
   if (existsSync('dirs.log')) appendFileSync('dirs.log', JSON.stringify({ what, dirs: params.additionalDirectories ?? null }) + '\n'); // A2 step 1
   rawAsked = params._meta?.claudeCode?.emitRawSDKMessages ?? false;
+  const o = params._meta?.claudeCode?.options, config = JSON.parse(process.env.CODEX_CONFIG ?? 'null'); // the user's own MCP servers off too (mail: fake-codex-app-server.mjs)
+  toolsOff = process.argv[2] === 'codex' ? config?.features?.shell_tool === false && config.features.multi_agent_v2 === false && config.agents?.enabled === false && config.mcp_servers?.mail?.enabled === false
+    : o?.tools?.length === 0 && o.strictMcpConfig === true && o.settingSources?.length === 0 && o.persistSession === false;
   const env = params._meta?.claudeCode?.options?.env, key = env?.ANTHROPIC_AUTH_TOKEN;
   if (existsSync('profile.log')) appendFileSync('profile.log', JSON.stringify({ agent: process.argv[2], what, model: process.env.ANTHROPIC_MODEL ?? null, custom: custom ?? null,
     names: Object.keys(process.env).filter((name) => name.startsWith('ANTHROPIC_')).sort(), baseUrl: env?.ANTHROPIC_BASE_URL ?? null,
@@ -187,7 +193,7 @@ const goalSays = async (sessionId, text) => {
 const stream = acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
 const connection = acp.connectAgent(stream, {
   async initialize(params) {
-    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.119.0 (test/real-adapter-steering.test.mjs).
+    // As Claude asked for ACP 2 it offers no steering, like claude-agent-acp 0.106.0 to 0.119.2 (test/real-adapter-steering.test.mjs).
     // ponytail: it still answers protocol 1 and speaks v1; only the steering offer follows the version P9 asked for.
     steering = !existsSync('no-steering') && !(process.argv[2] === 'claude' && params?.protocolVersion >= 2);
     const declared = params?.clientCapabilities?._meta?.jetbrains?.air;
@@ -202,6 +208,7 @@ const connection = acp.connectAgent(stream, {
   },
   // Like claude-agent-acp 0.88's _session/steering with idleBehavior promptRequired.
   async extMethod(method, params) {
+    if (method === 'session/set_title') { titled.add(params.sessionId); return {}; }
     if (method !== '_session/steering' || !steering) throw acp.RequestError.methodNotFound(method);
     sprintRules(params.prompt);
     appendFileSync('steers.log', textOf(params.prompt) + '\n');
@@ -401,6 +408,24 @@ const connection = acp.connectAgent(stream, {
         style: /^The person's own instructions for how to write it: (.*)$/m.exec(text)?.[1] ?? null, log: text.includes('LOG-MARK') }) + '\n\nwritten body');
       return { stopReason: 'end_turn' };
     }
+    // The chats from before P9 (seed-memory.mjs): "Decide: x" is a decision, "Later: x" an idea and "Style: x" a habit, one row
+    // each; only in an empty folder and with its tools off. "use a tool" in the chats makes it start one first,
+    // "hold the read" makes the first read stop after one row (read-held is there from then on) until it is ended, which it answers with
+    // cancelled, as Claude Code's adapter does.
+    if (text.startsWith('Read these earlier chats of one person')) {
+      if (!toolsOff || (process.argv[2] === 'codex' && !titled.has(sessionId)) || readdirSync(folder).length) { await say('tools on, or files here'); return { stopReason: 'end_turn' }; }
+      const said = text.slice(text.indexOf('----\n') + 5).split('\n').map((line) => JSON.parse(line)).filter((row) => row.user);
+      if (said.some((row) => row.user.includes('use a tool'))) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'seed-1', title: 'Terminal', kind: 'execute', status: 'pending' } });
+      const kinds = { Decide: 'decision', Later: 'idea', Style: 'habit' };
+      const rows = said.flatMap(({ chat, date, user }) => { const m = /^(Decide|Later|Style): (.*)$/m.exec(user); return m ? [JSON.stringify({ kind: kinds[m[1]], chat, date, topic: m[2].split(' ').slice(0, 2).join(' '), quote: m[2] })] : []; });
+      if (said.some((row) => row.user.includes('hold the read')) && !existsSync('read-held')) {
+        await say(rows[0]); writeFileSync('read-held', '');
+        await new Promise((resolve) => process.once('SIGTERM', resolve)); setTimeout(() => process.exit(0), 300);
+        return { stopReason: 'cancelled' };
+      }
+      await say(rows.join('\n') || 'none');
+      return { stopReason: 'end_turn' };
+    }
     // A switched chat's handover, asked of the agent it leaves: answers with the session it was asked in and how, so a
     // test sees that agent's own session, its mode and no MCP server. A file in the chat's folder picks otherwise:
     // handover-silent says nothing, handover-slow never ends, handover-hold waits until the file is gone, handover-long
@@ -415,7 +440,11 @@ const connection = acp.connectAgent(stream, {
     }
     // Keep-warm: a chat with a long context ('over': on extra usage), and its reply to P9's keep-warm message.
     // A file in the chat's folder picks what that reply does: warm-tool, warm-cold, or warm-slow (held until 'go').
-    if (text === 'long context' || text === 'long context over') {
+    // 'late': once the turn is over and the file report-context is there, the context size again, as claude-agent-acp 0.119.2
+    // reports it for a reopened chat: no model call, no cost.
+    if (text === 'long context' || text === 'long context over' || text === 'long context late') {
+      if (text.endsWith('late')) { const report = setInterval(() => { if (!existsSync(path.join(folder, 'report-context'))) return; clearInterval(report);
+        connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150001, size: 200000 } }); }, 20); }
       await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 150000, size: 200000, ...(text.endsWith('over') && { _meta: { '_claude/rateLimit': { status: 'allowed', isUsingOverage: true } } }) } });
       await say('long');
       return { stopReason: 'end_turn' };

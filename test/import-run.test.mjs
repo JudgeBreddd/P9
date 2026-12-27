@@ -12,7 +12,7 @@ import { oldHome } from './old-chats-helpers.mjs';
 
 const ROUTE = '/import-chats', text = (event) => event.data?.content?.text;
 async function setup(t) {
-  const instance = await boot(t, { P9_IMPORT: '1' }), root = fs.realpathSync.native(instance.workspace), made = oldHome(path.dirname(root));
+  const instance = await boot(t), root = fs.realpathSync.native(instance.workspace), made = oldHome(path.dirname(root));
   const act = (body) => call(instance, ROUTE, 'POST', body), state = async () => (await call(instance, ROUTE)).body;
   const ended = async () => { for (let i = 0; i < 300; i += 1) { const now = await state(); if (!now.running) return now; await pause(100); } throw new Error('the import did not end'); };
   const list = async () => (await call(instance, '/chat')).body.conversations;
@@ -73,7 +73,8 @@ test('going on in an imported chat: a fork of its session, else its own text, an
     await until(s.instance, (e) => e.conversation === id && e.type === 'turn-end', after);
     return text((await events(s.instance, id)).findLast((e) => e.data?.sessionUpdate === 'agent_message_chunk'));
   };
-  const logs = () => [s.root, s.shop].flatMap((dir) => { try { return fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').trim().split('\n'); } catch { return []; } });
+  // What the chats were sent: the read of the imported chats (seed-memory.mjs), which a message starts, is no chat's.
+  const logs = () => [s.root, s.shop].flatMap((dir) => { try { return fs.readFileSync(path.join(dir, 'prompts.log'), 'utf8').trim().split('\n'); } catch { return []; } }).filter((p) => !p.startsWith('["Read these earlier chats'));
   const chats = await s.list(), idOf = async (word) => { for (const c of chats) if ((await events(s.instance, c.id)).some((e) => e.type === 'user' && e.data.text.startsWith(word))) return c.id; };
   const fromText = async (id) => (await events(s.instance, id)).filter((e) => e.type === 'from-history').map((e) => [e.data.late, e.data.imported]);
 

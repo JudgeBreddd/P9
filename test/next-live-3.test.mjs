@@ -2213,6 +2213,7 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
     window.push = (e = [], x = {}) => { queue.push(...e); extra = x; wake?.(); };
     window.fail = n => { fail = n; wake?.(); };
     window.p9 = { chat: async (action, body) => {
+      if (action === 'machine' || action === 'machineLink') return { status: 404, body: {} };
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -2235,6 +2236,9 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
     ev(10, B, 'stopped', { result: 'stopped', by: 'memory' }), ev(11, C, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 }),
     // A macro's end: finished and failed, each said once and kept.
     ev(12, A, 'macro', { run: { id: 'r1', macro: 'm1', name: 'Build', state: 'failed', code: 2 } }), ev(13, A, 'macro', { run: { id: 'r2', macro: 'm2', name: 'Lint', state: 'exited' } })], { health: { working: MEM } }]);
+  const asked = Date.now();
+  await toast('P9 is near its memory limit');
+  assert.ok(Date.now() - asked < 4000, 'one machine: said at once, not after the wait for a name (5 s)');
   await toast('Claude chat “Deploy check” stopped after 61 minutes unused');
   await toast('Codex chat “Old chat” stopped to free memory');
   await toast('P9 is near its memory limit');
@@ -2255,10 +2259,10 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   await page.locator('[data-slot="bell"]').click();
   await kept.first().waitFor();
   // L88: P9 down, closing and back are one reading: the newest replaces the one before, so the bell keeps only where it is now.
+  // The memory warning was the P9 before the restart's: the new one does not report it, so it is gone.
   assert.deepEqual((await kept.allInnerTexts()).sort(), [
     'Claude chat “Deploy check” stopped after 61 minutes unused, to free its agent. A message resumes it.\nchat stopped · just now',
     'Codex chat “Old chat” stopped to free memory. A message resumes it.\nchat stopped · just now',
-    MEM.txt + '\nmemory · just now',
     'Build failed with exit code 2\nmacro · just now',
     'Lint finished\nmacro · just now',
     'P9 is answering again.\nP9 · just now'].sort(), 'each said once and kept in the bell, P9\'s own state only as it is now; the archived chat says nothing');
@@ -2276,6 +2280,7 @@ test('/next: P9\'s health readings are notices said once each way: total memory 
     window.health = { working: { at: 1, kind: 'memory', level: 'ok', txt: 'P9\'s memory in use is back under its limit: 1.0 GB of 8.0 GB.' } };
     window.poll = () => { more += 1; wake?.(); };
     window.p9 = { chat: async (action, body) => {
+      if (action === 'machine' || action === 'machineLink') return { status: 404, body: {} };
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -2351,6 +2356,7 @@ test('/next: a memory notice that names a chat and its command opens the chat, o
     window.stops = []; window.answer = { status: 200, body: { stopped: true } };
     window.push = h => { health = h; wake?.(); };
     window.p9 = { chat: async (action, body) => {
+      if (action === 'machine' || action === 'machineLink') return { status: 404, body: {} };
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [] } };
       if (action === 'stopCommand') { window.stops.push(body); return window.answer; }
@@ -6110,7 +6116,7 @@ test('/next: the Usage page shows every agent\'s sign-in in one group below the 
 
   // Too old for P9: Update beside the reason, no command; when the programs cannot be read, where to update instead.
   const say = (detail, programs) => page.evaluate(([d, p]) => { window.tooOld = d; window.programs = p; }, [detail, programs]);
-  const OLD = 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.';
+  const OLD = 'Codex 0.150.0 is too old for P9, which needs 0.180.0 or newer.';
   await say(OLD, { status: 200, body: { programs: [{ id: 'codex', name: 'Codex', version: '0.150.0', latest: null, error: 'too-old', message: OLD, install: 'x', update: 'codex update' }] } });
   await codex.getByRole('button', { name: 'Retry the Codex sign-in' }).click();
   await codex.getByRole('button', { name: 'Update Codex', exact: true }).waitFor();

@@ -128,7 +128,7 @@ test('O536: /setup/agents checks each agent picked is installed and new enough, 
   await standIn(instance, 'codex', 'codex-cli 0.150.0');
   r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.error], [409, 'agents-not-installed']);
-  assert.match(r.detail, /^Codex 0\.150\.0 is too old for P9, which needs 0\.178\.0 or newer\.$/, 'the wizard draws Update beside it, so no command and no path');
+  assert.match(r.detail, /^Codex 0\.150\.0 is too old for P9, which needs 0\.180\.0 or newer\.$/, 'the wizard draws Update beside it, so no command and no path');
   await standIn(instance, 'codex', 'codex-cli 0.180.0');
   r = await call(instance, '/setup/agents', 'POST', { claude: false, codex: true });
   assert.deepEqual([r.status, r.installed], [200, ['codex']]);
@@ -401,7 +401,7 @@ test('/next: a too-old Codex has Update in the wizard, at a sign-in and in a cha
   const reset = () => writeFile(file, old, { mode: 0o755 });
   const { page, errors, shot, wiz } = await nextWindow(t, instance, {}, true);
   const both = async (name) => { await shot(name + '-dark'); await page.evaluate(() => document.documentElement.classList.remove('dark')); await shot(name + '-light'); await page.evaluate(() => document.documentElement.classList.add('dark')); };
-  const SAYS = 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.';
+  const SAYS = 'Codex 0.150.0 is too old for P9, which needs 0.180.0 or newer.';
   const update = (at) => at.getByRole('button', { name: 'Update Codex', exact: true });
   await wiz.and(page.locator('[data-step="pick"]')).waitFor({ timeout: 30000 });
   await wiz.getByRole('button', { name: 'Pick Codex' }).click();
@@ -527,12 +527,12 @@ test('/next wizard on a real daemon: the admin screen runs the shown command wit
   assert.deepEqual(errors, []);
 });
 
-// D8: the flag is hidden in codex's help, so the oldest codex P9 runs is pinned: 0.178.0's login takes it (read in its binary
+// D8: the flag is hidden in codex's help, so the oldest codex P9 runs is pinned: 0.180.0's login takes it (read in its binary
 // before the floor moved). A new floor: check its login still has --device-auth, then move this pin.
-test('D8: the oldest codex P9 runs is 0.178.0 and P9 signs in with --device-auth', async () => {
+test('D8: the oldest codex P9 runs is 0.180.0 and P9 signs in with --device-auth', async () => {
   const { CATALOG } = await import('../apps/server/agents.mjs');
   const codex = CATALOG.find((agent) => agent.id === 'codex');
-  assert.equal(codex.cli.min, '0.178.0');
+  assert.equal(codex.cli.min, '0.180.0');
   assert.ok(codex.login.args.includes('--device-auth'));
 });
 
