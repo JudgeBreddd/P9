@@ -7,7 +7,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { SMALL } from './agents.mjs';
+import { NO_TOOLS, PROFILE_AGENT, SMALL } from './agents.mjs';
 import { bare, cut, dayOf, flat, learnable, MEMORY, sourceOf } from './project-memory.mjs';
 
 export const SEED = Object.freeze({
@@ -17,7 +17,7 @@ export const SEED = Object.freeze({
   tries: 5, wait: 86_400_000, // reads that may fail before P9 stops trying, and the time between two
 });
 const KINDS = ['decision', 'idea', 'habit'];
-const NOT_TRIED = ['agent-lock-on', 'stopping', 'stopped']; // P9 or the user ended it: says nothing about the next one
+const NOT_TRIED = ['agent-lock-on', 'stopping', 'stopped', 'tools-stay-on']; // P9 or the user ended it, or this agent may not: says nothing about the next one
 const breathe = () => new Promise((resolve) => setImmediate(resolve));
 
 const PROMPT = `Read these earlier chats of one person with coding agents, and list what still matters from what the person wrote.
@@ -115,8 +115,9 @@ export function createSeeding({ db, pages, on, ownWriter, models, write, stoppin
     if (!chats.length) return;
     const upto = Math.max(...chats.map((c) => c.at)), kept = get(key), failed = kept?.upto === upto ? kept : null; // chats brought in since: tried anew
     if (failed && (failed.tries >= SEED.tries || now() < failed.next)) return;
-    const own = ownWriter(id), small = own && smallModel(own.provider, models(own.provider));
-    if (!own) return;
+    const own = ownWriter(id);
+    if (!own || !NO_TOOLS[own.provider.startsWith('profile:') ? PROFILE_AGENT : own.provider]) return; // its tools can't be switched off: the chats wait for one whose can
+    const small = smallModel(own.provider, models(own.provider));
     const text = await material(chats);
     const miss = (code) => {
       put.run(key, JSON.stringify({ tries: (failed?.tries ?? 0) + 1, next: now() + SEED.wait, upto }));

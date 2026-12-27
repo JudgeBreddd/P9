@@ -21,7 +21,8 @@
 // env (optional): set in the agent's environment at every chat start (chat.mjs). Claude's turns on the SDK's checklist
 // tools, which claude-agent-acp sends as the plan the strip above the composer draws (O311).
 // small (optional): the model family a short job P9 does by itself is given; without it, the ladder's first one offered.
-// noTools (optional): what starts it with its own tools off: env, in its environment; options, its adapter's session options.
+// noTools (optional): what starts it with its own tools off: config, Codex's configuration; options, its adapter's session
+// options; title, the name its session gets first. Without it the agent gets no job that must have no tools.
 // effortDefaultFrom (optional): another agent's saved effort to use when this agent has no saved effort.
 // binary: the agent's own program, found on this computer (deps.mjs locate); P9 ships none. cli: env (an agent
 // with an adapter), the adapter's environment name that points it at that program; min, the oldest version the adapter
@@ -115,7 +116,7 @@ export const PROVIDER_RULE = FRONT_NAME + ' provider rule: name each worker\'s p
 export const GOALS = each((a) => a.goals === true); // keeps a /goal until it finds it met (the front chat's workers, delegate.mjs)
 export const HOUR_CACHE = each((a) => a.hourCache === true); // its prompt cache lasts an hour, restarted by each read (keep-warm.mjs)
 export const SMALL = each((a) => (a.small ? [a.small] : a.ladder ?? []));
-export const NO_TOOLS = each((a) => a.noTools ?? {});
+export const NO_TOOLS = each((a) => a.noTools ?? null);
 export const API_PRICED = each((a) => a.usage.apiPrice === true);
 export const LOGIN = each((a) => Object.freeze([...a.login.args]));
 export const COMMANDS = each((a) => Object.freeze({ login: a.login.command }));

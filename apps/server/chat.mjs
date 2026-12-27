@@ -2315,13 +2315,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // its one answer or WRITE_MS. who: { provider, model, effort } from Settings > Git, or the chat's own (ownWriter). A
   // profile (profile:<id>) runs Claude with that profile's model and key, as its chats do. Not while the agent lock is on.
   // session: the answer comes from that session of the agent's, resumed, not a new one (agentHandover). ms: its own time
-  // cap. until: a promise that ends it early with the reason it resolves to. tools: false starts the agent with its tools off
-  // where it has a switch for that, and ends any agent's session at its first tool call, with nothing of its answer kept.
+  // cap. until: a promise that ends it early with the reason it resolves to. tools: false starts the agent with its tools off,
+  // refuses one with no switch for that, and ends the session at a first tool call, with nothing of its answer kept.
   const WRITE_MS = 180_000, WRITE_MAX = 20_000, writers = new Set();
   async function writeOnce(who, text, cwd, { session = null, ms = WRITE_MS, until, tools = true } = {}) {
     const pid = typeof who?.provider === 'string' && who.provider.startsWith('profile:') ? who.provider.slice(8) : null;
     const provider = pid ? PROFILE_AGENT : who?.provider;
     if (!Object.hasOwn(MODES, provider ?? '') || (pid && !profiles.get(pid))) return { error: 'writer-unavailable' };
+    if (!tools && !NO_TOOLS[provider]) return { error: 'tools-stay-on' };
     if (locked) return { error: 'agent-lock-on' };
     if (!adapterOverride && !ADAPTER[provider] && !(await found(BINARY[provider]))) return { error: 'writer-unavailable' };
     const cli = await cliEnv(provider).catch(() => null);
@@ -2329,6 +2330,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     let off = null;
     // adapterOverride: the tests' stand-in, which answers as the app server too.
     if (!tools && NO_TOOLS[provider].config) try { off = await toolless(adapterOverride ?? cli[CLI[provider].env], NO_TOOLS[provider].config, cwd); } catch { return { error: 'writer-unavailable' }; }
+    if (locked) return { error: 'agent-lock-on' }; // switched on while the lines above waited
     // Stop All waits only for the launch; after it the writer is in the set chat.stopAll() ends, so it never holds Stop All.
     const release = lifecycle.begin();
     if (!release) return { error: 'stopping' };
@@ -2374,6 +2376,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (toolUsed) return { error: 'writer-failed' };
       return out.trim() ? { text: out.trim() } : { error: 'writer-empty' };
     } catch (error) {
+      if (!tools && sweeping) return { error: 'stopped' }; // Stop All ended it
       return { error: error?.message === 'timeout' ? 'writer-timeout' : ['skipped', 'stopped'].includes(error?.message) ? error.message : 'writer-failed' };
     } finally { clearTimeout(timer); writers.delete(proc); await endTree(proc).catch(() => {}); }
   }

@@ -37,9 +37,12 @@ test('real codex: a read with no tools offers no shell, web, sub-agent, question
   fs.mkdirSync(skill, { recursive: true });
   fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: probe\ndescription: x\n---\nx\n');
   fs.writeFileSync(path.join(codex, 'config.toml'), `model = "gpt-6-luna"\nmodel_provider = "stub"\nweb_search = "live"\n[model_providers.stub]\nname = "stub"\nbase_url = "http://127.0.0.1:${api.address().port}/v1"\nwire_api = "responses"\n[mcp_servers.mail]\ncommand = "no-such-program"\n`);
+  const { HOME, CODEX_HOME } = process.env;
   process.env.HOME = home; process.env.CODEX_HOME = codex; // childEnv() reads them from here
   let tree;
-  t.after(async () => { if (tree) await endTree(tree); api.closeAllConnections(); api.close(); });
+  t.after(async () => { if (tree) await endTree(tree); api.closeAllConnections(); api.close();
+    for (const [key, was] of Object.entries({ HOME, CODEX_HOME })) if (was === undefined) delete process.env[key]; else process.env[key] = was;
+    fs.rmSync(home, { recursive: true, force: true }); });
   // One prompt in a session of its own; what the API was sent for it, a hidden session's request included.
   const say = async (off) => {
     seen.length = 0;

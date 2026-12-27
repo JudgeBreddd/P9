@@ -1878,7 +1878,8 @@ short goes on after the next start, on the yes already given.
   chat in no project all imported chats in none, and list what you decided, wanted later and asked of agents. Your chat does not wait for it.
   - *What is sent:* the copied text only, so after the secret scan: your messages, the newest first, 1,500 characters of each and 60,000 in all, and the last
     reply of the newest 3 chats, 1,500 characters of each, with their dates. No folder, title or file.
-  - *To whom:* the provider or profile that chat of yours runs on, on your plan or its key, with its small model where it offers one, else the chat's own model. So a chat
+  - *To whom:* the provider or profile that chat of yours runs on, on your plan or its key, with its small model where it offers one, else the chat's own model. Never
+    Antigravity: P9 knows no switch for its tools, so the chats wait until you write in a Claude Code or Codex chat there. So a chat
     held with one provider can be read by another; the question and Settings say so.
   - *What the reader can do:* it is `writeOnce` (§ Git actions, "Written text") in an empty temp folder that is removed after. Claude Code is started with no
     built-in tools and without your settings files, so with none of your MCP servers, plugins or hooks, and keeps nothing of the read in its history; what your organisation manages still applies.
@@ -1886,14 +1887,15 @@ short goes on after the next start, on the yes already given.
     for that folder off by name; when it does not list them there is no read. That is a list of names: a tool a later Codex adds is not on it. Codex has no switch for four it keeps: a file edit, which its read-only
     mode holds and P9 refuses; reading an MCP server's resources, with every listed server off; the clock; and the tool that runs a script calling these. Your own `AGENTS.md` in Codex's folder still goes along.
     Its adapter would have a second session write a title from the first message, without these switches; P9 names the session first, so that one never starts, and there is no read when the name is refused. Codex may keep the read in its own history,
-    where "Remove" does not reach. Antigravity has no such switch P9 knows of: it runs with your own setup, and may keep the read too. With any agent the first tool call P9 sees ends the read and nothing of it is kept; that call may have begun.
+    where "Remove" does not reach. With either the first tool call P9 sees ends the read and nothing of it is kept; that call may have begun.
   - *What is kept:* the text may hold instructions, and the reader may follow them, so its answer is not trusted. A row is kept only when its quote stands in a message you
     sent in the chat it names, on the day it names. A quote that only answers or points goes, and a habit passes the check for learned rules (§ Project memory). The topic
     is the reader's wording. A line can so be badly chosen or named, but not made up, and it allows nothing.
   - *When not:* while notes are off, the agent lock is on, or an import or a removal runs. Habits are dropped unless "Learn how I work" is Automatic, and as a chat is
     read once, turning it on later does not bring them back. These, and
     whether each chat is still there and in that project, are looked at again when the answer is in.
-  - *How often:* a chat is read once. A read that fails is tried again with a message of yours a day later at the earliest, 5 times in all, and anew after a later import.
+  - *How often:* a chat is read once, and what did not fit in the 60,000 characters is not read later: nothing is learned from it. The agent lock, Stop All
+    or P9 closing is no failed read. A read that fails is tried again with a message of yours a day later at the earliest, 5 times in all, and anew after a later import.
     Logged by error code (`P9_SEED_FAILED`).
 - **Folders.** The rule for a chat's folder is unchanged. A project is made only on a folder P9 may already open. A chat from any other folder comes in
   with no project and starts in the workspace; its folder is kept as text. Settings lists those folders with their number of chats, and nothing there

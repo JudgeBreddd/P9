@@ -2,8 +2,8 @@
 import { plural } from '../plural.mjs';
 
 export const foundText = ({ chats, from, projects }) => `P9 found ${plural(chats, 'chat')} from ${from.join(' and ')}${projects ? `, and ${plural(projects, 'project')}` : ''}. `
-  + (chats === 1 ? 'It copies it in, and the agent you use next reads it to learn from it' : 'It copies them in, and the agent you use next reads them to learn from them')
-  + ", even if it is from another company. That uses your plan or API key. Your originals aren't changed.";
+  + `It copies ${chats === 1 ? 'it' : 'them'} in. Claude Code or Codex, whichever you use next, reads ${chats === 1 ? 'it to learn from it, even if that sends it' : 'them to learn from them, even if that sends them'}`
+  + " to another company. That uses your plan or API key. Your originals aren't changed.";
 export const outsideText = (rows) => { const n = rows.reduce((all, row) => all + row.chats, 0); return `${plural(n, 'chat')} ${n === 1 ? 'is' : 'are'} from ${plural(rows.length, 'folder')} P9 can't open yet.`; };
 // What an import came to.
 export const broughtText = ({ chats = 0, failed = 0, projects = 0 }) => [chats ? `${plural(chats, 'chat')} brought in. Find ${chats === 1 ? 'it' : 'them'} in search${projects ? " or on their project's page" : ''}.` : !failed && 'Nothing new.',

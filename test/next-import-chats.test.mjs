@@ -49,8 +49,8 @@ async function desktop(browser, server, peer, setup = { writable: true, claude: 
 const question = (page) => page.locator('[data-slot="import-ask"]'), part = (page) => page.locator('[data-slot="settings-import"]');
 
 test('the words', () => {
-  assert.equal(foundText({ chats: 84, from: ['Claude Code', 'Codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, and 9 projects. It copies them in, and the agent you use next reads them to learn from them, even if it is from another company. That uses your plan or API key. Your originals aren't changed.");
-  assert.equal(foundText({ chats: 1, from: ['Codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in, and the agent you use next reads it to learn from it, even if it is from another company. That uses your plan or API key. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 84, from: ['Claude Code', 'Codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, and 9 projects. It copies them in. Claude Code or Codex, whichever you use next, reads them to learn from them, even if that sends them to another company. That uses your plan or API key. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 1, from: ['Codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in. Claude Code or Codex, whichever you use next, reads it to learn from it, even if that sends it to another company. That uses your plan or API key. Your originals aren't changed.");
   assert.equal(broughtText({ chats: 84, failed: 0, projects: 9 }), "84 chats brought in. Find them in search or on their project's page.");
   assert.equal(broughtText({ chats: 1, failed: 2, projects: 0 }), '1 chat brought in. Find it in search. 2 chats could not be copied; try again in Settings > General.');
   assert.equal(broughtText({ chats: 0, failed: 0, projects: 0 }), 'Nothing new.');
@@ -90,7 +90,7 @@ test('earlier chats in the window: light rows, listed once opened in any window,
 test('a yes brings them in: on the project page and in search, in the sidebar once opened; Settings shows the rest and takes them out', { timeout: 180000 }, async (t) => {
   const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home')]), { page, errors } = await desktop(browser, server, m.peer);
   await question(page).waitFor({ timeout: 30000 });
-  assert.equal(await question(page).locator('p').innerText(), "P9 found 6 chats from Claude Code and Codex, and 1 project. It copies them in, and the agent you use next reads them to learn from them, even if it is from another company. That uses your plan or API key. Your originals aren't changed.");
+  assert.equal(await question(page).locator('p').innerText(), "P9 found 6 chats from Claude Code and Codex, and 1 project. It copies them in. Claude Code or Codex, whichever you use next, reads them to learn from them, even if that sends them to another company. That uses your plan or API key. Your originals aren't changed.");
   assert.equal(await question(page).evaluate((box) => box === document.activeElement), true, 'a key typed as it comes up presses nothing');
   await shot(page, 'import-ask');
   await question(page).getByRole('button', { name: 'Bring them in' }).click();
