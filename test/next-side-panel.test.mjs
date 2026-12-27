@@ -376,7 +376,7 @@ test('/next side panel: a preview tab whose macro was deleted opens nothing and 
   const { page, errors, panel, dark, shot } = await open(t);
   await page.addInitScript((chat) => {
     const { p9 } = window, was = p9.chat, read = new Promise((r) => { window.macrosAre = (macros) => r({ status: 200, body: { macros } }); });
-    window.opened = []; p9.preview = async (p) => { if (p.url) window.opened.push(p.url); return { ok: true }; };
+    window.opened = []; window.asks = []; p9.preview = async (p) => { window.asks.push(p); if (p.url) window.opened.push(p.url); return { ok: true }; };
     p9.chat = async (action, body) => { if (action === 'macros') return read; if (action === 'events' && body.only?.includes(chat)) await window.held; return was(action, body); };
     localStorage.setItem('p9-next-tabs', JSON.stringify([[chat, { open: true, front: 'preview:m-serve', tabs: [
       { id: 'preview:m-serve', kind: 'preview', path: 'http://127.0.0.1:5173/', name: 'Serve', at: { n: 1 } },
@@ -395,13 +395,15 @@ test('/next side panel: a preview tab whose macro was deleted opens nothing and 
   await again();
   await page.evaluate(() => window.macrosAre([{ id: 'm-serve', rev: 'r1', name: 'Serve', kind: 'command', command: 'pnpm dev', url: 'http://127.0.0.1:5173/' }]));
   await page.waitForFunction(() => window.opened.includes('http://127.0.0.1:5173/')); assert.equal(await gone.count(), 0);
-  // Reload chats empties the card until the chat is read again: the page that is open stays, the same one, not opened again.
-  const drawn = panel.locator('[data-slot="preview-tab"]'), before = await opened();
-  await drawn.evaluate((e) => { e.dataset.same = '1'; window.held = new Promise((r) => { window.letGo = r; }); });
+  // Reload chats empties the card until the chat is read again: the page that is open stays, not loaded again and not hidden.
+  // It may be asked to move, when the line that says the chat loads takes its place.
+  const drawn = panel.locator('[data-slot="preview-tab"]');
+  await drawn.evaluate((e) => { e.dataset.same = '1'; window.asks = []; window.held = new Promise((r) => { window.letGo = r; }); });
   await page.getByRole('button', { name: 'Reload chats', exact: true }).click(); await page.getByText('Loading this chat…').first().waitFor();
   assert.deepEqual([await gone.count(), await drawn.getAttribute('data-same')], [0, '1'], 'the open page went while its chat was read again');
   await page.evaluate(() => window.letGo()); await page.getByText('Loading this chat…').first().waitFor({ state: 'detached' });
-  assert.deepEqual([await gone.count(), await drawn.getAttribute('data-same'), await opened()], [0, '1', before]);
+  assert.deepEqual([await gone.count(), await drawn.getAttribute('data-same')], [0, '1']);
+  assert.deepEqual(await page.evaluate(() => window.asks.filter((p) => !p.visible || p.reload || p.url !== 'http://127.0.0.1:5173/')), []);
   assert.deepEqual(errors, []);
 });
 
