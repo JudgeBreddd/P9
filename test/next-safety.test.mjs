@@ -51,11 +51,20 @@ async function notice(page, device, button) {
 
 async function security(page, device) {
   const settings = slot(page, 'settings-window');
+  if (device === 'desktop') {
+    await slot(settings, 'settings-import').waitFor({ timeout });
+    await slot(settings, 'settings-sprints').waitFor({ timeout });
+  }
   const security = slot(settings, 'settings-security');
   await security.getByText('Safety', { exact: true }).evaluate((heading) => {
     heading.scrollIntoView({ block: 'start', behavior: 'instant' });
   });
   await screenshots(page, 'safety-' + device + '-settings');
+  assert.ok(await security.evaluate((group) => {
+    const panel = group.closest('section').getBoundingClientRect();
+    const rows = group.getBoundingClientRect();
+    return rows.top >= panel.top - 1 && rows.bottom <= panel.bottom + 1;
+  }), 'the Safety controls must be in the screenshot');
 }
 
 async function modePicker(page, device) {
