@@ -7,6 +7,9 @@ export type Machine = {
   self?: string; names?: Record<string, string>
 }
 
+export const remoteHosts = (m: Machine | null) =>
+  [...new Set([m?.host, m?.last, ...(m?.remotes ?? []), ...(m?.hosts ?? [])])].filter((h): h is string => !!h)
+
 // The name chosen for a machine, else "". Own string entries only: a host may be "constructor" or "__proto__".
 export const chosenName = (m: Machine | null, host: string) => {
   const n = m?.names && Object.hasOwn(m.names, host) ? m.names[host] : ""

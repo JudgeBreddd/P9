@@ -121,7 +121,7 @@ import { beforeLogin, cantKeep, openTab, phoneChat, phoneRequest, shownChat } fr
 import { askDrafts, useCantKeep } from "./cant-keep"
 import { holdPlace, showTop } from "./hold-place.mjs"
 import { atEnd, blank, columnHeight, follow, gap, movedUp as movedUpFrom, readAt, restTop, trim } from "./stick.mjs"
-import { chosenName, machineLine, machineName, type Machine } from "./machine"
+import { chosenName, machineLine, machineName, remoteHosts, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
@@ -756,6 +756,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [isPhone] = React.useState(onPhone)
   // The window's first draw is on screen and its buttons answer: test/next-bundle.test.mjs counts the JS parsed before it.
   React.useEffect(() => { if (!pane) performance.mark("p9-next-usable") }, [])
+  const noticeMachine = React.useRef<Machine | null>(null)
   // Load multi-machine client support after first paint so startup JS stays unchanged.
   React.useEffect(() => {
     if (pane) return
@@ -766,7 +767,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     let multi: { stop?: () => void } | null = null
     import("./multi-store.mjs").then(({ attachMultiMachine }) => {
       if (dead) return
-      multi = attachMultiMachine(store, primaryChat, { isDesktop: !!p9?.chat, machineChat: p9?.machineChat })
+      multi = attachMultiMachine(store, primaryChat, { isDesktop: !!p9?.chat, machineChat: p9?.machineChat, desktopMachine: () => {
+        const m = noticeMachine.current
+        return m && { count: remoteHosts(m).length + Number(!noLocal()), name: machineName(m, m.host ?? "") }
+      } })
       setStore(multi as unknown as Store)
     }).catch(() => {})
     return () => { dead = true; multi?.stop?.() }
@@ -1011,7 +1015,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The Workspace card's machine line: main's p9:server on the desktop, read again when its menu opens, a name changes in
   // Settings > Remote Connect, or the remote comes up (remote-connect.tsx); a phone or browser on the daemon has its hostname in the page.
   const [machine, setMachine] = React.useState<Machine | null>(null)
-  const readMachine = React.useCallback(() => { (window as { p9?: { server?: () => Promise<Machine> } }).p9?.server?.().then((m) => { if (m) setMachine(m) }, () => {}) }, [])
+  const readMachine = React.useCallback(() => { (window as { p9?: { server?: () => Promise<Machine> } }).p9?.server?.().then((m) => { if (m) { noticeMachine.current = { ...m, host: noticeMachine.current ? noticeMachine.current.host : m.host }; setMachine(m) } }, () => {}) }, [])
   React.useEffect(() => {
     readMachine()
     for (const e of ["p9:machine-names", "p9:remote-up"]) addEventListener(e, readMachine)

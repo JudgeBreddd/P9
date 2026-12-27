@@ -24,14 +24,16 @@ export function attachMultiMachine(primaryStore, primaryChat, transportOrOpts) {
     const list = res?.status === 200 && (opts.isDesktop ? res.body?.links : res.body?.peers);
     return Array.isArray(list) ? list.some((m) => m?.machineId === id) : null;
   };
-  return createMultiStore(primaryStore, catalog, { linked });
+  return createMultiStore(primaryStore, catalog, { linked, desktopMachine: opts.desktopMachine });
 }
+
+const MACHINE_NOTICE_KEYS = new Set(['up', 'health:loop', 'health:working', 'health:machine', 'health:total']);
 
 const STORE_HOOKS = ['onPutBack', 'onReplaced', 'onAskInputs', 'onOpenPreview', 'onPickRemote'];
 
 const makeHookMap = () => new Map(STORE_HOOKS.map((k) => [k, new Map()]));
 
-export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, linked = async () => false, createStore = createLiveStore } = {}) {
+export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, desktopMachine = () => /** @type {{ count: number, name: string } | null} */ (null), linked = async () => false, createStore = createLiveStore } = {}) {
   const listeners = new Set();
   const secondaries = new Map(); // machineId -> { store, unsub, hookUnsubs }
   const hookFns = Object.fromEntries(STORE_HOOKS.map((k) => [k, new Set()]));
@@ -86,6 +88,23 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     const m = can.find((x) => x.id === want) ?? can.find((x) => x.local) ?? can[0];
     return (m && storeFor(m.id)) ?? primaryStore;
   };
+  const formatNotice = (id) => (notice) => {
+    if (!MACHINE_NOTICE_KEYS.has(notice.key)) return notice;
+    const machines = catalog.list();
+    const machine = machines.find((m) => m.id === id());
+    const desktop = desktopMachine();
+    const desktopCount = desktop?.count ?? 0;
+    if (!machine || Math.max(machines.length, desktopCount) < 2) return notice;
+    const name = machine.local && desktop ? desktop.name || machine.name : machine.name;
+    if (!name) return notice;
+    const txt = notice.txt.startsWith('This computer ')
+      ? name + notice.txt.slice('This computer'.length)
+      : `${name}: ${notice.txt}`;
+    // The notice window's maintenance actions target the daemon this window connects to.
+    return machine.local ? { ...notice, txt } :
+      { ...notice, key: `${machine.id}:${notice.key}`, txt, restart: false, command: undefined };
+  };
+  primaryStore.setNoticeFormatter?.(formatNotice(primaryId));
   primaryStore.setDrawn?.(() => ownerStore() === primaryStore);
   const rank = (st, id) => ({ moving: 2, moved: 0 })[st?.moveOf?.(id)?.state] ?? 1;
 
@@ -107,7 +126,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         if (!secondaries.has(m.id)) {
           const transport = catalog.transportOf(m.id);
           if (transport) {
-            const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder, true).start();
+            const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder, true);
+            st.setNoticeFormatter?.(formatNotice(() => m.id));
+            st.start();
             st.setDrawn?.(() => ownerStore() === st);
             const unsub = st.subscribe(() => emit());
             const hookUnsubs = makeHookMap();
