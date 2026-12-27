@@ -840,3 +840,115 @@ test('a removal only noted at a first link takes the names a later approval give
   await rounds(a, b, d);
   assert.ok(net.linked(a, b, d));
 });
+
+test('a machine added back on one that only noted its removal stays linked with one that was off', async () => {
+  const net = network(), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name) => net.add(name));
+  await net.pair(a, d); await net.pair(c, d, [a]);
+  await until('A, C and D are linked', () => net.linked(a, c, d));
+  await quiet();
+  a.off = true;
+  await d.links.group.remove(c.id, [], 'desktop'); await quiet();
+  await net.pair(b, d, [a]); await quiet();
+  await net.pair(c, b, [d, a]);
+  await rounds(b, c, d);
+  a.off = false;
+  await rounds(a, b, c, d);
+  await until('all four are linked', () => net.linked(a, b, c, d));
+  await until('nothing waits', () => !b.links.groupView().joining.length);
+});
+
+test('a removal beats an older introduction that comes through a machine that only noted it', async () => {
+  const net = network(), [a, c, d, n] = ['A', 'C', 'D', 'N'].map((name) => net.add(name));
+  await net.pair(c, a); await net.pair(d, a, [c]);
+  await until('A, C and D are linked', () => net.linked(a, c, d));
+  await quiet();
+  c.off = true;
+  await net.pair(n, a, [c]); await quiet();
+  a.off = true; c.off = false;
+  await d.links.group.remove(c.id, [], 'desktop'); await quiet();
+  await net.pair(n, d); await quiet();
+  d.off = true; a.off = false;
+  await rounds(a, c, n);
+  d.off = false;
+  await rounds(d, a, c, n);
+  assert.deepEqual([a, d, n].map((m) => m.row(c)?.state === 'active'), [false, false, false]);
+});
+
+test('an introducer names no removal it only noted, so its older introduction loses where that one is known', async () => {
+  const net = network(), [a, b, n, x] = ['A', 'B', 'N', 'X'].map((name) => net.add(name));
+  await net.pair(b, a); await net.pair(x, a, [b]);
+  await until('A, B and X are linked', () => net.linked(a, b, x));
+  await b.links.removeLink(x.id, 'desktop');
+  await net.pair(x, n); await net.pair(b, n); await quiet();
+  b.off = true;
+  await n.links.group.connect(x.id, [b.id]); await quiet();
+  await a.links.group.remove(x.id, [], 'desktop'); await quiet();
+  await net.pair(n, a); await quiet();
+  const [{ mark }] = marksOn(a, x.id), said = n.links.group.send(n.row(b)).expect.find((t) => t.id === x.id);
+  assert.ok(marksOn(n, x.id).some((m) => m.mark === mark), 'N noted it');
+  assert.ok(said?.hash && !said.marks.includes(mark));
+  says(a, b, { removed: [{ id: x.id, marks: [{ mark, order: 1 }] }] });
+  says(n, b, { expect: [said] });
+  assert.equal(b.db.prepare('SELECT count(*) AS n FROM link_expected WHERE by = ?').get(n.id).n, 0);
+});
+
+test('an introduction still waiting ends when a removal is heard that names its introducer and not both ends', async () => {
+  const { a, b, c, n, net } = await group();
+  await net.pair(n, a); await quiet();
+  c.off = true;
+  await a.links.group.connect(n.id, [c.id, b.id]);
+  c.off = true; await quiet();
+  const waits = () => a.links.groupView().joining.filter((j) => [j.a, j.b].includes(c.id)).length;
+  assert.equal(waits(), 1);
+  says(b, a, { removed: [pressed(c.id, 1, { kept: [a.id, b.id, c.id] })] });
+  assert.deepEqual([a.row(c).state, waits()], ['active', 0]);
+});
+
+test('a removal behind eight newer ones of the same machine is pressed again, also when the one in the middle has it off', async () => {
+  const net = network(), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name) => net.add(name));
+  await net.pair(b, a); await net.pair(d, b); await net.pair(c, a); await net.pair(c, d); await quiet();
+  d.off = true;
+  await a.links.group.remove(c.id, [], 'desktop'); await quiet();
+  a.db.prepare('UPDATE link_removed SET marks = ? WHERE machine_id = ?').run(JSON.stringify([9, 8, 7, 6, 5, 4, 3, 2].map((order) => ({ mark: randomUUID(), order, kept: [] }))), c.id);
+  await rounds(a, b);
+  await net.pair(c, a);
+  await rounds(a, b, c);
+  await d.links.group.remove(c.id, [], 'desktop');
+  d.off = false;
+  await rounds(a, b, c, d);
+  assert.deepEqual([a.row(c).state, d.row(c).state], ['unlinked', 'unlinked']);
+});
+
+test('a removal that finds no room is answered with the ones that fill it, however many others there are', async () => {
+  const { a, b, c } = await group();
+  const full = (id, order) => ({ id, marks: Array.from({ length: 8 }, () => ({ mark: randomUUID(), order, kept: [b.id, ...Array.from({ length: 31 }, () => randomUUID())] })) });
+  says(a, b, { removed: [full(c.id, 5)] });
+  for (let i = 0; i < 12; i++) {
+    const other = randomUUID();
+    b.db.prepare("INSERT INTO machine_links (machine_id, name, state, created, updated) VALUES (?, 'old', 'unlinked', 1, 1)").run(other);
+    b.db.prepare('INSERT INTO link_removed (machine_id, marks, at) VALUES (?, ?, ?)').run(other, JSON.stringify(full(other, 5).marks), Date.now() + 1000 + i);
+  }
+  const sends = () => b.links.group.send(b.row(a)).removed.some((r) => r.id === c.id);
+  assert.equal(sends(), false, 'cut off at the size a message may have');
+  says(a, b, { removed: [pressed(c.id, 1)] });
+  assert.equal(sends(), true);
+});
+
+test('a pair with a machine the new one never got linked with stops waiting when its introducer ends', async () => {
+  for (const how of ['the introducer is removed', 'the introducer stops']) {
+    const net = network(), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name) => net.add(name));
+    await net.pair(d, c); await net.pair(a, b); await quiet();
+    c.off = true;
+    await net.pair(a, d, [b, c]); await quiet();
+    const blank = () => a.links.groupView().joining.filter((j) => j.names.includes(null)).length;
+    const waits = () => a.db.prepare('SELECT count(*) AS n FROM link_joins').get().n;
+    assert.ok(waits() > 0, 'B waits for C');
+    if (how === 'the introducer is removed') await a.links.removeLink(d.id, 'desktop');
+    else {
+      await d.links.group.remove(c.id, [], 'desktop');
+      for (const t of [0, 11 * 60_000]) { const real = Date.now; Date.now = () => real() + t; try { await rounds(a, b, d); } finally { Date.now = real; } }
+    }
+    await quiet();
+    assert.deepEqual([how, waits(), blank()], [how, 0, 0]);
+  }
+});

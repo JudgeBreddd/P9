@@ -201,7 +201,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
   }
 
   function upsertLink({ machineId, name, origin, outboundToken, inboundHash, intro = null }) {
-    group.cover(machineId);
+    group.cover(machineId, intro?.marks);
     const t = now();
     const existing = db.prepare('SELECT * FROM machine_links WHERE machine_id = ?').get(machineId);
     if (existing) {
@@ -355,7 +355,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       }
       const self = machine.read(), id = randomUUID(), code = String(randomInt(0, 1e6)).padStart(6, '0'), t = now();
       db.prepare("INSERT INTO link_requests (id, machine_id, name, origin, code, claim_hash, state, created, approved, members, joins) VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, 'introduced')").run(
-        id, machineId, name.trim(), kept.origin, code, claimHash, t, t, JSON.stringify({ by: kept.by, level: kept.level }));
+        id, machineId, name.trim(), kept.origin, code, claimHash, t, t, JSON.stringify({ by: kept.by, level: kept.level, marks: JSON.parse(kept.marks) }));
       return { status: 201, requestId: id, code, name: self.name, machineId: self.id };
     },
 
