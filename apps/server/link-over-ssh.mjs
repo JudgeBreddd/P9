@@ -2,6 +2,7 @@
 // approves its own link request on that machine's own P9, through the same ssh forward Remote Connect uses, in place of the
 // 6-digit code. One job at a time, its state in memory only and read by polling. The password arrives with the request that
 // starts a job, goes to ssh once and is never written anywhere: not in the ledger, a log, a command line or this state.
+import { ids } from './link-group.mjs';
 import { execFile } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -168,7 +169,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     return connectSoon(host);
   };
 
-  async function run(host, password, update) {
+  async function run(host, password, update, joins) {
     let tunnel = null, unlinked = false, asked = null;
     // On Windows every call is its own ssh login and PowerShell start.
     const there = async (method, route, body, timeout = tunnel.windows ? WINDOWS_MS : undefined) => {
@@ -228,17 +229,17 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       // is another machine's: neither approved nor refused.
       const waiting = (await there('GET', '/machines/links')).body?.requests?.find((each) => each.id === asked.requestId);
       if (asked.peerMachineId !== peer.id || waiting?.machineId !== self.id || waiting.origin !== mine.origin || waiting.claimHash !== asked.claimHash) throw stop('failed', 'other-machine');
-      if (here()) { unlinked = true; await links.removeLink(peer.id); }
+      if (here()) { unlinked = true; await links.removeLink(peer.id, undefined, false); }
       const request = '/machines/links/requests/' + asked.requestId;
       try {
-        if ((await there('POST', request + '/approve')).status !== 200) throw stop('failed', 'approve-failed', { failedAt: 'approving' });
+        if ((await there('POST', request + '/approve', joins.length ? { with: joins } : undefined)).status !== 200) throw stop('failed', 'approve-failed', { failedAt: 'approving' });
         const finished = await links.finishRequest(asked.requestId);
         if (finished.status !== 200) throw stop('failed', finished.error ?? 'link-failed', { failedAt: 'completing', code: finished.error ? undefined : 'status-' + finished.status });
       } catch (error) {
         // Both sides hold a link or neither does. A request that was used is not there to refuse, and nothing to unlink is fine.
         await there('POST', request + '/refuse').catch(() => {});
         await there('POST', back()).catch(() => {});
-        if (here()) await links.removeLink(peer.id);
+        if (here()) await links.removeLink(peer.id, undefined, false);
         throw error;
       }
       return done;
@@ -254,17 +255,18 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   return {
     // ago: how long ago the job ended, so a page opened later leaves an old one out.
     state: () => ({ status: 200, ...state, ...(running || !ended ? {} : { ago: Date.now() - ended }) }),
-    // body: { ssh, password?, update? }. Answers at once; the job goes on and state() tells how far it is.
+    // body: { ssh, password?, update?, with? }, with: the linked machines the user saw named, which the new one joins too.
+    // Answers at once; the job goes on and state() tells how far it is.
     start(body) {
-      const { ssh: host, password, update, ...extra } = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+      const { ssh: host, password, update, with: joins, ...extra } = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
       if (Object.keys(extra).length || typeof host !== 'string' || !HOST.test(host) || (password !== undefined && !PASSWORD(password))
-          || (update !== undefined && update !== true)) return { status: 400, error: 'request-refused' };
+          || (update !== undefined && update !== true) || (joins !== undefined && !Array.isArray(joins))) return { status: 400, error: 'request-refused' };
       if (running) return { status: 409, error: 'link-running', host: state.host };
       state = { id: randomUUID(), host, phase: 'connecting' };
       job = new AbortController();
       useKey(ownKey());
       // The end is said once everything is closed, in the same step that lets the next job start.
-      running = run(host, password, update === true).catch((error) => {
+      running = run(host, password, update === true, ids(joins)).catch((error) => {
         const unlinked = error.unlinked || undefined;
         if (error.stop) return { failedAt: state.phase, ...error.stop, unlinked };
         if (job.signal.aborted) return { phase: 'cancelled' };

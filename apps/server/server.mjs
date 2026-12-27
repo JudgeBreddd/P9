@@ -75,6 +75,7 @@ import { createFleetUpdate } from './fleet-update.mjs';
 import { createWindowsUpdate, installedDaemon } from './windows-update.mjs';
 import { createFleetEngine, fleetPrograms } from './fleet-engine.mjs';
 import { createLinkOverSsh } from './link-over-ssh.mjs';
+import { createAddMachine } from './add-machine.mjs';
 import { tailnet } from './tailnet.mjs';
 import { sshHosts } from '../desktop/remote.mjs';
 
@@ -1167,6 +1168,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   app.post('/machines/links/ssh', async (c) => reply(c, server.linkOverSsh.start(await json(c))));
   app.post('/machines/links/ssh/cancel', (c) => reply(c, server.linkOverSsh.cancel()));
   app.get('/machines/links/ssh', (c) => reply(c, server.linkOverSsh.state()));
+  // Add this machine to my others: this machine's own window only, since it turns the address on.
+  app.post('/machines/links/add', async (c) => reply(c, await server.addMachine.start(await json(c), 'desktop')));
+  app.post('/machines/links/add/cancel', async (c) => reply(c, await server.addMachine.cancel()));
+  app.get('/machines/links/add', (c) => reply(c, server.addMachine.state()));
+  app.get('/machines/links/nearby', async (c) => reply(c, await server.addMachine.nearby()));
   app.use('*', operations(ledger, 'desktop'));
   // This machine's private https address (address.mjs): read it, turn it on, turn it off. The desktop socket only: turning
   // it off from a phone would cut that phone off with no way back.
@@ -1416,9 +1422,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // claimHash is for the check link-over-ssh.mjs makes through the desktop socket; no other caller gets it.
   api.get('/machines/links', (c) => {
     const all = links.list(), device = c.get('device');
-    if (!device) return c.json(all);
+    if (!device) return c.json({ ...all, group: links.groupView() });
     // A linked machine's window can neither finish nor cancel a request made here, so it hears of none.
-    return c.json({ ...all, requests: all.requests.map(({ claimHash, ...request }) => request), outbound: device.startsWith('link:') ? [] : all.outbound, self: device });
+    return c.json({ ...all, group: links.groupView(), requests: all.requests.map(({ claimHash, ...request }) => request), outbound: device.startsWith('link:') ? [] : all.outbound, self: device });
   });
   api.get('/machines/tailnet', async (c) => c.json({ suffix: (await tailnet()).suffix }));
   api.post('/machines/links/request', async (c) => {
@@ -1426,10 +1432,13 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return reply(c, asked);
   });
   api.post('/machines/links/complete', async (c) => reply(c, await links.finishRequest((await json(c))?.requestId, actor(c))));
-  api.post('/machines/links/requests/:id/approve', (c) => reply(c, links.approveRequest(c.req.param('id'), actor(c))));
-  api.post('/machines/links/requests/:id/refuse', (c) => reply(c, links.refuseRequest(c.req.param('id'), actor(c))));
+  api.post('/machines/links/requests/:id/approve', async (c) => reply(c, await links.answerRequest(c.req.param('id'), 'approve', actor(c), c.req.header('content-type') === 'application/json' ? (await json(c))?.with : undefined)));
+  api.post('/machines/links/requests/:id/refuse', async (c) => reply(c, await links.answerRequest(c.req.param('id'), 'refuse', actor(c))));
   api.post('/machines/links/requests/:id/cancel', async (c) => reply(c, await links.cancelRequest(c.req.param('id'))));
   api.post('/machines/links/:id/unlink', async (c) => reply(c, await links.removeLink(c.req.param('id'), actor(c))));
+  // Remove from my machines, and Link them (link-group.mjs). Never an agent's: no tool calls these.
+  api.post('/machines/links/:id/remove', async (c) => reply(c, await links.group.remove(c.req.param('id'), (await json(c))?.also, actor(c))));
+  api.post('/machines/links/:id/join', async (c) => reply(c, await links.group.connect(c.req.param('id'), (await json(c))?.with)));
   api.post('/machines/links/:id/level', async (c) => reply(c, links.setLevel(c.req.param('id'), (await json(c))?.level, actor(c))));
   // The switch and what only a window keeps (WINDOW). { on } is the user's switch; { window: { name.. } } a window's own values.
   const fleetNow = () => ({ on: fleet.on(), window: fleetHas.window() });
@@ -1516,6 +1525,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   archiveTimers.push(setTimeout(linkSync, Math.min(10_000, P9_LINK_SYNC_MS)), setInterval(linkSync, P9_LINK_SYNC_MS));
   // While an update of all machines has something to do here. A machine with no address of its own hears of one at its sync.
   archiveTimers.push(setInterval(() => { if (fleetUpdate.busy()) void fleetUpdate.tick(); }, Math.min(3000, P9_LINK_SYNC_MS)));
+  // A machine that is to join and was off is linked soon after it is back.
+  archiveTimers.push(setInterval(() => links.group.tick(), Math.min(30_000, P9_LINK_SYNC_MS)));
   let heardAt = 0;
   archiveTimers.push(setInterval(() => { if (!remote?.origin && !fleet.on() && Date.now() - heardAt > 30_000 && links.list().links.length) { heardAt = Date.now(); linkSync(); } }, Math.min(10_000, P9_LINK_SYNC_MS)));
   // While settings are shared, sooner: a machine that was asleep follows within 30 s, and one no other can call (it has no
@@ -1548,6 +1559,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   server.phoneAddress = createAddress({ db: ledger.db, flags: remote ?? null, open: openRemote, close: server.closeRemote, changed: linkSync, idles: () => server.stopsUnused === true });
   if (remote) openRemote(remote);
+  server.addMachine = createAddMachine({ links, address: server.phoneAddress });
   server.linkOverSsh = createLinkOverSsh({ links, machine, address: server.phoneAddress, root: updateRoot, version: VERSION });
   server.on('close', () => server.linkOverSsh.close());
   server.linksWaiting = () => links.waiting();
@@ -1615,7 +1627,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.res = new Response(gz, { status: res.status, headers });
     });
     const LINK_COMPLETE_RE = /^\/machines\/link\/([^/]+)\/complete$/;
-    const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/update', '/machines/pass', '/machines/unlink', '/machines/chats']);
+    const LINK_DAEMON_PATHS = new Set(['/machines/link', '/machines/sync', '/machines/update', '/machines/pass', '/machines/unlink', '/machines/chats', '/machines/answer']);
     const isLinkDaemonPath = (p) => LINK_DAEMON_PATHS.has(p) || LINK_COMPLETE_RE.test(p);
     const setCors = (c, origin) => {
       c.header('Access-Control-Allow-Origin', origin);
@@ -1637,17 +1649,23 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.set('peer', peer);
       await next();
     };
+    // A machine can be removed while the rest of its call is still coming in: asked again once all of it is here.
+    const fromPeer = (answer) => async (c) => {
+      const body = await json(c), peer = links.authenticatePeer(c.req.header('authorization'));
+      return peer ? reply(c, await answer(peer, body)) : c.json({ error: 'unauthorized' }, 401);
+    };
     linkDaemonApp.post('/machines/link', linkLimit, async (c) => reply(c, links.receiveRequest(await json(c))));
     linkDaemonApp.post('/machines/link/:id/complete', linkLimit, async (c) => {
       let id;
       try { id = decodeURIComponent(c.req.param('id')); } catch { return c.json({ error: 'request-refused' }, 400); }
       return reply(c, links.completeRequest(id, await json(c)));
     });
-    linkDaemonApp.post('/machines/sync', requirePeer, linkLimit, async (c) => reply(c, links.receiveSync(c.get('peer'), await json(c))));
-    linkDaemonApp.post('/machines/update', requirePeer, linkLimit, async (c) => reply(c, fleetUpdate.answer(await json(c))));
-    linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, async (c) => reply(c, links.receivePass(c.get('peer'), await json(c))));
+    linkDaemonApp.post('/machines/sync', requirePeer, linkLimit, fromPeer((peer, body) => links.receiveSync(peer, body)));
+    linkDaemonApp.post('/machines/update', requirePeer, linkLimit, fromPeer((_, body) => fleetUpdate.answer(body)));
+    linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, fromPeer((peer, body) => links.receivePass(peer, body)));
     linkDaemonApp.post('/machines/unlink', requirePeer, linkLimit, async (c) => reply(c, links.receiveUnlink(c.get('peer'))));
-    linkDaemonApp.post('/machines/chats', requirePeer, linkLimit, async (c) => reply(c, { status: 200, ...await mcp.linkChats.serve(c.get('peer'), await json(c)) }));
+    linkDaemonApp.post('/machines/answer', requirePeer, linkLimit, fromPeer((peer, body) => links.receiveAnswer(peer, body)));
+    linkDaemonApp.post('/machines/chats', requirePeer, linkLimit, fromPeer(async (peer, body) => ({ status: 200, ...await mcp.linkChats.serve(peer, body) })));
     remoteApp.use('*', async (c, next) => (isLinkDaemonPath(c.req.path) ? linkDaemonApp.fetch(c.req.raw) : next()));
     remoteApp.use('*', async (c, next) => {
       const headers = Object.fromEntries(c.req.raw.headers);

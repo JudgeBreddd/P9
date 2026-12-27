@@ -10,6 +10,7 @@ import { projectRoutes } from './project-routes.mjs';
 const inWorkspace = file => typeof file === 'string' && file.length > 0 && file.length <= 1000 && !/^[\\/:]|^~([\\/]|$)|^[a-z]:|\0/i.test(file) && !file.split(/[\\/]/).includes('..');
 const only = (body, keys) => Object.keys(body).sort().join() === keys;
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+const uuids = value => Array.isArray(value) && value.length <= 32 && value.every(uuid);
 const lookOf = look => { const ids = Array.isArray(look) ? look.filter(uuid).slice(0, 16) : []; return ids.length ? '&look=' + ids.join(',') : ''; };
 // The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel,
 // and the Bento board (k9/, k9-board.mjs). An action not here is refused
@@ -201,10 +202,19 @@ export const chatRoutes = (AGENT_IDS) => {
       // Link over ssh: { ssh: null } reads how far it is, with cancel: true it stops; a host starts it, with that machine's password when it asked for one.
       if (b.ssh === null && k.length === 1) return ['GET', '/machines/links/ssh'];
       if (b.ssh === null) return k.length === 2 && b.cancel === true && ['POST', '/machines/links/ssh/cancel', {}];
-      if (typeof b.ssh === 'string') return k.every(x => ['ssh', 'password', 'update'].includes(x)) && ['POST', '/machines/links/ssh', b];
+      if (typeof b.ssh === 'string') return k.every(x => ['ssh', 'password', 'update', 'with'].includes(x)) && (b.with === undefined || uuids(b.with)) && ['POST', '/machines/links/ssh', b];
       // What that machine's agents may do here: read, tasks or full.
       if (uuid(b.level) && ['read', 'tasks', 'full'].includes(b.to)) return k.length === 2 && ['POST', `/machines/links/${b.level}/level`, { level: b.to }];
+      // with: the other machines the card named, linked by the same yes. Gone from every machine: also, what it had added.
+      if (uuid(b.approve) && k.length === 2) return uuids(b.with) && ['POST', `/machines/links/requests/${b.approve}/approve`, { with: b.with }];
+      if (uuid(b.remove)) return k.every(x => ['remove', 'also'].includes(x)) && uuids(b.also ?? []) && ['POST', `/machines/links/${b.remove}/remove`, { also: b.also ?? [] }];
+      if (uuid(b.join)) return k.length === 2 && uuids(b.with) && ['POST', `/machines/links/${b.join}/join`, { with: b.with }];
       if (k.length !== 1) return false;
+      // Add this machine to my others (the window's alone): null reads how far it is, true or a machine's address starts it, false stops it.
+      if (b.add === null) return ['GET', '/machines/links/add'];
+      if (b.add === true || typeof b.add === 'string') return ['POST', '/machines/links/add', b.add === true ? {} : { to: b.add }];
+      if (b.add === false) return ['POST', '/machines/links/add/cancel', {}];
+      if (b.nearby === true) return ['GET', '/machines/links/nearby'];
       if (typeof b.origin === 'string') return ['POST', '/machines/links/request', { origin: b.origin }];
       if (uuid(b.complete)) return ['POST', '/machines/links/complete', { requestId: b.complete }];
       if (uuid(b.approve)) return ['POST', `/machines/links/requests/${b.approve}/approve`, {}];

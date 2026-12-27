@@ -8,6 +8,9 @@ import { LEVEL, clock, drop, restart, when, type Chat } from "./bell"
 import { alertWindow, notices, type Notice } from "./say"
 import { ReviewWindow } from "./waiting"
 import type { Review } from "./waiting-items"
+import { lazy } from "./lazy"
+
+const JoinNotice = lazy(() => import("./join-machine"), "JoinNotice")
 
 export function BellWindows({ review, setReview, back, ...notice }: { review: Review; setReview: (r: Review) => void; back: () => void; chats: Chat[]; openChat: (id: string) => void }) {
   return (
@@ -34,6 +37,7 @@ function AlertWindow({ chats, openChat, back }: { chats: Chat[]; openChat: (id: 
           </DialogTitle>
           <DialogDescription className="text-sm whitespace-pre-wrap text-foreground">{win.a.txt}</DialogDescription>
           {win.a.setup && <SetupItems a={win.a} />}
+          {win.a.join && <React.Suspense fallback={null}><JoinNotice id={win.a.join} close={() => { drop(win.a); leave(win.back) }} /></React.Suspense>}
           {win.a.steps && (
             <>
               <ol data-slot="alert-steps" className="list-decimal space-y-1 pl-5 text-sm">{win.a.steps.map((s) => <li key={s}><code className="font-mono text-xs select-all">{s}</code></li>)}</ol>
