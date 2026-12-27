@@ -50,7 +50,11 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   // Known only: a machine that did not say, or a release GitHub did not tell about, is not held back.
   const lacks = (to, file) => { const has = file && file !== 'none' && files(to); return !!has && !has.includes(file); };
   const missing = (r) => lacks(target(r), engine.file());
-  const needs = (r) => { const to = target(r); return !!to && newer(to, version) && !missing(r); };
+  const older = (r) => { const to = target(r); return !!to && newer(to, version); };
+  const needs = (r) => older(r) && !missing(r);
+  // A file can be added after its release came out, so no file is believed once the release was read again for this approval.
+  let readFor = null;
+  const unread = (r) => older(r) && missing(r) && readFor !== r.at;
   const resultOf = (r) => { try { return JSON.parse(r.result); } catch { return null; } };
   const settle = (r, result) => { db.prepare('UPDATE fleet_updates SET result = ? WHERE product = ? AND at = ?').run(JSON.stringify(result), r.product, r.at); changed(); };
 
@@ -194,7 +198,12 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
 
   async function actP9() {
     const r = rowOf('p9'), p = press();
-    if (r && missing(r)) return engine.drop();
+    if (r && missing(r)) {
+      engine.drop();
+      if (!unread(r) || resultOf(r)) return;
+      readFor = r.at;
+      await published(target(r)).catch(() => null);
+    }
     if (!r || !needs(r) || resultOf(r) || running.has('p9') || now() < askAt) return;
     const pressed = p?.at === r.at && r.by === self();
     if (pressed && p.phase !== 'self') return;
@@ -277,6 +286,6 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       press: p && { phase: p.phase, first: p.first, ...(p.error ? { error: p.error, state: p.state } : {}) } };
     },
     // Whether tick has something to do, so an idle machine asks nobody.
-    busy: () => { const p = press(); return (!!p && !['stopped', 'done'].includes(p.phase)) || rows().some((r) => !r.result && (r.product !== 'p9' || needs(r))); },
+    busy: () => { const p = press(); return (!!p && !['stopped', 'done'].includes(p.phase)) || rows().some((r) => !r.result && (r.product !== 'p9' || needs(r) || unread(r))); },
   };
 }
