@@ -4603,9 +4603,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         throw Object.assign(new Error(message ?? 'stopping'), { told: true, ...(ends && { stopped: true }), ...(ends && !message && !images?.length && { ends: true }) });
       };
       let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
+      const endHandover = () => { if (session.handing === turn) session.handing = null; };
       const dispatch = async () => {
-        // The mark stays until here, past a writer that ended at once: a steer let through in between would pass this prompt.
-        let waited; try { waited = await ready; page = await paged; } finally { if (session.handing === turn) session.handing = null; }
+        const waited = await ready;
+        page = await paged;
         // O275: the barrier again, for a set added during the snapshot (a lock pressed meanwhile); then admit(), with no
         // await from it to the prompt, so a toggle is either seen here or reaches the agent after the prompt.
         if (session.setWaits) await settled(session);
@@ -4633,11 +4634,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
         const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
         if (page) { pages.sent(id, page.keep); pageSent = !!(page.text || projectText); }
+        // A steer during the parent check must still wait behind the prompt carrying the handover.
+        endHandover();
         const prompted = session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
         steeringReady.resolve();
         return prompted;
       };
-      dispatch().finally(steeringReady.resolve).then(
+      dispatch().finally(() => {
+        endHandover();
+        steeringReady.resolve();
+      }).then(
         (result) => shellEdits().then(() => result), (error) => shellEdits().then(() => { throw error; }),
       ).then(
         done,
