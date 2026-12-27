@@ -1,3 +1,5 @@
+import { canonKey } from '../../../../packages/protocol/index.mjs';
+
 // A Mac's window uses Cmd where the others use Ctrl. Shortcuts are written once, with Ctrl; a Mac's key press is read
 // as if Cmd were Ctrl, and a label's Ctrl is drawn as ⌘. Tab and ` keep the real Ctrl: macOS has Cmd Tab and Cmd ` itself.
 export const onMac = () => !!globalThis.window?.p9?.mac;
@@ -14,3 +16,6 @@ export const keyView = (e, mac = onMac()) => {
   const ctrlKey = e.key === 'Tab' || e.code === 'Backquote' ? !!e.ctrlKey && !e.metaKey : !!e.metaKey && !e.ctrlKey;
   return { type: e.type, key: e.key, code: e.code, target: e.target, repeat: e.repeat, shiftKey: !!e.shiftKey, ctrlKey, altKey: ctrlKey && !!e.altKey, metaKey: false };
 };
+
+// A macro's saved key as its row shows it. Here, not in macro-rules.mjs, so the window's start leaves the macro form's rules out.
+export const keyHint = (/** @type {string} */ k) => canonKey(k).replaceAll('+', ' ');

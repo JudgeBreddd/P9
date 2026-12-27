@@ -10,6 +10,7 @@ import { chromium } from '@playwright/test';
 import { remoteDaemon, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { sticksOut } from './next-live-shared.mjs';
 import { beforeLogin, cantKeep, keepUnsaved, phoneChat, shownChat, toLogin } from '../apps/web/src/next/phone-chat.mjs';
+import { chatRoutes, NEXT_ACTIONS, uuid } from '../apps/desktop/chat-routes.mjs';
 import { csrfToken } from '../apps/web/src/csrf.mjs';
 import { fileImageError } from '../apps/web/src/helpers.mjs';
 import { WIZ_ERR } from '../apps/web/src/wiz-err.mjs';
@@ -50,6 +51,19 @@ test('the phone chat names the shared routes, with the CSRF token and operation 
     assert.deepEqual(await chat(action, body), { status: 400, body: { error: 'request-refused' } }, action);
   assert.equal(f.calls.length, 2);
   assert.equal(logins, 0);
+});
+
+test('the phone chat answers as a daemon that is not there while its route table does not load, and loads it again at the next call', async () => {
+  const f = fakeFetch();
+  let up = false, loads = 0;
+  const chat = phoneChat({ fetch: f.fetch, csrf: () => 'tok' }, async () => { loads++; if (!up) throw new TypeError('did not load'); return { NEXT_ACTIONS, routes: chatRoutes([]), uuid }; });
+  assert.deepEqual(await chat('cancel', { op: OP, id: OP }), { status: 503, body: { error: 'daemon-unavailable' } }, 'nothing went out, so it is not unsure');
+  assert.equal(f.calls.length, 0);
+  up = true;
+  assert.equal((await chat('list', {})).status, 200);
+  const tries = loads;
+  assert.equal((await chat('list', {})).status, 200);
+  assert.deepEqual([loads, f.calls.length], [tries, 2], 'a table that loaded is kept');
 });
 
 test('a phone\'s /next starts without asking the daemon anything it refuses a phone', { timeout: 120000 }, async (t) => {
