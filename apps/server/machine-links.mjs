@@ -69,7 +69,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
   // Who introduced the machine (link-group.mjs), and the removal number its link was made under. declined: unlinked on
   // purpose from here alone, which only a newer approval undoes. marks: the same, as that
   // machine last said of its own.
-  if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'introduced_by')) db.exec('ALTER TABLE machine_links ADD COLUMN introduced_by TEXT; ALTER TABLE machine_links ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0; ALTER TABLE machine_links ADD COLUMN declined TEXT; ALTER TABLE machine_links ADD COLUMN marks TEXT');
+  if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'introduced_by')) db.exec('ALTER TABLE machine_links ADD COLUMN introduced_by TEXT; ALTER TABLE machine_links ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0; ALTER TABLE machine_links ADD COLUMN declined TEXT');
+  if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'marks')) db.exec('ALTER TABLE machine_links ADD COLUMN marks TEXT');
   // members: the asking machine's own links. joins: the machines the owner approved it for, or the introduction it came with.
   // via: the linked machine the owner approved it on.
   if (!db.prepare('PRAGMA table_info(link_requests)').all().some((c) => c.name === 'members')) db.exec('ALTER TABLE link_requests ADD COLUMN members TEXT; ALTER TABLE link_requests ADD COLUMN joins TEXT; ALTER TABLE link_requests ADD COLUMN via TEXT');

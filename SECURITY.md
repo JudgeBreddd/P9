@@ -463,6 +463,7 @@ enrollment mutation; a missing or different Origin is 403.
   - **Remove from my machines** unlinks a machine here and tells the others, which unlink it too. A machine that is off does so at
     its next sync. Each removal raises a number for that machine id, and a link or introduction made under a lower number is
     refused or ended, however late it arrives; no two clocks are compared. Any linked machine can remove another from all of them.
+    The one it was pressed on keeps at it with each of the others until that one no longer lists the removed machine.
     A sync carries at most 64 removals, those of machines linked here first and the newest first. A machine can tell of at most
     16 that were never linked here, and can raise a number no higher than this machine's clock in seconds, so it can't crowd out a real removal or block a later one.
     A linked machine with a P9 from before this ignores removals and stays linked with the removed one until it is unlinked

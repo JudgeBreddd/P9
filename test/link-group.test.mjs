@@ -17,10 +17,10 @@ function network() {
   const machines = {}, wire = [];
   const net = {
     wire, ...machines,
-    add(name, { old = false } = {}) {
+    add(name, { old = false, skew = 0 } = {}) {
       const db = new DatabaseSync(':memory:'), me = { id: randomUUID(), name }, origin = `https://${name.toLowerCase()}.tail1234.ts.net`;
       const m = { name, id: me.id, origin, db, off: false, old };
-      m.start = () => { m.links = createMachineLinks({ db, machine: { read: () => me }, remote: { origin }, fetch: (url, init) => send(m, url, init) }); };
+      m.start = () => { m.links = createMachineLinks({ db, machine: { read: () => me }, remote: { origin }, now: () => Date.now() + skew, fetch: (url, init) => send(m, url, init) }); };
       m.start();
       m.peers = () => m.links.list().links.map((l) => l.name).sort().join('');
       m.row = (other) => db.prepare('SELECT * FROM machine_links WHERE machine_id = ?').get(other.id);
@@ -262,6 +262,39 @@ test('a number pushed as high as it goes ends a link once, and a later removal s
   await new Promise((r) => setTimeout(r, 1100));
   await b.links.group.remove(c.id, [], 'desktop');
   await until('C is off both again', () => [a, b].every((m) => m.row(c).state === 'unlinked'));
+});
+
+test('a removal pressed on a machine that was off and behind still reaches everyone', async () => {
+  const { net, a, b, c, n } = await group();
+  await net.pair(n, a, [b, c]);
+  await until('all four are linked', () => net.linked(a, b, c, n));
+  await quiet();
+  c.off = true;
+  await a.links.group.remove(n.id, [], 'desktop');
+  await until('N is off A and B', () => [a, b].every((m) => m.row(n).state === 'unlinked'));
+  await net.pair(n, a, [b]);
+  await until('N is back on A and B', () => net.linked(a, b, n));
+  assert.equal((await c.links.group.remove(n.id, [], 'desktop')).status, 200);
+  c.off = false;
+  await c.links.broadcastSync();
+  await until('N is off all three', () => [a, b, c].every((m) => m.row(n).state === 'unlinked'));
+  // Linked again afterwards, it stays: nothing is owed any more.
+  await quiet(); await c.links.broadcastSync(); await quiet();
+  await net.pair(n, a, [b]);
+  await until('linked again', () => net.linked(a, b, n));
+  for (let i = 0; i < 3; i++) { for (const m of [a, b, c]) await m.links.broadcastSync(); await quiet(); }
+  assert.ok(net.linked(a, b, n));
+});
+
+test('with clocks that differ, a number pushed high ends a link once and a removal still counts', async () => {
+  const net = network(), [a, b, n, x] = [['A', 3_600_000], ['B', 0], ['N', 0], ['X', 0]].map(([name, skew]) => net.add(name, { skew }));
+  await net.pair(b, a); await net.pair(n, a);
+  says(n, a, { removed: [{ id: x.id, epoch: 1e15 }] });
+  await a.links.group.remove(n.id, [], 'desktop');
+  await b.links.broadcastSync(); await quiet();
+  await net.pair(x, b);
+  for (let i = 0; i < 3; i++) { await new Promise((r) => setTimeout(r, 1050)); await a.links.broadcastSync(); await quiet(); }
+  assert.ok(net.linked(b, x));
 });
 
 test('what was unlinked on purpose is remembered after a restart, so approving it again works', async () => {
