@@ -571,6 +571,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   return {
     ...store,
     run,
+    projectFolder: (project) => link.projectFolder(project),
     // Where a chat's run would run now, as run() works it out: { cwd, folder }, or null (run_macro's approval names it).
     where: async (chat) => {
       const at = link.row(chat);

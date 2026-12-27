@@ -1,13 +1,6 @@
-// U11: the macro tools of the P9 MCP server (SECURITY.md § Macros, S4). list_macros only reads, so it is allowed under
-// the agent lock and during peer help. run_macro follows run_script's rules: refused while the agent lock is on, the user
-// allows each run in the chat first (Unrestricted runs without asking), the approval shows the whole macro, never cut.
-// add_macro adds only in Unrestricted (lock and File protection off), so it never asks. The store checks again where it
-// acts, with nothing awaited after: an add as its file is published, a run at its claim (the project the user saw, the
-// lock, and for an add or an unasked run that the chat is still Unrestricted).
-// schedule_macro (SECURITY.md § Scheduled macros) puts a macro on a schedule the same way: the user is asked first,
-// with the whole macro, its inputs, times and folder, at every change and every resume too; Unrestricted asks no one, and
-// such a job is approved by no one (script-jobs.mjs).
+// Agent macros use the current chat’s P9 permissions. Scheduled runs use consent for the saved job.
 import { randomUUID } from 'node:crypto';
+import { stillAuthorized } from './authority.mjs';
 import { macroError, inputsError, LIMITS } from './macros.mjs';
 import { MINUTES, MINUTES_MAX } from './script-jobs.mjs';
 import { EVERY_MAX } from './schedules.mjs';
@@ -24,7 +17,7 @@ export const MACRO_TOOLS = (input) => {
   const id = { type: 'string', description: 'A macro id from list_macros.' };
   return [
     ['list_macros', 'The macros of this chat\'s project: each one\'s id, name, kind, command or text, preview URL, switches, rev, whether it changed outside P9 (trusted: false), and this chat\'s latest runs as metadata only (state, exit code, times; never their output).', input({})],
-    ['add_macro', 'Add a macro to this chat\'s project. Refused while the agent lock or File protection is on; with both off (Unrestricted) it is added at once. Its entry records that an agent added it (by: agent). '
+    ['add_macro', 'Add a macro to this chat\'s project. Manual asks. Accept edits, Workspace access, Auto and Bypass allow ordinary macro definitions. Its entry records that an agent added it (by: agent). '
       + 'Refused too when settle is taken by another macro (the user moves it in the macro form). A key and the other switches are the user\'s to set in the form.',
     input({ name: { type: 'string', maxLength: 60, description: 'One line.' }, kind: { type: 'string', enum: ['command', 'prompt'] },
       command: { type: 'string', maxLength: LIMITS.text, description: 'kind command: run with the user\'s shell in the chat\'s folder; a first line "#!<interpreter>" runs it with that interpreter.' },
@@ -35,13 +28,13 @@ export const MACRO_TOOLS = (input) => {
       openPreview: { type: 'boolean', description: SWITCHES.openPreview + ': the preview opens beside the chat when the user runs it from the card; an agent\'s run opens none. Needs url.' },
       args: { type: 'array', minItems: 1, maxItems: 4, description: 'Optional, command macros only: inputs asked for on each run, each a label or {label, choices} (a choice: no \'|\' and no space at either end). They reach the command as its own arguments ($1.. or "$@" in sh, $argv in fish, $args in PowerShell), never as shell text: write the command to use them, e.g. ./merge.sh "$@". Not with settle.',
         items: { anyOf: [{ type: 'string', maxLength: 60 }, { type: 'object', properties: { label: { type: 'string', maxLength: 60 }, choices: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', maxLength: 200 } } }, required: ['label', 'choices'], additionalProperties: false }] } } }, ['name', 'kind'])],
-    ['run_macro', 'Run a command macro of this chat\'s project in this chat\'s folder, after the user allows it in this chat. Waits up to 45 s for it to end and returns its state, exit code and the end of its output. '
+    ['run_macro', 'Run a command macro of this chat\'s project in this chat\'s folder, using this chat’s mode. Manual and intermediate modes ask. Auto and Bypass allow routine runs. Waits up to 45 s for it to end and returns its state, exit code and the end of its output. '
       + 'A macro changed after the user allowed it does not run: call again to ask with what it holds now. A macro with args needs inputs: one value per entry, in order.',
     input({ id, inputs: { type: 'array', maxItems: 4, items: { type: 'string', maxLength: 1000 }, description: 'One line each; a choice must be one of its list. Passed as separate arguments, never as shell text.' } }, ['id'])],
-    ['schedule_macro', 'Have P9 run a command macro of this chat\'s project at set times, in the project\'s work folder, with no chat and no agent, after the user allows it in this chat. '
+    ['schedule_macro', 'Have P9 run a command macro of this chat\'s project at set times, in the project\'s work folder, with no chat and no agent. Manual and Auto ask, and Bypass records consent without an ask. '
       + 'Use this, not cron, at or a systemd timer, for a script that should run on a schedule: the user sees it in P9, with its runs and failures, and can stop it. (Only a job that must run while P9 is off, or as admin, needs cron.) '
       + 'Add the script with add_macro first, or use one from list_macros. Say when with one of: at (once), every (minutes, first at at), or clock (days and a time). A run still going when the next is due skips that one; one missed while P9 was off runs once when it is back. '
-      + 'With id: change one you set in this chat, or, with nothing else, resume it; the user is asked again. A macro changed after the user approved it does not run until the user approves it again in P9. list_schedules lists yours, pause_schedule and remove_schedule take their ids.',
+      + 'With id: change one you set in this chat, or, with nothing else, resume it. The same mode rules apply. A macro changed after the user approved it does not run until the user approves it again in P9. list_schedules lists yours, pause_schedule and remove_schedule take their ids.',
     input({ id: { type: 'string', description: 'A macro schedule of yours to change, from list_schedules.' }, macro: { type: 'string', description: 'A macro id from list_macros. Needed for a new one.' },
       at: { type: 'string', description: 'When it first runs, an ISO time like 2026-11-17T09:30:00Z.' }, every: { type: 'integer', minimum: 1, maximum: EVERY_MAX, description: 'Minutes between runs.' },
       clock: { type: 'object', properties: { time: { type: 'string', description: 'HH:MM, 24 hours, on this computer\'s clock.' }, days: { type: 'array', minItems: 1, maxItems: 7, items: { type: 'integer', minimum: 0, maximum: 6 }, description: '0 is Sunday, 6 is Saturday.' } }, required: ['time', 'days'], additionalProperties: false },
@@ -85,7 +78,7 @@ const pick = (keys) => (row) => Object.fromEntries(keys.filter((k) => row[k] !==
 
 // chat: chat.mjs's (lock, loose, macroLink, projects). allowed: mcp.mjs's ask. macros: macros.mjs's store. protection: File protection's state.
 // jobs: delegate.mjs's (its agent part), for schedule_macro.
-export function createMacroTools({ chat, macros, allowed, protection, jobs = null }) {
+export function createMacroTools({ chat, macros, allowed, tier, jobs = null }) {
   const at = (conversation) => chat.macroLink.row(conversation);
   const projectOf = async (conversation) => {
     const row = at(conversation);
@@ -96,13 +89,14 @@ export function createMacroTools({ chat, macros, allowed, protection, jobs = nul
   };
   const failed = ({ status: _, ...rest }) => rest;
   // Read by the store with nothing awaited before its write or claim: why the agent may not act now, or null.
-  // unasked: a run the user was not asked about because the chat was Unrestricted, which it must still be.
-  // place: the run's folders as the approval named them; the claim passes the ones it resolved, which must be the same.
-  const still = (conversation, project, adding, unasked, place) => (now) => chat.lock(conversation).on ? 'agent-lock-on'
-    : adding && protection() ? 'file-protection-on' : unasked && !chat.loose(conversation) ? 'changed-since-allowed'
-      : at(conversation)?.project !== project ? 'changed-since-allowed'
-        : place && (now?.cwd !== place.cwd || now?.folder !== place.folder) ? 'changed-since-allowed' : null;
-  const ask = (conversation, title, signal) => allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind: 'execute' }, signal);
+  // place: compare the folders resolved for the actual launch to those seen when the macro was reviewed.
+  const still = (conversation, project, place) => (now) => {
+    stillAuthorized();
+    if (at(conversation)?.project !== project) return 'changed-since-allowed';
+    return place && (now?.cwd !== place.cwd || now?.folder !== place.folder) ? 'changed-since-allowed' : null;
+  };
+  const ask = (conversation, title, signal, minimum, kind = 'execute') =>
+    allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title, kind }, signal, minimum);
 
   async function list(conversation) {
     const row = chat.macroLink.row(conversation);
@@ -117,12 +111,11 @@ export function createMacroTools({ chat, macros, allowed, protection, jobs = nul
     const { runs, refused } = macros.runs(conversation); // refused: no command can run here (macros-need-tmux)
     return { project: record.name, macros: listed.macros.map(pick(MACRO)), ...(listed.damaged && { damaged: true, detail: 'macros.json holds entries P9 cannot read; P9 saves nothing over it until it is fixed.' }), runs: (runs ?? []).map(pick(RUN)), ...(refused && { refused }) };
   }
-  async function add(conversation, args) {
+  async function add(conversation, args, signal) {
     if (chat.lock(conversation).on) return { error: 'agent-lock-on' };
     // Only the fields the tool lists: a key, or a switch such as setup or afterTurn, is the user's to set in the form.
     const extra = Object.keys(Object(args)).filter((k) => !ADDS.includes(k));
     if (extra.length) return { error: 'request-refused', detail: 'add_macro takes only ' + ADDS.join(', ') + '; not ' + extra.join(', ') + '. The user sets the rest in the macro form.' };
-    if (protection()) return { error: 'file-protection-on', detail: 'File protection is on: agents add no macros then. The user turns it off on the desktop.' };
     const found = await projectOf(conversation);
     if (found.error) return found;
     const body = Object.fromEntries(Object.entries(Object(args)).filter(([, v]) => v !== undefined));
@@ -130,9 +123,11 @@ export function createMacroTools({ chat, macros, allowed, protection, jobs = nul
     const wrong = macroError(body);
     if (wrong) return { error: wrong, detail: 'Fields as the tool lists them; command for kind command, text for kind prompt; a prompt macro has no url or switches.' };
     const TAKEN = { error: 'role-taken', detail: 'Another macro runs when the chat settles; nothing was added. The user moves that switch in the macro form.' };
-    // The lock and File protection are off here, which is Unrestricted: an add asks no one. The store checks both again,
-    // and that the chat is still in this project, just before it writes.
-    const saved = await macros.save(found.row.project, randomUUID(), body, undefined, 'agent', still(conversation, found.row.project, true));
+    const minimum = body.settle ? 4 : 2; // an automatic launch also needs schedule consent
+    const title = 'Allow this action? Add macro ' + quote(body.name) + ' in ' + quote(found.record.name) + '. Your chat stays in its current mode.\n' + JSON.stringify(body, null, 2);
+    if (tier() < minimum && title.length > TOO_LONG) return { error: 'request-refused', detail: 'This change is too long to review in chat. Review and apply it in the macro form.' };
+    if (!await ask(conversation, title, signal, minimum, 'edit')) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    const saved = await macros.save(found.row.project, randomUUID(), body, undefined, 'agent', still(conversation, found.row.project));
     if (saved.error === 'role-taken') return TAKEN;
     return saved.error ? failed(saved) : { action: 'added', macro: saved.macro };
   }
@@ -156,11 +151,10 @@ export function createMacroTools({ chat, macros, allowed, protection, jobs = nul
       + (place.folder && place.folder !== place.cwd ? ', with the project folder ' + quote(place.folder) + ' (P9_PROJECT_FOLDER)' : '') + '.'
       + (macro.trusted ? '' : ' It was changed outside P9 since it was last saved in P9.') + '\n' + shown(macro)
       + (inputs?.length ? '\nWith the inputs: ' + inputs.map(quote).join(', ') : '');
-    const unasked = chat.loose(conversation); // the claim checks again that it still is
-    if (!unasked && title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; run it from the card' };
-    if (!await ask(conversation, title, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    if (tier() < 3 && title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; run it from the card' };
+    if (!await ask(conversation, title, signal, 3)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // The entry the user saw (its rev): one changed or deleted since, or a chat moved to another project, runs nothing.
-    const started = await macros.run(conversation, id, 'agent', macro.rev, undefined, still(conversation, found.row.project, false, unasked, place), inputs);
+    const started = await macros.run(conversation, id, 'agent', macro.rev, undefined, still(conversation, found.row.project, place), inputs);
     if (['macro-changed', 'unknown-macro', 'chat-changed', 'changed-since-allowed'].includes(started.error)) return CHANGED;
     if (!started.run) return failed(started);
     const until = calledAt + WAIT_MS;
@@ -194,7 +188,7 @@ export function createMacroTools({ chat, macros, allowed, protection, jobs = nul
     const values = inputs ?? (had?.macro === macro.id ? had.inputs : undefined);
     const ready = await mine.prepare({ project, macro: macro.id, rev: macro.rev, ...(values?.length && { inputs: values }), minutes: minutes ?? had?.minutes ?? MINUTES }, conversation);
     if (ready.error) return failed(ready);
-    const folderOf = () => chat.macroLink.projectFolder(project).catch(() => null), folder = await folderOf();
+    const folderOf = () => chat.macroLink.projectFolder(project).catch(() => null), folder = ready.script.folder;
     if (!folder) return { error: 'folder-unavailable', detail: 'The project has no work folder P9 can find, and a scheduled macro runs there.' };
     const body = { ...(id !== undefined && { id }), ...Object.fromEntries(Object.entries(when).filter(([, v]) => v !== undefined)), ...(old && { paused: false }), text: ready.macro.name, script: ready.script };
     const planned = mine.dry(body);
@@ -206,16 +200,15 @@ export function createMacroTools({ chat, macros, allowed, protection, jobs = nul
       + (macro.trusted ? '' : '\nIt was changed outside P9 since it was last saved in P9.')
       + (outside.length ? '\nRuns files outside this macro, which can change without P9 asking you: ' + outside.map(quote).join(', ') : '')
       + '\nCommand: ' + quote(ready.macro.command) + (values?.length ? '\nWith the inputs: ' + values.map((v, i) => { const a = ready.macro.args[i]; return quote(a.label ?? a) + ' ' + quote(v); }).join(', ') : '');
-    const unasked = chat.loose(conversation);
-    if (!unasked && title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; the user schedules it in the Library' };
+    const bypass = tier() === 4;
+    if (!bypass && title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; the user schedules it in the Library' };
     if (!await ask(conversation, title, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // What the user read must still be so; from the last check to the save nothing is awaited.
     const now = await folderOf(), again = old && mine.row(conversation, id), same = (k) => again?.[k] === old[k];
-    if (now !== folder || (old && !['text', 'script', 'every', 'clock'].every(same)) || mine.shut(conversation) || still(conversation, project, false, unasked)())
-      return { error: 'changed-since-allowed', detail: 'The schedule, the chat\'s project or its folder changed after it was allowed, or the chat left Unrestricted; nothing was scheduled. Call again.' };
-    // Approved only by an answer: a chat that turned Unrestricted meanwhile may have been let through with none.
-    return mine.save(body, !unasked && !chat.loose(conversation));
+    if (now !== folder || (old && !['text', 'script', 'every', 'clock'].every(same)) || mine.shut(conversation) || still(conversation, project)())
+      return { error: 'changed-since-allowed', detail: 'The schedule, the chat\'s project or its folder changed after it was allowed. Nothing was scheduled. Call again.' };
+    return mine.save(body, bypass ? 'bypass' : 'owner');
   }
 
-  return { schedule_macro: (args, conversation, signal) => schedule(conversation, args, signal), list_macros: (_args, conversation) => list(conversation), add_macro: (args, conversation) => add(conversation, args), run_macro: (args, conversation, signal) => run(conversation, args, signal) };
+  return { schedule_macro: (args, conversation, signal) => schedule(conversation, args, signal), list_macros: (_args, conversation) => list(conversation), add_macro: (args, conversation, signal) => add(conversation, args, signal), run_macro: (args, conversation, signal) => run(conversation, args, signal) };
 }

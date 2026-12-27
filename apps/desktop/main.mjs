@@ -751,11 +751,11 @@ export async function createDesktop({ state, open } = {}) {
     projectImage: ({ project, path: file }) => uuid(project) && typeof file === 'string' && ['GET', '/files/image?' + new URLSearchParams({ project, path: file })],
     folders: ({ path: dir = '' }) => typeof dir === 'string' && ['GET', '/files/folders?' + new URLSearchParams({ path: dir })], // U4: Unrestricted only
     // chat: a file in that chat's own temp or attachments folder, by its real path (read-only; the daemon checks it is there).
-    read: ({ path: file, chat }) => typeof file === 'string' && (chat === undefined || uuid(chat)) && ['GET', '/files?' + new URLSearchParams({ path: file, ...(chat && { chat }) })],
-    image: ({ path: file, chat }) => typeof file === 'string' && (chat === undefined || uuid(chat)) && ['GET', '/files/image?' + new URLSearchParams({ path: file, ...(chat && { chat }) })],
+    read: ({ path: file, chat, source }) => typeof file === 'string' && (chat === undefined || uuid(chat)) && (source === undefined || uuid(source)) && ['GET', '/files?' + new URLSearchParams({ path: file, ...(chat && { chat }), ...(source && { source }) })],
+    image: ({ path: file, chat, source }) => typeof file === 'string' && (chat === undefined || uuid(chat)) && (source === undefined || uuid(source)) && ['GET', '/files/image?' + new URLSearchParams({ path: file, ...(chat && { chat }), ...(source && { source }) })],
     // The Chat Focus file window's Save (row 23): exactly the guarded PUT /files, which re-checks the path, locked names and the hash.
-    save: ({ path: file, hash, content, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
-      && typeof content === 'string' && Buffer.byteLength(content) <= 2 * 1024 * 1024 && ['PUT', '/files', { path: file, hash, content }],
+    save: ({ path: file, hash, content, source, ...rest }) => !Object.keys(rest).length && (source === undefined || uuid(source)) && typeof file === 'string' && file.length <= 1000 && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
+      && typeof content === 'string' && Buffer.byteLength(content) <= 2 * 1024 * 1024 && ['PUT', '/files', { path: file, hash, content, ...(source && { source }) }],
     // The /next Files panel's New file, New folder, rename and delete: exactly Dev Focus's guarded POST /files, PATCH /files and
     // POST /files/remove, which check the path, locked names, links and (for a delete) the hash again.
     fileMake: ({ path: file, folder, ...rest }) => !Object.keys(rest).length && typeof file === 'string' && file.length <= 1000 && typeof folder === 'boolean'
@@ -1295,15 +1295,17 @@ export async function createDesktop({ state, open } = {}) {
     setTimeout(reopenDev);
     return { ok: true };
   });
-  // Unrestricted mode (v0.1.6 U2/U4): dev-folder.mjs. Any failure reads as off, and off drops this place's "Don't ask again".
-  const looseNow = () => unrestricted(p => daemonRequest(state, 'GET', p), () => trust(false));
-  // "Don't ask again" on Trust this folder? (U2, review 2 L4): per place (this computer or the server's host), honoured only
-  // while Unrestricted mode is on, and dropped by the first check that finds the mode off there (dev-folder.mjs).
-  // ponytail: no Settings switch to clear it; turning the mode off and opening a folder, or deleting p9-trust.json, does.
+  const looseNow = () => unrestricted(p => daemonRequest(state, 'GET', p), () => {});
+  // Preserve an existing Dev Focus skip for this machine or remote. General file protection is independent.
   const trustFile = path.join(app.getPath('userData'), 'p9-trust.json'), trustPlace = () => serverHost ?? 'local';
   const trustText = () => readFile(trustFile, 'utf8').catch(() => '');
   const trustAll = async () => trusted(await trustText(), trustPlace());
   const trust = async on => { const next = setTrust(await trustText(), trustPlace(), on); if (next) await writeFile(trustFile, next, { mode: 0o600 }).catch(() => {}); };
+  ipcMain.handle('p9:dev-folder-trust', async (event, ...args) => {
+    if (!fromPage(event) || !(args.length === 0 || args.length === 1 && args[0] === false)) throw new Error('ipc-sender-refused');
+    if (args.length) await trust(false);
+    return { skipped: await trustAll() };
+  });
   // Dev Focus's Open Folder (threat model rows 41/50): dev-folder.mjs's openFolder; the editor page opens again after the reply,
   // so the reply is not sent to the page being replaced.
   const folderSide = {
@@ -1408,7 +1410,7 @@ export async function createDesktop({ state, open } = {}) {
     // The loaded page picks a new chat's folder ('chat' and the empty chat's ID), a project's (no argument) and, with another kind, a git
     // folder, a skill's or a settings file (/next's Settings, Bento page).
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== PAGE_URL
-        || args.length !== (args[0] === 'chat' ? 2 : args.length && 1) || (args.length && !Object.hasOwn(PICKS, args[0])) || (args[0] === 'chat' && !/^[0-9a-f-]{36}$/.test(args[1]))) throw new Error('ipc-sender-refused');
+        || args.length !== (['chat', 'repo'].includes(args[0]) ? 2 : args.length && 1) || (args.length && !Object.hasOwn(PICKS, args[0])) || (['chat', 'repo'].includes(args[0]) && !/^[0-9a-f-]{36}$/.test(args[1]))) throw new Error('ipc-sender-refused');
     if (!state) return null;
     // Server mode: this machine's dialog cannot browse the server. Setup's picks act as Cancel; a new chat's folder is
     // picked in the page from the server's own folder list (v0.1.6 U4), so main only says so.
@@ -1419,8 +1421,9 @@ export async function createDesktop({ state, open } = {}) {
     const pick = await dialog.showOpenDialog(window, { title, buttonLabel, properties: [kind], defaultPath: root });
     if (pick.canceled || !pick.filePaths[0]) return undefined;
     // Inside: relative to the workspace; outside: in Unrestricted mode, never for Setup's picks; else only for a new chat ('chat'), once the user allows it (dev-folder.mjs).
-    return chatFolder(root, await realpath(pick.filePaths[0]).catch(() => null), path.sep, !chatLike, looseNow,
-      args[0] === 'chat' ? real => allowFolder({ request: (...a) => daemonRequest(state, ...a), failedReply, ask: async options => dialog.showMessageBox(window, options) }, real, args[1]) : undefined);
+    const chatPick = ['chat', 'repo'].includes(args[0]);
+    return chatFolder(root, await realpath(pick.filePaths[0]).catch(() => null), path.sep, !chatLike, chatPick ? () => false : looseNow,
+      chatPick ? real => allowFolder({ request: (...a) => daemonRequest(state, ...a), failedReply, ask: async options => dialog.showMessageBox(window, options) }, real, args[1], args[0] === 'repo' ? 'repo' : 'work') : undefined);
   });
   // A folder dropped on a chat (preload droppedFolder): one path string, checked by dropped-folder.mjs; refused in Server mode.
   ipcMain.handle('p9:dropped-folder', async (event, ...args) => {

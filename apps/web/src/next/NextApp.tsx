@@ -188,6 +188,7 @@ import { ChatSearch, type SearchHit } from "./chat-search"
 import { useWelcome } from "./welcome"
 import { focusOn, settings, zoomNow, zoomTo, type Focus, type Runners, type SettingsAt } from "./settings-core"
 const SettingsWindow = lazy(() => import("./settings"), "SettingsWindow")
+const SafetyUpdateNote = lazy(() => import("./settings"), "SafetyUpdateNote")
 import { tellMode } from "./session-mode"
 import { oldFileDraft, readKept, writeKept } from "./kept-drafts.mjs"
 const ChatPet = lazy(() => import("./pets"))
@@ -1648,10 +1649,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setInputsAsk({ macro, done: (v) => { setInputsAsk(null); done(v) } }))), [store])
   React.useEffect(() => pane ? undefined : (store as { onOpenPreview?: (fn: (m: { id: string; url: string; name: string }, chat: string) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
   const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
-  React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb) => new Promise((done) => setServerFolders({
+  React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string, authorize?: import("./remote-folders").FolderAuthorize) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb, authorize) => new Promise((done) => setServerFolders({
     // A phone asks its own listener's routes, the ones the window's bridge asks for it.
     ask: (kind, path) => isPhone ? phoneRequest("GET", `/files/${kind}?` + new URLSearchParams({ path })) : (window as any).p9.mission(kind, { path }),
-    title: title ?? (isPhone ? "Start chat in" : undefined), verb,
+    title: title ?? (isPhone ? "Start chat in" : undefined), verb, authorize,
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {
@@ -4435,7 +4436,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} from={{ cmds, snap, store, project: pickedProject(), chats, all: withPast, newChat: newAgentChat, openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) } }} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow lib={lib} closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
-          follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
           runners={runners}
           reloadProfiles={() => (store as { reloadProfiles?: () => unknown }).reloadProfiles?.()}
           stop={(store as { stopAll?: () => void }).stopAll} /></React.Suspense>}
@@ -4460,6 +4460,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       </header>}
       {!pane && liveAway && <div data-slot="offline-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">Offline: showing stale data</div>}
       {!pane && liveMemory && <div data-slot="memory-banner" role="status" className="shrink-0 border-y border-(--status-amber-line) bg-(--status-amber-bg) px-4 py-1.5 text-sm font-semibold text-(--status-amber)">{liveMemory}</div>}
+
+      {isLive && !pane && <React.Suspense fallback={null}><SafetyUpdateNote /></React.Suspense>}
 
       {/* Main body: Desktop uses shadcn ResizablePanelGroup; <48rem uses phone drawers */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">

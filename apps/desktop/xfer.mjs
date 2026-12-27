@@ -134,35 +134,46 @@ export const isFull = (folder) => path.posix.isAbsolute(folder) || path.win32.is
 // pick-folder, the window's remote folder picker opens, and the plan is made again with to, the folder picked there (a full
 // path, or a remote workspace folder, '' its top). The files go by the same rules as a workspace chat's; their paths are
 // relative to the two folders (roots).
-const LOCKED_THERE = 'The remote has the agent lock or File protection on, so it takes a chat only into a folder in its workspace.';
-export async function planFolder({ local, host, folder, to, userData, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir() }) {
-  const outside = isFull(folder), here = outside ? { root: folder, folder: '' } : { folder };
-  const laptop = await tagSide('local', daemonRequest(local, 'POST', '/xfer/manifest', here, undefined, LONG));
-  if (laptop.status !== 200) return { error: laptop.body.error, message: laptop.body.message ?? 'This computer could not list ' + (folder || 'the workspace') + ' (' + laptop.body.error + ').' };
+export async function planFolder({ local, host, folder, to, chat, confirmFolders = async () => false, userData, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir() }) {
+  const outside = isFull(folder);
+  const here = outside ? { root: folder, folder: '' } : { folder };
+  const laptopCall = (method, route, body) => tagSide('local', daemonRequest(local, method, route, body, undefined, LONG));
+  const localReview = outside ? await laptopCall('POST', '/xfer/root', { root: folder, chat }) : null;
+  if (localReview && localReview.status !== 200)
+    return { error: localReview.body?.error, message: 'Choose an existing folder on this computer.' };
+  const localManifest = () => laptopCall('POST', '/xfer/manifest', here);
+  const workspaceManifest = outside ? null : await localManifest();
   let link;
   try { link = await open({ local, host, ssh, runtime }); }
   catch (error) { return { error: 'unreachable', message: 'Could not reach the remote (' + error.message + ').' }; }
   try {
-    if (outside && to === undefined) {
-      const same = await link.serverCall('GET', '/files/folders?' + new URLSearchParams({ path: folder }));
-      if (same.status !== 200) return { error: 'pick-folder', locked: same.body?.error === 'unrestricted-only', message: same.body?.error === 'unrestricted-only' ? LOCKED_THERE + ' Pick one there, or turn both off on the remote.'
-        : same.status === 404 ? 'The remote has no folder ' + folder + '. Pick where the chat goes there.'
-        : same.body?.error === 'private-folder' ? 'On the remote, ' + folder + ' holds P9\'s own files. Pick where the chat goes there.'
-        : 'The remote cannot use ' + folder + ' (' + (same.body?.error ?? same.status) + '). Pick where the chat goes there.' };
-      to = same.body.path;
+    let there = { folder };
+    if (outside) {
+      there = { root: to ?? folder, folder: '' };
+      const remoteReview = isFull(there.root) ? await link.serverCall('POST', '/xfer/root', { root: there.root, chat }) : null;
+      if (remoteReview && remoteReview.status !== 200)
+        return { error: to === undefined ? 'pick-folder' : remoteReview.body.error, message: 'Choose an existing folder on the remote.' };
+      const view = chat ? await laptopCall('GET', '/chat/' + chat + '/move') : null;
+      const bypass = view?.body?.folder === folder && view.body.bypassFolderReview === true;
+      if (!bypass && !await confirmFolders(localReview.body, remoteReview?.body, there.root)) return { error: 'cancelled' };
+      here.root = localReview.body.folder;
+      here.ticket = localReview.body.ticket;
+      if (remoteReview) {
+        there.root = remoteReview.body.folder;
+        there.ticket = remoteReview.body.ticket;
+      }
+      to = there.root;
     }
-    const there = outside ? { root: to, folder: '' } : { folder };
+    const laptop = workspaceManifest ?? await localManifest();
+    if (laptop.status !== 200) return { error: laptop.body.error, message: laptop.body.message ?? 'This computer could not list ' + (folder || 'the workspace') + '.' };
     const server = await link.serverCall('POST', '/xfer/manifest', there);
-    if (outside && server.status !== 200) return { error: server.body.error === 'unrestricted-only' ? 'outside-locked' : server.body.error,
-      message: server.body.error === 'unrestricted-only' ? LOCKED_THERE + ' Pick a workspace folder, or turn both off on the remote.'
-        : server.body.error === 'folder-missing' ? 'The remote has no folder ' + (to || 'workspace') + '.' : 'The remote could not list ' + (to || 'its workspace') + ' (' + server.body.error + ').' };
-    if (server.status === 409 && server.body.error === 'folder-missing') server.body = { files: [], skipped: {}, truncated: false, syncthing: [] };
-    else if (server.status !== 200) return { error: server.body.error, message: 'The remote could not list ' + (folder || 'its workspace') + ' (' + server.body.error + ').' };
+    if (server.status === 409 && server.body.error === 'folder-missing' && !outside) server.body = { files: [], skipped: {}, truncated: false, syncthing: [] };
+    else if (server.status !== 200) return { error: server.body.error, message: server.body.message ?? 'The remote could not list ' + (to || folder || 'its workspace') + '.' };
     const pair = outside ? folder + '\0' + to : undefined, record = await readRecord(userData, host, pair);
     // Nothing recorded under this folder yet: a first send for it.
     const entries = Object.entries(record ?? {}).filter(([name]) => outside || !folder || name.startsWith(folder + '/'));
     const p = plan(laptop.body, server.body, entries.length ? Object.fromEntries(entries) : null, folder);
-    return { plan: outside ? { ...p, roots: { laptop: folder, server: to }, pair } : p };
+    return { plan: outside ? { ...p, roots: { laptop: here.root, server: to }, tickets: { laptop: here.ticket, server: there.ticket }, chat, pair } : p };
   } finally { await link.tunnel.close().catch(() => {}); }
 }
 
@@ -217,9 +228,10 @@ export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh
   try { link = await open({ local, host, ssh, runtime }); }
   catch (error) { return { error: 'unreachable', message: 'Could not reach the remote (' + error.message + '). Nothing was sent.' }; }
   // U4: each side's folder goes with its file reads and commits (planFolder roots); a workspace plan has none.
-  const rooted = (call, root) => root === undefined ? call : (method, route, body) => call(method, route.startsWith('/xfer/file?') ? route + '&root=' + encodeURIComponent(root) : route,
-    route.endsWith('/commit') ? { ...body, root } : body);
-  const laptopCall = rooted(link.laptopCall, p.roots?.laptop), serverCall = rooted(link.serverCall, p.roots?.server);
+  const rooted = (call, root, ticket) => root === undefined ? call : (method, route, body) =>
+    call(method, route.startsWith('/xfer/file?') ? route + '&' + new URLSearchParams({ root, ...(ticket && { ticket }) }) : route,
+      route.endsWith('/commit') ? { ...body, root, ticket } : body);
+  const laptopCall = rooted(link.laptopCall, p.roots?.laptop, p.tickets?.laptop), serverCall = rooted(link.serverCall, p.roots?.server, p.tickets?.server);
   const record = { ...(await readRecord(userData, host, p.pair) ?? {}) };
   const result = { sent: [], received: [], deletedOnServer: [], deletedHere: [], recovery: { server: [], laptop: [] }, changed: [] };
   try {

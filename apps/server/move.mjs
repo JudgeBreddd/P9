@@ -74,13 +74,14 @@ const AGENT = { claude: 'Claude Code', codex: 'Codex' };
 const relative = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !value.includes('\0') && !path.isAbsolute(value)
   && value.split(/[\\/]/).every((part) => part && part !== '.' && part !== '..');
 
-export function createMove({ db, ledger, chatNotes, workspace, ownership, row, emit, stopConversation, recovered, loose = () => false, idleDone = () => undefined, owed = () => false }) {
+export function createMove({ db, ledger, chatNotes, workspace, ownership, row, emit, stopConversation, recovered, outsideFolder = async () => null, bypassMode = () => false, idleDone = () => undefined, owed = () => false }) {
   const moves = ownership && path.join(ownership, 'moves');
   const staged = (name) => path.join(moves, name);
   // An Unrestricted-mode chat's folder is absolute (v0.1.6 U4); resolve keeps it as is.
   const cwdOf = (conversation) => path.resolve(workspace, conversation.folder ?? '');
   const unfreeze = (id) => db.prepare("UPDATE conversations SET state = 'stopped' WHERE id = ? AND state = 'moving'").run(id).changes > 0;
-  const appending = new Set();
+  const appending = new Set(), folderReviews = new Map();
+  const FOLDER_REVIEW_MS = 30 * 60000;
   // The move a chat is in, kept until it settles: { move, to: { machineId, name } or null (the desktop's own mover) }.
   const getPref = db.prepare('SELECT value FROM prefs WHERE key = ?'), dropPref = db.prepare('DELETE FROM prefs WHERE key = ?');
   const setPref = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
@@ -182,7 +183,8 @@ export function createMove({ db, ledger, chatNotes, workspace, ownership, row, e
       const why = await stays(conversation);
       if (why) return { status: 200, state: conversation.state, no: why.message ?? why.error };
       const events = db.prepare('SELECT COALESCE(SUM(length(CAST(data AS BLOB)) + 60), 0) AS n FROM events WHERE conversation = ?').get(id).n;
-      return { status: 200, state: conversation.state, bytes: events + (await stat(await transcriptOf(conversation.session, conversation.provider))).size };
+      return { status: 200, state: conversation.state, bytes: events + (await stat(await transcriptOf(conversation.session, conversation.provider))).size,
+        ...(path.isAbsolute(conversation.folder ?? '') && { folder: conversation.folder, bypassFolderReview: bypassMode(id) }) };
     },
     // to: the linked machine a page carries the chat to. None: the desktop's own mover, over ssh.
     async sendAway(id, { to } = {}) {
@@ -237,7 +239,7 @@ export function createMove({ db, ledger, chatNotes, workspace, ownership, row, e
           if (row(id)?.state !== 'moving') await rm(staged(id + '.events'), { force: true });
           return refused(409, 'not-moving');
         }
-        return { status: 200, move, provider: conversation.provider, ...(note && { note }), ...(notes && { notes }), ...(rollout && { rollout }), session: conversation.session, title: conversation.title, folder: conversation.folder, created: conversation.created, from: cwdOf(conversation), parts, ...files };
+        return { status: 200, move, provider: conversation.provider, ...(note && { note }), ...(notes && { notes }), ...(rollout && { rollout }), session: conversation.session, title: conversation.title, folder: conversation.folder, created: conversation.created, from: cwdOf(conversation), parts, ...files, ...(bypassMode(id) && { bypassFolderReview: true }) };
       } catch (error) { if (given()) return refused(409, 'not-moving'); console.error(JSON.stringify({ event: 'P9_MOVE_STAGE_FAILED', code: error.code })); return refused(500, 'move-stage-failed'); }
     },
     // One piece of a frozen chat's transcript or history, base64.
@@ -322,7 +324,7 @@ export function createMove({ db, ledger, chatNotes, workspace, ownership, row, e
       return { status: 200, cancelled: true, ...(move && { dead: true }) };
     },
     sweep,
-    async land(id, body) {
+    async land(id, body, device = '', transferApproved = async () => false) {
       const part = (value) => value && Number.isSafeInteger(value.bytes) && value.bytes >= 0 && value.bytes <= MAX_PART && HASH.test(value.sha256);
       // Codex (item 10): a provider of the two, and its rollout's day folder and name, which must name this session.
       const provider = body?.provider ?? 'claude';
@@ -338,14 +340,28 @@ export function createMove({ db, ledger, chatNotes, workspace, ownership, row, e
       if (here) return taken(here);
       if (dead(body.move)) return refused(409, 'move-ended');
       if (db.prepare('SELECT 1 FROM conversations WHERE session = ?').get(body.session)) return refused(409, 'session-here');
-      // U4: a full path lands the chat outside the workspace, only as a chat may start there (Unrestricted mode; chat.mjs
-      // folderCheck: a real folder, no link, not P9's own). Its files are named from that folder, not the workspace.
-      let base = workspace, folder = body.folder;
+      // The owner carrying a move confirms a destination directory identity. The receipt stays here,
+      // and is tied to the authenticated surface and this exact chat and move.
+      let base = workspace, folder = body.folder, outside = null;
       if (path.isAbsolute(folder)) {
-        if (!loose()) return refused(409, 'outside-locked', { folder });
         const real = await realpath(folder).catch(() => null);
-        if (!real || !await listDirectory(real, '').then(() => true, () => false)) return refused(409, 'folder-missing', { folder });
-        base = folder = real;
+        outside = real && await outsideFolder(real);
+        if (!outside) return refused(409, 'folder-missing', { folder });
+        base = folder = outside.folder;
+        const key = JSON.stringify([device, id, body.move]);
+        if (body.folderReview === true) {
+          if (!ID.test(body.move ?? '')) return refused(400, 'request-refused');
+          const now = Date.now();
+          for (const [each, saved] of folderReviews) if (saved.until <= now) folderReviews.delete(each);
+          const token = randomUUID();
+          stillAuthorized();
+          folderReviews.set(key, { ...outside, token, until: now + FOLDER_REVIEW_MS });
+          const approved = !device && body.transferTicket && await transferApproved(folder, body.transferTicket, id);
+          return { status: 200, folder, wide: outside.wide, machine: os.hostname(), token, ...(approved && { approved: true }) };
+        }
+        const saved = folderReviews.get(key);
+        if (!saved || saved.token !== body.folderToken || saved.until <= Date.now() || saved.folder !== folder || saved.identity !== outside.identity)
+          return refused(409, 'folder-confirmation-required', { folder });
       } else if (!await listDirectory(workspace, folder).then(() => true, () => false)) return refused(409, 'folder-missing', { folder });
       const files = Object.fromEntries(KINDS.map((kind) => [kind, staged('in-' + id + '.' + kind)]));
       if (body.check !== true) for (const kind of KINDS) {
@@ -381,6 +397,7 @@ export function createMove({ db, ledger, chatNotes, workspace, ownership, row, e
       // The transcript goes where Claude Code keeps this folder's sessions, a rollout in the same day folder Codex had it in.
       // One already here for this session is never replaced.
       const existing = await transcriptOf(body.session, provider);
+      if (outside && (await outsideFolder(folder))?.identity !== outside.identity) return refused(409, 'folder-confirmation-required', { folder });
       stillAuthorized();
       if (existing && await sha256(existing) !== body.parts.transcript.sha256) return refused(409, 'session-here');
       const target = provider === 'codex' ? path.join(codexSessions(), ...body.rollout.split('/')) : path.join(projects(), projectFolder(cwd), body.session + '.jsonl');
@@ -406,6 +423,7 @@ export function createMove({ db, ledger, chatNotes, workspace, ownership, row, e
         for (const event of events) insert.run(id, event.type, JSON.stringify(event.data), event.at);
         if (body.note) ledger.setQuickNote(id, body.note);
         if (body.move) setPref.run('move-landed:' + id, body.move);
+        if (outside) setPref.run('outside:' + id, JSON.stringify(outside));
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       if (body.notes) chatNotes.land(id, body.notes);

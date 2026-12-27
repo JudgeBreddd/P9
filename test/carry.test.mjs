@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFile, copyFile, readFile, readdir, truncate, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readFile, readdir, truncate, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from '@playwright/test';
@@ -63,6 +63,34 @@ async function pair(t) {
   return { browser, here, there, move, keep, live };
 }
 const LOST = { status: 503, body: { error: 'daemon-unavailable', unsure: true } };
+
+test('a moved chat keeps only the approved destination folder', { skip, timeout: 60000 }, async (t) => {
+  const { here, there, move, live } = await pair(t);
+  const folder = path.join(here.directory, 'shared');
+  await mkdir(folder);
+  const empty = (await here.desk('/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const preview = await here.desk('/chat-folder', 'POST', { path: folder, chat: empty, check: true });
+  assert.equal(preview.status, 200, preview.text);
+  const grant = await here.desk('/chat-folder', 'POST', { path: folder, chat: empty, token: preview.body.token });
+  assert.equal(grant.status, 200, grant.text);
+  const made = await here.desk('/chat', 'POST', { provider: 'claude', folder, replaces: empty });
+  assert.equal(made.status, 201, made.text);
+  const id = made.body.conversation;
+  await turn(here, id, 'hello');
+  assert.equal((await move(id, { confirmFolder: async () => false })).kept, true);
+  assert.equal(await live(id), 1);
+  assert.equal(await listed(there, id), undefined);
+
+  const moved = await move(id, { confirmFolder: async (target) => {
+    assert.equal(target.folder, folder);
+    return true;
+  } });
+  assert.deepEqual(moved, { moved: true });
+  assert.equal(await live(id), 1);
+  assert.equal((await listed(there, id)).folder, folder);
+  await turn(there, id, 'recall');
+});
+
 
 test('a phone carries a chat to another machine though every first answer is lost, and it goes on there', { skip, timeout: 120000 }, async (t) => {
   const { here, there, move, live } = await pair(t);

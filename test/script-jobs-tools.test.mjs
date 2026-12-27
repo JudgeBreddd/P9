@@ -89,7 +89,7 @@ test('a macro job over the routes: saved with a clock time, refused when it does
 test('schedule_macro asks with the whole macro, its times and folder; every change and resume asks again; no other chat reaches it', { timeout: 180000 }, async (t) => {
   const instance = await start(t), { project, macro } = await site(instance);
   const m = await macro({ command: '#!/usr/bin/env bash\nbash ~/p9/thing.sh "$1"\necho "the end"', args: ['Where'] });
-  const { conversation, tool, cursor } = await agent(t, instance, { project }), other = await agent(t, instance, { project });
+  const { conversation, tool, cursor } = await agent(t, instance, { project, mode: 'Auto' }), other = await agent(t, instance, { project });
   let from = cursor;
   // Calls the tool, answers the ask it raises, and gives back both.
   const asked = async (args, optionId, during) => {
@@ -154,16 +154,12 @@ test('schedule_macro asks with the whole macro, its times and folder; every chan
   const far = (await call(instance, '/projects', 'POST', { name: 'Far', work: { kind: 'new', parent: '', name: 'far' } })).body.project.id, theirs = randomUUID();
   assert.equal((await call(instance, `/projects/${far}/macros/${theirs}`, 'PUT', { name: 'Theirs', kind: 'command', command: 'date' })).status, 200);
   assert.equal((await tool('schedule_macro', { macro: theirs, clock })).error, 'unknown-macro');
-  // Unrestricted asks no one, and what it sets is approved by no one.
-  await call(instance, '/file-protection', 'POST', { on: false });
+  // Bypass is a chat mode. Its durable consent survives File protection and the end of the turn.
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mode', mode: 'Bypass permissions' });
+  await until(instance, (e) => e.conversation === conversation && e.type === 'turn-end', from);
   const free = await tool('schedule_macro', { id, minutes: 7 });
-  assert.deepEqual([free.action, free.script.approved, free.script.minutes], ['changed', false, 7], JSON.stringify(free));
-  await call(instance, '/file-protection', 'POST', { on: true });
-  const waiting = (await call(instance, `/jobs/${id}/runs`)).body;
-  assert.equal(waiting.ask, 'not-approved', JSON.stringify(waiting));
-  // The user's approval: the macro as shown, saved.
-  const ok = await call(instance, '/jobs', 'POST', { id, paused: false, script: { project, macro: m.id, rev: waiting.now.rev, inputs: ['a "b"'], minutes: 7 } });
-  assert.deepEqual([ok.body.script.approved, ok.body.script.by], [true, conversation], JSON.stringify(ok.body));
+  assert.deepEqual([free.action, free.script.approved, free.script.consent, free.script.minutes], ['changed', true, 'bypass', 7], JSON.stringify(free));
+  assert.equal((await jobs(instance))[0].script.by, conversation);
   assert.equal((await call(instance, `/jobs/${id}/runs`)).body.ask, undefined);
   assert.equal((await tool('remove_schedule', { id })).action, 'removed');
   assert.deepEqual(await jobs(instance), []);

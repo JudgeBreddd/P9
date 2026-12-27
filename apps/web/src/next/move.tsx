@@ -33,7 +33,7 @@ type Refused = { message?: string; error?: string; setting?: string }
 type Ran = Refused & { sent?: number; received?: number; deletedOnServer?: number; deletedHere?: number; kept?: number }
 type Progress = { id: string; sent: number; total: number }
 type Bridge = {
-  xferPlan?: (folder: string, to?: string) => Promise<Plan>
+  xferPlan?: (folder: string, to?: string, chat?: string) => Promise<Plan>
   xferRun?: (id: string, choice: string | null, deleteToo: boolean) => Promise<Ran>
   onXfer?: (fn: (p: Progress) => void) => void
   xferFolders?: FolderAsk
@@ -97,19 +97,21 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   }
   // Main's plan for a folder. U4: a folder outside the workspace that the remote does not have (or may not use): pick where
   // it lands there, then plan again (again: what shows while it does). null: the pick was cancelled, nothing frozen, nothing sent.
-  const plan = async (folder: string, title: string, again?: () => void): Promise<Plan | null> => {
-    const p = await p9.xferPlan!(folder).catch(failed)
+  const plan = async (folder: string, title: string, again?: () => void, chat?: string): Promise<Plan | null> => {
+    const p = await p9.xferPlan!(folder, undefined, chat).catch(failed)
+    if (p.error === 'cancelled') return null
     if (p.error !== "pick-folder" || !p9.xferFolders) return p
     setXfer(null)
     const to = await pickRemote({ ask: p9.xferFolders, title, note: p.message, verb: "Lands in" })
     if (to === undefined) return null
     again?.()
-    return p9.xferPlan!(folder, to).catch(failed)
+    const picked = await p9.xferPlan!(folder, to, chat).catch(failed)
+    return picked.error === 'cancelled' ? null : picked
   }
   const sendAway = async (id: string, folder: string) => {
     let files: [string, string | null, boolean] | [] = []
     if (p9.xferPlan) {
-      const p = await plan(folder, "Choose where the chat goes on the remote")
+      const p = await plan(folder, "Choose where the chat goes on the remote", undefined, id)
       if (!p) return
       if (p.error) return store.moveNote(id, "Not sent to the remote: " + (p.message || p.error))
       if (!p.syncthing.laptop.length && !p.syncthing.server.length) {

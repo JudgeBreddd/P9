@@ -3,6 +3,7 @@
 // saves when it is left, and the daemon's checks are the rules (its refusal shows under the row).
 import * as React from "react"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Row } from "./settings"
@@ -23,18 +24,25 @@ const TIPS: Record<string, string> = {
   notes_roots: "Named folders of .md notes (for the notes a Bento section shows, by that name).",
 }
 type Files = Record<string, unknown>
-type Answer = { status: number; body?: { settings?: Files; detail?: string; error?: string } }
+type Answer = { status: number; body?: { settings?: Files; detail?: string; error?: string; folders?: string[]; machine?: string; grant?: string } }
 const why = (r: Answer) => "Not saved: " + (r.body?.detail || (WIZ_ERR as Record<string, string[]>)[r.body?.error ?? ""]?.[0] || r.body?.error || r.status)
 
 export default function BentoPage() {
   // undefined: still asking; null: P9 did not answer.
   const [files, setFiles] = React.useState<Files | null | undefined>(undefined)
   const [errs, setErrs] = React.useState<Record<string, string>>({})
+  const [review, setReview] = React.useState<{ key: string; value: unknown; folders: string[]; machine: string; grant: string } | null>(null)
+  const [reset, setReset] = React.useState(0)
   React.useEffect(() => {
     ownCall("missionFiles").then((r: Answer) => setFiles(r?.status === 200 ? r.body?.settings ?? {} : null), () => setFiles(null))
   }, [])
-  const put = async (k: string, v: unknown) => {
-    const r: Answer = await ownCall("saveMissionFiles", { [k]: v }).catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
+  const put = async (k: string, v: unknown, confirmed?: string) => {
+    const r: Answer = await ownCall("saveMissionFiles", { [k]: v, ...(confirmed && { _confirm: confirmed }) })
+      .catch(() => ({ status: 503, body: { error: "daemon-unavailable" } }))
+    if (r.body?.error === "folder-confirmation-required" && r.body.folders && r.body.machine && r.body.grant) {
+      setReview({ key: k, value: v, folders: r.body.folders, machine: r.body.machine, grant: r.body.grant })
+      return
+    }
     if (r.status === 200) { setFiles(r.body?.settings ?? {}); setErrs((e) => ({ ...e, [k]: "" })) } else setErrs((e) => ({ ...e, [k]: why(r) }))
   }
   const pick = async (k: string, kind: string) => {
@@ -53,7 +61,7 @@ export default function BentoPage() {
         return (
           <Row key={k} title={name} note={errs[k] || TIPS[k]} bad={!!errs[k]}>
             {k === "notes_roots"
-              ? <Textarea key={shown} aria-label={name} aria-invalid={!!errs[k] || undefined} rows={2} maxLength={8000} spellCheck={false} className="w-72 font-mono text-xs"
+              ? <Textarea key={shown + reset} aria-label={name} aria-invalid={!!errs[k] || undefined} rows={2} maxLength={8000} spellCheck={false} className="w-72 font-mono text-xs"
                   defaultValue={shown} onBlur={(e) => leave(e.target.value)} />
               : <Input key={shown} aria-label={name} aria-invalid={!!errs[k] || undefined} title={shown} maxLength={400} autoComplete="off" spellCheck={false} className="w-72 font-mono text-xs"
                   defaultValue={shown} onBlur={(e) => leave(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }} />}
@@ -62,6 +70,16 @@ export default function BentoPage() {
           </Row>
         )
       })}
+      {review && <Dialog open onOpenChange={(open) => { if (!open) { setReview(null); setReset((n) => n + 1) } }}>
+        <DialogContent className="border-destructive">
+          <DialogTitle className="text-destructive">Open all of {review.folders.join(", ")} on {review.machine}?</DialogTitle>
+          <DialogDescription>Bento can list notes and make changes throughout these folders. P9 file views hide protected files.</DialogDescription>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setReview(null); setReset((n) => n + 1) }}>Cancel</Button>
+            <Button variant="destructive" onClick={() => { setReview(null); void put(review.key, review.value, review.grant) }}>Open folders</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>}
       <p className="py-2 text-xs text-muted-foreground">The old file is kept as settings.json.bak.</p>
     </div>
   )

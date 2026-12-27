@@ -10,7 +10,12 @@ import { start, call, until, agent } from './delegate-helpers.mjs';
 // One folder outside the workspace that the user allowed for one chat (threat model row 24), both restrictions on.
 const win = process.platform === 'win32';
 // The yes for the empty chat, chat; without one, the check before the question.
-const allow = (instance, folder, chat) => call(instance, '/chat-folder', 'POST', { path: folder, ...(chat ? { chat } : { check: true }) });
+const preview = (instance, folder, chat) => call(instance, '/chat-folder', 'POST', { path: folder, chat, check: true });
+const confirm = (instance, folder, chat, token) => call(instance, '/chat-folder', 'POST', { path: folder, chat, token });
+const allow = async (instance, folder, chat) => {
+  const checked = await preview(instance, folder, chat);
+  return checked.status === 200 ? confirm(instance, folder, chat, checked.body.token) : checked;
+};
 const make = (instance, folder, more) => call(instance, '/chat', 'POST', { provider: 'claude', folder, ...more });
 const refusal = { status: 400, error: 'folder-unavailable' };
 const no = async (made, why) => { const got = await made; assert.deepEqual({ status: got.status, error: got.body.error }, refusal, why); };
@@ -28,11 +33,13 @@ const turn = async (instance, id) => {
 const outsides = (instance) => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try { return db.prepare("SELECT key FROM prefs WHERE key LIKE 'outside:%'").all().map((r) => r.key.slice(8)); } finally { db.close(); } };
 const folders = async (instance, ...names) => { const out = []; for (const n of names) { const f = path.join(instance.directory, n); await mkdir(f, { recursive: true }); out.push(await realpath(f)); } return out; };
 
-test('chat folder: refused without a yes; the yes is for one chat, in exactly that folder; home, the workspace and P9\'s own never', { timeout: 60000 }, async (t) => {
+test('chat folder: refused without a yes; the yes is for one chat, in exactly that folder; wide folders are marked and private paths refused', { timeout: 60000 }, async (t) => {
   const instance = await start(t), dir = instance.directory, [one, inner, two] = await folders(instance, 'one', 'one/inner', 'two');
   const chat = await blank(instance), other = await blank(instance), replaces = chat;
   await no(make(instance, one, { replaces }), 'no yes yet');
-  assert.deepEqual((await allow(instance, one)).body, { folder: one });
+  const checked = await preview(instance, one, chat);
+  assert.equal(checked.body.folder, one);
+  assert.equal(checked.body.wide, false);
   await no(make(instance, one, { replaces }), 'the check allows nothing');
   assert.equal((await allow(instance, one, chat)).status, 200);
   await no(make(instance, two, { replaces }), 'another folder'); await no(make(instance, inner, { replaces }), 'a folder inside it');
@@ -43,10 +50,15 @@ test('chat folder: refused without a yes; the yes is for one chat, in exactly th
   await no(make(instance, one, { replaces }), 'one yes, one chat');
   assert.deepEqual(outsides(instance), [id]);
   const own = path.dirname(ledgerPath(instance));
-  for (const [name, folder] of Object.entries({ home: dir, 'drive root': path.parse(dir).root, workspace: instance.workspace, state: instance.state, recovery: instance.recovery, ownership: own }))
-    for (const to of [undefined, chat]) assert.deepEqual(await allow(instance, folder, to).then((r) => [r.status, r.body.error]), [403, 'root-refused'], name);
-  assert.equal((await allow(instance, path.join(dir, 'missing'))).status, 404);
-  for (const body of [{ path: 'one', chat }, { path: one }, { path: one, chat: 'x' }, { path: one, chat, check: true }, { path: one, chat, extra: 1 }, { path: one, check: false }, { path: 1, chat }, ['x']]) assert.equal((await call(instance, '/chat-folder', 'POST', body)).status, 400, JSON.stringify(body));
+  for (const folder of [dir, path.parse(dir).root, instance.workspace]) {
+    const wide = await preview(instance, folder, other);
+    assert.equal(wide.body.wide, true, JSON.stringify(wide.body));
+  }
+  for (const folder of [instance.state, instance.recovery, own]) {
+    assert.deepEqual(await preview(instance, folder, other).then((r) => [r.status, r.body.error]), [403, 'root-refused'], folder);
+  }
+  assert.equal((await preview(instance, path.join(dir, 'missing'), other)).status, 404);
+  for (const body of [{ path: 'one', chat }, { path: one }, { path: one, chat: 'x' }, { path: one, chat, check: 'yes' }, { path: one, chat, extra: 1 }, { path: one, check: false }, { path: 1, chat }, ['x']]) assert.equal((await call(instance, '/chat-folder', 'POST', body)).status, 400, JSON.stringify(body));
   assert.equal((await call(instance, `/chat/${id}/delete`, 'POST', {})).status, 200);
   assert.deepEqual(outsides(instance), [], 'the yes goes with the chat');
   const sent = await asked(instance, one);
@@ -56,13 +68,15 @@ test('chat folder: refused without a yes; the yes is for one chat, in exactly th
 
 test('chat folder: a folder swapped for a link while the question is open is refused, and so is the folder it leads to', { timeout: 60000 }, async (t) => {
   const instance = await start(t), [one, other] = await folders(instance, 'one', 'other'), chat = await blank(instance);
-  assert.deepEqual((await allow(instance, one)).body, { folder: one });
+  const checked = await preview(instance, one, chat);
+  assert.equal(checked.body.folder, one);
+  assert.equal(checked.body.wide, false);
   await rename(one, one + '-old'); await symlink(other, one, win ? 'junction' : undefined);
-  assert.deepEqual(await allow(instance, one, chat).then((r) => [r.status, r.body.error]), [403, 'root-refused']);
+  assert.deepEqual(await confirm(instance, one, chat, checked.body.token).then((r) => [r.status, r.body.error]), [409, 'folder-changed']);
   await no(make(instance, other, { replaces: chat }), 'the link\'s target'); await no(make(instance, one, { replaces: chat }), 'the link');
 });
 
-test('chat folder: the chat starts there, a fork and the chat that replaces an empty one keep the yes, a used chat\'s replacement and a worker do not', { timeout: 120000 }, async (t) => {
+test('chat folder: the chat starts there, a fork and the chat that replaces an empty one keep the yes, a used chat\'s replacement and a worker needs its own yes', { timeout: 120000 }, async (t) => {
   const instance = await start(t), [one] = await folders(instance, 'one');
   const empty = await yes(make(instance, one, { replaces: await asked(instance, one) }), 'allowed');
   const used = await yes(make(instance, one, { replaces: empty }), 'an empty chat, replaced');
@@ -75,18 +89,19 @@ test('chat folder: the chat starts there, a fork and the chat that replaces an e
   assert.equal(fork.status, 201, JSON.stringify(fork.body));
   assert.ok(outsides(instance).includes(fork.body.conversation), 'the fork has it too');
   assert.equal((await turn(instance, fork.body.conversation)).end.type, 'turn-end');
-  // Its agent's open_chat, with that folder named and with none: a worker never gets the yes.
+  // Each Manual worker approval names the exact work folder.
   const lead = await agent(t, instance, { folder: one, replaces: await asked(instance, one) }), before = outsides(instance).length;
-  await allow(instance, one, lead.conversation); // one still waiting is the user's, not an agent's to take
   for (const more of [{}, { folder: one }]) {
     const from = (await call(instance, '/chat/events?after=0&only=' + lead.conversation)).body.cursor;
     const pending = lead.tool('open_chat', { text: 'hi', key: 'w' + Object.keys(more).length, ...more });
     const { hit } = await until(instance, (e) => e.conversation === lead.conversation && e.data?.request && /start a Claude worker/.test(e.data.toolCall?.title), from);
-    await call(instance, `/chat/${lead.conversation}/answer`, 'POST', { request: hit.data.request, answer: { optionId: 'allow' } }); // yes to the worker is not yes to the folder
+    assert.ok(hit.data.toolCall.title.includes(JSON.stringify(one)));
+    await call(instance, `/chat/${lead.conversation}/answer`, 'POST', { request: hit.data.request, answer: { optionId: 'allow' } });
     const got = await pending;
-    assert.match(JSON.stringify(got), /folder-refused|folder-unavailable/, JSON.stringify(got));
+    assert.ok(got.chat && !got.error, JSON.stringify(got));
+    assert.equal(got.folder, one);
   }
-  assert.equal(outsides(instance).length, before);
+  assert.equal(outsides(instance).length, before + 2);
 });
 
 test('chat folder: the yes outlives a restart, and a folder swapped for a link since is refused at the next start', { timeout: 120000 }, async (t) => {
@@ -104,13 +119,17 @@ test('chat folder: the yes outlives a restart, and a folder swapped for a link s
   assert.equal((await turn(again, id)).end.type, 'turn-end', 'the real folder back: it starts');
 });
 
-test('chat folder: a phone cannot give the yes, nor take one the computer gave for another chat', { timeout: 60000, skip: win && 'Windows CI has no Playwright Chromium' }, async (t) => {
+test('chat folder: a phone can confirm for its own chat and cannot use a desktop confirmation', { timeout: 60000, skip: win && 'Windows CI has no Playwright Chromium' }, async (t) => {
   const server = await remoteDaemon(t), [folder] = await folders(server, 'one');
   const browser = await chromium.launch(); t.after(() => browser.close());
   const session = await enrollDevice(server, await passkeyDevice(browser, server, 'phone'));
   const chat = await blank(server), phone = (route, body) => server.remote(route, { method: 'POST', session, body, headers: { 'x-p9-op': crypto.randomUUID() } });
-  for (const body of [{ path: folder, check: true }, { path: folder, chat }]) assert.equal((await phone('/chat-folder', body)).status, 404);
-  await no(make(server, folder, { replaces: chat }), 'the phone set nothing');
-  assert.equal((await allow(server, folder, chat)).status, 200);
-  await no(phone('/chat', { provider: 'claude', folder }), 'a new chat from the phone');
+  await no(phone('/chat', { provider: 'claude', folder, replaces: chat }), 'no confirmation yet');
+  const desktop = await preview(server, folder, chat);
+  assert.equal((await phone('/chat-folder', { path: folder, chat, token: desktop.body.token })).status, 409);
+  const picked = await phone('/chat-folder', { path: folder, chat, check: true });
+  assert.equal(picked.status, 200);
+  assert.equal((await phone('/chat-folder', { path: folder, chat, token: picked.body.token })).status, 200);
+  await no(make(server, folder, { replaces: chat }), 'desktop cannot use the phone grant');
+  await yes(phone('/chat', { provider: 'claude', folder, replaces: chat }), 'the enrolled phone confirmed this exact folder');
 });

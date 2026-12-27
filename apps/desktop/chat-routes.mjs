@@ -37,6 +37,7 @@ export const NEXT_ACTIONS = [
   'asks',
   'answerAsk',
   'withdrawAsk',
+  'chatSafety',
   'asksSetting',
   'front',
   'frontSetting',
@@ -90,7 +91,7 @@ export const NEXT_ACTIONS = [
   'runMacro',
   'stopMacro',
   'macroOutput',
-  'chatFolder',
+  'chatFolder', 'allowFolder',
   'gitStatus',
   'newChatDefaults',
   'moveChat',
@@ -232,6 +233,7 @@ export const chatRoutes = (AGENT_IDS) => {
       && (github === undefined || Number.isSafeInteger(github) && github >= -1)
       && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}${lookOf(look)}`],
     create: body => ['POST', '/chat', body],
+    allowFolder: (body) => ['POST', '/chat-folder', body],
     chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
     linkPreview: ({ url }) => webLink(url) && ['POST', LINK_PREVIEW_ROUTE, { url }],
     // F10 b: which written paths this chat could read (the daemon checks each again; at most 100, as it allows).
@@ -301,7 +303,8 @@ export const chatRoutes = (AGENT_IDS) => {
     // {} is the settings file's paths, or the starter set in an empty folder.
     setup: body => wizardPaths(body) && ['GET', '/setup' + (Object.keys(body).length ? '?' + new URLSearchParams(body) : '')],
     missionFiles: body => !Object.keys(body).length && ['GET', '/setup/settings'],
-    saveMissionFiles: body => settingsChange(body) && ['POST', '/setup/settings', body],
+    saveMissionFiles: ({ _confirm, ...body }) => settingsChange(body) && (_confirm === undefined || uuid(_confirm) && Object.hasOwn(body, 'notes_roots'))
+      && ['POST', '/setup/settings', { ...body, ...(_confirm && { _confirm }) }],
     setLock: body => ['POST', '/agent-lock', body],
     stopAll: body => !Object.keys(body).length && ['POST', '/stop-all', body],
     // Who may start workers (Settings > Chat Focus): {} reads it, anything else saves it (the daemon checks the shape).
@@ -325,6 +328,9 @@ export const chatRoutes = (AGENT_IDS) => {
     asks: ({ chat: item, all }) => (item === undefined || uuid(item)) && ['GET', '/asks' + (item || all ? '?' + [item && 'chat=' + item, all && 'state=all'].filter(Boolean).join('&') : '')],
     answerAsk: ({ id: item, text, via }) => uuid(item) && ['POST', `/asks/${item}/answer`, { text, via }],
     withdrawAsk: ({ id: item }) => uuid(item) && ['POST', `/asks/${item}/withdraw`, {}],
+    chatSafety: b => !Object.keys(b).length ? ['GET', '/chat-safety']
+      : (Object.keys(b).join() === 'keepAsking' && typeof b.keepAsking === 'boolean' || Object.keys(b).join() === 'notice' && b.notice === false)
+        && ['POST', '/chat-safety', b],
     asksSetting: ({ on, warm }) => (typeof warm === 'boolean' ? on === undefined && ['POST', '/asks/setting', { warm }] : typeof on === 'boolean' && ['POST', '/asks/setting', { on }]),
     // The front chat (chat.mjs): its switch, name and the open one; and the switch saved.
     front: () => ['GET', '/front'],

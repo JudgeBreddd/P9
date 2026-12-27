@@ -3,12 +3,15 @@
 // manifest lists a folder's files with their sha256; file hands one out in pieces; part stages pieces; commit writes the
 // staged files and deletes through packages/files (each against the hash the plan saw, old copies to recovery); abort
 // drops the staging. Desktop routes only, never the phone's.
-import { appendFile, lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import { appendFile, lstat, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { HEAVY, listDirectory, lockedName, openSafe, removeFile, replaceFile } from '../../packages/files/index.mjs';
-import { appendPiece, checkStaged, readPiece, sha256File, validPiece } from './pieces.mjs';
+import { HEAVY, listDirectory, pathFilter, handleHash, openSafe, removeFile, replaceFile } from '../../packages/files/index.mjs';
+import { appendPiece, checkStaged, readPiece, validPiece } from './pieces.mjs';
 import { childEnv } from './child-env.mjs';
 import { runGit } from './git-program.mjs';
+import { wideFolder } from './mission.mjs';
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HASH = /^[0-9a-f]{64}$/;
 // Ceilings: each the largest value its laptop Setting allows (main.mjs XFER_LIMITS); the Settings refuse below these.
@@ -28,8 +31,8 @@ async function gitList(cwd, args) {
 
 // One file the walk found (path relative to the manifest's base): counted as skipped, or kept with what the manifest and
 // its hash cache need. False once more than MAX_COUNT are kept: the walk stops there (H1).
-function keep(name, stat, skipped, out) {
-  if (name.split('/').some(lockedName)) skipped.locked += 1;
+function keep(name, stat, skipped, out, allowed) {
+  if (!allowed(name)) skipped.locked += 1;
   else if (!stat) return true;
   else if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink !== 1)) skipped.links += 1;
   else if (!stat.isFile()) skipped.special += 1;
@@ -38,19 +41,22 @@ function keep(name, stat, skipped, out) {
   return true;
 }
 
-// A chat started outside the workspace (v0.1.6 U4) sends its own folder: root names the folder the paths are relative to, an
-// absolute one (Unrestricted mode only, as a chat may start there: chat.mjs folderCheck) or a workspace folder ('' the
-// workspace). Without root the paths are workspace-relative, as before. The listing rules are the same either way.
-const ROOT_LOCKED = 'P9 here has the agent lock or File protection on, so it reaches only folders in its workspace. Turn both off in Settings (Unrestricted mode), or pick a workspace folder.';
-export function createXfer({ workspace, ownership, recovery, loose = () => false }) {
-  async function baseOf(root) {
+// The desktop gets one receipt per exact absolute root, before either reading or writing it.
+export function createXfer({ workspace, ownership, recovery, configReadOnly = () => false }) {
+  const receipts = new Map();
+  const validRoot = (root) => typeof root === 'string' && root.length <= 4096 && !root.includes('\0');
+  const identity = async (root) => {
+    const info = await stat(root, { bigint: true }).catch(() => null);
+    return info?.isDirectory() ? String(info.dev) + ':' + String(info.ino) : null;
+  };
+  async function baseOf(root, ticket) {
     if (root === undefined) return { base: workspace };
-    if (typeof root !== 'string' || root.length > 4096 || root.includes('\0')) return refused(400, 'request-refused');
+    if (!validRoot(root)) return refused(400, 'request-refused');
     if (path.isAbsolute(root)) {
-      if (!loose()) return refused(403, 'unrestricted-only', { message: ROOT_LOCKED });
-      // listDirectory wants a root that is its own realpath, and refuses P9's own folders (U5).
-      const real = await realpath(root).catch(() => null);
-      return real && await listDirectory(real, '').then(() => true, () => false) ? { base: real } : refused(409, 'folder-missing', { folder: root });
+      const saved = receipts.get(ticket);
+      if (saved?.folder !== root || saved.until <= Date.now() || await realpath(root).catch(() => null) !== root || saved.identity !== await identity(root))
+        return refused(409, 'folder-confirmation-required', { message: 'Choose and confirm this folder again before sending files.' });
+      return { base: root, wide: saved.wide };
     }
     if (root && !relative(root)) return refused(400, 'request-refused');
     return await listDirectory(workspace, root).then(() => true, () => false) ? { base: root ? path.join(workspace, root) : workspace } : refused(409, 'folder-missing', { folder: root });
@@ -74,7 +80,7 @@ export function createXfer({ workspace, ownership, recovery, loose = () => false
   // Files under `base` (absolute), relative to it. Git folders: git's list, nested repos by their own list; others: a
   // walk that leaves out HEAVY folders and .git. Locked names and links are counted, never followed. Each file is
   // checked as it is found and the walk stops past MAX_COUNT sendable files (H1): false then, true when it saw them all.
-  async function list(base, prefix, skipped, out) {
+  async function list(base, prefix, skipped, out, allowed) {
     const tracked = await gitList(base, ['--cached', '--others', '--exclude-standard']);
     if (tracked) {
       skipped.ignored += (await gitList(base, ['--others', '--ignored', '--exclude-standard', '--directory', '--no-empty-directory']))?.length ?? 0;
@@ -82,9 +88,10 @@ export function createXfer({ workspace, ownership, recovery, loose = () => false
         const name = entry.replace(/\/$/, ''), full = path.join(base, name);
         // An empty submodule folder (never checked out) lists itself as './': walking it again would never end.
         if (full === base) { skipped.ignored += 1; continue; }
+        if (!allowed(prefix + name)) { skipped.locked += 1; continue; }
         const stat = await lstat(full).catch(() => null);
-        if (stat?.isDirectory()) { if (!await list(full, prefix + name + '/', skipped, out)) return false; } // a nested repo
-        else if (!keep(prefix + name, stat, skipped, out)) return false;
+        if (stat?.isDirectory()) { if (!await list(full, prefix + name + '/', skipped, out, allowed)) return false; }
+        else if (!keep(prefix + name, stat, skipped, out, allowed)) return false;
       }
       return true;
     }
@@ -92,19 +99,21 @@ export function createXfer({ workspace, ownership, recovery, loose = () => false
       const full = path.join(base, entry.name);
       if (entry.isDirectory()) {
         if (HEAVY.includes(entry.name) || entry.name === '.git') skipped.ignored += 1;
-        else if (lockedName(entry.name)) skipped.locked += 1;
-        else if (!await list(full, prefix + entry.name + '/', skipped, out)) return false;
+        else if (!allowed(prefix + entry.name)) skipped.locked += 1;
+        else if (!await list(full, prefix + entry.name + '/', skipped, out, allowed)) return false;
       } else if (entry.isSymbolicLink()) skipped.links += 1;
-      else if (entry.isFile()) { if (!keep(prefix + entry.name, await lstat(full).catch(() => null), skipped, out)) return false; }
+      else if (entry.isFile()) { if (!keep(prefix + entry.name, await lstat(full).catch(() => null), skipped, out, allowed)) return false; }
       else skipped.special += 1;
     }
     return true;
   }
 
-  async function hashOf(full, stat) {
-    const key = [stat.size, stat.mtimeMs, stat.ino].join(':'), known = hashes.get(full);
-    if (known?.key === key) return known.sha256;
-    const sha256 = await sha256File(full);
+  async function hashOf(base, name, options) {
+    const safe = await openSafe(base, name, options);
+    const full = path.join(base, name), info = safe.stat;
+    const key = [info.size, info.mtimeMs, info.ino].join(':'), known = hashes.get(full);
+    let sha256;
+    try { sha256 = known?.key === key ? known.sha256 : await handleHash(safe.file); } finally { await safe.close(); }
     // Keyed by absolute path for the daemon's life; a few manifests of large trees would otherwise hold tens of MB (review 2026-11-03).
     if (hashes.size >= HASH_CACHE) hashes.clear();
     hashes.set(full, { key, sha256 });
@@ -126,30 +135,50 @@ export function createXfer({ workspace, ownership, recovery, loose = () => false
   }
 
   return {
+    async review(body) {
+      if (!validRoot(body?.root) || !path.isAbsolute(body.root) || body.chat !== undefined && !ID.test(body.chat)) return refused(400, 'request-refused');
+      const folder = await realpath(body.root).catch(() => null);
+      if (!folder) return refused(409, 'folder-missing', { folder: body.root });
+      const wide = await wideFolder(folder, workspace), found = await identity(folder);
+      if (!found || !await listDirectory(folder, '', { wide, workspace }).then(() => true, () => false)) return refused(403, 'folder-refused');
+      const now = Date.now(), ticket = randomUUID();
+      for (const [key, saved] of receipts) if (saved.until <= now) receipts.delete(key);
+      receipts.set(ticket, { folder, wide, identity: found, chat: body.chat, until: now + IDLE });
+      return { status: 200, folder, wide, machine: os.hostname(), ticket };
+    },
+    async confirmedMove(root, ticket, chat) {
+      if (receipts.get(ticket)?.chat !== chat) return false;
+      return (await baseOf(root, ticket)).base === root;
+    },
     async manifest(body) {
       const folder = body?.folder;
       if (typeof folder !== 'string' || (folder && !relative(folder))) return refused(400, 'request-refused');
-      const { base, ...no } = await baseOf(body.root);
+      const { base, wide, ...no } = await baseOf(body.root, body.ticket);
       if (!base) return no;
       // Checked as a chat's folder is (threat model row 24): no links, no locked names on the way.
-      if (!await listDirectory(base, folder).then(() => true, () => false)) return refused(409, 'folder-missing', { folder });
+      const options = { wide, workspace };
+      if (!await listDirectory(base, folder, options).then(() => true, () => false)) return refused(409, 'folder-missing', { folder });
       const skipped = { ignored: 0, links: 0, large: 0, special: 0, locked: 0 }, kept = [];
-      const whole = await list(folder ? path.join(base, folder) : base, folder ? folder + '/' : '', skipped, kept);
+      const whole = await list(folder ? path.join(base, folder) : base, folder ? folder + '/' : '', skipped, kept, pathFilter(base, options));
       // Past the limit the desktop refuses the send (desktop/xfer.mjs overLimit), so nothing is hashed (O9): the answer
       // comes after the walk's first MAX_COUNT + 1 files, not after hashing them. Syncthing is still looked for in them.
       if (!whole) return { status: 200, files: [], skipped, truncated: true, syncthing: await syncthing(folder, kept, base) };
       const files = [];
       for (const f of kept.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
-        files.push({ path: f.path, size: f.size, sha256: await hashOf(path.join(base, f.path), f), mtimeMs: Math.round(f.mtimeMs) });
+        const sha256 = await hashOf(base, f.path, options).catch(() => null);
+        if (sha256) files.push({ path: f.path, size: f.size, sha256, mtimeMs: Math.round(f.mtimeMs) });
+        else skipped.links += 1;
       }
       return { status: 200, files, skipped, truncated: false, syncthing: await syncthing(folder, files, base) };
     },
     // One piece of a workspace file, opened without following links (packages/files openSafe).
-    async file(relativePath, offset, folderRoot) {
+    async file(relativePath, offset, folderRoot, ticket) {
       if (!relative(relativePath) || !Number.isSafeInteger(offset) || offset < 0) return refused(400, 'request-refused');
-      const { base, ...no } = await baseOf(folderRoot);
+      const { base, wide, ...no } = await baseOf(folderRoot, ticket);
       if (!base) return no;
-      const safe = await openSafe(base, relativePath);
+      const options = { wide, workspace };
+      if (folderRoot && !pathFilter(base, options)(relativePath)) return refused(403, 'protected-file');
+      const safe = await openSafe(base, relativePath, options);
       try { return await readPiece(safe.file, offset); } finally { await safe.close(); }
     },
     async part(id, body) {
@@ -175,8 +204,10 @@ export function createXfer({ workspace, ownership, recovery, loose = () => false
       if (!ID.test(id) || !Array.isArray(files) || !Array.isArray(deletes) || files.length + deletes.length > MAX_COUNT
           || !files.every(file) || !deletes.every(gone)) return refused(400, 'request-refused');
       if (!root) return refused(503, 'xfer-unavailable');
-      const { base, ...no } = await baseOf(body.root);
+      const { base, wide, ...no } = await baseOf(body.root, body.ticket);
       if (!base) return no;
+      const options = { wide, workspace }, allowed = pathFilter(base, options);
+      if ([...files, ...deletes].some((file) => !allowed(file.path) || configReadOnly(base, file.path))) return refused(403, 'protected-file');
       await swept;
       const paths = uploads.get(id) ?? new Map(), mismatch = [];
       for (const f of files) {
@@ -191,13 +222,13 @@ export function createXfer({ workspace, ownership, recovery, loose = () => false
       const tag = new Date().toISOString().replace(/[:.]/g, '-') + '-' + id.slice(0, 8);
       const written = [], replaced = [], removed = [], changed = [];
       for (const f of files) {
-        const staged = staging(id, paths.get(f.path)), result = await replaceFile(base, f.path, staged, f.expect, recovery, tag);
+        const staged = staging(id, paths.get(f.path)), result = await replaceFile(base, f.path, staged, f.expect, recovery, tag, options);
         await rm(staged, { force: true });
         if (result.kind === 'written') written.push(f.path); else changed.push(f.path);
         if (result.recovery && result.kind === 'written') replaced.push({ path: f.path, recovery: result.recovery });
       }
       for (const f of deletes) {
-        const result = await removeFile(base, f.path, f.expect, recovery, tag);
+        const result = await removeFile(base, f.path, f.expect, recovery, tag, options);
         if (result.kind === 'changed') changed.push(f.path); else removed.push({ path: f.path, ...(result.recovery && { recovery: result.recovery }) });
       }
       const done = { written, replaced, removed };

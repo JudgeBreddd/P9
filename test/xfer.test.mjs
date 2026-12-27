@@ -43,6 +43,27 @@ test('xfer check 1: every /xfer route needs the desktop cookie and is not on the
   console.log('PASS xfer check 1: 401 without the cookie, 404 for a logged-in phone, 200 on the desktop socket');
 });
 
+test('outside transfers pin the root and hide credentials through home', { skip, timeout: 60000 }, async (t) => {
+  const box = await daemon(t);
+  await mkdir(path.join(box.directory, '.ssh'));
+  await writeFile(path.join(box.directory, '.ssh', 'test-key'), 'synthetic');
+  await writeFile(path.join(box.directory, 'sample.txt'), 'sample');
+  const root = box.directory;
+  const preview = await call(box, '/xfer/root', 'POST', { root });
+  assert.equal(preview.status, 200, JSON.stringify(preview));
+  assert.equal(preview.wide, true);
+  const { ticket } = preview;
+  const manifest = (root, token) => call(box, '/xfer/manifest', 'POST', { folder: '', root, ticket: token });
+  assert.equal((await manifest(root)).error, 'folder-confirmation-required');
+  assert.equal((await manifest(box.workspace, ticket)).error, 'folder-confirmation-required');
+  const list = await manifest(root, ticket);
+  assert.equal(list.status, 200, JSON.stringify(list));
+  assert.ok(list.files.some((file) => file.path === 'sample.txt'));
+  assert.ok(list.files.every((file) => !file.path.startsWith('.ssh/')));
+  const query = new URLSearchParams({ path: '.ssh/test-key', root, ticket, offset: '0' });
+  assert.equal((await call(box, '/xfer/file?' + query)).status, 403);
+});
+
 test('xfer checks 2-5: manifest skips, pieces resume at the size, commit refuses a changed file, recovery keeps old bytes', { skip, timeout: 60000 }, async (t) => {
   const box = await daemon(t, undefined, false, async ({ workspace }) => {
     const repo = path.join(workspace, 'proj');

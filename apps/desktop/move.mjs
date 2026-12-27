@@ -25,7 +25,7 @@ const CANCELLED = 'You cancelled the move. The chat stays here.';
 // to (U4): where a chat started outside the workspace lands on the remote, as planFolder settled it (a full path, or a
 // workspace folder there). The chat's edited files are named from its own folder, so they are checked from that one there.
 export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = process.env.XDG_RUNTIME_DIR || os.tmpdir(), syncWait = SYNC_WAIT,
-  onProgress = () => {}, signal, heartbeat = HEARTBEAT, files = null, to }) {
+  onProgress = () => {}, signal, heartbeat = HEARTBEAT, files = null, to, transferTicket, confirmFolder = async () => false }) {
   let seq = 0, beat, last;
   const send = () => { try { onProgress({ id, seq: ++seq, host, ...last, bytes: { ...last.bytes } }); } catch {} };
   const tell = (phase, percent = last.percent, bytes = last.bytes, extra) => {
@@ -67,6 +67,16 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
       return !(answer.status === 409 && answer.body.error === 'already-here');
     };
     try {
+      if (isFull(manifest.folder ?? '')) {
+        const preview = await server(`/chat-import/${id}`, { ...manifest, folderReview: true, check: true, transferTicket });
+        if (preview.status !== 200 || !preview.body.token && !preview.body.already)
+          return settle(false, 'The remote could not confirm ' + manifest.folder + '. Pick a workspace folder or update P9 on the remote.');
+        if (preview.body.token) {
+          if (signal?.aborted || !manifest.bypassFolderReview && !preview.body.approved && !await confirmFolder(preview.body)) return settle(false, CANCELLED, { cancelled: true });
+          manifest.folder = preview.body.folder;
+          manifest.folderToken = preview.body.token;
+        }
+      }
       // The chat's files first: a chat that lands before them would run on the server's old copies.
       if (files) {
         const sent = await runPlan({ local, host, userData: files.userData, plan: files.plan, work, ssh, runtime, signal,
@@ -112,7 +122,7 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
             : 'The remote does not have the latest copy of ' + names + '. Let the sync finish, then send the chat again. The chat stays here.');
         }
         if (landed.body.error === 'folder-missing') return settle(false, 'The remote has no folder ' + landed.body.folder + (isFull(landed.body.folder) ? '' : ' in its workspace') + '. The chat stays here.');
-        if (landed.body.error === 'outside-locked') return settle(false, 'The remote has the agent lock or File protection on, so it takes a chat only into a folder in its workspace, not ' + landed.body.folder + '. Turn both off on the remote, or send again and pick a workspace folder. The chat stays here.');
+        if (['outside-locked', 'folder-confirmation-required'].includes(landed.body.error)) return settle(false, 'Confirm the destination folder again on the remote, or pick a workspace folder. The chat stays here.');
         return settle(false, refusal(landed.body.error));
       }
     } catch {

@@ -261,7 +261,7 @@ const ghPr = (repo, number) => exec('gh', ['api', `repos/${repo}/pulls/${number}
 // P9_PR_EVERY_MS is honoured only under the test home, as P9_WAKE_AFTER_MS is.
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/;
 export const PR_EVERY_MS = process.env.P9_TEST_HOME && Number(process.env.P9_PR_EVERY_MS) > 0 ? Number(process.env.P9_PR_EVERY_MS) : 2 * 60_000;
-export function createDelegate({ chat, allowed, usage, macros = null, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
+export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = null, github = null, links = null, prState = async (repo, number) => await github?.state(repo, number) ?? ghPr(repo, number) }) {
   const readyTurns = new Map();
   let far = null; // child chats on linked machines (link-chats.mjs), made last: it uses what is below
   const waiting = new Map(); // 'caller:chat' -> how many wait_chat calls that caller has open on that chat
@@ -581,10 +581,17 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     const asked = startMode(caller, provider, args.mode), picked = modeFor(caller, { provider, mode: null }, asked);
     if (picked.error) return picked;
     if (args.effort !== undefined && !effortId) return { error: 'effort-unknown', detail: 'That agent\'s effort list is not known yet; leave effort out.' };
-    const folder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // ':…' is a project's own files: the project places the chat
+    const namedFolder = args.folder ?? (me.folder.startsWith(':') ? undefined : me.folder); // a project's own files are placed by the project
+    const folder = namedFolder && path.isAbsolute(namedFolder) ? chat.workspaceFolderName(namedFolder) : namedFolder;
+    const outside = folder && path.isAbsolute(folder);
+    const target = outside ? await chat.outsideFolder(folder) : null;
+    if (outside && !target) return { error: 'folder-refused', detail: 'Choose an existing folder outside P9’s private data.' };
+    const remember = target && tier() === 3;
+    const saved = remember && chat.folderConsent(caller, 'worker', target.folder, target.identity);
     const title = args.title ?? args.text.trim().split('\n')[0].slice(0, 60);
-    const ask = 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(chat.profiles.list().profiles.find((p) => p.id === profile.profile)?.name ?? 'profile') : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
-      + (args.folder ? ', folder ' + quote(args.folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '');
+    const ask = (target?.wide ? 'Open all of ' + quote(target.folder) + ' on ' + chat.machineName + '? The worker can use this whole folder. P9 file views hide protected files. ' : '')
+      + 'P9 Delegate: start a ' + (named !== undefined ? (named ? 'profile' : SHORT[provider]) : profile ? quote(chat.profiles.list().profiles.find((p) => p.id === profile.profile)?.name ?? 'profile') : SHORT[provider]) + ' worker ' + quote(title) + ' in mode ' + quote(picked.mode)
+      + (folder ? ', folder ' + quote(folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '');
     // Ask me first (the default): the user is asked before the first worker of a chat the user started (O225: not a sprint's start),
     // in every mode, Unrestricted too. Later ones, and Agent decides, follow the same check as every acting P9 tool.
     const starts = set.start === 'ask' && depth === 0 && !family.some((c) => c.parent === caller);
@@ -593,7 +600,8 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     const request = { toolCallId: 'p9-mcp-' + randomUUID(), title: (starts ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + ask, kind: 'execute' };
     // The front chat (CAPCOM-PLAN phase 3): the user chose a front chat when the chat started, which is the yes for its workers.
     const front = chat.front(caller);
-    if (!approved && !front && !await (starts ? chat.approve(caller, request, signal) : allowed(caller, request, signal))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+    if ((!approved || target) && (!front || target) && !await (starts && !front ? chat.approve(caller, request, signal)
+      : allowed(caller, request, signal, target && !saved ? 4 : 3))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
     // Checked again after the user was asked, and again after a worker folder's clone and setup (which can take
     // minutes): the agent lock, workers turned off, the cap, this chat's own mode, a cancelled call.
     const still = () => {
@@ -626,7 +634,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
       const set = me.project ? await chat.projects.sprintSet(me.project) : null;
       // The address decides the repository: a folder passed as well would be dropped without a word, so it is refused.
       if (set?.source && args.folder !== undefined) return { error: 'folder-refused', detail: 'This project\'s sprints are cloned from the address its owner set. Leave folder out.' };
-      const source = set?.source ? null : folder === undefined ? await chat.startFolder(caller) : await chat.checkedFolder(folder);
+      const source = set?.source ? null : folder === undefined ? await chat.startFolder(caller) : target?.folder ?? await chat.checkedFolder(folder);
       if (!set?.source && !source) return { error: 'folder-refused', detail: 'A worker folder is made from the folder the worker would start in; P9 could not use that folder.' };
       own = await chat.workers.make(caller, args.key, source, set?.setup || '', set?.source ?? '');
       if (own.error) return { ...own, detail: own.detail ?? 'Give the worker a key that is also a git branch name.' };
@@ -636,8 +644,9 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     }
     // A front chat's worker is filed under the project that owns its folder (any project); others under the caller's.
     const project = (front && args.folder !== undefined && await chat.projects.chats.owning(args.folder)) || me.project;
-    const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key });
+    const made = await chat.create({ provider, title, ...(own ? { folder: WORKER } : folder !== undefined && { folder }), ...(project && { project }), ...profile }, undefined, { parent: caller, key: args.key, ceiling: runsIn(provider, picked.mode), outside: target });
     if (made.status !== 201) return { error: made.error === 'key-taken' || made.error === 'project-archived' ? made.error : args.folder !== undefined ? 'folder-refused' : made.error ?? 'request-refused' };
+    if (remember) chat.folderConsent(caller, 'worker', target.folder, target.identity, true);
     if (args.skills !== undefined) chat.projects.setChildSkills(made.conversation, [...new Set(args.skills)]);
     if (args.item) chat.setSprint(made.conversation, { task: { item: args.item, doneMeans: args.done_means, checks: args.checks } });
     if (args.budget !== undefined) chat.setSprint(made.conversation, { budget: args.budget });
@@ -673,6 +682,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     return shutFor(caller);
   };
   async function startFar(caller, args, signal, go) {
+    const folder = go.target?.folder ?? args.folder, target = go.target?.outside;
     const no = farRefusal(caller, true), me = chat.info(caller), set = chat.delegation(), family = chat.family();
     if (no) return no;
     if (me.project && (await chat.projects.record(me.project))?.archived === true) return { error: 'project-archived', detail: 'This project is archived. Unarchive it before starting a chat.' };
@@ -690,13 +700,18 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     holding.set(caller, [...(holding.get(caller) ?? []), place]);
     try {
       const first = set.start === 'ask' && depth === 0 && !family.some((c) => c.parent === caller) && !go.started;
-      const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute', title: (first ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + 'P9 Delegate: start a ' + SHORT[provider] + ' worker ' + quote(title) + ' on the linked machine ' + quote(go.name)
-        + ' in mode ' + quote(picked.mode) + (args.folder ? ', folder ' + quote(args.folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '') };
-      if (!chat.front(caller) && !await (first ? chat.approve(caller, request, signal) : allowed(caller, request, signal))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
+      const remember = target && tier() === 3;
+      const saved = remember && chat.folderConsent(caller, go.scope, target.folder, target.identity);
+      const wide = target?.wide ? 'Open all of ' + quote(target.folder) + ' on ' + quote(go.name) + '? The worker can use this whole folder. P9 file views hide protected files. ' : '';
+      const request = { toolCallId: 'p9-mcp-' + randomUUID(), kind: 'execute', title: wide + (first ? 'This chat\'s first worker (Settings > Chat Focus: Ask me first). ' : '') + 'P9 Delegate: start a ' + SHORT[provider] + ' worker ' + quote(title) + ' on the linked machine ' + quote(go.name)
+        + ' in mode ' + quote(picked.mode) + (folder ? ', folder ' + quote(folder) : '') + '. Its task: ' + quote(args.text.slice(0, 600)) + (args.text.length > 600 ? '...' : '') };
+      if ((!chat.front(caller) || target) && !await (first && !chat.front(caller) ? chat.approve(caller, request, signal) : allowed(caller, request, signal, target && !saved ? 4 : 3))) return { error: 'not-allowed', detail: 'The user did not allow it.' };
       if (signal?.aborted) return { error: 'cancelled' };
       const now = chat.info(caller), brief = task.length ? `Item: ${args.item}\nDone means: ${args.done_means}\nChecks:\n${args.checks.map((c) => '- ' + c).join('\n')}\n\n${args.text}` : args.text;
-      return await go.start({ me: { provider: now.provider, model: now.profile ? undefined : now.model, effort: now.effort?.id && typeof now.effort.value === 'string' ? { id: now.effort.id, value: now.effort.value } : undefined },
+      const started = await go.start({ me: { provider: now.provider, model: now.profile ? undefined : now.model, effort: now.effort?.id && typeof now.effort.value === 'string' ? { id: now.effort.id, value: now.effort.value } : undefined },
         provider, mode: picked.mode, ceiling: picked.ceiling, depth, title, text: brief });
+      if (remember && !started.error) chat.folderConsent(caller, go.scope, target.folder, target.identity, true);
+      return started;
     } finally { const left = holding.get(caller); left.splice(left.indexOf(place), 1); if (!left.length) holding.delete(caller); }
   }
   // Read again once the user and the other machine have answered.
@@ -1476,8 +1491,8 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
       prepare: (script, caller) => scriptJobs.prepare(script, { by: caller, approved: false }),
       dry: (args) => schedules.save(JOBS, args, '', true),
       // Nothing awaited in here: what the tool checked just before still holds.
-      save: (args, approved) => {
-        const saved = schedules.save(JOBS, { ...args, script: { ...args.script, approved } }, '');
+      save: (args, consent) => {
+        const saved = schedules.save(JOBS, { ...args, script: { ...args.script, approved: true, consent } }, '');
         if (saved.error) return saved;
         scriptJobs.well(saved.id);
         chat.wakeAll?.();
@@ -1801,7 +1816,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     const insideTemp = inTemp && !inTemp.startsWith('..' + path.sep) && inTemp !== '..' && !path.isAbsolute(inTemp);
     const destination = insideTemp ? { root: temp, privateRoot: true } : await chat.startTarget(caller);
     if (!destination) return { error: 'folder-unavailable' };
-    const { root, privateRoot } = destination;
+    const { root, ...options } = destination;
     const relative = absolute ? path.relative(root, file) : file;
     if (!near(caller, target)) return { error: 'chat-not-found' };
     if (chat.lock(caller).on) return { error: 'agent-lock-on' };
@@ -1809,7 +1824,7 @@ export function createDelegate({ chat, allowed, usage, macros = null, github = n
     if (reply === null) return { error: 'no-finished-reply' };
     const bytes = Buffer.from(reply, 'utf8');
     stillAuthorized();
-    await createFile(root, relative.split(path.sep).join('/'), bytes, { privateRoot });
+    await createFile(root, relative.split(path.sep).join('/'), bytes, options);
     return { path: path.join(root, relative), size: bytes.length };
   }
 

@@ -14,6 +14,7 @@ const WORDS = {
   'unknown-project': 'its project is gone. Remove the job.',
   'prompt-macro': 'its macro is a prompt now, not a command. Pick another.',
   inputs: 'its macro asks for other inputs now. Open the job to fill them in.',
+  'folder-changed': 'its project folder changed. Review the job to resume.',
   'folder-unavailable': 'the project\'s work folder cannot be found.',
   'macros-need-tmux': 'commands cannot run here: P9 needs tmux and its own service.',
   'too-many-runs': 'too many macros were running at once.',
@@ -21,7 +22,7 @@ const WORDS = {
   lost: 'P9 lost track of its last run, as after a restart of this computer.',
 };
 // What a job of the user's needs from them before it runs again; anything else may be right by its next time.
-const PAUSES = ['macro-changed', 'not-approved', 'unknown-macro', 'unknown-project', 'prompt-macro', 'inputs'];
+const PAUSES = ['macro-changed', 'not-approved', 'unknown-macro', 'unknown-project', 'prompt-macro', 'inputs', 'folder-changed'];
 
 // chat: chat.mjs's (loose, wakeAll). macros: macros.mjs's. schedules: schedules.mjs's, asked for when used, as it is made with fire.
 export function createScriptJobs({ chat, macros, schedules }) {
@@ -38,9 +39,8 @@ export function createScriptJobs({ chat, macros, schedules }) {
   const well = (id) => { if (schedules().row(id)?.fail) { schedules().setFail(id, null); wake(); } };
 
   // null, or why the macro as it is may not run on this job: the approved one may, and one the user saved in P9 since.
-  // A job an agent set up unasked was approved by no one: it runs only while the chat rules are Unrestricted.
-  const refusal = (st, macro, trusted) => (chat.loose() ? null : !st.approved ? 'not-approved'
-    : macro.rev === st.rev || (trusted && macro.by === 'user') ? null : 'macro-changed');
+  const refusal = (st, macro, trusted) => !st.approved ? 'not-approved'
+    : macro.rev === st.rev || (trusted && macro.by === 'user') ? null : 'macro-changed';
 
   // The values were given for the inputs the macro asked for then: renamed or in another order, each would go to the wrong one.
   const labels = (args) => (args ?? []).map((a) => a.label ?? a);
@@ -61,6 +61,7 @@ export function createScriptJobs({ chat, macros, schedules }) {
       fail(row.id, key, words);
       return { error: key, reason: words, detail: words, pause: PAUSES.includes(key) };
     };
+    if (!byHand && chat.lock?.().on) return { error: 'agent-lock-on', again: true, detail: 'Agent lock pauses unattended jobs.' };
     const macro = await find(st.project, st.macro, st.rev);
     if (macro.error) return no(macro.error);
     if (macro.kind !== 'command') return no('prompt-macro', { ...st.was, id: macro.id });
@@ -68,18 +69,25 @@ export function createScriptJobs({ chat, macros, schedules }) {
     if (wrong) return no(wrong, macro);
     if (misfit(st, macro)) return no('inputs', macro);
     // Asked again where the run is claimed, with nothing awaited after: the job as it was when it came due, and the approval.
-    const check = ({ trusted }) => {
+    let claimedFolder;
+    const check = ({ trusted, folder }) => {
+      if (!byHand && chat.lock?.().on) return 'agent-lock-on';
       const now = schedules().row(row.id);
       if (!now || now.script !== row.script || (now.paused && !byHand && (row.every || row.clock))) return 'job-changed';
-      return refusal(st, macro, trusted) && 'macro-changed';
+      if (st.folder && folder !== st.folder) return 'folder-changed';
+      claimedFolder = folder;
+      return refusal(st, macro, trusted);
     };
     const ran = await macros.run('job:' + row.id, macro.id, trigger, macro.rev, undefined, check, st.inputs, { project: st.project, minutes: st.minutes, due });
     if (ran.status === 201) {
-      // The user's own save since: that is what is approved from here on. An Unrestricted run approves nothing.
-      if (st.approved && macro.rev !== st.rev && macro.trusted && macro.by === 'user') schedules().approve(row.id, row.script, { ...st, rev: macro.rev, was: kept(macro) });
+      // A trusted owner edit becomes the approved revision.
+      const advanced = macro.rev !== st.rev && macro.trusted && macro.by === 'user';
+      if (st.approved && (advanced || !st.folder)) schedules().approve(row.id, row.script,
+        { ...st, folder: claimedFolder, ...(advanced && { rev: macro.rev, was: kept(macro) }) });
       wake();
       return { sent: 'started' };
     }
+    if (ran.error === 'agent-lock-on') return { error: ran.error, again: true, detail: 'Agent lock pauses unattended jobs.' };
     if (ran.again) return { error: ran.error, again: true, detail: 'P9 is stopping or updating. Try again in a moment.' };
     if (ran.error === 'job-changed') return { error: 'job-changed', detail: 'The job was changed as it was starting; nothing ran.' };
     if (['starting', 'running', 'ending'].includes(ran.error)) {
@@ -121,8 +129,10 @@ export function createScriptJobs({ chat, macros, schedules }) {
     if (macro.rev !== s.rev) return refuse('macro-changed', 'The macro was changed since it was shown. Look at it again.');
     const wrong = inputsError(macro, s.inputs?.length ? s.inputs : undefined);
     if (wrong) return refuse(wrong, 'inputs: one line for each thing the macro asks for, a choice one of its list.');
+    const folder = await macros.projectFolder(s.project).catch(() => null);
+    if (!folder) return refuse('folder-unavailable', WORDS['folder-unavailable']);
     stillAuthorized();
-    return { macro, script: { project: s.project, macro: macro.id, ...(s.inputs?.length && { inputs: s.inputs }), minutes: s.minutes ?? MINUTES, rev: macro.rev, was: kept(macro), approved, ...(by && { by }) } };
+    return { macro, script: { project: s.project, folder, macro: macro.id, ...(s.inputs?.length && { inputs: s.inputs }), minutes: s.minutes ?? MINUTES, rev: macro.rev, was: kept(macro), approved, ...(by && { by }) } };
   }
 
   return {
@@ -137,13 +147,13 @@ export function createScriptJobs({ chat, macros, schedules }) {
       return { ...job, script: { ...rest, ...(was.args?.length && { labels: labels(was.args) }), ...(from && { byTitle: from.title }) }, last: macros?.jobs.last(job.id) ?? null };
     },
     // Its runs, and the macro as approved beside the macro as it is now: ask names why it waits for the user's approval. A job
-    // paused for one still asks when the macro could run by now (Unrestricted again, or the user saved it): nothing else resumes it.
+    // paused for one stays paused until the owner reviews it.
     async detail(id) {
       const row = schedules().row(id);
       if (!row?.script) return refuse('schedule-not-found');
       if (!macros) return refuse('macros-unavailable');
       const st = JSON.parse(row.script), macro = await find(st.project, st.macro, st.rev);
-      const asked = row.paused && row.fail && JSON.parse(row.fail).key, waiting = ['macro-changed', 'not-approved'].includes(asked) ? asked : null;
+      const asked = row.paused && row.fail && JSON.parse(row.fail).key, waiting = ['macro-changed', 'not-approved', 'folder-changed'].includes(asked) ? asked : null;
       const ask = macro.error ?? (macro.kind !== 'command' ? 'prompt-macro' : refusal(st, macro, macro.trusted) ?? (misfit(st, macro) ? 'inputs' : waiting));
       return { runs: macros.jobs.runs(id), was: st.was, now: macro.error || macro.kind !== 'command' ? null : { ...kept(macro), rev: macro.rev }, ...(ask && { ask, words: WORDS[ask] ?? ask }) };
     },

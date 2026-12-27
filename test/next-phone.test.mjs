@@ -857,7 +857,8 @@ test('a phone\'s /next has Chat, Usage and Files at the bottom, and Files edits,
   await page.keyboard.press('Escape');
   // GET /files/image reads under the phone's outside folder only by the exact root the daemon returned (threat model row 41).
   const op = () => ({ 'x-p9-op': crypto.randomUUID() });
-  const placed = (await server.remote('/files/root', { method: 'POST', session, body: { path: outside }, headers: op() })).body.root;
+  const preview = await server.remote('/files/root', { method: 'POST', session, body: { path: outside, check: true }, headers: op() });
+  const placed = (await server.remote('/files/root', { method: 'POST', session, body: { path: outside, grant: preview.body.grant }, headers: op() })).body.root;
   const image = (file, at) => server.remote('/files/image?' + new URLSearchParams({ path: file, ...(at === undefined ? {} : { root: at }) }), { session });
   assert.deepEqual(await image('away.png', placed).then((r) => [r.status, r.body.mimeType, r.body.data]), [200, 'image/png', (await readFile(path.join(outside, 'away.png'))).toString('base64')]);
   assert.deepEqual((await image('away.png', outside + '/')).body, { error: 'dev-root-changed' }, 'another spelling of the root is refused');
@@ -1147,6 +1148,9 @@ test('a phone\'s /next Files makes, renames and deletes files and folders throug
   await view.getByRole('button', { name: 'Change folder' }).click();
   await page.locator('#files-folder-path').fill(outside);
   await page.getByRole('button', { name: 'Open folder' }).click();
+  const confirmFolder = page.getByRole('heading', { name: /^Open / });
+  await confirmFolder.waitFor();
+  await page.locator('[data-slot="files-folder"]').getByRole('button', { name: 'Open folder', exact: true }).click();
   await view.locator('[data-slot="files-where"]').getByText('outside', { exact: true }).waitFor();
   await view.getByRole('button', { name: 'New file' }).click();
   await name.fill('away.txt');
