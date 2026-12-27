@@ -318,7 +318,8 @@ test('publishes only a draft whose feeds name this version and the files on it, 
     assert.match(checkDraft(v, one, { ...alone, 'latest-mac.yml': alone['latest-mac.yml'].replace(hold, '') }, hashes).join('\n'), /does not hold older apps back/);
     assert.match(checkDraft(v, one, { ...alone, 'latest-mac.yml': files['latest-mac.yml'] }, hashes).join('\n'), /which is not on the draft/);
   }
-  assert.match(checkDraft(v, [...noMac, { name: 'latest-mac.yml', size: 100 }], others, hashes).join('\n'), /without a Mac file/);
+  // A file no feed or SHA256SUMS covers stops it too: the Mac's feed with no Mac, a chip nobody builds.
+  for (const name of ['latest-mac.yml', `p9-event-horizon-${v}-mac-universal.dmg`]) assert.deepEqual(checkDraft(v, [...noMac, { name, size: 100 }], others, hashes), [`${name} is on the draft, and nothing checks it`]);
   // The Mac's feed never names a file the release lacks.
   assert.match(checkDraft(v, assets.filter(a => a.name !== mac[2]), files, hashes).join('\n'), /latest-mac\.yml names .*mac-arm64\.zip, which is not on the draft/);
   // The command line: sha256sum and sha512sum output (hex) for the downloaded installers.

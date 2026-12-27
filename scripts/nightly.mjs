@@ -111,7 +111,7 @@ export const draftFiles = (version, chips = ['x64', 'arm64']) => [
   ...(chips.length ? [...chips.flatMap(arch => [...macFiles(version, arch), `p9-event-horizon-${version}-mac-${arch}.zip.blockmap`, `SHA256SUMS-mac-${arch}`]), 'latest-mac.yml'] : []),
 ];
 
-// The draft as an installed app would take it: every file there (a Mac chip's all or none), each feed naming this version
+// The draft as an installed app would take it: every file there (a Mac chip's all or none) and no other, each feed naming this version
 // and only attached files, each with the size attached and the sha512 of the installer itself, and each SHA256SUMS line
 // its sha256.
 // assets: [{ name, size }]. files: { name: text } for the feeds and the SHA256SUMS files. hashes: { installer:
@@ -119,10 +119,11 @@ export const draftFiles = (version, chips = ['x64', 'arm64']) => [
 export function checkDraft(version, assets, files, hashes) {
   const problems = [], byName = new Map(assets.map(a => [a.name, a]));
   const chips = Object.keys(CHIPS).filter(arch => assets.some(a => new RegExp(`-mac-(${arch}|${CHIPS[arch]})(\\.|$)`).test(a.name)));
-  if (!chips.length && byName.has('latest-mac.yml')) problems.push('latest-mac.yml is on the draft without a Mac file');
   // merge-latest.mjs: what keeps an older P9 off the other chip's app.
   if (chips.length === 1 && !/^minimumSystemVersion: 99\.0\.0$/m.test(files['latest-mac.yml'] ?? '')) problems.push('latest-mac.yml names one chip and does not hold older apps back');
-  for (const name of draftFiles(version, chips)) if (!byName.has(name)) problems.push(`${name} is not on the draft`);
+  const whole = draftFiles(version, chips);
+  for (const name of whole) if (!byName.has(name)) problems.push(`${name} is not on the draft`);
+  for (const name of byName.keys()) if (!whole.includes(name)) problems.push(`${name} is on the draft, and nothing checks it`);
   const feeds = {
     'latest.yml': ['x64', 'arm64'].map(arch => `p9-event-horizon-${version}-windows-${arch}.exe`),
     'latest-linux.yml': [`p9-event-horizon-${version}-linux-x86_64.AppImage`],
