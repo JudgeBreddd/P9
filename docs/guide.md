@@ -128,7 +128,7 @@ It needs only Node, no window. The installers and `install.sh` put `p9` on your 
 
 ## First start
 
-The first time P9 opens, a setup wizard walks through what it needs. A **Set up** card waits in the Notification Center until every check passes, and Settings → Setup opens the wizard again. Skip it any time; the x on the card skips the card for good. Up to seven steps:
+The first time P9 opens, a setup wizard walks through what it needs. With nothing missing, it shows only the folder P9 uses, with *Change the folder* and *Start*. A **Set up** card waits in the Notification Center until every check passes, and Settings → Setup opens the wizard again. Skip it any time; the x on the card skips the card for good. Up to seven steps:
 
 1. **Welcome.** Offers *Connect to a remote* if you want this window to work on a P9 on another machine (see [Remote Connect](#remote-connect-send-to-remote-and-send-files)).
 2. **Your workspace.** The folder P9 can write to. *Change the folder* restarts P9's background service, so running chats, scripts and terminals stop.
