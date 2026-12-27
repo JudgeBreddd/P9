@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
 import { broughtText, foundText, leftText, outsideText } from '../apps/web/src/next/import-words.mjs';
 import { passkeyDevice, enrollDevice } from './helpers.mjs';
@@ -63,7 +63,7 @@ test('earlier chats in the window: light rows, listed once opened in any window,
   let told = 0;
   const b = bridge({ list: [{ id: 'now', title: 'Now', provider: 'claude', state: 'idle', created: 5000, said: 5000, used: 5000, sent: true }, ...old], history: [],
     act: (action, body) => action === 'importChats' && body.opened ? ++told < 2 ? { status: 503, body: {} } : { status: 200, body: { ok: true } } : null });
-  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start(); t.after(() => { store.stop(); b.push(); });
+  const store = createLiveStore(createFakeStore(), b.bridge, 5000).start(); t.after(() => { store.stop(); b.push(); });
   const first = await state(store, (s) => s.past?.length === 300);
   assert.deepEqual([first.chats.map((c) => c.id), first.past[0].id], [['now'], 'old299']);
   assert.deepEqual(Object.keys(first.past[0]).sort(), ['agent', 'agentId', 'archived', 'id', 'pinned', 'projectId', 'projectName', 'saidAt', 'state', 'title', 'updated', 'usedAt']);

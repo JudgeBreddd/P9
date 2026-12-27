@@ -1880,30 +1880,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const shown = await reveal(h.chat, h.cursor)
     if (shown === "left") return // another chat was opened meanwhile
     if (!shown) return setAttachSay("That message could not be loaded. Show earlier may bring it back.")
-    const cursor = h.cursor
-    for (let k = 0; k < 120; k++) { // about two seconds for the chat to draw
-      await new Promise((r) => requestAnimationFrame(r))
-      const view = threadScrollRef.current
-      if (view?.dataset.threadChat !== h.chat) continue
-      let el: HTMLElement | null = null, best = -1
-      // What another chat sent is an entry of the lane's line: the line, its older entries when it is one of them, then the
-      // entry are opened, one a frame.
-      const line = view.querySelector<HTMLElement>('[data-slot="lane-line"]'), at = line?.dataset.curs?.split(" ").indexOf(String(cursor)) ?? -1
-      if (line && at >= 0) {
-        el = line.querySelector<HTMLElement>(`[data-cur="${cursor}"]`)
-        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), row = rows[at - line.dataset.curs!.split(" ").length + rows.length] // the entry's row, when the list reaches back to it
-        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : !row ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : row.ariaExpanded === "true" ? null : row)?.click()
-      } else for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
-      if (!el) continue
-      el.scrollIntoView({ block: "center" })
-      // The words where the hit's lines are, else their first place in the message (Markdown may have changed the lines).
-      const { nodes, full } = replyNodes(el), low = full.toLowerCase(), said = h.text ?? "", lead = said.startsWith("…") ? 1 : 0
-      const lines = low.indexOf(said.slice(lead).replace(/…$/, "").toLowerCase())
-      // The hit's own words (the daemon's at and n): the query when said whole, else the word the hit is at.
-      const n = h.n ?? words.length, own = said ? said.slice(h.at ?? 0, (h.at ?? 0) + n) : words
-      flash(nodes, lines >= 0 && said ? lines + (h.at ?? 0) - lead : low.indexOf(own.toLowerCase()), n, 2000)
-      return
-    }
+    return (await import("./chat-search-results")).showHit(h, words, h.cursor, () => threadScrollRef.current, replyNodes, flash)
   }
 
   // Text selected inside one reply gets a Comment button over its first line. The selection is left alone until the
