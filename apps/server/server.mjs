@@ -1222,7 +1222,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
   api.get('/chat/:id/git/pr', async (c) => reply(c, await git.pr(c.req.param('id'))));
   api.post('/chat/:id/git', async (c) => { const id = c.req.param('id'), body = await json(c).catch(() => null), r = await git.act(id, body);
-    if (body?.action === 'work-pr' && r.status === 200 && !await chat.workPrFolder(id, r.body.folder, c.get('device') ?? ''))
+    if (body?.action === 'work-pr' && r.status === 200 && !await chat.workPrFolder(id, r.folder, c.get('device') ?? ''))
       return c.json({ error: 'folder-refused' }, 409);
     if (body?.action === 'open-pr' && r.status === 200 && r.pr && !r.reused) prReview.opened(id, r.pr.repo, r.pr.number);
     return reply(c, r); });
