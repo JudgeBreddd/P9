@@ -27,6 +27,7 @@ export function JobRuns({ job, off, read, save, startChat }: { job: Job & { scri
   if (!got) return <span role="status" className="text-muted-foreground">{bad ? "Its runs could not be read." : "Reading its runs…"}</span>
   const { was, now, ask } = got, { project, macro, inputs, minutes } = job.script
   const lines = now && changedLines(was, now), changed = lines?.some(([k]: string[]) => k !== " ")
+  const back = now?.rev === job.script.rev // changed, then changed back
   const okay = now && (ask === "macro-changed" || ask === "not-approved")
   const late = !job.everyMinutes && !job.clock && Date.parse(job.nextRun) <= Date.now() // a once job past its time runs as soon as it is approved
   const failed = got.runs.find((r) => !LIVE.includes(r.state) && r.state !== "skipped")
@@ -34,8 +35,8 @@ export function JobRuns({ job, off, read, save, startChat }: { job: Job & { scri
     {bad && <span role="status" className="text-muted-foreground">Its runs could not be read again. What was last read is shown.</span>}
     {okay ? (
       <div role="group" aria-label="What changed" data-slot="job-okay" className="flex flex-col gap-2 rounded-md border border-border p-2">
-        <span className="text-foreground">{ask === "not-approved" ? "An agent set this up in Unrestricted mode, so you have not approved it yet." : "Its macro was changed after you approved it, so it does not run."}
-          {changed ? " Lines with − were in the script before; lines with + are in it now." : ask === "macro-changed" ? " The script is the same; its name or another setting changed." : ""}</span>
+        <span className="text-foreground">{ask === "not-approved" ? "An agent set this up in Unrestricted mode, so you have not approved it yet." : back ? "Its macro was changed after you approved it. It is now the one you approved again." : "Its macro was changed after you approved it, so it does not run."}
+          {changed ? " Lines with − were in the script before; lines with + are in it now." : ask === "macro-changed" && !back ? " The script is the same; its name or another setting changed." : ""}</span>
         {was.name !== now.name && <span className="text-muted-foreground wrap-anywhere">Named <span className={ORDER}>{seen(now.name)}</span>; before, <span className={ORDER}>{seen(was.name)}</span>.</span>}
         <pre tabIndex={0} aria-label="The script, with what changed" className={PRE}>{lines!.map(([k, l]: string[], i: number) => (
           <span key={i} data-line={k} className={"block " + ORDER + " " + (k === "-" ? "bg-destructive/15" : k === "+" ? "bg-ring/15" : "")}>{changed ? (k === "-" ? "− " : k + " ") : ""}{seen(l) || " "}</span>

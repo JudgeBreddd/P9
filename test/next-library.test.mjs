@@ -351,6 +351,11 @@ for (const phone of [false, true]) test(`/next Library: a macro job shows its ru
   }))]), [true]);
   assert.equal(await opened.getByText('/w, a week', { exact: true }).evaluate((el) => getComputedStyle(el).unicodeBidi), 'bidi-override');
   await okay.scrollIntoViewIfNeeded(); await o.fits(); await o.shot('review'); w.asked.length = 0;
+  // Changed and then changed back: still a question, and it says nothing differs.
+  const differs = w.detail[EDITED], review = page.getByRole('button', { name: 'Review: Tidy the shed', exact: true }), again = async (d) => { w.detail[EDITED] = d; await press(row('Tidy the shed').getByRole('button').first()); await okay.waitFor({ state: 'detached' }); await press(review); await okay.waitFor(); };
+  await again({ ...differs, now: { ...differs.was, rev: 'r1' } });
+  assert.equal(await okay.locator('> span').first().textContent(), 'Its macro was changed after you approved it. It is now the one you approved again.');
+  await again(differs); w.asked.length = 0;
   w.detail[EDITED] = { ...w.detail[EDITED], was: w.detail[EDITED].now, ask: undefined };
   assert.equal(await opened.getByText(/^Macro changed/).count(), 0, 'the opened row says it twice');
   await press(okay.getByRole('button', { name: 'Approve and resume' })); await okay.waitFor({ state: 'detached' });
