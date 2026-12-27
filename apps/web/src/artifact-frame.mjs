@@ -42,6 +42,12 @@ const plainTags = src => {
 const diagramColours = `(dark, blue) => { blue ||= dark ? '#8ca6ec' : '#3a5fc8'; return {
   activeTaskBkgColor: 'color-mix(in srgb, ' + blue + (dark ? ' 40%, black)' : ' 35%, white)'), activeTaskBorderColor: blue,
   erMarkerFill: dark ? '#1f2020' : '#ececff', ...(dark && { cScale1: '#555b63', cScale9: '#3f4658' }) }; }`;
+// Mermaid draws about ten dates under a gantt chart whatever its width, so they print over each other. It runs in the frame:
+// a date that would touch the last one shown is hidden, and so is one that repeats the date before it (a chart of a few days
+// has a line at noon too). The grid lines stay. A frame not laid out yet measures 0, and nothing touches.
+const spacedDates = `() => document.querySelectorAll('pre.mermaid g.grid').forEach((axis) => { let end = -Infinity, before; for (const date of axis.querySelectorAll('text')) {
+  const { left, right, width } = date.getBoundingClientRect(), again = date.textContent === before; before = date.textContent;
+  if (again || (width && left < end + 1)) date.style.display = 'none'; else end = right; } })`;
 export function frameDoc(a) {
   // A visual that names <script src="p9:charts"> gets d3 as window.d3 (dist/frame/charts.js) before its own scripts run. The
   // tag itself stays: the frame's CSP refuses it as it refuses any script from outside, and that is no error on the page.
@@ -58,7 +64,7 @@ export function frameDoc(a) {
   if (a.kind === 'mermaid') return { runtimes: ['mermaid'], html: page(`<pre class="mermaid">${esc(plainTags(a.src))}</pre>`,
     `<script>(() => { const dark = matchMedia('(prefers-color-scheme: dark)').matches;
 mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'classic-dark' : 'classic', themeVariables: (${diagramColours})(dark, getComputedStyle(document.documentElement).getPropertyValue('--p9-blue').trim()), gantt: { useWidth: document.querySelector('pre.mermaid').offsetWidth || undefined } });
-mermaid.run().catch(${fail}); })();</script>`) };
+mermaid.run().then(${spacedDates}).catch(${fail}); })();</script>`) };
   // React: TypeScript turns the JSX into React.createElement calls in the frame, then the result runs as a script of its
   // own (no eval). It may import react and react-dom only; its default export (or first exported function) is rendered.
   if (a.kind === 'react') return { runtimes: ['react', 'typescript'], html: page('<div id="root"></div>', `<script>(() => { try {

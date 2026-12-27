@@ -141,6 +141,37 @@ test('/next desktop: a Mermaid diagram takes P9\'s colours, and label tags Merma
   assert.match(await types.locator('pre.mermaid svg').textContent(), /List<String> names/);
 });
 
+test('/next desktop: the dates under a gantt chart never touch, at panel and phone width', { timeout: 120000 }, async (t) => {
+  const { page, send, shot } = await open(t);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const charts = {
+    days: ['', 'Code :a1, 2026-12-01, 2d', 'Review :after a1, 2d'],
+    weeks: ['', 'Code :a1, 2026-12-01, 12d', 'Review :after a1, 9d'],
+    months: ['', 'Code :a1, 2026-08-01, 100d', 'Review :after a1, 90d'],
+    own: ['axisFormat %A %e %B', 'Code :a1, 2026-12-01, 12d', 'Review :after a1, 9d'],
+    top: ['topAxis', 'Code :a1, 2026-12-01, 12d', 'Review :after a1, 9d'],
+  };
+  const bad = [];
+  for (const [size, width, height] of [['panel', 1440, 900], ['phone', 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const [name, lines] of Object.entries(charts)) {
+      const f = await send(`${size} ${name}:\n${F}mermaid artifact panel Plan ${size} ${name}\ngantt\n  dateFormat YYYY-MM-DD\n  ${lines.filter(Boolean).join('\n  ')}\n${F}`);
+      await f.locator('pre.mermaid svg').waitFor({ timeout: 15000 });
+      // Each axis' dates that show, left to right: which, and the smallest gap between two.
+      const axes = await f.locator('pre.mermaid svg').evaluate((el) => [...el.querySelectorAll('g.grid')].map((axis) => {
+        const dates = [...axis.querySelectorAll('text')].filter((n) => getComputedStyle(n).display !== 'none'), boxes = dates.map((n) => n.getBoundingClientRect());
+        return { dates: dates.map((n) => n.textContent), ticks: axis.querySelectorAll('line').length, gap: Math.min(...boxes.slice(1).map((b, i) => b.left - boxes[i].right)) };
+      }));
+      console.log(size, name, JSON.stringify(axes));
+      await shot(`gantt-${size}-${name}`);
+      // Mermaid draws a line at noon too here: the dates shown are the midnight lines', every second one on a phone.
+      if (name === 'days') assert.deepEqual(axes[0].dates, (size === 'phone' ? [1, 3, 5] : [1, 2, 3, 4, 5]).map((d) => '2026-12-0' + d));
+      if (axes.length !== (name === 'top' ? 2 : 1) || axes.some((a) => a.dates.length < 2 || a.gap <= 0)) bad.push(`${size} ${name} ${JSON.stringify(axes)}`);
+    }
+  }
+  assert.deepEqual(bad, [], 'at least two dates on every axis, with a gap between them');
+});
+
 // The frame's CSP lets inline scripts run (an HTML artifact needs them), so what keeps a diagram's text from running code is
 // Mermaid itself, at the securityLevel P9 sets. The diagram below asks for a looser one twice.
 test('/next desktop: a Mermaid diagram cannot run code or loosen its own security level', { timeout: 120000 }, async (t) => {
