@@ -6,6 +6,7 @@ import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { childEnv } from './child-env.mjs';
 
 const exec = promisify(execFile);
 // The Mac's own names; a test puts its stand-ins here. againMs: how long a no holds, so an install is noticed. askMs: the
@@ -19,7 +20,7 @@ const good = new Set();
 const tools = () => {
   if (!asked || Date.now() - asked.at >= mac.againMs || Date.now() < asked.at) {
     const mine = asked = { at: Date.now(), tools: null };
-    mine.tools = exec(mac.select, ['-p'], { timeout: mac.askMs, env: {} })
+    mine.tools = exec(mac.select, ['-p'], { timeout: mac.askMs, env: childEnv() })
       .then(({ stdout }) => access(path.join(stdout.trim(), 'usr/bin/git'), constants.X_OK)).then(() => true, (e) => {
         if (e.killed || ['EAGAIN', 'EMFILE', 'ENFILE', 'ENOMEM'].includes(e.code)) { if (asked === mine) asked = null; } // no answer: the next start asks again
         return false;

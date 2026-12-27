@@ -1141,7 +1141,9 @@ test('every process the server starts gets childEnv(); only launchTree adds name
     GIT_CONFIG_VALUE_0: 'Git actions: push, false' };
   const WITH = (list) => 'childEnv(process.env, process.platform, ' + list + ')';
   const TOOLS = { 'server.mjs': WITH('TOOL_NAMES'), 'update.mjs': WITH('names') };
-  const KNOWN = []; // [file, words in the start's line, what is wrong with it exactly]: open question, held to that shape
+  // [file, words in the start's line, what is wrong with it exactly]: an exception, held to that shape. runGit passes its
+  // caller's env on, so each runGit( call is judged below as a start of its own.
+  const KNOWN = [['git-program.mjs', "exec('git', args", 'no env: it inherits the daemon\'s']];
   // The text of the value after `key:` (a balanced { }, a call with flat arguments, or one token), or null.
   const value = (text, at) => {
     if (text[at] !== '{') return /^[\w.]+\([^()]*\)|^[^,}\n]*/.exec(text.slice(at))[0].trim();
@@ -1167,7 +1169,7 @@ test('every process the server starts gets childEnv(); only launchTree adds name
   const wrong = [], seen = new Set();
   for (const file of (await readdir(path.join(root, 'apps/server'))).filter((name) => name.endsWith('.mjs'))) {
     const source = await readFile(path.join(root, 'apps/server', file), 'utf8');
-    const starts = ['spawn', 'spawnSync', 'execFile', 'spawnPty', ...[...source.matchAll(/const (\w+) = promisify\(execFile\)/g)].map(([, name]) => name)];
+    const starts = ['spawn', 'spawnSync', 'execFile', 'spawnPty', 'runGit', ...[...source.matchAll(/const (\w+) = promisify\(execFile\)/g)].map(([, name]) => name)];
     // Not `db.run(` and the like; conpty.spawnPty is the one start called through its module.
     for (const found of source.matchAll(new RegExp('(?<![.\\w])(?:conpty\\.)?(' + starts.join('|') + ')\\(', 'g'))) {
       const lineStart = source.lastIndexOf('\n', found.index) + 1, line = source.slice(lineStart, source.indexOf('\n', found.index));
@@ -1190,7 +1192,7 @@ test('every process the server starts gets childEnv(); only launchTree adds name
   }
   assert.deepEqual(wrong, [], 'a process start outside the rule');
   assert.deepEqual(KNOWN.filter((entry) => !seen.has(entry)), [], 'a KNOWN entry no longer matches a start: take it off the list');
-  console.log('PASS PD-1 (b): every process start gets childEnv(); launchTree alone adds names; fixed flags only elsewhere; ' + KNOWN.length + ' known open-question starts listed');
+  console.log('PASS PD-1 (b): every process start gets childEnv(); launchTree alone adds names; fixed flags only elsewhere; ' + KNOWN.length + ' known exceptions listed');
 });
 
 // Phase 4 #107: the window takes its new chat from 'created' or the create's reply, whichever comes first, and the file
