@@ -315,7 +315,7 @@ export function SetupWizard({ open, close }: { open: boolean; close: () => void 
     <Dialog open={open} onOpenChange={(o) => { if (!o) leave() }}>
       <DialogContent data-slot="setup-wizard" data-step={key} showCloseButton={false} initialFocus={only ? startButton : undefined} className="sm:max-w-lg">
         <DialogTitle>{title}</DialogTitle>
-        <DialogDescription className="text-xs">{only ? "P9 is ready. This is the folder it uses." : `Step ${i + 1} of ${STEPS.length}`}</DialogDescription>
+        <DialogDescription className="text-xs">{only ? (s?.writable ? "P9 is ready. " : "") + "This is the folder it uses." : `Step ${i + 1} of ${STEPS.length}`}</DialogDescription>
         <div className="flex flex-col gap-2">{body}</div>
         {only ? <DialogFooter><Button ref={startButton} disabled={busy} onClick={leave}>Start</Button></DialogFooter> : <DialogFooter>
           {i > 0 && <Button variant="outline" onClick={() => { keepName(); go(i - 1) }}>Back</Button>}

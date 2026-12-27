@@ -5596,6 +5596,19 @@ test('/next: the first start waits for a setup that answers late, then opens the
       await again(w);
       assert.deepEqual(w.page.errors, []);
     }),
+    (async () => { // opened by hand and closed while the read waits to ask again: it does not open again by itself
+      const w = await start({ missing: true });
+      await w.page.waitForFunction(() => window.reads() > 3, null, { timeout: 20000 });
+      await w.page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+      await w.page.getByRole('button', { name: 'Setup', exact: true }).click();
+      await w.wiz.waitFor();
+      await w.up();
+      await w.page.keyboard.press('Escape');
+      await w.wiz.waitFor({ state: 'hidden' });
+      await w.page.waitForFunction(() => localStorage.getItem('p9-walked') === '1', null, { timeout: 15000 });
+      await w.page.waitForTimeout(1000);
+      assert.equal(await w.wiz.count(), 0, 'closed by hand: it stays closed');
+    })(),
     ...[{ phone: true }, { mode: 'server' }].map(async (o) => { // a phone, or a window on a remote: this computer's folder is not the one in use
       const w = await start(o);
       await w.up();
