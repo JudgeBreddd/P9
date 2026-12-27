@@ -13,7 +13,7 @@ const BUILDS = { 'windows-x64': ['windows-x64.exe'], 'windows-arm64': ['windows-
 export const updateFiles = (version, build) => BUILDS[build].map((name) => `p9-event-horizon-${version}-${name}`);
 
 // electron-builder writes the file with js-yaml's dump, always in these lines. Any other line stops the release: an
-// updater reads all of YAML, so a line nobody expected could send another chip's P9 to another file.
+// updater reads all of YAML, so only the lines known here may pass.
 function read(version, build, text) {
   const lines = text.split('\n'), names = updateFiles(version, build);
   const next = (want) => {

@@ -1338,7 +1338,7 @@ jobs:
             echo "::warning::$TAG goes out without the Mac files for ${missing[*]}: that build is missing"
           fi
           while read -r file; do
-            if [ ! -f "$file" ]; then echo "::error::A build did not hand over ${file#feed/}: nothing was uploaded"; exit 1; fi
+            if [ ! -f "$file" ] || [ ! -s "$file" ]; then echo "::error::A build did not hand over ${file#feed/}, or it is empty: nothing was uploaded"; exit 1; fi
           done < <(cat out/installers out/macs)
           node scripts/merge-latest.mjs out/latest.yml "$version" feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
           node scripts/merge-latest.mjs out/latest-linux.yml "$version" feed/feed-linux-x64/latest-linux.yml
@@ -1350,7 +1350,7 @@ jobs:
         run: |
           if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
           # --clobber deletes before it uploads: a file already there with the same checksum is left alone, so a rerun for a
-          # Mac build never takes an installer off a public release.
+          # Mac build never takes a Windows or Linux installer off a public release.
           have=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | .assets[] | \"\(.digest) \(.name)\"")
           files=()
           while read -r file; do

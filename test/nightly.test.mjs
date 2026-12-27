@@ -400,7 +400,7 @@ test('a nightly goes out with the Mac files of each chip that was built; a stabl
   };
   const macs = chip => { const [zip, dmg] = updateFiles('1.0.0', `mac-${chip}`); return [dmg, zip, zip + '.blockmap', 'SHA256SUMS-mac-' + chip]; };
   const windows = arch => { const [exe] = updateFiles('1.0.0', `windows-${arch}`); return [exe, exe + '.blockmap', 'SHA256SUMS-' + arch]; }, linux = [...updateFiles('1.0.0', 'linux-x64'), 'SHA256SUMS-linux-x64'];
-  const go = async (chips, NOTES, step = block, { STATE = '', extra, odd, gone } = {}) => {
+  const go = async (chips, NOTES, step = block, { STATE = '', extra, odd, gone, empty, folder } = {}) => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-feed-'));
     try {
       await fakeGh(dir);
@@ -411,7 +411,9 @@ test('a nightly goes out with the Mac files of each chip that was built; a stabl
       await put('feed-linux-x64', ['latest-linux.yml', ...linux]);
       for (const chip of chips) await put('feed-mac-' + chip, ['latest-mac.yml', ...macs(chip)]);
       if (extra) await put(...extra);
-      if (gone) await rm(path.join(dir, 'feed', gone));
+      if (gone || folder) await rm(path.join(dir, 'feed', gone || folder));
+      if (folder) await mkdir(path.join(dir, 'feed', folder));
+      if (empty) await writeFile(path.join(dir, 'feed', empty), '');
       if (odd) await appendFile(path.join(dir, 'feed', odd), 'stagingPercentage: 1\n');
       const result = await run('bash', ['-ec', step], { cwd: dir, env: { ...process.env, STATE, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', DRAFT: 'true', NOTES, REF: NOTES && head, TARGET: head } }).then(r => ({ ...r, code: 0 }), error => error);
       return { code: result.code, stdout: result.stdout, stderr: result.stderr, uploads: (await calls(dir)).filter(call => call.startsWith('release upload')).join('\n') };
@@ -439,10 +441,12 @@ test('a nightly goes out with the Mac files of each chip that was built; a stabl
     const stopped = await go(['x64', 'arm64'], '', job, { odd });
     assert.deepEqual([stopped.code, stopped.uploads], [1, ''], odd); assert.match(stopped.stderr, /update-feed-refused/, odd);
   }
-  // A file that is not there stops it before one file goes up, too.
+  // A file that is not there, is empty or is a folder stops it before one file goes up, too.
   for (const [from, name] of [...names, ...['x64', 'arm64'].flatMap(chip => macs(chip).map(name => [`feed-mac-${chip}`, name]))]) {
-    const stopped = await go(['x64', 'arm64'], '', job, { gone: `${from}/${name}` });
-    assert.deepEqual([stopped.code, stopped.uploads], [1, ''], name); assert.ok(stopped.stdout.includes(`did not hand over ${from}/${name}`), name);
+    for (const how of ['gone', 'empty', 'folder']) {
+      const stopped = await go(['x64', 'arm64'], '', job, { [how]: `${from}/${name}` });
+      assert.deepEqual([stopped.code, stopped.uploads], [1, ''], `${how} ${name}`); assert.ok(stopped.stdout.includes(`did not hand over ${from}/${name}`), `${how} ${name}`);
+    }
   }
   for (const chips of [[], ['x64'], ['arm64']]) {
     const nightly = await go(chips, '["a"]');
