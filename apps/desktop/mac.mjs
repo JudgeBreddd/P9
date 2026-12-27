@@ -17,7 +17,7 @@ export const placeReason = async (exe = process.execPath) => WHY[await swapBlock
 // electron-updater finds, downloads and checks (sha512) the zip for this Mac's chip; what follows is P9's: unpack it beside
 // the data folder and check its signature, then put it in place after P9 has quit.
 export async function macUpdater({ app, share = shareRoot(), exe = process.execPath, load = () => import('electron-updater').then((module) => module.default.MacUpdater),
-  unpack = unpackApp, swap = swapAfterQuit } = {}) {
+  unpack = unpackApp, swap = swapAfterQuit, arch = process.arch } = {}) {
   const MacUpdater = await load();
   let next = null;
   class Updater extends MacUpdater {
@@ -34,6 +34,9 @@ export async function macUpdater({ app, share = shareRoot(), exe = process.execP
     }
   }
   const updater = new Updater();
+  // A nightly can hold one chip's Mac files only: no update for the other, where electron-updater would take the Intel app
+  // on an Apple chip. Its own check here reads only minimumSystemVersion, which merge-latest.mjs sets for older P9s alone.
+  updater.isUpdateSupported = (info) => (info.files ?? []).some((file) => file.url.endsWith(`-mac-${arch}.zip`));
   updater.disableDifferentialDownload = true; // it needs a second copy of the last zip kept
   await mkdir(share, { recursive: true });
   return updater;

@@ -2446,6 +2446,25 @@ test('/next: a notice opens its one-notice window from its toast or its row in t
   await win.waitFor({ state: 'detached' });
   await center.getByText('Nothing waiting on you.').waitFor();
   assert.equal(await bell.getAttribute('aria-label'), 'Notification Center', 'dismissed from its window, it leaves the center');
+  // Its window's code did not load: nothing is said until a notice is opened, Close takes that back, Try again opens it.
+  await page.route(/\/bell-windows[-.][^/]*\.js(\?.*)?$/, (route) => route.abort());
+  await page.reload();
+  const failed = page.locator('[data-slot="part-failed"]');
+  await failed.waitFor({ state: 'attached', timeout: 15000 });
+  assert.equal(await failed.isVisible(), false, 'no line nobody asked for');
+  await pull.click();
+  await toast.locator('[data-slot="toast-action"]', { hasText: 'Open' }).click();
+  await failed.waitFor({ state: 'visible', timeout: 5000 });
+  if (!process.env.GITHUB_ACTIONS) { await page.waitForTimeout(400); console.log('P9_SHOT alert-not-loaded ' + (await page.screenshot()).toString('base64')); }
+  // The notice it was opened from is still up: the line is above it, so its buttons can be pressed.
+  await failed.getByRole('button', { name: 'Close' }).click();
+  await failed.waitFor({ state: 'hidden', timeout: 5000 });
+  await bell.click();
+  await center.locator('[data-slot="center-notice-open"]').click();
+  await failed.waitFor({ state: 'visible', timeout: 5000 });
+  await page.unrouteAll();
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await win.getByText('The pull step failed: not possible to fast-forward').waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);
 });
 

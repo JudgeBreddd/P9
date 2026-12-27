@@ -16,15 +16,27 @@ export function lazy<M, K extends keyof M = "default" & keyof M>(load: () => Pro
   }))
 }
 
+// A part whose windows a click opens: loaded after the page's first draw and kept drawn, so they open and close as if
+// they had been there. Its box is seen only while one is asked for and its code did not load (loaded windows draw outside
+// it): then it says so, above where a notice shows, with Try again, and Close, which takes back what was asked for.
+const Unask = React.createContext<(() => void) | null>(null)
+export function Later({ asked, unask, children }: { asked: boolean; unask: () => void; children: React.ReactNode }) {
+  const [late, setLate] = React.useState(false)
+  React.useEffect(() => setLate(true), [])
+  return late && <Unask.Provider value={unask}><div className={asked ? "fixed right-4 bottom-28 z-50" : "hidden"}><React.Suspense fallback={null}>{children}</React.Suspense></div></Unask.Provider>
+}
+
 function Retry({ again, got, props }: { again: () => Promise<React.ComponentType<any>>; got: () => React.ComponentType<any> | null; props: object }) {
   const [Part, setPart] = React.useState(() => got())
   const [busy, setBusy] = React.useState(false)
+  const unask = React.useContext(Unask)
   if (Part) return <Part {...props} />
   return (
     <div role="alert" data-slot="part-failed" className="flex flex-wrap items-center gap-2 p-2 text-sm text-muted-foreground">
       This part of P9 did not load.
       <Button type="button" variant="outline" size="xs" disabled={busy}
         onClick={() => { setBusy(true); again().then((c) => setPart(() => c), () => setBusy(false)) }}>Try again</Button>
+      {unask && <Button type="button" variant="outline" size="xs" onClick={unask}>Close</Button>}
     </div>
   )
 }
