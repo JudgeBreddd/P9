@@ -2822,7 +2822,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         let stored = trim(agentImages(update));
         // claude-agent-acp 0.119.2 reports a reopened chat's context size with no model call behind it (no cost, no _meta, no
         // turn or run open). The meter takes it; as P9's own (p9/ledger) it is no use of the chat and no request to its model.
-        if (update?.sessionUpdate === 'usage_update' && !update.cost && !update._meta && !session.turn && !session.quiet && !session.marked && !session.compacting) stored = { ...stored, _meta: { 'p9/ledger': true } };
+        if (update?.sessionUpdate === 'usage_update' && !update.cost && !update._meta && !session.turn && !unpromptedOn(conversation.id) && !session.marked && !session.compacting) stored = { ...stored, _meta: { 'p9/ledger': true } };
         if (g !== undefined && stored.truncated) stored = { ...stored, _meta: { jetbrains: { air: { goal: g } } } };
         emit(conversation.id, 'update', stored);
         if (session.ghost) session.ghost.refresh();

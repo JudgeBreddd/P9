@@ -248,7 +248,8 @@ export function v1Stream(stream) {
       if (!turn?.live) return held;
       turns.delete(sessionId);
       if (u.stopReason === 'error') return [...held, { jsonrpc: '2.0', id: turn.id, error: { code: u.error?.code ?? -32603, message: String(u.error?.message ?? 'The agent reported an error'), ...(u.error?.data !== undefined && { data: u.error.data }) } }];
-      return [...held, { jsonrpc: '2.0', id: turn.id, result: { stopReason: u.stopReason ?? 'end_turn', ...(turnUsage(u) && { usage: turnUsage(u) }), ...(u._meta && { _meta: u._meta }) } }];
+      const usage = turnUsage(u);
+      return [...held, { jsonrpc: '2.0', id: turn.id, result: { stopReason: u.stopReason ?? 'end_turn', ...(usage && { usage }), ...(u._meta && { _meta: u._meta }) } }];
     }
     if (kind === 'session_info_update' && !Object.keys(u).some((k) => k !== 'sessionUpdate' && k !== '_meta')) {
       const promptSuggestions = u._meta?.promptSuggestions;
