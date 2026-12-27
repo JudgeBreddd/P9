@@ -372,8 +372,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // said about it going away ('closing' or 'lost'), and fails: polls failed in a row.
   let boot = null, down = null, fails = 0, memory = null;
   // machine: the linked machine this store is for, on each of its notices. formatNotice(n, now) answers null while the
-  // machine's name is not known: the notice then waits (held), 5 s at most and once a page (late). One held gives way to a newer one about the
-  // same thing, and a warning over before it was said goes with its end.
+  // machine's name is not known: the notice then waits (held), 5 s at most and only once a page (late). One held gives way
+  // to a newer one about the same thing, and a warning over before it was said goes with its end.
   // ponytail: asked again four times a second while one waits, so nothing has to say when the name is known.
   let formatNotice = n => n, machine, held = [], holding = null, late = false;
   const bell = fn => { import('./say').then(fn, () => {}); };
