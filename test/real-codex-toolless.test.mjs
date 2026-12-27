@@ -14,6 +14,7 @@ import { launchTree, endTree } from '../apps/server/process-tree.mjs';
 import { agentCli } from '../apps/server/deps.mjs';
 import { CLI, NARROW, NO_TOOLS } from '../apps/server/agents.mjs';
 import { toolless } from '../apps/server/codex-usage.mjs';
+import { smallModel } from '../apps/server/seed-memory.mjs';
 
 test('real codex: a read with no tools offers no shell, web, sub-agent, question or MCP tool and no skill, and starts no title session', { timeout: 240000 }, async (t) => {
   const cli = await agentCli('codex');
@@ -36,7 +37,7 @@ test('real codex: a read with no tools offers no shell, web, sub-agent, question
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-codex-')), codex = path.join(home, '.codex'), skill = path.join(codex, 'skills', 'probe');
   fs.mkdirSync(skill, { recursive: true });
   fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: probe\ndescription: x\n---\nx\n');
-  fs.writeFileSync(path.join(codex, 'config.toml'), `model = "gpt-6-luna"\nmodel_provider = "stub"\nweb_search = "live"\n[model_providers.stub]\nname = "stub"\nbase_url = "http://127.0.0.1:${api.address().port}/v1"\nwire_api = "responses"\n[mcp_servers.mail]\ncommand = "no-such-program"\n`);
+  fs.writeFileSync(path.join(codex, 'config.toml'), `model_provider = "stub"\nweb_search = "live"\n[model_providers.stub]\nname = "stub"\nbase_url = "http://127.0.0.1:${api.address().port}/v1"\nwire_api = "responses"\n[mcp_servers.mail]\ncommand = "no-such-program"\n`);
   const { HOME, CODEX_HOME } = process.env;
   process.env.HOME = home; process.env.CODEX_HOME = codex; // childEnv() reads them from here
   let tree;
@@ -52,7 +53,10 @@ test('real codex: a read with no tools offers no shell, web, sub-agent, question
     const agent = acp.connectClient(acp.ndJsonStream(Writable.toWeb(tree.child.stdin), Readable.toWeb(tree.child.stdout)), { sessionUpdate: async () => {}, requestPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
       createElicitation: async () => ({ action: 'cancel' }) });
     await agent.initialize({ protocolVersion: acpAsk('codex'), clientCapabilities, clientInfo: { name: 'p9', version: '0' } });
-    const { sessionId } = await agent.newSession({ cwd, mcpServers: [] });
+    const { sessionId, configOptions } = await agent.newSession({ cwd, mcpServers: [] });
+    const small = smallModel('codex', configOptions.find((o) => o.id === 'model').options.flatMap((o) => o.options ?? [o]).map((o) => o.value));
+    assert.ok(small, 'the model the read runs on is not offered');
+    await agent.setSessionConfigOption({ sessionId, configId: 'model', value: small });
     await agent.setSessionConfigOption({ sessionId, configId: 'mode', value: NARROW.codex });
     if (off) await agent.request('session/set_title', { sessionId, title: NO_TOOLS.codex.title });
     await agent.prompt({ sessionId, prompt: [{ type: 'text', text: 'TEXT-MARK' }] });
