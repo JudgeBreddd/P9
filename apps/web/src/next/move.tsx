@@ -30,7 +30,7 @@ type Plan = {
 }
 type Answer = { status?: number; body?: { error?: string; message?: string; setting?: string } }
 type Refused = { message?: string; error?: string; setting?: string }
-type Ran = Refused & { sent?: number; received?: number; deletedOnServer?: number; deletedHere?: number; kept?: number }
+type Ran = Refused & { sent?: number; received?: number; deletedOnServer?: number; deletedHere?: number; kept?: number; skipped?: number }
 type Progress = { id: string; sent: number; total: number }
 type Bridge = {
   xferPlan?: (folder: string, to?: string, chat?: string) => Promise<Plan>
@@ -144,7 +144,7 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     setXfer({ said: { title: "Sending to " + p.host, text: (p.folder || "The workspace") + ". Closing this leaves the send running.", sending: p.id } })
     const r = await p9.xferRun!(p.id, ...answer).catch((): Ran => ({ error: "no-answer", message: "P9 did not answer." }))
     if (r.error === "limit" || r.error && !r.sent && !r.received && !r.deletedOnServer && !r.deletedHere) return setXfer({ refused: r }), false
-    const done = [r.sent && n(r.sent) + " sent", r.received && n(r.received) + " taken from the remote", r.deletedOnServer && n(r.deletedOnServer) + " deleted on the remote",
+    const done = [r.skipped && n(r.skipped) + " protected files skipped", r.sent && n(r.sent) + " sent", r.received && n(r.received) + " taken from the remote", r.deletedOnServer && n(r.deletedOnServer) + " deleted on the remote",
       r.deletedHere && n(r.deletedHere) + " deleted here", r.kept && n(r.kept) + " old cop" + (r.kept === 1 ? "y" : "ies") + " kept in recovery"].filter(Boolean)
     setXfer({ said: { title: r.error ? "Partly sent" : "Sent", text: (done.join(", ") || "Nothing needed sending") + ".", more: r.message } })
     return true

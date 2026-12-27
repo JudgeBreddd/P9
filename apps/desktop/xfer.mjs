@@ -192,7 +192,7 @@ async function copy(from, to, id, file, counted, signal) {
 
 // Sends the files one way and commits them in batches. Returns what landed and what changed meanwhile.
 async function oneWay(from, to, files, deletes, onBytes, signal) {
-  const id = randomUUID(), landed = { written: [], removed: [], changed: [], replaced: [] };
+  const id = randomUUID(), landed = { written: [], removed: [], changed: [], replaced: [], skipped: 0 };
   try {
     for (let round = 0; ; round++) {
       for (const f of files) await copy(from, to, id, f.source, onBytes, signal);
@@ -204,6 +204,7 @@ async function oneWay(from, to, files, deletes, onBytes, signal) {
         const done = await to('POST', '/xfer/' + id + '/commit', body);
         if (done.status === 409 && done.body.error === 'upload-mismatch') { mismatch.push(...done.body.files); continue; }
         if (done.status !== 200 && done.body.error !== 'changed') throw Object.assign(new Error('commit'), { code: done.body.error });
+        landed.skipped += done.body.skipped ?? 0;
         landed.written.push(...done.body.written); landed.removed.push(...done.body.removed.map((r) => r.path));
         landed.replaced.push(...done.body.replaced, ...done.body.removed.filter((r) => r.recovery));
         if (done.body.error === 'changed') landed.changed.push(...done.body.files);
@@ -247,6 +248,8 @@ export async function runPlan({ local, host, userData, plan: p, work, ssh = 'ssh
       work.laptopDeletes.map((i) => ({ path: i.path, expect: i.laptop.sha256 })), counted, signal);
     for (const name of down.written) record[name] = work.toLaptop.find((i) => i.path === name).server.sha256;
     for (const name of down.removed) delete record[name];
+    const skipped = up.skipped + down.skipped;
+    if (skipped) result.skipped = skipped;
     Object.assign(result, { received: down.written, deletedHere: down.removed, changed: [...result.changed, ...down.changed] });
     result.recovery.laptop = down.replaced;
     return result.changed.length ? { ...result, error: 'changed', message: result.changed.length + ' file(s) changed while sending; nothing was written over them. Send again to see them.' } : result;

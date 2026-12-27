@@ -11,6 +11,8 @@ import { chromium } from '@playwright/test';
 import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollDevice } from './helpers.mjs';
 import { XFER_LIMITS, describe, overLimit, plan, planFolder, resolve, runPlan } from '../apps/desktop/xfer.mjs';
 
+import { createXfer } from '../apps/server/xfer.mjs';
+
 const skip = process.platform === 'win32' ? 'Unix sockets and sh; the receiver is Linux-only (replaceFile)' : false;
 const sum = (data) => createHash('sha256').update(data).digest('hex');
 const b64 = (data) => Buffer.from(data).toString('base64');
@@ -296,4 +298,16 @@ test('xfer no answer: an older daemon here or there is named, with what to do', 
   assert.match(noAnswer(there, 'box'), /^P9 on box is older than this app/);
   assert.match(noAnswer(Object.assign(new Error('timeout'), { side: 'remote' }), 'box'), /^P9 on box did not answer \(timeout\)/);
   console.log('PASS xfer no answer: the old daemon here and there each named');
+});
+
+
+test('chat safety: transfer manifests count protected configuration as skipped and keep ordinary files', { skip }, async (t) => {
+  const box = await daemon(t);
+  const file = 'space.json';
+  await writeFile(path.join(box.workspace, file), '{}');
+  const xfer = createXfer({ workspace: box.workspace, ownership: box.state, recovery: box.recovery,
+    configReadOnly: (_root, name) => name === file });
+  const list = await xfer.manifest({ folder: '' });
+  assert.deepEqual(list.files.map(({ path }) => path), ['note.txt']);
+  assert.equal(list.skipped.locked, 1);
 });

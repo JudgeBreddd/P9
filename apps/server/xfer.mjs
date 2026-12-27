@@ -159,7 +159,9 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       const options = { wide, workspace };
       if (!await listDirectory(base, folder, options).then(() => true, () => false)) return refused(409, 'folder-missing', { folder });
       const skipped = { ignored: 0, links: 0, large: 0, special: 0, locked: 0 }, kept = [];
-      const whole = await list(folder ? path.join(base, folder) : base, folder ? folder + '/' : '', skipped, kept, pathFilter(base, options));
+      const allowed = pathFilter(base, options);
+      const whole = await list(folder ? path.join(base, folder) : base, folder ? folder + '/' : '', skipped, kept,
+        (name) => allowed(name) && !configReadOnly(base, name));
       // Past the limit the desktop refuses the send (desktop/xfer.mjs overLimit), so nothing is hashed (O9): the answer
       // comes after the walk's first MAX_COUNT + 1 files, not after hashing them. Syncthing is still looked for in them.
       if (!whole) return { status: 200, files: [], skipped, truncated: true, syncthing: await syncthing(folder, kept, base) };
@@ -177,7 +179,7 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       const { base, wide, ...no } = await baseOf(folderRoot, ticket);
       if (!base) return no;
       const options = { wide, workspace };
-      if (folderRoot && !pathFilter(base, options)(relativePath)) return refused(403, 'protected-file');
+      if (configReadOnly(base, relativePath) || (folderRoot && !pathFilter(base, options)(relativePath))) return refused(403, 'protected-file');
       const safe = await openSafe(base, relativePath, options);
       try { return await readPiece(safe.file, offset); } finally { await safe.close(); }
     },
@@ -200,14 +202,22 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
     async commit(id, body) {
       const file = (f) => relative(f?.path) && Number.isSafeInteger(f.size) && f.size >= 0 && f.size <= MAX_FILE && HASH.test(f.sha256) && (f.expect === null || HASH.test(f.expect));
       const gone = (f) => relative(f?.path) && HASH.test(f.expect);
-      const files = body?.files ?? [], deletes = body?.deletes ?? [];
+      let files = body?.files ?? [], deletes = body?.deletes ?? [];
       if (!ID.test(id) || !Array.isArray(files) || !Array.isArray(deletes) || files.length + deletes.length > MAX_COUNT
           || !files.every(file) || !deletes.every(gone)) return refused(400, 'request-refused');
       if (!root) return refused(503, 'xfer-unavailable');
       const { base, wide, ...no } = await baseOf(body.root, body.ticket);
       if (!base) return no;
       const options = { wide, workspace }, allowed = pathFilter(base, options);
-      if ([...files, ...deletes].some((file) => !allowed(file.path) || configReadOnly(base, file.path))) return refused(403, 'protected-file');
+      if ([...files, ...deletes].some((file) => !allowed(file.path))) return refused(403, 'protected-file');
+      let skipped = 0;
+      const writable = (file) => {
+        if (!configReadOnly(base, file.path)) return true;
+        skipped++;
+        return false;
+      };
+      files = files.filter(writable);
+      deletes = deletes.filter(writable);
       await swept;
       const paths = uploads.get(id) ?? new Map(), mismatch = [];
       for (const f of files) {
@@ -224,6 +234,7 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       const sameRoot = async () => !path.isAbsolute(body.root ?? '') || (await baseOf(body.root, body.ticket)).base === base;
       for (const f of files) {
         if (!await sameRoot()) { changed.push(f.path); continue; }
+        if (!writable(f)) continue;
         const staged = staging(id, paths.get(f.path)), result = await replaceFile(base, f.path, staged, f.expect, recovery, tag, options);
         await rm(staged, { force: true });
         if (result.kind === 'written') written.push(f.path); else changed.push(f.path);
@@ -231,10 +242,11 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       }
       for (const f of deletes) {
         if (!await sameRoot()) { changed.push(f.path); continue; }
+        if (!writable(f)) continue;
         const result = await removeFile(base, f.path, f.expect, recovery, tag, options);
         if (result.kind === 'changed') changed.push(f.path); else removed.push({ path: f.path, ...(result.recovery && { recovery: result.recovery }) });
       }
-      const done = { written, replaced, removed };
+      const done = { written, replaced, removed, ...(skipped && { skipped }) };
       return changed.length ? refused(409, 'changed', { files: changed, ...done }) : { status: 200, ...done };
     },
     async abort(id) {
