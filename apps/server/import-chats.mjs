@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { inside } from './mission.mjs';
+import { NAME } from './agents.mjs';
 import { cutAt, openOldChats } from './old-chats.mjs';
 
 const CHUNK = 20_000; // an agent's text, a piece
@@ -59,7 +60,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   // What can be brought in: chats, the projects they go to, left out by reason, and the folders P9 may not open.
   const told = ({ chats, left, places }) => {
     const each = [...new Set(places.values())];
-    return { chats: chats.length, from: [...new Set(chats.map((c) => c.provider))].sort(), projects: each.filter((p) => !p.shut).length, left, outside: each.filter((p) => p.shut).map(({ folder, chats }) => ({ folder, chats })) };
+    return { chats: chats.length, from: [...new Set(chats.map((c) => c.provider))].sort().map((id) => NAME[id] ?? id), projects: each.filter((p) => !p.shut).length, left, outside: each.filter((p) => p.shut).map(({ folder, chats }) => ({ folder, chats })) };
   };
 
   // What a project is, as far as the user can change it: the same later means they have not used it.
@@ -75,7 +76,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   }
   // One chat, whole or not at all. Its session is not made P9's own, so P9 never writes to the original: the first message
   // forks it. There is a session to fork only in the folder it started in (home: whether the chat has that one); any other
-  // chat starts from its text. said, used: an open window lists the chat from this event alone.
+  // chat starts from its text. start: that folder, looked at again before the fork. said, used: an open window lists the chat from this event alone.
   function copy(chat, turns, project, folder, home, shut) {
     const said = turns.findLast((t) => t.role === 'user' && t.at)?.at ?? chat.first;
     const id = randomUUID(), events = [{ type: 'created', at: chat.first, data: { provider: chat.provider, title: chat.title, folder, ...(project && { project }), imported: true, said, used: chat.last ?? said } }];
@@ -99,7 +100,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
       add.run(id, chat.provider, chat.title, chat.first, folder, project);
       made = ledger.bring(id, events);
       put.run('imported:' + id, JSON.stringify({ session: chat.session, start: chat.start, folder: chat.folder, at: now(), last: made.last, ...(shut && { shut }) }));
-      put.run('fork:' + id, JSON.stringify({ session: chat.session, imported: true, through: made.last, since: made.last, ...(!home && { history: true }) }));
+      put.run('fork:' + id, JSON.stringify({ session: chat.session, imported: true, through: made.last, since: made.last, ...(home ? { start: folder } : { history: true }) }));
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
     // The watcher learns which agent the chat has, so a turn sent in it later is counted under that agent.
@@ -125,7 +126,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   // A chat the user has not touched since: no event after the copy but what P9 writes by itself, nothing set on it and no
   // scheduled prompt from or to it. Leaving a project is P9's own only when that project's removal
   // did it (projects.mjs marks it removed).
-  const touched = db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type NOT IN ('folder', 'archived')
+  const touched = db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type NOT IN ('folder', 'archived', 'opened')
     AND NOT (type = 'project' AND data ->> '$.removed' IS NOT NULL) LIMIT 1`);
   const state = db.prepare('SELECT state FROM conversations WHERE id = ?'), pref = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?) LIMIT 1');
   const planned = (where, ...of) => { try { return db.prepare(`SELECT 1 FROM schedules WHERE ${where} LIMIT 1`).get(...of); } catch { return null; } }; // no schedules table: none

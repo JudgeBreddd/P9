@@ -4,7 +4,7 @@
 // newest import did, for Settings.
 const WORK = ['find', 'bring', 'remove'];
 
-export function createImportRun({ db, load, stopping, done, now = Date.now }) {
+export function createImportRun({ db, load, stopping, done, tell = () => {}, now = Date.now }) {
   const get = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value;
   const put = (key, value) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
   const parsed = (value) => { try { return JSON.parse(value ?? 'null'); } catch { return null; } };
@@ -24,7 +24,7 @@ export function createImportRun({ db, load, stopping, done, now = Date.now }) {
     else {
       found = null;
       if (what === 'bring') { put('import-asked', 'yes'); if (!result.error) put('import-last', JSON.stringify({ at: now(), ...result })); }
-      else if (!result.error) db.prepare("DELETE FROM prefs WHERE key = 'import-last'").run();
+      else if (!result.error) { put('import-asked', 'yes'); db.prepare("DELETE FROM prefs WHERE key = 'import-last'").run(); } // taken out by the user: not asked again
       done();
     }
   }
@@ -46,11 +46,11 @@ export function createImportRun({ db, load, stopping, done, now = Date.now }) {
       start(what);
       return { status: 202, body: state() };
     },
-    // Opened, by the user: listed from now on like any chat.
+    // Opened, by the user: listed from now on like any chat, in every window (tell).
     opened(id) {
       const kept = parsed(get('imported:' + id));
       if (!kept) return { status: 404, body: { error: 'not-found' } };
-      if (!kept.opened) put('imported:' + id, JSON.stringify({ ...kept, opened: now() }));
+      if (!kept.opened) { put('imported:' + id, JSON.stringify({ ...kept, opened: now() })); tell(id); }
       return { status: 200, body: { ok: true } };
     },
     // Whether a chat is an imported one that nobody has opened or written in: value, its pref; newest, its newest event.

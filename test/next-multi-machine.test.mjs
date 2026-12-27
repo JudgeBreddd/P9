@@ -908,6 +908,18 @@ test('a new chat for a named project starts on the machine that project is on an
   assert.equal(now()[0], 'here4');
 });
 
+test('an earlier chat nobody opened on a linked machine is among the merged ones, with its machine, and opens there', () => {
+  const store = (name, past) => { let active = name + '1'; return { start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: (id) => { active = id; return true; },
+    getState: () => ({ chats: [{ id: name + '1' }], past, activeChatId: active, projects: [], archivedProjects: [], openAsks: [], live: {} }) }; };
+  const machines = [{ id: 'here', local: true, name: 'Here', status: 'connected' }, { id: 'far', name: 'Far', status: 'connected' }];
+  const multi = createMultiStore(store('here', []), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {},
+    connectable: () => machines, picked: () => null, pick() {} }, { createStore: () => store('far', [{ id: 'old', title: 'Fix the cart' }]) });
+  assert.deepEqual(multi.getState().past, [{ id: 'old', title: 'Fix the cart', machineId: 'far', machineName: 'Far' }]);
+  assert.ok(!multi.getState().chats.some((c) => c.id === 'old'), 'not in the list');
+  multi.selectChat('old');
+  assert.equal(multi.getState().activeChatId, 'old');
+});
+
 test('O524: New chat with no project starts on the machine picked in the box, and a pick on an empty chat starts it again there', async () => {
   const made = [], dropped = [], kept = new Map();
   const store = (name) => { const chats = []; let active = null; const st = { refuse: false, chats, start() { return st; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],

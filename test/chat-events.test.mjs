@@ -608,6 +608,8 @@ test('chat-events: Fork is marked on a reply the agent gave a point for and on t
   assert.equal(toMessages(h).filter((m) => m.divider).length, 1, 'said once');
   applyEvent(h, { conversation: 'c1', type: 'from-history', data: { handover: 'x', late: true }, at: 1 });
   assert.match(toMessages(h).at(-1).divider, /^The agent could not fork its own session, so it got the history above as text/);
+  applyEvent(h, { conversation: 'c1', type: 'from-history', data: { handover: 'x', late: true, imported: true }, at: 1 });
+  assert.equal(toMessages(h).at(-1).divider, 'The agent goes on from the text above, shortened if it is long, not from its own session.', 'a chat from before P9: true with no fork asked for too');
   const f = chat();
   applyEvent(f, { conversation: 'c1', type: 'forked', data: { from: 'c0', title: 'Plans', working: true }, at: 1 });
   assert.deepEqual(toMessages(f).map((m) => [m.divider, m.origin]), [['Forked from "Plans".', { id: 'c0', working: true }]]);

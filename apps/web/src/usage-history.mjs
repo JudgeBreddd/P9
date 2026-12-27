@@ -2,6 +2,8 @@
 // shell's startup bundle does not carry them. page: the /usage/turns answer (server usage-turns.mjs): one row per day,
 // provider, model and profile, chats per provider. The figures are summed here; a sum covers only the turns that reported
 // it, and the lines under each view say how many did. A cost is shown only where a turn has a price: no price is never $0.
+import { plural } from './plural.mjs';
+
 const RANGES = [[1, 'Past 24h'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
 const TYPES = [['input', 'Input'], ['cacheRead', 'Cache read'], ['cacheWrite', 'Cache write'], ['output', 'Output']];
 const COMPACT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
@@ -10,7 +12,6 @@ const dollars = (n) => (n == null ? 'no price' : n < 0 ? '−' + dollars(-n) : n
 const sum = (rows, pick) => rows.reduce((total, row) => total + (pick(row) ?? 0), 0);
 // null when no row has a price, so a group of unpriced turns reads "no price", not $0.00.
 const cost = (rows, pick = (row) => row.usd) => (rows.some((row) => pick(row) != null) ? sum(rows, pick) : null);
-const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 const groupBy = (rows, key) => { const out = new Map(); for (const row of rows) { const k = key(row); out.set(k, [...(out.get(k) ?? []), row]); } return out; };
 // Every date from the range's first day to its last, so a day with no turns still has its place on the chart. The ends
 // are the daemon's (from, to), in the time zone it dates the rows in, which a remote's may not share with this desktop.

@@ -6,10 +6,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
-import { foundText, leftText, outsideText } from '../apps/web/src/next/import-words.mjs';
+import { createSeededFakeStore } from '../apps/web/src/next/fake-store.mjs';
+import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
+import { broughtText, foundText, leftText, outsideText } from '../apps/web/src/next/import-words.mjs';
 import { passkeyDevice, enrollDevice } from './helpers.mjs';
 import { startPeer } from './link-peers.mjs';
-import { openDist } from './next-live-shared.mjs';
+import { bridge, openDist, until as state, waitFor } from './next-live-shared.mjs';
 import { oldHome } from './old-chats-helpers.mjs';
 
 const until = async (what, fn) => { for (const end = Date.now() + 30000; !await fn();) { assert.ok(Date.now() < end, what); await new Promise((r) => setTimeout(r, 150)); } };
@@ -47,10 +49,31 @@ async function desktop(browser, server, peer, setup = { writable: true, claude: 
 const question = (page) => page.locator('[data-slot="import-ask"]'), part = (page) => page.locator('[data-slot="settings-import"]');
 
 test('the words', () => {
-  assert.equal(foundText({ chats: 84, from: ['claude', 'codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, in 9 projects. It copies them in. Your originals aren't changed.");
-  assert.equal(foundText({ chats: 1, from: ['codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 84, from: ['Claude Code', 'Codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, in 9 projects. It copies them in. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 1, from: ['Codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in. Your originals aren't changed.");
+  assert.equal(broughtText({ chats: 84, failed: 0, projects: 9 }), "84 chats brought in. Find them in search or on their project's page.");
+  assert.equal(broughtText({ chats: 1, failed: 2, projects: 0 }), '1 chat brought in. Find it in search. 2 chats could not be copied; try again in Settings > General.');
+  assert.equal(broughtText({ chats: 0, failed: 0, projects: 0 }), 'No new chats to bring in.');
   assert.equal(outsideText([{ chats: 40 }, { chats: 1 }, { chats: 1 }]), "42 chats are from 3 folders P9 can't open yet.");
   assert.equal(leftText({ automated: 1187, here: 4, short: 1 }), 'Left out: 1,187 automated runs, 1 chat with one message.'); assert.equal(leftText({ here: 4 }), '');
+});
+
+test('earlier chats in the window: light rows, listed once opened in any window, and the daemon is told again when it did not hear', { timeout: 30000 }, async (t) => {
+  const old = Array.from({ length: 300 }, (_, n) => ({ id: 'old' + n, title: 'Old ' + n, provider: 'claude', project: 'p1', state: 'idle', created: 1000 + n, said: 1000 + n, used: 1000 + n, sent: true, imported: true }));
+  let told = 0;
+  const b = bridge({ list: [{ id: 'now', title: 'Now', provider: 'claude', state: 'idle', created: 5000, said: 5000, used: 5000, sent: true }, ...old], history: [],
+    act: (action, body) => action === 'importChats' && body.opened ? ++told < 2 ? { status: 503, body: {} } : { status: 200, body: { ok: true } } : null });
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000).start(); t.after(() => { store.stop(); b.push(); });
+  const first = await state(store, (s) => s.past?.length === 300);
+  assert.deepEqual([first.chats.map((c) => c.id), first.past[0].id], [['now'], 'old299']);
+  assert.deepEqual(Object.keys(first.past[0]).sort(), ['agent', 'agentId', 'archived', 'id', 'pinned', 'projectId', 'projectName', 'saidAt', 'state', 'title', 'updated', 'usedAt']);
+  const from = performance.now(); for (let n = 0; n < 50; n++) store.getState(); console.log('P9_NOTE getState with 300 earlier chats, ms each: ' + ((performance.now() - from) / 50).toFixed(2));
+  b.push({ cursor: 9, conversation: 'old1', type: 'opened', at: 9000, data: {} }); // opened in another window
+  const next = await state(store, (s) => s.past.length === 299);
+  assert.deepEqual(next.chats.map((c) => [c.id, c.saidAt]), [['now', 5000], ['old1', 1001]], 'listed at its own date');
+  store.selectChat('old2');
+  await waitFor(() => told === 2, 'told again');
+  assert.ok(store.getState().chats.some((c) => c.id === 'old2'));
 });
 
 test('a yes brings them in: on the project page and in search, in the sidebar once opened; Settings shows the rest and takes them out', { timeout: 180000 }, async (t) => {
@@ -61,6 +84,7 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
   await shot(page, 'import-ask');
   await question(page).getByRole('button', { name: 'Bring them in' }).click();
   await question(page).waitFor({ state: 'detached' });
+  await page.getByText("6 chats brought in. Find them in search or on their project's page.").first().waitFor({ timeout: 30000 });
   await until('all in', async () => { const s = await m.state(); return !s.running && s.imported === 6; });
 
   const side = page.locator('[data-slot="sidebar-thread"]').filter({ hasText: 'Fix the zebra cart' });
@@ -68,7 +92,10 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
   await until('search knows them', async () => { await box.fill(''); await box.fill('zebra'); await page.waitForTimeout(700); return await page.getByRole('option').filter({ hasText: 'Fix the zebra cart' }).count() > 0; });
   assert.equal(await side.count(), 0, 'not in the sidebar yet');
   await shot(page, 'import-search');
-  await page.keyboard.press('Escape'); await box.fill('');
+  await page.keyboard.press('Escape'); await box.fill(''); await box.blur();
+  const commands = page.locator('[data-slot="next-commands"]'); await page.keyboard.press('Control+k'); await commands.waitFor();
+  assert.equal(await commands.getByText('Fix the zebra cart').count(), 0, 'nothing typed: only listed chats');
+  await page.keyboard.type('zebra'); await commands.getByText('Fix the zebra cart').waitFor(); await page.keyboard.press('Escape'); await commands.waitFor({ state: 'detached' });
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await part(page).getByText('Left out: 1 chat with one message.').waitFor({ timeout: 15000 });
@@ -86,6 +113,7 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
   await page.locator('[data-slot="breadcrumb-column"]').getByRole('button', { name: 'corner-shop' }).click();
   await until('all three on the project page', async () => await page.locator('[data-slot="project-chat"]').count() === 3);
   assert.equal(await page.locator('[data-slot="sidebar-thread"]').count(), 1, 'the other two are only there');
+  assert.deepEqual((await page.locator('[data-slot="project-chat"] > span:first-child').allInnerTexts()), ['Fix the zebra cart', 'Add a wish list', 'Speed up checkout'], 'newest first');
   await page.waitForTimeout(500); await page.locator('[data-slot="project-chat"]').last().scrollIntoViewIfNeeded(); await shot(page, 'import-project');
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

@@ -819,7 +819,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
   const chats = snap.chats as ChatThread[]
-  const past = (snap as { past?: ChatThread[] }).past, withPast = past?.length ? [...chats, ...past] : chats // for a project's page and search
+  const past = (snap as { past?: ChatThread[] }).past, withPast = past?.length ? [...chats, ...past].sort((a: any, b: any) => +!!b.pinned - +!!a.pinned || b.saidAt - a.saidAt) : chats // for a project's page and search
   // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
   // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
   // them (pane.clear), so neither column runs under them.
@@ -2839,22 +2839,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const sent = store.sendMessage(chat, text) as unknown as Promise<string | null> | null
     return sent && !(await sent) ? { how: "sent" as const, chat } : { how: "copy" as const, chat }
   }
-  // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
-  const commandRows = (q: string, extra: import("./command-list").Row[] = []) => {
-    const open = chats.filter((c) => !c.archived), hit = q ? open.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 20) : open.slice(0, 5)
-    // This chat's macros, as its card's Run button runs them.
-    const macros = (snap.macros as { id: string; title: string; running?: boolean }[]).filter((m) => m.title.toLowerCase().includes(q))
-      .map((m) => [m.title, () => store.toggleMacro(m.id, "run"), undefined, m.running ? "Macro · running" : "Macro"])
-    // A New chat row for each agent the machine it would start on has (the old screen's New Claude and New Codex session).
-    const from = store as { startable?: () => { id: string; name: string }[]; newChatAgents?: (project: string | null) => { id: string; name: string }[] }
-    const starts = (from.newChatAgents?.(pickedProject()) ?? from.startable?.() ?? [])
-      .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
-    // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
-    const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
-      .map((p) => [p.name, () => openProjectPage(p.id), undefined, "Project"] as import("./command-list").Row) : []
-    return [...cmds.rows(q), ...extra, ...starts, ...macros, ...projects, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
-  }
-
   const handleAttachChip = (label: string) => {
     setChips((prev) => (prev.includes(label) ? prev : [...prev, label]))
   }
@@ -4471,7 +4455,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           open={(id) => { setSettingsOpen(false); setSettingsAt(null); setMobileDrawer(null); setRowGo({ id, at: Date.now() }); return openNoticed(id) }} /></React.Suspense>}
         {githubView}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} chat={replyFile.chat} home={replyFile.home} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
-        {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
+        {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} from={{ cmds, snap, store, project: pickedProject(), chats, all: withPast, newChat: newAgentChat, openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) } }} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow lib={lib} closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
