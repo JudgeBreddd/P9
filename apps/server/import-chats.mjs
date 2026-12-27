@@ -19,10 +19,11 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   const drop = db.prepare('DELETE FROM prefs WHERE key = ?');
   const kept = (prefix) => db.prepare('SELECT substr(key, ?) AS id, value FROM prefs WHERE key >= ? AND key < ?').all(prefix.length + 1, prefix, prefix.slice(0, -1) + ';')
     .flatMap(({ id, value }) => { try { return [{ id, value: JSON.parse(value) }]; } catch { return []; } });
-  // As P9 keeps a folder: from the workspace when it is inside, else whole.
+  // As P9 keeps a folder: from the workspace when it is inside, else whole. Native, as the daemon resolves the workspace:
+  // on Windows the JS realpathSync keeps a short name (RUNNER~1).
   const stored = (folder) => {
     let real = folder;
-    try { real = realpathSync(folder); } catch {}
+    try { real = realpathSync.native(folder); } catch {}
     return inside(workspace, real) ? path.relative(workspace, real).split(path.sep).join('/') : real;
   };
   const allowed = (folder) => folderCheck(folder).then(() => true, () => false);
@@ -40,6 +41,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   const has = db.prepare(`SELECT EXISTS (SELECT 1 FROM conversations WHERE session = ?1) OR EXISTS (SELECT 1 FROM prefs WHERE key = 'import-gone:' || ?1)
     OR EXISTS (SELECT 1 FROM prefs WHERE (key >= 'sessions:' AND key < 'sessions;' OR key >= 'imported:' AND key < 'imported;') AND instr(value, ?1)) AS n`);
   // Each chat with its place: on the folder as P9 keeps it, project the one already on it, shut when P9 may not open it.
+  // One folder under two names (a link, a short name) is one place.
   async function look(reader) {
     const on = new Map();
     for (const p of await projects.records()) if (typeof p.work?.folder === 'string') on.set(path.resolve(workspace, p.work.folder), p.id);
@@ -47,14 +49,16 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     const places = new Map();
     for (const { folder } of chats) if (folder && !places.has(folder)) {
       const at = stored(folder), project = on.get(path.resolve(workspace, at)) ?? null;
-      places.set(folder, { at, project, shut: !project && !await allowed(at), chats: 0 });
+      places.set(folder, [...places.values()].find((p) => p.at === at) ?? { at, folder, project, shut: !project && !await allowed(at), chats: 0 });
     }
     for (const chat of chats) if (chat.folder) places.get(chat.folder).chats += 1;
     return { chats, left, places };
   }
   // What can be brought in: chats, the projects they go to, left out by reason, and the folders P9 may not open.
-  const told = ({ chats, left, places }) => ({ chats: chats.length, projects: [...places.values()].filter((p) => !p.shut).length, left,
-    outside: [...places].filter(([, p]) => p.shut).map(([folder, p]) => ({ folder, chats: p.chats })) });
+  const told = ({ chats, left, places }) => {
+    const each = [...new Set(places.values())];
+    return { chats: chats.length, projects: each.filter((p) => !p.shut).length, left, outside: each.filter((p) => p.shut).map(({ folder, chats }) => ({ folder, chats })) };
+  };
 
   // What a project is, as far as the user can change it: the same later means they have not used it.
   const FIELDS = ['name', 'about', 'instructions', 'files', 'skills', 'icon', 'color', 'needsLabel', 'github', 'prMerge', 'archived', 'work', 'sprints', 'sprint'];
