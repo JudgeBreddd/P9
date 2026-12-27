@@ -1490,9 +1490,9 @@ test('xfer window move: the prompt comes before the freeze, the folder goes firs
   console.log('PASS xfer window move: a Syncthing folder moved with no prompt and no files');
 });
 
-// U4: a chat started outside the workspace. Its folder there: no question. Not there: the remote folder
-// picker opens before anything freezes; Cancel keeps the chat here, a picked folder gets the files and the chat.
-test('Send to remote from outside the workspace in the window: the same folder needs no question, else the picker; Cancel keeps it here', { skip, timeout: 90000 }, async (t) => {
+// U4: a Bypass chat can move to the same folder without asking. A Manual chat with no usable destination
+// opens the picker before freezing, then gets a confirmation for the exact outside folder.
+test('Send to remote from outside the workspace in the window: Bypass uses the same folder; Manual can cancel or approve a different destination', { skip, timeout: 90000 }, async (t) => {
   const fill = async ({ workspace, directory }) => {
     const files = { 'hub/registry.json': JSON.stringify({ scripts: [], apps: [], pages: [] }), 'projects/AGENTS.md': '# Projects\n', 'uuid-sessions': '', 'claude-home': '' };
     for (const [name, text] of Object.entries(files)) { await mkdir(path.dirname(path.join(workspace, name)), { recursive: true }); await writeFile(path.join(workspace, name), text); }
@@ -1509,11 +1509,20 @@ test('Send to remote from outside the workspace in the window: the same folder n
     assert.fail('timed out: ' + what);
   };
   const listed = async (instance, id) => (await call(instance, '/chat')).conversations.find((c) => c.id === id);
-  for (const d of [laptop, server]) assert.equal((await call(d, '/file-protection', 'POST', { on: false })).status, 200);
-  const chat = async (folder) => {
+  for (const d of [laptop, server]) assert.equal((await call(d, '/file-protection')).on, true);
+  const chat = async (folder, mode) => {
     await mkdir(folder, { recursive: true });
-    const id = (await call(laptop, '/chat', 'POST', { provider: 'claude', folder })).conversation;
-    assert.equal((await call(laptop, '/chat/' + id + '/prompt', 'POST', { text: 'edit notes.md' })).status, 202);
+    const empty = await call(laptop, '/chat', 'POST', { provider: 'claude' });
+    assert.equal(empty.status, 201, JSON.stringify(empty));
+    const check = { chat: empty.conversation, path: folder };
+    const preview = await call(laptop, '/chat-folder', 'POST', { ...check, check: true });
+    assert.equal(preview.status, 200, JSON.stringify(preview));
+    const approved = await call(laptop, '/chat-folder', 'POST', { ...check, token: preview.token });
+    assert.equal(approved.status, 200, JSON.stringify(approved));
+    const made = await call(laptop, '/chat', 'POST', { provider: 'claude', folder, replaces: empty.conversation });
+    assert.equal(made.status, 201, JSON.stringify(made));
+    const id = made.conversation;
+    assert.equal((await call(laptop, '/chat/' + id + '/prompt', 'POST', { text: 'edit notes.md', mode })).status, 202);
     await until(async () => (await call(laptop, '/chat/events?after=0&only=' + id)).events.some((e) => e.type === 'turn-end'), 'the edit answered');
     assert.equal((await call(laptop, '/chat/' + id + '/rename', 'POST', { title: 'chat ' + id })).status, 200); // the sidebar card to press
     return id;
@@ -1526,6 +1535,16 @@ test('Send to remote from outside the workspace in the window: the same folder n
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
+  await app.evaluate(({ dialog }) => {
+    globalThis.folderApprovals = [];
+    const original = dialog.showMessageBox.bind(dialog);
+    dialog.showMessageBox = async (win, options) => {
+      if (options.message !== 'Use these folders outside the workspace?') return original(win, options);
+      globalThis.folderApprovals.push(options.detail);
+      return { response: 1 };
+    };
+  });
+  const approvals = () => app.evaluate(() => globalThis.folderApprovals);
   await page.setViewportSize({ width: 1280, height: 800 });
   const shot = async (name) => { if (process.env.CI !== 'true') console.log('P9_SHOT ' + name + ' ' + (await page.screenshot()).toString('base64')); };
   const picker = page.locator('[data-slot="remote-folders"]');
@@ -1542,15 +1561,16 @@ test('Send to remote from outside the workspace in the window: the same folder n
   };
 
   // The same folder is on the remote (one computer plays both): it goes there, no picker.
-  const same = path.join(laptop.directory, 'experiments'), first = await chat(same);
+  const same = path.join(laptop.directory, 'experiments'), first = await chat(same, 'Bypass permissions');
   await press(first);
   await moved(first);
   assert.equal(await picker.isVisible(), false, 'no picker when the folder is there');
   assert.equal((await listed(server, first)).folder, same);
+  assert.deepEqual(await approvals(), [], 'Bypass did not ask');
   console.log('PASS outside window: the same folder on the remote took the chat with no question');
 
   // Not usable there (inside the remote's own recovery folder): the picker, saying why, before anything freezes.
-  const outside = path.join(server.recovery, 'experiments'), id = await chat(outside);
+  const outside = path.join(server.recovery, 'experiments'), id = await chat(outside, 'Manual');
   await press(id);
   await picker.waitFor({ timeout: 20000 });
   assert.equal(await picker.locator('[data-slot="dialog-title"]').innerText(), 'Choose where the chat goes on the remote');
@@ -1573,6 +1593,9 @@ test('Send to remote from outside the workspace in the window: the same folder n
   await picker.getByRole('button', { name: 'Select' }).click();
   await moved(id);
   assert.equal((await listed(server, id)).folder, landing);
+  const confirmed = await approvals();
+  assert.equal(confirmed.length, 1);
+  assert.ok(confirmed[0].includes(outside) && confirmed[0].includes(landing), confirmed[0]);
   assert.equal(await readFile(path.join(landing, 'notes.md'), 'utf8'), await readFile(path.join(outside, 'notes.md'), 'utf8'));
   console.log('PASS outside window: the picked folder got the files and the chat');
 });
