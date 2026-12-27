@@ -8,7 +8,7 @@ import path from 'node:path';
 import { _electron, chromium } from '@playwright/test';
 import { chatRoutes, NEXT_ACTIONS } from '../apps/desktop/chat-routes.mjs';
 import { createPeerChat } from '../apps/desktop/peer-chat.mjs';
-import { openWords } from '../apps/web/src/helpers.mjs';
+import { openWords, saveWords } from '../apps/web/src/helpers.mjs';
 import { createMultiStore } from '../apps/web/src/next/multi-store.mjs';
 import { fileHome, fileTab } from '../apps/web/src/next/panel-tabs.mjs';
 import { closeApp, enrollDevice, passkeyDevice, root } from './helpers.mjs';
@@ -138,6 +138,40 @@ test('the chat\'s machine stops answering while its file is open: the window nam
   assert.deepEqual([await on(here, 'docs/same.txt'), await on(far, 'docs/same.txt')], ['the desk copy\n', 'the shelf copy\n']);
 });
 
+// The window can be on another P9 when it comes back (Remote Connect), with the same storage: a tab and its unsaved text stay
+// with the machine they were on. Here what a window on the linked machine kept is put in this window's storage.
+test('a file tab and its typed text kept by a window on another P9 stay with that machine\'s file', { timeout: 240000 }, async (t) => {
+  const { here, far, chats } = await twoMachines(t, 'see `docs/same.txt` now');
+  await put(here, 'docs/same.txt', 'the desk copy\n'); await put(far, 'docs/same.txt', 'the shelf copy\n'); await put(here, 'docs/old.txt', 'old on the desk\n');
+  const shelf = (await here.desk('/machines/links')).body.links[0].machineId, hash = (await far.desk('/files?path=docs/same.txt')).body.hash, oldHash = (await here.desk('/files?path=docs/old.txt')).body.hash;
+  assert.ok(hash && oldHash);
+  const { app, page, open } = await openWindow(t, here);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 900));
+  await open('Chat on the shelf');
+  const kept = (tab, drafts) => page.evaluate(([chat, tab, drafts]) => {
+    localStorage.setItem('p9-next-tabs', JSON.stringify([[chat, { tabs: [tab], front: tab.id, open: true }]]));
+    localStorage.setItem('p9-next-file-drafts', JSON.stringify({ drafts, shown: null }));
+  }, [chats.far, tab, drafts]);
+  const text = page.locator('[data-slot="file-text"]'), tab = { id: 'file:docs/same.txt', kind: 'file', path: 'docs/same.txt', on: '', own: shelf, name: 'Shelf' };
+  await kept(tab, [['\0docs/same.txt', { text: 'typed on the shelf\n', saved: 'the shelf copy\n', hash }, shelf]]);
+  await page.reload(); await open('Chat on the shelf');
+  await fileTextIs(page, 'typed on the shelf\n', { timeout: 30000 });
+  await page.locator('[data-slot="file-machine"]').getByText('on Shelf').waitFor();
+  await page.locator('[data-slot="tab-unsaved"]').waitFor();
+  await until(async () => { await text.press('Control+s'); await page.waitForTimeout(500); return await on(far, 'docs/same.txt') === 'typed on the shelf\n'; }, 'saved on its machine', 30000);
+  assert.equal(await on(here, 'docs/same.txt'), 'the desk copy\n');
+  // A tab from before tabs had a machine, with text typed in this window's own file: it stays that file, saved too.
+  await kept({ id: 'file:docs/old.txt', kind: 'file', path: 'docs/old.txt' }, [['\0docs/old.txt', { text: 'typed before\n', saved: 'old on the desk\n', hash: oldHash }]]);
+  await page.reload(); await open('Chat on the shelf');
+  await fileTextIs(page, 'typed before\n', { timeout: 30000 });
+  await page.locator('[data-slot="tab-unsaved"]').waitFor();
+  await text.press('Control+s');
+  await until(async () => await on(here, 'docs/old.txt') === 'typed before\n', 'saved here');
+  await page.locator('[data-slot="tab-unsaved"]').waitFor({ state: 'detached' });
+  await fileTextIs(page, 'typed before\n');
+  assert.equal(await on(far, 'docs/old.txt'), null);
+});
+
 // The phone page has no app behind it: it reaches the linked machine itself, with a pass from the machine it is signed in to.
 test('a phone opens and saves a chat\'s file on the machine the chat runs on, and never its own machine\'s copy instead', { timeout: 240000 }, async (t) => {
   const { here, far } = await twoMachines(t, 'see `docs/same.txt` and `docs/gone.txt` now');
@@ -170,6 +204,31 @@ test('a phone opens and saves a chat\'s file on the machine the chat runs on, an
   await shot(page, 'phone-missing-toast');
   await link('docs/same.txt').click();
   await fileTextIs(page, 'edited on the phone\n', { timeout: 15000 });
+  // The sign-in ends with text typed: after signing in again it is back on screen, still for that machine's file.
+  await text.fill('typed before the sign-in\n');
+  await context.clearCookies(); await text.press('Control+s');
+  await page.waitForURL(/\/login/, { timeout: 30000 });
+  await context.addCookies([{ name: 'p9s', value: session.token, url: here.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
+  await page.goto(here.origin + '/next/');
+  await fileTextIs(page, 'typed before the sign-in\n', { timeout: 30000 });
+  await page.locator('[data-slot="file-machine"]').getByText('on Shelf').waitFor();
+  await until(async () => { await text.press('Control+s'); await page.waitForTimeout(500); return await on(far, 'docs/same.txt') === 'typed before the sign-in\n'; }, 'the kept text saved there', 30000);
+  assert.equal(await on(here, 'docs/same.txt'), 'the desk copy\n');
+  await putAway(page);
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 });
+  await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Chat on the shelf' }).click({ timeout: 40000 });
+  // Changed there while it is open: the notice leaves the choice of text clear, and its own window opens over the editor.
+  const over = (sel) => page.locator(sel).first().evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); });
+  await link('docs/same.txt').click({ timeout: 30000 });
+  await fileTextIs(page, 'typed before the sign-in\n', { timeout: 15000 });
+  await put(far, 'docs/same.txt', 'edited on the phone\n');
+  await text.fill('mine\n'); await text.press('Control+s');
+  await toast('docs/same.txt on Shelf changed on disk');
+  assert.equal(await over('[data-slot="file-conflict"] button:last-child'), true, 'Save mine over it can be pressed');
+  await shot(page, 'phone-conflict');
+  await page.getByRole('button', { name: 'Load disk version' }).click();
+  await fileTextIs(page, 'edited on the phone\n');
   // Unlinked there while it is open: refused, the text stays, neither copy is touched.
   await text.fill('typed after the unlink\n');
   const desk = (await far.desk('/machines/links')).body.links[0].machineId;
@@ -178,7 +237,6 @@ test('a phone opens and saves a chat\'s file on the machine the chat runs on, an
   await toast(/Could not save docs\/same\.txt on Shelf/);
   await shot(page, 'phone-unlinked');
   // The notice is over the full-screen editor, not under it, and leaves the editor's own close button clear.
-  const over = (sel) => page.locator(sel).first().evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); });
   assert.equal(await over('[data-slot="toast-title"]'), true, 'the notice is on top');
   assert.equal(await over('[data-slot="file-editor"] [data-slot="dialog-close"]'), true, 'the editor can still be closed');
   await page.locator('[data-slot="toast-close"]').first().click();
@@ -214,7 +272,8 @@ test('a file call to another machine carries a path in its workspace, never a fu
   assert.deepEqual(fileRead({ path: 'docs/a b.txt' }), ['GET', '/files?path=docs%2Fa+b.txt']);
   assert.deepEqual(fileImage({ path: 'docs/a.png' }), ['GET', '/files/image?path=docs%2Fa.png']);
   assert.deepEqual(fileSave({ path: 'docs/a.txt', hash, content: 'x' }), ['PUT', '/files', { path: 'docs/a.txt', hash, content: 'x' }]);
-  for (const file of ['D:\\work\\a.txt', 'c:/a.txt', 'C:a.txt', '\\\\server\\share\\a.txt', '\\a.txt', '/srv/a.txt', '~/.config/a.txt', '../a.txt', 'docs\\..\\..\\a.txt', 'docs/../a.txt', ':chat-files/x/a.txt', ':project-files/x/a.txt', 'a\0b', '', 5]) {
+  assert.ok(fileRead({ path: '~notes.txt' }), 'a name that only starts with ~');
+  for (const file of ['D:\\work\\a.txt', 'c:/a.txt', 'C:a.txt', '\\\\server\\share\\a.txt', '\\a.txt', '/srv/a.txt', '~', '~/.config/a.txt', '~\\a.txt', '../a.txt', 'docs\\..\\..\\a.txt', 'docs/../a.txt', ':chat-files/x/a.txt', ':project-files/x/a.txt', 'a\0b', '', 5]) {
     for (const route of [fileRead, fileImage]) assert.equal(route({ path: file }), false, String(file));
     assert.equal(fileSave({ path: file, hash, content: 'x' }), false, String(file));
   }
@@ -225,9 +284,10 @@ test('a file call to another machine carries a path in its workspace, never a fu
 test('which machine a chat\'s file is on: its own, this window\'s, or not known', () => {
   const machines = [{ id: 'here', local: true, name: 'Desk' }, { id: 'far', name: 'Shelf' }];
   assert.deepEqual(fileHome({ machineId: 'far', machineName: 'Shelf' }, machines), { on: 'far', name: 'Shelf' });
-  assert.deepEqual(fileHome({ machineId: 'here' }, machines), { on: '', name: 'Desk' });
+  assert.deepEqual(fileHome({ machineId: 'here' }, machines), { on: '', name: 'Desk', own: 'here' });
   assert.deepEqual(fileHome({ machineId: 'far' }, []), { on: 'far', name: 'another machine' }, 'an unlisted machine is not this one');
   assert.equal(fileHome(undefined, machines), null, 'a chat not in the list: not known');
+  assert.deepEqual(fileHome({}, [{ id: 'local', local: true, name: 'This computer' }]), { on: '', name: undefined }, 'its id is not read yet');
   assert.deepEqual(fileHome({}, undefined), { on: '', name: undefined }, 'one machine');
   assert.deepEqual([fileTab('a.txt', 0, { on: 'far', name: 'Shelf' }).id, fileTab('a.txt').id], ['file:far:a.txt', 'file:a.txt'], 'two tabs for two copies');
 });
@@ -238,6 +298,8 @@ test('why a file did not open names the machine, and a storage fault still reads
   assert.equal(openWords('daemon-unavailable', 'Shelf', true), 'Shelf did not answer, so P9 cannot open this file now.');
   assert.equal(openWords('storage-unavailable', 'Shelf', true), 'Not readable on Shelf: storage-unavailable');
   assert.equal(openWords('storage-unavailable', 'Desk'), 'Not readable: storage-unavailable');
+  assert.equal(openWords('request-refused', 'Shelf', true), 'Shelf did not open this file: a locked or protected name, or not a text file in its workspace.');
+  assert.match(saveWords({ status: 400, body: { error: 'chat-moved' } }, 'Shelf'), /copy your text, then open the file from the chat again/);
   assert.equal(openWords('constructor'), 'Not readable: constructor');
 });
 

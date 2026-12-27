@@ -498,7 +498,7 @@ export function saveWords(r, host) {
     'daemon-outdated': 'P9' + on + ' is older than this app; update it, then try again',
     'not-linked': 'the link to ' + (host || 'that machine') + ' is gone or needs checking in Settings',
     'link-unknown': 'P9 could not check the link to ' + (host || 'that machine') + '; try again',
-    'chat-moved': 'this chat is not' + (on || ' there') + ' any more',
+    'chat-moved': 'this chat is not' + (on || ' there') + ' any more; copy your text, then open the file from the chat again',
     'outcome-unknown': 'no answer came' + (host ? ' from ' + host : '') + ', so it may or may not have saved; try again',
     EACCES: 'no permission to write it', EPERM: 'no permission to write it', EROFS: 'the disk is read-only', ENOSPC: 'the disk is full',
     EDQUOT: 'the disk quota is full', EBUSY: 'the file is busy; try again', ENOENT: 'its folder is gone' }[code];
@@ -509,6 +509,7 @@ export function saveWords(r, host) {
 export function openWords(code, name, far = false) {
   const on = name || 'the computer P9 runs on', words = { 'not-found': 'This file is not on ' + on + '.', 'daemon-unavailable': on[0].toUpperCase() + on.slice(1) + ' did not answer, so P9 cannot open this file now.',
     'not-linked': 'The link to ' + on + ' is gone or needs checking in Settings.', 'link-unknown': 'P9 could not check the link to ' + on + '. Try again.', 'chat-moved': 'This chat is not on ' + on + ' any more. Open the file from the chat again.' };
+  if (far) words['request-refused'] = on + ' did not open this file: a locked or protected name, or not a text file in its workspace.';
   return Object.hasOwn(words, code) ? words[code] : 'Not readable' + (far ? ' on ' + on : '') + ': ' + code;
 }
 // The Files pane's Current project folder, desktop and /next: a P9 project, or one whose work folder is absolute (Unrestricted;

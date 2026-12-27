@@ -7,7 +7,7 @@ import { projectRoutes } from './project-routes.mjs';
 
 // A file named inside a machine's workspace, as a reply's link opens it there: never a full path of any system, so a chat's
 // machine is asked only for what a signed-in device may have.
-const inWorkspace = file => typeof file === 'string' && file.length > 0 && file.length <= 1000 && !/^[\\/:~]|^[a-z]:|\0/i.test(file) && !file.split(/[\\/]/).includes('..');
+const inWorkspace = file => typeof file === 'string' && file.length > 0 && file.length <= 1000 && !/^[\\/:]|^~([\\/]|$)|^[a-z]:|\0/i.test(file) && !file.split(/[\\/]/).includes('..');
 const only = (body, keys) => Object.keys(body).sort().join() === keys;
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 const lookOf = look => { const ids = Array.isArray(look) ? look.filter(uuid).slice(0, 16) : []; return ids.length ? '&look=' + ids.join(',') : ''; };

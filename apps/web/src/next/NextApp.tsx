@@ -1210,10 +1210,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
       e.preventDefault()
       const chat = a.dataset.pathChat ?? "", now = store.getState() as { chats: { id: string; projectId?: string }[]; machines?: unknown[] }
-      const row = now.chats.find((c) => c.id === chat), home = fileHome(row, now.machines)
+      const row = now.chats.find((c) => c.id === chat), home = () => { const s = store.getState() as typeof now; return fileHome(s.chats.find((c) => c.id === chat), s.machines) }
       void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", row?.projectId, isPhone, home)).then((open) => {
-        if (!open || !home) return
-        if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line, home) as SideTab, false, chat)) setReplyFile({ ...open, chat, home }); return }
+        if (!open) return
+        if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line, open.home) as SideTab, false, chat)) setReplyFile({ ...open, chat }); return }
         // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
         if (!isPhone) return showTree(open.dir)
         setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 })); setPage("files")

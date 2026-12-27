@@ -450,8 +450,10 @@ body:has([data-slot="phone-nav"]):is(.kbd, :has([data-slot="chat-dock"], [data-s
   &:is(body.kbd *) [data-slot="toast-description"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 }
 
-/* Over a phone's open file they are below its title row, so its close button stays clear. */
-body:has([data-slot="phone-nav"]):has([data-slot="chat-dock"]):has([data-slot="file-editor"]) [data-slot="toast-viewport"] { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) + 3rem); }
+/* Over a phone's open file they are below its title row, so its close button stays clear, */
+body:has([data-slot="phone-nav"]):is(.kbd, :has([data-slot="chat-dock"])):has([data-slot="file-editor"]) [data-slot="toast-viewport"] { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) + 3rem); }
+/* and below the bar that asks which text to keep. */
+body:has([data-slot="phone-nav"]):is(.kbd, :has([data-slot="chat-dock"])):has([data-slot="file-conflict"]) [data-slot="toast-viewport"] { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) + 10rem); }
 /* In a narrow app window, whose editor is full-screen too, they are above its foot: Save and Discard stay clear. */
 @media (width < 40rem) { body:not(:has([data-slot="phone-nav"])):has([data-slot="file-editor"]) [data-slot="toast-viewport"] { bottom: 5rem; } }
 

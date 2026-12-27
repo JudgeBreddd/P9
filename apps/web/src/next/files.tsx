@@ -19,6 +19,8 @@ import { codeLanguage } from "@/lib/code-languages"
 import { CodeView } from "@/components/ui/code-view"
 import { cn } from "@/lib/utils"
 import { lazy } from "./lazy"
+import { subscribeCatalog, type MachineCatalog } from "./machines.mjs"
+import { draftAt } from "./panel-tabs.mjs"
 import { beforeLogin, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { say } from "./say"
 import { useInTab, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
@@ -42,8 +44,8 @@ export type Files = {
   save: (name: string, hash: string, content: string) => Promise<{ hash: string; content?: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
   // Which folder the names are in, when it can change under the same names (the phone's outside folder): drafts are kept per place.
   place?: string
-  // The machine the files are on, for the words; far: a linked one, not this window's own.
-  on?: { name?: string; far: boolean }
+  // The machine the files are on, for the words; far: a linked one, not this window's own, for the chat it was opened from.
+  on?: { name?: string; far: boolean; chat?: string }
   // A name that opens read-only (P9's own records, a closed sprint's files).
   readOnly?: (name: string) => boolean
   // New file or folder, rename and delete of one file, through the daemon's guarded routes (error: the refusal in words); move gives a file a new name, in its folder or another.
@@ -137,14 +139,14 @@ export function desktopFiles(mission: Mission, host?: string, name?: string): Fi
 // read, shown and saved in its workspace, by its own rules. No list, new file, rename, delete or run.
 /** Where drafts of a file on machine on are kept: apart from this window's own of the same name. */
 export const placeOn = (on?: string) => on ? "far:" + on : ""
-export type Home = { on: string; name?: string }
-function farFiles({ on, name }: Home, call: (action: string, body: object) => Promise<Answer> | undefined): Files {
+export type Home = { on: string; name?: string; own?: string }
+function farFiles({ on, name }: Home, chat: string, call: (action: string, body: object) => Promise<Answer> | undefined): Files {
   const chatCall = async (action: string, body: object): Promise<Answer> => {
     const r = await Promise.resolve(call(action, body)).catch(() => undefined) ?? { status: 503, body: { error: "daemon-unavailable" } }
     return r.status === 401 ? { status: 401, body: { error: "not-linked" } } : r
   }
   return {
-    place: placeOn(on), on: { name, far: true },
+    place: placeOn(on), on: { name, far: true, chat },
     list: async () => ({ error: "request-refused" }),
     read: async (path) => { const r = await chatCall("fileRead", { path }); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: unread(r) } },
     image: async (path) => {
@@ -195,7 +197,7 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
   const parentOf = (p: string) => p.split("/").slice(0, -1).join("/")
   const relist = (dir: string) => { asked.current.delete(dir); want(dir) }
   // An open tab of a renamed file, or of one in a renamed folder, follows it.
-  const moved = (from: string, to: string) => { if (!files.place) window.dispatchEvent(new CustomEvent("p9-file-moved", { detail: { from, to } })) }
+  const moved = (from: string, to: string) => { if (!files.place) window.dispatchEvent(new CustomEvent("p9-file-moved", { detail: { from, to, own: ownId } })) }
   const keyOf = (p: string) => (files.place ?? "") + "\0" + p
   // What the page keeps by a file's name, which follows a rename: its draft and its run.
   const kept: Map<string, unknown>[] = [docs, runs]
@@ -425,7 +427,8 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
 
 // A file's text while it is open or has a draft: kept across closing the editor, as the old screen's docs. Keyed by
 // place and name, so a draft never shows on a file of the same name in another folder.
-type Doc = { text: string; saved: string; hash: string }
+// from: the chat a linked machine's file was opened from, and that machine's name.
+type Doc = { text: string; saved: string; hash: string; from?: { chat: string; name?: string } }
 const docs = new Map<string, Doc>()
 const saving = new Set<string>()
 // Each file's run terminal, by the same key, so closing the editor leaves the program going and opening the file shows it again.
@@ -443,12 +446,25 @@ export const dropDraft = (place: string, name: string) => { docs.delete(place + 
 export const drafted = (place: string, name: string) => { const d = docs.get(place + "\0" + name); return !!d && d.text !== d.saved }
 const DESKTOP = typeof window !== "undefined" && !!(window as { p9?: { mission?: unknown } }).p9?.mission
 const wrote = new Set<string>() // the drafts this window kept: one saved or dropped since is not another window's
+// This window's own machine, once read. A kept draft names the one it was typed on, as the window can be on another P9 when it
+// comes back: "" is then another machine, and its draft goes under that one's place (panel-tabs.mjs draftAt).
+let ownId: string | undefined
+type Kept = [string, Doc, (string | null)?]
+const held: Kept[] = [] // read back, and waiting for ownId, or for the file's other draft to go
+const placeHeld = () => {
+  for (const row of held.splice(0)) {
+    const key = DESKTOP ? draftAt(row[0], row[2], ownId) : row[0]
+    if (key === null || (DESKTOP && docs.has(key))) held.push(row); else docs.set(key, row[1])
+  }
+  for (const heard of draftsHeard) heard()
+}
 const keepDrafts = () => {
   const mine = [...docs].filter(([, d]) => d.text !== d.saved)
-  let others: [string, Doc][] = [] // what another window kept as it closed; this one took its own as it loaded
-  if (DESKTOP) try { others = (JSON.parse(localStorage.getItem(KEPT) ?? "null")?.drafts ?? []).filter(([k]: [string]) => !docs.has(k) && !wrote.has(k)) } catch {}
+  let others: Kept[] = [] // what another window kept as it closed; this one took its own as it loaded
+  if (DESKTOP) try { others = (JSON.parse(localStorage.getItem(KEPT) ?? "null")?.drafts ?? []).filter(([was, , on]: Kept) => { const k = draftAt(was, on, ownId); return k === null || (!docs.has(k) && !wrote.has(k)) }) } catch {}
+  others.push(...held)
   for (const [k] of mine) wrote.add(k)
-  if (mine.length || others.length) localStorage.setItem(KEPT, JSON.stringify({ drafts: [...others, ...mine], shown }))
+  if (mine.length || others.length) localStorage.setItem(KEPT, JSON.stringify({ drafts: [...others, ...mine.map(([k, d]): Kept => [k, d, ownId])], shown }))
   else if (DESKTOP) localStorage.removeItem(KEPT) // a phone's may still wait for its Files tab
 }
 beforeLogin.add(keepDrafts)
@@ -469,13 +485,22 @@ function takeKept(): string | null {
     }
   } catch {}
   if (!kept || !Array.isArray(kept.drafts)) return null
-  for (const [key, d] of kept.drafts as [unknown, Doc][]) if (typeof key === "string" && typeof d?.text === "string" && typeof d.saved === "string" && typeof d.hash === "string") docs.set(key, { text: d.text, saved: d.saved, hash: d.hash })
+  for (const [key, d, on] of kept.drafts as Kept[]) if (typeof key === "string" && typeof d?.text === "string" && typeof d.saved === "string" && typeof d.hash === "string") held.push([key, { text: d.text, saved: d.saved, hash: d.hash, ...(typeof d.from?.chat === "string" && { from: d.from }) }, typeof on === "string" ? on : null])
+  placeHeld()
   return typeof kept.shown === "string" ? kept.shown : null
 }
 
 // The desktop window reloading, closing or restarting for an update keeps its drafts the same way: its file tabs come back,
 // and so does their text; one with no tab is marked in the Files list.
-if (DESKTOP) { takeKept(); window.addEventListener("pagehide", keepDrafts) }
+if (DESKTOP) {
+  takeKept(); window.addEventListener("pagehide", keepDrafts)
+  let stop: (() => void) | undefined
+  subscribeCatalog((catalog: MachineCatalog | null) => {
+    stop?.()
+    const read = () => { const id = catalog?.primary().id; if (id && id !== "local" && id !== ownId) { ownId = id; placeHeld() } }
+    stop = catalog?.subscribe(read); read()
+  })
+}
 
 // The editor for name, in a window or as a tab of the side panel: text with line numbers, Ctrl S to save, Discard, and the changed-on-disk bar; an image is shown
 // read-only, and so is a project's own file or one files.readOnly names. Preview draws a Markdown file rendered and a code file as a Code Block, Edit goes back; readMd: a Markdown file opens in Preview (the phone's).
@@ -547,12 +572,15 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
         if (!live) return
         if ("error" in r) setError(r.error)
         else if (!r.content) setReading(false) // nothing to read yet: a new Markdown file opens to type in
-        if (!("error" in r) && !docs.has(key)) docs.set(key, { text: r.content, saved: r.content, hash: r.hash })
+        if (!("error" in r) && !docs.has(key)) docs.set(key, { text: r.content, saved: r.content, hash: r.hash, ...(files.on?.chat && { from: { chat: files.on.chat, name: files.on.name } }) })
         redraw()
       })
     }
     return () => { live = false }
   }, [files, name, key, isImage, reads])
+  // Its link clicked again: a file that did not open is read again.
+  const asked = React.useRef(n)
+  React.useEffect(() => { if (asked.current !== n) { asked.current = n; if (key && (error || (image && "error" in image))) setReads((r) => r + 1) } }, [n]) // eslint-disable-line react-hooks/exhaustive-deps
   const d = key ? docs.get(key) : undefined
   const conflict = answer?.name === name ? answer : null
   const dirty = !!d && d.text !== d.saved
@@ -749,15 +777,18 @@ async function hand(file: File, pdf: boolean): Promise<boolean> {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
   return false
 }
-export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, home: Home | null): Promise<{ name: string; line?: number } | { dir: string } | null> {
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, homeNow: () => Home | null): Promise<{ name: string; line?: number; home: Home } | { dir: string } | null> {
+  const home = homeNow()
   const { askAgain, missWords, openFound } = await import("../chat-paths.mjs")
   // Which machine the chat is on is not known: another one's file of that name is not opened instead.
   if (!home) return say({ kind: "chat", txt: text + " did not open: P9 does not know which machine this chat is on now.", level: "warn" }, true), null
   const f = await askAgain(chat, text) as Found | "gone" | null
+  // The chat moved while its machine was asked: the answer is about the one it left.
+  if (homeNow()?.on !== home.on) return say({ kind: "chat", txt: text + " did not open: this chat is not on the same machine any more. Open it again.", level: "warn" }, true), null
   if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f, home.name), level: "warn" }, true), null
   // On a linked machine: its workspace's text and pictures open here, by its rules; nothing else crosses.
   if (home.on) {
-    if (["text", "image", "svg"].includes(f.type) && f.rel !== undefined && !f.project && !f.chat) return { name: f.rel, line: f.line }
+    if (["text", "image", "svg"].includes(f.type) && f.rel !== undefined && !f.project && !f.chat) return { name: f.rel, line: f.line, home }
     return say({ kind: "chat", txt: text + " is on " + home.name + "; only text files and pictures in its workspace open from here.", level: "warn" }, true), null
   }
   if (f.type === "dir") return { dir: f.rel! }
@@ -774,14 +805,14 @@ export async function openReplyPath(chat: string, text: string, project: string 
   if (phone && (f.rel === undefined || f.project)) return away(), null
   if (f.project && !project) return say({ kind: "chat", txt: text + " is a project's own file, and this chat is not in a project any more.", level: "warn" }, true), null
   const name = f.chat ? ":chat-files/" + chat + "/" + f.real : f.rel === undefined ? f.real : f.project ? ":project-files/" + project + "/" + f.rel : f.rel
-  return name ? { name, line: f.line } : null
+  return name ? { name, line: f.line, home } : null
 }
 
 // The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them,
 // or the linked machine's the chat is on. home: that machine, as it was when the file was opened, whatever is shown since.
 export function ReplyFile({ name, line, n, host, phone, chat, home: { on, name: machine }, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; chat: string; home: Home; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
-  const files = React.useMemo(() => on ? farFiles({ on, name: machine }, (action, body) => shownChat.file?.(chat, on, action, body))
+  const files = React.useMemo(() => on ? farFiles({ on, name: machine }, chat, (action, body) => shownChat.file?.(chat, on, action, body))
     : phone ? { ...phoneFiles(null, () => {}), on: { name: machine, far: false } } : mission ? desktopFiles(mission, host, machine) : null, [phone, mission, host, chat, on, machine])
   return files && <FileEditor files={files} name={name} line={line} n={n} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
@@ -951,6 +982,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   const [query, setQuery] = React.useState("")
   React.useEffect(() => { if (shown) setQuery("") }, [shown]) // a search would hide the folder's files
   const [openName, setOpenName] = React.useState<string | null>(null)
+  const [far, setFar] = React.useState<{ name: string; chat: string; home: Home } | null>(null) // a linked machine's file, open when the sign-in ended
   const [asking, setAsking] = React.useState(false)
   const [typed, setTyped] = React.useState("")
   const [note, setNote] = React.useState("")
@@ -960,6 +992,13 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
       const at = r.status === 200 && typeof r.body?.root === "string" && !openAt ? r.body.root : null, open = takeKept()
       setPlace(at)
       if (open?.startsWith((at ?? "") + "\0")) setOpenName(open.slice((at ?? "").length + 1))
+      const left = []
+      for (const [key, { from, text, saved }] of docs) if (key.startsWith("far:") && from && text !== saved) {
+        const cut = key.indexOf("\0"), name = key.slice(cut + 1)
+        if (key === open) setFar({ name, chat: from.chat, home: { on: key.slice(4, cut), name: from.name } })
+        else left.push(name + " on " + (from.name || "another machine"))
+      }
+      if (left.length) say({ kind: "not saved", txt: "What you typed in " + left.join(", ") + " is kept, not saved. Open it from its chat to go on.", level: "warn" }, true)
     })
   }, [net])
   const lost = React.useCallback(() => { setPlace(null); setOpenName(null); say({ kind: "files", txt: "Outside folder closed: back in the workspace.", level: "warn" }, true) }, [])
@@ -990,6 +1029,7 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
       {files ? <FileTree key={(place ?? "") + "\0" + (shown?.n ?? "")} files={files} root="" query={query} current={openName} onOpen={setOpenName} opened={place ? undefined : shown?.dir} show={show} />
         : <p className="text-xs text-muted-foreground">Loading…</p>}
       {files && <FileEditor files={files} name={openName} onClose={() => setOpenName(null)} readMd ask={ask} />}
+      {far && <ReplyFile {...far} phone onClose={() => setFar(null)} ask={ask} />}
       <Dialog open={asking} onOpenChange={setAsking}>
         <DialogContent data-slot="files-folder" className="sm:max-w-md">
           <DialogTitle>Folder</DialogTitle>
