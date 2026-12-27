@@ -128,7 +128,7 @@ It needs only Node, no window. The installers and `install.sh` put `p9` on your 
 
 ## First start
 
-The first time P9 opens, a setup wizard walks through what it needs. A **Set up** card waits in the Notification Center until every check passes, and Settings → Setup opens the wizard again. Skip it any time; the x on the card skips the card for good. Up to seven steps:
+The first time P9 opens, a setup wizard walks through what it needs. With nothing missing, it shows only the folder P9 uses, with *Change the folder* and *Start*. A **Set up** card waits in the Notification Center until every check passes, and Settings → Setup opens the wizard again. Skip it any time; the x on the card skips the card for good. Up to seven steps:
 
 1. **Welcome.** Offers *Connect to a remote* if you want this window to work on a P9 on another machine (see [Remote Connect](#remote-connect-send-to-remote-and-send-files)).
 2. **Your workspace.** The folder P9 can write to. *Change the folder* restarts P9's background service, so running chats, scripts and terminals stop.
@@ -417,6 +417,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 - **A machine that is off** updates when it is back. You don't press again.
 - **A machine with P9 open** asks there first: **Update now** or **Later** (asks again in an hour, or updates when that window closes). With no answer in a minute it updates. Unsent messages and unsaved file edits are back after it. Other half-typed text, such as a comment on GitHub, cannot be kept: P9 names it and waits for you.
 - **With P9 closed**, Windows and a source checkout on Linux update by themselves. A Mac and a Linux AppImage update when P9 is next opened there.
+- **No file for a machine yet:** some releases come out without a Mac version, or for one chip only. That machine says so, such as "No Mac version of 0.2.0 yet", asks nothing and holds nobody up. It is offered the next release that has its file.
 - **Running chats** finish their turn first.
 - **Skipped:** a source checkout with changes of its own, and an agent program that isn't installed there.
 - **The first time**, each machine needs a P9 that has this. Update an older one there once, by hand.

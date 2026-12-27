@@ -433,7 +433,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   const fleetEngine = createFleetEngine({ db: ledger.db, update, root: updateRoot,
     installer: ownership && installedDaemon({ state }) ? createWindowsUpdate({ ownership, update, downloads: updateDownloads }) : null });
   const fleetUpdate = createFleetUpdate({ db: ledger.db, self: () => machine.read().id, version: updateVersion, nightly: nightlyHere, engine: fleetEngine, programs: fleetPrograms(),
-    links: () => links.list().links, ask: links.askUpdate, spread: () => links.broadcastSync(), newest: update.channels, published: update.released, changed: () => chat.wakeAll() });
+    links: () => links.list().links, ask: links.askUpdate, spread: () => links.broadcastSync(), newest: update.channels, published: update.released, files: update.files, changed: () => chat.wakeAll() });
   links.shareUpdates(fleetUpdate);
   // Alerts on paired devices (SECURITY.md § Alerts): sent only while a device can reach this P9.
   const push = createPush({ db: ledger.db, chat, asks: mcp.ownerAsks, on: () => Boolean(auth) });

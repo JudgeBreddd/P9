@@ -62,7 +62,7 @@ test('text that cannot be kept at the go: the daemon hears that it is asking, an
 function engine() {
   const e = { now: 1_000_000, held: false, wait: null };
   e.it = createFleetEngine({ db: new DatabaseSync(':memory:'), root: '/none', now: () => e.now, update: {
-    status: async () => ({ supported: e.checkout ?? false }), fetch: async () => e.fetch, letGo: () => { e.held = false; },
+    status: async () => ({ supported: e.checkout ?? false }), supported: () => e.checkout ?? false, fetch: async () => e.fetch, letGo: () => { e.held = false; },
     turnsEnd: (tell, on) => { tell(2); return new Promise((r) => { e.wait = (ok) => { if (ok) e.held = true; r(ok); }; e.on = on; }); } } });
   e.window = async (body) => (await e.it.window({ installs: true, ...body })).update;
   e.asked = async () => { await e.it.refresh(); await e.window(); await e.it.start(V, false, 5); await e.window({ at: 5, state: 'yes' }); };
@@ -113,4 +113,19 @@ test('an update already building here is waited for, with a window open and with
   e.fetch = { status: 202 }; await e.window(); e.now += 60_000; assert.equal(e.it.state(V, 5).state, 'downloading', 'the daemon has it now');
   const f = engine(); f.checkout = true; f.fetch = { status: 409, error: 'update-running' }; await f.it.refresh();
   assert.equal((await f.it.start(V, false, 5)).error, 'update-running'); assert.equal(f.it.state(V, 5), null, 'free to start again');
+});
+
+test('an approval that is over for this machine takes its question back, but not an install that has started', async () => {
+  const e = engine(); await e.it.refresh(); await e.window(); await e.it.start(V, false, 5);
+  assert.equal((await e.window({ at: 5, state: 'later' })).at, 5);
+  e.it.drop(); assert.equal(await e.window({ at: 5, state: 'later' }), null); assert.equal(e.it.state(V, 5), null);
+  const f = engine(); await f.asked(); await f.window({ at: 5, state: 'ready' }); f.wait(true); await tick();
+  f.it.drop(); assert.equal(f.held, false, 'new turns may start again');
+  const g = engine(); await g.asked(); await g.window({ at: 5, state: 'ready' }); g.wait(true); await tick(); await g.window({ at: 5, state: 'restarting' });
+  g.it.drop(); assert.equal(g.it.state(V, 5).state, 'restarting');
+});
+
+test('a machine says which release file it needs: none where it builds itself; and whether it can start with nobody there', () => {
+  const e = engine(); assert.match(e.it.file(), /^(mac|windows|linux)-/); assert.equal(e.it.quiet(), false);
+  e.checkout = true; assert.equal(e.it.file(), 'none'); assert.equal(e.it.quiet(), true, 'before any round');
 });
