@@ -4383,6 +4383,18 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
             if (waiting()) drain(id, session);
           });
       };
+      const ownerOfflineRead = own && !relayed.has(body) && body.macro === undefined;
+      const parentIssue = async () => {
+        if (!conversation.parent && !far?.childOf(id)) return null;
+        const linked = await api.actionParent(id);
+        if (locked) return null;
+        const ceiling = workerCeiling(id, linked), tier = tierOf(session.provider, session.mode) ?? 4;
+        if (ceiling < 0) return ownerOfflineRead && tier === 0 ? null
+          : { error: 'parent-offline', message: "The parent’s machine is offline. Ask it to reconnect or send your own message in read-only mode." };
+        return tier > ceiling
+          ? { error: 'mode-escalation', message: 'The parent chat has tighter permissions. Start this worker in a mode the parent allows.' }
+          : null;
+      };
       let begun = false, want; // want: the mode this prompt goes in (admit, here and in dispatch)
       try {
         if (session.stopping) return unsent(409, 'stopping');
@@ -4449,10 +4461,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // on the chain, so a set that timed out earlier and answers late lands before this turn, never during it. A set
         // added after the 202 (a lock pressed during the start snapshot below) meets the same barrier in dispatch (O275).
         if (session.setWaits) await settled(session);
-        const linked = conversation.parent || far?.childOf(id) ? await api.actionParent(id) : null;
-        if (!locked && (tierOf(session.provider, session.mode) ?? 4) > workerCeiling(id, linked)) {
-          emit(id, 'error', { message: 'The parent chat has tighter permissions. Start this worker in a mode the parent allows.', ends: true });
-          return unsent(409, 'mode-escalation');
+        const parentRefusal = conversation.parent || far?.childOf(id) ? await parentIssue() : null;
+        if (parentRefusal) {
+          emit(id, 'error', { message: parentRefusal.message, ends: true });
+          return { ...unsent(409, parentRefusal.error), detail: parentRefusal.message };
         }
         // Again after the mode, model and effort awaits (up to 5 s each): a device revoked meanwhile sends nothing, and nor
         // does a chat closed, stopped or exited meanwhile (#540 review 14: it answered 202 for a turn on a removed session).
@@ -4557,8 +4569,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (session.cut === turn) return { stopReason: 'cancelled' };
         // A stop meanwhile: the message is handed back, not lost. At shutdown it is not (the restart's cut line says it).
         if (gone()) { if (closing) throw new Error('stopping'); handBack(null); }
-        const linked = conversation.parent || far?.childOf(id) ? await api.actionParent(id) : null;
-        if (!locked && (tierOf(session.provider, session.mode) ?? 4) > workerCeiling(id, linked)) handBack('The parent chat has tighter permissions. Start this worker in a mode the parent allows.');
+        const parentRefusal = conversation.parent || far?.childOf(id) ? await parentIssue() : null;
+        if (parentRefusal) handBack(parentRefusal.message);
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
         if (!permitted()) handBack(authorityLost);

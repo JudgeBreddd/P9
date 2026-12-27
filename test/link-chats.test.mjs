@@ -311,7 +311,12 @@ test('an offline parent suspends worker actions and an owner-started turn still 
   const w = await connect(t, b, made.chat);
   await p.done(made.chat);
   await stopChild(a.child);
-  await call(b, `/chat/${made.chat}/prompt`, 'POST', { text: 'title Renamed there' });
+  const url = `/chat/${made.chat}/prompt`;
+  const wider = await call(b, url, 'POST', { text: 'Must wait', mode: 'Manual' });
+  assert.equal(wider.status, 409, JSON.stringify(wider.body));
+  assert.match(wider.body.detail ?? wider.body.message ?? '', /parent.*machine is offline/i);
+  const owner = await call(b, url, 'POST', { text: 'title Renamed there', mode: 'Plan' });
+  assert.equal(owner.status, 202, JSON.stringify(owner.body));
   const blocked = await w.tool('send_chat', { chat: p.conversation, text: 'said while alpha was off' });
   assert.equal(blocked.error, 'read-only');
   await eventually('the worker end is saved while offline', () => {
