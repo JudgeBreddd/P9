@@ -125,6 +125,7 @@ import { chosenName, machineLine, machineName, type Machine } from "./machine"
 import { keyText, noLocal } from "./keys.mjs"
 import { fromEdge, isEdgeSwipe } from "./edge-swipe.mjs"
 import { pastedFiles, quoted, sentParts, overCap, overLimit, MAX_TEXT, mdReply, mdParts, esc, copyCode, copy, pathAsk, cacheClock, CACHE_WHY, ageOf, touchScreen } from "../helpers.mjs"
+import { pickFiles } from "../pick-files.mjs"
 import { referenceParts } from "./github-reference.mjs"
 import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from "../composer.mjs"
 import { recalled } from "./prompt-recall.mjs"
@@ -1968,8 +1969,15 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const say = (words: string | null) => { if (activeIdRef.current === id) setAttachSay(words) }
     const m = await import("../attach.mjs").catch(() => null)
     if (!m) return say("Could not load attaching; nothing was attached. Try again."), false
-    const now = () => draftsRef.current[id]?.files ?? [], why: string[] = []
-    for (const file of picked) {
+    const now = () => draftsRef.current[id]?.files ?? [], why: string[] = [], kept: string[] = []
+    say(null) // an older message is not about this pick
+    const slow = setTimeout(() => say("Adding…"), 300)
+    let reads = false // this browser made a picture of a HEIC in this pick, so the ones over the limit are refused unread
+    for (const one of picked) {
+      const over = reads && m.isHeic(one) && m.attachFull({ type: "image/jpeg" }, now())
+      if (over) { why.push(over + "."); continue }
+      const file = m.isHeic(one) ? await m.fromHeic(one) : one
+      if (file !== one) reads = true
       const full = m.attachFull(file, now())
       if (full) { why.push(full + "."); continue }
       try {
@@ -1977,9 +1985,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         if (late) throw new Error(late)
         draftsRef.current = { ...draftsRef.current, [id]: { ...(draftsRef.current[id] ?? { text: "", chips: [] }), files: [...now(), got] } }
         setDrafts((all) => ({ ...all, [id]: { ...(all[id] ?? { text: "", chips: [] }), files: [...(all[id]?.files ?? []), got] } }))
+        if (m.isHeic(file)) kept.push(`${file.name} is attached as a file, not a picture: it could not be read as a picture here.`)
       } catch (e) { why.push(`${file.name}: ${(e as Error)?.message || e}.`) }
     }
-    say(why.length ? `Not attached: ${why.join(" ")}` : null)
+    clearTimeout(slow)
+    say([...(why.length ? [`Not attached: ${why.join(" ")}`] : []), ...kept].join(" ") || null)
     return !why.length
   }
   // The quick note as a file in the box, where the person can read or remove it before sending. Adding it again replaces
@@ -1993,12 +2003,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     }
     return attachNow(id, [new File([text], "quick-note.md", { type: "text/markdown" })])
   })
-  // The paperclip: the system's own file picker (no input in the page; next-drift keeps raw controls out).
-  const pickFiles = () => {
-    const el = Object.assign(document.createElement("input"), { type: "file", multiple: true })
-    el.onchange = () => void addFiles([...(el.files ?? [])])
-    el.click()
-  }
   // A paste of pictures or files, or a very long text, attaches it (helpers.mjs pastedFiles: over its size a paste is
   // pasted.txt); a paste over selected text, or with Ctrl+Shift+V, stays text. A big paste that cannot attach (four files
   // already, or too big) goes into the box as text where it was pasted, or after what was typed since: never lost.
@@ -4220,7 +4224,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     aria-label="Attach file"
                     onClick={() => {
                       // A live chat attaches from disk; the fake store's paperclip opens its Files panel.
-                      if (isLive) return pickFiles()
+                      if (isLive) return pickFiles(addFiles, setAttachSay)
                       setShowFiles(true)
                       setCardsPref(true)
                     }}
