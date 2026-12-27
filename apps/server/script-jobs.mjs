@@ -147,7 +147,7 @@ export function createScriptJobs({ chat, macros, schedules }) {
       return { ...job, script: { ...rest, ...(was.args?.length && { labels: labels(was.args) }), ...(from && { byTitle: from.title }) }, last: macros?.jobs.last(job.id) ?? null };
     },
     // Its runs, and the macro as approved beside the macro as it is now: ask names why it waits for the user's approval. A job
-    // paused for one stays paused until the owner reviews it.
+    // paused for approval stays paused until it is reviewed.
     async detail(id) {
       const row = schedules().row(id);
       if (!row?.script) return refuse('schedule-not-found');

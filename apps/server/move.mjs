@@ -340,7 +340,7 @@ export function createMove({ db, ledger, chatNotes, workspace, ownership, row, e
       if (here) return taken(here);
       if (dead(body.move)) return refused(409, 'move-ended');
       if (db.prepare('SELECT 1 FROM conversations WHERE session = ?').get(body.session)) return refused(409, 'session-here');
-      // The owner carrying a move confirms a destination directory identity. The receipt stays here,
+      // A move confirmation binds the destination directory identity. The receipt stays here,
       // and is tied to the authenticated surface and this exact chat and move.
       let base = workspace, folder = body.folder, outside = null;
       if (path.isAbsolute(folder)) {

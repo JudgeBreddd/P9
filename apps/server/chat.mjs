@@ -3895,7 +3895,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         return { ...await readPiece(file, offset), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ino: info.ino, type: f.type, name: path.basename(f.real) };
       } finally { await file.close(); }
     },
-    // The owner's folder picker confirms a token tied to this empty chat and this directory.
+    // The folder picker confirms a token tied to this empty chat and this directory.
     async allowFolder(body, device = '') {
       const fields = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).filter((k) => k !== 'use').sort().join();
       const use = body?.use ?? 'work', conversation = ID.test(body?.chat ?? '') && row(body.chat);

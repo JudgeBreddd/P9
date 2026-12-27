@@ -91,7 +91,6 @@ test('desktop safety update, Settings and wide chat folder confirmation', { time
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/next/#chat=' + created.body.conversation);
   await notice(page, 'desktop', 'Keep asking');
-  await modePicker(page, 'desktop');
   assert.equal((await instance.desk('/chat-safety')).body.keepAsking, true);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await security(page, 'desktop');
@@ -114,6 +113,10 @@ test('desktop safety update, Settings and wide chat folder confirmation', { time
   await page.keyboard.press('Enter');
   await picker.waitFor({ state: 'detached', timeout });
   assert.equal((await instance.desk('/chat')).body.conversations.find((chat) => chat.id === created.body.conversation).folder, original);
+  const sent = await instance.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'Check the project', mode: 'Manual' });
+  assert.equal(sent.status, 202, sent.text);
+  await page.getByText('echo:Check the project', { exact: true }).waitFor({ timeout });
+  await modePicker(page, 'desktop');
 });
 
 test('phone safety update, Settings and wide Files folder confirmation', { timeout: 120000 }, async (t) => {
