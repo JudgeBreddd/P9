@@ -966,7 +966,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     pin_card: async (args, conversation, signal) => {
       const data = card(args);
       if (data.error) return data;
-      if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title: 'Allow this action? Pin card ' + quote(data.title ?? data.id) + ' in this chat.', kind: 'edit' }, signal, 2))
+      if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title: 'Allow this action? Pin card ' + quote(data.title ?? data.id) + ' in this chat.', kind: 'edit' }, signal, 1))
         return { error: 'not-allowed', detail: 'The user did not allow it.' };
       stillAuthorized();
       chat.pin(conversation, data);
@@ -974,7 +974,7 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
     },
     unpin_card: async ({ id }, conversation, signal) => {
       if (typeof id !== 'string' || !CARD_ID.test(id)) return { error: 'request-refused', detail: 'id: 1 to 64 of A-Z a-z 0-9 . _ -' };
-      if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title: 'Allow this action? Unpin card ' + quote(id) + ' in this chat.', kind: 'edit' }, signal, 2))
+      if (!await allowed(conversation, { toolCallId: 'p9-mcp-' + randomUUID(), title: 'Allow this action? Unpin card ' + quote(id) + ' in this chat.', kind: 'edit' }, signal, 1))
         return { error: 'not-allowed', detail: 'The user did not allow it.' };
       stillAuthorized();
       chat.unpin(conversation, id);

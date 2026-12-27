@@ -1211,3 +1211,15 @@ test('U11 PR6 MCP macro tools: lock refuses add and run, list reads; the approva
   assert.equal((await running).error, 'not-allowed');
   console.log('PASS U11 PR6 MCP: Accept edits added a macro with File protection on, the lock refused add and run, run asked with the whole ' + command.length + '-character command');
 });
+
+test('review: a Manual chat can pin, update and unpin its own chat card directly', { timeout: 30000 }, async (t) => {
+  const instance = await start(t);
+  const { tool } = await agent(t, instance, 'claude', undefined, 'Manual');
+  const card = { id: 'todo', kind: 'checklist', text: '- [ ] Check the example' };
+  for (const text of [card.text, '- [x] Check the example']) {
+    const result = await tool('pin_card', { ...card, text }, { timeout: 2500 });
+    assert.equal(result.pinned, card.id, JSON.stringify(result));
+  }
+  const result = await tool('unpin_card', { id: card.id }, { timeout: 2500 });
+  assert.equal(result.unpinned, card.id, JSON.stringify(result));
+});
