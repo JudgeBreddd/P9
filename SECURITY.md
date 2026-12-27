@@ -1548,8 +1548,7 @@ An agent can start a worker on a linked machine by the machine's name, and read,
     chats, whatever it says about them, and a message that would start a stopped one again counts.
 - **Approvals.** A worker's approval is answered by the user on the worker's machine. At Full the parent's agent may pass on an answer,
   after the user agreed in the parent's chat to the approval's own words; if those words have changed since, it is refused. One marked
-  for the user alone is never passed on. The user is not asked for a yes the link could not use. The question is asked in every mode,
-  Unrestricted too, and an agent whose front chat was stopped cannot ask it.
+  for the user alone is never passed on. The user is not asked for a yes the link could not use. The question is asked in every acting mode, including Bypass, and an agent whose front chat was stopped cannot ask it.
 - **Messages.** A message to a chat the asking chat did not start (Full only) always waits for that chat's turn to end. After 6 of them
   with no word from the user in either chat, the next is refused until the user writes in one of the two. That count is in memory: a restart clears it.
 - **A machine that is off, unlinked, too old or that refuses** gives a plain refusal, and nothing starts there or on any other
@@ -1614,9 +1613,9 @@ A chat that starts a worker with `open_chat` may ask for the worker to get its o
   Every run has an empty environment plus the usual allow list, no terminal prompt (`GIT_TERMINAL_PROMPT=0`), hooks
   off (`core.hooksPath` set to the null device), `core.fsmonitor` off and no external diff, so a hook or a
   file-system monitor written into the clone does not run as P9. What remains: a clean or smudge filter set in the
-  clone's own git config runs when P9 reads the folder's state. That config sits outside every worker folder, so an
-  agent writes it only by editing outside its folder, which its mode asks you for; in Unrestricted mode nothing is
-  asked, as for every other command an agent runs there.
+  clone's own git config runs when P9 reads the folder's state. That config sits outside every worker folder, so
+  an edit there is outside the worker folder. The provider's own checks decide whether its shell can change that
+  config, and OS permissions still apply.
 - **What P9 reads from git (for the sprint's version stamp).** For a worker folder: the current commit, the files
   changed against the main line, whether anything is unsaved, and whether a commit is in the main line. It reads; it
   never fetches on its own except when it cleans up (below), and a fetch uses your git sign-in like a push.
@@ -1967,8 +1966,8 @@ You prepare a sprint before any of its chats exists, then one press starts it. W
   `roles.json` names each chat the sprint will make: its key, its agent (`claude`, `codex` or a provider profile), its
   model, its effort and optionally its mode.
 - **Who can start it.** You, with the Start press on the desktop or a signed-in phone, or an
-  agent's `start_sprint` from a chat in the same project. For the agent's call P9 asks you first in that chat, in every
-  mode, Unrestricted included. Your yes or your press is the approval record: P9 stores the time, who started it (you,
+  agent's `start_sprint` from a chat in the same project. For the agent's call P9 asks you first in that chat, in every acting
+  mode, including Bypass. Your yes or your press is the approval record: P9 stores the time, who started it (you,
   or that chat with your yes) and a SHA-256 of `sprint.md` and `roles.json` as they were. It also stores the sprint's
   scripts as they were (§ Sprint scripts): the copy P9 runs. A sprint from another project
   does not exist to that agent.
@@ -2021,7 +2020,7 @@ before the tests (sprint spec S16; 0.1.9 phase 4.5).
 - **Who can close it.** You, with the Close sprint button on the Sprint View (`POST /sprints/:id/close`, on the
   desktop or a signed-in phone), after a confirm. Or an agent's `close_sprint` from the sprint's
   lead, one of its workers, or a chat in the same project. For the agent's call P9 asks you first in that chat, in
-  every mode, Unrestricted included, and reads the sprint again after your yes. The agent lock refuses the tool. A
+  every acting mode, including Bypass, and reads the sprint again after your yes. The agent lock refuses the tool. A
   sprint from another project does not exist to that agent. Only a started sprint is closed, and only once.
 - **What an agent gains.** With your yes, the stop of chats it could not stop itself: `stop_chat` reaches only a
   chat's own workers, while `close_sprint` from any chat of the project stops the lead and every chat under it. That
@@ -2156,7 +2155,7 @@ worker folder is made. Written before the code (sprint spec S18 to S20; threat m
   - **Off (the default).** It does not run until you approve that exact row. You approve in the window (Approve on
     the row, or Approve all; the press carries the SHA-256 of the `hooks.json` the window showed and is refused if the
     file is no longer that one), or by your yes to an agent's `request_sprint_scripts`, which asks one question for
-    every waiting row, each shown whole, in every mode, Unrestricted too; the rows are read again after your yes and
+    every waiting row, each shown whole, in every acting mode, including Bypass; the rows are read again after your yes and
     nothing is approved if they changed. A row changed after you approved it waits again, and until then the copy you
     approved keeps running.
   - **On.** It runs at its point with no question, and a changed row replaces the approved one. This is the one
@@ -2477,7 +2476,7 @@ change carries its operation id. Deleting a chat (from its menu) removes its row
 memory and telemetry databases recorded from it, and its photos no other chat uses. What it already spent (tokens and
 cost) stays in the usage totals, carried on the ledger's `deleted` event, so the totals are the same after a restart.
 
-**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. A paired phone has the same reach as desktop: in Unrestricted mode it can browse directory names, not file contents, across the host except P9's private folders (owner decision, 2026-11-10); with agent lock or File protection on, it can browse only the workspace. On the desktop a new chat can also start in one outside folder you allow for it (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
+**Chat starting folder (row 24).** An empty chat shows its full starting path. The desktop and an authenticated phone may read any chat's path by chat ID. The authenticated folder picker lists directory names across the host, skipping P9's private folders and hiding credential directories. Browsing grants no file access. The owner on desktop or a signed-in phone can approve an exact outside folder as the chat's start (§ A chat's folder outside the workspace). The daemon validates the selected folder again. A deletion keeps anonymous cursor placeholders with no chat ID, message or timestamp so other devices do not mistake it for missing history; the cursor numbers remain in the ledger. Changing the folder replaces the chat only if it has never been sent a message; a race with Send keeps the original chat. Project chats cannot change their folder this way. Revealing a path may reveal user and project names to a signed-in phone.
 
 Switching an empty chat's agent (the Agent pill) makes a new chat on the other agent, in the same folder or project, and
 deletes the old one with `{ "empty": true }` (threat model row O29). With it, the daemon deletes only a chat never sent
@@ -2555,14 +2554,12 @@ beside `projects/` (0700). It never runs anything in a skill and fetches nothing
   reads). It refuses a skill not in the chat's list, and a skill whose files no longer match the digest recorded when it
   was switched on, so a skill changed by anyone but the user through P9 (an agent's write included) is not handed out
   until the user looks at it again and switches it on.
-- **add_skill** (an agent adds a skill to its own chat's project, with the user's yes each time).
-  P9 copies and checks the agent's folder first, then asks the user in the chat, every time, Unrestricted mode included,
-  showing the project, the copy's file list and its whole `SKILL.md`; a question that would not fit (60,000 characters,
-  under the chat's 64 KB event) is refused rather than cut, and the user adds that one on the project page. Only the
-  user answers it: a parent chat's `answer_chat` is refused for it (as for every question P9 itself asks the user in a
-  chat), Unrestricted mode included. A copy left by a P9 stopped while asking is removed after a day. On a yes the copy is published and
-  switched on with the digest of what was shown; later changes to the agent's folder do not reach it. Refused under
-  the agent lock and in a chat outside a project. File protection does not refuse it: the user sees every word first.
+- **add_skill** adds a skill to the calling chat's project. P9 copies and checks the source first. Manual and Auto ask
+  the user in that chat, showing the project, the copy's file list and its whole `SKILL.md`. A question over 60,000
+  characters is refused rather than cut. The user can add that skill on the project page. Only the user can answer
+  this ask. Bypass publishes the checked copy without asking. A copy left by a P9 stopped while asking is removed
+  after a day. The published copy is switched on with its digest, so later changes to the source do not reach it.
+  Agent lock and read-only modes refuse the tool. The source and copy still pass the skill and protected-path checks.
 - **Delegate.** `open_chat`'s `skills` names skills from the parent's own list; the worker is then told about only
   those (kept as a pref under the worker's id, removed with the chat).
 - **What it does not stop.** A skill is instructions an agent will follow and untrusted text: the agent may run its
@@ -2722,19 +2719,19 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   An approval's text, on the desktop and the phone, is shown with its
   spaces kept, so a quoted argument reads as it will run.
 - **Agent tools (S4, PR6b).** `add_macro` and `run_macro` act on the calling chat's project only and are refused while
-  the agent lock is on (peer help included). `run_macro` follows `run_script`'s rules: the user allows each run in the
-  chat first unless the chat is Unrestricted. The approval shows the name, the project, the folder it runs in (and the
+  the agent lock is on (peer help included). `run_macro` follows `run_script`'s rules: Manual and Accept edits or Workspace access ask for each run. Auto and Bypass run without a P9 prompt. The approval shows the name, the project, the folder it runs in (and the
   project folder it gets as `P9_PROJECT_FOLDER` when that differs), the whole command, the preview URL and every switch;
-  one over 5000 characters is refused, never cut (in Unrestricted, where nothing is shown, it runs). Each value is JSON-quoted and every character outside printable ASCII
+  when a prompt is required, an approval over 5,000 characters is refused rather than cut. Each value is JSON-quoted and every character outside printable ASCII
   (0x20 to 0x7E) is shown as a `\u{hex}` escape: an allowlist, so no control, format, joining or right-to-left
   character can hide or reorder what the user reads. Non-English names and paths show escaped; only the display
   changes, never what runs. `run_script` (its id, title and arguments), `answer_needs_you` (the item name and the
   answer), `allow_folder` (the folder and its name), `open_chat` (the worker's name, agent or profile, mode, folder and task), `answer_chat`
   (the answer, the chat and the whole of what its approval asks: one too long to show in full, or longer than the 2000
-  characters P9 keeps of it, is refused unless the chat is Unrestricted, and the user answers it in the worker), sprint
+  characters P9 keeps of it, is refused when a review is required, and the user answers it in the worker;
+  a local Bypass caller can answer without a P9 prompt, and a linked approval still asks), sprint
   Start and Close (the sprint's name, each role's name, profile, model and effort, each quoted on its own) and every
-  sprint script approval (each script's name, chat and command) use the same quoting. `add_macro` is also refused while File protection is on, so it only acts in
-  Unrestricted mode and never asks. It takes only the fields it lists, checks the macro with the store's own rules
+  sprint script approval (each script's name, chat and command) use the same quoting. `add_macro` asks in Manual; Accept edits, Workspace access, Auto and Bypass save ordinary
+  macros directly. Adding one that runs when the chat settles asks below Bypass. It takes only the fields it lists, checks the macro with the store's own rules
   (`openPreview` needs `url`), and never takes the settle role from another macro (409 `role-taken`): the user moves a
   role in the form. Its entry is saved `by: agent`, which has no other effect and which the card does not show yet
   (that comes with the card's redesign), and trusted like any P9 save, so its settle hook runs (owner's choice,
@@ -2752,10 +2749,8 @@ deleting macros) and command runs in a chat's folder. Prompt macros are sent by 
   and its write is replaced; P9's own saves are one at a time, so this is only an outside writer racing the rename. A run is checked at its claim, after an async reread of
   `macros.json` (a hand edit leaves the trust hash alone, so the file itself is read; a card run refuses one too, 409
   `macro-changed`). For an agent the chat must still be in the project the user saw, run in the folders the approval
-  named (a Locate meanwhile refuses it) and the agent lock must be off; an add needs File protection still off, and a
-  run that asked no one because the chat was Unrestricted needs it still Unrestricted. Any change refuses it and acts on
-  nothing (`changed-since-allowed`, `agent-lock-on` or `file-protection-on`); the next call asks again with what the
-  entry holds then.
+  named (a Locate meanwhile refuses it), Agent lock must stay off and the calling turn must still have authority. A
+  changed entry or lost authority prevents the action. The next call checks the current entry and the chat's mode.
 
 ## Scheduled macros
 
@@ -2775,18 +2770,18 @@ stop; what differs is below (`apps/server/script-jobs.mjs`).
   right-to-left letters are drawn in the order they are written. The approval names
   the `rev` that was shown; one changed again meanwhile is refused (`macro-changed`). It goes through `POST /jobs`, on
   the desktop's own sign-in or a paired phone's session, CSRF and op ledger. No agent tool reaches that route, and no
-  tool gives this approval: an agent's `schedule_macro` asks the user in its chat, with the macro as it is then.
+  tool calls that route. An agent's `schedule_macro` can record consent for the revision it saves.
   Saving the job's Edit form approves too, even when only the time was changed: the form shows the script as it is, says when it
   is not the approved one, and goes by the same route with the same `rev` check.
 - **Agents.** `schedule_macro` sets a job up, changes one or resumes one, for a macro of the calling chat's project
-  only, and only a job that chat set. Each of the three asks the user first with the whole macro, its inputs, the times, the folder and
-  the time limit, quoted as in `run_macro`; one too long to show is refused. After the answer the job, the project, the folder and
-  the agent lock are checked again, with nothing awaited before the save. `pause_schedule` and `remove_schedule` ask no
+  only, and only a job that chat set. Manual and Auto ask first with the whole macro, its inputs, the times, the folder and
+  the time limit, quoted as in `run_macro`. A prompt too long to show is refused. Bypass records consent for the saved
+  revision and inputs without asking. Before saving, the job, the project, the folder and
+  Agent lock are checked again, with nothing awaited before the save. `pause_schedule` and `remove_schedule` ask no
   one, since they only stop things. All are refused while the agent lock is on. `list_schedules` gives the
   chat's own macro jobs with how the last run ended, never its output.
-- **Unrestricted.** There a job runs its macro as it is, changed or not, and `schedule_macro` asks no one. Neither counts as an approval: once the
-  user leaves Unrestricted, a job an agent set up unasked, or one whose macro changed, pauses for the user's approval at its
-  next run.
+- **Jobs with no chat.** A run uses the job's saved consent. A legacy job without consent pauses for review.
+  A later change to a macro's revision follows the same checks above, even if its job was created in Bypass.
 - **What the approval does not cover.** The files a macro runs or reads. A macro that calls `$HOME/bin/backup.sh` runs that
   file as it is on the day, and P9 does not notice a change to it; the approval and the job form name the files they can see in the text (`outsideFiles`, a hint: a name
   built at run time is not seen). The folder is the project's work folder on the day of the run too: pointing the
@@ -2859,7 +2854,8 @@ answers whichever screen the window loaded (https or http only).
 - **Which folder.** The chat's id must be a UUID of a chat P9 knows; the folder is that chat's own (`link.cwd`, the one
   a macro run uses), never a path from the request, or the git repository folder the user set for the chat
   (`link.gitCwd`). That one is set by the owner, from the desktop or a phone (`POST /chat/:id/repo`), and checked
-  like a chat folder when set and at every use (workspace-relative, or absolute only in Unrestricted mode); a gone or
+  like a chat folder when set and at every use (workspace-relative, or an exact absolute folder with the owner's
+  approval and a matching identity); a gone or
   refused one answers 409 `folder-unavailable`, never the chat folder's repository in its place. Git runs from that folder's repository top folder
   (`git rev-parse --show-toplevel`), so a chat linked to a package inside a bigger repository lists and commits the same
   repository paths. A chat with no folder answers 409 `folder-unavailable` and the card hides its git rows.
