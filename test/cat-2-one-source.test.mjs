@@ -123,8 +123,8 @@ test('CAT-2 settings: the window starts from the desktop\'s DEFAULT_SETTINGS, pa
 });
 
 // Review 12: the agents' modes are never empty on the desktop (its own catalog over the preload until GET /agents answers),
-// and where they can be empty (the phone before GET /agents, an older server listing none) Unrestricted cannot be turned on.
-test('CAT-2 review 12: the desktop starts from its own catalog over the preload; with no loosest mode known Unrestricted is locked on both pages', async () => {
+// and when the catalog has no tier-4 mode, its warning setting waits.
+test('CAT-2 review 12: the desktop starts from its own catalog over the preload; with no tier-4 mode known the warning setting waits', async () => {
   const agents = publicAgents().agents;
   let exposed = null;
   const electron = { contextBridge: { exposeInMainWorld: (_name, api) => { exposed = api; } }, ipcRenderer: { sendSync: (channel) => channel === 'p9:agents' ? { agents, local: true } : null, invoke() {}, on() {}, send() {} }, webUtils: {} };
@@ -135,39 +135,33 @@ test('CAT-2 review 12: the desktop starts from its own catalog over the preload;
   // main.mjs's answer (the window gets the catalog, any other sender none) is checked in the real app (desktop.test.mjs Phase 4).
   // The window taking it as it starts cannot be seen there (the app's own daemon answers GET /agents at once), so the line is found by text.
   assert.match(await webSource(), /fillAgents\(preload\.agents, preload\.local === true\)/, 'the window takes it as it starts, as its daemon\'s own only when local');
-  // Unrestricted needs a loosest mode to switch to: none known locks it, whatever the lock and File protection say.
+  // The warning setting needs a tier-4 mode from the daemon in use.
   security.fillAgents([]);
-  assert.equal(security.freeLocked(false, true), true, 'no catalog: locked');
+  assert.equal(security.modesKnown(), false, 'no catalog: locked');
   security.fillAgents([{ id: 'claude', name: 'Claude' }]);
-  assert.equal(security.freeLocked(false, true), true, 'an older server listing no modes: locked');
+  assert.equal(security.modesKnown(), false, 'an older server listing no modes: locked');
   security.fillAgents(agents);
-  assert.deepEqual([security.freeLocked(false, true), security.freeLocked(null, true), security.freeLocked(false, null)], [false, true, true], 'the catalog read: only an unknown lock or protection locks it');
-  // Settings (one page on the desktop and the phone) draws the switch with it and checks it again before changing anything.
-  assert.match(settings, /busy=\{busy \|\| freeLocked\(lock \?\? null, protect \?\? null\)\}/, 'the switch is disabled by freeLocked');
-  assert.match(settings, /const free = async \(on: boolean\) => \{\n    if \(on && freeLocked\(lock \?\? null, protect \?\? null\)\) return redraw\(\)/, 'and refuses before any change');
-  console.log('PASS CAT-2 review 12: the desktop has its catalog from the start; Unrestricted is locked with no loosest mode');
+  assert.equal(security.modesKnown(), true, 'the active daemon supplies the warning modes');
+  assert.match(settings, /<Box title=\{SECURITY\.warn\[0\]\} on=\{warnsLoose\(\)\} busy=\{busy \|\| !known\}/, 'the warning waits for the catalog');
+  assert.doesNotMatch(settings, /changeFree|SECURITY\.unrestricted/, 'settings use separate controls');
 });
 
-// Review 13: a desktop on a remote starts from this computer's catalog, which only fills the pickers: Unrestricted and the
-// warnings wait for the remote's own GET /agents, and both pages check again before they commit. Replay keeps the daemon's mode.
-test('CAT-2 review 13: only the daemon in use\'s catalog unlocks Unrestricted and the warnings; Settings checks again before committing; replay keeps a mode the catalog does not know', async (t) => {
+// Review 13: a desktop on a remote can fill the pickers from the local catalog.
+// Warning preferences wait for the remote catalog. Replay keeps the daemon's mode.
+test('CAT-2 review 13: warnings wait for the active daemon catalog and replay keeps unknown modes', async (t) => {
   const agents = publicAgents().agents, kept = new Map();
   globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
   t.after(() => { delete globalThis.localStorage; });
   security.fillAgents(agents, false);
-  assert.deepEqual([security.modesKnown(), security.freeLocked(false, true), security.unrestricted(false, false, 'k:')], [false, true, false], 'this computer\'s catalog on a remote: locked, reads off');
+  assert.equal(security.modesKnown(), false, 'a local catalog cannot change remote mode warnings');
   assert.ok(helpers.modes.claude.length, 'it still fills the pickers');
   security.fillAgents(agents);
-  assert.deepEqual([security.modesKnown(), security.freeLocked(false, true)], [true, false], 'the daemon in use answered: unlocked');
+  assert.equal(security.modesKnown(), true, 'the remote catalog was received');
   const [settings, chat] = await Promise.all(['apps/web/src/next/settings.tsx', 'apps/web/src/chat-events.mjs'].map((f) => readFile(path.join(root, f), 'utf8')));
-  // The warning switch is disabled until the modes are known, like Unrestricted.
-  assert.match(settings, /<Box title=\{SECURITY\.warn\[0\]\} on=\{warnsLoose\(\)\} busy=\{busy \|\| !known\}/, 'the warnings wait for the modes');
-  // Checked again after the daemon's writes, before this device's part (review 14: in security.mjs changeFree).
-  assert.match(settings, /await changeFree\(on, [^\n]*\n(    [^\n]*\n)*    if \(!r\.ok\) return\n    setWarnsLoose\(!on\); setStarts\(on, START\);/, 'checked again before committing');
+  assert.match(settings, /change=\{\(v\) => \{ setWarnsLoose\(v\); redraw\(\) \}\}/, 'warning changes only update the warning preference');
   // Replay takes the daemon's mode as given; the catalog filters only the menu.
   const line = chat.split('\n').find((l) => l.includes("case 'mode':"));
   assert.ok(line && !/modes\[/.test(line), 'replay keeps a mode the catalog does not know yet');
-  console.log('PASS CAT-2 review 13: the catalog unlocks only from the daemon in use; both pages recheck; replay keeps the daemon\'s mode');
 });
 
 // Review 14: Unrestricted is two daemon writes (File protection, then the agent lock), changed as one: a refusal, or the modes
