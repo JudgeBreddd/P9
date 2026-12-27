@@ -33,7 +33,9 @@ const open = async (kind) => {
   return w;
 };
 const end = (kind) => js(kind === 'web' ? 'window.p9.webPage({ end: true })' : 'window.p9.preview({ url: null })');
-const ends = { closed: end, reload: () => win().webContents.reload(), 'window crash': () => { const w = win().webContents, gone = new Promise((r) => w.once('render-process-gone', r)); w.forcefullyCrashRenderer(); return gone; }, 'page crash': async (kind, w) => { w.forcefullyCrashRenderer(); await sleep(300); await end(kind); } };
+// A crash is the process killed: forcefullyCrashRenderer can leave it running while its crash is written down, for good on some machines.
+const crash = (w) => { const gone = new Promise((r) => w.once('render-process-gone', r)); process.kill(w.getOSProcessId(), 'SIGKILL'); return gone; };
+const ends = { closed: end, reload: () => win().webContents.reload(), 'window crash': () => crash(win().webContents), 'page crash': async (kind, w) => { await crash(w); await sleep(300); await end(kind); } };
 // Counts what is still asked of the proxy's port once the proxy has closed.
 const taker = (port) => new Promise((done, fail) => { const t = { hits: 0 }; t.server = net.createServer((s) => { t.hits++; s.on('error', () => {}).destroy(); }).on('error', fail).listen(port, '127.0.0.1', () => done(t)); });
 app.whenReady().then(async () => { try {
@@ -44,7 +46,6 @@ app.whenReady().then(async () => { try {
   for (const kind of ['preview', 'web']) for (const how of Object.keys(ends)) {
     const w = await open(kind), s = w.session, port = +(await s.resolveProxy(URLS.web)).split(':')[1], running = () => Object.keys(s.serviceWorkers.getAllRunning()).length;
     say({ kind, how, at: 'open' }); await sleep(1000); say({ kind, how, at: 'end', running: running() });
-    // A crashed window is gone only once its crash is written down, which can take seconds: its page ends from then.
     const ending = ends[how](kind, w); if (how === 'window crash') await ending;
     const from = Date.now(); let t = null, early = null, ms = 0;
     for (const to = Date.now() + 10000; port && !t; ) { t = await taker(port).catch(() => null); if (t) { early = running(); ms = Date.now() - from; } else if (Date.now() > to) throw new Error('the port is never free'); else await sleep(1); }
