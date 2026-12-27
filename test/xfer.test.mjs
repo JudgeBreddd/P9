@@ -380,3 +380,18 @@ test('review: an active send renews exact-folder approval while validating its i
   assert.equal((await xfer.review({ root: folder, ticket: next.ticket, release: true })).status, 200);
   assert.equal((await xfer.manifest({ folder: '', root: folder, ticket: next.ticket })).error, 'folder-confirmation-required');
 });
+
+test('review: an unreadable file is skipped instead of offering to delete the other copy', { skip: skip || process.getuid?.() === 0 }, async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'p9-xfer-unreadable-'));
+  const name = 'note.txt', text = 'original';
+  const file = path.join(directory, name);
+  await writeFile(file, text, { mode: 0o000 });
+  t.after(() => chmod(file, 0o600));
+  const xfer = createXfer({ workspace: directory });
+  const here = await xfer.manifest({ folder: '' });
+  assert.equal(here.status, 200, JSON.stringify(here));
+  const there = { files: [{ path: name, size: text.length, sha256: sum(text), mtimeMs: 0 }], protected: [], skipped: {} };
+  const planned = plan(here, there, { [name]: sum(text) }, '');
+  assert.deepEqual(planned.deletes, []);
+  assert.equal(planned.protectedSkipped, 1);
+});

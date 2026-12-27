@@ -83,7 +83,11 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
   // Files under `base` (absolute), relative to it. Git folders: git's list, nested repos by their own list; others: a
   // walk that leaves out HEAVY folders and .git. Locked names and links are counted, never followed. Each file is
   // checked as it is found and the walk stops past MAX_COUNT sendable files (H1): false then, true when it saw them all.
-  async function list(base, prefix, skipped, out, allowed) {
+  async function list(base, prefix, skipped, out, allowed, excluded) {
+    const info = (full, name) => lstat(full).catch((error) => {
+      if (error.code !== 'ENOENT') excluded.add(name);
+      return null;
+    });
     const tracked = await gitList(base, ['--cached', '--others', '--exclude-standard']);
     if (tracked) {
       skipped.ignored += (await gitList(base, ['--others', '--ignored', '--exclude-standard', '--directory', '--no-empty-directory']))?.length ?? 0;
@@ -92,20 +96,26 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
         // An empty submodule folder (never checked out) lists itself as './': walking it again would never end.
         if (full === base) { skipped.ignored += 1; continue; }
         if (!allowed(prefix + name)) { if (++skipped.locked > MAX_COUNT) return false; continue; }
-        const stat = await lstat(full).catch(() => null);
-        if (stat?.isDirectory()) { if (!await list(full, prefix + name + '/', skipped, out, allowed)) return false; }
+        const stat = await info(full, prefix + name);
+        if (stat?.isDirectory()) { if (!await list(full, prefix + name + '/', skipped, out, allowed, excluded)) return false; }
         else if (!keep(prefix + name, stat, skipped, out, allowed)) return false;
       }
       return true;
     }
-    for (const entry of await readdir(base, { withFileTypes: true }).catch(() => [])) {
+    const entries = await readdir(base, { withFileTypes: true }).catch((error) => {
+      // A folder we cannot enumerate says nothing about the files it held.
+      if (!prefix) throw error;
+      excluded.add(prefix.slice(0, -1));
+      return [];
+    });
+    for (const entry of entries) {
       const full = path.join(base, entry.name);
       if (entry.isDirectory()) {
         if (HEAVY.includes(entry.name) || entry.name === '.git') skipped.ignored += 1;
         else if (!allowed(prefix + entry.name)) { if (++skipped.locked > MAX_COUNT) return false; }
-        else if (!await list(full, prefix + entry.name + '/', skipped, out, allowed)) return false;
+        else if (!await list(full, prefix + entry.name + '/', skipped, out, allowed, excluded)) return false;
       } else if (entry.isSymbolicLink()) skipped.links += 1;
-      else if (entry.isFile()) { if (!keep(prefix + entry.name, await lstat(full).catch(() => null), skipped, out, allowed)) return false; }
+      else if (entry.isFile()) { if (!keep(prefix + entry.name, await info(full, prefix + entry.name), skipped, out, allowed)) return false; }
       else skipped.special += 1;
     }
     return true;
@@ -177,7 +187,8 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
           if (allowed(name) && !configReadOnly(base, name)) return true;
           excluded.add(name);
           return false;
-        });
+        }, excluded).catch(() => null);
+      if (whole === null) return refused(409, 'folder-not-comparable', { folder });
       // Past the limit the desktop refuses the send (desktop/xfer.mjs overLimit), so nothing is hashed (O9): the answer
       // comes after the walk's first MAX_COUNT + 1 files, not after hashing them. Syncthing is still looked for in them.
       if (!whole) return { status: 200, files: [], skipped, truncated: true, syncthing: await syncthing(folder, kept, base) };
@@ -185,7 +196,7 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       for (const f of kept.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
         const sha256 = await hashOf(base, f.path, options).catch(() => null);
         if (sha256) files.push({ path: f.path, size: f.size, sha256, mtimeMs: Math.round(f.mtimeMs) });
-        else skipped.links += 1;
+        else excluded.add(f.path);
       }
       return { status: 200, files, protected: [...excluded].sort(), skipped, truncated: false, syncthing: await syncthing(folder, files, base) };
     },
