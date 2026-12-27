@@ -12,7 +12,7 @@ test('chatFailed: a send nobody answered, in words', () => {
   assert.equal(chatFailed('cancel', gone, 500), 'Could not stop the turn. P9 on build-box is not answering. Try again in a moment.');
   assert.equal(chatFailed('prompt', { error: 'request-refused' }, 10), null);
   assert.equal(chatFailed('prompt', undefined, 10), null);
-  assert.match(chatFailed('create', { error: 'folder-unavailable' }, 10), /^Could not start the chat in that folder \(folder-unavailable\)\. .*Unrestricted mode/);
+  assert.match(chatFailed('create', { error: 'folder-unavailable' }, 10), /^Could not start the chat in that folder \(folder-unavailable\)\. .*in the workspace or allowed for this chat\.$/);
   assert.equal(chatFailed('create', { error: 'request-refused' }, 10), null, 'a refusal that is not about the folder gives no folder advice');
   // O308 (r1): an archived project's create refusal says what to do, not a bare error code.
   assert.equal(chatFailed('create', { error: 'project-archived' }, 10), 'This project is archived. Unarchive it before starting a chat.');
