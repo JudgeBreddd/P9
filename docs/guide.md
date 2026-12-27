@@ -374,7 +374,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 
 **Add a machine once and it is linked with all of them.**
 
-1. On the new machine, open Settings → Remote Connect → Your machines and choose **Add this machine to my others**. It turns on its **Private https address** ([what it needs](#turn-on-phone-access)), finds P9 on another of your computers and shows a 6-digit code. The first time can take a few minutes, while Tailscale makes its certificate. If P9 says the address does not answer yet, wait a few minutes and choose **Try again**.
+1. On the new machine, open Settings → Remote Connect → Your machines and choose **Add** beside **Add this machine to my others**. It turns on its **Private https address** ([what it needs](#turn-on-phone-access)), finds P9 on another of your computers and shows a 6-digit code. The first time can take a few minutes, while Tailscale makes its certificate. If P9 says the address does not answer yet, wait a few minutes and choose **Try again**.
 2. On any machine linked already, or a phone signed in to one, a notice says the machine wants to join. Open it, check that the code matches, and choose **Approve**. The card lists every machine it will be linked with. **Only link with** links it with just the one it asked.
 3. The others link by themselves. One that is off joins when it is back on.
 

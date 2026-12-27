@@ -35,7 +35,7 @@ export const requestFailed = (name: string, reasonOnly = false) =>
   `P9 could not request a link from ${name}.` + (reasonOnly ? "" : " Check that P9 is running there and that the address and port match Private HTTPS address in Settings, then try again.")
 
 // Where ssh can't reach the P9 there, or there is none it can install: the way round needs nothing from this machine.
-const addThere = (name: string) => `Open P9 on ${name} and press Add this machine to my others.`
+const addThere = (name: string) => `Open P9 on ${name} and use Add this machine to my others.`
 
 // A code can carry the reason while its approval instructions tell the user what to do next.
 export const linkWhy = (job: Job, reasonOnly = false) => {
@@ -136,7 +136,8 @@ export function MachineList({ tailnet, linked, busy, where, pick, again }: {
   const shown = older ? tailnet.machines : tailnet.machines.filter((m) => !m.older)
   return (
     <div data-slot="machine-list" className="flex flex-col">
-      {!tailnet.machines.length && <p className="py-2 text-xs text-muted-foreground">No other computer of yours is on this tailnet. Install Tailscale there and sign in with the same account.</p>}
+      {/* A linked one is not in the list when Tailscale tags it or another user owns it. */}
+      {!tailnet.machines.length && !linked.size && <p className="py-2 text-xs text-muted-foreground">No other computer of yours is on this tailnet. Install Tailscale there and sign in with the same account.</p>}
       {shown.map((m) => (
         <Row key={m.address} title={m.name} note={`${SYSTEM[m.os]} · ${m.online ? "online" : m.older ? "not seen for 30 days" : "offline"}`}>
           {linked.has(m.address)

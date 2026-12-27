@@ -550,3 +550,47 @@ test('one machine brings in at most 16 others a day, whichever way they come', a
   // Another one's introductions, and the owner's own approval, still link.
   assert.equal((await net.pair(n, b)).status, 200);
 });
+
+test('a link made since the removal is left alone by a later approval: its level, and its place with machines the card did not name', async () => {
+  const net = network(), [a, b, c, d, n] = ['A', 'B', 'C', 'D', 'N'].map((name) => net.add(name));
+  await net.pair(b, a); await net.pair(c, a, [b]);
+  await until('A, B and C are linked', () => net.linked(a, b, c));
+  await net.pair(d, c, [b]);
+  await until('A and D each have B and C', () => net.linked(a, b, c) && net.linked(d, b, c));
+  await quiet();
+  await b.links.group.remove(c.id, [], 'desktop');
+  await until('C is off all of them', () => [a, b, d].every((m) => m.row(c)?.state === 'unlinked'));
+  await net.pair(c, b); await net.pair(d, c); await net.pair(c, a);
+  for (const m of [a, b, c, d]) await m.links.broadcastSync();
+  await quiet();
+  const number = c.row(b) && b.row(c).epoch;
+  assert.ok(number > 0);
+  a.links.setLevel(c.id, 'full'); b.links.setLevel(c.id, 'full'); d.links.setLevel(c.id, 'full');
+  assert.equal(a.row(d)?.state === 'active', false, 'A and D are not linked, so D is not on the card');
+  assert.equal((await net.pair(n, a, [b, c])).status, 200);
+  await until('N joined', () => net.linked(n, a, b, c));
+  for (let i = 0; i < 3; i++) { for (const m of [a, b, c, d, n]) await m.links.broadcastSync(); await quiet(); }
+  assert.deepEqual([a, b, d].map((m) => [m.row(c).state, m.links.levelOf(c.id), m.row(c).epoch]), [a, b, d].map(() => ['active', 'full', number]));
+});
+
+test('a removal pressed between the approval and the finish wins, on the machine that was asked and on the new one', async () => {
+  for (const onNew of [false, true]) {
+    const { net, a, b, c, n } = await group();
+    if (onNew) { await net.pair(n, c); await quiet(); }
+    b.off = true;
+    const asked = await n.links.startRequest(a.origin);
+    assert.equal(a.links.approveRequest(asked.requestId, 'desktop', [b.id, c.id]).status, 200);
+    await (onNew ? n : a).links.group.remove(c.id, [], 'desktop');
+    assert.deepEqual(await n.links.finishRequest(asked.requestId, 'desktop').then((r) => [r.status, r.error]), [404, 'unknown-request']);
+    assert.notEqual(n.row(a)?.state, 'active');
+    b.off = false;
+    for (let i = 0; i < 3; i++) { for (const m of [a, b, c, n]) await m.links.broadcastSync(); await quiet(); }
+    assert.notEqual(n.row(c)?.state, 'active');
+    if (!onNew) assert.deepEqual([a, b].map((m) => m.row(c).state), ['unlinked', 'unlinked']);
+    // Asked and approved again, it links with the ones the card names now.
+    assert.equal((await net.pair(n, a, [b])).status, 200);
+    await until('N is linked with A and B', () => net.linked(n, a, b));
+    await quiet();
+    assert.notEqual(n.row(c)?.state, 'active');
+  }
+});

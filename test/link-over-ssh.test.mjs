@@ -769,7 +769,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'mac-not-found', user: 'tester' };
-    await section.getByText('P9 logged in to studio as tester, but found no P9 running there for that user. Open P9 on studio and press Add this machine to my others.', { exact: true }).waitFor();
+    await section.getByText('P9 logged in to studio as tester, but found no P9 running there for that user. Open P9 on studio and use Add this machine to my others.', { exact: true }).waitFor();
     await shots('o761-mac-no-code');
     // Any other reason: the port is asked for only when the address was typed.
     const unanswered = section.getByText(/did not answer\. Make sure that machine is on/), field = section.getByLabel('Machine address to link');

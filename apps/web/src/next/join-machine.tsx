@@ -119,7 +119,7 @@ export function AddMachine({ chat, where, linked, asked, done }: { chat: Chat; w
   return (
     <div data-slot="add-machine" data-phase={now.phase} role={now.phase === "idle" ? undefined : now.phase === "failed" ? "alert" : "status"}>
       <Row title="Add this machine to my others" note={said}>
-        {going ? cancel : <Button size="sm" variant={linked ? "outline" : "default"} onClick={() => start()}>{now.phase === "failed" ? "Try again" : "Add this machine to my others"}</Button>}
+        {going ? cancel : <Button size="sm" variant={linked ? "outline" : "default"} aria-label={now.phase === "failed" ? undefined : "Add this machine to my others"} onClick={() => start()}>{now.phase === "failed" ? "Try again" : "Add"}</Button>}
       </Row>
     </div>
   )

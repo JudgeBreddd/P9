@@ -50,6 +50,8 @@ async function open(t, now, { width = 1440, height = 900 } = {}) {
       for (const dark of [false, true]) {
         await tab.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
         await tab.waitForTimeout(500);
+        // On a busy machine the colours are still changing by then.
+        await tab.waitForFunction(() => !document.getAnimations().some((a) => a instanceof CSSTransition && a.playState !== 'finished'));
         if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${dark ? 'dark' : 'light'} ` + (await tab.screenshot({ type: 'png' })).toString('base64'));
       }
     } };
@@ -61,6 +63,7 @@ test('/next UI: Add this machine to my others is one press to a code, and a slow
   await settings();
   const add = section.locator('[data-slot="add-machine"]'), press = (name) => add.getByRole('button', { name, exact: true }).click();
   await add.getByRole('button', { name: 'Add this machine to my others' }).waitFor();
+  await section.getByText(/No other computer of yours is on this tailnet/).waitFor();
   await shots('o764-button', add);
   now.add = { phase: 'address' };
   await press('Add this machine to my others');
@@ -139,6 +142,7 @@ test('/next UI: Your machines says what still joins, links a pair that is not li
   const gap = section.locator('[data-slot="machine-gap"]');
   assert.equal(await gap.count(), 1, 'one line for the machine that both pairs share');
   await gap.getByText('attic is not linked with desk and laptop.').waitFor();
+  assert.equal(await section.getByText(/No other computer of yours/).count(), 0, 'not said beside machines that are linked');
   await shots('o764-gap', gap);
   await gap.getByRole('button', { name: 'Link them' }).click();
   assert.deepEqual(sent, [{ join: ATTIC.id, with: [DESK.id, LAPTOP.id] }]);

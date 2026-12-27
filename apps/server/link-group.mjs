@@ -5,8 +5,8 @@
 //   3. N sends B the ordinary link request. B approves it by itself only when id, address and claim hash are what A said, once.
 //   4. The ordinary finish follows: N and B make their own tokens, and A never sees one.
 // A removal is a number per machine id, one higher each time. A link or an introduction made under a lower number loses to
-// it, however late it arrives, and no clock is compared. An approval raises the number too, for each machine its card names,
-// with the list of them (kept): between those, a link made before it stays.
+// it, however late it arrives, and no clock is compared. An approval adds the machines its card names to that number (kept): between
+// those, a link made under a lower one stays.
 import { createHash, randomBytes } from 'node:crypto';
 import { tailnetRpId } from '../../packages/protocol/machine.mjs';
 import { authority } from './authority.mjs';
@@ -14,6 +14,7 @@ import { authority } from './authority.mjs';
 export const GROUP_MAX = 16;
 const LIST_MAX = 64; // what a list in a sync holds at most, sent and read
 const EPOCH_MAX = Number.MAX_SAFE_INTEGER - 1;
+const KEPT_MAX = 32; // names one removal number carries: with 64 of them about 80 KB, well under what a sync may hold
 const UNKNOWN_MAX = 16; // removals one machine may tell of machines that were never linked here
 const WAIT_MS = 10 * 60_000; // an introduction its introducer no longer names is over
 const USED_MS = 24 * 60 * 60_000; // a used one is kept this long, and counts toward its introducer's limit
@@ -43,15 +44,15 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   const epoch = (id) => db.prepare('SELECT epoch FROM link_removed WHERE machine_id = ?').get(id)?.epoch ?? 0;
   const setEpoch = (id, value, by = null, kept = []) => db.prepare(`INSERT INTO link_removed (machine_id, epoch, by, at, kept) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(machine_id) DO UPDATE SET epoch = excluded.epoch, at = excluded.at, kept = excluded.kept`).run(id, value, by, now(), kept.length ? JSON.stringify(kept) : null);
-  // The link here goes on under the new number. As after linking again, Full doesn't come back by itself.
-  const carry = (id, value) => db.prepare("UPDATE machine_links SET epoch = ?, level = CASE level WHEN 'read' THEN 'read' ELSE 'tasks' END WHERE machine_id = ? AND state = 'active' AND epoch < ?").run(value, id, value);
+  // Names added to the number this machine holds. New ones go last, so machines that are full never send each other the rest.
+  function keep(id, named) {
+    const had = JSON.parse(db.prepare('SELECT kept FROM link_removed WHERE machine_id = ?').get(id)?.kept ?? '[]'), all = [...new Set([...had, ...named])].slice(0, KEPT_MAX);
+    return all.length > had.length && db.prepare('UPDATE link_removed SET kept = ? WHERE machine_id = ?').run(JSON.stringify(all), id).changes > 0;
+  }
   // The user approved these for one another: a removal from before that, wherever it is still heard, ends no link between them.
   function lift(named) {
     for (const id of named) {
-      if (!epoch(id)) continue;
-      const value = near(id, epoch(id) + 1);
-      setEpoch(id, value, null, named);
-      if (id !== self().id) carry(id, value);
+      keep(id, named);
       for (const peer of named) db.prepare('DELETE FROM link_owed WHERE machine_id = ? AND peer = ?').run(id, peer);
     }
   }
@@ -67,21 +68,21 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   const under = (id, value) => (epochOf(value) > near(id, epochOf(value)) ? epoch(id) : epochOf(value));
   const known = (id) => id === self().id || Boolean(db.prepare('SELECT 1 FROM machine_links WHERE machine_id = ?').get(id));
   const roomFrom = (by) => db.prepare('SELECT count(*) AS n FROM link_removed WHERE by = ? AND machine_id <> ? AND machine_id NOT IN (SELECT machine_id FROM machine_links)').get(by, self().id).n < UNKNOWN_MAX;
-  // The removals another machine knows of. A link made under a lower number ends, whichever way the news came.
+  // The removals another machine knows of. A link made under a lower number ends, whichever way the news came, unless the
+  // number names this machine: then the link goes on under it, and as after linking again, Full doesn't come back by itself.
   function learn(from, removed) {
     let news = false;
     for (const { id, epoch: value, kept: named } of list(removed)) {
+      const kept = ids(named).slice(0, KEPT_MAX);
+      if (epochOf(value) === epoch(id) && keep(id, kept)) news = true;
       if (!(epochOf(value) > epoch(id)) || (id !== from && !known(id) && epoch(id) === 0 && !roomFrom(from))) continue;
       const taken = near(id, value);
       // One cut to the ceiling counts once: clocks that differ must not end a newer link again at each sync.
       if (taken <= epoch(id) || value <= (db.prepare('SELECT value FROM link_told WHERE machine_id = ? AND by = ?').get(id, from)?.value ?? -1)) continue;
       if (taken < value) db.prepare('INSERT OR REPLACE INTO link_told VALUES (?, ?, ?)').run(id, from, value);
-      const kept = ids(named).slice(0, GROUP_MAX);
       setEpoch(id, taken, from, kept);
-      // That machine had acted on the removal pressed here, so the approval is newer: nobody it names is owed it any more.
-      if (kept.length && !db.prepare('SELECT 1 FROM link_owed WHERE machine_id = ? AND peer = ?').get(id, from)) for (const peer of kept) db.prepare('DELETE FROM link_owed WHERE machine_id = ? AND peer = ?').run(id, peer);
       if (id === self().id) continue;
-      if (kept.includes(self().id)) carry(id, taken);
+      if (kept.includes(self().id)) db.prepare("UPDATE machine_links SET epoch = ?, level = CASE level WHEN 'read' THEN 'read' ELSE 'tasks' END WHERE machine_id = ? AND state = 'active' AND epoch < ?").run(taken, id, taken);
       const ends = (row(id)?.epoch ?? taken) < taken;
       if (ends) drop(id);
       if (ends || taken === value) news = true; // one held at the ceiling is not worth a round to everyone
@@ -295,6 +296,9 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       lift([...new Set([id, self().id, ...mine, ...theirs])]);
       return { with: [self().id, ...mine], yours: theirs };
     },
+    // Whether one of these was removed here, or that was heard here, at or after that time. An approval given before is over then:
+    // its names would undo the removal. Both times are this machine's own.
+    removedSince: (named, at) => named.some((id) => (db.prepare('SELECT at FROM link_removed WHERE machine_id = ?').get(id)?.at ?? 0) >= at),
     // N, before it takes A's removals: the same machines, by what A answered.
     agreed(by, named, told) { lift([...new Set([self().id, by, ...ids(told.with), ...ids(told.yours).filter((id) => named.includes(id))])].slice(0, GROUP_MAX)); },
     // N: its own machines and A's group become one. Only machines this one named in its request.
