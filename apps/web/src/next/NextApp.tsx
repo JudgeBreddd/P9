@@ -202,6 +202,7 @@ const MsgFork = lazy(() => import("./msg-fork"))
 const TooOld = lazy(() => import("./updates-popover"), "TooOld")
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 const UpdateAsk = lazy(() => import("./update-ask"), "default")
+const ImportAsk = lazy(() => import("./import-ask"), "default")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
 const ScheduledSection = lazy(() => import("./schedule"), "ScheduledSection")
@@ -788,7 +789,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => { unsub(); cancelAnimationFrame(frame) }
   }, [store])
   // Once per start: /setup for the bell's Set up row, and the wizard on the first start while a check fails (setup-open.tsx).
-  React.useEffect(() => { if (!pane) void firstStart() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const [settled, setSettled] = React.useState(false) // the first start's setup is read: the next question may come
+  React.useEffect(() => { if (!pane) void firstStart().finally(() => setSettled(true)) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const isDesktop = useMediaQuery("(min-width: 48rem)")
   const isWide = useMediaQuery("(min-width: 64rem)")
@@ -817,6 +819,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
   const chats = snap.chats as ChatThread[]
+  const past = (snap as { past?: ChatThread[] }).past, withPast = past?.length ? [...chats, ...past].sort((a: any, b: any) => +!!b.pinned - +!!a.pinned || b.saidAt - a.saidAt) : chats // for a project's page and search
   // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
   // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
   // them (pane.clear), so neither column runs under them.
@@ -1877,30 +1880,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const shown = await reveal(h.chat, h.cursor)
     if (shown === "left") return // another chat was opened meanwhile
     if (!shown) return setAttachSay("That message could not be loaded. Show earlier may bring it back.")
-    const cursor = h.cursor
-    for (let k = 0; k < 120; k++) { // about two seconds for the chat to draw
-      await new Promise((r) => requestAnimationFrame(r))
-      const view = threadScrollRef.current
-      if (view?.dataset.threadChat !== h.chat) continue
-      let el: HTMLElement | null = null, best = -1
-      // What another chat sent is an entry of the lane's line: the line, its older entries when it is one of them, then the
-      // entry are opened, one a frame.
-      const line = view.querySelector<HTMLElement>('[data-slot="lane-line"]'), at = line?.dataset.curs?.split(" ").indexOf(String(cursor)) ?? -1
-      if (line && at >= 0) {
-        el = line.querySelector<HTMLElement>(`[data-cur="${cursor}"]`)
-        const rows = line.querySelectorAll<HTMLElement>('[data-slot="step-row"] > button'), row = rows[at - line.dataset.curs!.split(" ").length + rows.length] // the entry's row, when the list reaches back to it
-        if (!el) (!rows.length ? line.querySelector<HTMLElement>('button:not([aria-expanded="true"])') : !row ? line.querySelector<HTMLElement>('[data-slot="lane-older"]') : row.ariaExpanded === "true" ? null : row)?.click()
-      } else for (const x of view.querySelectorAll<HTMLElement>("[data-cur]")) { const c = Number(x.dataset.cur); if (c <= cursor && c > best) { best = c; el = x } }
-      if (!el) continue
-      el.scrollIntoView({ block: "center" })
-      // The words where the hit's lines are, else their first place in the message (Markdown may have changed the lines).
-      const { nodes, full } = replyNodes(el), low = full.toLowerCase(), said = h.text ?? "", lead = said.startsWith("…") ? 1 : 0
-      const lines = low.indexOf(said.slice(lead).replace(/…$/, "").toLowerCase())
-      // The hit's own words (the daemon's at and n): the query when said whole, else the word the hit is at.
-      const n = h.n ?? words.length, own = said ? said.slice(h.at ?? 0, (h.at ?? 0) + n) : words
-      flash(nodes, lines >= 0 && said ? lines + (h.at ?? 0) - lead : low.indexOf(own.toLowerCase()), n, 2000)
-      return
-    }
+    return (await import("./chat-search-results")).showHit(h, words, h.cursor, () => threadScrollRef.current, replyNodes, flash)
   }
 
   // Text selected inside one reply gets a Comment button over its first line. The selection is left alone until the
@@ -2836,22 +2816,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     const sent = store.sendMessage(chat, text) as unknown as Promise<string | null> | null
     return sent && !(await sent) ? { how: "sent" as const, chat } : { how: "copy" as const, chat }
   }
-  // The command list's chat rows: with nothing typed, the 5 newest open chats; else up to 20 whose title matches.
-  const commandRows = (q: string, extra: import("./command-list").Row[] = []) => {
-    const open = chats.filter((c) => !c.archived), hit = q ? open.filter((c) => c.title.toLowerCase().includes(q)).slice(0, 20) : open.slice(0, 5)
-    // This chat's macros, as its card's Run button runs them.
-    const macros = (snap.macros as { id: string; title: string; running?: boolean }[]).filter((m) => m.title.toLowerCase().includes(q))
-      .map((m) => [m.title, () => store.toggleMacro(m.id, "run"), undefined, m.running ? "Macro · running" : "Macro"])
-    // A New chat row for each agent the machine it would start on has (the old screen's New Claude and New Codex session).
-    const from = store as { startable?: () => { id: string; name: string }[]; newChatAgents?: (project: string | null) => { id: string; name: string }[] }
-    const starts = (from.newChatAgents?.(pickedProject()) ?? from.startable?.() ?? [])
-      .map((a) => [`New ${a.name} chat`, () => newAgentChat(a.id), undefined, undefined] as import("./command-list").Row).filter(([l]) => l.toLowerCase().includes(q))
-    // With something typed, the projects whose name matches, to their page (the old palette's project jumps).
-    const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && p.name.toLowerCase().includes(q))
-      .map((p) => [p.name, () => openProjectPage(p.id), undefined, "Project"] as import("./command-list").Row) : []
-    return [...cmds.rows(q), ...extra, ...starts, ...macros, ...projects, ...hit.map((c) => [c.title, () => { store.setFocus("chat"); handleSelectThread(c.id) }, undefined, `${c.projectName} · ${c.updated}`])] as import("./command-list").Row[]
-  }
-
   const handleAttachChip = (label: string) => {
     setChips((prev) => (prev.includes(label) ? prev : [...prev, label]))
   }
@@ -3652,7 +3616,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 projectGithub={isLive ? (id, unlink) => (store as unknown as {
                   projectGithub: (id: string, unlink: boolean) => Promise<{ status?: number; body?: { project?: never; error?: string } } | null | undefined>
                 }).projectGithub(id, unlink) : undefined}
-                chats={chats}
+                chats={withPast}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
                 onClose={() => setProjectPage(null)}
@@ -4435,9 +4399,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           )}
         </div>
 
-        {isWide && <ChatSearch className="max-w-sm" chats={chats} search={searchChats} pick={pickHit} />}
+        {isWide && <ChatSearch className="max-w-sm" chats={withPast} search={searchChats} pick={pickHit} />}
         {!isWide && phoneSearch && (
-          <ChatSearch className="absolute inset-x-2 top-full w-auto z-50 mt-1 rounded-lg border border-border bg-popover pb-1 shadow-lg" autoFocus chats={chats} onClose={() => setPhoneSearch(false)}
+          <ChatSearch className="absolute inset-x-2 top-full w-auto z-50 mt-1 rounded-lg border border-border bg-popover pb-1 shadow-lg" autoFocus chats={withPast} onClose={() => setPhoneSearch(false)}
             search={searchChats} pick={pickHit} />
         )}
 
@@ -4468,7 +4432,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           open={(id) => { setSettingsOpen(false); setSettingsAt(null); setMobileDrawer(null); setRowGo({ id, at: Date.now() }); return openNoticed(id) }} /></React.Suspense>}
         {githubView}
         {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} chat={replyFile.chat} home={replyFile.home} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
-        {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
+        {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} from={{ cmds, snap, store, project: pickedProject(), chats, all: withPast, newChat: newAgentChat, openProject: openProjectPage, openChat: (id) => { store.setFocus("chat"); handleSelectThread(id) } }} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow lib={lib} closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
           follow={(on) => (store as { followFree?: (on: boolean) => void }).followFree?.(on)}
@@ -4594,6 +4558,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           ) })()}
         {/* The question before a switch (the live store's switchAsk): loaded at the first one, then kept, so it closes as it opened. */}
         {(switchAsked ||= !!(snap as { switchAsk?: unknown }).switchAsk) && <SwitchPart ask={(snap as { switchAsk?: { title: string; text: string } | null }).switchAsk ?? null} answer={(a) => (store as { answerSwitch?: (a: string) => void }).answerSwitch?.(a)} />}
+        {settled && isLive && <React.Suspense fallback={null}><ImportAsk /></React.Suspense>}
         {updateAsk && <React.Suspense fallback={null}><UpdateAsk key={updateAsk.id} q={updateAsk} done={() => setUpdateAsk((was) => (was?.id === updateAsk.id ? null : was))} /></React.Suspense>}
         {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>
@@ -4609,23 +4574,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
-          <DialogContent data-slot="phone-link" showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md">
-            <DialogTitle>Continue on phone</DialogTitle>
-            {phone?.html != null ? (
-              <div className="next-phone grid gap-3 text-[13px]" dangerouslySetInnerHTML={{ __html: phone.html }} />
-            ) : (
-              <p role="status" className="flex items-center gap-2 text-[13px]">
-                Cannot show the phone link right now.
-                <Button variant="outline" size="xs" onClick={() => phone && openPhone(phone.id)}>Try again</Button>
-              </p>
-            )}
-            <DialogFooter>
-              <Button variant="outline" autoFocus onClick={() => setPhone(null)}>Close</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-        <Later asked={!!(workerNotes || renaming || deleting)} unask={() => { setWorkerNotes(null); setRenaming(null); setDeleting(null) }}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></Later>
+        <Later asked={!!(workerNotes || renaming || deleting || phone)} unask={() => { setWorkerNotes(null); setRenaming(null); setDeleting(null); setPhone(null) }}><ChatDialogs phone={phone} setPhone={setPhone} openPhone={openPhone} workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></Later>
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}

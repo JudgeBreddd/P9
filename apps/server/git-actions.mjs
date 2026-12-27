@@ -11,6 +11,7 @@ import path from 'node:path';
 import { imageType, MAX_IMAGE } from '../../packages/files/index.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { childEnv } from './child-env.mjs';
+import { gitReady, mac, noGit } from './git-program.mjs';
 import { createSwitch } from './git-switch.mjs';
 
 // actionMs: one action, every command in it together, ends inside the window's 10 minute wait (live-call.mjs).
@@ -21,7 +22,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // One process; resolves { code, out, stdout, stderr } (out: stdout+stderr, the last LIMITS.output characters), never rejects.
 // code: the exit code; 'missing' (not installed), 'killed' (timed out or a signal), 'error' (anything else), so a caller
 // that reads exit 1 as an answer never mistakes a stopped process for it.
-function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) {
+async function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) {
   // The environment names each written out (an unset one is left out): every value is a constant or a path this file
   // built, but a push's SSH_AUTH_SOCK, the person's own ssh agent, as in their terminal.
   const env = { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: x.GIT_OPTIONAL_LOCKS, GIT_NO_LAZY_FETCH: x.GIT_NO_LAZY_FETCH,
@@ -30,6 +31,12 @@ function run(cmd, args, { cwd, input, timeout = LIMITS.statusMs, env: x = {} }) 
     GIT_EDITOR: x.GIT_EDITOR, GIT_LITERAL_PATHSPECS: x.GIT_LITERAL_PATHSPECS, SSH_AUTH_SOCK: x.SSH_AUTH_SOCK,
     GIT_CONFIG_COUNT: x.GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0: x.GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0: x.GIT_CONFIG_VALUE_0,
     ...(x.english ? { LC_ALL: 'C.UTF-8', LANGUAGE: 'C' } : {}) }; // for an answer read by its words
+  // Only the first git of all waits here. Later ones start at once: a branch switch counts on that, and a commit's last steps
+  // are finished whatever became of the session.
+  if (cmd === 'git' && !gitReady(env)) {
+    if (await noGit(env)) return { code: 'missing', stdout: '', stderr: '', out: '' };
+    stillAuthorized(); // the look took a moment, and its caller asked before it
+  }
   return new Promise((resolve) => {
     const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env },
     (err, stdout = '', stderr = '') => {
@@ -274,7 +281,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
   // runs there, so a chat linked to a package inside a bigger repository names the same files the card listed.
   async function read(cwd, github) {
     const top = await look(cwd, ['rev-parse', '--show-toplevel']);
-    if (top.code === 'missing') return { error: 'git-missing' };
+    if (top.code === 'missing') return { error: mac.on ? 'git-missing-mac' : 'git-missing' };
     if (github && (top.code !== 0 || path.normalize(top.stdout.trim()) !== path.normalize(cwd)
       || !sameRepo(await remoteUrl(cwd, 'origin'), github.repo))) return { error: 'linked-repo-changed' };
     if (top.code !== 0) return { error: /not a git repository/i.test(top.out) ? 'not-a-repo' : 'status-failed' };

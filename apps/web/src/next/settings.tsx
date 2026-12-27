@@ -33,6 +33,7 @@ const Pets = lazy(() => import("./pets").then((m) => ({ default: m.PetsGroup }))
 const BentoPage = lazy(() => import("./settings-bento"))
 const Sessions = lazy(() => import("./session-controls"))
 const Sprints = lazy(() => import("./settings-delegation"))
+const EarlierChats = lazy(() => import("./settings-import"))
 const p9 = () => (window as any).p9
 
 export function Row({ title, note, bad, children }: { title: string; note?: string; bad?: boolean; children?: React.ReactNode }) {
@@ -134,6 +135,7 @@ function General({ follow, runners, close, stop, show }: { follow: (on: boolean)
         <Box title="Show Tokens and Cost in Usage" on={tab.on} busy={tab.busy} change={usageTabs}
           note={tab.failed ? "P9 did not answer; try again in a moment." : "Off: Usage shows Limits alone, on every screen. P9 still records every turn."} />
       )}
+      <React.Suspense fallback={null}><EarlierChats /></React.Suspense>
       <React.Suspense fallback={null}><Sprints /></React.Suspense>
       {/* Only a window that keeps pets (a phone has none, as on the old phone page). */}
       {s && p9()?.listPets && <React.Suspense fallback={null}><Pets runners={runners} /></React.Suspense>}
