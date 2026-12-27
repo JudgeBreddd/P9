@@ -1923,7 +1923,7 @@ test('/next live: a chat starts with no sample chips; an artifact opens in its f
   await page.locator('[data-slot="focus-switcher"] button', { hasText: /^Chat$/ }).click();
   // The Workspace card's Open in Dev asks the desktop to open this chat's folder there; a refusal is said, and Chat stays.
   await page.locator('[data-slot="workspace-open-dev"]').click();
-  await page.getByText("Dev Focus did not open this chat's folder: it holds the workspace", { exact: false }).waitFor();
+  await page.getByText("Dev Focus did not open this chat's folder: this folder is protected. Choose a project folder", { exact: false }).waitFor();
   assert.deepEqual((await page.evaluate(() => window.__dev))[2], ['chat', A]);
   await shot('next-workspace-dev-refused');
 });

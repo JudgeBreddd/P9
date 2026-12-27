@@ -21,15 +21,15 @@ export function ChatModelMenu({ readP9Permissions, p9Chat, ...menu }: Props) {
     if (seq === request.current) setSummary({ chat: p9Chat, mode, hint })
   }, [p9Chat, mode])
 
-  const open = (event: React.SyntheticEvent) => {
+  const refreshOnTrigger = (event: React.SyntheticEvent) => {
     if (event.target instanceof Element && event.target.closest('[data-slot="model-menu-trigger"], [data-slot="permissions-trigger"]')) void refresh()
   }
   const hint = summary?.chat === p9Chat && summary?.mode === mode ? summary.hint : "Checking P9 permissions…"
   const permissions = available ? menu.permissions?.map((choice) =>
     choice.value === mode ? { ...choice, hint: [choice.hint, hint].filter(Boolean).join(" ") } : choice) : menu.permissions
   return (
-    <div className="contents" onPointerDownCapture={open} onKeyDownCapture={(e) => {
-      if (e.key === "Enter" || e.key === " ") open(e)
+    <div className="contents" onPointerDownCapture={refreshOnTrigger} onKeyDownCapture={(e) => {
+      if (e.key === "Enter" || e.key === " ") refreshOnTrigger(e)
     }}>
       <ModelMenu {...menu} permissions={permissions} />
     </div>
