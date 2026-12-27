@@ -269,7 +269,8 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   const shown = async () => { for (const part of ['[data-slot="popover-title"]', '[data-slot="front-prompt-machine"]', 'textarea', '[data-slot="front-prompt-reset"]', '[data-slot="front-prompt-save"]']) await inView(page, pop.locator(part)); };
   await shown(); await shot('notes-text');
   const wide = page.viewportSize();
-  await page.setViewportSize({ width: 1280, height: 480 }); await shown(); await shot('notes-text-short');
+  // The popup takes its new height just after the window's own resize.
+  await page.setViewportSize({ width: 1280, height: 480 }); await wait(async () => { const b = await pop.boundingBox(); return b && b.y + b.height <= 480; }, 'the popup fits the short window'); await shown(); await shot('notes-text-short');
   await page.setViewportSize(wide);
   await pop.locator('textarea').fill('Keep notes.');
   await pop.getByRole('alert').waitFor();
