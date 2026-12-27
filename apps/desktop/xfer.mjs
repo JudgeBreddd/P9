@@ -181,7 +181,8 @@ export async function planFolder({ local, host, folder, to, chat, confirmFolders
     const laptop = workspaceManifest ?? await localManifest();
     if (laptop.status !== 200) return { error: laptop.body.error, message: laptop.body.message ?? 'This computer could not list ' + (folder || 'the workspace') + '.' };
     const server = await link.serverCall('POST', '/xfer/manifest', there);
-    if (server.status === 409 && server.body.error === 'folder-missing' && !outside) server.body = { files: [], skipped: {}, truncated: false, syncthing: [] };
+    if (server.status === 409 && server.body.error === 'folder-absent' && !outside)
+      server.body = { files: [], protected: [], skipped: {}, truncated: false, syncthing: [] };
     else if (server.status !== 200) return { error: server.body.error, message: server.body.message ?? 'The remote could not list ' + (to || folder || 'its workspace') + '.' };
     const pair = outside ? folder + '\0' + to : undefined, record = await readRecord(userData, host, pair);
     // Nothing recorded under this folder yet: a first send for it.

@@ -157,7 +157,12 @@ export function createXfer({ workspace, ownership, recovery, configReadOnly = ()
       if (!base) return no;
       // Checked as a chat's folder is (threat model row 24): no links, no locked names on the way.
       const options = { wide, workspace };
-      if (!await listDirectory(base, folder, options).then(() => true, () => false)) return refused(409, 'folder-missing', { folder });
+      try { await listDirectory(base, folder, options); }
+      catch (error) {
+        // Only a missing child of a reachable root can stand in for an empty manifest.
+        const absent = folder && error.code === 'ENOENT' && await listDirectory(base, '', options).then(() => true, () => false);
+        return refused(409, absent ? 'folder-absent' : 'folder-not-comparable', { folder });
+      }
       const skipped = { ignored: 0, links: 0, large: 0, special: 0, locked: 0 }, kept = [];
       const allowed = pathFilter(base, options), excluded = new Set();
       const whole = await list(folder ? path.join(base, folder) : base, folder ? folder + '/' : '', skipped, kept,

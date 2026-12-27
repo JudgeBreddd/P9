@@ -2,7 +2,7 @@
 // and send in desktop main (apps/desktop/xfer.mjs) over the stand-in ssh, and the file tree leaving heavy folders out.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, link, mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile, rm } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, rename, stat, symlink, writeFile, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -339,4 +339,20 @@ test('chat safety: absence in a legacy transfer manifest cannot offer a deletion
     assert.deepEqual([p.conflicts, p.deletes], [[], []]);
     assert.equal(p.unverifiedSkipped, 1);
   }
+});
+
+test('review: Send compares a truly absent remote folder but refuses a protected or invalid folder', { skip, timeout: 60000 }, async (t) => {
+  const { laptop, server, planned, run } = await pair(t, { 'example/note.txt': 'original' }, {});
+  const first = await planned('example');
+  assert.equal((await run(first, resolve(first, 'laptop', false))).error, undefined);
+  await rename(path.join(server.workspace, 'example'), path.join(server.workspace, 'old-example'));
+  await writeFile(path.join(laptop.workspace, 'example/note.txt'), 'changed');
+  const missing = await planned('example');
+  assert.deepEqual(missing.conflicts.map(({ path }) => path), ['example/note.txt']);
+  assert.equal(missing.unverifiedSkipped, 0);
+
+  await symlink(path.join(server.workspace, 'old-example'), path.join(server.workspace, 'example'));
+  await assert.rejects(planned('example'), /could not list/);
+  const locked = await call(server, '/xfer/manifest', 'POST', { folder: 'old-example/.git' });
+  assert.notEqual(locked.error, 'folder-absent');
 });
