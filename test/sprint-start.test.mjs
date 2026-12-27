@@ -332,7 +332,8 @@ test('Start sprint: one press makes every chat on exactly its row (lead included
   // 3 levels deep: a chat 2 deep cannot start a sprint with chats under its lead (they would be 4 deep).
   const modeFrom = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
   assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'config', mode: 'Auto' })).status, 202);
-  await until(instance, (e) => e.conversation === a.conversation && e.type === 'mode' && e.data.mode === 'auto', modeFrom);
+  const settledAuto = await until(instance, (e) => e.conversation === a.conversation && e.type === 'mode' && e.data.mode === 'auto', modeFrom);
+  await until(instance, (e) => e.conversation === a.conversation && e.type === 'turn-end', settledAuto.cursor);
   const k1 = await a.tool('open_chat', { text: 'mcp', title: 'k1', key: 'k1' });
   assert.ok(k1.chat, JSON.stringify(k1));
   const c1 = await attach(t, instance, k1.chat);

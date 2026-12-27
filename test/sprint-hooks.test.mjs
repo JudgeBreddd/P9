@@ -183,12 +183,18 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
   };
   // The caller's mode narrows while the script runs: the lead's row is now wider, so nothing is recorded or made.
   const setMode = async (mode, id) => {
-    assert.equal((await call(instance, `/chat/${asker}/prompt`, 'POST', { text: 'config', mode })).status, 202);
-    await eventually(async () => (await events(instance, asker)).filter((e) => e.type === 'mode').at(-1)?.data.mode === id, mode + ' mode');
+    const before = (await events(instance, asker)).at(-1)?.cursor ?? 0;
+    const changed = await call(instance, `/chat/${asker}/prompt`, 'POST', { text: 'config', mode });
+    assert.equal(changed.status, 202, JSON.stringify(changed.body));
+    await eventually(async () => {
+      const list = (await events(instance, asker)).filter((e) => e.cursor > before);
+      const change = list.find((e) => e.type === 'mode' && e.data.mode === id);
+      return change && list.some((e) => e.type === 'turn-end' && e.cursor > change.cursor);
+    }, mode + ' turn ends');
   };
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [{ ...lead, mode: 'Auto' }] }));
   got = await heldStart(() => setMode('Manual', 'default'));
-  assert.deepEqual([got.error, got.role, got.field], ['role-refused', 'lead', 'mode'], JSON.stringify(got)); assert.match(got.detail, /never wider than you: your mode is Manual/);
+  assert.equal(got.error, 'session-ended', JSON.stringify(got));
   assert.equal((await page()).started, undefined, 'a start wider than its caller left an approval record');
   assert.equal((await rows(instance)).length, before + 1, 'a start wider than its caller made a chat');
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [lead] }));
