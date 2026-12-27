@@ -1,13 +1,14 @@
 // The scheduled nightly's decisions: whether to cut, which version, and which update lines it carries.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile, readFile, chmod } from 'node:fs/promises';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { nextNightly, fullRun, FULL_TITLE, parseTags, nightlyNotes, notesOr, whatsNewSource, releaseBody, docsOnly, testsPoll, checkDraft, draftFiles, publishCheck, newestRelease, newestBelow } from '../scripts/nightly.mjs';
+import { updateFiles } from '../scripts/merge-latest.mjs';
 import { candidateVersion, buildVersion } from '../scripts/candidate-version.mjs';
 import { pathToFileURL } from 'node:url';
 import { root } from './helpers.mjs';
@@ -391,20 +392,27 @@ test('a retry never writes to a published nightly: each upload checks its releas
 
 test('a nightly goes out with the Mac files of each chip that was built; a stable release waits for both', async () => {
   const yaml = await readFile(path.join(root, '.github/workflows/windows-installer.yaml'), 'utf8');
-  const [block] = runBlocks(yaml, 'merge-latest.mjs out/latest-mac.yml'), [installers] = runBlocks(yaml, 'feed/feed-windows-x64/{');
-  const go = async (chips, NOTES, step = block, { STATE = '', extra } = {}) => {
+  const [check] = runBlocks(yaml, 'merge-latest.mjs out/latest-mac.yml'), [installers] = runBlocks(yaml, 'feed/feed-windows-x64/{'), [attach] = runBlocks(yaml, 'upload "$TAG" out/*.yml');
+  const block = check + '\n' + attach, job = runBlocks(yaml.slice(yaml.indexOf('\n  feed:')), '').join('\n');
+  const latest = build => {
+    const own = updateFiles('1.0.0', build), sha = 'a'.repeat(86) + '==';
+    return `version: 1.0.0\nfiles:\n${own.map(name => `  - url: ${name}\n    sha512: ${sha}\n    size: 1\n`).join('')}path: ${own[0]}\nsha512: ${sha}\nreleaseDate: '2026-12-26T00:00:00.000Z'\n`;
+  };
+  const macs = chip => { const [zip, dmg] = updateFiles('1.0.0', `mac-${chip}`); return [dmg, zip, zip + '.blockmap', 'SHA256SUMS-mac-' + chip]; };
+  const go = async (chips, NOTES, step = block, { STATE = '', extra, odd } = {}) => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-feed-'));
     try {
       await fakeGh(dir);
       await mkdir(path.join(dir, 'scripts'));
       await copyFile(path.join(root, 'scripts/merge-latest.mjs'), path.join(dir, 'scripts/merge-latest.mjs'));
-      const put = async (name, files) => { await mkdir(path.join(dir, 'feed', name), { recursive: true }); for (const file of files) await writeFile(path.join(dir, 'feed', name, file), `version: 1.0.0\nfiles:\n  - url: ${name}\npath: ${name}\n`); };
+      const put = async (name, files) => { await mkdir(path.join(dir, 'feed', name), { recursive: true }); for (const file of files) await writeFile(path.join(dir, 'feed', name, file), /^latest/.test(file) ? latest(name.slice(5)) : `version: 1.0.0\nfiles:\n  - url: ${name}\npath: ${name}\n`); };
       for (const arch of ['x64', 'arm64']) await put('feed-windows-' + arch, ['latest.yml', `p9-${arch}.exe`, `p9-${arch}.exe.blockmap`, 'SHA256SUMS-' + arch]);
       await put('feed-linux-x64', ['latest-linux.yml', 'p9.AppImage', 'SHA256SUMS-linux-x64']);
-      for (const chip of chips) await put('feed-mac-' + chip, ['latest-mac.yml', chip + '.dmg', chip + '.zip', chip + '.zip.blockmap', 'SHA256SUMS-mac-' + chip]);
+      for (const chip of chips) await put('feed-mac-' + chip, ['latest-mac.yml', ...macs(chip)]);
       if (extra) await put(...extra);
+      if (odd) await appendFile(path.join(dir, 'feed', odd), 'stagingPercentage: 1\n');
       const result = await run('bash', ['-ec', step], { cwd: dir, env: { ...process.env, STATE, PATH: `${dir}:${process.env.PATH}`, TAG: 'v1.0.0', DRAFT: 'true', NOTES, REF: NOTES && head, TARGET: head } }).then(r => ({ ...r, code: 0 }), error => error);
-      return { code: result.code, stdout: result.stdout, uploads: (await calls(dir)).filter(call => call.startsWith('release upload')).join('\n') };
+      return { code: result.code, stdout: result.stdout, stderr: result.stderr, uploads: (await calls(dir)).filter(call => call.startsWith('release upload')).join('\n') };
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
   // The Windows and Linux files go on first, by the names the builds gave them, never a feed.
@@ -420,15 +428,26 @@ test('a nightly goes out with the Mac files of each chip that was built; a stabl
   const label = await go([], '', installers, { extra: ['feed-linux-x64', ['p9-x64.exe#.AppImage']] });
   assert.deepEqual([label.code, label.uploads], [1, '']); assert.match(label.stdout, /# in its name/);
   const both = await go(['x64', 'arm64'], '["a"]');
-  for (const file of ['x64.dmg', 'arm64.dmg', 'x64.zip ', 'arm64.zip ', 'x64.zip.blockmap', 'arm64.zip.blockmap', 'SHA256SUMS-mac-x64', 'SHA256SUMS-mac-arm64', 'out/latest.yml', 'out/latest-linux.yml', 'out/latest-mac.yml']) assert.ok(both.uploads.includes(file), file);
-  assert.equal(both.code, 0);
+  const upMacs = (...chips) => `release upload v1.0.0 ${chips.flatMap(chip => macs(chip).map(name => `feed/feed-mac-${chip}/${name}`)).join(' ')} --clobber`;
+  assert.deepEqual([both.code, both.uploads], [0, `${upMacs('x64', 'arm64')}\nrelease upload v1.0.0 out/latest-linux.yml out/latest-mac.yml out/latest.yml --clobber`]);
+  // The whole job: a line nobody expected in any build's feed stops it before one file goes up.
+  assert.equal((await go(['x64', 'arm64'], '', job)).uploads, `${upload(names)}\n${both.uploads}`);
+  for (const odd of ['feed-windows-x64/latest.yml', 'feed-windows-arm64/latest.yml', 'feed-linux-x64/latest-linux.yml', 'feed-mac-x64/latest-mac.yml', 'feed-mac-arm64/latest-mac.yml']) {
+    const stopped = await go(['x64', 'arm64'], '', job, { odd });
+    assert.deepEqual([stopped.code, stopped.uploads], [1, ''], odd); assert.match(stopped.stderr, /update-feed-refused/, odd);
+  }
   for (const chips of [[], ['x64'], ['arm64']]) {
     const nightly = await go(chips, '["a"]');
-    const [chip] = chips, own = chip && `feed/feed-mac-${chip}/`;
+    const [chip] = chips;
     assert.deepEqual([nightly.code, nightly.uploads], [0, chip
-      ? `release upload v1.0.0 ${own}${chip}.dmg ${own}${chip}.zip ${own}${chip}.zip.blockmap ${own}SHA256SUMS-mac-${chip} --clobber\nrelease upload v1.0.0 out/latest-linux.yml out/latest-mac.yml out/latest.yml --clobber`
+      ? `${upMacs(chip)}\nrelease upload v1.0.0 out/latest-linux.yml out/latest-mac.yml out/latest.yml --clobber`
       : 'release upload v1.0.0 out/latest-linux.yml out/latest.yml --clobber']);
     assert.match(nightly.stdout, new RegExp(`::warning::v1\\.0\\.0 goes out without the Mac files for ${['x64', 'arm64'].filter(c => c !== chip).join(' ')}:`));
+    // One chip's build brings files under the other's names: they never reach the release.
+    if (chip) {
+      const other = chip === 'x64' ? 'arm64' : 'x64';
+      assert.equal((await go(chips, '["a"]', block, { extra: ['feed-mac-' + chip, macs(other)] })).uploads, nightly.uploads);
+    }
     const stable = await go(chips, '');
     assert.deepEqual([stable.code, stable.uploads], [1, '']);
   }
@@ -456,7 +475,7 @@ test('publish: an already public release is only checked; a draft goes out only 
       if (keepsTags) await writeFile(path.join(origin, 'hooks/update'), '#!/bin/bash\n[[ $3 != 000000* ]]\n', { mode: 0o755 }); // refuses a delete
       await run('git', ['init', '-q', work]);
       await mkdir(path.join(work, 'scripts')); await mkdir(path.join(work, 'apps/web/src'), { recursive: true });
-      for (const file of ['nightly.mjs', 'candidate-version.mjs']) await copyFile(path.join(root, 'scripts', file), path.join(work, 'scripts', file));
+      for (const file of ['nightly.mjs', 'candidate-version.mjs', 'merge-latest.mjs']) await copyFile(path.join(root, 'scripts', file), path.join(work, 'scripts', file));
       await writeFile(path.join(work, 'package.json'), JSON.stringify({ name: 'p', type: 'module', version: '0.1.9-beta.22' }, null, 2) + '\n');
       await writeFile(path.join(work, 'apps/web/src/whats-new.mjs'), 'export const WHATS_NEW = {};\n');
       await git('add', '.'); await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'main');
@@ -586,6 +605,8 @@ test('a job that installs packages can only read: write is named by the jobs tha
   assert.deepEqual(builds.map(({ name, writes }) => [name, writes]), [['installer', false], ['appimage', false], ['mac', false], ['feed', true]]);
   for (const { name, job } of builds.slice(0, 3)) assert.doesNotMatch(job, /^    permissions:/m, `${name} takes the file's read`);
   assert.deepEqual(nightly.filter(({ writes }) => writes).map(({ name }) => name), ['gate', 'release', 'installers', 'publish', 'failed']);
+  // These two only read through git, or not at all: no token is left in the checkout.
+  for (const [list, name] of [[builds, 'feed'], [nightly, 'gate']]) assert.match(list.find(job => job.name === name).job, /persist-credentials: false/, name);
   for (const { name, job, writes } of [...builds, ...nightly]) {
     if (writes) assert.doesNotMatch(job, /pnpm|npm (install|ci|exec)|npx/, name);
     else assert.doesNotMatch(job, /gh release (upload|create|edit|delete)|git push/, name);

@@ -55,12 +55,13 @@ test('an update is ready only once it is unpacked and checked; Update now swaps 
 test('a release with one chip\'s Mac files is an update for that chip only; a P9 too old to ask for its chip sees none', async () => {
   const { AppUpdater } = createRequire(import.meta.url)('electron-updater/out/AppUpdater');
   const theirs = createRequire(createRequire(import.meta.url).resolve('electron-updater')), { SemVer } = theirs('semver'), yaml = theirs('js-yaml');
-  const feed = (arch, chip) => `version: 0.2.0-beta.20\nfiles:\n  - url: p9-event-horizon-0.2.0-beta.20-mac-${arch}.zip\n    size: 1\n  - url: p9-event-horizon-0.2.0-beta.20-mac-${chip}.dmg\n    size: 1\npath: p9-event-horizon-0.2.0-beta.20-mac-${arch}.zip\n`;
+  const sha = 'a'.repeat(86) + '==', entry = name => `  - url: ${name}\n    sha512: ${sha}\n    size: 1\n`;
+  const feed = (arch, chip) => ({ [`mac-${arch}`]: `version: 0.2.0-beta.20\nfiles:\n${entry(`p9-event-horizon-0.2.0-beta.20-mac-${arch}.zip`)}${entry(`p9-event-horizon-0.2.0-beta.20-mac-${chip}.dmg`)}path: p9-event-horizon-0.2.0-beta.20-mac-${arch}.zip\nsha512: ${sha}\nreleaseDate: '2026-10-24T00:00:00.000Z'\n` });
   const intel = feed('x64', 'intel'), apple = feed('arm64', 'apple-chip');
   const offered = (info, own) => AppUpdater.prototype.isUpdateAvailable.call({ currentVersion: new SemVer('0.2.0-beta.11'), _logger: { info() {}, warn() {} }, isUserWithinRollout: () => true,
     isUpdateSupported: AppUpdater.prototype.checkIfUpdateSupported, ...own }, info);
   const share = await temp(), of = async (arch) => ({ isUpdateSupported: (await macUpdater({ app: {}, share, arch, load: async () => MacUpdater })).isUpdateSupported });
-  const seen = async (...texts) => { const info = yaml.load(mergeLatest(texts)); return [await offered(info, await of('x64')), await offered(info, await of('arm64')), await offered(info)]; };
+  const seen = async (...feeds) => { const info = yaml.load(mergeLatest('0.2.0-beta.20', Object.assign({}, ...feeds))); return [await offered(info, await of('x64')), await offered(info, await of('arm64')), await offered(info)]; };
   assert.deepEqual(await seen(intel), [true, false, false], 'Intel only: Intel, Apple chip, older P9');
   assert.deepEqual(await seen(apple), [false, true, false], 'Apple chip only');
   assert.deepEqual(await seen(intel, apple), [true, true, true], 'both');

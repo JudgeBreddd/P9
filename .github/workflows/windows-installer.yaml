@@ -1312,6 +1312,15 @@ jobs:
         with:
           pattern: feed-*
           path: feed
+      # Before anything goes up: each build's feed may name its own files of this version and nothing else, or this stops.
+      - name: Check the update feeds
+        run: |
+          mkdir -p out
+          version=${TAG#v} macs=()
+          node scripts/merge-latest.mjs out/latest.yml "$version" feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
+          node scripts/merge-latest.mjs out/latest-linux.yml "$version" feed/feed-linux-x64/latest-linux.yml
+          for chip in x64 arm64; do if [ -f "feed/feed-mac-$chip/latest-mac.yml" ]; then macs+=("feed/feed-mac-$chip/latest-mac.yml"); fi; done
+          if [ ${#macs[@]} -gt 0 ]; then node scripts/merge-latest.mjs out/latest-mac.yml "$version" "${macs[@]}"; fi
       - name: Attach the Windows and Linux files
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1336,18 +1345,19 @@ jobs:
           REF: ${{ inputs.ref }}
         run: |
           if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
-          mkdir -p out
-          node scripts/merge-latest.mjs out/latest.yml feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
-          cp feed/feed-linux-x64/latest-linux.yml out/
-          macs=() missing=()
-          for chip in x64 arm64; do if [ -f "feed/feed-mac-$chip/latest-mac.yml" ]; then macs+=("feed/feed-mac-$chip/latest-mac.yml"); else missing+=("$chip"); fi; done
+          version=${TAG#v} missing=() files=()
+          for chip in x64 arm64; do
+            from="feed/feed-mac-$chip" name="p9-event-horizon-$version-mac"
+            if [ "$chip" = x64 ]; then word=intel; else word=apple-chip; fi
+            if [ -f "$from/latest-mac.yml" ]; then
+              # By name, from its own folder: one chip's build cannot bring the other's files.
+              files+=("$from/$name-$word.dmg" "$from/$name-$chip.zip" "$from/$name-$chip.zip.blockmap" "$from/SHA256SUMS-mac-$chip")
+            else missing+=("$chip"); fi
+          done
           if [ ${#missing[@]} -gt 0 ]; then
             if [ -z "$NOTES" ]; then echo "::error::A Mac build is missing (${missing[*]}): rerun the failed Mac jobs, then this one"; exit 1; fi
             echo "::warning::$TAG goes out without the Mac files for ${missing[*]}: that build is missing"
           fi
-          if [ ${#macs[@]} -gt 0 ]; then
-            node scripts/merge-latest.mjs out/latest-mac.yml "${macs[@]}"
-            gh release upload "$TAG" feed/feed-mac-*/*.dmg feed/feed-mac-*/*.zip feed/feed-mac-*/*.zip.blockmap feed/feed-mac-*/SHA256SUMS-mac-* --clobber
-          fi
+          if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; fi
           cat out/*.yml
           gh release upload "$TAG" out/*.yml --clobber
