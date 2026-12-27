@@ -2,12 +2,16 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { phoneRequest } from "./phone-chat.mjs"
 
-const p9 = () => (window as any).p9
-
-export const chatSafety = (body?: { keepAsking: boolean } | { notice: false }) => (p9()?.chat
-  ? p9().chat("chatSafety", body ?? {})
-  : phoneRequest(body ? "POST" : "GET", "/chat-safety", body))
-  .then((r: any) => r?.status === 200 ? r.body ?? {} : {}, () => ({}))
+type SafetyState = { keepAsking?: boolean; notice?: boolean }
+export async function chatSafety(body?: { keepAsking: boolean } | { notice: false }): Promise<SafetyState> {
+  const bridge = (window as any).p9
+  try {
+    const r = bridge ? await bridge.chat?.("chatSafety", body ?? {}) : await phoneRequest(body ? "POST" : "GET", "/chat-safety", body)
+    return r?.status === 200 ? r.body ?? {} : {}
+  } catch {
+    return {}
+  }
+}
 
 // Startup loads this small notice without loading Settings or the restart help.
 export function SafetyUpdateNote() {
