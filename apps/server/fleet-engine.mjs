@@ -10,7 +10,7 @@ import { agentCli, latestCli, updateCli } from './deps.mjs';
 import { CATALOG } from './agents.mjs';
 import { childEnv } from './child-env.mjs';
 import { runGit } from './git-program.mjs';
-import { toolPath } from './update.mjs';
+import { fileHere, toolPath } from './update.mjs';
 
 // A window says every 5 s that it is open. One that said it is installing is gone while it does.
 const OPEN_MS = 20_000, INSTALL_MS = 15 * 60_000;
@@ -60,8 +60,16 @@ export function createFleetEngine({ db, update, root, installer = null, now = Da
   // An install that did not come, or was put off: new turns may start again.
   const back = () => { if (doing?.went) { update.letGo(); delete doing.went; delete doing.turns; } };
   const engine = {
-    quiet: () => !open() && !!(known?.supported || installer),
+    // Both are asked of a machine with nothing under way too, before any round has read `known`.
+    quiet: () => !open() && !!(update.supported() || installer),
+    // The release file this machine installs (update.mjs RELEASE_FILES); none: a checkout builds itself.
+    file: () => (update.supported() ? 'none' : fileHere()),
     async refresh() { known = await update.status(); },
+    // The approval is over for this machine: a question or a wait for its window ends. One already installing goes on.
+    drop() {
+      if (!['window', 'open'].includes(doing?.by) || (doing.by === 'window' && window.state === 'restarting')) return;
+      back(); doing = null;
+    },
     async start(version, pressed, at) {
       doing = { version, at, pressed, by: null };
       if (!open()) return daemon(version, at);
