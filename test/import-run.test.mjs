@@ -131,8 +131,9 @@ test('an import that P9’s end cut short goes on, and an answer or nothing to b
 test('approved import forks the real outside session and a later swap falls back to text', { timeout: 180_000 }, async (t) => {
   const s = await setup(t), away = s.folder(path.join(s.home, 'garden'), '.git/');
   const originals = [1, 2, 3].map((days) => s.claude(away, ['Garden notes ' + days, { agent: 'Tulips.' }, 'More'], { days }));
-  fs.mkdirSync(path.join(away, 'forks'));
-  for (const { id } of originals) fs.writeFileSync(path.join(away, 'forks', id + '.json'), '["from the original"]');
+  // The fake adapter process lives in the workspace and receives the chat folder over ACP.
+  fs.mkdirSync(path.join(s.root, 'forks'));
+  for (const { id } of originals) fs.writeFileSync(path.join(s.root, 'forks', id + '.json'), '["from the original"]');
   assert.equal((await s.act({ do: 'find' })).status, 202);
   const { found } = await s.ended();
   const [preview] = found.review;

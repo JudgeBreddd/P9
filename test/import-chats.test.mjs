@@ -161,8 +161,9 @@ test('review: an earlier chat from an approved outside project keeps its provide
   assert.equal((await s.imports.bring()).chats, 1);
   const id = s.idOf(old.id);
   assert.deepEqual(s.all('SELECT folder, project FROM conversations WHERE id = ?', id), [{ folder, project: made.project.id }]);
-  const fork = s.all('SELECT json_extract(value, ?), json_extract(value, ?) FROM prefs WHERE key = ?', '$.start', '$.history', 'fork:' + id);
-  assert.deepEqual(Object.values(fork[0]), [folder, null]);
+  const [{ value }] = s.all('SELECT value FROM prefs WHERE key = ?', 'fork:' + id);
+  const { start, history } = JSON.parse(value);
+  assert.deepEqual([start, history], [folder, undefined]);
 });
 
 for (const answer of ['yes', 'swapped', 'no', 'other device']) {
