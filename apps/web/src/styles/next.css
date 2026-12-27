@@ -412,9 +412,10 @@ body.kbd .next-phone-nav { display: none; }
   isolation: isolate;
 }
 
-/* Notices rise above an open dialog, as the old screen's toasts do (both sit at z-50; a dialog's portal comes later). */
+/* Notices rise above an open dialog, as the old screen's toasts do (both sit at z-50; a dialog's portal comes later),
+   and above a phone's full-screen editor (z-60). */
 [data-slot="toast-viewport"] {
-  z-index: 60;
+  z-index: 61;
 }
 /* Beside the side panel they sit above an open file's foot: Run and Save stay clear while a failed save is said. */
 body:has([data-slot="side-panel"]) [data-slot="toast-viewport"] { bottom: 5rem; }
@@ -448,6 +449,13 @@ body:has([data-slot="phone-nav"]):is(.kbd, :has([data-slot="chat-dock"], [data-s
   &:is(body.kbd *) [data-slot="toast"] { height: auto; }
   &:is(body.kbd *) [data-slot="toast-description"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 }
+
+/* Over a phone's open file they are below its title row, so its close button stays clear, */
+body:has([data-slot="phone-nav"]):is(.kbd, :has([data-slot="chat-dock"])):has([data-slot="file-editor"]) [data-slot="toast-viewport"] { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) + 3rem); }
+/* and below the bar that asks which text to keep. */
+body:has([data-slot="phone-nav"]):is(.kbd, :has([data-slot="chat-dock"])):has([data-slot="file-conflict"]) [data-slot="toast-viewport"] { top: calc(var(--vvtop, 0px) + env(safe-area-inset-top) + 10rem); }
+/* In a narrow app window, whose editor is full-screen too, they are above its foot: Save and Discard stay clear. */
+@media (width < 40rem) { body:not(:has([data-slot="phone-nav"])):has([data-slot="file-editor"]) [data-slot="toast-viewport"] { bottom: 5rem; } }
 
 /* The app window draws its own minimize, maximize and close buttons over the top bar's right end (the window-controls
    overlay, titlebar-area-*); the bar leaves their room and drags the window, as the old screen's .topbar does. In a

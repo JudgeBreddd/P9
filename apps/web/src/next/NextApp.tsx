@@ -131,7 +131,7 @@ import { ESC_AGAIN, STOP_AGAIN, STOP_GUARD, escapeDoes, msSince, stamp } from ".
 import { recalled } from "./prompt-recall.mjs"
 import { DEV_WHY } from "../dev-why.mjs"
 import { artSig, changeDiff, turnEnded } from "./live-card.mjs"
-import { LOCAL, artifactTab, changeTab, farMachine, fileTab, localTab, panelTabs, previewTab, refTab, treeTab, webTab } from "./panel-tabs.mjs"
+import { LOCAL, artifactTab, changeTab, farMachine, fileHome, fileTab, localTab, panelTabs, previewTab, refTab, treeTab, webTab } from "./panel-tabs.mjs"
 import { wsPath, prText, fwd } from "../chat-files.mjs"
 import { useNow } from "@/components/ui/use-now"
 import { readDrafts } from "../draft-list.mjs"
@@ -1192,7 +1192,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // opens the file in the editor, a workspace folder in Files, and a pdf or other kind in main where the app is (files.tsx
   // openReplyPath; a toast where it cannot open here). The phone and a browser have no main: there a workspace pdf or other
   // kind comes over and opens, shares or downloads there (files.tsx openHere).
-  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string } | null>(null)
+  const [replyFile, setReplyFile] = React.useState<{ name: string; line?: number; chat: string; home: { on: string; name?: string } } | null>(null)
   const [filesAt, setFilesAt] = React.useState<{ dir: string; n: number } | null>(null)
   // Browse files: Files focuses its own search box (its code may still be loading when asked).
   const [findFiles, setFindFiles] = React.useState(false)
@@ -1210,10 +1210,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       const a = (e.target as Element).closest?.<HTMLElement>("[data-path-link]")
       if (!a || (e.type === "keydown" && (e as KeyboardEvent).key !== "Enter")) return
       e.preventDefault()
-      const chat = a.dataset.pathChat ?? "", project = (store.getState().chats as { id: string; projectId?: string }[]).find((c) => c.id === chat)?.projectId
-      void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", project, isPhone)).then((open) => {
+      const chat = a.dataset.pathChat ?? "", now = store.getState() as { chats: { id: string; projectId?: string }[]; machines?: unknown[] }
+      const row = now.chats.find((c) => c.id === chat), home = () => { const s = store.getState() as typeof now; return fileHome(s.chats.find((c) => c.id === chat), s.machines) }
+      void loadFiles().then((m) => m.openReplyPath(chat, a.dataset.path ?? "", row?.projectId, isPhone, home)).then((open) => {
         if (!open) return
-        if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line) as SideTab, false, chat)) setReplyFile({ ...open, chat }); return }
+        if (!("dir" in open)) { if (!openSide(fileTab(open.name, open.line, open.home) as SideTab, false, chat)) setReplyFile({ ...open, chat }); return }
         // The cards open too, as the paperclip's Files does: below 1400 px they start closed, and Files would not show.
         if (!isPhone) return showTree(open.dir)
         setFilesAt((was) => ({ dir: open.dir, n: (was?.n ?? 0) + 1 })); setPage("files")
@@ -1246,6 +1247,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   shownChat.id = activeChat?.id ?? null
   if (!pane) shownChat.typed = typedRef.current
   if (!pane) shownChat.call = (store as unknown as { chatCall?: typeof shownChat.call }).chatCall ?? null
+  if (!pane) shownChat.file = (store as { chatFile?: typeof shownChat.file }).chatFile ?? null
   // The worker reports slid up in this window; a new report comes folded. ponytail: window memory only, as the old screen's.
   const [reportsUp, setReportsUp] = React.useState<Set<string>>(() => new Set())
   // The status bar's daemon line: the old bar's words (daemon-label.mjs) for window.p9.getStatus(), asked as the old bar
@@ -4421,7 +4423,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
         {isPhone && <React.Suspense fallback={null}><Alerts chats={snap.chats}
           open={(id) => { setSettingsOpen(false); setSettingsAt(null); setMobileDrawer(null); setRowGo({ id, at: Date.now() }); return openNoticed(id) }} /></React.Suspense>}
         {githubView}
-        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
+        {replyFile && <React.Suspense fallback={null}><ReplyFile name={replyFile.name} line={replyFile.line} host={daemon?.remote} phone={isPhone} chat={replyFile.chat} home={replyFile.home} onClose={() => setReplyFile(null)} ask={askFromReply} /></React.Suspense>}
         {cmdsOpen && <React.Suspense fallback={null}><CommandListDialog open={cmdsOpen} setOpen={setCmdsOpen} rows={commandRows} /></React.Suspense>}
         {updatesOpen && <React.Suspense fallback={null}><Updates close={() => setUpdatesOpen(false)} /></React.Suspense>}
         {settingsUp && <React.Suspense fallback={null}><SettingsWindow closed={() => setSettingsUp(false)} skills={skillsApi} projects={snap.projects} machines={(snap as { machines?: import("./settings").SkillMachine[] }).machines} open={settingsOpen} close={() => { setSettingsOpen(false); setSettingsAt(null) }} at={settingsAt}
@@ -4513,7 +4515,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               <ResizablePanel id="next-side" defaultSize={Math.max(SIDE_MIN, Math.min(sideWidth, stageRef.current - STAGE_MIN - 6))} minSize={SIDE_MIN} className="h-full">
                 <div ref={sideRef} className="h-full">
                   <React.Suspense fallback={null}>
-                    <SidePanel chat={panelChat!} side={side} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null} repo={githubRepo}
+                    <SidePanel chat={panelChat!} side={side} home={fileHome(activeChat, (snap as { machines?: unknown[] }).machines)!} own={fileHome({}, (snap as { machines?: unknown[] }).machines)!} loading={!!activeChat?.loading} github={githubRepo ? githubPlace : null} repo={githubRepo}
                       files={{ at: fileRoot, host: daemon?.remote, send: sendFiles, last: lastRemote, find: findFiles, found: () => setFindFiles(false), ask: askFromFile }}
                       artifacts={snap.artifacts} changes={changes} plan={planNow} macros={snap.macros as MacroItem[]} macrosRead={(snap as { macrosRead?: boolean }).macrosRead !== false}
                       full={(a) => setArtifact((v) => ({ a, chat: activeId, open: true, n: (v?.n ?? 0) + 1, full: true, tab: true }))}
