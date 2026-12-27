@@ -44,10 +44,11 @@ const diagramColours = `(dark, blue) => { blue ||= dark ? '#8ca6ec' : '#3a5fc8';
   erMarkerFill: dark ? '#1f2020' : '#ececff', ...(dark && { cScale1: '#555b63', cScale9: '#3f4658' }) }; }`;
 // Mermaid draws about ten dates under a gantt chart whatever its width, so they print over each other. It runs in the frame:
 // a date that would touch the last one shown is hidden, and so is one that repeats the date before it (a chart of a few days
-// has a line at noon too). The grid lines stay. A frame not laid out yet measures 0, and nothing touches.
-const spacedDates = `() => document.querySelectorAll('pre.mermaid g.grid').forEach((axis) => { let end = -Infinity, before; for (const date of axis.querySelectorAll('text')) {
-  const { left, right, width } = date.getBoundingClientRect(), again = date.textContent === before; before = date.textContent;
-  if (again || (width && left < end + 1)) date.style.display = 'none'; else end = right; } })`;
+// has a line at noon too), unless none of that date has shown by its third line (a chart that starts late in the evening).
+// The grid lines stay. A frame not laid out yet measures 0, and nothing touches. run: the date's lines so far, -Infinity once shown.
+const spacedDates = `() => document.querySelectorAll('pre.mermaid g.grid').forEach((axis) => { let end = -Infinity, before, run; for (const date of axis.querySelectorAll(':scope > .tick > text')) {
+  const { left, right, width } = date.getBoundingClientRect(); run = date.textContent === before ? run + 1 : 1; before = date.textContent;
+  if (run < 1 || run === 2 || (width && left < end + 1)) date.style.display = 'none'; else { end = right; run = -Infinity; } } })`;
 export function frameDoc(a) {
   // A visual that names <script src="p9:charts"> gets d3 as window.d3 (dist/frame/charts.js) before its own scripts run. The
   // tag itself stays: the frame's CSP refuses it as it refuses any script from outside, and that is no error on the page.

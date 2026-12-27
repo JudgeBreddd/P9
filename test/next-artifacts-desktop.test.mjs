@@ -150,6 +150,7 @@ test('/next desktop: the dates under a gantt chart never touch, at panel and pho
     months: ['', 'Code :a1, 2026-08-01, 100d', 'Review :after a1, 90d'],
     own: ['axisFormat %A %e %B', 'Code :a1, 2026-12-01, 12d', 'Review :after a1, 9d'],
     top: ['topAxis', 'Code :a1, 2026-12-01, 12d', 'Review :after a1, 9d'],
+    night: ['dateFormat YYYY-MM-DD HH:mm', 'Code :a1, 2026-12-01 21:00, 12h', 'Review :after a1, 12h'],
   };
   const bad = [];
   for (const [size, width, height] of [['panel', 1440, 900], ['phone', 390, 844]]) {
@@ -162,14 +163,19 @@ test('/next desktop: the dates under a gantt chart never touch, at panel and pho
         const dates = [...axis.querySelectorAll('text')].filter((n) => getComputedStyle(n).display !== 'none'), boxes = dates.map((n) => n.getBoundingClientRect());
         return { dates: dates.map((n) => n.textContent), ticks: axis.querySelectorAll('line').length, gap: Math.min(...boxes.slice(1).map((b, i) => b.left - boxes[i].right)) };
       }));
-      console.log(size, name, JSON.stringify(axes));
       await shot(`gantt-${size}-${name}`);
       // Mermaid draws a line at noon too here: the dates shown are the midnight lines', every second one on a phone.
       if (name === 'days') assert.deepEqual(axes[0].dates, (size === 'phone' ? [1, 3, 5] : [1, 2, 3, 4, 5]).map((d) => '2026-12-0' + d));
       if (axes.length !== (name === 'top' ? 2 : 1) || axes.some((a) => a.dates.length < 2 || a.gap <= 0)) bad.push(`${size} ${name} ${JSON.stringify(axes)}`);
     }
+    // A class may carry the style name Mermaid gives the axis: its members are no dates, and all of them show.
+    const f = await send(`${size} class:\n${F}mermaid artifact panel Class ${size}\nclassDiagram\n  class Layout:::grid {\n    +int columns\n    +int rows\n    +draw()\n  }\n  classDef grid fill:#eef\n${F}`);
+    await f.locator('pre.mermaid svg g.grid').first().waitFor({ timeout: 15000 });
+    const hidden = await f.locator('pre.mermaid svg').evaluate((el) => [...el.querySelectorAll('text')].filter((n) => getComputedStyle(n).display === 'none').map((n) => n.textContent));
+    if (hidden.length) bad.push(`${size} class: hidden ${hidden}`);
+    await shot(`gantt-${size}-class`);
   }
-  assert.deepEqual(bad, [], 'at least two dates on every axis, with a gap between them');
+  assert.deepEqual(bad, [], 'at least two dates on every axis, with a gap between them, and no text of a class hidden');
 });
 
 // The frame's CSP lets inline scripts run (an HTML artifact needs them), so what keeps a diagram's text from running code is
