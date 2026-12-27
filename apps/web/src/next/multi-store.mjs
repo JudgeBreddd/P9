@@ -27,13 +27,11 @@ export function attachMultiMachine(primaryStore, primaryChat, transportOrOpts) {
   return createMultiStore(primaryStore, catalog, { linked, desktopMachine: opts.desktopMachine });
 }
 
-const MACHINE_NOTICE_KEYS = new Set(['up', 'health:loop', 'health:working', 'health:machine', 'health:total']);
-
 const STORE_HOOKS = ['onPutBack', 'onReplaced', 'onAskInputs', 'onOpenPreview', 'onPickRemote'];
 
 const makeHookMap = () => new Map(STORE_HOOKS.map((k) => [k, new Map()]));
 
-export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, desktopMachine = () => /** @type {{ count: number, name: string } | null} */ (null), linked = async () => false, createStore = createLiveStore } = {}) {
+export function createMultiStore(primaryStore, catalog, { sendCap, preload, usage, pickFolder, desktopMachine = (machine) => ({ count: 0, name: machine.name }), linked = async () => false, createStore = createLiveStore } = {}) {
   const listeners = new Set();
   const secondaries = new Map(); // machineId -> { store, unsub, hookUnsubs }
   const hookFns = Object.fromEntries(STORE_HOOKS.map((k) => [k, new Set()]));
@@ -89,20 +87,19 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     return (m && storeFor(m.id)) ?? primaryStore;
   };
   const formatNotice = (id) => (notice) => {
-    if (!MACHINE_NOTICE_KEYS.has(notice.key)) return notice;
+    if (notice.key !== 'up' && !notice.key?.startsWith('health:')) return notice;
     const machines = catalog.list();
     const machine = machines.find((m) => m.id === id());
-    const desktop = desktopMachine();
-    const desktopCount = desktop?.count ?? 0;
-    if (!machine || Math.max(machines.length, desktopCount) < 2) return notice;
-    const name = machine.local && desktop ? desktop.name || machine.name : machine.name;
-    if (!name) return notice;
+    if (!machine) return notice;
+    const { count, name } = desktopMachine(machine);
+    if (!name || Math.max(machines.length, count) < 2) return notice;
     const txt = notice.txt.startsWith('This computer ')
       ? name + notice.txt.slice('This computer'.length)
       : `${name}: ${notice.txt}`;
     // The notice window's maintenance actions target the daemon this window connects to.
     return machine.local ? { ...notice, txt } :
-      { ...notice, key: `${machine.id}:${notice.key}`, txt, restart: false, command: undefined };
+      { ...notice, key: `${machine.id}:${notice.key}`, restart: false, command: undefined,
+        txt: txt.replace(/(restart P9) \(Settings > Maintenance > Restart daemon\)/gi, (_, action) => `${action} on ${name}`) };
   };
   primaryStore.setNoticeFormatter?.(formatNotice(primaryId));
   primaryStore.setDrawn?.(() => ownerStore() === primaryStore);

@@ -1241,26 +1241,27 @@ test('/next: P9 notices name the linked machine even when its poll fails', { tim
   const back = 'P9 is answering at normal speed again.';
   const low = 'This computer is low on memory: 1 GB left.';
   const toast = (page, text) => page.locator('[data-slot="toast"]').getByText(text, { exact: true }).first();
-  for (const mode of ['desktop', 'phone', 'ssh']) {
-    const phone = mode === 'phone', ssh = mode === 'ssh';
+  const advice = 'Check the disk, then restart P9 (Settings > Maintenance > Restart daemon).';
+  for (const mode of ['desktop', 'phone', 'ssh', 'single']) {
+    const phone = mode === 'phone', ssh = mode === 'ssh', single = mode === 'single';
     const page = await browser.newPage(phone
       ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' }
       : { viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
-    let health = {}, closing = false, available = true, boot = 1;
+    let health = {}, ownHealth = {}, closing = false, available = true, boot = 1;
     const reply = async (remote, action, live) => {
       if (action === 'machine') return remote && !available ? { status: 503, body: {} } : { status: 200, body: remote ? { ...peer, ...(ssh && { name: 'Maple daemon' }) } : own };
       if (action === 'list') return { status: 200, body: { conversations: [], lists: {}, cursor: 0 } };
       if (action === 'events') {
         if (live) await new Promise(resolve => setTimeout(resolve, 100));
         if (remote && live && !available) return { status: 503, body: { error: 'daemon-unavailable' } };
-        return { status: 200, body: { events: [], cursor: 0, ...(remote && live && { health, closing, boot }) } };
+        return { status: 200, body: { events: [], cursor: 0, ...(live && (remote ? { health, closing, boot } : { health: ownHealth })) } };
       }
       return { status: 404, body: {} };
     };
     await page.addInitScript(([key, linked]) => {
       localStorage.setItem(key, JSON.stringify(linked ? [linked] : []));
       sessionStorage.setItem('p9-csrf', 'test-csrf');
-    }, [MACHINES_STORAGE_KEY, ssh ? null : peer]);
+    }, [MACHINES_STORAGE_KEY, ssh || single ? null : peer]);
     if (phone) {
       await page.route(origin + '/next/', async route => {
         const response = await route.fetch();
@@ -1281,19 +1282,51 @@ test('/next: P9 notices name the linked machine even when its poll fails', { tim
     } else {
       await page.exposeFunction('ownReply', (action, body) => reply(ssh, action, !!body?.wait));
       await page.exposeFunction('peerReply', (action, body) => reply(true, action, !!body?.wait));
-      await page.addInitScript(remoteHost => {
+      await page.addInitScript(mode => {
         window.p9 = {
           chat: window.ownReply, machineChat: (_address, action, body) => window.peerReply(action, body),
-          ...(remoteHost && { server: async () => ({ host: 'maple', self: 'cedar', names: { maple: 'Maple Server' } }) }),
+          restartService: () => { throw new Error('Unexpected restart'); },
+          ...(mode === 'ssh' && { server: async () => ({ host: 'maple', self: 'cedar', names: { maple: 'Maple Server' } }) }),
+          ...(mode === 'single' && { server: async () => ({ host: null, self: 'cedar', hosts: ['git.example.test'] }) }),
         };
-      }, ssh);
+      }, mode);
     }
     await page.goto(origin + '/next/');
-    health = { loop: { at: Date.now(), kind: 'P9', level: 'warn', txt: slow }, machine: { at: Date.now(), kind: 'memory', level: 'warn', txt: low } };
+    const slowNotice = { at: Date.now(), kind: 'P9', level: 'warn', txt: slow };
+    if (single) {
+      ownHealth = { loop: slowNotice };
+      await toast(page, slow).waitFor();
+      await page.close();
+      continue;
+    }
+    health = { loop: slowNotice, machine: { at: Date.now(), kind: 'memory', level: 'warn', txt: low } };
     await toast(page, 'Maple Server: ' + slow).waitFor({ timeout: 10000 });
     await toast(page, 'Maple Server is low on memory: 1 GB left.').waitFor();
+    if (mode === 'desktop') {
+      ownHealth = { loop: slowNotice };
+      await toast(page, 'Cedar Desk: ' + slow).waitFor();
+      await page.getByRole('button', { name: /^Notification Center/ }).click();
+      const center = page.locator('[data-slot="notification-center"]');
+      for (const name of ['Cedar Desk', 'Maple Server']) await center.getByText(name + ': ' + slow, { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+    }
     health = { loop: { at: Date.now(), kind: 'P9', level: 'ok', txt: back } };
     await toast(page, 'Maple Server: ' + back).waitFor();
+    if (mode === 'desktop') {
+      health.ledger = { at: Date.now(), kind: 'P9', level: 'bad', txt: advice, restart: true };
+      const linkedAdvice = 'Maple Server: Check the disk, then restart P9 on Maple Server.';
+      await toast(page, linkedAdvice).waitFor();
+      await page.getByRole('button', { name: /^Notification Center/ }).click();
+      const center = page.locator('[data-slot="notification-center"]');
+      await center.getByText('Cedar Desk: ' + slow, { exact: true }).waitFor();
+      await center.getByText('Maple Server: ' + back, { exact: true }).waitFor();
+      assert.equal(await center.getByText('Maple Server: ' + slow, { exact: true }).count(), 0);
+      await center.getByText(linkedAdvice, { exact: true }).click();
+      const alert = page.locator('[data-slot="alert-window"]');
+      await alert.getByText(linkedAdvice, { exact: true }).waitFor();
+      assert.equal(await alert.getByRole('button', { name: 'Restart P9' }).count(), 0);
+      await page.keyboard.press('Escape');
+    }
     closing = true;
     await toast(page, 'Maple Server: P9 is restarting or shutting down. This window reconnects by itself and says when it is back.').waitFor();
     closing = false;
