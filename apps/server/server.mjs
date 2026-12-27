@@ -153,7 +153,9 @@ export function authorizeRemote(headers, method, route, auth, remote, linkedOrig
     const originOk = route === '/auth/pass' ? (sameOrigin || linkedOrigin) : sameOrigin;
     return { status: mutating && !originOk ? 403 : 0 };
   }
-  const session = auth.session(cookieValue(headers.cookie, 'p9s'));
+  // P9's own frames load from this origin, so a cross-site one is never the signed-in page asking.
+  const framed = headers['sec-fetch-dest'] === 'iframe' && headers['sec-fetch-site'] === 'cross-site';
+  const session = framed ? { status: 401 } : auth.session(cookieValue(headers.cookie, 'p9s'), !/^\/(?:frame\/|[^/]*%)/i.test(route)); // nothing under /frame/ renews the sign-in, nor a path whose first part is still percent-encoded
   if (session.status) return session;
   // A browser WebSocket cannot send x-p9-csrf, so upgrades stay pinned to this machine's exact origin.
   if (upgrade) return sameOrigin ? session : { status: 403 };
@@ -1697,11 +1699,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       await next();
       // img-src data: an agent's own images and attachment chips; a data: image makes no request.
       // font-src 'self': the theme picker's fonts, the same bundled files the desktop loads.
-      // frame-src 'self': the artifact frame, /frame/, which gets its own sandboxed CSP and may sit only in this origin's pages.
+      // frame-src: only addresses under /frame/, the artifact frame's, which gets its own sandboxed CSP and may sit only in this origin's pages.
       // connect-src: this origin and each active linked machine's exact origin.
       const connectSrc = ["'self'", ...links.activeOrigins()].join(' ');
       c.header('Content-Security-Policy', c.req.path === '/frame/' ? FRAME_CSP + "; frame-ancestors 'self'"
-        : `default-src 'none'; script-src 'self'; connect-src ${connectSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+        : `default-src 'none'; script-src 'self'; connect-src ${connectSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src ${remote.origin}/frame/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
       c.header('Referrer-Policy', 'no-referrer');
     });
     const login = (c, { status, token, csrf, expires, created, ...result }) => {

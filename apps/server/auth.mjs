@@ -209,8 +209,8 @@ export function createAuth({ ledger, rpID, legacyRpID = null, origin, now = Date
       if (device.state === 'locked') notifyChange();
       return { status: 200, device: device.id, ...issue(device.id, device.state === 'locked') };
     },
-    // Every remote request: 0 with the session, or 401 / 423. renew false only looks: a check made later, outside the answer
-    // that would carry the renewed cookie.
+    // Every remote request: 0 with the session, or 401 / 423. renew false only looks: a frame's load, or a check made
+    // later, outside the answer that would carry the renewed cookie.
     session(token, renew = true) {
       if (typeof token !== 'string' || !token) return { status: 401 };
       const row = db.prepare('SELECT s.device, s.csrf, s.expires, s.created, d.state FROM sessions s LEFT JOIN devices d ON d.id = s.device WHERE s.hash = ?').get(hash(token));
