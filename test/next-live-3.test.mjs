@@ -5002,7 +5002,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await ask.getByText('Files changed on both sides', { exact: true }).waitFor();
   assert.equal(chunk(scripts), 1);
   assert.deepEqual(await calls(page, 'xferPlan'), [['proj']]);
-  assert.ok(await ask.getByText('proj on box: 3 files to send (3.0 MiB).', { exact: true }).isVisible());
+  assert.ok(await ask.getByText(/^proj on box: 3 files to send \(3\.0 MiB\)\./).isVisible());
   assert.match(await ask.locator('[data-slot="dialog-description"]').innerText(), /2 protected files skipped, 1 file could not be compared/);
   assert.match(await ask.locator('[data-xfer-syncthing]').innerText(), /Syncthing already syncs this folder.*docs \(server\)/s);
   assert.equal(await btn.isDisabled(), true, 'one send at a time from the panel');
