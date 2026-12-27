@@ -1,8 +1,6 @@
 // settings-modes: the Settings window on /next in real Electron, where a stand-in bridge cannot show it: main's settings
 // handler and file, main's File protection warning, the daemon's lock, the Bento Pick refusals. The old screen's tests
-// went to /next here and in next-live (the mode a new chat starts in; Unrestricted taking a Codex chat out of Plan); the
-// old loosened-mode and New chats start in tests are covered by next-live-3 "Settings → Chat Focus sets each agent's
-// New chats start in" and next-live "the Permission control offers the agent's modes".
+// went to /next here and in the next-live suites. They cover each agent’s available modes and new-chat defaults.
 // The old mid-turn queued mode was the old screen's: /next sends the mode with every message.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,7 +25,7 @@ const call = (instance, route, method = 'GET', body) => http({ socketPath: path.
 
 
 // Native Electron File protection still asks. Keep asking updates chat approvals independently.
-test('Security settings on /next: File protection keeps its native warning and Keep asking leaves other settings alone', { timeout: 120000 }, async (t) => {
+test('Settings on /next: Agent lock, zoom, Bento and pet settings persist across restarts', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-settings-')), profile = path.join(home, 'profile');
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -134,10 +132,8 @@ test('Security settings on /next: File protection keeps its native warning and K
   console.log('PASS settings on /next: 41 bad IPC shapes refused, nothing written; zoom 1.2, Bento off, agent lock via the daemon, docs; all kept after a restart; 20 saves at once all kept in order');
 });
 
-// The /next window in real Electron: File protection goes through main's native warning and both settings live in the
-// daemon, which next-live-3's Security test stands in for with a bridge. Open chats following Unrestricted on and off:
-// next-live "Unrestricted mode moves the open chats to the loosest mode and back".
-test('Security settings on /next: Unrestricted asks once through main\'s File protection warning, Keep changes nothing, Turn off frees all and new chats start loosened; off puts the defaults back; with protection already off it asks itself (threat model row 66)', { timeout: 120000 }, async (t) => {
+// File protection uses Electron’s native warning. Keep asking and Agent lock each have their own daemon setting.
+test('Security settings on /next: File protection keeps its native warning and Keep asking leaves other settings alone', { timeout: 120000 }, async (t) => {
   const instance = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
   const home = await mkdtemp(path.join(os.tmpdir(), 'p9-sec-')), profile = path.join(home, 'profile');
   t.after(() => rm(home, { recursive: true, force: true }));
