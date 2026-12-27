@@ -97,8 +97,9 @@ export async function chatFolder(root, real, sep, setup, loose, allow = async ()
 // may not use it (refused before the question), { failed: true } when the daemon could not say, or undefined on Cancel, which changes
 // nothing. The yes is for that folder and the chat that replaces the empty one, chat; the daemon keeps it (POST /chat-folder), and the page is never asked or told how.
 export async function allowFolder(o, real, chat, use = 'work') {
-  const send = body => o.request('POST', '/chat-folder', body).catch(o.failedReply);
-  const found = await send({ path: real, chat, use, check: true });
+  const project = use === 'project', scope = project ? {} : { chat, use };
+  const send = body => o.request('POST', project ? '/project-folder' : '/chat-folder', { ...body, ...scope }).catch(o.failedReply);
+  const found = await send({ path: real, check: true });
   const no = r => [403, 404].includes(r.status) && /^root-/.test(r.body?.error) ? null : { failed: true };
   if (found.status !== 200) return no(found);
   if (!found.body.bypass) {
@@ -111,7 +112,7 @@ export async function allowFolder(o, real, chat, use = 'work') {
     if (wide && response === 1) return o.chooseAgain?.();
     if (response !== (wide ? 2 : 1)) return undefined;
   }
-  const set = await send({ path: found.body.folder, chat, use, token: found.body.token });
+  const set = await send({ path: found.body.folder, token: found.body.token });
   if (set.status !== 200) return no(set);
   return set.body.folder === found.body.folder ? set.body.folder : null; // only the folder the question named
 }

@@ -3622,8 +3622,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
                 onClose={() => setProjectPage(null)}
                 locate={isLive ? async (pid) => {
-                  const live = store as unknown as { pickDir: (title: string, verb: string) => Promise<string | null | undefined>; locateProject: (id: string, folder: string) => Promise<{ status?: number; body?: { project?: never; error?: string } }> }
-                  const f = await live.pickDir("Locate the project's folder", "Use")
+                  const live = store as unknown as { pickDir: (title: string, verb: string, kind: string) => Promise<string | null | undefined>; locateProject: (id: string, folder: string) => Promise<{ status?: number; body?: { project?: never; error?: string } }> }
+                  const f = await live.pickDir("Locate the project's folder", "Use", "project")
                   return typeof f === "string" ? live.locateProject(pid, f) : f
                 } : undefined}
                 onOpenFolder={(dir) => {

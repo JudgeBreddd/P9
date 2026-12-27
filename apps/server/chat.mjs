@@ -1931,6 +1931,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       throw error;
     }
   }
+  const projectPrFolders = new Map();
   const allowed = new Map(), folderPreviews = new Map(), ALLOW_MS = 2 * 60000;
   // A chat's git repository folder (prefs repo:<chat>), set by the user when the repository P9's git card, gh and the
   // agent should use is not the chat's own folder. Checked like the chat folder at every use; null when unset or gone.
@@ -3628,7 +3629,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // N1: projects in <ownership>/projects (not the state folder, which is RAM on Linux; Item 26).
   const workers = createWorkerFolders({ home: (ownership || state) && path.join(ownership || state, 'sprints') });
   const importsLeaving = new Set(); // the imported chats being taken out now (import-chats.mjs)
-  const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
+  const projects = createProjects({ home: (ownership || state) && path.join(ownership || state, 'projects'), workspace, folderCheck, outsideCheck, db, row, emit, sprintFiles, crashAt, dropLinks: (id) => links.drop(id),
     refuseUnarchive: (id) => api.front(id) && api.openFront() && api.openFront() !== id ? frontOpen(api.openFront()) : null,
     everyOn: () => pages.learn() !== 'off', dropped: (id) => pages.dropped(id),
     changed: (id) => { if (id) pages.touch(id); projectsSeen++; for (const hook of projectHooks) { try { hook(); } catch {} } for (const wake of listeners) wake('projects'); }, // no chat's id: one chat's waiter sleeps on
@@ -3971,7 +3972,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return { status: 200, folder };
     },
     // Delegate lineage is supplied internally. lineage.from: the chat a fork is made from.
-    async create(body, op, lineage, device = '') {
+    async workPrFolder(id, folder, device) {
+      if (!path.isAbsolute(folder)) return true;
+      const project = row(id)?.project, target = project && await outsideCheck(folder).catch(() => null);
+      if (!target || target.wide) return false;
+      stillAuthorized();
+      const now = Date.now();
+      for (const [key, receipt] of projectPrFolders) if (receipt.until < now) projectPrFolders.delete(key);
+      projectPrFolders.set(JSON.stringify([device, project, folder]), { ...target, until: now + ALLOW_MS });
+      return true;
+    },
+    async create(body, op, lineage, device) {
       // A window or phone one build behind sends the front chat as prime: true, v0.1.9's name for it.
       if (body?.prime !== undefined && body.front === undefined) { const { prime, ...rest } = body; body = { ...rest, front: prime }; }
       const project = body?.project === undefined ? null : await projects.record(body.project);
@@ -3994,9 +4005,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const slot = JSON.stringify([before, 'work', device]);
       const given = !lineage && !project && before ? allowed.get(slot) : null;
       const inherited = before && outsideOf(before);
-      const outside = typeof folder === 'string' && path.isAbsolute(folder)
+      let outside = typeof folder === 'string' && path.isAbsolute(folder)
         && (lineage?.outside?.folder === folder ? lineage.outside
           : given?.folder === folder && given.until >= Date.now() ? given : inherited?.folder === folder ? inherited : null);
+      const workPrSlot = JSON.stringify([device, project?.id ?? null, folder]);
+      const workPr = !lineage && device !== undefined && projectPrFolders.get(workPrSlot);
+      if (!outside && path.isAbsolute(typeof folder === 'string' ? folder : '') && !lineage && device !== undefined && project) {
+        if (workPr?.until >= Date.now()) outside = workPr;
+        else if (body.folder === undefined && projects.startFolder(project) === folder)
+          outside = await outsideCheck(folder, project.work.identity).catch(() => null);
+      }
       const there = () => outside ? outsideCheck(folder, outside.identity).then(() => true, () => false)
         : (body.folder === undefined || body.folder === WORKER ? startOf({ folder, project: project?.id, parent: lineage?.parent, key: lineage?.key }).then(() => true, () => false) : folderThere(folder));
       // A folder that is not there is folder-unavailable (the window gives folder advice on that code only); a malformed one,
@@ -4006,6 +4024,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // the last await, so two creates racing from two devices cannot both pass.
       stillAuthorized();
       if (given && outside === given && allowed.get(slot) !== given) return refused(409, 'folder-changed');
+      if (workPr && outside === workPr && projectPrFolders.get(workPrSlot) !== workPr) return refused(409, 'folder-changed');
       if (body.front && !api.frontOn()) return { ...refused(409, 'front-off'), detail: FRONT_NAME + ' is off. Turn it on in Settings > Chat Focus.' };
       if (body.front && api.openFront()) return frontOpen(api.openFront());
       // lineage.id (Start sprint only, never a body field): the lead's chat takes its sprint's id, so the prep's folder is its own.
@@ -4016,6 +4035,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (Number.isInteger(lineage?.ceiling)) db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('worker-mode-ceiling:' + id, JSON.stringify(lineage.ceiling));
       if (outside) {
         if (outside === given) allowed.delete(slot);
+        if (outside === workPr) projectPrFolders.delete(workPrSlot);
         db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('outside:' + id, JSON.stringify({ folder, identity: outside.identity }));
       }
       // The front chat (CAPCOM-PLAN phase 3): set at create only and never changed, so a chat cannot become one mid-way.
@@ -4936,11 +4956,20 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // Git actions run in the chat's git repository folder when one is set (a gone or refused one is unavailable, never
       // the chat folder's repository in its place), else where the chat starts.
       githubOf: (conversation) => projects.githubOf(conversation.project), projectGithub: (id) => projects.githubOf(id) ?? undefined,
-      gitCheckout: async (folder) => { await folderCheck(folder); return folderPath(folder); },
+      gitCheckout: async (folder, identity) => {
+        if (path.isAbsolute(folder)) return (await outsideCheck(folder, identity)).folder;
+        await folderCheck(folder);
+        return folderPath(folder);
+      },
       gitCwd: async (conversation) => { if (repoOf(conversation.id) === null) return startOf(conversation); const repo = await repoDir(conversation.id); if (!repo) throw new Error('unsafe-path'); return repo; },
       // Work on PR: the folder a new chat would start in for this absolute path (workspace-relative inside the workspace),
       // or a rejection under the same rules as a chat folder.
-      chatFolder: async (dir) => { const rel = path.relative(workspace, dir), at = rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)) ? rel : dir; await folderCheck(at); return at; },
+      chatFolder: async (dir, outside = false) => {
+        const at = inside(workspace, dir) ? path.relative(workspace, dir).split(path.sep).join('/') : dir;
+        if (outside && path.isAbsolute(at)) await outsideCheck(at);
+        else await folderCheck(at);
+        return at;
+      },
       projectFolder: async (id) => (await projects.readRoot(id))?.root ?? null, lock: (id) => projects.lock(id, true),
       // The Git card's worktree list and the GitHub page: each open chat with the folder and branch it was last shown in
       // (its newest 'folder' event). of: only the chats it says yes to. archived: the archived ones instead.

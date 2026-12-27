@@ -1464,7 +1464,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     // Locate…: a project whose folder moved points at the picked one; its chats in the old folder start in the new one.
     async projectGithub(id, unlink) {
-      const folder = unlink ? null : await this.pickDir('GitHub checkout', 'Link checkout', 'repo', id);
+      const folder = unlink ? null : await this.pickDir('GitHub checkout', 'Link checkout', 'project');
       if (folder === undefined || (!unlink && folder === null)) return folder;
       const r = await call('projectGithub', { id, folder });
       if (r?.status === 200) loadProjects();
@@ -1751,7 +1751,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const picked = pickFolder ? await pickFolder(...kind).catch(() => undefined) : { remote: true };
       if (!picked?.remote) return picked;
       const [kindName, chat] = kind;
-      const authorize = chat && (kindName === 'chat' || kindName === 'repo')
+      const authorize = kindName === 'project'
+        ? (path, token) => call('allowProjectFolder', { path, ...(token ? { token } : { check: true }) })
+        : chat && (kindName === 'chat' || kindName === 'repo')
         ? (path, token) => call('allowFolder', { chat, use: kindName === 'repo' ? 'repo' : 'work', path, ...(token ? { token } : { check: true }) })
         : undefined;
       return remotePick?.(title, verb, authorize).catch(() => undefined);

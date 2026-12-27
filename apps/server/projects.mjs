@@ -9,7 +9,7 @@ import { link, lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from 
 import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { createDirectory, lockedName } from '../../packages/files/index.mjs';
+import { createDirectory, listDirectory, lockedName } from '../../packages/files/index.mjs';
 import { MARKED, hashOf, isPlan, seenKey, writerKey } from './sprint-files.mjs';
 import { stillAuthorized } from './authority.mjs';
 import { info, place } from './chat-notes.mjs';
@@ -62,7 +62,7 @@ async function addNew(folder, name, bytes) {
 export const IN_P9 = ':project-files';
 // settled (U11 hooks): called with a chat just archived, for its settle macro; restored, with one brought back; moved, with a chat moved to another project
 // (its pending hooks are refused).
-export function createProjects({ home, workspace, folderCheck, db, row, emit, stop, settled, restored, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {}, dropped = () => {}, everyOn = () => true }) {
+export function createProjects({ home, workspace, folderCheck, outsideCheck, db, row, emit, stop, settled, restored, moved, recovered, remove, sprintFiles, crashAt, refuseUnarchive, dropLinks, changed = () => {}, dropped = () => {}, everyOn = () => true }) {
   const folderOf = (id) => path.join(home, id);
   // U11 (O282): one read/write lock per project. Every read-then-save of its record (Locate, Settings, the sprint set)
   // holds it alone; a macro run's preflight (macros.mjs, from its first read of the chat to its first write) shares it, so
@@ -113,7 +113,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     return value?.work.kind === 'p9' ? ownFiles(value.id) : null;
   }
   // O309: what the Current project file tree reads for a project: In P9 its own files/ (ownFiles), else its work folder,
-  // checked as a chat start there is (folderCheck: an absolute folder only in Unrestricted). null when there is no such project.
+  // checked against the saved work folder. A legacy absolute path is still checked on every read.
   // expect: the folder the asking window holds for it; another window's Locate since is a 409, so its copy is never tagged
   // with a folder it was not read from.
   async function readRoot(id, expect) {
@@ -121,6 +121,10 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     if (!value) return null;
     if (value.work.kind === 'p9') return { root: await ownFiles(value.id), privateRoot: true };
     if (expect !== undefined && expect !== value.work.folder) return { status: 409, error: 'project-moved' };
+    if (path.isAbsolute(value.work.folder)) {
+      const target = await outsideCheck(value.work.folder, value.work.identity);
+      return { root: target.folder, workspace, wide: target.wide };
+    }
     await folderCheck(value.work.folder);
     return { root: path.resolve(workspace, value.work.folder), privateRoot: false };
   }
@@ -161,7 +165,12 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   async function view(value, full = true) {
     let entries = null;
     if (value.work.kind === 'p9') entries = [];
-    else try { entries = await folderCheck(value.work.folder); } catch { entries = null; }
+    else try {
+      if (path.isAbsolute(value.work.folder)) {
+        const target = await outsideCheck(value.work.folder, value.work.identity);
+        entries = await listDirectory(target.folder, '', { workspace, wide: target.wide });
+      } else entries = await folderCheck(value.work.folder);
+    } catch { entries = null; }
     const chats = db.prepare('SELECT COUNT(*) AS n FROM conversations WHERE project = ?').get(value.id).n;
     // D1, D3, D4: each chat in the project that has a sprint folder, with its files' text (SECURITY.md § Sprint files).
     // A prep (Start sprint) is listed before its lead chat exists: prep true, its title the one it was made with.
@@ -247,22 +256,22 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       return value ? { status: 200, project: await view(value) } : refused(404, 'unknown-project');
     },
     // work: { kind: 'p9' } | { kind: 'linked', folder } | { kind: 'new', parent, name }.
-    async create(body) {
+    async create(body, checkPick = folderCheck) {
       if (!home) return refused(503, 'projects-unavailable');
       if (!only(body, ['name', 'about', 'instructions', 'work']) || !text(body.name, MAX_NAME) || !body.name.trim()
           || (body.about !== undefined && !text(body.about, MAX_ABOUT)) || (body.instructions !== undefined && !text(body.instructions, MAX_INSTRUCTIONS))
           || !body.work || typeof body.work !== 'object') return refused(400, 'request-refused');
       const work = body.work;
-      let folder = null;
+      let folder = null, picked = null;
       if (work.kind === 'linked' && only(work, ['kind', 'folder']) && typeof work.folder === 'string') {
-        try { await folderCheck(work.folder); } catch { return refused(400, 'folder-refused'); }
+        try { picked = await checkPick(work.folder); } catch { return refused(400, 'folder-refused'); }
         folder = work.folder;
       } else if (work.kind === 'new' && only(work, ['kind', 'parent', 'name']) && typeof work.parent === 'string' && partOk(work.name)) {
-        try { await folderCheck(work.parent); } catch { return refused(400, 'folder-refused'); }
+        try { picked = await checkPick(work.parent); } catch { return refused(400, 'folder-refused'); }
         folder = path.isAbsolute(work.parent) ? path.join(path.resolve(work.parent), work.name) : (work.parent ? work.parent + '/' + work.name : work.name);
       } else if (!(work.kind === 'p9' && only(work, ['kind']))) return refused(400, 'request-refused');
       const id = randomUUID();
-      const value = { id, name: body.name.trim(), about: body.about ?? '', work: { kind: work.kind, folder }, created: Date.now(), archived: false };
+      const value = { id, name: body.name.trim(), about: body.about ?? '', work: { kind: work.kind, folder, ...(work.kind === 'linked' && picked?.identity && { identity: picked.identity }) }, created: Date.now(), archived: false };
       await mkdir(home, { recursive: true, mode: 0o700 });
       await mkdir(folderOf(id), { mode: 0o700 });
       try {
@@ -308,15 +317,20 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // Locate: a linked or new project's work folder is somewhere else now. Only the record changes, and the project's
     // chats that started in the old folder start in the new one; neither folder is touched.
     // U11 (O282): the whole Locate holds the project's lock (the save, then the chats' move).
-    relocate: (id, body) => locked(id, async () => {
+    relocate: (id, body, checkPick = folderCheck) => locked(id, async () => {
       const value = await record(id);
       if (!value) return refused(404, 'unknown-project');
       if (value.work.kind === 'p9') return refused(409, 'nothing-to-locate');
       if (!only(body, ['folder']) || typeof body.folder !== 'string') return refused(400, 'request-refused');
-      try { await folderCheck(body.folder); } catch { return refused(400, 'folder-refused'); }
-      const next = { ...value, work: { ...value.work, folder: body.folder } };
+      let picked;
+      try { picked = await checkPick(body.folder); } catch { return refused(400, 'folder-refused'); }
+      const next = { ...value, work: { kind: value.work.kind, folder: body.folder, ...(picked?.identity && { identity: picked.identity }) } };
       await save(next);
-      db.prepare('UPDATE conversations SET folder = ? WHERE project = ? AND folder = ?').run(body.folder, id, value.work.folder);
+      const moved = db.prepare('UPDATE conversations SET folder = ? WHERE project = ? AND folder = ? RETURNING id').all(body.folder, id, value.work.folder);
+      for (const chat of moved) {
+        if (picked?.identity) put('outside:' + chat.id, { folder: body.folder, identity: picked.identity });
+        else db.prepare('DELETE FROM prefs WHERE key = ?').run('outside:' + chat.id);
+      }
       return { status: 200, project: await view(next) };
     }),
     // Its chats always move to Chats, never deleted with it (N1 spec, 2026-11-08). Only P9's own folder for the

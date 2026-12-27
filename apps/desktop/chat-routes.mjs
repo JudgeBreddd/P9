@@ -91,7 +91,7 @@ export const NEXT_ACTIONS = [
   'runMacro',
   'stopMacro',
   'macroOutput',
-  'chatFolder', 'allowFolder',
+  'chatFolder', 'allowFolder', 'allowProjectFolder',
   'gitStatus',
   'newChatDefaults',
   'moveChat',
@@ -234,6 +234,7 @@ export const chatRoutes = (AGENT_IDS) => {
       && ['GET', `/chat/events?shots=1&after=${after}&wait=${wait}${only ? '&only=' + only.join(',') : ''}${until === undefined ? '' : '&until=' + until}${tail === undefined ? '' : '&tail=' + tail}${github === undefined ? '' : '&github=' + github}${lookOf(look)}`],
     create: body => ['POST', '/chat', body],
     allowFolder: (body) => ['POST', '/chat-folder', body],
+    allowProjectFolder: (body) => ['POST', '/project-folder', body],
     chatFolder: ({ id: item }) => uuid(item) && ['GET', `/chat/${item}/folder`],
     linkPreview: ({ url }) => webLink(url) && ['POST', LINK_PREVIEW_ROUTE, { url }],
     // F10 b: which written paths this chat could read (the daemon checks each again; at most 100, as it allows).

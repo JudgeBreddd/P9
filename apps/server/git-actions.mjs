@@ -227,7 +227,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
     const github = link.githubOf?.(row);
     let cwd;
     try {
-      cwd = github ? await link.gitCheckout(github.folder) : await (link.gitCwd ?? link.cwd)(row);
+      cwd = github ? await link.gitCheckout(github.folder, github.identity) : await (link.gitCwd ?? link.cwd)(row);
     } catch { return refuse(409, github ? 'linked-checkout-unavailable' : 'folder-unavailable'); }
     if (folder === undefined) return { cwd, ...(github && { github }) };
     if (!str(folder, 4096)) return refuse(400, 'bad-folder');
@@ -780,7 +780,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
     if (typeof p.head?.repo?.full_name !== 'string' || p.head.repo.full_name.toLowerCase() !== repo.toLowerCase()) return refuse(409, 'pr-from-fork');
     const branch = p.head.ref;
     if (!str(branch, 255) || !branch || branch.startsWith('-') || (await look(root, ['check-ref-format', '--branch', branch])).code !== 0) return refuse(409, 'bad-branch');
-    const chatFolder = (folder) => link.chatFolder(folder).then((at) => at, () => null);
+    const chatFolder = (folder) => link.chatFolder(folder, path.isAbsolute(f.github.folder)).then((at) => at, () => null);
     // The branch's upstream, set the way push sets it when it has none: also on a reused worktree, since a worktree add
     // that made the branch and folder can still exit non-zero (a failing post-checkout hook) before it was set.
     const track = async () => {
@@ -986,7 +986,7 @@ export function createGit({ link, writer = null, fetch = globalThis.fetch, cache
     const github = row ? link.githubOf?.(row) : link.projectGithub?.(id);
     if (!github?.folder || !link.gitCheckout) return null;
     let cwd;
-    try { cwd = await link.gitCheckout(github.folder); } catch { return null; }
+    try { cwd = await link.gitCheckout(github.folder, github.identity); } catch { return null; }
     // One git call. It ends with 1 for conflicts and also for a commit that is not here: only a conflict's answer
     // opens with the merged tree's ID.
     const r = await look(cwd, ['merge-tree', '--write-tree', '--name-only', baseOid, headOid]);

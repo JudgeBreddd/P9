@@ -545,6 +545,36 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     rootPreviews.delete(surface);
     return preview.root === target.root && preview.identity === target.identity;
   }
+  const projectPicks = new Map();
+  const projectSurface = (c) => 'project:' + (c.get('device') ?? 'desktop');
+  const projectPick = (c) => async (folder) => {
+    if (!path.isAbsolute(folder)) {
+      await listDirectory(workspace, folder);
+      return null;
+    }
+    const target = await chat.outsideFolder(folder);
+    const surface = projectSurface(c), confirmed = projectPicks.get(surface);
+    if (!target || (target.wide && !(confirmed?.root === target.folder && confirmed.identity === target.identity && confirmed.until >= Date.now())))
+      throw new Error('unsafe-path');
+    if (target.wide) projectPicks.delete(surface);
+    return target;
+  };
+  api.post('/project-folder', async (c) => {
+    const body = await json(c), fields = body && Object.keys(body).sort().join();
+    if (!['check,path', 'path,token'].includes(fields) || typeof body.path !== 'string' || !path.isAbsolute(body.path) ||
+        (fields === 'check,path' ? body.check !== true : typeof body.token !== 'string')) return c.json({ error: 'request-refused' }, 400);
+    const found = await chat.outsideFolder(body.path);
+    if (!found) return c.json({ error: 'root-refused' }, 403);
+    const target = { ...found, root: found.folder }, surface = projectSurface(c);
+    if (body.check) {
+      const { grant, machine, wide, wideKind } = previewRoot(surface, target);
+      return c.json({ folder: found.folder, token: grant, machine, wide, wideKind, bypass: !wide });
+    }
+    if (!confirmRoot(surface, { grant: body.token }, target)) return c.json({ error: 'folder-changed' }, 409);
+    for (const [key, receipt] of projectPicks) if (receipt.until < Date.now()) projectPicks.delete(key);
+    if (target.wide) projectPicks.set(surface, { ...target, until: Date.now() + 120000 });
+    return c.json({ folder: found.folder });
+  });
   // A file a chat's reply links outside the workspace is read and saved by its absolute path,
   // the desktop's only, with authority from the chat that linked it. Its folder passes Dev Focus's root
   // checks (devCheck); P9's own folders and a locked name anywhere on it are refused, as the link check refuses them.
@@ -1055,10 +1085,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // N1 (threat model row N1): projects and a chat's project, title, archive and delete, on both listeners like the chat
   // routes (the phone's list groups by project). Shapes: apps/server/projects.mjs; every POST carries its x-p9-op.
   api.get('/projects', async (c) => reply(c, await chat.projects.list()));
-  api.post('/projects', async (c) => reply(c, await chat.projects.create(await json(c))));
+  api.post('/projects', async (c) => reply(c, await chat.projects.create(await json(c), projectPick(c))));
   api.get('/projects/:id', async (c) => reply(c, await chat.projects.get(c.req.param('id'))));
   api.post('/projects/:id', async (c) => reply(c, await chat.projects.update(c.req.param('id'), await json(c))));
-  api.post('/projects/:id/locate', async (c) => reply(c, await chat.projects.relocate(c.req.param('id'), await json(c))));
+  api.post('/projects/:id/locate', async (c) => reply(c, await chat.projects.relocate(c.req.param('id'), await json(c), projectPick(c))));
   api.post('/projects/:id/delete', async (c) => reply(c, await chat.projects.remove(c.req.param('id'), await json(c))));
   api.post('/projects/:id/sprint-file', async (c) => reply(c, await chat.projects.sprintFile(c.req.param('id'), await json(c))));
   api.post('/projects/:id/files', async (c) => reply(c, await chat.projects.addFile(c.req.param('id'), await json(c))));
@@ -1090,7 +1120,12 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/chat/:id/images/:hash', async (c) => reply(c, await chat.image(c.req.param('id'), c.req.param('hash'))));
   api.get('/chat/:id/shots/:cursor/:n', (c) => reply(c, chat.shot(c.req.param('id'), c.req.param('cursor'), c.req.param('n'))));
   api.post('/projects/:id/github', async (c) => reply(c,
-    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => githubCheckout(folder, await chat.checkedFolder(folder)))));
+    await chat.projects.setGithub(c.req.param('id'), await json(c), async (folder) => {
+      let picked;
+      try { picked = await projectPick(c)(folder); } catch { return { error: 'folder-unavailable' }; }
+      const checked = await githubCheckout(folder, picked?.folder ?? await chat.checkedFolder(folder));
+      return picked && !checked.error ? { ...checked, identity: picked.identity } : checked;
+    })));
   // U11 Macros: listed, saved, removed and run on both listeners.
   api.get('/projects/:id/macros', async (c) => reply(c, await macros.list(c.req.param('id'))));
   // rev: an edit's, the entry as the form opened it; the rest is the macro.
@@ -1184,6 +1219,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     await git.artifactPicture(c.req.param('id'), c.req.param('number'), c.req.param('artifact'), c.req.param('picture'))));
   api.get('/chat/:id/git/pr', async (c) => reply(c, await git.pr(c.req.param('id'))));
   api.post('/chat/:id/git', async (c) => { const id = c.req.param('id'), body = await json(c).catch(() => null), r = await git.act(id, body);
+    if (body?.action === 'work-pr' && r.status === 200 && !await chat.workPrFolder(id, r.body.folder, c.get('device') ?? ''))
+      return c.json({ error: 'folder-refused' }, 409);
     if (body?.action === 'open-pr' && r.status === 200 && r.pr && !r.reused) prReview.opened(id, r.pr.repo, r.pr.number);
     return reply(c, r); });
   // Output (the card): a P9 terminal attached to the running run's own session (SECURITY.md § Macros). exec: the terminal

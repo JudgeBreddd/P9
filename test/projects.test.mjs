@@ -412,7 +412,7 @@ test('a moved folder keeps the project id, its chats and files, and is reported 
   console.log('PASS moved folder: same id, 1 chat, brief.txt kept, found:false, then located to new with found:true');
 });
 
-test('project files: a path out of the project is refused; a window holding the folder from before a Locate is refused; an absolute folder only when Unrestricted', { timeout: 120000 }, async (t) => {
+test('project files: a path out of the project is refused; a window holding the folder from before a Locate is refused; a saved outside folder survives File protection', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   const p9 = (await call(instance, '/projects', 'POST', { name: 'Notes', work: { kind: 'p9' } })).body.project;
   assert.equal((await call(instance, `/projects/${p9.id}/files`, 'POST', { name: 'notes.txt', data: b64('Project note') })).status, 201);
@@ -434,8 +434,8 @@ test('project files: a path out of the project is refused; a window holding the 
   assert.deepEqual([stale.status, stale.body.error], [409, 'project-moved'], stale.text);
   assert.equal((await read({ path: 'third.txt', folder: moved })).status, 200, 'the folder it holds now reads');
   assert.equal((await call(instance, '/file-protection', 'POST', { on: true })).status, 200);
-  const refused = await call(instance, '/files/list?' + new URLSearchParams({ project: id, path: '' }));
-  assert.deepEqual([refused.status, refused.body.error], [400, 'unsafe-path'], refused.text);
+  const listed = await call(instance, '/files/list?' + new URLSearchParams({ project: id, path: '' }));
+  assert.equal(listed.status, 200, listed.text);
 });
 
 test("a rename, an archive and back, and a move into a project leave a chat's last used time (the list's order) as it was", { timeout: 120000 }, async (t) => {
@@ -626,4 +626,19 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
   assert.equal(start.body.error, undefined, JSON.stringify(start.body));
   assert.equal(start.body.started.by, 'owner');
   console.log('PASS archived project: create, Start sprint and open_chat are refused while it is away, a start refused at its lead leaves no record, and all work once it is back');
+});
+
+test('chat safety: the owner can start a new chat in a previously saved outside project', async (t) => {
+  const instance = await start(t);
+  const outside = await realpath(await mkdtemp(path.join(instance.directory, 'external-project-')));
+  const made = await call(instance, '/projects', 'POST', { name: 'Example', work: { kind: 'linked', folder: '' } });
+  assert.equal(made.status, 201, made.text);
+  const id = made.body.project.id, file = path.join(home(instance), id, 'project.json');
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  await writeFile(file, JSON.stringify({ ...saved, work: { ...saved.work, folder: outside } }));
+  const started = await call(instance, '/chat', 'POST', { provider: 'claude', project: id });
+  assert.equal(started.status, 201, started.text);
+  assert.equal((await call(instance, `/chat/${started.body.conversation}/folder`)).body.folder, outside);
+  const arbitrary = await call(instance, '/chat', 'POST', { provider: 'claude', project: id, folder: path.dirname(outside) });
+  assert.equal(arbitrary.status, 400, arbitrary.text);
 });

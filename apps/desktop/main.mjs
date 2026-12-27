@@ -1405,7 +1405,7 @@ export async function createDesktop({ state, open } = {}) {
   // or an outside folder in Unrestricted mode, or (kind 'chat') once the user allows it. The daemon checks it again when the chat is made.
   // Setup's Pick buttons name a file ('setup-file') or folder ('setup-folder') the same way; the daemon checks the path again.
   const PICKS = { chat: ['Start the chat in', 'Start here', 'openDirectory'], 'setup-file': ['Choose the file', 'Use this file', 'openFile'], 'setup-folder': ['Choose the folder', 'Use this folder', 'openDirectory'],
-    repo: ['Git repository folder', 'Use for git', 'openDirectory'], skill: ['Choose the skill\'s folder', 'Add', 'openDirectory'] }; // both by a chat folder's rules
+    project: ['Choose the project folder', 'Use this folder', 'openDirectory'], repo: ['Git repository folder', 'Use for git', 'openDirectory'], skill: ['Choose the skill\'s folder', 'Add', 'openDirectory'] }; // both by a chat folder's rules
   ipcMain.handle('p9:pick-folder', async (event, ...args) => {
     // The loaded page picks a new chat's folder ('chat' and the empty chat's ID), a project's (no argument) and, with another kind, a git
     // folder, a skill's or a settings file (/next's Settings, Bento page).
@@ -1414,16 +1414,16 @@ export async function createDesktop({ state, open } = {}) {
     if (!state) return null;
     // Server mode: this machine's dialog cannot browse the server. Setup's picks act as Cancel; a new chat's folder is
     // picked in the page from the server's own folder list (v0.1.6 U4), so main only says so.
-    const chatLike = !args.length || args[0] === 'chat' || args[0] === 'repo' || args[0] === 'skill';
+    const chatLike = !args.length || args[0] === 'chat' || args[0] === 'repo' || args[0] === 'project' || args[0] === 'skill';
     if (serverHost) return chatLike ? { remote: true } : undefined;
     const root = await realpath((await health(state)).workspace);
     const [title, buttonLabel, kind] = args.length ? PICKS[args[0]] : PICKS.chat;
-    const chatPick = ['chat', 'repo'].includes(args[0]);
+    const chatPick = ['chat', 'repo', 'project'].includes(args[0]);
     const chooseAgain = async () => {
       const pick = await dialog.showOpenDialog(window, { title, buttonLabel, properties: [kind], defaultPath: root });
       if (pick.canceled || !pick.filePaths[0]) return undefined;
       return chatFolder(root, await realpath(pick.filePaths[0]).catch(() => null), path.sep, !chatLike, chatPick ? () => false : looseNow,
-        chatPick ? real => allowFolder({ request: (...a) => daemonRequest(state, ...a), failedReply, ask: options => dialog.showMessageBox(window, options), chooseAgain }, real, args[1], args[0] === 'repo' ? 'repo' : 'work') : undefined);
+        chatPick ? real => allowFolder({ request: (...a) => daemonRequest(state, ...a), failedReply, ask: options => dialog.showMessageBox(window, options), chooseAgain }, real, args[1], args[0] === 'repo' ? 'repo' : args[0] === 'project' ? 'project' : 'work') : undefined);
     };
     return chooseAgain();
   });
