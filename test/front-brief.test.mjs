@@ -93,8 +93,16 @@ test('Capcom brief: the hands-off Ask goes once per worker, and a second answer 
   // Not Capcom: refused, and not listed to a plain chat.
   const plain = await agent(t, instance);
   await assert.rejects(() => plain.tool('hands_off', { chat: w1 }), /Unknown tool/);
+  const answer = async (askId, text) => {
+    const after = (await call(instance, '/chat/events?after=0')).body.cursor;
+    assert.ok((await call(instance, `/asks/${askId}/answer`, 'POST', { text, via: 'list' })).status < 300);
+    // The fixture makes its next SDK call after the agent has processed the delivered answer.
+    const { cursor } = await until(instance, (e) => e.conversation === p.conversation && e.type === 'user'
+      && e.data.text.startsWith('Answer to your Ask: ') && e.data.text.endsWith('\n\n' + text), after);
+    await until(instance, (e) => e.conversation === p.conversation && e.type === 'turn-end', cursor);
+  };
   // The answer (the ticked ones, one a line) is the project's list.
-  assert.ok((await call(instance, `/asks/${first.askId}/answer`, 'POST', { text: 'Run tests\nPush branches', via: 'list' })).status < 300);
+  await answer(first.askId, 'Run tests\nPush branches');
   assert.deepEqual((await p.tool('hands_off', { chat: w1 })).perms, ['Run tests', 'Push branches']);
   // W2 is in the same project: its answer replaces the list, for W1 too.
   const second = await p.tool('hands_off', { chat: w2, options: ['Run tests', 'Edit files'], ticked: ['Run tests'] });
@@ -102,7 +110,7 @@ test('Capcom brief: the hands-off Ask goes once per worker, and a second answer 
   assert.deepEqual(second.perms, ['Run tests', 'Push branches'], 'the list so far comes back with the Ask');
   const shown = (await call(instance, '/asks?chat=' + p.conversation)).body.asks.find((a) => a.id === second.askId);
   assert.deepEqual([shown.options, shown.ticked], [['Run tests', 'Push branches', 'Edit files'], ['Run tests', 'Push branches']], 'the list so far is offered again, ticked');
-  assert.ok((await call(instance, `/asks/${second.askId}/answer`, 'POST', { text: 'Edit files', via: 'list' })).status < 300);
+  await answer(second.askId, 'Edit files');
   assert.deepEqual((await p.tool('hands_off', { chat: w2 })).perms, ['Edit files']);
   assert.deepEqual((await p.tool('hands_off', { chat: w1 })).perms, ['Edit files'], 'one list per project');
   // ticked must be some of options.
@@ -112,12 +120,12 @@ test('Capcom brief: the hands-off Ask goes once per worker, and a second answer 
   // what fits beside Capcom's options, and the answer keeps what it could not offer.
   const long = 'Run any command in the repo and push to any branch, '.repeat(4).trim();
   const third = await p.tool('hands_off', { chat: w3, options: ['A1'] });
-  assert.ok((await call(instance, `/asks/${third.askId}/answer`, 'POST', { text: [long, 'A1', 'A2', 'A3', 'A4', 'A5', 'A6'].join('\n'), via: 'list' })).status < 300);
+  await answer(third.askId, [long, 'A1', 'A2', 'A3', 'A4', 'A5', 'A6'].join('\n'));
   const w5 = await open(instance, p, { text: 'hello', title: 'W5' });
   const fourth = await p.tool('hands_off', { chat: w5, options: ['New'] });
   assert.ok(fourth.askId, JSON.stringify(fourth));
   assert.deepEqual((await call(instance, '/asks?chat=' + p.conversation)).body.asks.find((a) => a.id === fourth.askId).options, ['A1', 'A2', 'A3', 'A4', 'A5', 'New']);
-  assert.ok((await call(instance, `/asks/${fourth.askId}/answer`, 'POST', { text: 'New', via: 'list' })).status < 300);
+  await answer(fourth.askId, 'New');
   assert.deepEqual((await p.tool('hands_off', { chat: w5 })).perms, ['New', long, 'A6'], 'what the Ask could not offer is kept');
   console.log('PASS Capcom brief: one hands-off Ask per worker; list ' + JSON.stringify(['Run tests', 'Push branches']) + ' replaced by ' + JSON.stringify(['Edit files']));
 });
