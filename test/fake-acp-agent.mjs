@@ -19,6 +19,8 @@ import { crc32, deflateSync } from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
 import * as acp from '../apps/server/acp.mjs';
 
+// Asked as the installed Codex's app server (codex-usage.mjs toolless): the stand-in for that one answers.
+if (process.argv[2] === 'app-server') { await import('./fake-codex-app-server.mjs'); await new Promise(() => {}); }
 // Run as the adapter's login CLI (threat model row 31): records its arguments in fake-login-argv, prints the URL in
 // fake-login-url (else a claude.com one) and a paste prompt, and records each stdin line in fake-login-code; "done" exits 0.
 if (process.argv.includes('--cli') || process.argv[3] === 'cli') {
@@ -79,6 +81,7 @@ const png = (w, h) => {
 };
 // The notes instructions sent as a message, and P9's reminders about them, are not the message: notes.log, when it exists, gets each.
 const KEPT = ["[P9: about this chat's notes file, not from the user.]", "[P9: this chat's context is about ", '[P9: this chat was just compacted.', '[P9: the user has sent ', "[P9: this chat's notes file is over "];
+const squeezing = new Map(); // session compacting between turns ("compactheld") -> what ends the prompt that arrived meanwhile
 // The project's page, the router, what changed in them and the learned rules (project-pages.mjs): pages.log, the same way.
 // The instructions of the project and of every chat go there too, but stay part of the message.
 const PAGES = ['[P9: the page of this project,', "[P9: the user's projects,", '[P9: decided in another chat', '[P9: how the user likes', '[P9: the earlier list of how'], TOLD = [...PAGES, '[P9: this chat is in the project', '[P9: for this chat.', '[P9: the instructions sent for this chat'];
@@ -122,12 +125,16 @@ const listedModels = () => { try { return JSON.parse(readFileSync('models.json',
 const custom = process.env.ANTHROPIC_CUSTOM_MODEL_OPTION;
 // O190: like claude-agent-acp 0.106.0, it sends a raw SDK result as '_claude/sdkMessage' only when the session asked for it
 // (_meta.claudeCode.emitRawSDKMessages, new and resume), filtered by type and origin as the adapter's shouldEmitRawMessage.
-let rawAsked = false;
+const titled = new Set(); // sessions given a title before their first prompt, for which the real codex-acp starts no hidden one
+let rawAsked = false, toolsOff = false; // toolsOff: started with no tools (writeOnce tools: false), each agent by its own switch
 let replyTurns = 0; // the turn number of 'reply then tools'
 const rawWanted = (message) => rawAsked === true || (Array.isArray(rawAsked) && rawAsked.some((f) => f.type === message.type && (f.subtype === undefined || f.subtype === message.subtype) && (f.origin === undefined || f.origin === message.origin?.kind)));
 const provider = (what, params) => {
   if (existsSync('dirs.log')) appendFileSync('dirs.log', JSON.stringify({ what, dirs: params.additionalDirectories ?? null }) + '\n'); // A2 step 1
   rawAsked = params._meta?.claudeCode?.emitRawSDKMessages ?? false;
+  const o = params._meta?.claudeCode?.options, config = JSON.parse(process.env.CODEX_CONFIG ?? 'null'); // the user's own MCP servers off too (mail: fake-codex-app-server.mjs)
+  toolsOff = process.argv[2] === 'codex' ? config?.features?.shell_tool === false && config.features.multi_agent_v2 === false && config.agents?.enabled === false && config.mcp_servers?.mail?.enabled === false
+    : o?.tools?.length === 0 && o.strictMcpConfig === true && o.settingSources?.length === 0 && o.persistSession === false;
   const env = params._meta?.claudeCode?.options?.env, key = env?.ANTHROPIC_AUTH_TOKEN;
   if (existsSync('profile.log')) appendFileSync('profile.log', JSON.stringify({ agent: process.argv[2], what, model: process.env.ANTHROPIC_MODEL ?? null, custom: custom ?? null,
     names: Object.keys(process.env).filter((name) => name.startsWith('ANTHROPIC_')).sort(), baseUrl: env?.ANTHROPIC_BASE_URL ?? null,
@@ -201,6 +208,7 @@ const connection = acp.connectAgent(stream, {
   },
   // Like claude-agent-acp 0.88's _session/steering with idleBehavior promptRequired.
   async extMethod(method, params) {
+    if (method === 'session/set_title') { titled.add(params.sessionId); return {}; }
     if (method !== '_session/steering' || !steering) throw acp.RequestError.methodNotFound(method);
     sprintRules(params.prompt);
     appendFileSync('steers.log', textOf(params.prompt) + '\n');
@@ -398,6 +406,24 @@ const connection = acp.connectAgent(stream, {
       const files = [...text.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]);
       await say('wrote ' + JSON.stringify({ mode, model, effort: picked.effort, mcp: mcpServers?.length ?? null, files, template: text.includes('PR-TEMPLATE-MARK'),
         style: /^The person's own instructions for how to write it: (.*)$/m.exec(text)?.[1] ?? null, log: text.includes('LOG-MARK') }) + '\n\nwritten body');
+      return { stopReason: 'end_turn' };
+    }
+    // The chats from before P9 (seed-memory.mjs): "Decide: x" is a decision, "Later: x" an idea and "Style: x" a habit, one row
+    // each; only in an empty folder and with its tools off. "use a tool" in the chats makes it start one first,
+    // "hold the read" makes the first read stop after one row (read-held is there from then on) until it is ended, which it answers with
+    // cancelled, as Claude Code's adapter does.
+    if (text.startsWith('Read these earlier chats of one person')) {
+      if (!toolsOff || (process.argv[2] === 'codex' && !titled.has(sessionId)) || readdirSync(folder).length) { await say('tools on, or files here'); return { stopReason: 'end_turn' }; }
+      const said = text.slice(text.indexOf('----\n') + 5).split('\n').map((line) => JSON.parse(line)).filter((row) => row.user);
+      if (said.some((row) => row.user.includes('use a tool'))) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'seed-1', title: 'Terminal', kind: 'execute', status: 'pending' } });
+      const kinds = { Decide: 'decision', Later: 'idea', Style: 'habit' };
+      const rows = said.flatMap(({ chat, date, user }) => { const m = /^(Decide|Later|Style): (.*)$/m.exec(user); return m ? [JSON.stringify({ kind: kinds[m[1]], chat, date, topic: m[2].split(' ').slice(0, 2).join(' '), quote: m[2] })] : []; });
+      if (said.some((row) => row.user.includes('hold the read')) && !existsSync('read-held')) {
+        await say(rows[0]); writeFileSync('read-held', '');
+        await new Promise((resolve) => process.once('SIGTERM', resolve)); setTimeout(() => process.exit(0), 300);
+        return { stopReason: 'cancelled' };
+      }
+      await say(rows.join('\n') || 'none');
       return { stopReason: 'end_turn' };
     }
     // A switched chat's handover, asked of the agent it leaves: answers with the session it was asked in and how, so a
@@ -739,6 +765,33 @@ const connection = acp.connectAgent(stream, {
       }, 1500);
       return { stopReason: 'end_turn' };
     }
+    // "compactheld" ends, then compacts for 3 s. As Claude Code does, a prompt that arrives meanwhile ends with nothing said
+    // when the compaction does, and its work comes 1 s later in a marked run nobody prompted.
+    if (text.endsWith('compactheld')) {
+      const toolCallId = 'compact-held-' + Date.now(); // each compaction has its own id
+      setTimeout(async () => {
+        const update = (status, sessionUpdate) => connection.sessionUpdate({ sessionId, update: { sessionUpdate, toolCallId, title: 'Compact conversation', kind: 'think', status } });
+        await update('in_progress', 'tool_call');
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        await update('completed', 'tool_call_update');
+        squeezing.get(sessionId)?.(); squeezing.delete(sessionId);
+      }, 500);
+      squeezing.set(sessionId, null);
+      return say('the first reply').then(() => ({ stopReason: 'end_turn' }));
+    }
+    if (squeezing.has(sessionId)) {
+      await new Promise((resolve) => squeezing.set(sessionId, resolve));
+      if (text.includes('dies after')) setTimeout(() => process.exit(3), 1000);
+      else if (!text.includes('nothing after')) setTimeout(async () => {
+        const mark = (update) => connection.sessionUpdate({ sessionId, update: { asyncTaskId: 'held-run', ...update } });
+        await mark({ sessionUpdate: 'async_task_spawned', taskType: 'turn' });
+        await say('did what came during the compaction');
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        await mark({ sessionUpdate: 'async_task_state_update', state: 'completed' });
+      }, 1000);
+      return { stopReason: 'end_turn' };
+    }
+
     // O139, as P9's history shows Claude Code after a turn: the prompt ends, 0.5 s later the compaction (tool call, then a
     // usage_update with the cost so far), then "compactgo" works on unprompted and ends on a usage_update with a higher
     // cost; "compactstop" is a compaction that failed: nothing more comes.

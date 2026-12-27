@@ -309,3 +309,29 @@ test('The mark for typed text goes with a message, straight and through a queue,
   assert.equal(joined.text, 'one\n\ntwo three');
   assert.deepEqual(joined.typed, [[0, 3], [9, 14]]);
 });
+
+test('A line from before P9 ranks as a reading, tells no chat, makes no rule by one "always", and goes with its chat', () => {
+  const seed = (s, chat, words, { kind = 'decision', topic = 'Database', said = T0 - DAY } = {}) => s.memory.seed([{ kind, chat, project: P, topic, words, date: '2026-01-04', said }]);
+  const s = setup(); s.db.exec('CREATE TABLE conversations (id TEXT PRIMARY KEY)');
+  // Words typed in P9 win, also over newer ones from before it, and the old chat hears nothing of it.
+  seed(s, B, 'Use MySQL', { said: T0 + DAY }); s.say(A, 'Use Postgres');
+  assert.deepEqual(s.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"')).stale, []);
+  assert.deepEqual(live(s.memory), ['Database|Use Postgres|user']);
+  const [line] = s.memory.list(P, 'decision'); assert.deepEqual(s.memory.setLine(line.id, 'Use SQLite').stale.map((r) => r.chat), [A]);
+  // Read after it, it loses as well; of two from before P9 the newer wins; a second read of the same chat changes nothing.
+  const late = setup(); late.db.exec('CREATE TABLE conversations (id TEXT PRIMARY KEY)'); late.say(A, 'Use Postgres'); late.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"')); seed(late, B, 'Use MySQL', { said: T0 + DAY });
+  assert.deepEqual(live(late.memory), ['Database|Use Postgres|user']);
+  const two = setup(); two.db.exec('CREATE TABLE conversations (id TEXT PRIMARY KEY)'); seed(two, A, 'Use MySQL', { said: T0 }); seed(two, B, 'Use Redis', { said: T0 - DAY }); seed(two, A, 'Use Oracle', { said: T0 + DAY });
+  assert.deepEqual(live(two.memory), ['Database|Use MySQL|user']);
+  two.db.prepare('INSERT INTO conversations VALUES (?)').run(B); assert.deepEqual(two.memory.unseed(), [P]);
+  assert.deepEqual(live(two.memory), ['Database|Use Redis|user'], 'the older line of a chat that stays is back'); assert.deepEqual(two.memory.unseed(), []);
+  // Habits: three chats over two days, not one "always".
+  const h = setup(); for (const n of [1, 2, 3]) { assert.deepEqual(h.memory.rules(), [], String(n)); seed(h, chatNo(n), 'always run the tests first', { kind: 'habit', topic: 'Tests', said: T0 - n * DAY }); }
+  assert.deepEqual(h.memory.rules().map((r) => r.words), ['always run the tests first']);
+});
+
+test('A memory from before that mark gains it, with its lines', () => {
+  const s = setup(); s.say(A, 'Use Postgres'); s.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"'));
+  s.db.exec('ALTER TABLE project_memory DROP COLUMN seeded');
+  for (let twice = 0; twice < 2; twice += 1) assert.deepEqual(createProjectMemory({ db: s.db }).list(P, 'decision').map((l) => [l.words, l.seeded]), [['Use Postgres', false]]);
+});
