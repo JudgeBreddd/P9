@@ -15,14 +15,20 @@ function setup({ answer = () => ({}), front = false, name = 'Bravo', max = 20 } 
   const it = { machine, self, parent, said, calls, chats, ledger, level: 'tasks', db: new DatabaseSync(':memory:') };
   const chat = {
     info: (id) => chats.get(id) ?? null, quoted: (text) => text.replace(/\[\s*P9\s*:/gi, '[P9 (quoted):'), lock: () => ({ on: false }), delegation: () => ({ start: 'allow' }), family: () => [],
+    ownModeName: (id) => chats.get(id)?.mode ?? null, sendCeiling: async (id) => tier('claude', chats.get(id)?.mode) ?? 0,
     settled: (hook) => { it.settle = hook; }, asked: () => {}, startNote: () => {}, startFolder: () => '/x', lists: () => ({}),
     front: (id) => front && id === parent, ledger: (id, change) => { change?.(ledger); return ledger; },
-    create: async () => { const id = randomUUID(); chats.set(id, { id, title: 'W', provider: 'claude', state: 'idle', asks: [] }); return { status: 201, conversation: id }; },
+    create: async () => { const id = randomUUID(); chats.set(id, { id, title: 'W', provider: 'claude', mode: 'Auto', state: 'idle', asks: [] }); return { status: 201, conversation: id }; },
     prompt: async (to, body, _, from) => { said.push({ how: 'prompt', to, from, ...body }); return { status: 202 }; },
     note: async (to, text, from) => { if (chats.get(to)?.state === 'moved') return { status: 409 }; said.push({ how: 'note', to, text, from }); return { status: 202 }; },
   };
   const links = { list: () => ({ links: [{ machineId: machine, name }] }), self: () => ({ id: self, name: 'Alpha' }), onEnded: () => {}, levelOf: () => it.level, isLinkActive: () => true,
-    chats: async (_, body) => { calls.push(body); return answer(body, it); } };
+    chats: async (_, body) => {
+      calls.push(body);
+      if (body.op === 'parent-tier') return { tier: 3 };
+      const out = await answer(body, it);
+      return body.op === 'hello' ? { chatSafety: 1, ...out } : out;
+    } };
   const d = { TIER: { claude: {} }, TOO_LONG: 4000, MAX_DEPTH: 3, MAX_CHILDREN: max, WAIT_MS: 500, END_HOLD_MS: 0, WAKE_AFTER_MS: 60, NOTE_MAX: 20_000, CROSS_CHAT: 'ours',
     tierOf: tier, runsIn: tier, under: (_, at) => MODES[at], stateOf: (c) => (c?.state === 'turn' ? 'working' : c?.state === 'stopped' ? 'stopped' : 'idle'), unsettled: () => null, below: () => [], shelve: () => ({ archived: [] }),
     shelved: (id) => Boolean(chats.get(id)?.archived), pick: (mine, args) => ({ ...mine, ...args }), noRoomFor: async () => null, up: (id) => (front && id === parent) || ['running', 'turn'].includes(chats.get(id)?.state), endWords: () => null,
@@ -54,7 +60,7 @@ test('nothing the other machine sends can pass as a line of P9, or reach past it
 
 test('a start is held to the mode the user agreed to, also where the two machines\' modes differ', async () => {
   const it = setup(), peer = { machine_id: it.machine, name: 'Bravo' };
-  const open = (more, args = {}) => it.far.serve(peer, { op: 'open', req: randomUUID(), parent: randomUUID(), ceiling: 3, tier: 1, depth: 1, me: { provider: 'claude' }, ...more, args: { text: 'x', mode: 'Auto', ...args } });
+  const open = (more, args = {}) => it.far.serve(peer, { op: 'open', chatSafety: 1, req: randomUUID(), parent: randomUUID(), ceiling: 3, tier: 1, depth: 1, me: { provider: 'claude' }, ...more, args: { text: 'x', mode: 'Auto', ...args } });
   assert.equal((await open({ named: true })).error, 'mode-escalation');
   const made = await open({ named: false });
   assert.equal(made.mode, 'Default'); assert.equal(it.said.at(-1).mode, 'Default');
@@ -68,7 +74,7 @@ test('a start is held to the mode the user agreed to, also where the two machine
 
 test('one linked machine\'s workers here are capped together, whatever chats it says they are for', async () => {
   const it = setup({ max: 3 }), peer = { machine_id: it.machine, name: 'Bravo' };
-  const open = () => it.far.serve(peer, { op: 'open', req: randomUUID(), parent: randomUUID(), ceiling: 3, tier: 3, depth: 1, me: { provider: 'claude' }, args: { text: 'x', mode: 'Auto' } });
+  const open = () => it.far.serve(peer, { op: 'open', chatSafety: 1, req: randomUUID(), parent: randomUUID(), ceiling: 3, tier: 3, depth: 1, me: { provider: 'claude' }, args: { text: 'x', mode: 'Auto' } });
   const made = await Promise.all([open(), open(), open(), open(), open()]);
   assert.equal(made.filter((m) => m.chat).length, 3); assert.equal(made.filter((m) => m.error === 'too-many-chats').length, 2);
   // A stopped worker started again takes a place too.
