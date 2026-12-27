@@ -11,7 +11,7 @@ import { BellIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { alertWindow, notices, say, type Notice } from "./say"
-import { lazy } from "./lazy"
+import { Later, lazy } from "./lazy"
 import { waiting, type Review } from "./waiting-items"
 import { openSetup, useSetupRow } from "./setup-open"
 import { setupApply } from "./remote-notices"
@@ -19,7 +19,7 @@ import { ago } from "./live-store.mjs"
 import { serviceNote } from "./service-note.mjs"
 import { keyText } from "./keys.mjs"
 
-// The windows its rows open load after the page's first draw and stay drawn, so they open and close as if they had been there.
+// The windows its rows open, loaded after the page's first draw: see Later.
 const BellWindows = lazy(() => import("./bell-windows"), "BellWindows")
 
 export type Chat = { id: string; title: string; agent: string; state: string; unseen?: string | null; front?: boolean; archived?: boolean; parentId?: string | null }
@@ -48,8 +48,6 @@ export function Bell({ chats, open: openChat, clear, cmds }: { chats: Chat[]; op
   const q = React.useSyncExternalStore(waiting.subscribe, waiting.get)
   const [review, setReview] = React.useState<Review>(null)
   const notice = React.useSyncExternalStore(notices.subscribe, alertWindow.get)
-  const [late, setLate] = React.useState(false)
-  React.useEffect(() => setLate(true), [])
   const needs = chats.filter((c) => c.state === "needs-review").map((c) => ({ c, title: `${c.agent} needs you` }))
   // The waiting folder's rows, between the chats that need you and the finished ones, as the old cardList.
   const fresh = q.queue.filter((x) => !q.quiet.has(x.name)), old = q.queue.length - fresh.length, folder = (q.dir ?? "waiting") + "/"
@@ -169,8 +167,7 @@ export function Bell({ chats, open: openChat, clear, cmds }: { chats: Chat[]; op
           )}
         </DialogContent>
       </Dialog>
-      {/* The box is seen only when the windows' code did not load: then it says so, with Try again. */}
-      {late && <div className={review || notice ? "fixed right-4 bottom-4 z-50" : "hidden"}><React.Suspense fallback={null}><BellWindows chats={chats} openChat={openChat} review={review} setReview={setReview} back={() => setShown(true)} /></React.Suspense></div>}
+      <Later asked={!!(review || notice)} unask={() => { setReview(null); alertWindow.close() }}><BellWindows chats={chats} openChat={openChat} review={review} setReview={setReview} back={() => setShown(true)} /></Later>
     </>
   )
 }
