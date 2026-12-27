@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { daemon, http, authenticated, root } from './helpers.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { daemon, http, authenticated, ledgerPath, root } from './helpers.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 
@@ -150,4 +151,13 @@ test('an agent that dies in the work after a compaction: its lead is told', { ti
   const lines = await told(instance, lead);
   assert.equal(lines.length, 1, JSON.stringify(lines));
   assert.match(lines[0], /^\[p9\] Kid (failed|stopped)/);
+});
+
+test('a Stop in the work after a compaction: the hidden copy that answered a question goes with it', { timeout: 120000 }, async (t) => {
+  const { instance, beside, chat } = await resuming(t, 'go on');
+  const copies = () => { const db = new DatabaseSync(ledgerPath(instance), { readOnly: true }); try { return db.prepare("SELECT count(*) AS n FROM prefs WHERE key LIKE 'copyof:%'").get().n; } finally { db.close(); } };
+  assert.match(String((await beside.tool('ask_chat', { chat, text: 'which one' })).reply), /which one/);
+  assert.equal(copies(), 1, 'no copy answered');
+  assert.equal((await call(instance, `/chat/${chat}/cancel`, 'POST', {})).status, 200);
+  await until(() => copies() === 0, 3000).catch(() => assert.fail('the copy is still there after the Stop'));
 });

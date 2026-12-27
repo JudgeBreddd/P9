@@ -4420,6 +4420,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null;
           emit(id, 'turn-end', { stopReason: 'cancelled', unprompted: true, ...(reason && { reason }) });
           session.afterStop = true;
+          dropCopy(id); // a copy answers only while the chat works
           if (open) unpromptedEnd(session, id);
         })();
         await session.unstop;
