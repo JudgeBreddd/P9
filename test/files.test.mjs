@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile as diskRead, symlink, link, mkdir, chmod, unlink, readdir, rename, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -469,4 +470,24 @@ test('wide folder views hide browser profiles and KDE wallets while listing neig
   }
   await mkdir(path.join(root, '.var/app/org.example.Notes'));
   assert.deepEqual((await listDirectory(root, '.var/app', wide)).map(({ name }) => name), ['org.example.Notes']);
+});
+
+test('wide folder listings resolve credential paths once per walk and see a new alias next time', async (t) => {
+  const { directory } = await fixture(t);
+  const root = await realpath(directory);
+  t.mock.method(os, 'homedir', () => root);
+  await Promise.all(['one', 'two', 'three'].map((name) => mkdir(path.join(root, name))));
+  await writeFile(path.join(root, 'one', 'sample.txt'), 'synthetic profile');
+  const resolve = t.mock.method(realpathSync, 'native');
+  const check = { wide: true, opened: true };
+  const target = path.join(root, '.librewolf');
+  const resolutions = () => resolve.mock.calls.filter(({ arguments: args }) => args[0] === target).length;
+
+  const names = async () => (await listDirectory(root, '', check)).map(({ name }) => name);
+  assert.ok((await names()).includes('one'));
+  assert.equal(resolutions(), 1);
+  await symlink(path.join(root, 'one'), target, 'junction');
+  assert.ok(!(await names()).includes('one'));
+  assert.equal(resolutions(), 2);
+  await assert.rejects(readFile(root, 'one/sample.txt', check), { message: 'locked-path' });
 });

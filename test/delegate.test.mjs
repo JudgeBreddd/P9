@@ -2457,3 +2457,28 @@ test('chat safety: a send keeps the running turn ceiling when the provider repor
   assert.equal(sent.sent, 'started a turn', JSON.stringify(sent));
   assert.equal((await sender.done(peer.conversation)).last, 'mode:auto');
 });
+
+test('chat safety: the owner can raise a local worker to its live parent ceiling', { timeout: 35000 }, async (t) => {
+  const box = await start(t);
+  const lead = await agent(t, box, { mode: 'Bypass permissions' });
+  const child = await lead.tool('open_chat', { mode: 'Auto', text: 'mode' });
+  assert.ok(child.chat, JSON.stringify(child));
+  assert.equal((await lead.done(child.chat)).last, 'mode:auto');
+  const raised = await reviewPrompt(box, child.chat, 'mode', 'Bypass permissions');
+  assert.equal(raised.status, 202, JSON.stringify(raised.body));
+  assert.equal((await lead.done(child.chat)).last, 'mode:bypassPermissions');
+});
+
+test('chat safety: Auto may switch its worker provider without asking again', { timeout: 20000 }, async (t) => {
+  const box = await start(t);
+  const lead = await agent(t, box, { mode: 'Auto' });
+  const child = await lead.tool('open_chat', { mode: 'Auto', text: 'mode' });
+  assert.ok(child.chat, JSON.stringify(child));
+  await lead.done(child.chat);
+  const before = (await events(box, lead.conversation)).filter((e) => e.type === 'approval');
+  const sent = await lead.tool('send_chat', { chat: child.chat, provider: 'codex', text: 'mode' });
+  assert.equal(sent.sent, 'started a turn', JSON.stringify(sent));
+  assert.deepEqual((await events(box, lead.conversation)).filter((e) => e.type === 'approval'), before);
+  assert.equal((await rows(box)).find(({ id }) => id === child.chat).provider, 'codex');
+});
+
