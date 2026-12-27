@@ -2214,6 +2214,8 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   the link's words, and P9 asks again at each read and save whether it is still linked. Unlinked, not answering or refused,
   the page says so with the machine's name, and never opens or saves a file of that name on another machine. Nothing else crosses: no
   folder list, new file, rename, delete, run or default app. Agents get no route from this.
+  A file tab and its unsaved text keep the machine they were opened on, over a restart too. While P9 does not know yet which
+  machine that is, it reads nothing.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
 - A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its
