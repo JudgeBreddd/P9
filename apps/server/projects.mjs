@@ -328,11 +328,11 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
       const moved = [];
       dropped(id); // its lines go first, so no chat takes them along
       for (const { id: chat } of db.prepare('SELECT id FROM conversations WHERE project = ?').all(id)) {
-        await chats.move(chat, { project: null });
+        await chats.move(chat, { project: null }, true);
         moved.push(chat);
       }
       await rm(folderOf(id), { recursive: true, force: true });
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?)').run('project-github:' + id, 'project-merge:' + id);
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('project-github:' + id, 'project-merge:' + id, 'imported-project:' + id);
       changed();
       return { status: 200, deleted: id, moved };
     },
@@ -564,14 +564,15 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
   const chats = {
     // project: an existing project's id, or null for general chats. The chat keeps its folder; its next message
     // carries the new project's instructions (note).
-    async move(id, body) {
+    // removed: set only by the project's own removal below, never from a request, so its event is not read as the user's move.
+    async move(id, body, removed = false) {
       if (!chat(id)) return refused(404, 'unknown-conversation');
       if (!only(body, ['project']) || (body.project !== null && (typeof body.project !== 'string' || !ID.test(body.project)))) return refused(400, 'request-refused');
       if (body.project !== null && !await record(body.project)) return refused(404, 'unknown-project');
       const was = row(id).project ?? null;
       db.prepare('UPDATE conversations SET project = ? WHERE id = ?').run(body.project, id);
       moved?.(id, was, body.project);
-      emit(id, 'project', { project: body.project });
+      emit(id, 'project', { project: body.project, ...(removed && { removed: true }) });
       return { status: 200, project: body.project };
     },
     rename(id, body) {

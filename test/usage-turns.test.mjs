@@ -219,7 +219,14 @@ test('A3: the daemon answers /usage/turns from its own telemetry.db', { timeout:
   const call = (route, method = 'GET', body) => http({ socketPath: instance.credentials.socketPath, route, method,
     headers: { ...authenticated(instance.credentials), ...(body && { 'content-type': 'application/json', 'x-p9-op': randomUUID() }) },
     body: body && JSON.stringify(body) }).then((r) => (/json/.test(r.headers['content-type'] ?? '') ? JSON.parse(r.text) : r.text));
-  const before = await call('/usage/turns?days=30');
+  // The daemon answers before its watcher has finished the first replay, even of an empty ledger: until then a new file says
+  // 'rebuilding', or 'unavailable' while the watcher has it locked. Either may come first, with no rows; 'ok' follows.
+  let before = await call('/usage/turns?days=30');
+  for (let i = 0; i < 80 && ['rebuilding', 'unavailable'].includes(before.state); i += 1) {
+    assert.equal(before.rows, undefined, 'no rows before the first replay is done');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    before = await call('/usage/turns?days=30');
+  }
   assert.deepEqual([before.state, before.days, before.rows], ['ok', 30, []], 'a new install: no turns yet');
   const chat = (await call('/chat', 'POST', { provider: 'claude' })).conversation;
   await call(`/chat/${chat}/prompt`, 'POST', { text: 'spend' });

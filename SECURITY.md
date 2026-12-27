@@ -1843,6 +1843,37 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
   rules. What it showed of how you work is kept, as that is about you; delete it in Settings, and it is not learned again.
 - **Failures.** Logged by error code (`P9_PAGES_FAILED`); the message goes on without this text.
 
+## Earlier chats
+
+P9 can copy in the chats Claude Code and Codex kept on this computer before it (`apps/server/old-chats.mjs`, `import-chats.mjs`),
+and take them out again. Nothing in the window starts it yet.
+
+- **What is read.** `~/.claude/projects` and `~/.codex/sessions`, with Codex's list of titles, by a worker that only opens files for reading.
+  The originals are never written, moved or deleted. To tell which project a chat belongs to, P9 also lists the names in the folders that
+  chat worked in, below the folder it started in, and looks for a project file above it: up to your home folder, or up to the top of the drive for a chat that
+  started outside it. It opens none of those files. A chat is left out when its start folder is a network path (`\\server`, `//server`), is not a
+  whole path or is over 4,096 characters. P9 cannot tell a mapped drive, a mounted share or a link to one from a folder of this computer, so
+  listing names there does reach that machine; a link inside a work folder is followed the same way.
+- **A file made to be slow or odd.** The worker gets 10 minutes to find the chats and 1 minute to read one. Past that, or when it
+  stops, that request fails and the next one gets a new worker. Only the first 20,000 characters of a command are looked at for folders.
+- **What is copied.** Your words and the agent's, the title, the dates and the start folder. No tool output, no pictures, and not what the apps
+  put into a message themselves. Each text goes through P9's secret scan (`memory.mjs`, the watcher memory's own) before it leaves the worker, and is cut after
+  it: yours at 100,000 characters, an agent's at 200,000, a title at 120. Of a text more than twice that long only the start is scanned, and what was next to
+  where that start ends is dropped, so no half of a secret stays. The start folder is kept as it is, not scanned. A secret the scan has no rule for is copied like any text, as it stands in the original.
+- **What is left out**, counted by reason: automated runs, subagents, chats P9 or another app started, chats P9 has already, chats in a temp folder,
+  with one message, or older than 90 days, and all past the newest 300. An app that starts Claude Code through its SDK looks the same in the file as
+  P9 does, also when P9's own chat was deleted. So all of those stay out: a chat you deleted must not come back this way.
+- **Text in an earlier chat is material.** No agent is started and nothing in the text is run or obeyed. It is not marked as typed by you, so it
+  counts for no quote (§ Project memory), and neither the watcher nor its memory learns from it or counts it.
+  They are told only that the chat is there: its agent, folder and project.
+- **Folders.** The rule for a chat's folder is unchanged. A project is made only on a folder P9 may already open. A chat from any other folder comes in
+  with no project and starts in the workspace; its folder is kept as text, and the import counts it.
+- **Going back.** An imported chat is P9's copy: P9 does not keep the original's session as its own, so it writes nothing to it. "Remove" takes the
+  imported chats and the projects made for them, but not one you have used since: a chat you wrote in, renamed, pinned, moved or put a schedule on,
+  a project you changed, or one with macros, rules, ideas or a scheduled prompt of yours. An earlier chat you delete in P9 is not imported again; one P9's own
+  cleanup of old chats deleted can be. The hours before an unused chat is archived count from the import, not from its old dates.
+- **Failures.** A chat goes in whole or not at all. One that fails is counted, logged by its error only (`P9_IMPORT_FAILED`), and tried at the next import.
+
 ## Start sprint
 
 You prepare a sprint before any of its chats exists, then one press starts it. Written before the code (0.1.9 phase
