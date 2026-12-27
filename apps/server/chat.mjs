@@ -1963,7 +1963,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const folderInfo = async (conversation) => {
     try { const folder = await startOf(conversation), b = await git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'], { timeout: 5000 });
       return { folder, branch: b.code === 0 && b.out.trim() || null }; }
-    catch { return { folder: null, branch: null }; }
+    catch { return { folder: null, branch: null, ...(path.isAbsolute(conversation.folder ?? '') && { folderToConfirm: conversation.folder }) }; }
   };
   // Its newest 'folder' event. What was read is kept, so the next read walks only the chat's events since, not all of a
   // long chat's (the GitHub page asks for every chat of a repository each minute).
@@ -1981,7 +1981,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const conversation = row(id); if (!conversation) return null;
       const now = await folderInfo(conversation); if (!row(id)) return null; // deleted during the probe: nothing written back (#618 r1)
       const last = lastFolder(id);
-      if (!last || last.folder !== now.folder || last.branch !== now.branch) emit(id, 'folder', now);
+      if (!last || last.folder !== now.folder || last.branch !== now.branch || last.folderToConfirm !== now.folderToConfirm) emit(id, 'folder', now);
       return lastFolder(id);
     });
     folderQueue.set(id, step.catch(() => {}));
@@ -3916,7 +3916,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const last = await folderPublish(id).catch(() => null);
       if (!last) return refused(404, 'unknown-conversation'); // deleted while it was read
       if (!last.folder) return { ...refused(404, 'folder-unavailable'), cursor: last.cursor,
-        ...(path.isAbsolute(conversation.folder ?? '') && { folderToConfirm: conversation.folder }) };
+        ...(last.folderToConfirm && { folderToConfirm: last.folderToConfirm }) };
       return { status: 200, folder: last.folder, branch: last.branch, workspace, cursor: last.cursor };
     },
     // F10 b: which of the paths an agent wrote exist where this chat could read them (path-links.mjs), for its links and

@@ -183,7 +183,7 @@ test('desktop can reconfirm the exact saved folder without replacing the chat', 
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 }, colorScheme: 'dark' });
   const instance = await remoteDaemon(t, { setup });
   const created = await instance.desk('/chat', 'POST', { provider: 'claude', title: 'Saved chat' });
-  const id = created.body.conversation, folder = '/workspace';
+  const id = created.body.conversation, folder = instance.workspace;
   const sent = await instance.desk('/chat/' + id + '/prompt', 'POST', { text: 'Existing message' });
   assert.equal(sent.status, 202, sent.text);
   const routes = chatRoutes(AGENT_IDS);
@@ -192,40 +192,31 @@ test('desktop can reconfirm the exact saved folder without replacing the chat', 
     const route = routes[action]?.(payload);
     return route ? instance.desk(route[1], route[0], route[2]) : { status: 404, body: {} };
   });
-  await page.addInitScript(({ id, folder }) => {
+  await page.addInitScript(() => {
     localStorage.setItem('p9-welcome-skipped', '1');
     localStorage.setItem('p9-walked', '1');
-    window.folderCalls = [];
-    let approved = false;
-    window.p9 = {
-      firstRun: false,
-      // The native picker represents the workspace as an empty relative path.
-      pickFolder: async () => '',
-      chat: async (action, body) => {
-        if (action === 'chatFolder') return approved ? { status: 200, body: { folder, cursor: 1 } }
-          : { status: 404, body: { folderToConfirm: folder, error: 'folder-unavailable', cursor: 0 } };
-        if (action === 'allowFolder') {
-          window.folderCalls.push(body);
-          if (body.path !== folder || body.chat !== id) return { status: 400 };
-          if (body.check) return { status: 200, body: { folder, token: 'exact-folder-token', machine: 'test machine' } };
-          if (body.token === 'exact-folder-token') { approved = true; return { status: 200, body: { folder } }; }
-        }
-        return window.safetyRoute(action, body);
-      },
-    };
-  }, { id, folder });
+    window.p9 = { firstRun: false, chat: window.safetyRoute, pickFolder: async () => '' };
+  });
   await page.goto('http://127.0.0.1:' + server.address().port + '/next/#chat=' + id);
   await page.getByText('echo:Existing message', { exact: true }).waitFor({ timeout });
+  const ledger = openLedger(ledgerPath(instance));
+  try {
+    ledger.db.prepare('UPDATE conversations SET folder = ? WHERE id = ?').run(folder, id);
+  } finally { ledger.db.close(); }
+  const first = await instance.desk('/chat/' + id + '/folder');
+  assert.equal(first.body.folderToConfirm, folder);
   const confirm = page.getByRole('button', { name: 'Confirm working folder' });
   await confirm.click({ timeout });
   const dialog = slot(page, 'remote-folders');
-  await dialog.getByText('/workspace', { exact: true }).waitFor({ timeout: 3000 });
+  await dialog.getByText(folder, { exact: true }).waitFor({ timeout: 3000 });
   assert.equal(await dialog.getByRole('textbox').count(), 0);
   await screenshots(page, 'safety-desktop-reconfirm');
   await dialog.getByRole('button', { name: 'Use this folder', exact: true }).click();
+  const wide = dialog.getByRole('heading', { name: /^Open all of / });
+  await wide.waitFor({ timeout });
+  await screenshots(page, 'safety-desktop-reconfirm-wide');
+  await dialog.getByRole('button', { name: 'Open ' + path.basename(folder), exact: true }).click();
   await confirm.waitFor({ state: 'detached', timeout });
-  assert.deepEqual(await page.evaluate(() => window.folderCalls), [
-    { chat: id, use: 'work', path: folder, check: true },
-    { chat: id, use: 'work', path: folder, token: 'exact-folder-token' },
-  ]);
+  assert.equal((await instance.desk('/chat/' + id + '/folder')).body.folder, folder);
+  assert.equal((await instance.desk('/chat')).body.conversations.filter((chat) => chat.title === 'Saved chat').length, 1);
 });
