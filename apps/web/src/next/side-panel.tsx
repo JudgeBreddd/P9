@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import type { Artifact } from "./artifact-view"
 import type { GithubOne as One } from "./github-reference-dialog"
 import type { LiveFiles as Tree } from "./files"
-import { dropDraft, drafted, onDrafts } from "./files"
+import { dropDraft, drafted, onDrafts, placeOn, type Home } from "./files"
 import { getChatRef, lookupChatRef, readChatRefs, RefSymbol, useChatRefs } from "./github-refs-store"
 import { lazy } from "./lazy"
 import { changeDiff } from "./live-card.mjs"
@@ -39,6 +39,9 @@ type Props = {
   /** The linked repository: with another one, a pull request tab reads its number again there. */
   repo?: string
   files: Omit<React.ComponentProps<typeof Tree>, "onClose" | "onOpen" | "openAt" | "className">
+  /** The machine the chat runs on, and this window's own (panel-tabs.mjs fileHome). */
+  home: Home
+  own: Home
   artifacts: { title: string; versions?: Artifact[] }[]
   changes: { path: string; name: string; diffs: unknown[] }[]
   /** The chat's macros, for a preview's address as it is now. */
@@ -54,6 +57,8 @@ type Props = {
   showCards: () => void
 }
 
+// Where a tab's file is, kept from when it was opened; a tab kept from before that was is the chat's.
+const homeOf = (t: SideTab, { home, own }: { home: Home; own: Home }): Home => t.on === undefined ? home : t.on ? { on: t.on, name: t.name } : own
 const base = (path: string) => path.replace(/\/+$/, "").split(/[\\/]/).pop() || path
 const none = () => {}
 /** No spaces: aria-labelledby reads one as the next id. */
@@ -111,7 +116,7 @@ function TabView({ tab, ...p }: Props & { tab: SideTab }) {
       return tab.kind === "ref" ? <GithubOne {...p.github} number={tab.n!} close={none} /> : <GithubPulls chat={chat} pick={(n) => panelTabs.show(chat, refTab(n))} />
     }
     if (tab.kind === "tree") return <LiveFiles {...p.files} openAt={tab.at?.dir !== undefined ? tab.at as { dir: string; n: number } : null} onClose={none} onOpen={(name) => { panelTabs.show(chat, fileTab(name)); return true }} />
-    if (tab.kind === "file") return <ReplyFile name={tab.path!} line={tab.at?.line} n={tab.at?.n} host={p.files.host} phone={false} onClose={none} ask={p.files.ask} />
+    if (tab.kind === "file") return <ReplyFile name={tab.path!} line={tab.at?.line} n={tab.at?.n} host={p.files.host} phone={false} chat={chat} home={homeOf(tab, p)} onClose={none} ask={p.files.ask} />
     if (url) {
       // On a remote P9, or in another machine's browser, the address is not this computer's: here it would be another page, or none.
       const here = !p.files.host && ("p9" in window || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname))
@@ -151,7 +156,7 @@ export function SidePanel(props: Props) {
   React.useEffect(() => { tabAt(side.front)?.scrollIntoView({ block: "nearest", inline: "nearest" }) }, [side.front])
   React.useEffect(() => { if (side.front && panelTabs.takeFocus(side.front)) tabAt(side.front)?.focus() })
 
-  const unsaved = (t: SideTab) => t.kind === "file" && drafted("", t.path!)
+  const unsaved = (t: SideTab) => t.kind === "file" && drafted(placeOn(homeOf(t, props).on), t.path!)
   // keyed: closed from the keyboard, which goes on to the tab that comes to the front, or to the message box after the last.
   const close = (t: SideTab, keyed = false) => {
     if (unsaved(t)) { panelTabs.front(chat, t.id); return setAsking(t) }
@@ -170,7 +175,8 @@ export function SidePanel(props: Props) {
     if (t.kind === "artifact") return { text: t.name!, title: t.name!, icon: <ShapesIcon /> }
     if (t.kind === "preview") return { text: t.name!, title: t.path ? `${t.name}: ${t.path}` : t.name!, icon: <GlobeIcon /> }
     if (t.kind === "web") return { text: <bdi>{t.name}</bdi>, title: t.name!, icon: <GlobeIcon />, end: true } // a long site name is cut at its start: its end tells whose site it is
-    return { text: base(t.path!), title: t.kind === "change" ? `Changes to ${t.path}` : t.path!, icon: t.kind === "change" ? <DiffIcon /> : <FileTextIcon /> }
+    const at = t.kind === "file" ? homeOf(t, props) : null
+    return { text: base(t.path!), title: t.kind === "change" ? `Changes to ${t.path}` : t.path! + (at?.on ? " on " + at.name : ""), icon: t.kind === "change" ? <DiffIcon /> : <FileTextIcon /> }
   }
   const keys = (e: React.KeyboardEvent, t: SideTab) => {
     const i = side.tabs.indexOf(t), last = side.tabs.length - 1
@@ -222,7 +228,7 @@ export function SidePanel(props: Props) {
           <DialogDescription>{asking && base(asking.path!)} has changes that are not saved.</DialogDescription>
           <DialogFooter>
             <Button variant="outline" onClick={() => setAsking(null)}>Keep editing</Button>
-            <Button variant="destructive" onClick={() => { const t = asking!; setAsking(null); dropDraft("", t.path!); shut(t, false) }}>Discard and close</Button>
+            <Button variant="destructive" onClick={() => { const t = asking!; setAsking(null); dropDraft(placeOn(homeOf(t, props).on), t.path!); shut(t, false) }}>Discard and close</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
