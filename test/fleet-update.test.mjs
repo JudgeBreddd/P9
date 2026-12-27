@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createFleetUpdate } from '../apps/server/fleet-update.mjs';
 
 const NEW = { stable: '0.3.0', nightly: '0.4.0-beta.1' };
-// fails: what the engine ends with on this machine instead of the new version.
+// fails: what the engine ends with on this machine instead of the new version. known: the release files it read earlier.
 function fleet(specs, time = { now: 1_000_000 }) {
   const all = {}, log = [], released = new Set(['0.3.0', '0.4.0-beta.1']);
   const make = (id) => {
@@ -15,8 +15,8 @@ function fleet(specs, time = { now: 1_000_000 }) {
       links: () => Object.keys(all).filter((k) => k !== id).map((k) => ({ machineId: k, name: k, origin: 'https://' + k })),
       ask: async (to, body) => (!all[to].on ? { status: 503, body: { error: 'peer-unreachable' } } : all[to].old ? { status: 401, body: { error: 'login-required' } }
         : (({ status, ...rest }) => ({ status, body: rest }))(all[to].update.answer(structuredClone(body)))),
-      spread: () => m.sync(), newest: async () => NEW, published: async (v) => { time.asked = (time.asked ?? 0) + 1; return time.offline ? null : released.has(v); },
-      engine: { quiet: () => !m.window, state: (v) => (m.doing?.version === v ? m.doing.state : null),
+      spread: () => m.sync(), newest: async () => NEW, published: async (v) => { time.asked = (time.asked ?? 0) + 1; if (m.known) m.known = time.files; return time.offline ? null : released.has(v); }, files: (v) => (m.known ?? time.files)?.[v] ?? null,
+      engine: { quiet: () => !m.window, file: () => m.file ?? null, drop: () => { m.doing = null; }, state: (v) => (m.doing?.version === v ? m.doing.state : null),
         start: async (v, pressed) => {
           log.push(id + ' ' + v + (pressed ? ' pressed' : '')); m.starts++;
           if (m.busy) return { error: 'update-running' };
@@ -157,4 +157,90 @@ test('a link can approve a published release and nothing more', async () => {
   b.update.receive({ rows: [row({ stable: '0.1.0', at: 6 })] }, 'a'); await settle(); assert.equal(b.starts, 0, 'never an older one');
   b.update.receive({ here: { p9: { state: '<img>', version: 'x' }, claude: { state: 'failed', error: 'No Such/Code', version: '2.0.0', extra: 1 } } }, 'a');
   assert.deepEqual(b.update.view().machines[1].products, { claude: { state: 'failed', version: '2.0.0', behind: false } });
+});
+
+// The release's own files say which machines it is for.
+const NO_MAC = ['windows-x64', 'windows-arm64', 'linux-x64'], ONE_CHIP = [...NO_MAC, 'mac-arm64'];
+const files = (stable, nightly = null) => ({ now: 1_000_000, files: { '0.3.0': stable, '0.4.0-beta.1': nightly } });
+const seen = (m, id) => { const { behind, none } = m.update.view({ p9: NEW }).machines.find((x) => x.id === id).products.p9; return { behind, none }; };
+
+test('a release with no Mac file: a Mac is not started, not counted, never first, and the others go on', async () => {
+  const { all: { a, b, c, d }, log, settle } = fleet({ a: { file: 'none' }, b: { window: true, file: 'mac-arm64' }, c: { window: true, file: 'windows-x64' }, d: { file: 'none' } }, files(NO_MAC));
+  await a.update.refresh();
+  assert.deepEqual(seen(a, 'b'), { behind: false, none: { version: '0.3.0', other: false } });
+  assert.deepEqual([seen(a, 'a').behind, seen(a, 'c').behind, seen(a, 'd').behind], [true, true, true], 'a checkout builds itself and needs no file');
+  await a.update.start('p9'); await settle(); assert.deepEqual(log, ['d 0.3.0']);
+  d.finish(); await settle(); c.finish(); await settle(); a.finish(); await settle();
+  assert.deepEqual(log, ['d 0.3.0', 'c 0.3.0', 'a 0.3.0 pressed']);
+  assert.equal(a.update.view().press.phase, 'done'); assert.equal(stateOf(b, 'b'), 'current'); assert.equal(b.update.busy(), false, 'it does not keep asking GitHub');
+});
+
+test('a release with one Mac chip is for that chip only', async () => {
+  const { all: { a, b, c }, log, settle } = fleet({ a: { file: 'none' }, b: { window: true, file: 'mac-x64' }, c: { window: true, file: 'mac-arm64' } }, files(ONE_CHIP));
+  await a.update.refresh();
+  assert.deepEqual(seen(a, 'b'), { behind: false, none: { version: '0.3.0', other: true } }); assert.equal(seen(a, 'c').behind, true);
+  await a.update.start('p9'); await settle(); assert.deepEqual(log, ['c 0.3.0']); assert.ok(b);
+});
+
+test('a Mac as the only other machine: this one updates, and the Mac gets the next release that has its file', async () => {
+  const time = files(NO_MAC), { all: { a, b }, log, settle } = fleet({ a: { file: 'none' }, b: { window: true, file: 'mac-arm64', nightly: true } }, time);
+  time.files['0.4.0-beta.1'] = NO_MAC;
+  await a.update.start('p9'); await settle(); assert.deepEqual(log, ['a 0.3.0 pressed']); a.finish(); await settle();
+  assert.equal(a.update.view().press.phase, 'done'); assert.equal(b.starts, 0);
+  time.files['0.4.0-beta.1'] = ONE_CHIP; await a.update.refresh();
+  assert.deepEqual(seen(a, 'b'), { behind: true, none: undefined });
+  await a.update.start('p9'); await settle(); assert.equal(log.at(-1), 'b 0.4.0-beta.1');
+});
+
+test('a file added to a release later is found at the next press, with one more look at GitHub', async () => {
+  const time = files(ONE_CHIP), { all: { a, b, c }, settle } = fleet({ a: { file: 'none' }, b: { file: 'mac-arm64', known: { '0.3.0': NO_MAC } }, c: { file: 'mac-x64', version: '0.3.0' } }, time);
+  await a.update.start('p9'); await settle(); assert.equal(b.starts, 1); assert.ok(c);
+  const still = files(NO_MAC), two = fleet({ a: { file: 'none' }, b: { file: 'mac-arm64', known: { '0.3.0': NO_MAC } } }, still);
+  two.all.b.update.receive({ rows: [{ product: 'p9', stable: '0.3.0', nightly: null, at: 5, by: 'a' }] }, 'a'); await two.settle();
+  assert.equal(still.asked, 1, 'asked once for an approval'); assert.equal(two.all.b.update.busy(), false); assert.equal(two.all.b.starts, 0);
+});
+
+test('pressed on a Mac with no file: the others update and the Mac has nothing to do', async () => {
+  const { all: { a, b }, log, settle } = fleet({ a: { file: 'mac-arm64' }, b: { file: 'none' } }, files(NO_MAC));
+  await a.update.start('p9'); await settle(); b.finish(); await settle();
+  assert.deepEqual(log, ['b 0.3.0']); assert.equal(a.update.view().press.phase, 'done');
+});
+
+test('a question already open for an older version ends when the newer one has no file here', async () => {
+  const time = files(ONE_CHIP), { all: { a, b }, settle } = fleet({ a: { file: 'none' }, b: { window: true, file: 'mac-arm64' } }, time);
+  await a.update.start('p9'); await settle(); b.doing.state = { state: 'later' };
+  time.files['0.3.0'] = NO_MAC; await settle(); assert.equal(b.doing, null); assert.equal(stateOf(b, 'b'), 'current');
+});
+
+test('a first machine that finds no file for it proves nothing: another goes first', async () => {
+  const time = files(NO_MAC), { all: { a, b, c }, log, settle } = fleet({ a: { file: 'none' }, b: { file: 'mac-arm64' }, c: { window: true, file: 'windows-x64' } }, time);
+  time.files = {}; await a.update.start('p9'); await settle(1); // GitHub's files are not known where it was pressed
+  time.files = { '0.3.0': NO_MAC }; b.doing = null; await settle();
+  assert.equal(log.at(-1), 'c 0.3.0'); assert.equal(a.update.view().press.phase, 'first'); assert.equal(a.starts, 0);
+});
+
+test('files GitHub did not name are unknown, not missing', async () => {
+  const { all: { a, b }, log, settle } = fleet({ a: {}, b: { file: 'mac-arm64' } }, files(null));
+  await a.update.refresh(); assert.deepEqual(seen(a, 'b'), { behind: true, none: undefined });
+  await a.update.start('p9'); await settle(); assert.deepEqual(log, ['b 0.3.0']);
+});
+
+test('a first machine whose download fails stops the rest; one on an older P9 is passed over only where the release lacks files', async () => {
+  const run = async (b, kinds, error = 'download-failed') => {
+    const f = fleet({ a: { file: 'none' }, b: { window: true, ...b }, c: { window: true } }, files(kinds)), { all } = f;
+    await all.a.update.start('p9'); await f.settle(); assert.deepEqual(f.log, ['b 0.3.0']);
+    all.b.doing.state = { state: 'failed', error }; await f.settle();
+    return { press: all.a.update.view().press, c: all.c.starts };
+  };
+  const ALL = [...ONE_CHIP, 'mac-x64'];
+  assert.deepEqual(await run({ file: 'windows-x64' }, NO_MAC), { press: { phase: 'stopped', first: 'b', error: 'download-failed', state: 'failed' }, c: 0 });
+  assert.equal((await run({}, ALL)).press.phase, 'stopped');
+  assert.equal((await run({}, null)).press.phase, 'stopped');
+  assert.equal((await run({}, NO_MAC, 'install-not-finished')).press.phase, 'stopped');
+  for (const error of ['download-failed', 'not-offered']) assert.deepEqual(await run({}, NO_MAC, error), { press: { phase: 'first', first: 'c' }, c: 1 });
+});
+
+test('a machine that says which file it needs goes first before one whose P9 cannot say', async () => {
+  const { all: { a }, log, settle } = fleet({ a: { file: 'none' }, b: { window: true }, c: { window: true, file: 'windows-x64' } }, files(NO_MAC));
+  await a.update.start('p9'); await settle(); assert.deepEqual(log, ['c 0.3.0']);
 });

@@ -470,6 +470,10 @@ enrollment mutation; a missing or different Origin is 403.
     changes or commits of its own is skipped.
   - **A bad release.** One other machine updates first, and the rest start only when it answers on the new version. If it fails
     or goes back, no other machine is touched. The first machine only shows that P9 starts and answers there.
+  - **A release without a file for some machines.** Machines also tell each other which release file they install (system and
+    chip, such as `mac-arm64`; `none` for a source checkout). Where GitHub's own list of the release's files lacks it, that
+    machine asks nothing, downloads nothing and is not counted as the first. When GitHub does not say, it goes on as before.
+    One whose P9 is too old to say it goes last, and is passed over when it finds nothing to install and that release lacks a file for some system or chip.
   - Only a machine's own window or a phone signed in to it can press Update; a window signed in through a linked machine is
     refused. The request itself needs the link's token, and one that carries `Origin` (a web page) is refused.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
