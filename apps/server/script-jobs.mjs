@@ -136,13 +136,15 @@ export function createScriptJobs({ chat, macros, schedules }) {
       const { was, ...rest } = script, from = script.by && chat.info(script.by);
       return { ...job, script: { ...rest, ...(was.args?.length && { labels: labels(was.args) }), ...(from && { byTitle: from.title }) }, last: macros?.jobs.last(job.id) ?? null };
     },
-    // Its runs, and the macro as approved beside the macro as it is now: ask names why it waits for the user's approval.
+    // Its runs, and the macro as approved beside the macro as it is now: ask names why it waits for the user's approval. A job
+    // paused for one still asks when the macro could run by now (Unrestricted again, or the user saved it): nothing else resumes it.
     async detail(id) {
       const row = schedules().row(id);
       if (!row?.script) return refuse('schedule-not-found');
       if (!macros) return refuse('macros-unavailable');
       const st = JSON.parse(row.script), macro = await find(st.project, st.macro, st.rev);
-      const ask = macro.error ?? (macro.kind !== 'command' ? 'prompt-macro' : refusal(st, macro, macro.trusted) ?? (misfit(st, macro) ? 'inputs' : null));
+      const asked = row.paused && row.fail && JSON.parse(row.fail).key, waiting = ['macro-changed', 'not-approved'].includes(asked) ? asked : null;
+      const ask = macro.error ?? (macro.kind !== 'command' ? 'prompt-macro' : refusal(st, macro, macro.trusted) ?? (misfit(st, macro) ? 'inputs' : waiting));
       return { runs: macros.jobs.runs(id), was: st.was, now: macro.error || macro.kind !== 'command' ? null : { ...kept(macro), rev: macro.rev }, ...(ask && { ask, words: WORDS[ask] ?? ask }) };
     },
     stop: async (id) => {

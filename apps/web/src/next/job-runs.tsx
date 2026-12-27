@@ -3,7 +3,8 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { LIVE, changedLines, helpText, named, seen, tookFor, upper, waits, wentHow, when } from "../schedule-rules.mjs"
-import { ORDER, OutsideNote, type Job, type Run } from "./jobs"
+import { OutsideNote, type Job, type Run } from "./jobs"
+import { ORDER } from "./macro-form"
 
 type Answer = { status?: number; body?: any }
 type Kept = { name: string; command: string; args?: unknown[] }

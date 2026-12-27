@@ -20,6 +20,9 @@ import { RUN_LABEL } from "../macro-words.mjs"
 import { seen } from "../schedule-rules.mjs"
 import { onMac } from "./keys.mjs"
 
+// Text an approval covers is drawn in the order it is written: right-to-left letters would swap two names on a line. Not inherited by a block inside.
+export const ORDER = "[direction:ltr] [unicode-bidi:bidi-override]"
+
 export type Macro = { id: string; rev: string; name: string; kind: "command" | "prompt"; command?: string; text?: string; icon?: string; key?: string; url?: string; args?: unknown[]; settle?: boolean; openPreview?: boolean }
 export type MacroProject = { id: string; name: string; macros: Macro[] }
 export type MacroAnswer = { status: number; body?: any }
@@ -213,11 +216,11 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
 export function ArgFields({ args, vals, set, focus }: { args: MacroArg[]; vals: string[]; set: (i: number, v: string) => void; focus?: boolean }) {
   return args.map((a, i) => (
     <div key={i} className="flex flex-col gap-1 text-sm">
-      {seen(typeof a === "string" ? a : a.label)}
+      <span className={ORDER}>{seen(typeof a === "string" ? a : a.label)}</span>
       {typeof a === "string"
         ? <Input name={"i" + i} aria-label={a} maxLength={1000} autoComplete="off" spellCheck={false} autoFocus={focus && i === 0} value={vals[i] ?? ""} onChange={(e) => set(i, e.target.value)} />
         : <ToggleGroup aria-label={a.label} data-input={i} size="sm" variant="outline" className="flex-wrap" value={[vals[i] ?? ""]} onValueChange={(v: string[]) => v[0] && set(i, v[0])}>
-            {a.choices.map((c) => <ToggleGroupItem key={c} value={c}>{seen(c)}</ToggleGroupItem>)}
+            {a.choices.map((c) => <ToggleGroupItem key={c} value={c}><span className={ORDER}>{seen(c)}</span></ToggleGroupItem>)}
           </ToggleGroup>}
     </div>
   ))

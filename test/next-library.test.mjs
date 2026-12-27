@@ -349,6 +349,7 @@ for (const phone of [false, true]) test(`/next Library: a macro job shows its ru
     const x = (i) => { const r = document.createRange(); r.setStart(el.firstChild, i); r.setEnd(el.firstChild, i + 1); return r.getBoundingClientRect().left; }, right = x(0) < x(1) && x(1) < x(3);
     el.remove(); return right;
   }))]), [true]);
+  assert.equal(await opened.getByText('/w, a week', { exact: true }).evaluate((el) => getComputedStyle(el).unicodeBidi), 'bidi-override');
   await okay.scrollIntoViewIfNeeded(); await o.fits(); await o.shot('review'); w.asked.length = 0;
   w.detail[EDITED] = { ...w.detail[EDITED], was: w.detail[EDITED].now, ask: undefined };
   assert.equal(await opened.getByText(/^Macro changed/).count(), 0, 'the opened row says it twice');
@@ -371,6 +372,9 @@ for (const phone of [false, true]) test(`/next Library: a command macro is put o
   await press(add); await form.getByRole('alert').getByText('Fill in what the macro asks for.').waitFor();
   await form.locator('input[name="i0"]').fill('/w/garden'); await press(form.getByRole('button', { name: 'a month' }));
   await form.locator('input[name="time"]').fill('05:45'); await press(form.getByRole('button', { name: 'Sat' })); await form.locator('input[name="stop"]').fill('10');
+  // The names a job is set up with are drawn in the order they are written.
+  const bidi = (at, words) => at.getByText(words, { exact: true }).last().evaluate((el) => getComputedStyle(el).unicodeBidi);
+  assert.deepEqual([await bidi(form, 'Folder'), await bidi(form, 'a month'), await bidi(form, 'Back up a bed')], Array(3).fill('bidi-override'));
   assert.ok(await form.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'the form is cut off'); await o.shot('form');
   await press(add); await form.waitFor({ state: 'detached' });
   assert.deepEqual(saved(), { clock: { time: '05:45', days: [1, 2, 3, 4, 5, 6] }, script: { project: GARDEN, macro: ASKS, rev: 'r1', inputs: ['/w/garden', 'a month'], minutes: 10 } });

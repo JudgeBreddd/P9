@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { CLOCK, DAYS, EVERY, EVERY_MAX, REPEATS, STOP_AFTER, STOP_MAX, TEXT_MAX, jobBody, local, repeatOf, seen, waits } from "../schedule-rules.mjs"
 import { outsideFiles } from "../../../../packages/protocol/index.mjs"
-import { ArgFields, type Macro, type MacroArg } from "./macro-form"
+import { ArgFields, ORDER, type Macro, type MacroArg } from "./macro-form"
 import { Pick } from "./settings"
 import { modes, LOOSE } from "../helpers.mjs"
 import { defaultMode } from "../security.mjs"
@@ -31,8 +31,6 @@ const effortOf = (a: string) => ((lastPickers as Record<string, any[]>)[a] ?? []
 const defaults = (a: string) => { const m = (listMark as Record<string, any>)[a], e = effortOf(a)
   return { model: m?.model ?? "", effort: (e && m?.pickers?.[e.id]) ?? "", mode: defaultMode(a) || "" } }
 
-// Text an approval covers is drawn in the order it is written: right-to-left letters would swap two names on a line. Not inherited by a block inside.
-export const ORDER = "[direction:ltr] [unicode-bidi:bidi-override]"
 // Why a script that runs other files is named in the form and where it is approved: P9 compares only the macro.
 export function OutsideNote({ command }: { command: string }) {
   const files = outsideFiles(command)
@@ -115,7 +113,7 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
               </div>
               {runs && <>
                 <div className="flex items-center justify-between gap-2 text-sm"><span>Macro</span>
-                  {list?.length ? <Pick label="Macro" value={want} off={false} change={change(setWant)} choices={[...(picked ? [] : [[want, "Pick one"] as [string, string]]), ...list.map((m) => [m.id, seen(m.name)] as [string, string])]} />
+                  {list?.length ? <Pick label="Macro" value={want} off={false} change={change(setWant)} choices={[...(picked ? [] : [[want, "Pick one"] as [string, React.ReactNode]]), ...list.map((m) => [m.id, <span className={ORDER}>{seen(m.name)}</span>] as [string, React.ReactNode])]} />
                     : <span className="text-xs text-muted-foreground">{read?.of !== proj ? "Reading…" : read.bad ?? "No command macros in this project yet. Add one first."}</span>}
                 </div>
                 {picked && <>

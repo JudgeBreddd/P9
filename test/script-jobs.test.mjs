@@ -142,6 +142,7 @@ test('a run still going when its macro stops fitting keeps its Stop, and however
   for (let i = 0; LIVE.includes(s.of(id).last.state) || s.runs(id).some((r) => LIVE.includes(r.state)); i += 1) { assert.ok(i < 100, 'it never ended'); await s.macros.tick(); await wait(100); }
   assert.ok(s.runs(id).some((r) => r.state === 'exited' && r.tail === 'begun'));
   assert.deepEqual([s.of(id).paused, s.of(id).fail?.key], [true, 'inputs'], 'a run that ended well took the question away');
+  assert.equal(s.of(id).last.state, 'exited', 'a time that could not start hides how the run went, which ended later');
 });
 
 test('a run is kept with its output however many times since could not start', async (t) => {
@@ -231,6 +232,17 @@ test('Unrestricted runs a changed macro and an agent\'s own job, and approves ne
   assert.match(await s.due(id), /^not sent: macro-changed/);
   assert.match(await s.due(theirs), /^not sent: not-approved/);
   assert.deepEqual([s.of(id).paused, s.of(theirs).paused], [true, true]);
+  // Both wait for an answer, so both still ask when the macro could run by now: in Unrestricted again, or saved by the user.
+  const asks = async () => [(await s.jobs.detail(id)).ask, (await s.jobs.detail(theirs)).ask];
+  s.loose = true;
+  assert.deepEqual(await asks(), ['macro-changed', 'not-approved']);
+  s.loose = false; await s.macro({ command: 'echo three >> ran' }, m.id);
+  assert.deepEqual(await asks(), ['macro-changed', 'not-approved']);
+  await s.macro({ command: 'echo three >> ran', args: ['Where'] }, m.id);
+  assert.equal((s.loose = true, await asks())[0], 'inputs', 'what it needs filled in comes before the approval');
+  s.loose = false; await s.macro({ command: 'echo three >> ran' }, m.id);
+  s.schedules.save('jobs:', { id, paused: false });
+  assert.equal((await s.jobs.detail(id)).ask, undefined, 'a job that is going asks for nothing');
 });
 
 test('a deleted macro, other inputs, a prompt macro and a lost folder say why; P9 stopping only puts the run off; removed, its runs go', async (t) => {

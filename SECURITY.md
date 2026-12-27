@@ -2611,6 +2611,8 @@ stop; what differs is below (`apps/server/script-jobs.mjs`).
   the `rev` that was shown; one changed again meanwhile is refused (`macro-changed`). It goes through `POST /jobs`, on
   the desktop's own sign-in or a paired phone's session, CSRF and op ledger. No agent tool reaches that route, and no
   tool gives this approval: an agent's `schedule_macro` asks the user in its chat, with the macro as it is then.
+  Saving the job's Edit form approves too, even when only the time was changed: the form shows the script as it is, says when it
+  is not the approved one, and goes by the same route with the same `rev` check.
 - **Agents.** `schedule_macro` sets a job up, changes one or resumes one, for a macro of the calling chat's project
   only, and only a job that chat set. Each of the three asks the user first with the whole macro, its inputs, the times, the folder and
   the time limit, quoted as in `run_macro`; one too long to show is refused. After the answer the job, the project, the folder and

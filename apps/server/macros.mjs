@@ -595,7 +595,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
         trim('job:' + id);
       },
       runs: (id) => db.prepare('SELECT * FROM macro_runs WHERE chat = ? ORDER BY started DESC, rowid DESC').all('job:' + id).map(view),
-      last: (id) => { const row = db.prepare('SELECT id, state, why, code, started, ended, due FROM macro_runs WHERE chat = ? AND state <> \'skipped\' ORDER BY state IN (\'starting\', \'running\', \'ending\') DESC, started DESC, rowid DESC LIMIT 1').get('job:' + id); return row ?? null; },
+      last: (id) => { const row = db.prepare('SELECT id, state, why, code, started, ended, due FROM macro_runs WHERE chat = ? AND state <> \'skipped\' ORDER BY ended IS NULL DESC, ended DESC, rowid DESC LIMIT 1').get('job:' + id); return row ?? null; },
       stop: async (id) => {
         const live = liveRows().find((row) => row.chat === 'job:' + id);
         return live ? stop(live.chat, live.macro, live.id) : { status: 200, run: null };
