@@ -78,8 +78,8 @@ const png = (w, h) => {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 };
 // The notes instructions sent as a message, and P9's reminders about them, are not the message: notes.log, when it exists, gets each.
-const squeezing = new Map(); // session compacting between turns ("compactheld") -> what ends the prompt that arrived meanwhile
 const KEPT = ["[P9: about this chat's notes file, not from the user.]", "[P9: this chat's context is about ", '[P9: this chat was just compacted.', '[P9: the user has sent ', "[P9: this chat's notes file is over "];
+const squeezing = new Map(); // session compacting between turns ("compactheld") -> what ends the prompt that arrived meanwhile
 // The project's page, the router, what changed in them and the learned rules (project-pages.mjs): pages.log, the same way.
 // The instructions of the project and of every chat go there too, but stay part of the message.
 const PAGES = ['[P9: the page of this project,', "[P9: the user's projects,", '[P9: decided in another chat', '[P9: how the user likes', '[P9: the earlier list of how'], TOLD = [...PAGES, '[P9: this chat is in the project', '[P9: for this chat.', '[P9: the instructions sent for this chat'];
@@ -756,7 +756,8 @@ const connection = acp.connectAgent(stream, {
     }
     if (squeezing.has(sessionId)) {
       await new Promise((resolve) => squeezing.set(sessionId, resolve));
-      if (!text.includes('nothing after')) setTimeout(async () => {
+      if (text.includes('dies after')) setTimeout(() => process.exit(3), 1000);
+      else if (!text.includes('nothing after')) setTimeout(async () => {
         const mark = (update) => connection.sessionUpdate({ sessionId, update: { asyncTaskId: 'held-run', ...update } });
         await mark({ sessionUpdate: 'async_task_spawned', taskType: 'turn' });
         await say('did what came during the compaction');

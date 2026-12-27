@@ -112,4 +112,34 @@ test('a message that arrives during a compaction: no empty end line, the work af
   await tool('send_chat', { chat, text: 'nothing after' });
   await until(async () => await turnEnds() === had + 3, 30000).catch(async () => assert.fail('no end after the quiet time: ' + JSON.stringify((await events(instance, chat)).slice(-14).map((e) => [e.at, e.type, e.data?.sessionUpdate ?? e.data?.stopReason ?? e.data?.text, e.data?.status, e.data?.unprompted]))));
   assert.equal((await tool('wait_chat', { chat, timeoutMs: 0 })).state, 'idle');
+  await until(async () => (await told(instance, lead)).length > 1, 20000);
+});
+
+// A worker whose message came during its compaction, once that message's own empty end has passed.
+async function resuming(t, text) {
+  const { instance, lead, tool } = await start(t, { P9_UNPROMPTED_QUIET_MS: '4000' });
+  const { chat } = await tool('open_chat', { text: 'compactheld', title: 'Kid' });
+  assert.equal((await call(instance, `/chat/${chat}/askable`, 'POST', { on: true })).status, 200);
+  await until(async () => (await events(instance, chat)).some((e) => e.data?.title === 'Compact conversation'), 20000);
+  await tool('send_chat', { chat, text });
+  await until(async () => (await events(instance, chat)).filter((e) => e.type === 'turn-end').length === 2, 20000);
+  return { instance, lead, tool, chat };
+}
+
+test('a question during the work after a compaction: it is answered, and the work still gives its one end line', { timeout: 120000 }, async (t) => {
+  const { instance, lead, tool, chat } = await resuming(t, 'go on');
+  const got = await tool('ask_chat', { chat, text: 'which one' });
+  assert.match(String(got.reply), /which one/, JSON.stringify(got));
+  assert.ok(!(await events(instance, chat)).some((e) => e.type === 'user' && e.data.ask), 'the question cut into the work');
+  await until(async () => (await told(instance, lead)).length, 30000);
+  await pause(4000);
+  assert.deepEqual(await told(instance, lead), ['[p9] Kid ended its turn: did what came during the compaction']);
+});
+
+test('an agent that dies in the work after a compaction: its lead is told', { timeout: 120000 }, async (t) => {
+  const { instance, lead } = await resuming(t, 'dies after');
+  await until(async () => (await told(instance, lead)).length, 20000);
+  const lines = await told(instance, lead);
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.match(lines[0], /^\[p9\] Kid (failed|stopped)/);
 });
