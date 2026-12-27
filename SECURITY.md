@@ -464,26 +464,27 @@ enrollment mutation; a missing or different Origin is 403.
     approval ends if that machine is unlinked before the link is made. A window signed in through
     a linked machine still only looks.
   - **Remove from my machines** unlinks a machine here and tells the others, which unlink it too. A machine that is off does so at
-    its next sync. Each removal raises a number for that machine id, and a link or introduction made under a lower number is
-    refused or ended, however late it arrives; no two clocks are compared. Any linked machine can remove another from all of them.
-    The one it was pressed on keeps at it with each of the others until that one no longer lists the removed machine.
-    An approval given meanwhile that leaves that machine out can end once by this: approve again.
-    An approval raises no number. It adds the machines its card names to the ones the machine that was asked and the new one
-    hold for each of them. Between two of those, a link older than the removal goes on, at Delegated tasks at most; with any
+    its next sync. Each removal is a random mark, kept per machine id, and machines pass the marks they hold on to each other. A
+    mark a machine does not know is a new removal: it ends the link there, however late it arrives; no two clocks are compared.
+    An introduction names the marks its introducer knows, and is refused where another one is known. Any linked machine can
+    remove another from all of them. The one it was pressed on keeps at it with each of the others until that one no longer lists
+    the removed machine. An approval given meanwhile that leaves that machine out can end once by this: approve again.
+    An approval adds the machines its card names to the marks the machine that was asked and the new one hold for each of them.
+    Between two of those, a link older than the removal goes on, at Delegated tasks at most; with any
     other machine it ends. A link made since the removal is left as it is, its level too. A removal of one of its machines, pressed before the new
     machine has finished, on either of the two, ends the approval: ask and approve again. One pressed later, or on a machine that was off and had not
     heard of the approval, wins again. A linked machine that was taken over can send such names too, and so keep a removed
-    machine linked on another until it is removed again on a machine that still lists it: remove the one that was taken over first.
-    Two machines that link for the first time take each other's numbers, so a later removal on either side goes above them and an
-    older introduction is refused. A removal from before that ends no link on either side, nor on a machine linked with one of
-    them. Two that were linked before are no strangers: when they link again, a removal pressed meanwhile on either counts on the
-    other too. Each number carries a random mark of the press that made it. A machine that hears a removal with a number it
-    holds already for another one goes above it and tells the rest; that can end a link approved meanwhile once: approve again.
+    machine linked on another, also through later removals: remove the one that was taken over first.
+    Two machines that link for the first time tell each other the marks they hold. Those are from before that link: they are noted, end no
+    link on either side and are not passed on, and count only once another machine tells of them. So a removal that reaches a machine
+    late can end a link approved after it, where its approval did not know of that removal: approve again. Two that were linked before are no strangers: when they
+    link again, a removal pressed meanwhile on either counts on the other too. Only a removal of either of these two is older than that approval.
     When the new machine stops at the last step, because one of
     the approval's machines was removed meanwhile, it tells the machine that was asked, which ends its half of the link.
-    A sync carries at most 64 removals: first those the other machine has not acted on yet, then those of machines linked here,
-    the newest first. A machine can tell of at most
-    16 that were never linked here, and can raise a number no higher than this machine's clock in seconds, so it can't push one that is still owed off the list.
+    A machine keeps the newest 8 marks of each machine, and one with an order far above its own clock is ignored, so made-up ones can't
+    fill that for good. A removal pushed out before the others heard of it is pressed again by itself.
+    A sync carries at most 64 removed machines: first those the other machine has not acted on yet, then those of machines linked here,
+    the newest first. A machine can tell of at most 16 that were never linked here, so it can't push one that is still owed off the list.
     A linked machine with a P9 from before this ignores removals and stays linked with the removed one until it is unlinked
     there; the Remove window names it once the two have synced since P9 started.
     Removing a machine offers to remove the ones it added, not ticked at first.

@@ -62,10 +62,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       created INTEGER NOT NULL,
       approved INTEGER);`);
   if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'level')) db.exec("ALTER TABLE machine_links ADD COLUMN level TEXT NOT NULL DEFAULT 'tasks'");
-  // Who introduced the machine (link-group.mjs), and the removal number its link was made under. declined: unlinked on
-  // purpose from here alone, which only a newer approval undoes. marks: the same, as that
-  // machine last said of its own.
-  if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'introduced_by')) db.exec('ALTER TABLE machine_links ADD COLUMN introduced_by TEXT; ALTER TABLE machine_links ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0; ALTER TABLE machine_links ADD COLUMN declined TEXT');
+  // Who introduced the machine (link-group.mjs). declined: unlinked on purpose from here
+  // alone, which only a newer approval undoes. marks: the same, as that machine last said of its own.
+  if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'introduced_by')) db.exec('ALTER TABLE machine_links ADD COLUMN introduced_by TEXT; ALTER TABLE machine_links ADD COLUMN declined TEXT');
   if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'marks')) db.exec('ALTER TABLE machine_links ADD COLUMN marks TEXT');
   // members: the asking machine's own links. joins: the machines the user approved it for, or the introduction it came with.
   // via: the linked machine the user approved it on.
@@ -194,16 +193,16 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     return [...outboundPending].filter(([, v]) => v.allowed?.() && !v.result && !isLinkActive(v.peerMachineId));
   };
 
-  // What the other machine removed before this link. Two that were linked before are no strangers: what either removed meanwhile
-  // counts, and comes whole with their first sync. Only a removal of this machine itself is older than the approval that links it again.
+  // What the other machine knows was removed before this link. Two that were linked before are no strangers: what either removed
+  // meanwhile counts, and comes with their first sync. Only removals of these two are older than the approval that links them again.
   function learnBefore(from, removed) {
     const again = db.prepare('SELECT 1 FROM machine_links WHERE machine_id = ?').get(from), all = Array.isArray(removed) ? removed : [];
-    return group.learn(from, again ? all.filter((r) => r?.id === machine.read().id) : all, true);
+    group.learn(from, again ? all.filter((r) => [from, machine.read().id].includes(r?.id)) : all, true);
   }
 
   function upsertLink({ machineId, name, origin, outboundToken, inboundHash, intro = null }) {
-    if (intro) group.raise(machineId, intro.epoch, intro.by);
-    const t = now(), epoch = group.epoch(machineId);
+    group.cover(machineId);
+    const t = now();
     const existing = db.prepare('SELECT * FROM machine_links WHERE machine_id = ?').get(machineId);
     if (existing) {
       db.prepare(`UPDATE machine_links SET name = ?, origin = ?, outbound_token = ?, inbound_hash = ?, state = 'active', updated = ?,
@@ -216,7 +215,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     // An introduced machine starts at what the introducer said, Read or Delegated tasks, never above what it had here, and at
     // Read when the introducer itself is kept at Read here: one machine can't bring in another that may do more than it may.
     const level = intro && [intro.level, api.levelOf(intro.by)].includes('read') ? 'read' : null;
-    db.prepare(`UPDATE machine_links SET introduced_by = ?, epoch = ?, declined = NULL, level = CASE ? WHEN 'read' THEN 'read' ELSE level END WHERE machine_id = ?`).run(intro?.by ?? null, epoch, level, machineId);
+    db.prepare(`UPDATE machine_links SET introduced_by = ?, declined = NULL, level = CASE ? WHEN 'read' THEN 'read' ELSE level END WHERE machine_id = ?`).run(intro?.by ?? null, level, machineId);
     fleet?.linked(machineId);
     return db.prepare('SELECT machine_id AS machineId, name, origin, state, created, updated FROM machine_links WHERE machine_id = ?').get(machineId);
   }
@@ -356,7 +355,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       }
       const self = machine.read(), id = randomUUID(), code = String(randomInt(0, 1e6)).padStart(6, '0'), t = now();
       db.prepare("INSERT INTO link_requests (id, machine_id, name, origin, code, claim_hash, state, created, approved, members, joins) VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, 'introduced')").run(
-        id, machineId, name.trim(), kept.origin, code, claimHash, t, t, JSON.stringify({ by: kept.by, level: kept.level, epoch: kept.epoch }));
+        id, machineId, name.trim(), kept.origin, code, claimHash, t, t, JSON.stringify({ by: kept.by, level: kept.level }));
       return { status: 201, requestId: id, code, name: self.name, machineId: self.id };
     },
 
@@ -383,7 +382,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       // A request that was waiting before this machine's link went active must not replace the link's tokens and origin.
       if (isLinkActive(row.machine_id)) return { status: 409, error: 'already-linked' };
       const intro = row.joins === 'introduced' ? JSON.parse(row.members) : null, broughtBy = intro?.by ?? row.via;
-      // A removal pressed since the approval beats it. An introduction has its own number for that, below.
+      // A removal pressed since the approval beats it.
       if (!intro && group.removedSince([machine.read().id, row.machine_id, ...JSON.parse(row.joins ?? '[]')], row.approved)) return over();
       if (broughtBy && group.crowded(row.machine_id, broughtBy)) return { status: 404, error: 'unknown-request' };
       let outboundToken = null;
@@ -397,9 +396,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         return { status: 403, error: 'approval-required' };
       }
       // Removed, or its introducer unlinked, between the request and this: nothing is linked.
-      if (intro && (!isLinkActive(intro.by) || intro.epoch < group.epoch(row.machine_id))) return { status: 404, error: 'unknown-request' };
+      if (intro && (!isLinkActive(intro.by) || group.removedSince([row.machine_id], row.approved))) return { status: 404, error: 'unknown-request' };
       const tokenForRequester = randomBytes(32).toString('base64url');
-      const news = learnBefore(row.machine_id, (Array.isArray(body.removed) ? body.removed : []).filter((r) => r?.id !== row.machine_id));
+      learnBefore(row.machine_id, body.removed);
       upsertLink({
         machineId: row.machine_id,
         name: row.name,
@@ -407,10 +406,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         outboundToken,
         inboundHash: hash(tokenForRequester),
         // Approved on a linked machine: that one brought it in, so it may do no more here than that one may.
-        intro: intro ?? (row.via ? { by: row.via, epoch: 0 } : null),
+        intro: intro ?? (row.via ? { by: row.via } : null),
       });
       if (intro) { record('linked', row.machine_id, 'link:' + intro.by); group.poke([intro.by]); } // its introducer hears that it is done
-      if (news) group.poke(api.listPeers().map((l) => l.machineId));
       const told = intro ? null : group.approved(row.machine_id, row.joins ? JSON.parse(row.joins) : [], row.members ? JSON.parse(row.members) : []);
       const self = machine.read();
       return {
@@ -420,7 +418,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         origin: remote?.origin ?? null,
         tokenForPeer: tokenForRequester,
         devices: auth ? auth.exportDevices() : [],
-        removed: group.removals(row.machine_id),
+        removed: group.removals(row.machine_id, true),
         ...(told ? { group: told } : {}),
       };
     },
@@ -577,7 +575,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       const res = await peerPost(pending.peerOrigin, complete, {
         claimSecret: pending.claimSecret,
         ...(tokenForPeer ? { tokenForPeer } : {}),
-        removed: group.removals(pending.peerMachineId).map(({ id, epoch, mark }) => ({ id, epoch, mark })),
+        removed: group.removals(pending.peerMachineId, true),
       });
       // Nothing is linked here after all: the other side ends its half now, or at its next sync (401) when this does not reach it.
       const giveUp = (error = 'unknown-request') => {
@@ -599,9 +597,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       }
       // An answer naming a machine that is already linked must not replace that link's address and token.
       if (isLinkActive(res.body.machineId)) return { status: 409, error: 'already-linked' };
-      if (pending.intro && (!isLinkActive(pending.intro.by) || pending.intro.epoch < group.epoch(res.body.machineId))) return giveUp();
+      if (pending.intro && (!isLinkActive(pending.intro.by) || group.removedSince([res.body.machineId], pending.asked))) return giveUp();
       if (!pending.intro && res.body.group) group.agreed(res.body.machineId, pending.members, res.body.group);
-      const news = learnBefore(res.body.machineId, res.body.removed);
+      learnBefore(res.body.machineId, res.body.removed);
       if (pending.intro && (!isLinkActive(pending.intro.by) || group.crowded(res.body.machineId, pending.intro.by))) return giveUp();
       const link = upsertLink({
         intro: pending.intro,
@@ -615,7 +613,6 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       if (auth && Array.isArray(res.body.devices)) auth.mergeDevices(res.body.devices, link.name);
       // Push our own devices back to the peer right away so both sides start in sync.
       const row = db.prepare('SELECT * FROM machine_links WHERE machine_id = ?').get(link.machineId);
-      if (news) group.poke(api.listPeers().map((l) => l.machineId).filter((id) => id !== link.machineId));
       if (row) await syncPeer(row);
       if (!pending.intro && res.body.group) group.merge(link.machineId, pending.members, res.body.group);
       return { status: 200, link };

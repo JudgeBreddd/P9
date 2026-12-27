@@ -62,7 +62,7 @@ async function group() {
 }
 // What A tells B to expect, put there by hand, for the requests that must be refused.
 function expect(a, b, n, secret = 'secret') {
-  b.links.group.receive(b.row(a), { expect: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 0, hash: HASH(secret) }] });
+  b.links.group.receive(b.row(a), { expect: [{ id: n.id, origin: n.origin, level: 'tasks', marks: [], hash: HASH(secret) }] });
   return { machineId: n.id, name: n.name, origin: n.origin, claimHash: HASH(secret), introducedBy: a.id };
 }
 
@@ -223,17 +223,20 @@ test('a P9 from before this is linked alone, is named as old, and nothing links 
 
 // What A says to B in a sync, put there by hand.
 const says = (a, b, body) => b.links.group.receive(b.row(a), body);
-const epochOn = (m, id) => m.links.group.epoch(id);
+// A removal as a sync carries it, and the ones a machine holds of another.
+const pressed = (id, order = 1, more = {}) => ({ id, marks: [{ mark: randomUUID(), order, ...more }] });
+const marksOn = (m, id) => JSON.parse(m.db.prepare('SELECT marks FROM link_removed WHERE machine_id = ?').get(id)?.marks ?? '[]');
+const later = () => Math.floor(Date.now() / 1000) + 500; // as high as an order goes
 
-test('made-up removals from one machine never crowd out a real one, nor raise a number to where it cannot rise', async () => {
+test('made-up removals from one machine never crowd out a real one, nor push out one that is real', async () => {
   const { net, a, b, c, n } = await group();
   await net.pair(n, a, [b, c]);
   await until('all four are linked', () => net.linked(a, b, c, n));
   await quiet();
-  for (let i = 0; i < 5; i++) says(n, b, { removed: Array.from({ length: 64 }, () => ({ id: randomUUID(), epoch: 1 })) });
+  for (let i = 0; i < 5; i++) says(n, b, { removed: Array.from({ length: 64 }, () => pressed(randomUUID())) });
   assert.ok(b.db.prepare('SELECT count(*) AS n FROM link_removed').get().n <= 20, 'few are kept');
-  says(n, b, { removed: [{ id: c.id, epoch: 1e15 }] });
-  assert.ok(epochOn(b, c.id) <= Date.now() / 1000);
+  for (const order of [1e15, 0, -1, 1.5, '1', null]) says(n, b, { removed: [pressed(c.id, order), { id: c.id, marks: 'x' }, { id: c.id, marks: [null, { mark: 'x', order: 1 }] }] });
+  assert.deepEqual([marksOn(b, c.id), b.row(c).state], [[], 'active'], 'one that cannot be real is not kept and ends nothing');
   await quiet();
   const from = net.wire.length;
   assert.equal((await b.links.group.remove(n.id, [], 'desktop')).status, 200);
@@ -243,22 +246,22 @@ test('made-up removals from one machine never crowd out a real one, nor raise a 
   for (let i = 0; i < 70; i++) {
     const old = randomUUID();
     b.db.prepare("INSERT INTO machine_links (machine_id, name, state, created, updated) VALUES (?, 'old', 'unlinked', 1, 1)").run(old);
-    b.db.prepare('INSERT INTO link_removed (machine_id, epoch, at) VALUES (?, 1, ?)').run(old, i);
+    b.db.prepare('INSERT INTO link_removed (machine_id, marks, at) VALUES (?, ?, ?)').run(old, JSON.stringify([{ mark: randomUUID(), order: 1, kept: [] }]), i);
   }
   const sent = b.links.group.removals();
   assert.deepEqual([sent.length, sent.some((r) => r.id === n.id)], [64, true]);
 });
 
-test('a number pushed as high as it goes ends a link once, and a later removal still counts', async () => {
+test('removals with orders as high as they go end a link once, and a later removal still counts', async () => {
   const { net, a, b, c, n } = await group();
   await net.pair(n, a);
-  for (let i = 0; i < 50; i++) says(n, a, { removed: [{ id: c.id, epoch: 1e15 }] });
+  for (let i = 0; i < 50; i++) says(n, a, { removed: [pressed(c.id, later())] });
   await until('C is off both', () => [a, b].every((m) => m.row(c).state === 'unlinked'));
   await a.links.group.remove(n.id, [], 'desktop');
   await net.pair(c, a, [b]);
   await until('C is back on both', () => net.linked(a, b, c));
   for (let i = 0; i < 4; i++) { for (const m of [a, b, c]) await m.links.broadcastSync(); await quiet(); }
-  assert.ok(net.linked(a, b, c), 'an old number does not end the new link');
+  assert.ok(net.linked(a, b, c), 'an old removal does not end the new link');
   await new Promise((r) => setTimeout(r, 1100));
   await b.links.group.remove(c.id, [], 'desktop');
   await until('C is off both again', () => [a, b].every((m) => m.row(c).state === 'unlinked'));
@@ -286,10 +289,10 @@ test('a removal pressed on a machine that was off and behind still reaches every
   assert.ok(net.linked(a, b, n));
 });
 
-test('with clocks that differ, a number pushed high ends a link once and a removal still counts', async () => {
+test('with clocks that differ, a removal with a high order ends no link made after it', async () => {
   const net = network(), [a, b, n, x] = [['A', 3_600_000], ['B', 0], ['N', 0], ['X', 0]].map(([name, skew]) => net.add(name, { skew }));
   await net.pair(b, a); await net.pair(n, a);
-  says(n, a, { removed: [{ id: x.id, epoch: 1e15 }] });
+  says(n, a, { removed: [pressed(x.id, later() + 3600)] });
   await a.links.group.remove(n.id, [], 'desktop');
   await b.links.broadcastSync(); await quiet();
   await net.pair(x, b);
@@ -323,7 +326,7 @@ test('one introducer cannot fill the database with introductions that were used'
   assert.equal(kept.get().n, 0);
 });
 
-test('one machine introduces at most 16 different ones a day, however they end, and a number pushed high is not kept with one', async () => {
+test('one machine introduces at most 16 different ones a day, however they end', async () => {
   const { a, b, n } = await group();
   const statuses = [];
   for (let i = 0; i < 20; i++) {
@@ -331,11 +334,9 @@ test('one machine introduces at most 16 different ones a day, however they end, 
     b.db.exec('DELETE FROM link_expected'); // as when the introducer stops naming it, or unlinks and links again
   }
   assert.equal(statuses.filter((s) => s === 201).length, 15); // A introduced C to B in the setup: that is the 16th
-  says(a, b, { expect: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 1e15, hash: HASH('other') }] });
-  assert.equal(b.db.prepare('SELECT epoch FROM link_expected WHERE machine_id = ?').get(n.id).epoch, epochOn(b, n.id));
 });
 
-test('a removal heard while linking ends the link made under the lower number', async () => {
+test('a removal heard while linking ends the link made before it', async () => {
   const { net, a, b, c, n } = await group();
   await net.pair(n, a);
   b.off = true;
@@ -370,10 +371,10 @@ test('what a machine says after it was unlinked counts for nothing', async () =>
   const { a, b, c, n } = await group();
   const row = b.row(a);
   await b.links.removeLink(a.id, 'desktop');
-  b.links.group.receive(row, { removed: [{ id: c.id, epoch: 5 }], expect: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 0, hash: HASH('late') }] });
+  b.links.group.receive(row, { removed: [pressed(c.id)], expect: [{ id: n.id, origin: n.origin, level: 'tasks', marks: [], hash: HASH('late') }] });
   await quiet();
   assert.equal(b.row(c).state, 'active');
-  assert.equal(epochOn(b, c.id), 0);
+  assert.deepEqual(marksOn(b, c.id), []);
   assert.equal(b.db.prepare('SELECT count(*) AS n FROM link_expected').get().n, 0);
 });
 
@@ -411,9 +412,9 @@ test('a pair unlinked on purpose stays so when an introducer that was off comes 
 test('one introducer cannot hold another one up, nor fill the list, and what nobody names any more runs out', async () => {
   const { a, b, c, n } = await group();
   expect(a, b, n, 'mine');
-  says(c, b, { expect: Array.from({ length: 40 }, () => ({ id: randomUUID(), origin: 'https://x.tail1234.ts.net', level: 'tasks', epoch: 0, hash: HASH('x') })) });
-  says(c, b, { expect: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 0, hash: HASH('theirs') }], join: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 0, ready: null }] });
-  says(a, b, { join: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 0, ready: null }] });
+  says(c, b, { expect: Array.from({ length: 40 }, () => ({ id: randomUUID(), origin: 'https://x.tail1234.ts.net', level: 'tasks', marks: [], hash: HASH('x') })) });
+  says(c, b, { expect: [{ id: n.id, origin: n.origin, level: 'tasks', marks: [], hash: HASH('theirs') }], join: [{ id: n.id, origin: n.origin, level: 'tasks', marks: [], ready: null }] });
+  says(a, b, { join: [{ id: n.id, origin: n.origin, level: 'tasks', marks: [], ready: null }] });
   assert.equal(b.db.prepare('SELECT count(*) AS n FROM link_expected WHERE by = ?').get(c.id).n, 16);
   for (const by of [a, c]) assert.equal(b.links.group.send(b.row(by)).claims.length, 1, 'a claim for each introducer');
   assert.equal(b.links.groupView().joining.length, 1, 'one line for the pair');
@@ -522,7 +523,7 @@ test('more newer removals than one message holds do not hold back one a machine 
   for (let i = 0; i < 70; i++) {
     const id = randomUUID();
     a.db.prepare("INSERT INTO machine_links (machine_id, name, state, created, updated) VALUES (?, 'x', 'unlinked', 1, 1)").run(id);
-    a.db.prepare('INSERT INTO link_removed (machine_id, epoch, at) VALUES (?, 1, ?)').run(id, Date.now() + 1000 + i);
+    a.db.prepare('INSERT INTO link_removed (machine_id, marks, at) VALUES (?, ?, ?)').run(id, JSON.stringify([{ mark: randomUUID(), order: 1, kept: [] }]), Date.now() + 1000 + i);
   }
   assert.ok(a.links.group.send(a.row(b)).removed.some((r) => r.id === c.id));
   b.off = false;
@@ -545,7 +546,7 @@ test('one machine brings in at most 16 others a day, whichever way they come', a
   assert.equal((await n.links.finishRequest(asked.requestId, 'desktop')).status, 404);
   // or asked for from here.
   const from = net.wire.length;
-  assert.equal((await b.links.startRequest(n.origin, { claimSecret: 'own', by: a.id, id: n.id, level: 'tasks', epoch: 0 })).status, 429);
+  assert.equal((await b.links.startRequest(n.origin, { claimSecret: 'own', by: a.id, id: n.id, level: 'tasks' })).status, 429);
   assert.equal(net.wire.length, from, 'nobody is asked');
   assert.equal(b.row(n), undefined);
   // Another one's introductions, and the owner's own approval, still link.
@@ -564,14 +565,12 @@ test('a link made since the removal is left alone by a later approval: its level
   await net.pair(c, b); await net.pair(d, c); await net.pair(c, a);
   for (const m of [a, b, c, d]) await m.links.broadcastSync();
   await quiet();
-  const number = c.row(b) && b.row(c).epoch;
-  assert.ok(number > 0);
   a.links.setLevel(c.id, 'full'); b.links.setLevel(c.id, 'full'); d.links.setLevel(c.id, 'full');
   assert.equal(a.row(d)?.state === 'active', false, 'A and D are not linked, so D is not on the card');
   assert.equal((await net.pair(n, a, [b, c])).status, 200);
   await until('N joined', () => net.linked(n, a, b, c));
   for (let i = 0; i < 3; i++) { for (const m of [a, b, c, d, n]) await m.links.broadcastSync(); await quiet(); }
-  assert.deepEqual([a, b, d].map((m) => [m.row(c).state, m.links.levelOf(c.id), m.row(c).epoch]), [a, b, d].map(() => ['active', 'full', number]));
+  assert.deepEqual([a, b, d].map((m) => [m.row(c).state, m.links.levelOf(c.id)]), [a, b, d].map(() => ['active', 'full']));
 });
 
 test('a removal pressed between the approval and the finish wins, on the machine that was asked and on the new one', async () => {
@@ -668,12 +667,12 @@ test('a machine removed on the new one while the approval waits stays off it, al
   assert.ok(net.linked(a, b, c));
 });
 
-test('an approval\'s names go before older ones when a removal number carries as many as it can', async () => {
+test('an approval\'s names go before older ones when a removal carries as many as it can', async () => {
   const { a, b, c, n } = await group();
   await a.links.group.remove(c.id, [], 'desktop');
-  a.db.prepare('UPDATE link_removed SET kept = ? WHERE machine_id = ?').run(JSON.stringify(Array.from({ length: 32 }, () => randomUUID())), c.id);
+  a.db.prepare('UPDATE link_removed SET marks = ? WHERE machine_id = ?').run(JSON.stringify([{ mark: randomUUID(), order: 1, kept: Array.from({ length: 32 }, () => randomUUID()) }]), c.id);
   a.links.group.lift([a.id, b.id, c.id, n.id]);
-  const { kept } = a.links.group.removals().find((r) => r.id === c.id);
+  const [{ kept }] = a.links.group.removals().find((r) => r.id === c.id).marks;
   assert.deepEqual([kept.length, ...kept.slice(0, 4)], [32, a.id, b.id, c.id, n.id]);
 });
 
@@ -685,7 +684,7 @@ test('a removal pressed two links away from an older one reaches every machine',
     await net.pair(c, a);
     await a.links.group.remove(c.id, [], 'desktop'); await quiet();
     await net.pair(c, a);
-    d.off = !wait; // off: it has not heard the number, and its removal gets the same one
+    d.off = !wait; // off: it has not heard the older one
     await net.pair(n, a);
     await rounds(a, c, n, ...(wait ? [d] : []));
     assert.ok(net.linked(a, c, n));
@@ -725,7 +724,7 @@ test('a removal a machine that was off had yet to hear reaches it when the two a
   assert.deepEqual([b.row(a).state, b.row(c).state], ['active', 'unlinked']);
 });
 
-test('a machine that was off hears a removal although it heard its number first from one that is new', async () => {
+test('a machine that was off hears a removal although it heard of it first from one that is new', async () => {
   const { net, a, b, c, n } = await group();
   await net.pair(n, b);
   await quiet();
@@ -735,13 +734,13 @@ test('a machine that was off hears a removal although it heard its number first 
   await net.pair(n, a);
   a.off = true; b.off = false;
   await n.links.broadcastSync(); await quiet();
-  assert.deepEqual([b.row(c).state, epochOn(b, c.id)], ['active', 1]);
+  assert.deepEqual([b.row(c).state, marksOn(b, c.id)], ['active', []], 'what a new one heard at its own link is not passed on');
   a.off = false;
   await rounds(a, b, n);
   assert.equal(b.row(c).state, 'unlinked');
 });
 
-test('a removal pressed while two others are being linked, with a number one of them holds for an older one, ends their links too', async () => {
+test('a removal pressed while two others are being linked, when one of them holds an older one, ends their links too', async () => {
   const net = network(), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name) => net.add(name));
   await net.pair(b, c); await net.pair(d, a); await net.pair(a, c); await quiet();
   await b.links.group.remove(c.id, [], 'desktop'); await quiet();
@@ -760,8 +759,84 @@ test('a machine that is linked again does not take its own old removal for a new
     const since = Date.now();
     assert.equal((await (asks ? net.pair(c, b) : net.pair(b, c))).status, 200);
     await rounds(b, c);
-    assert.equal(c.links.group.epoch(c.id), 1);
     assert.equal(c.links.group.removedSince([c.id], since), false);
     assert.ok(net.linked(b, c));
   }
+});
+
+test('two machines that were removed and are added back one after the other stay linked, whichever way each asks', async () => {
+  for (const [first, last] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+    const { net, a, b, c } = await group();
+    await b.links.group.remove(c.id, [], 'desktop'); await quiet();
+    await b.links.group.remove(a.id, [], 'desktop'); await quiet();
+    assert.equal((await (first ? net.pair(b, a) : net.pair(a, b))).status, 200); await quiet();
+    assert.equal((await (last ? net.pair(a, c) : net.pair(c, a, [b]))).status, 200);
+    await rounds(a, b, c);
+    assert.ok(net.linked(a, c) && net.linked(a, b), `${first} ${last}`);
+    if (!last) assert.ok(net.linked(b, c));
+    // Back on B first, C then asks A.
+    const other = await group();
+    await other.b.links.group.remove(other.c.id, [], 'desktop'); await quiet();
+    await other.b.links.group.remove(other.a.id, [], 'desktop'); await quiet();
+    await other.net.pair(...(first ? [other.b, other.c] : [other.c, other.b])); await quiet();
+    await other.net.pair(...(last ? [other.a, other.c] : [other.c, other.a])); await quiet();
+    await rounds(other.a, other.b, other.c);
+    assert.ok(other.net.linked(other.a, other.c) && other.net.linked(other.b, other.c), `C first ${first} ${last}`);
+  }
+});
+
+test('a removal passes a machine in the middle that holds another one of the same machine', async () => {
+  const net = network(), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name) => net.add(name));
+  await net.pair(b, a); await net.pair(d, b); await net.pair(c, a); await net.pair(c, d); await quiet();
+  d.off = true;
+  await a.links.group.remove(c.id, [], 'desktop'); await quiet();
+  await net.pair(c, a); await quiet();
+  await d.links.group.remove(c.id, [], 'desktop');
+  d.off = false;
+  await rounds(a, b, c, d);
+  assert.deepEqual([a.row(c).state, d.row(c).state], ['unlinked', 'unlinked']);
+});
+
+test('Full does not survive a removal, also when a machine that was off hears of it first from one that is new', async () => {
+  const { net, a, b, c, n } = await group();
+  await net.pair(n, b);
+  b.links.setLevel(c.id, 'full');
+  b.off = true;
+  await a.links.group.remove(c.id, [], 'desktop'); await quiet();
+  await net.pair(c, a, [b]); await net.pair(n, a);
+  a.off = true; b.off = false;
+  await n.links.broadcastSync(); await quiet();
+  a.off = false;
+  await rounds(a, b, c, n);
+  assert.ok(net.linked(a, b, c));
+  assert.equal(b.links.levelOf(c.id), 'tasks');
+});
+
+test('a removal pressed on a machine that was off through many others still reaches everyone', async () => {
+  const { net, a, b, c } = await group();
+  b.off = true;
+  await a.links.group.remove(c.id, [], 'desktop'); await quiet();
+  a.db.prepare('UPDATE link_removed SET marks = ? WHERE machine_id = ?').run(JSON.stringify([9, 8, 7, 6, 5, 4, 3, 2].map((order) => ({ mark: randomUUID(), order, kept: [] }))), c.id);
+  await net.pair(c, a); await quiet();
+  await b.links.group.remove(c.id, [], 'desktop');
+  b.off = false;
+  await rounds(a, b, c);
+  assert.deepEqual([a.row(c).state, b.row(c).state, marksOn(a, c.id).length], ['unlinked', 'unlinked', 8]);
+  await net.pair(c, a, [b]);
+  await rounds(a, b, c);
+  assert.ok(net.linked(a, b, c), 'and an approval after it holds');
+});
+
+test('a removal only noted at a first link takes the names a later approval gives it', async () => {
+  const net = network(), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name) => net.add(name));
+  await net.pair(b, a); await net.pair(b, d); await net.pair(c, d); await quiet();
+  await a.links.group.remove(b.id, [], 'desktop'); await quiet();
+  await net.pair(d, a); await quiet();
+  assert.ok(net.linked(b, d));
+  const [{ mark }] = marksOn(a, b.id);
+  await net.pair(b, a, [d]);
+  await rounds(a, b, d);
+  says(c, d, { removed: [{ id: b.id, marks: [{ mark, order: 1 }] }] }); // C has it from before that approval
+  await rounds(a, b, d);
+  assert.ok(net.linked(a, b, d));
 });
