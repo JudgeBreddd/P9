@@ -4531,10 +4531,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let page = null, pageSent = false;
       const handing = !bare && (!!fromFor(body, id) || !TYPED_COMMAND.test(body.text.trimStart())), sentAt = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor;
       // The agent a switched chat left writes its handover before the prompt goes; a stop or a skip ends the wait.
-      let began; const asked = new Promise((resolve) => { began = () => { session.handing = turn; resolve(); }; });
-      const ready = handing ? shellFrom.then(() => agentHandover(id, session.cwd, () => session.cut === turn || live.get(id) !== session || session.stopping, began)) : shellFrom;
-      // A steer waits for the prompt as before, but for a handover only until its writer is asked: from there it is refused (steer).
-      session.starting = handing ? Promise.race([ready, asked]).catch(() => {}) : shellFrom;
+      // Wait until dispatch queues the prompt, including its final permission check. If a handover writer is needed,
+      // release steering as soon as it is asked so the message can wait for the turn's end instead.
+      const steeringReady = Promise.withResolvers();
+      session.starting = steeringReady.promise;
+      const ready = handing ? shellFrom.then(() => agentHandover(id, session.cwd, () => session.cut === turn || live.get(id) !== session || session.stopping, () => {
+        session.handing = turn;
+        steeringReady.resolve();
+      })) : shellFrom;
       act(id);
       // O176: a prompted turn ends the unprompted run; the agent's next one has a new ID (ownRun), never the old one back.
       session.unprompted = null;
@@ -4629,9 +4633,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
         const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
         if (page) { pages.sent(id, page.keep); pageSent = !!(page.text || projectText); }
-        return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
+        const prompted = session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
+        steeringReady.resolve();
+        return prompted;
       };
-      dispatch().then(
+      dispatch().finally(steeringReady.resolve).then(
         (result) => shellEdits().then(() => result), (error) => shellEdits().then(() => { throw error; }),
       ).then(
         done,
