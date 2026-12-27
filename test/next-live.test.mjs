@@ -1697,6 +1697,7 @@ test('/next: the live Workspace card lists the chat\'s background tasks and its 
   assert.equal(await card.getByText('Subagent running').count(), 1);
   assert.equal(await tasks.getByRole('button', { name: /^Stop/ }).count(), 0, 'no per-task Stop on a live chat');
   const rows = card.locator('[data-slot="workspace-worker-row"]');
+  await rows.nth(1).waitFor({ timeout: 15000 }); // the rows' code is a file of its own, so they can come after the tasks
   assert.equal(await rows.count(), 2, 'its two open workers, the archived one not');
   // As the old card's rows: its ring (items merged), its item line, and the review's status over how the chat stands.
   assert.match(await rows.nth(0).textContent(), /1\/3Worker oneWork Queue · O8: next thingCodex · Working/);
