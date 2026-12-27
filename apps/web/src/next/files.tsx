@@ -14,12 +14,12 @@ import { runsWith } from "../../../../packages/protocol/index.mjs"
 import { Input } from "@/components/ui/input"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { FILE_IMAGE, fileImageError, fileImageSrc, md, mdParts, saveWords } from "../helpers.mjs"
+import { FILE_IMAGE, fileImageError, fileImageSrc, md, mdParts, openWords, saveWords } from "../helpers.mjs"
 import { codeLanguage } from "@/lib/code-languages"
 import { CodeView } from "@/components/ui/code-view"
 import { cn } from "@/lib/utils"
 import { lazy } from "./lazy"
-import { beforeLogin, phoneRequest } from "./phone-chat.mjs"
+import { beforeLogin, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { say } from "./say"
 import { useInTab, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
 import { toast } from "@/components/ui/toast"
@@ -42,6 +42,8 @@ export type Files = {
   save: (name: string, hash: string, content: string) => Promise<{ hash: string; content?: string } | { conflict: { diskContent?: string; diskHash?: string } } | Failed>
   // Which folder the names are in, when it can change under the same names (the phone's outside folder): drafts are kept per place.
   place?: string
+  // The machine the files are on, for the words; far: a linked one, not this window's own.
+  on?: { name?: string; far: boolean }
   // A name that opens read-only (P9's own records, a closed sprint's files).
   readOnly?: (name: string) => boolean
   // New file or folder, rename and delete of one file, through the daemon's guarded routes (error: the refusal in words); move gives a file a new name, in its folder or another.
@@ -71,6 +73,8 @@ const PROJECT = /^:project-files\/([0-9a-f-]{36})(?:\/(.*))?$/
 // chat's id; it opens read-only, in any mode.
 const CHAT = /^:chat-files\/([0-9a-f-]{36})\/(.+)$/
 const why = (r: Answer) => r.body?.error || String(r.status)
+// Why a read failed. A P9 from before it said not-found answers a missing file 404 storage-unavailable; a disk fault is a 5xx.
+const unread = (r: Answer) => r.status === 404 && r.body?.error === "storage-unavailable" ? "not-found" : why(r)
 // A save's hash, and the text the daemon wrote when it wrote another than the one sent.
 const saved = (r: Answer) => ({ hash: r.body?.hash as string, ...(typeof r.body?.content === "string" && { content: r.body.content }) })
 // A guarded route's answer: a refusal by its error, or a delete's by its kind (changed, gone, too-big).
@@ -94,8 +98,8 @@ const scratchFiles = (send: (body: { type?: string; folder?: string }) => Promis
 })
 
 // The desktop's Files: the window's mission calls, which main lets through from this page (the daemon's checks decide).
-// host: the remote P9's name, for the save words.
-export function desktopFiles(mission: Mission, host?: string): Files {
+// host: the remote P9's name, for the save words. name: this machine's, for a file it does not have.
+export function desktopFiles(mission: Mission, host?: string, name?: string): Files {
   const ask = (a: string, b: Record<string, unknown>) => mission(a, b).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
   const terminal = (a: string, b: Record<string, unknown> = {}) => Promise.resolve().then(() => (window as unknown as { p9: { terminal: Mission } }).p9.terminal(a, b)).catch((): Answer => ({ status: 503, body: { error: "daemon-unavailable" } }))
   const at = (action: string, name: string) => {
@@ -103,8 +107,9 @@ export function desktopFiles(mission: Mission, host?: string): Files {
     return m ? ask("project" + action[0].toUpperCase() + action.slice(1), { project: m[1], path: m[2] || "" }) : c ? ask(action, { path: c[2], chat: c[1] }) : ask(action, { path: name })
   }
   return {
+    on: { name: name || host, far: false },
     list: async (dir) => { const r = await at("list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
-    read: async (name) => { const r = await at("read", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: why(r) } },
+    read: async (name) => { const r = await at("read", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: unread(r) } },
     image: async (name) => {
       const r = await at("image", name), src = r.status === 200 && fileImageSrc(r.body)
       return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }
@@ -125,6 +130,34 @@ export function desktopFiles(mission: Mission, host?: string): Files {
       stop: async (id) => stopped(await terminal("stop", { id })),
     },
     scratch: scratchFiles((body) => ask("scratch", body)),
+  }
+}
+
+// Files a chat on a linked machine names, on that machine (multi-store.mjs chatFile, which never answers for another one):
+// read, shown and saved in its workspace, by its own rules. No list, new file, rename, delete or run.
+/** Where drafts of a file on machine on are kept: apart from this window's own of the same name. */
+export const placeOn = (on?: string) => on ? "far:" + on : ""
+export type Home = { on: string; name?: string }
+function farFiles({ on, name }: Home, call: (action: string, body: object) => Promise<Answer> | undefined): Files {
+  const chatCall = async (action: string, body: object): Promise<Answer> => {
+    const r = await Promise.resolve(call(action, body)).catch(() => undefined) ?? { status: 503, body: { error: "daemon-unavailable" } }
+    return r.status === 401 ? { status: 401, body: { error: "not-linked" } } : r
+  }
+  return {
+    place: placeOn(on), on: { name, far: true },
+    list: async () => ({ error: "request-refused" }),
+    read: async (path) => { const r = await chatCall("fileRead", { path }); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: unread(r) } },
+    image: async (path) => {
+      const r = await chatCall("fileImage", { path }), src = r.status === 200 && fileImageSrc(r.body)
+      return src ? { src } : { error: r.status === 200 ? "not-an-image" : unread(r) }
+    },
+    save: async (path, hash, content) => {
+      const r = await chatCall("fileSave", { path, hash, content })
+      if (r.status === 200) return saved(r)
+      if (r.status !== 409 || r.body?.kind !== "conflict") return { error: saveWords(r, name) }
+      // The same text is there: an earlier save whose answer was lost.
+      return r.body.diskContent === content && typeof r.body.diskHash === "string" ? { hash: r.body.diskHash } : { conflict: { diskContent: r.body.diskContent as string, diskHash: r.body.diskHash as string | undefined } }
+    },
   }
 }
 
@@ -525,15 +558,16 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
   const dirty = !!d && d.text !== d.saved
   React.useEffect(() => { for (const heard of draftsHeard) heard() }, [key, dirty])
   const busy = !!key && saving.has(key)
+  const far = files.on?.far ? files.on.name || "another machine" : "", there = far && " on " + far
   // Whether the text was saved; it says why when it was not.
   const save = async (over?: string) => {
     if (!name || !key || !d || saving.has(key) || offline || (!over && d.text === d.saved)) return false
     saving.add(key); redraw()
     const text = d.text, r = await files.save(name, over ?? d.hash, text), clear = () => setConflict((c) => c?.name === name ? null : c)
     saving.delete(key)
-    if ("hash" in r) { const got = r.content ?? text; if (d.text === text) d.text = got; d.saved = got; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name, level: "ok" }, true) }
-    else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + " changed on disk since you opened it. Your text is still here.", level: "warn" }, true) }
-    else say({ kind: "not saved", txt: "Could not save " + name + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
+    if ("hash" in r) { const got = r.content ?? text; if (d.text === text) d.text = got; d.saved = got; d.hash = r.hash; clear(); say({ kind: "saved", txt: "Saved " + name + there, level: "ok" }, true) }
+    else if ("conflict" in r) { setConflict({ name, ...r.conflict }); say({ kind: "not saved", txt: name + (r.conflict.diskHash === undefined ? " is no longer on " + (far || "disk") + "." : there + " changed on disk since you opened it.") + " Your text is still here.", level: "warn" }, true) }
+    else say({ kind: "not saved", txt: "Could not save " + name + there + ": " + r.error + ". Your text is still here.", level: "bad" }, true)
     redraw()
     return "hash" in r
   }
@@ -584,7 +618,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
               </>
             ) : (
               <>
-                <p>This file is no longer on disk (moved, renamed or deleted elsewhere). Your text is still here: copy it before you close.</p>
+                <p>This file is no longer on {far && far + "'s "}disk (moved, renamed or deleted elsewhere). Your text is still here: copy it before you close.</p>
                 <div className="flex gap-2">
                   <Button size="sm" onClick={() => void navigator.clipboard.writeText(d?.text ?? "").then(() => setCopied("Copied"), () => setCopied("Copy failed"))}>{copied || "Copy my text"}</Button>
                 </div>
@@ -596,10 +630,10 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
         <div className={cn("flex min-h-0 flex-1 overflow-hidden rounded-md border border-border bg-background max-sm:rounded-none max-sm:border-x-0 max-sm:[.kbd_[data-slot=file-editor]:has([data-slot=file-run]:focus-within)_&]:hidden", inTab && "rounded-none border-0")}>
           {isImage ? (
             !image ? <p className="m-auto text-xs text-muted-foreground">Loading…</p>
-              : "error" in image ? <p className="m-auto max-w-sm px-3 text-center text-xs text-muted-foreground">{(fileImageError as Record<string, string>)[image.error] ?? "Not readable: " + image.error}</p>
+              : "error" in image ? <p className="m-auto max-w-sm px-3 text-center text-xs text-muted-foreground">{(image.error !== "not-found" && (fileImageError as Record<string, string>)[image.error]) || openWords(image.error, files.on?.name, !!far)}</p>
               : <img src={image.src} alt={shownName} className="m-auto max-h-full max-w-full object-contain" />
           ) : !d ? (
-            <p className="m-auto text-xs text-muted-foreground">{error ? "Not readable: " + error : "Loading…"}</p>
+            <p className="m-auto text-xs text-muted-foreground">{error ? openWords(error, files.on?.name, !!far) : "Loading…"}</p>
           ) : reading ? (
             // md shows raw HTML as text and links and images as plain text, as the old screens' preview.
             <div data-md data-slot="file-rendered" data-keep-scroll className="min-w-0 flex-1 overflow-auto p-3 text-sm">
@@ -630,6 +664,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
         )}
         <div data-slot="file-foot" className={cn("flex items-center gap-2 pl-1 text-xs text-muted-foreground max-sm:flex-wrap max-sm:px-2 max-sm:py-1", inTab && "px-4 py-2")}>
           <span className="min-w-0 truncate font-mono max-sm:hidden">{shownName}</span>
+          {far && <span data-slot="file-machine" className="min-w-0 truncate">on {far}</span>}
           <span className="flex-1" />
           {ask && hasPick && <Button variant="outline" size="sm" onMouseDown={(e) => e.preventDefault()} title="Puts the selected lines in the message box. You send it." onClick={() => {
             const place = files.place?.startsWith("/") ? files.place + "/" : ""
@@ -714,10 +749,17 @@ async function hand(file: File, pdf: boolean): Promise<boolean> {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
   return false
 }
-export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean): Promise<{ name: string; line?: number } | { dir: string } | null> {
+export async function openReplyPath(chat: string, text: string, project: string | null | undefined, phone: boolean, home: Home | null): Promise<{ name: string; line?: number } | { dir: string } | null> {
   const { askAgain, missWords, openFound } = await import("../chat-paths.mjs")
+  // Which machine the chat is on is not known: another one's file of that name is not opened instead.
+  if (!home) return say({ kind: "chat", txt: text + " did not open: P9 does not know which machine this chat is on now.", level: "warn" }, true), null
   const f = await askAgain(chat, text) as Found | "gone" | null
-  if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f), level: "warn" }, true), null
+  if (!f || f === "gone") return say({ kind: "chat", txt: missWords(text, f, home.name), level: "warn" }, true), null
+  // On a linked machine: its workspace's text and pictures open here, by its rules; nothing else crosses.
+  if (home.on) {
+    if (["text", "image", "svg"].includes(f.type) && f.rel !== undefined && !f.project && !f.chat) return { name: f.rel, line: f.line }
+    return say({ kind: "chat", txt: text + " is on " + home.name + "; only text files and pictures in its workspace open from here.", level: "warn" }, true), null
+  }
   if (f.type === "dir") return { dir: f.rel! }
   // The phone reads only the workspace: a project's own file or an outside one says where it opens.
   const away = () => say({ kind: "chat", txt: text + (f.project ? " is one of the project's own files" : " is outside the workspace") + "; it opens in the P9 desktop app.", level: "warn" }, true)
@@ -735,10 +777,12 @@ export async function openReplyPath(chat: string, text: string, project: string 
   return name ? { name, line: f.line } : null
 }
 
-// The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them.
-export function ReplyFile({ name, line, n, host, phone, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; onClose: () => void; ask?: Ask }) {
+// The editor for a path opened from a reply: the desktop's files or the phone's workspace, as their Files panels read them,
+// or the linked machine's the chat is on. home: that machine, as it was when the file was opened, whatever is shown since.
+export function ReplyFile({ name, line, n, host, phone, chat, home: { on, name: machine }, onClose, ask }: { name: string | null; line?: number; n?: number; host?: string; phone: boolean; chat: string; home: Home; onClose: () => void; ask?: Ask }) {
   const mission = (window as unknown as { p9?: { mission?: Mission } }).p9?.mission
-  const files = React.useMemo(() => phone ? phoneFiles(null, () => {}) : mission ? desktopFiles(mission, host) : null, [phone, mission, host])
+  const files = React.useMemo(() => on ? farFiles({ on, name: machine }, (action, body) => shownChat.file?.(chat, on, action, body))
+    : phone ? { ...phoneFiles(null, () => {}), on: { name: machine, far: false } } : mission ? desktopFiles(mission, host, machine) : null, [phone, mission, host, chat, on, machine])
   return files && <FileEditor files={files} name={name} line={line} n={n} onClose={onClose} readMd={phone && !line} ask={ask} />
 }
 
@@ -843,7 +887,7 @@ export function phoneFiles(place: string | null, onLost: () => void, net?: Net, 
   return {
     place: place ?? "",
     list: async (dir) => { const r = await get("/files/list", dir); return r.status === 200 ? { entries: [...(r.body?.entries as Entry[])].sort((a, b) => Number(b.dir) - Number(a.dir)) } : { error: why(r) } },
-    read: async (name) => { const r = await get("/files", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: why(r) } },
+    read: async (name) => { const r = await get("/files", name); return r.status === 200 ? { content: r.body?.content as string, hash: r.body?.hash as string } : { error: unread(r) } },
     image: async (name) => {
       const r = await get("/files/image", name), src = r.status === 200 && fileImageSrc(r.body)
       return src ? { src } : { error: r.status === 200 ? "not-an-image" : why(r) }

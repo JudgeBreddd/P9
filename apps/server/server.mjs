@@ -506,7 +506,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   };
   api.get('/files', async (c) => { const target = await readTarget(c); if (target.error) return reply(c, target);
     try { return c.json(await readWorkspaceFile(target.root, target.file ?? c.req.query('path'), { privateRoot: target.privateRoot, opened: target.opened })); }
-    catch (error) { if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400); throw error; } });
+    catch (error) {
+      if (target.privateRoot && error.message === 'locked-path') return c.json({ error: 'locked-path' }, 400);
+      if (error.code === 'ENOENT') return c.json({ error: 'not-found' }, 404); // not there, not a disk fault
+      throw error;
+    } });
   // A workspace image for the Chat Focus file window (rows 23/26/27 adds): GET /files's walk and target, then row 27's size and
   // byte checks; anything else is not-an-image or request-refused, and its bytes stay here.
   api.get('/files/image', async (c) => {

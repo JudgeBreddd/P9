@@ -496,9 +496,20 @@ export function saveWords(r, host) {
     'request-refused': 'P9 refused it: a locked or protected name, or not a text file',
     'daemon-unavailable': 'P9' + on + ' did not answer; check the connection and try again',
     'daemon-outdated': 'P9' + on + ' is older than this app; update it, then try again',
+    'not-linked': 'the link to ' + (host || 'that machine') + ' is gone or needs checking in Settings',
+    'link-unknown': 'P9 could not check the link to ' + (host || 'that machine') + '; try again',
+    'chat-moved': 'this chat is not' + (on || ' there') + ' any more',
+    'outcome-unknown': 'no answer came' + (host ? ' from ' + host : '') + ', so it may or may not have saved; try again',
     EACCES: 'no permission to write it', EPERM: 'no permission to write it', EROFS: 'the disk is read-only', ENOSPC: 'the disk is full',
     EDQUOT: 'the disk quota is full', EBUSY: 'the file is busy; try again', ENOENT: 'its folder is gone' }[code];
   return (words || 'P9 could not write it') + ' (' + code + ')';
+}
+// Why a file did not open, in words, naming the machine it was looked for on (name; none: the one this P9 runs on, unnamed).
+// A storage fault keeps its code. far: on a linked machine, not this window's own.
+export function openWords(code, name, far = false) {
+  const on = name || 'the computer P9 runs on', words = { 'not-found': 'This file is not on ' + on + '.', 'daemon-unavailable': on[0].toUpperCase() + on.slice(1) + ' did not answer, so P9 cannot open this file now.',
+    'not-linked': 'The link to ' + on + ' is gone or needs checking in Settings.', 'link-unknown': 'P9 could not check the link to ' + on + '. Try again.', 'chat-moved': 'This chat is not on ' + on + ' any more. Open the file from the chat again.' };
+  return Object.hasOwn(words, code) ? words[code] : 'Not readable' + (far ? ' on ' + on : '') + ': ' + code;
 }
 // The Files pane's Current project folder, desktop and /next: a P9 project, or one whose work folder is absolute (Unrestricted;
 // /files/list refuses it as a workspace path), is read by its id; a linked one by its work folder; null: no project folder,

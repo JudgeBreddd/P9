@@ -36,6 +36,8 @@ test('side panel tabs: a moved file or folder takes its tabs along, and a replac
   p.fileMoved('src', 'lib');
   assert.deepEqual([ids(p.of('m')), p.of('m').front], [['file:lib/a.ts', 'file:src-old/b.ts', 'file:lib/c.ts'], 'file:lib/c.ts']);
   assert.equal(p.keep('m', 'file:lib/c.ts').get('scroll:code'), 40, 'its place comes along');
+  p.show('far', fileTab('src/a.ts', 0, { on: 'x', name: 'Shelf' })); p.fileMoved('src', 'lib');
+  assert.deepEqual(p.of('far').tabs.map((t) => [t.id, t.path]), [['file:x:src/a.ts', 'src/a.ts']], 'a linked machine\'s file of that name did not move');
   p.moveChat('m', 'n');
   assert.deepEqual([ids(p.of('m')), ids(p.of('n'))], [[], ['file:lib/a.ts', 'file:src-old/b.ts', 'file:lib/c.ts']]);
 });

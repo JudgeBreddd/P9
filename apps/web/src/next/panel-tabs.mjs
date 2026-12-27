@@ -52,16 +52,16 @@ export const panelTabs = {
   keep(chat, id) { const k = chat + '\0' + id; if (!kept.has(k)) kept.set(k, new Map()); return kept.get(k); },
   /** What is typed in any open tab and gone with the window, in words (cant-keep.ts useCantKeep). */
   unsaved() { return [...kept.values()].flatMap((store) => [...store]).filter(([name, what]) => name.startsWith('cant-keep:') && what).map(([, what]) => what); },
-  /** A renamed or moved file, or folder, in the workspace: its tabs follow. */
+  /** A renamed or moved file, or folder, in this machine's workspace: its tabs follow, not a linked machine's of the same name. */
   fileMoved(from, to) {
     load();
     const now = (p) => (p === from ? to : p.startsWith(from + '/') ? to + p.slice(from.length) : p);
     for (const [chat, v] of [...chats]) {
-      if (!v.tabs.some((t) => t.kind === 'file' && now(t.path) !== t.path)) continue;
+      if (!v.tabs.some((t) => t.kind === 'file' && !t.on && now(t.path) !== t.path)) continue;
       let front = v.front;
       const seen = new Set(), tabs = [];
       for (const t of v.tabs) {
-        const path = t.kind === 'file' ? now(t.path) : t.path, id = t.kind === 'file' ? 'file:' + path : t.id;
+        const own = t.kind === 'file' && !t.on, path = own ? now(t.path) : t.path, id = own ? 'file:' + path : t.id;
         if (id !== t.id) { const k = kept.get(chat + '\0' + t.id); kept.delete(chat + '\0' + t.id); if (k) kept.set(chat + '\0' + id, k); if (front === t.id) front = id; }
         if (!seen.has(id)) { seen.add(id); tabs.push(id === t.id ? t : { ...t, id, path }); }
       }
@@ -79,11 +79,19 @@ export const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|
 /** The machine a chat is on when that is not the one this window's P9 runs on, whose localhost a preview is; else ''. A chat's
  * machine that is not in the list is taken as another one. */
 export const farMachine = (chat, machines) => (chat?.machineId && !machines?.some((m) => m.id === chat.machineId && m.local) ? chat.machineName || 'another machine' : '');
+/** Where the files a chat names are: on, its machine's id ('' for the one this window's P9 runs on), and that machine's name.
+ * null: which machine is not known, so nothing may be opened in its place. */
+export const fileHome = (chat, machines) => {
+  const own = machines?.find((m) => m.local);
+  if (chat ? chat.machineId && chat.machineId !== own?.id : machines?.length > 1) return chat ? { on: chat.machineId, name: chat.machineName || 'another machine' } : null;
+  return { on: '', name: own?.name === 'This computer' ? undefined : own?.name }; // the catalog's word until the name is read
+};
 let asked = Date.now();
 /** What a tab is asked to show; n tells one asking from the last, so the same line or folder is gone to again. */
 const at = (what) => ({ ...what, n: ++asked });
 export const refTab = (n) => (n ? { id: 'ref:' + n, kind: 'ref', n } : { id: 'refs', kind: 'refs' });
-export const fileTab = (path, line) => ({ id: 'file:' + path, kind: 'file', path, ...(line && { at: at({ line }) }) });
+/** home: the machine the file is on (fileHome), kept with the tab; none: this window's own. */
+export const fileTab = (path, line, { on = '', name } = {}) => ({ id: 'file:' + (on && on + ':') + path, kind: 'file', path, on, ...(on && { name }), ...(line && { at: at({ line }) }) });
 export const treeTab = (dir) => ({ id: 'tree', kind: 'tree', ...(dir !== undefined && { at: at({ dir }) }) });
 export const artifactTab = (a) => ({ id: 'artifact:' + a.title, kind: 'artifact', name: a.title, at: at({ a }) });
 /** A macro's preview (id: the macro's); opened again, its page loads again. */

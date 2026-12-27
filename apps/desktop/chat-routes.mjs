@@ -5,6 +5,10 @@ import { webLink } from '../../packages/protocol/web-link.mjs';
 import { TAIL_MAX, LINK_PREVIEW_ROUTE } from '../../packages/protocol/index.mjs';
 import { projectRoutes } from './project-routes.mjs';
 
+// A file named inside a machine's workspace, as a reply's link opens it there: never a full path of any system, so a chat's
+// machine is asked only for what a signed-in device may have.
+const inWorkspace = file => typeof file === 'string' && file.length > 0 && file.length <= 1000 && !/^[\\/:~]|^[a-z]:|\0/i.test(file) && !file.split(/[\\/]/).includes('..');
+const only = (body, keys) => Object.keys(body).sort().join() === keys;
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
 const lookOf = look => { const ids = Array.isArray(look) ? look.filter(uuid).slice(0, 16) : []; return ids.length ? '&look=' + ids.join(',') : ''; };
 // The p9:mission actions /next may ask for (main.mjs): the server folder picker, the waiting folder, the Files panel,
@@ -63,6 +67,7 @@ export const NEXT_ACTIONS = [
   'answer',
   'image',
   'shot',
+  'fileRead', 'fileImage', 'fileSave',
   'agents',
   'setup',
   'agentTerminal',
@@ -281,6 +286,12 @@ export const chatRoutes = (AGENT_IDS) => {
     image: ({ id: chat, hash }) => uuid(chat) && typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) && ['GET', `/chat/${chat}/images/${hash}`],
     // An agent's picture by its place in the events (the daemon's shot: "cursor/n"), fetched when it scrolls into view.
     shot: ({ id: chat, shot, ...rest }) => uuid(chat) && !Object.keys(rest).length && typeof shot === 'string' && /^\d{1,15}\/\d{1,2}$/.test(shot) && ['GET', `/chat/${chat}/shots/${shot}`],
+    // A file linked in a chat of a linked machine (multi-store.mjs chatFile): read, picture and save, the same guarded routes a
+    // signed-in phone uses there. No project, chat or outside root can be named, and nothing here makes, moves, deletes or runs.
+    fileRead: body => only(body, 'path') && inWorkspace(body.path) && ['GET', '/files?' + new URLSearchParams({ path: body.path })],
+    fileImage: body => only(body, 'path') && inWorkspace(body.path) && ['GET', '/files/image?' + new URLSearchParams({ path: body.path })],
+    fileSave: body => only(body, 'content,hash,path') && inWorkspace(body.path) && typeof body.hash === 'string' && /^[a-f0-9]{64}$/.test(body.hash)
+      && typeof body.content === 'string' && new TextEncoder().encode(body.content).length <= 2 * 1024 * 1024 && ['PUT', '/files', { path: body.path, hash: body.hash, content: body.content }],
     lock: () => ['GET', '/agent-lock'],
     agents: (body) => !Object.keys(body).length && ['GET', '/agents'], // CAT-1e: the catalog the setup wizard reads
     // The wizard's paths ride as plain text (the daemon parses them as settings.json would): GET /setup's plan for them;
