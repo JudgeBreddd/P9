@@ -1875,7 +1875,11 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
 ## Earlier chats
 
 P9 can copy in the chats Claude Code and Codex kept on this computer before it (`apps/server/old-chats.mjs`, `import-chats.mjs`),
-and take them out again. Nothing in the window starts it yet.
+and take them out again. P9 looks for them once by itself and asks one question, on this computer or on a signed-in phone; nothing is
+copied before the yes. This version doesn't offer it: the question and the part of Settings stay away and the routes start nothing (`OFFERED` in `import-run.mjs`).
+What follows holds when it is offered. "Not now" is not asked again. Settings > General has the same button and "Remove imported chats". The routes
+(`GET` and `POST /import-chats`, `import-run.mjs`) take no path and no session from the caller, and one thing runs at a time. An import that P9's end cut
+short goes on after the next start, on the yes already given.
 
 - **What is read.** `~/.claude/projects` and `~/.codex/sessions`, with Codex's list of titles, by a worker that only opens files for reading.
   The originals are never written, moved or deleted. To tell which project a chat belongs to, P9 also lists the names in the folders that
@@ -1896,11 +1900,17 @@ and take them out again. Nothing in the window starts it yet.
   counts for no quote (§ Project memory), and neither the watcher nor its memory learns from it or counts it.
   They are told only that the chat is there: its agent, folder and project.
 - **Folders.** The rule for a chat's folder is unchanged. A project is made only on a folder P9 may already open. A chat from any other folder comes in
-  with no project and starts in the workspace; its folder is kept as text, and the import counts it.
+  with no project and starts in the workspace; its folder is kept as text. Settings lists those folders with their number of chats, and nothing there
+  allows one.
+- **Where they show.** On their project's page and in search. The list on the left has one only after you open it or write in it, in any window.
+- **Going on in one.** The first message asks the agent to fork the original's session, so the original is not written to. The fork is of the whole
+  session as it stands then, not of P9's copy: the agent gets its tool output, text the secret scan never saw and anything said in it since the import. When the
+  session is gone, the agent cannot fork, or the chat started in a folder P9 may not open, looked at at the import and again now (that session is not asked for), the chat starts from its copied text, marked as history and not
+  instructions, with any "[P9:" in it quoted, and the chat says so.
 - **Going back.** An imported chat is P9's copy: P9 does not keep the original's session as its own, so it writes nothing to it. "Remove" takes the
   imported chats and the projects made for them, but not one you have used since: a chat you wrote in, renamed, pinned, moved or put a schedule on,
   a project you changed, or one with macros, rules, ideas or a scheduled prompt of yours. An earlier chat you delete in P9 is not imported again; one P9's own
-  cleanup of old chats deleted can be. The hours before an unused chat is archived count from the import, not from its old dates.
+  cleanup of old chats deleted can be. An imported chat you have not opened is not archived for being unused; its hours count from when you first open it, not from its old dates.
 - **Failures.** A chat goes in whole or not at all. One that fails is counted, logged by its error only (`P9_IMPORT_FAILED`), and tried at the next import.
 
 ## Start sprint
