@@ -241,6 +241,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
         // A run whose macro was removed keeps running on the daemon: its row stays, with its Stop, until it ends.
         ...(s.mruns || []).filter(r => LIVE.includes(r.state) && !defs.some(m => m.id === r.macro))
           .map(r => ({ id: r.macro, title: r.name || 'Removed macro', shortcut: '', running: true, output: true, ...runRow(r) }))],
+        macrosRead: !s.project || lists.has(s.project), // false: a macro not in the list may still come
         // The card's notes under Macros, as the old card's: no terminal service for command macros, a macros file P9 read only in part.
         macroNotes: [s.mrefused && defs.some(m => m.kind === 'command') && NEED_TMUX, lists.get(s.project)?.damaged && DAMAGED].filter(Boolean),
         // The git actions' input (next/git-actions.tsx): the status as the daemon gave it, and the action out.

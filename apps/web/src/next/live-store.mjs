@@ -86,6 +86,10 @@ const planSteps = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(
 // A front chat's bar is its Status: one line per worker (chat.mjs planBar), titled by how many need the user.
 const statusOf = steps => { const needs = steps.filter(x => x.needs).length, working = steps.filter(x => !x.done && !x.needs).length;
   return { title: [needs && `${needs} need${needs === 1 ? 's' : ''} you`, working && `${working} working`].filter(Boolean).join(' · ') || 'All done', label: 'Status', steps }; };
+// The scheduled jobs whose failure this device was told of, by its time, so a page opened again does not say it again.
+const JOBS_SAID = 'p9-jobs-said';
+const heardJobs = () => { try { return JSON.parse(localStorage.getItem(JOBS_SAID)) || {}; } catch { return {}; } };
+const keepJob = (k, at) => { try { localStorage.setItem(JOBS_SAID, JSON.stringify({ ...heardJobs(), [k]: at })); } catch {} };
 // The plan entries as Markdown for the Plan view (the old screen's openPlan): a ticked box per finished one, the artifact
 // view's kind plan strikes its label.
 export const planMd = s => (s.events?.find(e => e.t === 'plan')?.entries ?? []).map(([st, t]) => `- [${st === 'completed' ? 'x' : ' '}] ${t}${st === 'in_progress' ? ' *(in progress)*' : ''}`).join('\n');
@@ -349,7 +353,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const stops = new Map(), ours = new Map(), later = new Map(), STOP_WAIT = 20000, halts = new Set();
   const behind = (id, force) => { const l = later.get(id); if (!l || !force && (ours.get(id)?.size || [...parked.values()].some(p => p.chat === id))) return; later.delete(id); clearTimeout(l.t); if (!stopped) for (const b of l.backs) b(); };
   const flush = (id, all) => { for (const [h, p] of parked) if (p.chat === id) { if (!all && !p.files) break; parked.delete(h); if (!stopped) back(id, p.text, p.files ?? [], p.keep); } behind(id); };
-  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, githubSeen = -1, notesSeen, noteStamp = 0, heard = {};
+  let projects = [], active = null, cursor = 0, error = null, stopped = false, projectsRead = null, projectsAgain = false, projectsSeen, githubSeen = -1, notesSeen, noteStamp = 0, heard = heardJobs();
   // Split view's right pane (view): its calls and its state run as if its chat were the open one, and the open chat stays.
   // lent: the open chat while a pane's call runs, so what it emits still draws the open chat in the main pane.
   let lent = null;
@@ -558,7 +562,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     handoverBack: s.id === active && !!sw?.back(s),
   });
   // The card's rows are the open chat's, never the seeded ones: empty until the chat has loaded.
-  const NO_CARD = { goal: null, macros: [], usage: { windows: [] }, artifacts: [], changes: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] }, git: { st: null, run: null } };
+  const NO_CARD = { goal: null, macros: [], macrosRead: false, usage: { windows: [] }, artifacts: [], changes: [], workspace: { folder: '', hasGit: false, branch: null, status: '', scripts: [] }, git: { st: null, run: null } };
   // The card with no open chat: the git line says why there is no status (the list or a chat still loading, or none open).
   const noCard = () => ({ ...NO_CARD, workspace: { ...NO_CARD.workspace, status: active || !ready ? 'Loading…' : 'No chat open' } });
   // An ask by its card's ID (an ask's ID names its request), and one answer sent for it (answerApproval, answerQuestion).
@@ -1183,7 +1187,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (r.body.quickNotes !== notesSeen || again) { notesSeen = r.body.quickNotes; noteStamp++; emit(); }
       // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,
       // and a back to normal only in a window that heard that reading go wrong.
-      for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at !== was && (n.level !== 'ok' || was !== undefined)) tell({ ...n, key: 'health:' + k }); }
+      for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at !== was && (n.level !== 'ok' || was !== undefined)) tell({ ...n, key: 'health:' + k }); if (n.at !== was && k.startsWith('job:')) keepJob(k, n.at); }
       cursor = r.body.cursor;
       if (r.body.events.length || was) emit();
     }
@@ -1585,6 +1589,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     memoryIdeas: () => sure(call('memoryIdeas', {})),
     memoryLines: (body) => sure(call('memoryLines', body)),
     projectMemory: (id) => sure(call('projectMemory', { id })),
+    // A macro job's runs and what it was approved with; stop: ends the run it has going.
+    jobRuns: (job, stop) => sure(call('jobRuns', { job, ...(stop && { stop }) })),
     projectMacros: (id) => sure(call('macros', { id })),
     // The lazy git and pull request views' own calls about a chat (shownChat.call): multi-store.mjs sends each to its machine.
     chatCall: (id, action, body) => call(action, body),

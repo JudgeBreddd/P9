@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { createSchedules } from '../apps/server/schedules.mjs';
+import { createSchedules, nextClock } from '../apps/server/schedules.mjs';
 
 test('O140 FIX1 schedules: a prompt changed, paused or removed while an earlier one is being sent goes as it is now, or not at all', async () => {
   const sent = [];
@@ -128,4 +128,82 @@ test('schedules: Run now sends once and leaves the rest of the schedule as it wa
   assert.equal((await s.runNow(once.id)).error, 'schedule-not-found');
   s.stop();
   assert.deepEqual(sent, ['daily', 'once', 'once']);
+});
+
+// Days and a clock time, on this computer's clock (New York here: 2027 goes forward on March 14, back on November 7).
+const inZone = async (zone, fn) => { const was = process.env.TZ; process.env.TZ = zone; try { return await fn(); } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; } };
+const until = async (ok) => { for (let i = 0; !ok() && i < 200; i += 1) await new Promise((r) => setTimeout(r, 10)); await new Promise((r) => setTimeout(r, 40)); };
+const ALL = [0, 1, 2, 3, 4, 5, 6];
+
+test('clock times: weekdays only, the same day when still to come, and each clock change runs it exactly once', () => inZone('America/New_York', () => {
+  const utc = (s) => Date.parse(s), next = (clock, after) => new Date(nextClock(clock, utc(after))).toISOString();
+  const week = { time: '06:00', days: [1, 2, 3, 4, 5] };
+  assert.equal(next(week, '2027-01-08T10:59:59Z'), '2027-01-08T11:00:00.000Z', 'Friday, a second before');
+  assert.equal(next(week, '2027-01-08T11:00:00Z'), '2027-01-11T11:00:00.000Z', 'at its own time: the next is Monday');
+  for (const off of ['2027-01-09T17:00:00Z', '2027-01-10T17:00:00Z']) assert.equal(next(week, off), '2027-01-11T11:00:00.000Z', 'over the weekend: Monday');
+  assert.equal(next({ time: '00:00', days: [3] }, '2027-01-06T05:00:00Z'), '2027-01-13T05:00:00.000Z', 'one day a week');
+  // Every run from the day before a change to the day after it.
+  const runs = (time, from, to) => { const out = []; for (let at = nextClock({ time, days: ALL }, utc(from)); at < utc(to); at = nextClock({ time, days: ALL }, at)) out.push(new Date(at).toISOString()); return out; };
+  assert.deepEqual(runs('02:30', '2027-03-13T05:00:00Z', '2027-03-16T04:00:00Z'), ['2027-03-13T07:30:00.000Z', '2027-03-14T07:00:00.000Z', '2027-03-15T06:30:00.000Z'], 'forward: 2:30 is skipped, so it runs at 3:00');
+  assert.deepEqual(runs('01:30', '2027-11-06T04:00:00Z', '2027-11-09T05:00:00Z'), ['2027-11-06T05:30:00.000Z', '2027-11-07T05:30:00.000Z', '2027-11-08T06:30:00.000Z'], 'back: 1:30 comes twice, and it runs at the first');
+  assert.equal(next({ time: '01:30', days: ALL }, '2027-11-07T06:10:00Z'), '2027-11-08T06:30:00.000Z', 'between the two 1:30s: not again that day');
+}));
+
+test('clock times: a run missed while P9 was off goes once, then on its day; one to come follows a new time zone', () => inZone('America/New_York', async () => {
+  const db = new DatabaseSync(':memory:'), sent = [];
+  let at = Date.parse('2027-01-04T12:00:00Z'); // Monday 07:00
+  const open = () => createSchedules({ db, now: () => at, fire: async (row) => { sent.push(row.next); return { sent: 'started' }; } });
+  let s = open();
+  const job = s.save('o', { text: 'job', clock: { time: '06:00', days: [5, 1, 2, 3, 4] } }, 'o');
+  assert.deepEqual([job.nextRun, job.clock, job.once, job.everyMinutes], ['2027-01-05T11:00:00.000Z', { time: '06:00', days: [1, 2, 3, 4, 5] }, undefined, undefined]);
+  s.stop();
+  at = Date.parse('2027-01-07T15:00:00Z'); // Thursday: three runs missed
+  s = open();
+  await until(() => sent.length);
+  assert.deepEqual(sent, [Date.parse('2027-01-05T11:00:00Z')], 'missed runs go once');
+  assert.equal(s.list('o')[0].nextRun, '2027-01-08T11:00:00.000Z');
+  s.stop();
+  process.env.TZ = 'America/Los_Angeles';
+  s = open(); s.stop();
+  assert.equal(s.list('o')[0].nextRun, '2027-01-08T14:00:00.000Z', 'six in the morning where the computer is now');
+  assert.equal(sent.length, 1);
+}));
+
+test('clock times: what a save takes and refuses, and changing between the kinds of repeat', () => {
+  const s = createSchedules({ db: new DatabaseSync(':memory:'), fire: async () => ({ sent: true }) }), clock = { time: '06:00', days: [1] };
+  for (const bad of [{ time: '6:00', days: [1] }, { time: '24:00', days: [1] }, { time: '06:00', days: [] }, { time: '06:00', days: [7] }, { time: '06:00', days: [1, 1] }, { time: '06:00' }, { ...clock, zone: 'UTC' }, '06:00'])
+    assert.equal(s.save('o', { text: 'x', clock: bad }, 'o').error, 'request-refused', JSON.stringify(bad));
+  assert.equal(s.save('o', { text: 'x', clock, every: 5 }, 'o').error, 'request-refused');
+  assert.equal(s.save('o', { text: 'x', clock, at: new Date().toISOString() }, 'o').error, 'request-refused');
+  assert.ok(s.save('o', { text: 'x', clock }, 'o', true).nextRun);
+  assert.deepEqual(s.list('o'), [], 'a dry save keeps nothing');
+  const { id } = s.save('o', { text: 'x', clock }, 'o');
+  assert.equal(s.save('o', { id, at: new Date().toISOString() }).error, 'request-refused', 'a start time beside a clock time');
+  const every = s.save('o', { id, every: 60 });
+  assert.deepEqual([every.everyMinutes, every.clock], [60, undefined]);
+  const back = s.save('o', { id, clock });
+  assert.deepEqual([back.everyMinutes, back.clock], [undefined, clock]);
+  s.stop();
+});
+
+test('schedules: "again" keeps the run for a moment later, "pause" pauses a repeat, and a once script row stays with its result', async () => {
+  const db = new DatabaseSync(':memory:'), fired = [];
+  let answer = { error: 'daemon-stopping', again: true };
+  const s = createSchedules({ db, fire: async (row) => { fired.push(row.id); return answer; } });
+  const past = () => new Date(Date.now() - 1000).toISOString(), of = (id) => s.list('o').find((x) => x.id === id);
+  const go = async (args) => { const n = fired.length, r = s.save('o', args, 'o'); await until(() => fired.length > n); return r.id; };
+  const once = await go({ text: 'once', at: past(), script: { macro: 'm' } });
+  assert.deepEqual([of(once).paused, /waiting: P9 is stopping/.test(of(once).last)], [false, true], JSON.stringify(of(once)));
+  const soon = Date.parse(of(once).nextRun) - Date.now();
+  assert.ok(soon > 5000 && soon <= 10_000, 'tried again in ' + soon + ' ms');
+  answer = { sent: 'started' };
+  await go({ id: once, at: past() });
+  assert.deepEqual([of(once)?.paused, of(once)?.last.replace(/^\S+ /, '')], [true, 'started'], 'a once script row left the list');
+  answer = { error: 'macro-changed', reason: 'why', pause: true };
+  const every = await go({ text: 'every', at: past(), every: 60, script: { macro: 'm' } });
+  assert.deepEqual([of(every).paused, of(every).last.replace(/^\S+ /, '')], [true, 'not sent: macro-changed (why)']);
+  answer = { error: 'folder-unavailable' };
+  await go({ id: every, at: past(), paused: false });
+  assert.equal(of(every).paused, false, 'an error without pause keeps a repeat going');
+  s.stop();
 });

@@ -835,8 +835,8 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     // Near its memory cap, every screen's feed carries what P9 says about it (memory-guard.mjs). boot: this daemon's start,
     // so a screen whose feed now names another knows P9 restarted. health: every reading that went wrong or came back,
     // by name, for /next to say each once (memory-guard.mjs health()).
-    const health = memory.health();
-    return reply(c, read.status === 200 ? { ...read, boot: boot.started, fleet: fleetTurn, github: github.changes(), ...(memory.state() && { memory: memory.state() }), ...(health && { health }) } : read); });
+    const health = { ...memory.health(), ...mcp.jobs.notices() };
+    return reply(c, read.status === 200 ? { ...read, boot: boot.started, fleet: fleetTurn, github: github.changes(), ...(memory.state() && { memory: memory.state() }), ...(Object.keys(health).length && { health }) } : read); });
   // The slice's memory now and its last 24 h, a reading a minute (memory-guard.mjs), for p9 doctor and a report.
   api.get('/memory', (c) => c.json({ state: memory.state(), history: memory.history() }));
   // P8: a signed-out Codex has no plan figure (its old sessions would show one months old) and is named signed out. Claude
@@ -1019,8 +1019,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.delete('/chat/:id/schedules/:sid', (c) => planned(c, mcp.ownerSchedules.remove(c.req.param('id'), c.req.param('sid'), c.req.query('by'))));
   // Scheduled jobs (delegate.mjs jobs), set in no chat; the phone the same.
   api.get('/jobs', (c) => planned(c, mcp.jobs.list()));
-  api.post('/jobs', async (c) => planned(c, mcp.jobs.save(await json(c).catch(() => null))));
-  api.delete('/jobs/:sid', (c) => planned(c, mcp.jobs.remove(c.req.param('sid'))));
+  api.post('/jobs', async (c) => planned(c, await mcp.jobs.save(await json(c).catch(() => null))));
+  api.delete('/jobs/:sid', async (c) => planned(c, await mcp.jobs.remove(c.req.param('sid'))));
+  // A job that runs a macro (script-jobs.mjs): its runs and what it was approved with, and Stop for the run it has going.
+  api.get('/jobs/:sid/runs', async (c) => planned(c, await mcp.jobs.detail(c.req.param('sid'))));
+  api.post('/jobs/:sid/stop', async (c) => planned(c, await mcp.jobs.stop(c.req.param('sid'))));
   // The Library page (delegate.mjs allSchedules): every chat's scheduled prompts, and Run now on a job or one of the person's own.
   api.get('/schedules', (c) => planned(c, mcp.allSchedules.list()));
   api.post('/schedules/:sid/run', async (c) => planned(c, await mcp.allSchedules.run(c.req.param('sid'))));

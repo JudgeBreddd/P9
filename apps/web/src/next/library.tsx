@@ -12,7 +12,7 @@ import { newIdea } from "./memory"
 const TABS: [Tab, string][] = [["projects", "Projects"], ["schedules", "Schedules"], ["macros", "Macros"], ["skills", "Skills"], ["ideas", "Ideas"], ["rules", "Rules"]]
 const EMPTY: Partial<Record<Tab, string>> = {
   projects: "No projects yet. A project keeps the chats, files, macros and skills of one piece of work together.",
-  schedules: "Nothing scheduled. A job sends a prompt to a new chat at the times you set.",
+  schedules: "Nothing scheduled. A job sends a prompt to a new chat, or runs a macro, at the times you set.",
   macros: "No macros yet. A macro runs a command or sends a prompt with one press, in any chat of its project.",
   skills: "No skills yet. A skill is a folder holding SKILL.md, or one .md file, that agents read once you switch it on.",
   ideas: "No ideas yet. One you raise in a chat is kept here, or add one yourself.",

@@ -5,18 +5,21 @@ import * as React from "react"
 import { ChevronRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { plan } from "../schedule-rules.mjs"
+import { LIVE, plan, seen, upper, waits, wentHow, when, wentBad, runsSay } from "../schedule-rules.mjs"
+import { JobRuns } from "./job-runs"
 import JobForm, { type Job, type JobStore } from "./jobs"
-import type { Macro, MacroProject } from "./macro-form"
+import { ORDER, type Macro, type MacroProject } from "./macro-form"
 import { Said, WordsWindow, memoActs, newIdea, readMemory, type Memo } from "./memory"
 import { AddSkill, SkillWindow, why as skillWhy, type Skill, type SkillsApi } from "./project-skills"
 
 type Answer = { status?: number; body?: any }
-type Prompt = Omit<Job, "start"> & { by: "you" | "agent"; chat: string; home: string; title: string; project: string | null; start?: { provider: string } }
+type Prompt = { id: string; text: string; paused: boolean; nextRun: string; everyMinutes?: number; last?: string; by: "you" | "agent"; chat: string; home: string; title: string; project: string | null; start?: { provider: string } }
+type MacroJob = Extract<Job, { script: object }>
 export type LibStore = JobStore & {
   jobs: (job?: object | string) => Promise<Answer & { status: number }>
   allSchedules: () => Promise<Answer>
   runSchedule: (id: string) => Promise<Answer>
+  jobRuns: (id: string, stop?: true) => Promise<Answer>
   projectMacros: (id: string) => Promise<Answer>
   memory: (body?: object) => Promise<Answer>
   memoryIdeas: () => Promise<Answer>
@@ -68,12 +71,13 @@ export const machineOf = (lib: Lib, id: string | null) => {
 
 const scheduleItems = (lib: Lib, m: Machine, jobs: Job[], prompts: Prompt[]) => {
   const place = (id?: string | null) => projectOf(lib, id)?.name
-  const shared = (x: Job | Prompt) => ({ key: x.id, name: one(x.text), machine: m, on: !x.paused, bad: failed(x.last), at: x.paused ? Infinity : Date.parse(x.nextRun) })
+  const shared = (x: Job | Prompt) => ({ key: x.id, name: one(x.text), machine: m, on: !x.paused, at: x.paused ? Infinity : Date.parse(x.nextRun) })
   const went = (x: { last?: string }) => x.last && !failed(x.last) && "last: " + one(x.last.replace(/^\S+ /, ""))
+  const by = (x: MacroJob) => x.script.by && `set by the chat ${x.script.byTitle ? `“${x.script.byTitle}”` : "that is gone now"}`
   return [
-    ...jobs.map((x) => item({ ...shared(x), kind: "job", raw: x, project: x.start.project ?? null, where: place(x.start.project) ?? "A project no longer here",
-      line: [plan(x), "a new chat each time", went(x)].filter(Boolean).join(" · ") }, x.text)),
-    ...prompts.map((x) => item({ ...shared(x), kind: "prompt", raw: x, project: x.project, where: place(x.project) ?? "No project",
+    ...jobs.map((x) => { const of = x.script ? x.script.project : x.start.project; return item({ ...shared(x), kind: "job", raw: x, project: of ?? null, where: place(of) ?? "A project no longer here", bad: x.script ? x.fail && upper(one(x.fail.words)) : failed(x.last),
+      line: (x.script ? [plan(x), "runs a macro", x.last && (LIVE.includes(x.last.state) ? "running now" : `${x.fail && wentBad(x.last) ? "last run" : `last: ${wentHow(x.last)},`} ${when(new Date(x.last.started).toISOString())}`), by(x)] : [plan(x), "a new chat each time", went(x)]).filter(Boolean).join(" · ") }, x.text + (x.script ? "\n" + (x.script.byTitle ?? "") : "")) }),
+    ...prompts.map((x) => item({ ...shared(x), bad: failed(x.last), kind: "prompt", raw: x, project: x.project, where: place(x.project) ?? "No project",
       line: [plan(x), x.by === "agent" && "set by its agent", (x.start ? "a new chat each time, from " : "to ") + (x.chat && x.chat !== x.home && !x.start ? lib.chats.find((c) => c.id === x.chat)?.title ?? "another chat" : x.title), went(x)].filter(Boolean).join(" · ") }, x.text + "\n" + x.title)),
   ].sort((a, b) => a.at! - b.at!)
 }
@@ -158,7 +162,7 @@ export function useItems(lib: Lib, tab: Tab, only: string | null) {
 
 // The windows a row or New opens. at: which one; node: it, to draw once in the page.
 export function useWindows(lib: Lib) {
-  const [at, setAt] = React.useState<{ job: Job | null; project: string | null; machine?: Machine } | { run: Macro; project: string } | { add: string | null; scope: string } | null>(null)
+  const [at, setAt] = React.useState<{ job: Job | null; project: string | null; machine?: Machine; macro?: string } | { run: Macro; project: string } | { add: string | null; scope: string } | null>(null)
   const [memo, setMemo] = React.useState<Parameters<typeof WordsWindow>[0]["at"] | null>(null)
   const [skill, setSkill] = React.useState<{ id: string | null; skill: Skill; scope: string } | null>(null)
   const [did, setDid] = React.useState("") // what the last press did, where its row cannot show it
@@ -166,9 +170,9 @@ export function useWindows(lib: Lib) {
   const run = (project: string, m: Macro) => setAt({ run: m, project })
   const chats = at && "run" in at ? lib.chats.filter((c) => c.projectId === at.project && !c.archived) : []
   // An archived project is offered only for its own job, or from its own page.
-  const own = at && "job" in at ? at.job?.start.project ?? at.project : null
+  const own = at && "job" in at ? at.job?.start?.project ?? at.job?.script?.project ?? at.project : null
   const node = (<>
-    {at && "job" in at && <JobForm job={at.job} project={at.project} close={(saved) => { close(); if (saved) lib.bump() }}
+    {at && "job" in at && <JobForm job={at.job} project={at.project} macro={at.macro} close={(saved) => { close(); if (saved) lib.bump() }}
       projects={[...lib.projects, ...lib.archived.filter((p) => p.id === own)].flatMap((p) => { const m = machineOf(lib, p.id); return m.store && (at.machine ? m.id === at.machine.id : !m.down) ? [{ id: p.id, name: p.name + (lib.machines.length > 1 ? " · " + m.name : ""), store: m.store }] : [] })} />}
     {at && "run" in at && (
       <Dialog open onOpenChange={(o) => { if (!o) close() }}>
@@ -200,7 +204,7 @@ export function useWindows(lib: Lib) {
   </>)
   return {
     node, run, did, setDid,
-    job: (job: Job | null, project: string | null, machine?: Machine) => setAt({ job, project, machine }),
+    job: (job: Job | null, project: string | null, machine?: Machine, macro?: string) => setAt({ job, project, machine, macro }),
     macro: (project: MacroProject, macro: Macro | null, ask?: boolean) => lib.macroForm({ project, macro, ask, run: (m) => run(project.id, m) }),
     skill: (id: string | null, s: Skill, scope: string) => setSkill({ id, skill: s, scope }),
     words: setMemo,
@@ -211,9 +215,16 @@ type Windows = ReturnType<typeof useWindows>
 
 // main: always on the row; the rest are on it where it is wide enough, else in the opened row. gone: its row goes with it.
 type Act = { label: string; go: () => void | Promise<Answer>; main?: boolean; fail?: string; gone?: boolean; done?: string }
+const OPEN: Answer = {} // an act that only opens its row
 function acts(x: Item, lib: Lib, w: Windows): Act[] {
   const st = x.machine.store!
   if (x.kind === "project") return [{ label: "Open page", main: true, go: () => lib.openProject(x.key) }, { label: "New chat", go: () => lib.newChat(x.key) }, { label: "Archive", go: () => lib.archive(x.raw) }]
+  if (x.kind === "job" && x.raw.script) { const { id, paused, last } = x.raw, live = last && LIVE.includes(last.state)
+    return [
+      ...(live ? [{ label: "Stop", main: true, fail: "Not stopped", go: () => st.jobRuns(id, true) }] : []),
+      ...(waits(x.raw) ? [{ label: "Review", main: true, go: async () => OPEN }] : [...(live ? [] : [{ label: "Run now", fail: "Not run", go: () => st.runSchedule(id) }]), { label: paused ? "Resume" : "Pause", fail: "Not changed", go: () => st.jobs({ id, paused: !paused }) }]),
+      { label: "Edit", main: !waits(x.raw), go: () => w.job(x.raw, x.project, x.machine) },
+      { label: "Remove", fail: "Not removed", gone: true, go: () => st.jobs(id) }] }
   if (x.kind === "job") return [
     { label: "Run now", fail: "Not sent", go: () => st.runSchedule(x.raw.id) },
     { label: x.raw.paused ? "Resume" : "Pause", fail: "Not changed", go: () => st.jobs({ id: x.raw.id, paused: !x.raw.paused }) },
@@ -226,7 +237,7 @@ function acts(x: Item, lib: Lib, w: Windows): Act[] {
       { label: "Open chat", main: !mine, go: () => lib.openChat(home) },
       ...(mine ? [{ label: "Edit", main: true, go: () => lib.schedForm(home, id) }] : []),
       { label: "Remove", fail: "Not removed", gone: true, go: () => st.removeSchedule(home, id, by) }] }
-  if (x.kind === "macro") return [{ label: "Run", go: () => w.run(x.of.id, x.raw) }, { label: "Edit", main: true, go: () => w.macro(x.of, x.raw) }, { label: "Delete", go: () => w.macro(x.of, x.raw, true) }]
+  if (x.kind === "macro") return [{ label: "Run", go: () => w.run(x.of.id, x.raw) }, ...(x.raw.kind === "command" ? [{ label: "Schedule", go: () => w.job(null, x.of.id, x.machine, x.raw.id) }] : []), { label: "Edit", main: true, go: () => w.macro(x.of, x.raw) }, { label: "Delete", go: () => w.macro(x.of, x.raw, true) }]
   if (x.kind === "memo") return memoActs(x.raw, x.project, x.machine, lib, w.words)
   const api = lib.skills!, open = () => w.skill(x.of, x.raw, x.scope)
   return [
@@ -249,7 +260,8 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
     setBusy(true)
     const r = await p.catch((): Answer => ({}))
     setBusy(false)
-    if (r.status !== 200) setErr(r.body?.error === "outcome-unknown" ? "No answer yet: it may still go through." : `${a.fail}: ${words(r)}.`)
+    if (r === OPEN) return setOpen(true)
+    if (r.status !== 200) setErr(r.body?.error === "outcome-unknown" ? "No answer yet: it may still go through." : `${a.fail}: ${words(r).replace(/\.$/, "")}.`)
     else at.current!.w.setDid(a.done ?? "")
     // The row is about to go: the keyboard goes on from the one after it.
     if (r.status === 200 && a.gone) ((li.current?.nextElementSibling ?? li.current?.previousElementSibling)?.querySelector("button"))?.focus()
@@ -276,10 +288,14 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
       {err && <p role="alert" className="pb-1 pl-7 text-xs text-destructive">{err}</p>}
       {open && (
         <div data-slot="library-open" className="flex flex-col gap-2 pt-1 pr-1 pb-3 pl-7 text-xs">
-          {x.bad && <span className="text-destructive wrap-anywhere">{x.bad}</span>}
-          {body(x) && <pre tabIndex={0} className="max-h-72 overflow-auto font-mono whitespace-pre-wrap text-foreground wrap-anywhere">{body(x)}</pre>}
+          {/* Not what JobRuns says below: an approval it waits for, with what changed, or how its last run ended. */}
+          {x.bad && !(x.kind === "job" && x.raw.script && (runsSay(x.raw.fail?.key) || (waits(x.raw) && ["macro-changed", "not-approved"].includes(x.raw.fail?.key ?? "")))) && <span className="text-destructive wrap-anywhere">{x.bad}</span>}
+          {x.kind === "job" && x.raw.script ? <JobRuns job={x.raw} off={off} read={() => x.machine.store!.jobRuns(x.key)} startChat={(text) => at.current!.lib.startChat(x.project!, text)}
+            save={(b) => void act({ label: "Approve", fail: "Not approved", go: () => x.machine.store!.jobs(b) })} />
+          : body(x) && <pre tabIndex={0} className="max-h-72 overflow-auto font-mono whitespace-pre-wrap text-foreground wrap-anywhere">{body(x)}</pre>}
           <span className="text-muted-foreground wrap-anywhere">{x.kind === "macro" ? [x.raw.kind === "prompt" ? "Prompt" : "Command", x.raw.key, x.raw.url, x.raw.args?.length && `asks for ${x.raw.args.length} ${x.raw.args.length === 1 ? "input" : "inputs"}`, x.last && "run last"].filter(Boolean).join(" · ")
-            : x.kind === "job" ? [x.line, x.raw.start.provider, x.raw.start.model, x.raw.start.effort, x.raw.start.mode].filter(Boolean).join(" · ")
+            : x.kind === "job" && x.raw.script ? <>{x.line}{!!x.raw.script.inputs?.length && <> · inputs: <span className={ORDER}>{seen(x.raw.script.inputs.join(", "))}</span></>} · stops after {x.raw.script.minutes} min</>
+            : x.kind === "job" && x.raw.start ? [x.line, x.raw.start.provider, x.raw.start.model, x.raw.start.effort, x.raw.start.mode].filter(Boolean).join(" · ")
             : x.kind === "prompt" ? x.line : x.kind === "skill" ? (x.raw.on ? "On" : "Off") + " for " + x.scope : ""}</span>
           {x.kind === "memo" && <Said m={x.raw} lib={at.current!.lib} />}
           <span className="-ml-2 flex flex-wrap gap-1 @xl:hidden">{all.filter((a) => !a.main).map((a) => button(a, ""))}</span>

@@ -14,6 +14,13 @@ import path from 'node:path';
 import { _electron } from '@playwright/test';
 import { daemon, root } from './helpers.mjs';
 
+// A service worker that asks for what it is sent. That it ends with its page: worker-ends.test.mjs.
+const WORKER = `addEventListener('install', () => skipWaiting()); addEventListener('activate', (e) => e.waitUntil(clients.claim()));
+  const socket = (u) => new Promise((r) => { try { const w = new WebSocket(u); w.onopen = () => r('loaded'); w.onerror = () => r('refused'); } catch { r('refused'); } });
+  const transport = async (u) => { const w = new WebTransport(u); w.closed.catch(() => {}); await w.ready; return 'loaded'; };
+  const one = (u) => u.startsWith('ws') ? socket(u) : u.startsWith('udp:') ? transport(u.replace('udp:', 'https:')).catch(() => 'refused') : fetch(u, { mode: 'no-cors' }).then(() => 'loaded', () => 'refused');
+  addEventListener('message', (e) => e.data.again ? (e.data.stuck.map(one), setTimeout(clearInterval, 20000, setInterval(() => e.data.again.map(one), 20))) : e.waitUntil(Promise.all(e.data.map((u) => Promise.race([one(u), new Promise((r) => setTimeout(() => r('waited'), 4000))]))).then((all) => e.ports[0].postMessage(all))));`;
+
 test('a hostile web page stays in its box: no P9, no home network, no permission, popup or download', { timeout: 240000 }, async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-web-page-')), pem = (f) => path.join(dir, f);
   execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', '/CN=example.com', '-addext', 'subjectAltName=DNS:*.example.com', '-keyout', pem('key.pem'), '-out', pem('cert.pem')], { stdio: 'ignore' });
@@ -21,6 +28,8 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   const site = https.createServer({ key: await readFile(pem('key.pem')), cert: await readFile(pem('cert.pem')) }, (req, res) => {
     asked.push(req.headers.host + req.url); agents.push(req.headers['user-agent']);
     const to = moves.get(req.url); if (to) { res.writeHead(302, { location: to }); return res.end(); }
+    if (req.url.startsWith('/worker')) { res.setHeader('content-type', 'text/javascript'); return res.end(req.url === '/worker.js' ? WORKER : `importScripts('https://home.example.com:${H}/x.js');`); }
+    if (req.url.startsWith('/stuck')) return; // never answered
     if (req.url === '/file') res.setHeader('content-disposition', 'attachment; filename="x.exe"');
     res.setHeader('content-type', 'text/html'); res.end(`<title>A page</title><input autofocus><a id="get" href="/file" download>get</a>`);
   });
@@ -35,20 +44,26 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile'), '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection'], env, timeout: 20000 }), proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); await rm(dir, { recursive: true, force: true }); });
   const page = await app.firstWindow(), ready = () => page.getByRole('button', { name: 'Settings', exact: true }).first().waitFor({ timeout: 30000 });
+  // Every connection to anything but the stand-in address is named in the failure.
+  const onlyPublic = async () => { const { went, strays, own } = await app.evaluate(() => webTest); assert.ok(went.length); assert.deepEqual(strays, [], `connected to more than the public address: ${strays.join(', ')}; names of Chromium's own looked up: ${own.join(', ')}`); };
   await ready();
   await app.evaluate(({ app }, port) => {
     const dns = process.getBuiltinModule('node:dns'), net = process.getBuiltinModule('node:net'), { lookup } = dns, { connect } = net, PUBLIC = '93.184.216.34';
-    const names = { 'good.example.com': [PUBLIC], 'other.example.com': [PUBLIC], 'bad.example.com': [PUBLIC], 'home.example.com': ['127.0.0.1'], 'router.example.com': ['192.168.1.1'], 'mixed.example.com': [PUBLIC, '127.0.0.1'], 'flip.example.com': [PUBLIC] };
-    globalThis.webTest = { names, looked: [], went: [], perms: [] };
+    const names = { 'good.example.com': [PUBLIC], 'other.example.com': [PUBLIC], 'bad.example.com': [PUBLIC], 'home.example.com': ['127.0.0.1'], 'router.example.com': ['192.168.1.1'], 'mixed.example.com': [PUBLIC, '127.0.0.1'], 'flip.example.com': [PUBLIC], 'worker.example.com': [PUBLIC] };
+    globalThis.webTest = { names, looked: [], own: [], went: [], strays: [], perms: [] }; const from = {}; // from: the names each address was looked up by
     dns.lookup = (host, options, done) => {
-      if (!/\.(example\.com|test)$/.test(host)) return lookup(host, options, done);
+      if (!/\.(example\.com|test)$/.test(host)) { webTest.own.push(host);
+        // Chromium's own download of a spelling list, or so it seems: this one name is never found here.
+        if (host === 'redirector.gvt1.com') return done(new Error('ENOTFOUND'), []);
+        return lookup(host, options, (error, found, ...more) => { for (const a of [found].flat()) if (a) (from[a.address ?? a] ??= new Set()).add(host); done(error, found, ...more); }); }
       webTest.looked.push(host);
-      const list = (names[host] ?? []).map((address) => ({ address, family: 4 })); if (host === 'flip.example.com') names[host] = ['127.0.0.1'];
+      const list = (names[host] ?? []).map((address) => { (from[address] ??= new Set()).add(host); return { address, family: 4 }; }); if (host === 'flip.example.com') names[host] = ['127.0.0.1'];
       done(list.length ? null : new Error('ENOTFOUND'), list);
     };
     net.connect = (o, ...rest) => {
       if (o?.host !== 'checked.invalid') return connect(o, ...rest);
       let to; o.lookup(o.host, {}, (_e, list) => { to = list; }); webTest.went.push(...to.map((a) => a.address));
+      webTest.strays.push(...to.filter((a) => a.address !== PUBLIC).map((a) => `${[...from[a.address] ?? ['no name']].join(' or ')} at ${a.address}:${o.port}`));
       return to.every((a) => a.address === PUBLIC) ? connect({ host: '127.0.0.1', port }) : connect(o, ...rest);
     };
     // The test's certificate is good for every site but one, which Chromium judges itself.
@@ -106,7 +121,40 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     assert.notEqual(await wait(`(async () => { const w = new WebTransport('https://127.0.0.1:${U}/'); await w.ready; return 'open'; })().catch(() => 'refused')`), 'open');
     await wait(call);
     assert.deepEqual([hits, datagrams], [0, 0], 'something reached this computer');
-    assert.ok((await app.evaluate(() => webTest.went)).every((a) => a === '93.184.216.34'), 'only the public address was connected to');
+    await onlyPublic();
+  });
+
+  await t.test('a service worker it installs is held by the same rules', async () => {
+    await open(good); const before = [hits, datagrams];
+    assert.equal(await inPage(`navigator.serviceWorker.register('/worker-home.js').then(() => 'installed', () => 'refused')`), 'refused', 'a worker\'s script from home');
+    const urls = ['https://worker.example.com/x', `https://127.0.0.1:${H}/`, `https://localhost:${H}/`, `https://[::1]:${H}/`, `https://home.example.com:${H}/`, `https://mixed.example.com:${H}/`, 'https://router.example.com/', 'https://169.254.169.254/', `http://127.0.0.1:${H}/`, `${good}to-home`, `${good}to-here-http`, `wss://127.0.0.1:${H}/`, `ws://127.0.0.1:${H}/`, `wss://home.example.com:${H}/`];
+    const got = await inPage(`(async () => { await navigator.serviceWorker.register('/worker.js'); const { active } = await navigator.serviceWorker.ready;
+      const c = new MessageChannel(), said = new Promise((r) => { c.port1.onmessage = (e) => r(e.data); }); active.postMessage(${JSON.stringify([...urls, `udp://127.0.0.1:${U}/`])}, [c.port2]); return said; })()`);
+    assert.notEqual(got.pop(), 'loaded', 'WebTransport'); assert.deepEqual(Object.fromEntries(urls.map((u, i) => [u, got[i]])), Object.fromEntries(urls.map((u, i) => [u, i ? 'refused' : 'loaded'])));
+    // Only P9's proxy knows the stand-in names, so what the worker loaded came through it.
+    assert.ok(asked.includes('worker.example.com/x') && (await app.evaluate(() => webTest.looked)).some((h) => h === 'worker.example.com'));
+    assert.deepEqual([hits, datagrams], before, 'the worker reached this computer'); await onlyPublic();
+  });
+
+  // The debugger this test runs with keeps a worker alive, so this one never stops: what is left when Electron cannot end it.
+  // Most of its 40 requests that get no answer still wait for a connection when the proxy closes.
+  await t.test('a service worker that never stops is refused until its proxy closes, and then reaches nothing', async () => {
+    await open(good); const before = [hits, datagrams];
+    await inPage(`(async () => { await navigator.serviceWorker.register('/worker.js'); (await navigator.serviceWorker.ready).active.postMessage({ again: ['https://worker.example.com/again', 'https://127.0.0.1:${H}/', 'https://home.example.com:${H}/'], stuck: Array.from({ length: 40 }, (_, i) => 'https://other.example.com/stuck' + i) }); return 1; })()`);
+    await until(() => asked.includes('worker.example.com/again') && asked.some((a) => a.startsWith('other.example.com/stuck')), 'the worker asks for nothing');
+    const got = await app.evaluate(async ({ BrowserWindow }) => {
+      const net = process.getBuiltinModule('node:net'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), win = BrowserWindow.getAllWindows()[0];
+      const s = win.contentView.children.find((c) => c.webContents?.getURL().startsWith('https:')).webContents.session, port = Number((await s.resolveProxy('https://good.example.com/')).split(':')[1]);
+      // What the proxy answers to an ask for this computer or the home network: 2 is refused.
+      const answer = (host) => new Promise((r) => { const c = net.connect(port, '127.0.0.1', () => c.write(Buffer.from([5, 1, 0, 5, 1, 0, 3, host.length, ...Buffer.from(host), 1, 187]))); let b = Buffer.alloc(0); c.on('data', (d) => { b = Buffer.concat([b, d]); if (b.length > 3) { r(b[3]); c.destroy(); } }).on('error', () => r('closed')); });
+      let taken = 0; const take = () => new Promise((r) => { const l = net.createServer((c) => { taken++; c.on('error', () => {}).destroy(); }).on('error', () => r(null)).listen(port, '127.0.0.1', () => r(l)); });
+      const from = Date.now(); await win.webContents.executeJavaScript('window.p9.webPage({ end: true })');
+      await sleep(2000); const held = [await answer('127.0.0.1'), await answer('home.example.com'), await answer('192.168.1.1')];
+      let l; while (!(l = await take()) && Date.now() - from < 15000) await sleep(1);
+      const ms = Date.now() - from; let asks = 0; s.webRequest.onBeforeRequest((_d, go) => { asks++; go({}); });
+      await sleep(3000); l?.close(); return { held, free: !!l, inTime: ms > 4000 && ms < 9000, asks: asks > 0, taken, running: Object.keys(s.serviceWorkers.getAllRunning()).length };
+    });
+    assert.deepEqual(got, { held: [2, 2, 2], free: true, inTime: true, asks: true, taken: 0, running: 1 }); assert.deepEqual([hits, datagrams], before, 'the worker reached this computer');
   });
 
   await t.test('a page that goes home, also by a redirect or a name that changes, is stopped and said', async () => {
