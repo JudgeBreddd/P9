@@ -123,7 +123,7 @@ test('Link over ssh finds the P9 on a Mac, turns its address on, and never says 
   const b = await remoteDaemon(t), ssh = await sshTo(), a = await remoteDaemon(t, { setup: () => ({ env: ssh.env }) });
   const home = path.join(ssh.top, '.p9');
   const none = await link(a.desk, { ssh: 'darwin-b' });
-  assert.deepEqual([none.phase, none.error], ['failed', 'mac-not-found'], JSON.stringify(none));
+  assert.deepEqual([none.phase, none.error, typeof none.user], ['failed', 'mac-not-found', 'string'], JSON.stringify(none));
   // Files that can't be read there are the same to P9: it does not know, so it does not say there is none.
   await mkdir(path.join(home, 'p9-foundation'), { recursive: true });
   await writeFile(path.join(home, 'p9-foundation', 'desktop.json'), 'not json');
@@ -768,9 +768,22 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     codeSays = 'peer-unreachable';
     await button('Link studio').click();
     await progress.waitFor();
-    job = { phase: 'failed', host: 'studio' + TAIL, error: 'mac-not-found' };
-    await section.getByText('P9 could not reach a running P9 on studio in the account SSH logged in to.').waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'mac-not-found', user: 'tester' };
+    await section.getByText('P9 logged in to studio as tester, but found no P9 running there for that user. On studio, open P9, turn on Private https address in Settings > Remote Connect, then press Link again.', { exact: true }).waitFor();
     await shots('o761-mac-no-code');
+    // Any other reason: the port is asked for only when the address was typed.
+    const unanswered = section.getByText(/did not answer\. Make sure that machine is on/), field = section.getByLabel('Machine address to link');
+    await button('Link studio').click();
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'server-unreachable' };
+    await unanswered.waitFor();
+    assert.doesNotMatch(await unanswered.innerText(), /add its port/);
+    await field.fill('studio');
+    await field.press('Enter');
+    await progress.waitFor();
+    job = { phase: 'failed', host: 'studio' + TAIL, error: 'server-unreachable' };
+    await section.getByText(/add its port, for example my-server:8445/).waitFor();
+    await field.fill('');
     codeSays = null;
     // No ssh program on this side.
     await button('Link studio').click();

@@ -53,7 +53,7 @@ export const linkWhy = (job: Job, reasonOnly = false) => {
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
     "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
-    "mac-not-found": advice(`P9 could not reach a running P9 on ${name} in the account SSH logged in to.`, "Open P9 there in that account, or turn on Private https address there, then press Link again."),
+    "mac-not-found": `P9 logged in to ${name}${job.user ? ` as ${job.user}` : ""}, but found no P9 running there for that user. On ${name}, open P9, turn on Private https address in Settings > Remote Connect, then press Link again.`,
     "windows-not-running": advice(`P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user.`, "Check both, then press Try again."),
     "address-failed": advice(`P9 could not turn on private HTTPS on ${job.where === "here" ? "this machine" : name} while linking ${name}.`, "Check Tailscale there, then try again."),
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
