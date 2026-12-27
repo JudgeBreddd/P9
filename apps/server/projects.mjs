@@ -278,12 +278,19 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
         await mkdir(filesOf(id), { mode: 0o700 });
         await mkdir(path.join(folderOf(id), 'state'), { mode: 0o700 });
         await replace(path.join(folderOf(id), 'instructions.md'), body.instructions ?? '');
-        await save(value);
+        const outsideNew = work.kind === 'new' && path.isAbsolute(work.parent);
+        if (!outsideNew) await save(value);
         // The one folder P9 makes outside its own: a single mkdir that fails on a name already there.
         if (work.kind === 'new') {
-          try { await (path.isAbsolute(work.parent) ? createDirectory(path.resolve(work.parent), work.name) : createDirectory(workspace, folder)); }
-          catch (error) { throw Object.assign(new Error('folder'), { reply: refused(error.code === 'EEXIST' ? 409 : 400, error.code === 'EEXIST' ? 'folder-exists' : 'folder-refused') }); }
+          try {
+            if (outsideNew) {
+              await outsideCheck(picked.folder, picked.identity);
+              await createDirectory(picked.folder, work.name);
+              value.work.identity = (await outsideCheck(folder)).identity;
+            } else await createDirectory(workspace, folder);
+          } catch (error) { throw Object.assign(new Error('folder'), { reply: refused(error.code === 'EEXIST' ? 409 : 400, error.code === 'EEXIST' ? 'folder-exists' : 'folder-refused') }); }
         }
+        if (outsideNew) await save(value);
       } catch (error) {
         dropped(id); // no page is written into it any more
         await rm(folderOf(id), { recursive: true, force: true });

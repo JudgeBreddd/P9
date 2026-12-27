@@ -683,3 +683,17 @@ test('chat safety: an outside project can link its checkout and start a chat in 
   assert.equal((await call(instance, `/chat/${worker.body.conversation}/folder`)).body.folder, picked.body.folder);
   assert.equal((await call(instance, '/chat', 'POST', body)).status, 400, 'the worktree receipt was consumed');
 });
+
+test('chat safety: a new outside project pins its work folder before Locate', async (t) => {
+  const instance = await start(t);
+  const parent = await realpath(await mkdtemp(path.join(instance.directory, 'outside-parent-')));
+  const made = await call(instance, '/projects', 'POST', { name: 'Example', work: { kind: 'new', parent, name: 'code' } });
+  assert.equal(made.status, 201, made.text);
+  const id = made.body.project.id, folder = path.join(parent, 'code');
+  const original = await call(instance, '/chat', 'POST', { provider: 'claude', project: id });
+  assert.equal(original.status, 201, original.text);
+  await rename(folder, path.join(parent, 'old-code'));
+  await mkdir(folder);
+  const replaced = await call(instance, '/chat', 'POST', { provider: 'claude', project: id });
+  assert.equal(replaced.status, 400, replaced.text);
+});
