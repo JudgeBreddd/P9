@@ -128,7 +128,7 @@ export function serverUpdateNotice(u) {
     // A connection that dropped on its own: a notification. Disconnecting, or quitting with a Temporary
     // remote, closes it on purpose and says nothing; the remote stays in the machine menu either way.
     dropped: ['Lost the connection to ' + u.host + ' for 30 seconds. P9 keeps trying to connect again.', 'bad', true],
-    unsupported: [on + ' cannot update itself (it is not a source checkout run by systemd). It stays on ' + u.server + '.', 'bad', true],
+    unsupported: [on + ' cannot be updated from this computer. It stays on ' + u.server + ' until you update it on ' + u.host + '.', 'bad', true],
   }[u.phase];
   if (!say) return null;
   // A remote before 0.1.6: the steps in a dialog at once, then connect again and it updates itself from then on.

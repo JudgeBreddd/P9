@@ -48,6 +48,8 @@ const toolsStep = (admin, slim) => [
     : '  printf "%s" "$P9_TOOLS_NEED" | while IFS= read -r l; do echo "P9_ADMIN need $l"; done; if [ -n "$c" ]; then echo "P9_ADMIN command $c"; exit 5; fi',
   '  p9_tools' + (slim ? ' slim' : '') + '; [ -z "$P9_TOOLS_NEED" ] || { echo "P9_INSTALL missing-tools"; exit 4; }; fi',
 ];
+// P9 on a Mac is the app, which its user installs: nothing here runs there. What this app sent is read and dropped, so its sender ends.
+const ON_MAC = 'if [ "$(uname -s)" = Darwin ]; then cat > /dev/null; echo "P9_INSTALL mac"; exit 11; fi';
 // A slim P9 there (U8) runs as start's background daemon; stopped before a full install takes over its state folder.
 // Its background marker goes too, so a connect meanwhile does not start it again (READ); a failed install puts it back.
 const STOP_SLIM = 'z=; if [ -f "$s/run/start" ] && grep -qx slim=1 "$s/run/start"; then sh "$s/run/start" stop || { echo "P9_INSTALL busy"; exit 1; }; rm -f -- "$s/run/background"; z=1; fi';
@@ -71,7 +73,7 @@ export function script(version, keep = false, admin = false, { stdin = version =
       + 'elif command -v wget >/dev/null; then wget -q -O "$t/p9.tar.gz" "$u"; else echo "P9_INSTALL missing curl"; exit 4; fi';
   const flags = '--headless' + (keep ? '' : ' --background');
   return [
-    'set -eu', 'd="$HOME/p9" s="$HOME/.local/share/p9" v=' + quote(version ?? '') + ' f=' + (force ? 1 : 0) + ' p9_pw=', TOOLS, NEWER,
+    'set -eu', ON_MAC, 'd="$HOME/p9" s="$HOME/.local/share/p9" v=' + quote(version ?? '') + ' f=' + (force ? 1 : 0) + ' p9_pw=', TOOLS, NEWER,
     admin ? 'IFS= read -r p9_pw || true' : '',
     // A service that runs a P9 from another folder (the self-updated ~/.local/share/p9/source, a packaged app's) is the
     // install there. It is started if it is not running and never stopped; no second copy goes into ~/p9, so ~/.local/bin/p9 stays
@@ -119,7 +121,7 @@ export function slimScript(version, admin = false, force = false) {
   if (!VERSION.test(version ?? '')) throw new Error('remote-install-version');
   const run = 'bash "$t/new/scripts/install.sh" --headless --background --slim "$d"';
   return [
-    'set -eu', 's="$HOME/.local/share/p9"; d="$s/remote" v=' + quote(version) + ' f=' + (force ? 1 : 0) + ' p9_pw=', TOOLS, NEWER,
+    'set -eu', ON_MAC, 's="$HOME/.local/share/p9"; d="$s/remote" v=' + quote(version) + ' f=' + (force ? 1 : 0) + ' p9_pw=', TOOLS, NEWER,
     admin ? 'IFS= read -r p9_pw || true' : '',
     // So is a P9 service unit (an install from a clone or a packaged app writes one, and no run/start without --headless).
     'if [ -f "$HOME/p9/.p9-remote-install" ] || [ -f "$HOME/.config/systemd/user/p9-foundation.service" ] || { [ -f "$s/run/start" ] && ! grep -qx slim=1 "$s/run/start"; }; then echo "P9_INSTALL full-there"; exit 9; fi',
@@ -221,6 +223,7 @@ export function installRemote({ host, ssh = 'ssh', version = null, archive = nul
       else if (code === 6 && tail.includes('P9_ADMIN wrong-password')) finish({ phase: 'admin', error: 'wrong-password' });
       else if (code === 7 && tail.includes('P9_ADMIN not-allowed')) finish({ phase: 'failed', error: 'not-allowed', tail: shown });
       else if (code === 10 && tail.includes('P9_INSTALL service-broken')) finish({ phase: 'failed', error: 'service-broken', tail: shown });
+      else if (code === 11 && tail.includes('P9_INSTALL mac')) finish({ phase: 'failed', error: 'mac' });
       else finish({ phase: 'failed', error: code === 255 ? 'server-unreachable' : 'install-failed', tail: shown });
     });
   }));

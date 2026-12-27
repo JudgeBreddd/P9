@@ -11,6 +11,7 @@ import { Readable } from 'node:stream';
 import { installRemote, script, slimArchive, sourceArchive } from '../apps/desktop/remote-install.mjs';
 import { repointCommand } from '../apps/server/update.mjs';
 import { followDropins } from '../scripts/teh.mjs';
+import { installWhy } from '../apps/web/src/remote-words.mjs';
 
 const skip = process.platform === 'win32' ? 'sh' : false;
 
@@ -412,4 +413,16 @@ test('one install: an update points install.sh\'s p9 command at the copy it upda
   }
   await rm(file);
   assert.equal(await repointCommand(root, '/n/node-new', home), null, 'no p9 command: none is written');
+});
+
+// P9 on a Mac is the app: neither install touches anything there, and the window says what to do on the Mac.
+test('On a Mac neither install runs: the source sent is read and dropped, nothing is written, and the words say to open P9 there', { skip, timeout: 30000 }, async () => {
+  const s = await stage(), folder = await slimFolder(s.dir, 'v1');
+  await writeFile(path.join(path.dirname(s.ssh), 'uname'), '#!/bin/sh\necho Darwin\n', { mode: 0o755 });
+  for (const more of [{ archive: s.archive() }, { archive: s.archive(), admin: 'pw' }, {}, { archive: slimArchive(folder), slim: true }, { archive: s.archive(), keep: true }])
+    assert.deepEqual(await installRemote({ host: 'test-host', ssh: s.ssh, version: '0.1.6', ...more }), { phase: 'failed', error: 'mac' });
+  assert.deepEqual(await readdir(s.home), [], 'nothing written there');
+  const said = installWhy('mini', { phase: 'failed', error: 'mac' });
+  assert.match(said, /^P9 is not running on mini for the user ssh logs in as.* open P9 once, then press Try again\.$/);
+  assert.match(installWhy('mini', { phase: 'failed', error: 'timed-out' }), /^Setting up P9 on mini stopped after 30 minutes/);
 });

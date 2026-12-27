@@ -2,7 +2,7 @@
 // FAKE_RUNTIME plays the server's $XDG_RUNTIME_DIR: a remote command runs in sh with it set, so remote.mjs's real READ
 // command is what runs. -L <local>:<remote> (any number of them) forwards a Unix socket, as OpenSSH does with StreamLocalBindMask=0177.
 // Every call is appended to FAKE_SSH_LOG (argv and pid), so a test sees what ran and can kill the tunnel.
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import net from 'node:net';
@@ -121,17 +121,40 @@ if (/^(password-)?windows/.test(host) && !tunnel) {
     await new Promise(() => {});
   }
 }
+// A host named darwin* is a Mac: FAKE_HOME is its home, it has no $XDG_RUNTIME_DIR, uname says Darwin, and launchctl is a
+// stand-in that keeps its state in files there (Library/launchd): loaded, running, leaving (prints left until a bootout is
+// done: it answers before the service has gone, and a bootstrap before then is refused). A file named stuck: it never goes;
+// signed-out: nobody is logged in on its screen, so there is no gui domain. sleep takes no time.
+const DARWIN = `uname() { echo Darwin; }; sleep() { :; }
+launchctl() {
+  l="$HOME/Library/launchd"; mkdir -p "$l"; [ "$1" = print ] || echo "$*" >> "$l/log"
+  [ ! -e "$l/signed-out" ] || return 125
+  case "$1" in
+    print) if [ -e "$l/leaving" ] && [ ! -e "$l/stuck" ]; then n=$(cat "$l/leaving"); if [ "$n" -le 1 ]; then rm -f "$l/leaving" "$l/loaded" "$l/running"; else echo $((n-1)) > "$l/leaving"; fi; fi; [ -e "$l/loaded" ] ;;
+    bootout) [ -e "$l/loaded" ] || return 3; echo 3 > "$l/leaving" ;;
+    bootstrap) [ ! -e "$l/loaded" ] && [ -e "$3" ] || return 5; : > "$l/loaded"; : > "$l/running" ;;
+    kickstart) [ -e "$l/loaded" ] && [ ! -e "$l/leaving" ] || return 3; : > "$l/running" ;;
+  esac
+}
+`;
+const darwin = (stdin) => {
+  const env = { ...process.env, HOME: process.env.FAKE_HOME }; delete env.XDG_RUNTIME_DIR;
+  process.exit(spawnSync('sh', ['-c', DARWIN + command.join(' ')], { env, stdio: [stdin, 'inherit', 'inherit'] }).status ?? 255);
+};
 // D15a's install (its script says P9_INSTALL) never runs here: FAKE_INSTALL, a sh script the test wrote, plays it, reading
 // the source archive on stdin. Without one it fails, so no test installs into this machine's home.
+// A Mac's is the real script, which stops there on its own; it runs in its own sh, so uname is a program on its PATH.
+if (!tunnel && command.join(' ').includes('P9_INSTALL') && host.startsWith('darwin')) {
+  const bin = mkdtempSync(path.join(process.env.FAKE_HOME, 'bin-'));
+  writeFileSync(path.join(bin, 'uname'), '#!/bin/sh\necho Darwin\n', { mode: 0o755 });
+  process.env.PATH = bin + ':' + process.env.PATH;
+  darwin('inherit');
+}
 if (!tunnel && command.join(' ').includes('P9_INSTALL')) {
   const run = spawnSync('sh', [process.env.FAKE_INSTALL ?? '/nonexistent'], { stdio: 'inherit' });
   process.exit(run.status ?? 255);
 }
-// A host named darwin* is a Mac: FAKE_HOME is its home, it has no $XDG_RUNTIME_DIR, and uname says Darwin.
-if (!tunnel && host.startsWith('darwin')) {
-  const env = { ...process.env, HOME: process.env.FAKE_HOME }; delete env.XDG_RUNTIME_DIR;
-  process.exit(spawnSync('sh', ['-c', 'uname() { echo Darwin; }; ' + command.join(' ')], { env, stdio: ['ignore', 'inherit', 'inherit'] }).status ?? 255);
-}
+if (!tunnel && host.startsWith('darwin')) darwin('ignore');
 if (!tunnel) {
   // A host named no-p9* is a machine with no P9: an empty runtime folder.
   const input = command.join(' ').includes('authorized_keys') ? readFileSync(0) : undefined; // the key install's stdin
