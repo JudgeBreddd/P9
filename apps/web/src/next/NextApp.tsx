@@ -1682,7 +1682,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const addQuote = (msg: string, raw: string, comment: string, around?: { at: number; before?: string; after?: string }) => {
     const text = raw.length > 8000 ? `${raw.slice(0, 8000)}…` : raw
     if (overCap([...quotes, { msg, text, comment, ...around }], draft.trim())) {
-      setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
+      setAttachSay(FOLDER_CAP)
       return false
     }
     patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg, text, comment, ...around }] }))
@@ -1711,7 +1711,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     showChat()
     const file = x.lines ? `${x.path}:${x.lines}` : x.path, text = x.lines ? `${file}\n${x.text ?? ""}` : file
     if (quotes.some((q) => q.file === file && q.text === text)) return
-    if (overCap([...quotes, { text }], draft.trim())) return setAttachSay(`Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
+    if (overCap([...quotes, { text }], draft.trim())) return setAttachSay(FOLDER_CAP)
     patchDraft((d) => ({ ...d, quotes: [...(d.quotes ?? []), { key: ++quoteNo.current, msg: "", text, comment: "", file }] }))
     setAttachSay(null)
     requestAnimationFrame(() => composerBox()?.focus())
