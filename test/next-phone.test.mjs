@@ -2886,7 +2886,7 @@ test('a phone\'s paperclip keeps its input in the page until the pick or the can
   await input.evaluate((el) => el.dispatchEvent(new Event('change', { bubbles: true })));
   await says.getByText('Nothing was added: the picker handed over no file. Try again.').waitFor();
   assert.equal(await input.count(), 0);
-  await shot(page, 'phone-next-pick-empty');
+  await both(page, 'phone-next-pick-empty');
   chooser = await open();
   await chooser.setFiles({ name: 'broken.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not a picture') });
   await says.getByText(/^Not attached: broken\.jpg: /).waitFor();
@@ -2896,11 +2896,11 @@ test('a phone\'s paperclip keeps its input in the page until the pick or the can
   await chooser.setFiles({ name: 'IMG_1.heic', mimeType: 'image/heic', buffer: Buffer.from('heic') });
   await says.getByText('IMG_1.heic is attached as a file, not a picture: this browser cannot read HEIC photos.', { exact: true }).waitFor();
   await chips.filter({ hasText: 'IMG_1.heic' }).waitFor();
-  await shot(page, 'phone-next-pick-heic');
+  await both(page, 'phone-next-pick-heic');
   // Where the browser reads HEIC, as Safari does, it is sent as a picture.
   await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Send', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[data-slot="attach-chip"]'), null, { timeout: 30000 });
-  await page.evaluate((b64) => { const real = window.createImageBitmap.bind(window); window.createImageBitmap = async (f, ...a) => real(f.type === 'image/heic' ? await (await fetch('data:image/png;base64,' + b64)).blob() : f, ...a); }, png.toString('base64'));
+  await page.evaluate((b64) => { const real = window.createImageBitmap.bind(window); window.createImageBitmap = async (f, ...a) => real(f.type === 'image/heic' ? new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]) : f, ...a); }, png.toString('base64'));
   chooser = await open();
   await chooser.setFiles({ name: 'IMG_2.heic', mimeType: 'image/heic', buffer: Buffer.from('heic') });
   await chips.filter({ hasText: 'IMG_2.jpg' }).waitFor();
