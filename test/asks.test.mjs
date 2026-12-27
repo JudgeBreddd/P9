@@ -617,4 +617,13 @@ test('asks store: an Ask to merge a pull request closes once it is merged, start
   asks.merged('owner/repo', 7); // seen again
   asks.reopen('c1'); // its chat brought back from the archive
   assert.deepEqual([state(open)[0], pushed.length, sent], ['withdrawn', 2, []]);
+  // Merged while its chat was archived: looked up again, and closed, once the chat is back.
+  const back = ask({ merges: pr }), looked = () => asks.merging().includes(pr.toLowerCase());
+  asks.closeAll('c1', Date.now());
+  assert.deepEqual(asks.merging(), [], 'an archived chat\'s Ask is still looked up');
+  asks.merged('owner/repo', '7');
+  asks.reopen('c1');
+  assert.deepEqual([state(back)[0], looked()], ['open', true]);
+  asks.merged('owner/repo', '7');
+  assert.deepEqual([state(back), looked()], [['withdrawn', 'merged'], false]);
 });
