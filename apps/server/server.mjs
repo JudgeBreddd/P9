@@ -1500,8 +1500,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     return turn;
   }
   // O267b: rev names the last change (new at each write and each daemon start). A write that sends rev changes nothing
-  // unless it is still that one, so Settings' put-back (security.mjs changeFree) never undoes a newer change from another
-  // device or switch. Same on POST /agent-lock (chat.mjs setLock).
+  // unless that revision is still current. POST /agent-lock uses the same check.
   let protectRev = randomUUID();
   const protect = (on) => {
     ledger.db.prepare("INSERT INTO prefs (key, value) VALUES ('file-protection', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(on ? 'on' : 'off');

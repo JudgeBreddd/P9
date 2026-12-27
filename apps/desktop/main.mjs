@@ -1661,8 +1661,7 @@ export async function createDesktop({ state, open } = {}) {
         const { response } = await dialog.showMessageBox(window, { type: 'warning', title: 'Turn off file protection?', message: 'Turn off file protection?',
           detail: FILE_PROTECTION_RISK, buttons: ['Keep protection on', 'Turn off protection', 'Read about the risk'], defaultId: 0, cancelId: 0, noLink: true });
         if (response === 1) break;
-        // O267b: "Keep protection on" is no write: cancelled, with the setting as it is for display and no rev, so Unrestricted
-        // (security.mjs changeFree) stops there and never counts another device's change as its own.
+        // "Keep protection on" cancels the write and returns the current setting for display.
         if (response !== 2) { const now = await daemonRequest(state, 'GET', '/file-protection').catch(() => null);
           return { status: 200, body: { cancelled: true, ...(typeof now?.body?.on === 'boolean' && { on: now.body.on }) } }; }
         if (process.env.P9_OPEN_URL) spawn(process.env.P9_OPEN_URL, [FILE_PROTECTION_DOCS], { shell: false, stdio: 'ignore' }).on('error', () => {});

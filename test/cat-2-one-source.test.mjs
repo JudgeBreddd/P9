@@ -50,10 +50,9 @@ test('CAT-2 modes: the window takes each agent\'s modes, its loosest mode and it
     // An older server's answer names no modes: none offered, and the page does not stop there.
     security.fillAgents([{ id: 'claude', name: 'Claude' }]);
     assert.deepEqual(helpers.modes.claude, [], 'no modes from an older server');
-    // Before GET /agents answers, nothing is known: Unrestricted reads off rather than on.
+    // Before GET /agents answers, there are no warning modes.
     security.fillAgents([]);
     assert.deepEqual([helpers.modes, helpers.AUTO, helpers.LOOSE, security.LOOSEST], [{}, {}, {}, {}]);
-    assert.equal(security.unrestricted(false, false, 'p9-mode:'), false, 'no catalog yet: Unrestricted is not shown on');
   } finally { delete globalThis.localStorage; }
   console.log('PASS CAT-2 modes: modes, the loosest mode and the start mode come from GET /agents; a renamed mode is taken');
 });
@@ -164,47 +163,8 @@ test('CAT-2 review 13: warnings wait for the active daemon catalog and replay ke
   assert.ok(line && !/modes\[/.test(line), 'replay keeps a mode the catalog does not know yet');
 });
 
-// Review 14: Unrestricted is two daemon writes (File protection, then the agent lock), changed as one: a refusal, or the modes
-// gone once both are written, puts back every setting it changed and names any it could not. A chat never sends a mode the
-// catalog in use does not list; Settings says "unavailable" when the catalog has no loosest mode.
-test('CAT-2 review 14: Unrestricted changes both daemon settings or neither, and says which it could not put back; a retired mode is never sent; Settings says when no mode is loose', async (t) => {
-  const agents = publicAgents().agents, kept = new Map();
-  globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
-  t.after(() => { delete globalThis.localStorage; });
-  security.fillAgents(agents);
-  const daemon = (lock, protect, answer = () => null) => { const d = { lock, protect, calls: [], rev: { lock: 'l0', protect: 'p0' }, n: 0 };
-    d.set = (key, want) => { d[key] = want; d.rev[key] = key + ++d.n; };
-    d.read = async (key) => ({ on: d[key], rev: d.rev[key] });
-    d.write = async (key, want, rev) => { d.calls.push(key + ':' + want); const r = answer(key, want, d); if (r) return r;
-      if (rev === undefined || rev === d.rev[key]) d.set(key, want); return d.read(key); }; return d; };
-  const start = { lock: true, protect: true };
-  // Both writes go through: on.
-  let d = daemon(true, true), r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state, r.note, d.calls], [true, { lock: false, protect: false }, '', ['protect:false', 'lock:false']], 'both off, in order');
-  // The lock refused after protection went off: protection goes back on, nothing is reported as changed.
-  d = daemon(true, true, (key) => key === 'lock' ? { error: 'refused' } : null);
-  r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state, d.protect, d.calls], [false, { lock: true, protect: true }, true, ['protect:false', 'lock:false', 'protect:true']], 'lock refused: protection put back');
-  assert.match(r.note, /^Not changed: refused\.$/);
-  // "Keep protection on" (200, still on): nothing else is written.
-  d = daemon(true, true, (key) => key === 'protect' ? { on: true } : null);
-  r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state, r.note, d.calls], [false, start, '', ['protect:false']], 'kept on: no further write, no note');
-  // The modes go while the writes run (a daemon whose catalog has no loosest mode): both go back, newest first.
-  d = daemon(true, true, (key) => { if (key === 'lock') security.fillAgents([]); return null; });
-  r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state, d.lock, d.protect, d.calls], [false, start, true, true, ['protect:false', 'lock:false', 'lock:true', 'protect:true']], 'modes gone: both put back');
-  assert.match(r.note, /modes changed meanwhile/);
-  // A put-back that fails is named.
-  security.fillAgents(agents);
-  d = daemon(true, true, (key, want) => { if (key === 'lock' && want === false) security.fillAgents([]); return key === 'lock' && want === true ? { error: 'down' } : null; });
-  r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state], [false, { lock: false, protect: true }], 'the lock could not go back: shown as it is');
-  assert.match(r.note, /Could not put back Agent lock: set it again above\./i);
-  // Off turns protection back on only; the lock stays off.
-  security.fillAgents(agents);
-  d = daemon(false, false); r = await security.changeFree(false, { lock: false, protect: false }, d.write, d.read);
-  assert.deepEqual([r.ok, d.calls], [true, ['protect:true']], 'off: protection only');
+test('CAT-2: Settings distinguishes an unavailable catalog from one still loading', async () => {
+  const agents = publicAgents().agents;
   // "Unavailable" once the daemon's catalog came back with no loosest mode; "waiting" before.
   security.fillAgents([{ id: 'claude', name: 'Claude', modes: [{ name: 'Default' }] }]);
   assert.equal(security.modesNote(), security.SECURITY.noLoose, 'the catalog read, nothing loose: unavailable');
@@ -213,56 +173,6 @@ test('CAT-2 review 14: Unrestricted changes both daemon settings or neither, and
   security.fillAgents(agents);
   // Found by text: a chat's stored mode is filtered by the catalog before it is shown, so no test can pick one sentMode would drop.
   assert.match(await webSource(), /mode = sentMode\(s\.agent, modePick \|\| own0\)/, 'a chat sends its mode through sentMode');
-  console.log('PASS CAT-2 review 14: both settings or neither, failed put-backs named; only catalog modes sent; Settings says when no mode is loose');
-});
-
-// O267b: a write whose reply was lost may have been made: changeFree reads the setting back before it counts it as unchanged.
-// A put-back carries the rev of the change it undoes, so a newer change from another device stays (both the daemon's routes
-// keep a rev for this: a boolean cannot tell a newer change of the same value from ours).
-test('O267b: Unrestricted reads a write back when its reply is lost, and a put-back never overwrites a newer change', async (t) => {
-  const agents = publicAgents().agents, kept = new Map();
-  globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
-  t.after(() => { delete globalThis.localStorage; });
-  security.fillAgents(agents);
-  const daemon = (answer) => { const d = { lock: true, protect: true, calls: [], rev: { lock: 'l0', protect: 'p0' }, n: 0, readable: true };
-    d.set = (key, want) => { d[key] = want; d.rev[key] = key + ++d.n; };
-    d.read = async (key) => d.readable ? { on: d[key], rev: d.rev[key] } : {};
-    d.write = async (key, want, rev) => { d.calls.push(key + ':' + want); const r = await answer(key, want, d, rev); if (r) return r;
-      if (rev === undefined || rev === d.rev[key]) d.set(key, want); return d.read(key); }; return d; };
-  const start = { lock: true, protect: true };
-  // The protection write was made but its reply lost; then the lock is refused. The read shows protection off but not who
-  // turned it off (another device may have), so it is shown and left as it is, never put back.
-  let d = daemon((key, want, d) => { if (key === 'protect' && !want) { d.set('protect', false); return {}; } return key === 'lock' ? { error: 'refused' } : null; });
-  let r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state, d.protect, d.calls], [false, { lock: true, protect: false }, false, ['protect:false', 'lock:false']], 'lost reply: read back, not put back');
-  assert.equal(r.note, 'Not changed: refused. File protection is now off (P9\'s answer was lost; it may have been another device). Left as it is.');
-  // Round 3: "Keep protection on" while another device turned protection off: cancelled is no write, so it stops there.
-  d = daemon((key, want, d) => { if (key === 'protect') { d.set('protect', false); return { on: false, cancelled: true }; } return null; });
-  r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state, d.calls, r.note], [false, { lock: true, protect: false }, ['protect:false'], ''], 'cancelled: no further write, nothing put back');
-  // Round 3: a newer change came after this write (rev: null): shown as the daemon has it, not put back, and said.
-  d = daemon((key, want, d) => { if (key === 'lock') { d.set('lock', true); return { on: true, rev: null }; } return null; });
-  r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state, d.calls], [false, { lock: true, protect: true }, ['protect:false', 'lock:false', 'protect:true']], 'changed after: the lock left, protection put back');
-  assert.equal(r.note, 'Agent lock is now on: another change came after this one. Left as it is.');
-  // The reply and the read both lost: the setting shows unknown, never the old value, nothing more is written, and the note
-  // gives a step the user can take (reopening Settings reads it again).
-  d = daemon((key, want, d) => { if (key === 'protect') { d.set('protect', false); d.readable = false; return {}; } return null; });
-  r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state, d.calls], [false, { lock: true, protect: null }, ['protect:false']], 'not known: unknown');
-  assert.match(r.note, /did not say whether File protection changed\. Reopen Settings to check\.$/);
-  assert.match(security.SECURITY.unknown, /Reopen Settings to check\./, 'the unknown row says how to check');
-  // A put-back whose reply and read are both lost: unknown, with the same step, never "set it again" on a disabled switch.
-  d = daemon((key, want, d, rev) => { if (key === 'lock') return { error: 'refused' }; if (rev) { d.set('protect', true); d.readable = false; return {}; } return null; });
-  r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state], [false, { lock: true, protect: null }], 'put-back not known: unknown');
-  assert.equal(r.note, 'Not changed: refused. P9 did not say whether File protection went back. Reopen Settings to check.');
-  // Another device turns protection off again (the same value, a newer change) while the lock is refused: the put-back leaves it.
-  d = daemon((key, want, d) => { if (key === 'lock') { d.set('protect', false); return { error: 'refused' }; } return null; });
-  r = await security.changeFree(true, start, d.write, d.read);
-  assert.deepEqual([r.ok, r.state, d.protect, d.calls], [false, { lock: true, protect: false }, false, ['protect:false', 'lock:false', 'protect:true']], 'a newer change stays');
-  assert.match(r.note, /Could not put back File protection/);
-  console.log('PASS O267b: lost replies read back; put-backs keep a newer change');
 });
 
 // Review 15: the outgoing mode is checked only against the catalog of the daemon in use. Before a remote's GET /agents
@@ -276,4 +186,10 @@ test('CAT-2 review 15: a retired mode is left out only once the daemon in use li
   assert.equal(security.sentMode('claude', 'Remote only'), undefined, 'the daemon\'s own catalog: a mode it does not list is left out');
   assert.equal(security.sentMode('claude', agents.find((a) => a.id === 'claude').modes[0].name), agents.find((a) => a.id === 'claude').modes[0].name, 'a listed mode goes');
   console.log('PASS CAT-2 review 15: the outgoing mode is judged only by the daemon in use\'s catalog');
+});
+
+test('review: settings exports no legacy combined safety switch', () => {
+  for (const legacy of ['changeFree', 'freeLocked', 'setStarts', 'unrestricted'])
+    assert.equal(Object.hasOwn(security, legacy), false, legacy);
+  assert.equal(Object.hasOwn(security.SECURITY, 'unrestricted'), false);
 });
