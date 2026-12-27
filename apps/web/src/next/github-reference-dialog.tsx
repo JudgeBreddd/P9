@@ -378,7 +378,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
   const [ran, setRan] = useKept("github-ran", false) // the Checks tab, the same: an open log stays open
   const [target, setTarget] = React.useState<{ file: string; line: number } | null>(null)
   const panel = React.useRef<HTMLDivElement>(null)
-  useSamePlace(flow, panel)
+  useSamePlace(flow, panel, tab)
   React.useEffect(() => {
     // What P9 kept from the last time it was opened is drawn while GitHub is read; a failed read leaves it, and says so.
     let current = true, read = false
