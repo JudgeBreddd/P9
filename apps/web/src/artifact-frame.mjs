@@ -76,10 +76,10 @@ mermaid.run().catch(${fail}); })();</script>`) };
 // CSP. This page and the frame talk only by postMessage, and each side checks the other's window and the message's shape.
 // The frame's messages are treated as text and never as markup: an artifact can forge them, and gets nothing by it.
 // Navigation: the frame page's CSP cannot stop the artifact sending its own frame elsewhere. The desktop refuses it
-// (will-frame-navigate, the subframe request block); the phone has only this page's frame-src 'self', which the browser
-// applies to the frame's own navigations too (a page on the phone's own server still loads, without its cookies). So a
-// second load here (one is expected) means the artifact left: the frame goes back to the frame page, renders nothing
-// more, and the panel says so.
+// (will-frame-navigate, the subframe request block); on the phone this page's frame-src, which the browser applies to the
+// frame's own navigations too, allows only addresses under /frame/, and the server answers a request marked as a
+// cross-site frame's as signed out (server.mjs authorizeRemote). So a second load here (one is expected) means the
+// artifact left: the frame goes back to the frame page, renders nothing more, and the panel says so.
 const runtimes = new Map();
 const runtime = (base, name) => {
   if (!runtimes.has(name)) runtimes.set(name, fetch(base + name + '.js').then(r => r.ok ? r.text() : Promise.reject(new Error('The ' + name + ' runtime did not load (' + r.status + ')')))

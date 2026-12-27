@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import path from 'node:path';
 import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -13,7 +14,7 @@ import { chromium } from '@playwright/test';
 import { ROUTES } from '../packages/protocol/index.mjs';
 import { http, root, authenticated, remoteDaemon as start, passkeyDevice as device, createPasskey as create,
   assertPasskey as assertion, remoteSession as session, askEnrollment as ask, enrollDevice as enroll,
-  loginDevice as login, leased } from './helpers.mjs';
+  loginDevice as login, leased, ledgerPath } from './helpers.mjs';
 
 const METHODS = ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'DELETE'];
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -145,6 +146,30 @@ test('Phase 10: auth state machine and threat model surface 12 with real passkey
   // CSRF and Origin on a session: a mutation without the token, or from another origin, is refused.
   assert.equal((await server.remote('/terminals', { method: 'POST', body: {}, headers: { cookie: 'p9s=' + sessionA.token } })).status, 403);
   assert.equal((await server.remote('/files?path=note.txt', { session: sessionA, headers: { origin: 'https://evil.example' } })).status, 403);
+  // P9's own frame is answered as the device; a cross-site one goes to the login page, and the session goes on.
+  const framed = (site, route = '/frame/') => server.remote(route, { session: sessionA, headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': site } });
+  assert.equal((await framed('same-origin')).status, 200);
+  for (const route of ['/frame/', '/chat']) {
+    const foreign = await framed('cross-site', route);
+    assert.deepEqual([foreign.status, foreign.headers.location, foreign.headers['set-cookie']], [302, '/login', undefined], route);
+  }
+  // Near its end, a session is renewed by the page's own request, never by a frame's.
+  const db = new DatabaseSync(ledgerPath(server), { timeout: 5000 });
+  t.after(() => { if (db.isOpen) db.close(); });
+  db.prepare('UPDATE sessions SET expires = ?').run(Date.now() + 3600_000);
+  const ends = () => JSON.stringify(db.prepare('SELECT expires FROM sessions ORDER BY hash').all()), aged = ends();
+  const plain = (route) => server.remote(route, { session: sessionA });
+  for (const [name, ask, status] of [['cross-site frame', () => framed('cross-site'), 302], ['cross-site /chat', () => framed('cross-site', '/chat'), 302],
+    ['own frame', () => framed('same-origin'), 200], ['frame, site none', () => framed('none'), 200],
+    // The same address in other spellings, with no Sec-Fetch headers.
+    ...[['/frame/', 200], ['/%66rame/', 200], ['/frame/..%2fchat', 400], ['/frame%2fx', 404], ['/frame%2f..%2fchat', 404], ['/fram%65%2f%ff', 404], ['/%66%72%61%6d%65%2f%ff', 404]].map(([route, code]) => [route, () => plain(route), code])]) {
+    const answer = await ask();
+    assert.deepEqual([answer.status, answer.headers['set-cookie'], ends() === aged], [status, undefined, true], name);
+  }
+  const own = await server.remote('/health', { session: sessionA });
+  assert.equal(own.status, 200); assert.match(String(own.headers['set-cookie']), /^p9s=/); assert.notEqual(ends(), aged);
+  db.close();
+  assert.ok((await server.remote('/next/', { session: sessionA })).headers['content-security-policy'].includes(`; frame-src ${server.origin}/frame/;`), 'a page may frame only addresses under /frame/');
   // Device management takes a session (what one may do with it: phone-access.test.mjs).
   assert.equal((await server.remote('/devices')).status, 401);
   assert.equal((await server.remote('/devices/reset', { method: 'POST' })).status, 401);
