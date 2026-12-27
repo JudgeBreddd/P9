@@ -14,10 +14,11 @@ import path from 'node:path';
 import net from 'node:net';
 import { chromium, _electron } from '@playwright/test';
 import { daemon, remoteDaemon, http, authenticated, root, passkeyDevice, enrollDevice } from './helpers.mjs';
-import { failureWords, newer, newestRelease, releaseFiles, releasesAsk, triedBefore } from '../apps/server/update.mjs';
+import { failureWords, newer, newestRelease, RELEASE_FILES, releaseFiles, releasesAsk, triedBefore } from '../apps/server/update.mjs';
 import { unitOf } from '../apps/server/windows.mjs';
 import { PIECE } from '../apps/server/pieces.mjs';
 import { daemonRequest } from '../scripts/teh.mjs';
+import { draftFiles } from '../scripts/nightly.mjs';
 import { updateServer, updateAsker, slimOnce, names } from '../apps/desktop/server-update.mjs';
 import { rebuildStandIns } from '../apps/server/server.mjs';
 
@@ -103,6 +104,7 @@ test('a release says by its own files which systems and chips it is for', () => 
   assert.deepEqual(releaseFiles({ tag_name: 'v' + V, assets }).sort(), ['linux-x64', 'windows-arm64', 'windows-x64']);
   assert.ok(releaseFiles({ tag_name: 'v' + V, assets: [...assets, name('mac-arm64.zip')] }).includes('mac-arm64'));
   assert.deepEqual(releaseFiles({ tag_name: 'v' + V, assets: [name('mac-x64.dmg'), { ...name('mac-x64.zip'), state: 'starter' }, { name: 'p9-event-horizon-0.1.0-mac-x64.zip', state: 'uploaded' }, null] }), []);
+  assert.deepEqual(releaseFiles({ tag_name: 'v' + V, assets: draftFiles(V).map((file) => ({ name: file, state: 'uploaded' })) }), Object.keys(RELEASE_FILES), 'the names a nightly is published with');
   for (const unknown of [null, {}, { tag_name: 'v' + V }, { tag_name: 'v' + V, assets: 'x' }]) assert.equal(releaseFiles(unknown), null);
 });
 

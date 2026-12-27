@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createFleetUpdate } from '../apps/server/fleet-update.mjs';
 
 const NEW = { stable: '0.3.0', nightly: '0.4.0-beta.1' };
-// fails: what the engine ends with on this machine instead of the new version.
+// fails: what the engine ends with on this machine instead of the new version. known: the release files it read earlier.
 function fleet(specs, time = { now: 1_000_000 }) {
   const all = {}, log = [], released = new Set(['0.3.0', '0.4.0-beta.1']);
   const make = (id) => {
@@ -15,7 +15,7 @@ function fleet(specs, time = { now: 1_000_000 }) {
       links: () => Object.keys(all).filter((k) => k !== id).map((k) => ({ machineId: k, name: k, origin: 'https://' + k })),
       ask: async (to, body) => (!all[to].on ? { status: 503, body: { error: 'peer-unreachable' } } : all[to].old ? { status: 401, body: { error: 'login-required' } }
         : (({ status, ...rest }) => ({ status, body: rest }))(all[to].update.answer(structuredClone(body)))),
-      spread: () => m.sync(), newest: async () => NEW, published: async (v) => { time.asked = (time.asked ?? 0) + 1; return time.offline ? null : released.has(v); }, files: (v) => time.files?.[v] ?? null,
+      spread: () => m.sync(), newest: async () => NEW, published: async (v) => { time.asked = (time.asked ?? 0) + 1; if (m.known) m.known = time.files; return time.offline ? null : released.has(v); }, files: (v) => (m.known ?? time.files)?.[v] ?? null,
       engine: { quiet: () => !m.window, file: () => m.file ?? null, drop: () => { m.doing = null; }, state: (v) => (m.doing?.version === v ? m.doing.state : null),
         start: async (v, pressed) => {
           log.push(id + ' ' + v + (pressed ? ' pressed' : '')); m.starts++;
@@ -190,6 +190,14 @@ test('a Mac as the only other machine: this one updates, and the Mac gets the ne
   time.files['0.4.0-beta.1'] = ONE_CHIP; await a.update.refresh();
   assert.deepEqual(seen(a, 'b'), { behind: true, none: undefined });
   await a.update.start('p9'); await settle(); assert.equal(log.at(-1), 'b 0.4.0-beta.1');
+});
+
+test('a file added to a release later is found at the next press, with one more look at GitHub', async () => {
+  const time = files(ONE_CHIP), { all: { a, b, c }, settle } = fleet({ a: { file: 'none' }, b: { file: 'mac-arm64', known: { '0.3.0': NO_MAC } }, c: { file: 'mac-x64', version: '0.3.0' } }, time);
+  await a.update.start('p9'); await settle(); assert.equal(b.starts, 1); assert.ok(c);
+  const still = files(NO_MAC), two = fleet({ a: { file: 'none' }, b: { file: 'mac-arm64', known: { '0.3.0': NO_MAC } } }, still);
+  two.all.b.update.receive({ rows: [{ product: 'p9', stable: '0.3.0', nightly: null, at: 5, by: 'a' }] }, 'a'); await two.settle();
+  assert.equal(still.asked, 1, 'asked once for an approval'); assert.equal(two.all.b.update.busy(), false); assert.equal(two.all.b.starts, 0);
 });
 
 test('pressed on a Mac with no file: the others update and the Mac has nothing to do', async () => {
