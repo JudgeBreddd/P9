@@ -44,20 +44,26 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(dir, 'profile'), '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection'], env, timeout: 20000 }), proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); await rm(dir, { recursive: true, force: true }); });
   const page = await app.firstWindow(), ready = () => page.getByRole('button', { name: 'Settings', exact: true }).first().waitFor({ timeout: 30000 });
+  // Every connection to anything but the stand-in address is named in the failure.
+  const onlyPublic = async () => { const { went, strays } = await app.evaluate(() => webTest); assert.ok(went.length); assert.deepEqual(strays, [], 'connected to more than the public address: ' + strays.join(', ')); };
   await ready();
   await app.evaluate(({ app }, port) => {
     const dns = process.getBuiltinModule('node:dns'), net = process.getBuiltinModule('node:net'), { lookup } = dns, { connect } = net, PUBLIC = '93.184.216.34';
     const names = { 'good.example.com': [PUBLIC], 'other.example.com': [PUBLIC], 'bad.example.com': [PUBLIC], 'home.example.com': ['127.0.0.1'], 'router.example.com': ['192.168.1.1'], 'mixed.example.com': [PUBLIC, '127.0.0.1'], 'flip.example.com': [PUBLIC], 'worker.example.com': [PUBLIC] };
-    globalThis.webTest = { names, looked: [], own: [], went: [], perms: [] };
+    globalThis.webTest = { names, looked: [], own: [], went: [], strays: [], perms: [] }; const from = {}; // from: the names each address was looked up by
     dns.lookup = (host, options, done) => {
-      if (!/\.(example\.com|test)$/.test(host)) { webTest.own.push(host); return lookup(host, options, done); }
+      if (!/\.(example\.com|test)$/.test(host)) { webTest.own.push(host);
+        // Chromium's own download of a spelling list, or so it seems: this one name is never found here.
+        if (host === 'redirector.gvt1.com') return done(new Error('ENOTFOUND'), []);
+        return lookup(host, options, (error, found, ...more) => { for (const a of [found].flat()) if (a) (from[a.address ?? a] ??= new Set()).add(host); done(error, found, ...more); }); }
       webTest.looked.push(host);
-      const list = (names[host] ?? []).map((address) => ({ address, family: 4 })); if (host === 'flip.example.com') names[host] = ['127.0.0.1'];
+      const list = (names[host] ?? []).map((address) => { (from[address] ??= new Set()).add(host); return { address, family: 4 }; }); if (host === 'flip.example.com') names[host] = ['127.0.0.1'];
       done(list.length ? null : new Error('ENOTFOUND'), list);
     };
     net.connect = (o, ...rest) => {
       if (o?.host !== 'checked.invalid') return connect(o, ...rest);
       let to; o.lookup(o.host, {}, (_e, list) => { to = list; }); webTest.went.push(...to.map((a) => a.address));
+      webTest.strays.push(...to.filter((a) => a.address !== PUBLIC).map((a) => `${[...from[a.address] ?? ['no name']].join(' or ')} at ${a.address}:${o.port}`));
       return to.every((a) => a.address === PUBLIC) ? connect({ host: '127.0.0.1', port }) : connect(o, ...rest);
     };
     // The test's certificate is good for every site but one, which Chromium judges itself.
@@ -115,7 +121,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     assert.notEqual(await wait(`(async () => { const w = new WebTransport('https://127.0.0.1:${U}/'); await w.ready; return 'open'; })().catch(() => 'refused')`), 'open');
     await wait(call);
     assert.deepEqual([hits, datagrams], [0, 0], 'something reached this computer');
-    const { went, own } = await app.evaluate(() => webTest); assert.ok(went.every((a) => a === '93.184.216.34'), 'only the public address was connected to: ' + JSON.stringify({ went: [...new Set(went)], own }));
+    await onlyPublic();
   });
 
   await t.test('a service worker it installs is held by the same rules', async () => {
@@ -127,7 +133,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     assert.notEqual(got.pop(), 'loaded', 'WebTransport'); assert.deepEqual(Object.fromEntries(urls.map((u, i) => [u, got[i]])), Object.fromEntries(urls.map((u, i) => [u, i ? 'refused' : 'loaded'])));
     // Only P9's proxy knows the stand-in names, so what the worker loaded came through it.
     assert.ok(asked.includes('worker.example.com/x') && (await app.evaluate(() => webTest.looked)).some((h) => h === 'worker.example.com'));
-    assert.deepEqual([hits, datagrams], before, 'the worker reached this computer'); assert.ok((await app.evaluate(() => webTest.went)).every((a) => a === '93.184.216.34'));
+    assert.deepEqual([hits, datagrams], before, 'the worker reached this computer'); await onlyPublic();
   });
 
   // The debugger this test runs with keeps a worker alive, so this one never stops: what is left when Electron cannot end it.
