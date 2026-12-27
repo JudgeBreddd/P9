@@ -1892,8 +1892,8 @@ short goes on after the next start, on the yes already given.
     sent in the chat it names, on the day it names. A quote that only answers or points goes, and a habit passes the check for learned rules (§ Project memory). The topic
     is the reader's wording. A line can so be badly chosen or named, but not made up, and it allows nothing.
   - *When not:* while notes are off, the agent lock is on, or an import or a removal runs. Habits are dropped unless "Learn how I work" is Automatic, and as a chat is
-    read once, turning it on later does not bring them back. These, and
-    whether each chat is still there and in that project, are looked at again when the answer is in.
+    read once, turning it on later does not bring them back. Whether notes are on, that
+    setting, and whether each chat is still there and in that project are looked at again when the answer is in. Switching the agent lock on does not end a read that has started.
   - *How often:* a chat is read once, and what did not fit in the 60,000 characters is not read later: nothing is learned from it. The agent lock, Stop All
     or P9 closing is no failed read. A read that fails is tried again with a message of yours a day later at the earliest, 5 times in all, and anew after a later import.
     Logged by error code (`P9_SEED_FAILED`).

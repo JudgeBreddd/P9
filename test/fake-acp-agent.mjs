@@ -409,14 +409,20 @@ const connection = acp.connectAgent(stream, {
     }
     // The chats from before P9 (seed-memory.mjs): "Decide: x" is a decision, "Later: x" an idea and "Style: x" a habit, one row
     // each; only in an empty folder and with its tools off. "use a tool" in the chats makes it start one first,
-    // "hold the read" makes the first read never end (read-held is there from then on).
+    // "hold the read" makes the first read stop after one row (read-held is there from then on) until it is ended, which it answers with
+    // cancelled, as Claude Code's adapter does.
     if (text.startsWith('Read these earlier chats of one person')) {
       if (!toolsOff || (process.argv[2] === 'codex' && !titled.has(sessionId)) || readdirSync(folder).length) { await say('tools on, or files here'); return { stopReason: 'end_turn' }; }
       const said = text.slice(text.indexOf('----\n') + 5).split('\n').map((line) => JSON.parse(line)).filter((row) => row.user);
-      if (said.some((row) => row.user.includes('hold the read')) && !existsSync('read-held')) { writeFileSync('read-held', ''); await new Promise(() => {}); }
       if (said.some((row) => row.user.includes('use a tool'))) await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'seed-1', title: 'Terminal', kind: 'execute', status: 'pending' } });
       const kinds = { Decide: 'decision', Later: 'idea', Style: 'habit' };
-      await say(said.flatMap(({ chat, date, user }) => { const m = /^(Decide|Later|Style): (.*)$/m.exec(user); return m ? [JSON.stringify({ kind: kinds[m[1]], chat, date, topic: m[2].split(' ').slice(0, 2).join(' '), quote: m[2] })] : []; }).join('\n') || 'none');
+      const rows = said.flatMap(({ chat, date, user }) => { const m = /^(Decide|Later|Style): (.*)$/m.exec(user); return m ? [JSON.stringify({ kind: kinds[m[1]], chat, date, topic: m[2].split(' ').slice(0, 2).join(' '), quote: m[2] })] : []; });
+      if (said.some((row) => row.user.includes('hold the read')) && !existsSync('read-held')) {
+        await say(rows[0]); writeFileSync('read-held', '');
+        await new Promise((resolve) => process.once('SIGTERM', resolve)); setTimeout(() => process.exit(0), 300);
+        return { stopReason: 'cancelled' };
+      }
+      await say(rows.join('\n') || 'none');
       return { stopReason: 'end_turn' };
     }
     // A switched chat's handover, asked of the agent it leaves: answers with the session it was asked in and how, so a

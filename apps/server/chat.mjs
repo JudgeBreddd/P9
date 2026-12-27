@@ -2372,7 +2372,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // codex-acp has a second, hidden session write a title from the first prompt, without this one's switches; a session with a title gets none.
       if (!tools && NO_TOOLS[provider].title) await Promise.race([agent.request('session/set_title', { sessionId: created.sessionId, title: NO_TOOLS[provider].title }), gone]);
       out = ''; // only the answer: nothing a resumed session said while it came back
-      await Promise.race([agent.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text }] }), gone]);
+      const done = await Promise.race([agent.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text }] }), gone]);
+      if (!tools && (sweeping || done?.stopReason === 'cancelled')) return { error: 'stopped' }; // Claude Code answers so when it is ended: what it wrote is only a part
       if (toolUsed) return { error: 'writer-failed' };
       return out.trim() ? { text: out.trim() } : { error: 'writer-empty' };
     } catch (error) {

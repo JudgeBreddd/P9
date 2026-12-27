@@ -113,7 +113,7 @@ test('on the daemon: a new chat has the imported ones read, with no tools; its p
   const s = await boot(t), root = fs.realpathSync.native(s.workspace), old = oldHome(path.dirname(root)), shop = old.folder(path.join(root, 'shop'), '.git/'), yard = old.folder(path.join(root, 'yard'), '.git/'), den = old.folder(path.join(root, 'den'), '.git/');
   const wait = async (check, what) => { for (let i = 0; i < 200; i += 1) { const got = await check(); if (got) return got; await pause(100); } assert.fail('timed out: ' + what); };
   old.claude(shop, ['Decide: use Postgres for this', { agent: 'Done.' }, 'Later: a dark mode for the shop'], { days: 40 }); old.claude(shop, ['Hello', { agent: 'Hi.' }, 'Decide: ship on Fridays'], { days: 2 });
-  old.claude(yard, ['Decide: water the beds', 'use a tool'], { days: 2 }); old.claude(yard, ['One', 'Two'], { days: 3 }); old.claude(yard, ['Three', 'Four'], { days: 4 }); old.claude(shop, ['Five', 'Six'], { days: 4 }); old.claude(den, ['Decide: paint the door', 'hold the read'], { days: 2 }); old.claude(den, ['Seven', 'Eight'], { days: 3 }); old.claude(den, ['Nine', 'Ten'], { days: 4 });
+  old.claude(yard, ['Decide: water the beds', 'use a tool'], { days: 2 }); old.claude(yard, ['One', 'Two'], { days: 3 }); old.claude(yard, ['Three', 'Four'], { days: 4 }); old.claude(shop, ['Five', 'Six'], { days: 4 }); old.claude(den, ['Decide: paint the door', 'hold the read'], { days: 2 }); old.claude(den, ['Later: a shed', 'Eight'], { days: 3 }); old.claude(den, ['Nine', 'Ten'], { days: 4 });
   const act = async (what) => { await call(s, '/import-chats', 'POST', { do: what }); return wait(async () => { const { body } = await call(s, '/import-chats'); return !body.running && body; }, what); };
   assert.equal((await act('bring')).imported, 9);
   const projects = (await call(s, '/projects')).body.projects, idOf = (name) => projects.find((p) => p.name === name).id;
@@ -130,12 +130,18 @@ test('on the daemon: a new chat has the imported ones read, with no tools; its p
   const text = await wait(() => { const now = page(idOf('shop')); return now.includes('ship on Fridays') && now; }, 'the lines');
   assert.match(text, /\(from \d{4}-\d\d-\d\d, before P9, check before relying on it\): "use Postgres for this"/); assert.match(text, /\(\d{4}-\d\d-\d\d, before P9\): "ship on Fridays"/); assert.ok(text.includes('a dark mode for the shop'));
   assert.ok(!page(idOf('yard')).includes('water the beds'), 'a read that starts a tool keeps nothing');
-  // Antigravity's tools can't be switched off, so its chat starts no read; Stop All ends one. Neither is a failed try, or the next message would start none for a day.
-  const held = path.join(root, 'read-held');
+  // Antigravity's tools can't be switched off, so its chat starts no read; Stop All ends one, and the part it wrote is not kept. Neither is a failed try, or the next message would start none for a day.
+  const held = path.join(root, 'read-held'), hold = path.join(s.directory, 'codex-hold');
   await hello(idOf('den'), 'agy'); assert.ok(!fs.existsSync(held));
+  // The lock switched on while P9 still asks Codex for its MCP servers: no read starts, and its folder goes.
+  fs.writeFileSync(hold, ''); await hello(idOf('den'), 'codex');
+  const folder = await wait(() => fs.readFileSync(hold, 'utf8'), 'Codex asked for its servers');
+  assert.equal((await call(s, '/agent-lock', 'POST', { on: true })).status, 200); fs.rmSync(hold);
+  await wait(() => !fs.existsSync(folder), 'the read given up'); assert.ok(!fs.existsSync(held));
+  assert.equal((await call(s, '/agent-lock', 'POST', { on: false })).status, 200);
   await hello(idOf('den')); await wait(() => fs.existsSync(held), 'the read that never ends');
   assert.equal((await call(s, '/stop-all', 'POST', {})).status, 200);
-  await hello(idOf('den')); await wait(() => page(idOf('den')).includes('paint the door'), 'read again after Stop All');
+  await hello(idOf('den')); await wait(() => ['paint the door', 'a shed'].every((line) => page(idOf('den')).includes(line)), 'read again after Stop All');
   const out = await act('remove'); assert.equal(out.imported, 0);
   await wait(() => !page(idOf('shop')).includes('Postgres'), 'the lines are gone');
   assert.ok(!/ship on Fridays|a dark mode/.test(page(idOf('shop'))));
