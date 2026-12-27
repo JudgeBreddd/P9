@@ -3676,7 +3676,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await ask.getByRole('button', { name: 'Keep the remote\'s' }).click();
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'sendToServer'));
   assert.deepEqual(await calls(page, 'sendToServer'), [[A, plan.id, 'server', true]]);
-  assert.deepEqual(await calls(page, 'xferPlan'), [['/w']]);
+  assert.deepEqual(await calls(page, 'xferPlan'), [['/w', undefined, A]], 'the plan belongs to the chat being moved');
   // main answered: the notice goes and the button is back.
   await page.getByText(/^Moving this chat to box\./).waitFor({ state: 'detached' });
   assert.equal(await btn.isDisabled(), false);
@@ -3746,7 +3746,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await page.getByText('Not sent to the remote: The remote has no folder /w.', { exact: true }).waitFor();
   // A send that failed gives the message box back (the note is drawn a moment before the press's finally lets it go).
   await page.waitForFunction(() => !document.querySelector('[data-slot="chat-dock"] textarea[aria-label="Message composer"]').disabled, null, { timeout: 5000 });
-  assert.deepEqual((await calls(page, 'xferPlan')).at(-1).slice(1), ['/srv/w/app'], 'the plan again, to the folder picked');
+  assert.deepEqual((await calls(page, 'xferPlan')).at(-1), ['/w', '/srv/w/app', A], 'the new plan binds the chat to the destination picked');
   await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0 }; window.__sent = { status: 413, body: { error: 'limit', message: 'One file is over the 64 GiB limit.' } }; }, plan);
   await btn.click();
   await page.locator('[data-slot="xfer-ask"]').getByText('One file is over the 64 GiB limit.', { exact: true }).waitFor();
