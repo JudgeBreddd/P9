@@ -1530,15 +1530,30 @@ test('Send to remote from outside the workspace in the window: Bypass uses the s
   const s = await stage(server), profile = path.join(s.directory, 'profile');
   await mkdir(profile);
   await writeFile(path.join(profile, 'p9-server.json'), JSON.stringify({ host: null, last: 'test-host' }));
-  const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, TZ: 'UTC' }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, P9_SSH: s.ssh, XDG_RUNTIME_DIR: s.local, TZ: 'UTC', GTK_THEME: 'Adwaita:dark' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', laptop.state, '--user-data-dir=' + profile], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 15000))]); proc.kill(); });
   const page = await app.firstWindow();
-  await app.evaluate(({ dialog }) => {
+  await app.evaluate(({ dialog, desktopCapturer }) => {
     globalThis.folderApprovals = [];
+    globalThis.wideReview = null;
+    globalThis.wideShot = null;
     const original = dialog.showMessageBox.bind(dialog);
     dialog.showMessageBox = async (win, options) => {
+      if (options.message.startsWith('Open all of / on ')) {
+        globalThis.wideReview = options;
+        if (process.platform === 'linux' && !process.env.GITHUB_ACTIONS) {
+          const stop = new AbortController();
+          const displayed = original(win, { ...options, signal: stop.signal });
+          try {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            const [source] = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1280, height: 1024 } });
+            globalThis.wideShot = source?.thumbnail.toPNG().toString('base64');
+          } catch {} finally { stop.abort(); await displayed; }
+        }
+        return { response: 1 };
+      }
       if (options.message !== 'Use these folders outside the workspace?') return original(win, options);
       globalThis.folderApprovals.push(options.detail);
       return { response: 1 };
@@ -1583,6 +1598,16 @@ test('Send to remote from outside the workspace in the window: Bypass uses the s
   assert.ok(!(await call(laptop, '/chat/events?after=0&only=' + id)).events.some((e) => e.type === 'moving'), 'Cancel froze it for a moment');
   assert.equal(await listed(server, id), undefined);
   console.log('PASS outside window: Cancel in the picker kept the chat here');
+  // The native Send files/Send to remote review offers a narrower destination before comparing a whole drive.
+  const wider = await page.evaluate(({ source, chatId }) => window.p9.xferPlan(source, '/', chatId), { source: outside, chatId: id });
+  assert.equal(wider.error, 'pick-folder');
+  const wide = await app.evaluate(() => globalThis.wideReview);
+  assert.deepEqual(wide.buttons, ['Cancel', 'Choose a folder instead', 'Open whole drive']);
+  assert.equal(wide.defaultId, 0);
+  assert.equal(wide.cancelId, 0);
+  assert.match(wide.detail, /The agent works in this whole drive[\s\S]*keys and saved logins/);
+  const wideShot = await app.evaluate(() => globalThis.wideShot);
+  if (wideShot) console.log('P9_SHOT o787-native-transfer-wide-dark ' + wideShot);
   const landing = path.join(server.directory, 'landing');
   await mkdir(landing);
   await press(id);
