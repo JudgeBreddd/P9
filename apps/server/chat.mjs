@@ -3680,7 +3680,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       for (const copy of copiesOf(id)) Promise.resolve().then(() => projects.chats.delete(copy)).catch(() => {});
       // An earlier chat the user deleted is not brought in again.
       if (!byP9) db.prepare("INSERT OR IGNORE INTO prefs (key, value) SELECT 'import-gone:' || (value ->> '$.session'), '1' FROM prefs WHERE key = ?").run('imported:' + id);
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('imported:' + id, 'lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id, 'copyof:' + id, 'limit-wait:' + id, 'outside:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('imported:' + id, 'lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id, 'copyof:' + id, 'limit-wait:' + id, 'outside:' + id, 'outside-repo:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only

@@ -97,6 +97,16 @@ test('a fork keeps the outside repository identity and refuses a replacement fol
   init();
   const replaced = await call(instance, git);
   assert.deepEqual([replaced.status, replaced.body.error], [409, 'folder-unavailable']);
+  const db = new DatabaseSync(ledgerPath(instance), { readOnly: true });
+  try {
+    const approval = (chat) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('outside-repo:' + chat)?.value;
+    const original = approval(id);
+    assert.ok(original);
+    assert.equal(approval(fork.body.conversation), original);
+    assert.equal((await call(instance, `/chat/${fork.body.conversation}/delete`, 'POST', {})).status, 200);
+    assert.equal(approval(fork.body.conversation), undefined);
+    assert.equal(approval(id), original);
+  } finally { db.close(); }
 });
 
 test('fork at the newest reply, and a fork of a fork', { timeout: 180000 }, async (t) => {
