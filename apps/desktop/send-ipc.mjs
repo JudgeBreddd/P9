@@ -4,9 +4,9 @@ import { resolve as resolveXfer, overLimit, noAnswer, isFull, open as openXfer, 
 import { sendToServer } from './move.mjs';
 import { wideFolderWarning } from './dev-folder.mjs';
 
-const askWide = async (window, warning) => (await dialog.showMessageBox(window, {
+const askWide = async (window, warning, transfer) => (await dialog.showMessageBox(window, {
   type: 'error', title: warning.title, message: warning.title,
-  detail: [warning.body, warning.volume, warning.risk].filter(Boolean).join('\n\n'),
+  detail: [warning.body, warning.volume, warning.risk, transfer].filter(Boolean).join('\n\n'),
   buttons: ['Cancel', 'Choose a folder instead', warning.open], defaultId: 0, cancelId: 0, noLink: true,
 })).response;
 import { randomUUID } from 'node:crypto';
@@ -115,18 +115,20 @@ export function sendIpc(outer) {
     try {
       if (action === 'plan') {
         const confirmFolders = async (local, remote, to) => {
+          const transfer = local.folder + ' on ' + local.machine + '\n' + (remote ? remote.folder + ' on ' + remote.machine : (to || 'Workspace') + ' on ' + outer.serverLast)
+            + '\n\nP9 can copy files between these folders.' + (c ? ' The chat will open in the destination folder.' : '');
           for (const [side, target] of [['source', local], ['destination', remote]]) {
             if (!target?.wide) continue;
-            const answer = await askWide(outer.window, wideFolderWarning(target.folder, target.machine, target.wideKind, side === 'destination' && Boolean(c)));
+            const warning = wideFolderWarning(target.folder, target.machine, target.wideKind, side === 'destination' && Boolean(c));
+            const answer = await askWide(outer.window, warning, transfer);
             if (answer === 1) return side === 'destination' ? 'pick-folder' : 'pick-source';
             if (answer !== 2) return false;
           }
-          if (local.wide && remote?.wide) return true;
+          if (local.wide || remote?.wide) return true;
           return (await dialog.showMessageBox(outer.window, {
             type: 'warning',
             message: 'Use these folders outside the workspace?',
-            detail: local.folder + ' on ' + local.machine + '\n' + (remote ? remote.folder + ' on ' + remote.machine : (to || 'Workspace') + ' on ' + outer.serverLast)
-              + '\n\nP9 can copy files between these folders.' + (c ? ' The chat will open in the destination folder.' : ''),
+            detail: transfer,
             buttons: ['Cancel', 'Use these folders'], defaultId: 0, cancelId: 0, noLink: true,
           })).response === 1;
         };
