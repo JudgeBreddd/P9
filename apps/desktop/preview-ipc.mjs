@@ -6,15 +6,15 @@
 // The page is then another machine's, so one no macro names also gets nothing of this computer's networks: its other hosts
 // go through the web tab's check (web-proxy.mjs goOut). A macro's page still loads them straight.
 // Each open, a new address or a Reload, owns its view, a fresh non-persist partition, its proxy and one cancel signal; a close
-// fires the signal and ends all of them at once, even while the open still waits on the server: storage cleared, every
-// carried connection cut. A reload or crash of the window's page, or a machine switch (main.mjs, outer.closePreview), closes
+// fires the signal and ends all of them, even while the open still waits on the server: storage cleared, its service workers
+// stopped, then every carried connection cut. A reload or crash of the window's page, or a machine switch (main.mjs, outer.closePreview), closes
 // it too.
 import { session, WebContentsView, ipcMain } from 'electron';
 import { previewUrl } from '../../packages/protocol/index.mjs';
 import { health } from '../../scripts/teh.mjs';
 import { forwardPath } from './remote.mjs';
 import { askPreview, previewProxy } from '../server/preview-sock.mjs';
-import { goOut } from './web-proxy.mjs';
+import { endSession, goOut } from './web-proxy.mjs';
 
 // A macro's page: every host straight, except loopback (<-loopback> drops Chromium's own loopback bypass), which goes to the proxy;
 // link-local stays straight.
@@ -29,8 +29,8 @@ export function previewIpc(outer) {
   const close = () => {
     cancel?.abort(); cancel = null;
     if (view) { outer.window.contentView.removeChildView(view); view.webContents.close(); }
-    s?.clearStorageData().catch(() => {}); // ponytail: a partition is never reused, but Electron keeps its session object for the run
-    view = null; asked = null; origin = null; loaded = null; s = null; proxy?.close(); proxy = null;
+    if (s) endSession(s, proxy); else proxy?.close(); // ponytail: a partition is never reused, but Electron keeps its session object for the run
+    view = null; asked = null; origin = null; loaded = null; s = null; proxy = null;
   };
   const shutAll = outer.closePreview = () => { shut++; close(); };
   outer.window.webContents.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) shutAll(); });
