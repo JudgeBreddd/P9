@@ -1303,8 +1303,8 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
   assert.equal((await server.desk('/agent-lock', 'POST', { on: false })).status, 200);
   assert.equal((await server.desk('/file-protection', 'POST', { on: false })).status, 200);
   const away = path.join(outside, 'away.txt');
-  const created = await server.desk('/chat', 'POST', { provider: 'claude', mode: 'Bypass permissions' });
-  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt`, `notes/sub`, `notes/doc.pdf` and `' + away + '`' })).status, 202);
+  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt`, `notes/sub`, `notes/doc.pdf` and `' + away + '`', mode: 'Bypass permissions' })).status, 202);
   const { browser, device, session } = await signedIn(t, server, 'next-paths');
   const { page } = device;
   const errors = [];
@@ -1358,8 +1358,8 @@ test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with t
   const project = (await server.desk('/projects', 'POST', { name: 'Shop', work: { kind: 'new', parent: '', name: 'shop' } })).body.project.id;
   assert.equal((await server.desk('/projects/' + project + '/sprints', 'POST', { title: 'Ship' })).status, 201);
   // A chat of the project whose agent pins a card (the fake agent answers "mcp" with its MCP entry).
-  const chat = (await server.desk('/chat', 'POST', { provider: 'claude', project, mode: 'Auto' })).body.conversation;
-  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'mcp' })).status, 202);
+  const chat = (await server.desk('/chat', 'POST', { provider: 'claude', project })).body.conversation;
+  assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'mcp', mode: 'Auto' })).status, 202);
   let entry;
   for (let after = 0, i = 0; !entry && i < 40; i++) {
     const { body } = await server.desk(`/chat/events?after=${after}&wait=2000`); after = body.cursor;
