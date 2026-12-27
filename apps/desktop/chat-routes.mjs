@@ -122,6 +122,7 @@ export const NEXT_ACTIONS = [
   'delegation',
   'notices',
   'autoArchive',
+  'importChats',
   'idleStop',
   'prWake',
   'memoryLimit',

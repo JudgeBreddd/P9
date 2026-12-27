@@ -202,6 +202,7 @@ const MsgFork = lazy(() => import("./msg-fork"))
 const TooOld = lazy(() => import("./updates-popover"), "TooOld")
 const WhatsNew = lazy(() => import("./updates-popover"), "WhatsNew")
 const UpdateAsk = lazy(() => import("./update-ask"), "default")
+const ImportAsk = lazy(() => import("./import-ask"), "default")
 // The picture viewer: loaded the first time a picture is opened.
 const PictureView = lazy(() => import("./picture-view"), "PictureView")
 const ScheduledSection = lazy(() => import("./schedule"), "ScheduledSection")
@@ -788,7 +789,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     return () => { unsub(); cancelAnimationFrame(frame) }
   }, [store])
   // Once per start: /setup for the bell's Set up row, and the wizard on the first start while a check fails (setup-open.tsx).
-  React.useEffect(() => { if (!pane) void firstStart() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const [settled, setSettled] = React.useState(false) // the first start's setup is read: the next question may come
+  React.useEffect(() => { if (!pane) void firstStart().finally(() => setSettled(true)) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const isDesktop = useMediaQuery("(min-width: 48rem)")
   const isWide = useMediaQuery("(min-width: 64rem)")
@@ -817,6 +819,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // A project's page (its id), opened from the chat's breadcrumb; it stands where the chat's messages are.
   const [projectPage, setProjectPage] = React.useState<string | null>(null)
   const chats = snap.chats as ChatThread[]
+  const past = (snap as { past?: ChatThread[] }).past, withPast = past?.length ? [...chats, ...past] : chats // for a project's page and search
   // Split view (desktop): a second chat (id) in a right pane beside the open one. Off keeps id, so turning it on again
   // shows the same chat. The two panes share the stage left of the floating cards evenly: the right pane keeps clear of
   // them (pane.clear), so neither column runs under them.
@@ -3652,7 +3655,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 projectGithub={isLive ? (id, unlink) => (store as unknown as {
                   projectGithub: (id: string, unlink: boolean) => Promise<{ status?: number; body?: { project?: never; error?: string } } | null | undefined>
                 }).projectGithub(id, unlink) : undefined}
-                chats={chats}
+                chats={withPast}
                 onOpenChat={handleSelectThread}
                 onNewChat={() => { store.addChat({ projectId: projectPage }); setProjectPage(null) }}
                 onClose={() => setProjectPage(null)}
@@ -4435,9 +4438,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           )}
         </div>
 
-        {isWide && <ChatSearch className="max-w-sm" chats={chats} search={searchChats} pick={pickHit} />}
+        {isWide && <ChatSearch className="max-w-sm" chats={withPast} search={searchChats} pick={pickHit} />}
         {!isWide && phoneSearch && (
-          <ChatSearch className="absolute inset-x-2 top-full w-auto z-50 mt-1 rounded-lg border border-border bg-popover pb-1 shadow-lg" autoFocus chats={chats} onClose={() => setPhoneSearch(false)}
+          <ChatSearch className="absolute inset-x-2 top-full w-auto z-50 mt-1 rounded-lg border border-border bg-popover pb-1 shadow-lg" autoFocus chats={withPast} onClose={() => setPhoneSearch(false)}
             search={searchChats} pick={pickHit} />
         )}
 
@@ -4594,6 +4597,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           ) })()}
         {/* The question before a switch (the live store's switchAsk): loaded at the first one, then kept, so it closes as it opened. */}
         {(switchAsked ||= !!(snap as { switchAsk?: unknown }).switchAsk) && <SwitchPart ask={(snap as { switchAsk?: { title: string; text: string } | null }).switchAsk ?? null} answer={(a) => (store as { answerSwitch?: (a: string) => void }).answerSwitch?.(a)} />}
+        {settled && isLive && <React.Suspense fallback={null}><ImportAsk /></React.Suspense>}
         {updateAsk && <React.Suspense fallback={null}><UpdateAsk key={updateAsk.id} q={updateAsk} done={() => setUpdateAsk((was) => (was?.id === updateAsk.id ? null : was))} /></React.Suspense>}
         {news && <React.Suspense fallback={null}><WhatsNew news={news} openLink={openLink} close={() => setNews(null)} /></React.Suspense>}
         <Dialog open={!!linkAsk} onOpenChange={(open) => { if (!open) answerLink("no") }}>

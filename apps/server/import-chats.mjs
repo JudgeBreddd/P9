@@ -1,6 +1,6 @@
 // Copies the chats from before P9 into it, and takes them out again (SECURITY.md § Earlier chats). old-chats.mjs finds and
 // reads them in a worker; here each becomes a chat of P9's own. Loaded on first use (chat.mjs importChats).
-// What is kept, in prefs: imported:<chat> { session, start, folder, at, last, opened? }, imported-project:<project> (what the
+// What is kept, in prefs: imported:<chat> { session, start, folder, at, last, opened?, shut?: the folder P9 may not open }, imported-project:<project> (what the
 // project was when made), import-gone:<session> (the user deleted that chat, so it is not brought in again) and fork:<chat>,
 // which has its first message start from a fork of the original (chat.mjs connect).
 import { randomUUID } from 'node:crypto';
@@ -76,7 +76,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   // One chat, whole or not at all. Its session is not made P9's own, so P9 never writes to the original: the first message
   // forks it. There is a session to fork only in the folder it started in (home: whether the chat has that one); any other
   // chat starts from its text. said, used: an open window lists the chat from this event alone.
-  function copy(chat, turns, project, folder, home) {
+  function copy(chat, turns, project, folder, home, shut) {
     const said = turns.findLast((t) => t.role === 'user' && t.at)?.at ?? chat.first;
     const id = randomUUID(), events = [{ type: 'created', at: chat.first, data: { provider: chat.provider, title: chat.title, folder, ...(project && { project }), imported: true, said, used: chat.last ?? said } }];
     let at = chat.first, open = false;
@@ -98,7 +98,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     try {
       add.run(id, chat.provider, chat.title, chat.first, folder, project);
       made = ledger.bring(id, events);
-      put.run('imported:' + id, JSON.stringify({ session: chat.session, start: chat.start, folder: chat.folder, at: now(), last: made.last }));
+      put.run('imported:' + id, JSON.stringify({ session: chat.session, start: chat.start, folder: chat.folder, at: now(), last: made.last, ...(shut && { shut }) }));
       put.run('fork:' + id, JSON.stringify({ session: chat.session, imported: true, through: made.last, since: made.last, ...(!home && { history: true }) }));
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
@@ -111,10 +111,10 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
       if (stopping()) break;
       try {
         const turns = await reader.read(chat);
-        const project = chat.folder ? await projectOn(seen.places.get(chat.folder)) : null, start = stored(chat.start);
+        const place = chat.folder ? seen.places.get(chat.folder) : null, project = place && await projectOn(place), start = stored(chat.start);
         if (!starts.has(start)) starts.set(start, await allowed(start));
         if (has.get(chat.session).n) continue; // it came in another way meanwhile
-        copy(chat, turns, project, starts.get(start) ? start : '', starts.get(start));
+        copy(chat, turns, project, starts.get(start) ? start : '', starts.get(start), place?.shut && place.folder);
         made.chats += 1;
         if (project) joined.add(project);
       } catch (error) { made.failed += 1; console.error('P9_IMPORT_FAILED', error?.code ?? error?.message); }
