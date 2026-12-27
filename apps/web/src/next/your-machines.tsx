@@ -15,7 +15,7 @@ import { addLinkedPeers } from "./peer-auth.mjs"
 import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
 import { noLocal } from "./keys.mjs"
-import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
+import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, whyByCode, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
 
 // level: what that machine's agents may do on this one; a P9 from before it sends none.
 type Level = "read" | "tasks" | "full"
@@ -243,7 +243,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     if (job.phase === "done") { setPeerUrl(""); loadLinks() }
     if (job.phase === "cancelled" && job.updating) setNote(`P9 on ${nameOf(job)} goes on updating by itself. Link it again when it is done.`)
     const origin = mine && codeCan(job) ? originOf(job) : null
-    if (origin) { ssh.clear(); void askCode(origin, linkWhy(job)) }
+    if (origin) { ssh.clear(); void askCode(origin, linkWhy(job, true), whyByCode(job)) }
   })
 
   if (!cat || (!list.length && !chat)) return null
@@ -315,11 +315,12 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
     else if (started !== "started") await askCode(origin)
   }
 
-  const askCode = async (clean: string, why?: string) => {
+  // why: said when there is no code either; beside: said next to a code that works.
+  const askCode = async (clean: string, why?: string, beside?: string) => {
     const r = await chat?.("machineLink", { origin: clean }).catch(() => null)
     if (r?.status === 201 && r.body?.requestId && r.body?.code) {
       replaceCode(r.body.requestId)
-      setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: r.body.peerOrigin || clean, why })
+      setOutbound({ requestId: r.body.requestId, code: r.body.code, peerName: r.body.peerName || clean, peerOrigin: r.body.peerOrigin || clean, why: beside })
     } else {
       const refused: Record<string, string> = {
         "already-linked": `${clean} is already linked to this machine.`,
@@ -446,7 +447,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
           {isDesktop && <p className="py-1.5 text-xs text-muted-foreground">Linking turns on the private HTTPS address. If a Linux machine has no P9, linking over SSH installs the full app there to run all the time.</p>}
           {isDesktop && tailnet && <MachineList tailnet={tailnet} linked={linkedHosts} busy={busyLinking} where={where} again={lookAgain} pick={(m: Machine) => void linkTo(m.host, "https://" + m.address)} />}
           {ssh.job && <LinkProgress key={ssh.job.phase + ssh.job.error} job={ssh.job} where={where} start={(body) => void startSsh(body)} cancel={ssh.cancel} dismiss={ssh.clear}
-            code={originOf(ssh.job) ? () => { const job = ssh.job!; const origin = originOf(job)!; ssh.clear(); void askCode(origin, job.phase === "failed" ? linkWhy(job, true) : undefined) } : undefined} />}
+            code={originOf(ssh.job) ? () => { const job = ssh.job!; const origin = originOf(job)!; ssh.clear(); void askCode(origin, ...(job.phase === "failed" ? [linkWhy(job, true), whyByCode(job)] as const : [])) } : undefined} />}
           <form className="flex items-center gap-2 py-2" onSubmit={(e) => void startLink(e)}>
             <Input value={peerUrl} onChange={(e) => setPeerUrl(e.currentTarget.value)} onFocus={() => void readTailnet()} placeholder="Machine name or https address" aria-label="Machine address to link" maxLength={256} autoComplete="off" spellCheck={false} className="flex-1" />
             <Button type="submit" disabled={busyLinking}>{busyLinking ? "Linking…" : "Link machine"}</Button>

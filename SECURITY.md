@@ -475,7 +475,7 @@ enrollment mutation; a missing or different Origin is 403.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
   let Remote Connect make one), and reaches the P9 there on its owner-only socket (on Windows its named
-  pipe, below), as you would sitting at it. There it may do these things, and nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9
+  pipe, below; on a Mac in the `.p9` folder of the user ssh logs in as), as you would sitting at it. There it may do these things, and nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9
   for your user, never as root: what needs an admin is shown as a command for you to run), update a P9 that is too old
   after you press **Update and link** (one on Temporary is replaced by the Always-on P9, and the card says so first), turn
   on **Private https address** on both machines, end the link it already has with this machine when that is only half
