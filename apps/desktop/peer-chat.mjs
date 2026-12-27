@@ -20,7 +20,7 @@ export const isPeerRequestAllowed = (action, peer) => peer === undefined || (typ
 export async function sendChat(peerChat, { state, action, peer, route, rest, op, timeoutMs }, local) {
   if (peer) return peerChat.request(state, peer, route[0], route[1], route[2], op, timeoutMs);
   const res = await local();
-  if (action === 'machineLink' && rest.unlink && res?.status === 200) peerChat.clear(rest.unlink);
+  if (action === 'machineLink' && res?.status === 200) for (const id of [rest.unlink, rest.remove, ...(rest.also ?? [])]) if (id) peerChat.clear(id);
   return res;
 }
 

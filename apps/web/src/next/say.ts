@@ -11,8 +11,10 @@ export type SetupItem = { id: string; why?: string; command: string | null }
 export type Notice = { kind: string; txt: string; level?: string; at?: number; key?: string; restart?: boolean
   steps?: string[]; after?: string; start?: string; setup?: SetupItem[]; host?: string
   // chat: the chat it is about; command: the one program of that chat it names, which Stop command ends.
+  // join: a machine's request to join, by its id (machine-notices.ts).
   // machine: the linked machine it came from; none for this page's own P9.
-  machine?: string; chat?: string; command?: { pid: number; start: string; text: string } }
+  join?: string; machine?: string
+  chat?: string; command?: { pid: number; start: string; text: string } }
 const TYPE: Record<string, string> = { ok: "success", warn: "warning", bad: "error" }
 
 let kept: Notice[] = []

@@ -15,9 +15,11 @@ if (argv.includes('-O')) process.exit(0); // close()'s -O cancel: no control mas
 // "fail" plays a -V that fails (an antivirus scan holding ssh.exe). Not logged.
 if (argv[0] === '-V' && process.env.FAKE_SSH_VERSION === 'fail') process.exit(1);
 if (argv[0] === '-V') { process.stderr.write((process.env.FAKE_SSH_VERSION || 'OpenSSH_9.6p1') + ', OpenSSL 3.0.13 30 Jan 2024\n'); process.exit(0); }
-// -G: the settings ssh would use, one a line. A host with -via- in its name is reached through the jump host "jump".
+// -G: the settings ssh would use, one a line. A host with -via- in its name is reached through the jump host "jump"; one with
+// -slowname takes 4 s to answer.
 if (argv.includes('-G')) {
   const to = argv.at(-1);
+  if (to.includes('-slowname')) await new Promise((resolve) => setTimeout(resolve, 4000));
   process.stdout.write('host ' + to + '\nuser ' + userOf(to) + '\nhostname ' + to.replace(/^.*@/, '') + '\n' + (to.includes('-via-') ? 'proxyjump jump\n' : ''));
   process.exit(0);
 }

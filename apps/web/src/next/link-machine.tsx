@@ -14,7 +14,7 @@ export type Job = {
   need?: string[]; why?: string; tail?: string; server?: string; version?: string; by?: string; temporary?: boolean; knownHosts?: { file: string; line: number }
   failedAt?: string; code?: string; unlinked?: boolean; updating?: boolean; slim?: boolean; address?: string; user?: string
 }
-type Start = { ssh: string; password?: string; update?: true }
+type Start = { ssh: string; password?: string; update?: true; with?: string[] }
 
 const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openLink?: (href: string) => Promise<unknown> } }).p9
 const ask = (body: unknown) => Promise.resolve(p9()?.chat?.("machineLink", body)).catch(() => null)
@@ -34,6 +34,9 @@ export const whyByCode = (job: Job) => /^(no-p9-there|mac-not-found)$/.test(job.
 export const requestFailed = (name: string, reasonOnly = false) =>
   `P9 could not request a link from ${name}.` + (reasonOnly ? "" : " Check that P9 is running there and that the address and port match Private HTTPS address in Settings, then try again.")
 
+// Where ssh can't reach the P9 there, or there is none it can install: the way round needs nothing from this machine.
+const addThere = (name: string) => `Open P9 on ${name} and use Add this machine to my others.`
+
 // A code can carry the reason while its approval instructions tell the user what to do next.
 export const linkWhy = (job: Job, reasonOnly = false) => {
   const name = nameOf(job)
@@ -52,9 +55,9 @@ export const linkWhy = (job: Job, reasonOnly = false) => {
     "ssh-missing": `P9 needs an SSH client on this machine to connect to ${name}`,
     "ssh-key-needed": `${name} takes only an ssh key, and this machine has none for it`,
     "server-unreachable": `${name} does not answer over SSH`,
-    "no-p9-there": `P9 found no P9 on ${name}, and can install it over SSH only on Linux`,
-    "mac-not-found": `P9 logged in to ${name}${job.user ? ` as ${job.user}` : ""}, but found no P9 running there for that user. On ${name}, open P9, turn on Private https address in Settings > Remote Connect, then press Link again.`,
-    "windows-not-running": advice(`P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user.`, "Check both, then press Try again."),
+    "no-p9-there": advice(`P9 found no P9 on ${name}, and can install it over SSH only on Linux.`, addThere(name)),
+    "mac-not-found": `P9 logged in to ${name}${job.user ? ` as ${job.user}` : ""}, but found no P9 running there for that user. ${addThere(name)}`,
+    "windows-not-running": advice(`P9 on ${name} did not answer. On Windows it runs only while its user is signed in there, and SSH must log in as that user.`, "Sign in there. " + addThere(name)),
     "address-failed": advice(`P9 could not turn on private HTTPS on ${job.where === "here" ? "this machine" : name} while linking ${name}.`, "Check Tailscale there, then try again."),
     "install-failed": installWhy(name, { phase: "failed", error: job.why, tail: job.tail, need: job.need, server: job.server }),
     "already-there": installWhy(name, { phase: "already-there" }),
@@ -65,6 +68,7 @@ export const linkWhy = (job: Job, reasonOnly = false) => {
     "peer-unreachable": `${name}'s private https address is on but does not answer yet. A new one can take a few minutes: press Try again then.`,
     "name-not-found": `P9 could not look up the name of ${name}'s private https address. Check that Tailscale is on on both machines, then press Try again.`,
     "too-many-pending": `Too many link requests are waiting on ${name}. Approve or refuse them there, or try again in 10 minutes.`,
+    "removed-meanwhile": `A machine was removed while P9 was linking ${name}, so nothing was linked. Press Try again.`,
     "rate-limited": `${name} has had too many link requests. Try again in 5 minutes.`,
   }
   if (Object.hasOwn(said, job.error ?? "")) return prefix + said[job.error ?? ""]
@@ -133,7 +137,8 @@ export function MachineList({ tailnet, linked, busy, where, pick, again }: {
   const shown = older ? tailnet.machines : tailnet.machines.filter((m) => !m.older)
   return (
     <div data-slot="machine-list" className="flex flex-col">
-      {!tailnet.machines.length && <p className="py-2 text-xs text-muted-foreground">No other computer of yours is on this tailnet. Install Tailscale there and sign in with the same account.</p>}
+      {/* A linked one is not in the list when Tailscale tags it or another user owns it. */}
+      {!tailnet.machines.length && !linked.size && <p className="py-2 text-xs text-muted-foreground">No other computer of yours is on this tailnet. Install Tailscale there and sign in with the same account.</p>}
       {shown.map((m) => (
         <Row key={m.address} title={m.name} note={`${SYSTEM[m.os]} · ${m.online ? "online" : m.older ? "not seen for 30 days" : "offline"}`}>
           {linked.has(m.address)

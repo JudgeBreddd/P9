@@ -306,7 +306,7 @@ test('Link over ssh says what stopped it: a changed host key, no answer, a refus
   const dropped = await link(a.desk, { ssh: 'dropped-b' });
   assert.deepEqual([dropped.phase, dropped.error], ['failed', 'ssh-failed'], 'a lost connection is not "no P9 there"');
   assert.equal((await a.desk('/machines/links/ssh/cancel', 'POST', {})).status, 409, 'nothing runs');
-  for (const body of [{ ssh: 'slow-b' }, { ssh: 'password-slow', password: PASSWORD }, { ssh: 'starting-b' }, { ssh: 'asking-b' }, { ssh: 'windows-git-slow' }]) {
+  for (const body of [{ ssh: 'slow-b' }, { ssh: 'password-slow', password: PASSWORD }, { ssh: 'starting-b' }, { ssh: 'asking-b' }, { ssh: 'windows-git-slow' }, { ssh: 'keysonly-slowname' }]) {
     assert.equal((await a.desk('/machines/links/ssh', 'POST', body)).status, 202);
     await new Promise((resolve) => setTimeout(resolve, 2000)); // ssh is waiting for the machine by now
     const from = Date.now();
@@ -620,7 +620,7 @@ test('a linked machine\'s new address is taken over at the next sync, and only o
   // The other way round: the answer to this machine's own sync says it too, and each sync tells this machine's address.
   answer = () => Response.json({ devices: [], origin: 'https://peer-new.tail1234.ts.net' });
   await here.links.broadcastSync('third');
-  assert.deepEqual(here.sent, [['https://peer.tail1234.ts.net:8443/machines/sync', { devices: [], origin: 'https://here.tail1234.ts.net' }]]);
+  assert.deepEqual(here.sent.map(([url, { group, ...body }]) => [url, body]), [['https://peer.tail1234.ts.net:8443/machines/sync', { devices: [], origin: 'https://here.tail1234.ts.net' }]]);
   assert.equal(row().origin, 'https://peer-new.tail1234.ts.net');
 });
 
@@ -772,7 +772,7 @@ test('/next UI: Your machines lists the person\'s computers, links one over ssh,
     await button('Link studio').click();
     await progress.waitFor();
     job = { phase: 'failed', host: 'studio' + TAIL, error: 'mac-not-found', user: 'tester' };
-    await section.getByText('P9 logged in to studio as tester, but found no P9 running there for that user. On studio, open P9, turn on Private https address in Settings > Remote Connect, then press Link again.', { exact: true }).waitFor();
+    await section.getByText('P9 logged in to studio as tester, but found no P9 running there for that user. Open P9 on studio and use Add this machine to my others.', { exact: true }).waitFor();
     await shots('o761-mac-no-code');
     // Any other reason: the port is asked for only when the address was typed.
     const unanswered = section.getByText(/did not answer\. Make sure that machine is on/), field = section.getByLabel('Machine address to link');

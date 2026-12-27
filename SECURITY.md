@@ -435,8 +435,10 @@ enrollment mutation; a missing or different Origin is 403.
   the server does not check it. The owner's approval is the gate.
 - **Linked machines.** Two P9 machines are linked only when the owner approves the request on the receiving machine,
   on its desktop or a phone signed in to it (6-digit code compared by eye, as for a device), or proves the machine is
-  theirs by logging in to it over ssh (next point). Each then holds a link token for the other; the receiver keeps only
-  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`, `/machines/chats`) accept
+  theirs by logging in to it over ssh (next point), or when a machine linked with both introduces them after such an approval
+  (**One approval for all your machines**, below). Each then holds a link token for the other; the receiver keeps only
+  its SHA-256. Link routes (`/machines/link*`, `/machines/sync`, `/machines/pass`, `/machines/unlink`, `/machines/chats`,
+  `/machines/answer`) accept
   only `Authorization: Bearer` with a link token (after approval) and refuse any request carrying `Origin`. Linking
   makes the machines one trust zone: code running as you on one can get a session on the other. Unlink on either side
   ends the link both ways and closes that peer's desktop sessions at once.
@@ -450,6 +452,78 @@ enrollment mutation; a missing or different Origin is 403.
   address, only within the same tailnet, and never with this machine's or another linked machine's address.
   The window, and a phone signed in here, open a file linked in a chat that runs on a linked machine from that machine, and
   save it there (§ File paths in chat).
+- **One approval for all your machines.** Approving a machine links it with every machine its card names, up to 16 in all.
+  **Only link with** links it with the one it asked alone. The approval itself links no
+  machine it did not name; a later **Link them** can (What this trusts, below).
+  - **Introductions.** The machine that was asked (A) tells each of the others (B) which machine id, https address and claim hash
+    to expect from the new one (N), over the link's own sync. N makes the claim secret, keeps it in memory, and gives A only its
+    hash. B approves N by itself only when all three match and A is the one that said so, once. Any other introduced request is
+    refused (403), counts toward the request limit, and never waits for you. N and B then make their own link tokens; A never
+    sees them, nor the secret. One machine can bring at most 16 new ones to another in a day: by introducing them, by sending
+    this one to ask them, or by approving their requests. The 16 are per introducer: a machine
+    brought in has its own 16. One that its introducer
+    stops naming ends after 10 minutes.
+  - **What this trusts.** A linked machine that was taken over can introduce a machine of its own to your others, also under the
+    name and id of one you are adding if it gets there first, or approve one that asks. Your machines says who added it. That widens the trust zone above to every machine in the group. An introduced machine must be on the same
+    tailnet. It starts at Delegated tasks at most, or at Read only where the machine that introduced it is kept at Read only.
+    Each machine added raises a notice.
+    A linked machine can also ask to be introduced to any machine its peer is linked with, also when it was approved with
+    **Only link with**: a press of **Link them** there can't be told from a made-up one. It can't where one of them removed or
+    unlinked it. So **Only link with** is a choice of what is linked now, not a wall against a machine you don't trust.
+  - **Requests show on every linked machine**, with name and code, in its window and on phones signed in to it. The first answer
+    counts. The answer goes over the link's token and the device audit names the machine it came from. An approval given on
+    another machine makes that one the introducer: the new link starts at Read where that machine is kept at Read, and the
+    approval ends if that machine is unlinked before the link is made. A window signed in through
+    a linked machine still only looks.
+  - **Remove from my machines** unlinks a machine here and tells the others, which unlink it too. A machine that is off does so at
+    its next sync. Each removal is a random mark, kept per machine id, and machines pass the marks they hold on to each other. A
+    mark a machine does not know is a new removal: it ends the link there, however late it arrives; no two clocks are compared.
+    An introduction names the marks its introducer knows, and is refused where another one is known. One that still waits ends when
+    its introducer hears of a removal that doesn't name both ends. One a new machine is to make for its own
+    machines ends when the machine that approved it is unlinked, or stops introducing it to the other end. Any linked machine can
+    remove another from all of them. The one it was pressed on keeps at it with each of the others until that one no longer lists
+    the removed machine. An approval given meanwhile that leaves that machine out can end once by this: approve again.
+    An approval adds the machines its card names to the marks the machine that was asked and the new one hold for each of them.
+    Between two of those, a link older than the removal goes on, at Delegated tasks at most; with any
+    other machine it ends. A link made since the removal is left as it is, its level too. A removal of one of its machines, pressed before the new
+    machine has finished, on either of the two, ends the approval: ask and approve again. One pressed later, or on a machine that was off and had not
+    heard of the approval, wins again. A linked machine that was taken over can send such names too, and so keep a removed
+    machine linked on another, also through later removals: remove the one that was taken over first. The names it sent keep
+    working after that, so then remove the other one again, on each machine that still lists it.
+    Two machines that link for the first time tell each other the marks they hold. Those are from before that link: they are noted, end no
+    link on either side, and count only once another machine tells of them. They are passed on only with the names an approval gave
+    them, still as noted. An approval settles the noted marks of the machine it links: those no longer count against that link. An
+    introduction settles only the marks it named, and names a noted one only when it was settled there, an approval named both
+    machines, or it was there when this pair was approved. So a removal that reaches a machine
+    late can end a link approved after it, where its approval did not know of that removal: approve again. Two that were linked
+    before are no strangers: when they link again, a removal pressed meanwhile on either counts on the other too. Only a removal
+    of either of these two is older than that approval.
+    When the new machine stops at the last step, because one of
+    the approval's machines was removed meanwhile, it tells the machine that was asked, which ends its half of the link.
+    A machine keeps the 8 marks with the highest order of each machine, and as many noted ones. One with an
+    order far above its own clock is ignored, so made-up ones can't fill that for good. A removal pushed out before the others
+    heard of it is pressed again by itself, as long as the machine it was pressed on is still waiting for one of them to drop
+    the removed machine. A machine whose clock is behind can take a removal later, once its clock has caught up.
+    A sync carries at most 64 removed machines: first those whose marks left no room for one the other machine
+    told of, then those it has not acted on yet, then those of machines linked here, the newest first, and about 100 KB in
+    all: one that does not fit is left out, and the next that fits goes. A machine can tell of at
+    most 16 that were never linked here, so it can't push one that is still owed off the list.
+    A linked machine with a P9 from before this ignores removals and stays linked with the removed one until it is unlinked
+    there; the Remove window names it once the two have synced since P9 started.
+    Removing a machine offers to remove the ones it added, not ticked at first.
+  - **Only unlink from this machine** ends that one link, and what that machine was approved for but has not finished. An
+    introduction from before it doesn't bring the link back, also when it comes from a machine that was off. A new approval that
+    names both does. **Link them** is not shown for two that were linked before. A call for it made by a client is taken on the
+    machine that unlinked or on one linked with both, not on the one that was unlinked. An approval given before this unlink was heard of ends too, unless the new machine is the one that
+    unlinked: approve again.
+  - **A call that was open.** A removed machine's token is checked again once the whole call is in, so a call it opened before
+    the removal does nothing.
+  - **Add this machine to my others** is on the desktop socket only, since it turns the private https address on. It asks your
+    own online tailnet computers which port P9 answers on and sends one request. The finished setup screen asks them the same
+    once, to offer this, and turns nothing on.
+  - No agent tool approves, introduces, links or removes a machine. Updating P9 links nothing by itself: a pair that is not
+    linked is shown with **Link them**, which waits for your press. Pressed on one of the two, it speaks only for that one: a
+    machine the other one removed or unlinked can't ask for that link back, and the line is not shown there.
 - **Settings (threat model row O711).** With **Same settings on all my machines** on (off by default), linked machines
   send each other their settings over the link's own sync, and each applies what the others changed. That includes the
   Security switches: the agent lock, File protection, the warnings, the link question and the mode new chats start in.

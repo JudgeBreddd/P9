@@ -66,7 +66,7 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
 export const ownChat = () => { const p9 = /** @type {any} */ (globalThis).p9; return p9?.chat ? p9.chat.bind(p9) : document.querySelector('meta[name="p9-remote"]') ? phoneChat() : null; };
 
 // One call to that daemon; a page neither has answers as a daemon that is not there.
-export const ownCall = (/** @type {string} */ action, body = {}) => ownChat()?.(action, body) ?? Promise.resolve({ status: 503, body: { error: 'daemon-unavailable' } });
+export const ownCall = (/** @type {string} */ action, /** @type {any} */ body = {}) => ownChat()?.(action, body) ?? Promise.resolve({ status: 503, body: { error: 'daemon-unavailable' } });
 
 // The sprint screens' calls, each answered by the machine the project is on, which may be a linked one (the store's
 // chatCall, with its operation ID and retries). No answer at all is {}, which each screen says in its own words.
