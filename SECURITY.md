@@ -1851,7 +1851,7 @@ and take them out again. Nothing in the window starts it yet.
 - **What is read.** `~/.claude/projects` and `~/.codex/sessions`, with Codex's list of titles, by a worker that only opens files for reading.
   The originals are never written, moved or deleted. To tell which project a chat belongs to, P9 also lists the names in the folders that
   chat worked in, below the folder it started in, and looks for a project file above it: up to your home folder, or up to the top of the drive for a chat that
-  started outside it. It opens none of those files. A chat is left out when its start folder is a network path (`\\\\server`, `//server`), is not a
+  started outside it. It opens none of those files. A chat is left out when its start folder is a network path (`\\server`, `//server`), is not a
   whole path or is over 4,096 characters. P9 cannot tell a mapped drive, a mounted share or a link to one from a folder of this computer, so
   listing names there does reach that machine; a link inside a work folder is followed the same way.
 - **A file made to be slow or odd.** The worker gets 10 minutes to find the chats and 1 minute to read one. Past that, or when it
