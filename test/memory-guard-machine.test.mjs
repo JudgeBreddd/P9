@@ -115,6 +115,14 @@ test('one chat growing past what the idle chats hold: it is named with its comma
   await w.check(61_000); busy.anon += 6 * G; await w.check(); assert.equal(w.told.length, 2);
 });
 
+test('P9 near its own limit, and back under it once an idle chat went to swap: the agent is still told P9 was short, not the computer', async (t) => {
+  const w = world(t, { chats: [{ id: 'idle', gb: 2, idle: true }, { id: 'busy', gb: 1 }] });
+  await w.check(); w.chats[1].anon += 3.6 * G;
+  assert.deepEqual(await w.check(), ['swap idle']);
+  assert.equal(w.guard.state(), null, 'under the limit again');
+  assert.match(w.told[0][1], /^P9 is low on memory\. /);
+});
+
 test('growth the idle chats can cover, or none at all, stops them as before; a short machine names the chat that filled it', async (t) => {
   const w = world(t, { swap: 0, chats: [{ id: 'idle', gb: 3, idle: true }, { id: 'busy', gb: 2 }] });
   await w.check(); w.chats[1].anon += 1.6 * G;
