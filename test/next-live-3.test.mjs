@@ -2259,10 +2259,10 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   await page.locator('[data-slot="bell"]').click();
   await kept.first().waitFor();
   // L88: P9 down, closing and back are one reading: the newest replaces the one before, so the bell keeps only where it is now.
+  // The memory warning was the P9 before the restart's: the new one does not report it, so it is gone.
   assert.deepEqual((await kept.allInnerTexts()).sort(), [
     'Claude chat “Deploy check” stopped after 61 minutes unused, to free its agent. A message resumes it.\nchat stopped · just now',
     'Codex chat “Old chat” stopped to free memory. A message resumes it.\nchat stopped · just now',
-    MEM.txt + '\nmemory · just now',
     'Build failed with exit code 2\nmacro · just now',
     'Lint finished\nmacro · just now',
     'P9 is answering again.\nP9 · just now'].sort(), 'each said once and kept in the bell, P9\'s own state only as it is now; the archived chat says nothing');
