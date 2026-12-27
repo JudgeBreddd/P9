@@ -232,8 +232,8 @@ test('made-up removals from one machine never crowd out a real one, nor raise a 
   await quiet();
   for (let i = 0; i < 5; i++) says(n, b, { removed: Array.from({ length: 64 }, () => ({ id: randomUUID(), epoch: 1 })) });
   assert.ok(b.db.prepare('SELECT count(*) AS n FROM link_removed').get().n <= 20, 'few are kept');
-  says(n, b, { removed: [{ id: c.id, epoch: 1e6 }] });
-  assert.ok(epochOn(b, c.id) <= 1000);
+  says(n, b, { removed: [{ id: c.id, epoch: 1e15 }] });
+  assert.ok(epochOn(b, c.id) <= Date.now() / 1000);
   await quiet();
   const from = net.wire.length;
   assert.equal((await b.links.group.remove(n.id, [], 'desktop')).status, 200);
@@ -247,6 +247,47 @@ test('made-up removals from one machine never crowd out a real one, nor raise a 
   }
   const sent = b.links.group.removals();
   assert.deepEqual([sent.length, sent.some((r) => r.id === n.id)], [64, true]);
+});
+
+test('a number pushed as high as it goes ends a link once, and a later removal still counts', async () => {
+  const { net, a, b, c, n } = await group();
+  await net.pair(n, a);
+  for (let i = 0; i < 50; i++) says(n, a, { removed: [{ id: c.id, epoch: 1e15 }] });
+  await until('C is off both', () => [a, b].every((m) => m.row(c).state === 'unlinked'));
+  await a.links.group.remove(n.id, [], 'desktop');
+  await net.pair(c, a, [b]);
+  await until('C is back on both', () => net.linked(a, b, c));
+  for (let i = 0; i < 4; i++) { for (const m of [a, b, c]) await m.links.broadcastSync(); await quiet(); }
+  assert.ok(net.linked(a, b, c), 'an old number does not end the new link');
+  await new Promise((r) => setTimeout(r, 1100));
+  await b.links.group.remove(c.id, [], 'desktop');
+  await until('C is off both again', () => [a, b].every((m) => m.row(c).state === 'unlinked'));
+});
+
+test('what was unlinked on purpose is remembered after a restart, so approving it again works', async () => {
+  const { net, a, b, c, n } = await group();
+  await net.pair(n, a, [b]);
+  await until('N and B are linked', () => net.linked(a, b, n));
+  await b.links.removeLink(n.id, 'desktop');
+  await b.links.broadcastSync(); await quiet();
+  b.off = true;
+  a.start(); // P9 restarted there, and B has not been heard since
+  assert.equal((await a.links.group.connect(n.id, [b.id])).status, 200);
+  b.off = false;
+  await b.links.broadcastSync(); a.links.group.tick();
+  await until('linked again', () => net.linked(n, b));
+  assert.ok(c);
+});
+
+test('one introducer cannot fill the database with introductions that were used', async () => {
+  const { a, b, n } = await group();
+  const statuses = [];
+  for (let i = 0; i < 80; i++) statuses.push(b.links.receiveRequest(expect(a, b, n, 'secret ' + i)).status);
+  assert.deepEqual([statuses.filter((s) => s === 201).length <= 64, statuses.at(-1)], [true, 429]);
+  const kept = b.db.prepare("SELECT count(*) AS n FROM link_requests WHERE joins = 'introduced'");
+  b.db.exec("UPDATE link_requests SET state = 'used', created = 1 WHERE joins = 'introduced'");
+  b.links.list();
+  assert.equal(kept.get().n, 0);
 });
 
 test('a removal heard while linking ends the link made under the lower number', async () => {

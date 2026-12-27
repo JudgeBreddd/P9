@@ -13,9 +13,9 @@ import { authority } from './authority.mjs';
 export const GROUP_MAX = 16;
 const LIST_MAX = 64; // what a list in a sync holds at most, sent and read
 const EPOCH_MAX = Number.MAX_SAFE_INTEGER - 1;
-const EPOCH_STEP = 1000; // how far one sync may raise a removal number, so none is ever pushed to where it can't rise again
 const UNKNOWN_MAX = 16; // removals one machine may tell of machines that were never linked here
 const WAIT_MS = 10 * 60_000; // an introduction its introducer no longer names is over
+const USED_MS = 24 * 60 * 60_000; // a used one is kept this long, and counts toward its introducer's limit
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX64 = /^[0-9a-f]{64}$/;
 const NAME = /^[\p{L}\p{N} ._'-]{1,64}$/u;
@@ -41,7 +41,9 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   // Never more than the other machine reads: the ones that were linked here first, newest first.
   const removals = () => db.prepare(`SELECT machine_id AS id, epoch FROM link_removed
     ORDER BY machine_id IN (SELECT machine_id FROM machine_links) DESC, at DESC, rowid DESC LIMIT ${LIST_MAX}`).all();
-  const near = (id, value) => Math.min(value, epoch(id) + EPOCH_STEP);
+  // Taken at once, so machines never stay apart on it, but never above this clock's seconds: real ones are small, and one
+  // pushed as high as it goes can still rise a second later. The clock is only this ceiling; it is never compared.
+  const near = (id, value) => Math.min(value, Math.max(epoch(id), Math.floor(now() / 1000)));
   const known = (id) => id === self().id || Boolean(db.prepare('SELECT 1 FROM machine_links WHERE machine_id = ?').get(id));
   const roomFrom = (by) => db.prepare('SELECT count(*) AS n FROM link_removed WHERE by = ? AND machine_id <> ? AND machine_id NOT IN (SELECT machine_id FROM machine_links)').get(by, self().id).n < UNKNOWN_MAX;
   // The removals another machine knows of. A link made under a lower number ends, whichever way the news came.
@@ -50,11 +52,12 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
     for (const { id, epoch: value } of list(removed)) {
       if (!(epochOf(value) > epoch(id)) || (id !== from && !known(id) && epoch(id) === 0 && !roomFrom(from))) continue;
       const taken = near(id, value);
+      if (taken <= epoch(id)) continue;
       setEpoch(id, taken, from);
       if (id === self().id) continue;
       const ends = (row(id)?.epoch ?? taken) < taken;
       if (ends) drop(id);
-      if (ends || taken === value) news = true; // a number still climbing is not worth a round to everyone
+      if (ends || taken === value) news = true; // one held at the ceiling is not worth a round to everyone
     }
     return news;
   }
@@ -96,7 +99,8 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   }
 
   // What a machine last said of one it was unlinked from on purpose: the mark of that, which an introduction must name to undo it.
-  const declined = (id, other) => seen.get(id)?.declined?.find((d) => d.id === other)?.mark;
+  // Kept with its link, so a restart here does not forget it.
+  const declined = (id, other) => JSON.parse(row(id)?.marks ?? '[]').find((d) => d.id === other)?.mark;
   const refusedHere = (id, over) => { const mark = db.prepare('SELECT declined FROM machine_links WHERE machine_id = ?').get(id)?.declined; return Boolean(mark) && !ids(over).includes(mark); };
   function addJoin(a, b) {
     if (a === b || [a, b].includes(self().id)) return;
@@ -162,10 +166,11 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       const from = peer.machine_id, before = seen.get(from), mine = self().id;
       if (!row(from)) return; // unlinked while this was on its way: nothing it says counts
       if (body === undefined || body === null || typeof body !== 'object') { seen.set(from, { at: now(), ok: true, old: true }); return; }
-      const said = { at: now(), ok: true, old: false, members: people(body.members), apart: ids(body.apart), declined: list(body.declined).filter((d) => matches(UUID, d.mark)).map(({ id, mark }) => ({ id, mark })), joining: (Array.isArray(body.joining) ? body.joining : []).slice(0, LIST_MAX).map(ids).filter((pair) => pair.length === 2),
+      const said = { at: now(), ok: true, old: false, members: people(body.members), apart: ids(body.apart), joining: (Array.isArray(body.joining) ? body.joining : []).slice(0, LIST_MAX).map(ids).filter((pair) => pair.length === 2),
         asks: list(body.asks).filter((r) => matches(NAME, r.name) && matches(/^\d{6}$/, r.code) && Number.isFinite(r.expires)).slice(0, 3)
           .map((r) => ({ id: r.id, name: r.name, code: r.code, expires: r.expires, members: people(r.members) })) };
       seen.set(from, said);
+      db.prepare('UPDATE machine_links SET marks = ? WHERE machine_id = ?').run(JSON.stringify(list(body.declined).filter((d) => matches(UUID, d.mark)).map(({ id, mark }) => ({ id, mark }))), from);
       const news = new Set();
 
       // Removals first: they beat everything else in the same message. Its own number is not taken from the machine itself: it
@@ -173,7 +178,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       if (learn(from, list(body.removed).filter((r) => r.id !== from))) for (const l of active()) news.add(l.machine_id);
       // Introductions their introducer stopped naming.
       for (const [key, c] of claims) if (!c.busy && now() - c.at > WAIT_MS) claims.delete(key);
-      db.prepare('DELETE FROM link_expected WHERE used = 0 AND at < ?').run(now() - WAIT_MS);
+      db.prepare('DELETE FROM link_expected WHERE at < CASE used WHEN 0 THEN ? ELSE ? END').run(now() - WAIT_MS, now() - USED_MS);
 
       // This machine is to join: a claim hash for each, and the request once the other one expects it.
       for (const t of list(body.join).slice(0, GROUP_MAX)) {
@@ -199,7 +204,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         const kept = db.prepare('SELECT * FROM link_expected WHERE machine_id = ? AND by = ?').get(t.id, from);
         // Waiting already, or used: the same one never works twice.
         if (kept?.hash === t.hash) { db.prepare('UPDATE link_expected SET at = ? WHERE machine_id = ? AND by = ?').run(now(), t.id, from); continue; }
-        if (!kept && db.prepare('SELECT count(*) AS n FROM link_expected WHERE by = ? AND used = 0').get(from).n >= GROUP_MAX) continue;
+        if (!kept && db.prepare('SELECT count(*) AS n FROM link_expected WHERE by = ?').get(from).n >= GROUP_MAX) continue;
         db.prepare(`INSERT INTO link_expected VALUES (?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(machine_id, by) DO UPDATE SET
           at = excluded.at, origin = excluded.origin, hash = excluded.hash, level = excluded.level, epoch = excluded.epoch, used = 0`).run(
           t.id, from, at, t.hash, t.level === 'read' ? 'read' : 'tasks', near(t.id, t.epoch), now());

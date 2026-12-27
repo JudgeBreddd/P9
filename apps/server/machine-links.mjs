@@ -67,8 +67,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       approved INTEGER);`);
   if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'level')) db.exec("ALTER TABLE machine_links ADD COLUMN level TEXT NOT NULL DEFAULT 'tasks'");
   // Who introduced the machine (link-group.mjs), and the removal number its link was made under. declined: unlinked on
-  // purpose from here alone, which only a newer approval undoes.
-  if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'introduced_by')) db.exec('ALTER TABLE machine_links ADD COLUMN introduced_by TEXT; ALTER TABLE machine_links ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0; ALTER TABLE machine_links ADD COLUMN declined TEXT');
+  // purpose from here alone, which only a newer approval undoes. marks: the same, as that
+  // machine last said of its own.
+  if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'introduced_by')) db.exec('ALTER TABLE machine_links ADD COLUMN introduced_by TEXT; ALTER TABLE machine_links ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0; ALTER TABLE machine_links ADD COLUMN declined TEXT; ALTER TABLE machine_links ADD COLUMN marks TEXT');
   // members: the asking machine's own links. joins: the machines the owner approved it for, or the introduction it came with.
   // via: the linked machine the owner approved it on.
   if (!db.prepare('PRAGMA table_info(link_requests)').all().some((c) => c.name === 'members')) db.exec('ALTER TABLE link_requests ADD COLUMN members TEXT; ALTER TABLE link_requests ADD COLUMN joins TEXT; ALTER TABLE link_requests ADD COLUMN via TEXT');
@@ -85,6 +86,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
   const fail = () => { failures.push(now()); };
   const expire = () => {
     db.prepare("UPDATE link_requests SET state = 'expired' WHERE state IN ('pending', 'approved') AND COALESCE(approved, created) < ?").run(now() - APPROVAL_MS);
+    db.prepare("DELETE FROM link_requests WHERE joins = 'introduced' AND state NOT IN ('pending', 'approved') AND created < ?").run(now() - 24 * 60 * 60_000);
   };
 
   const activeOrigins = () => {
@@ -336,6 +338,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     // A machine another linked one introduced (link-group.mjs): approved here by itself, or refused. It never waits for the
     // owner, and takes no room from requests that do. A wrong one counts toward the limit, a right one is never held up by it.
     receiveIntroduced({ machineId, name, origin, claimHash, introducedBy, ...extra }) {
+      expire();
+      // A linked machine can name one after another: no more than this many from one in ten minutes.
+      if (db.prepare("SELECT count(*) AS n FROM link_requests WHERE joins = 'introduced' AND json_extract(members, '$.by') = ? AND created > ?").get(String(introducedBy), now() - 10 * 60_000).n >= 64) return { status: 429, error: 'rate-limited' };
       const kept = !Object.keys(extra).length && [machineId, introducedBy].every((id) => typeof id === 'string' && UUID.test(id)) && typeof name === 'string' && NAME.test(name.trim())
         && typeof claimHash === 'string' && HEX64.test(claimHash) && !isLinkActive(machineId) ? group.match({ machineId, origin: peerOriginOf(origin), claimHash, introducedBy }) : null;
       if (!kept) {
