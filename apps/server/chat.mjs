@@ -3497,7 +3497,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // And its hidden copies, at once, with what they hold: those askers are told they got no answer.
       dropCopy(id);
       for (const copy of copiesOf(id)) Promise.resolve().then(() => projects.chats.delete(copy)).catch(() => {});
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?)').run('lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id, 'copyof:' + id, 'limit-wait:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
+      // An earlier chat the user deleted is not brought in again; one that "Remove imported chats" takes (leaving) may be.
+      db.prepare("INSERT OR IGNORE INTO prefs (key, value) SELECT 'import-gone:' || (value ->> '$.session'), '1' FROM prefs WHERE key = ? AND value ->> '$.leaving' IS NULL").run('imported:' + id);
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('imported:' + id, 'lane:' + id, 'backlane:' + id, 'ledger:' + id, 'move:' + id, 'move-landed:' + id, 'fork:' + id, 'forks:' + id, 'copyof:' + id, 'limit-wait:' + id); // the back lane's own rows, a move's (move.mjs), and a fork not yet started, and a wait for its usage limit
       gauges.delete(id); parked.delete(id); claims.delete(id); uncapped.delete(id); listMetaCache.delete(id);
       goals.delete(id); repoCleared.delete(id); fetchedAt.delete(id); folderQueue.delete(id); acts.delete(id); // a gone chat's own entries; gens stays, the delete's own settle hook still compares it
       if (attachDir && ID.test(id) && rootOk()) rmSync(path.join(attachDir, id), { recursive: true, force: true }); // A2 step 1: this chat's folder only
@@ -3523,7 +3525,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     records: () => projects.records(), filesOf: (id) => path.join(ownership || state, 'projects', id, 'files'),
     skip: (id) => !row(id) || Boolean(api.hidden(id)), tell: (id, text) => tellNotes(id, text, true),
   });
+  let imports = null; // import-chats.mjs, loaded on first use
   const api = {
+    // The chats from before P9 (SECURITY.md § Earlier chats): { find, bring, remove }.
+    importChats: () => imports ??= import('./import-chats.mjs').then(({ createImportChats }) => createImportChats({ db, ledger, projects, workspace, folderCheck,
+      home: process.env.P9_TEST_HOME || os.homedir(), apart: [...new Set([ownership, state].filter(Boolean))] })),
     socketPath, // O189: what a sprint script is given to reach its sprint's chats (sprint-hooks.mjs say); undefined without the daemon
     db, // O140: the schedules table (schedules.mjs) lives in the ledger's database
     login: loginRoutes,

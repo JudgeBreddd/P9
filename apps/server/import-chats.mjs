@@ -1,0 +1,143 @@
+// Copies the chats from before P9 into it, and takes them out again (SECURITY.md § Earlier chats). old-chats.mjs finds and
+// reads them in a worker; here each becomes a chat of P9's own. Loaded on first use (chat.mjs importChats).
+// What is kept, in prefs: imported:<chat> { session, start, folder, at, last, unread }, imported-project:<project> (what the
+// project was when made) and import-gone:<session> (the user deleted that chat, so it is not brought in again).
+import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
+import { cutAt, openOldChats } from './old-chats.mjs';
+
+const CHUNK = 20_000; // an agent's text, a piece
+const busy = { status: 409, error: 'import-busy' };
+
+// home: whose Claude Code and Codex folders are read. apart: P9's own folders.
+export function createImportChats({ db, ledger, projects, workspace, home, apart, folderCheck, now = Date.now, open = openOldChats }) {
+  const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  const add = db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project) VALUES (?, ?, ?, 'idle', ?, ?, ?)");
+  const drop = db.prepare('DELETE FROM prefs WHERE key = ?');
+  const kept = (prefix) => db.prepare('SELECT substr(key, ?) AS id, value FROM prefs WHERE key >= ? AND key < ?').all(prefix.length + 1, prefix, prefix.slice(0, -1) + ';')
+    .flatMap(({ id, value }) => { try { return [{ id, value: JSON.parse(value) }]; } catch { return []; } });
+  // As P9 keeps a folder: from the workspace when it is inside, else whole.
+  const stored = (folder) => {
+    let real = folder;
+    try { real = realpathSync(folder); } catch {}
+    const relative = path.relative(workspace, real);
+    return relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) ? real : relative.split(path.sep).join('/');
+  };
+  const allowed = (folder) => folderCheck(folder).then(() => true, () => false);
+
+  // Every session P9 has, or was told to drop: { session: why it is left out }.
+  function known() {
+    const out = {};
+    for (const { session } of db.prepare('SELECT session FROM conversations WHERE session IS NOT NULL').all()) out[session] = 'here';
+    for (const { value } of kept('sessions:')) for (const one of Object.values(value ?? {})) if (typeof one?.session === 'string') out[one.session] = 'here';
+    for (const { id } of kept('import-gone:')) out[id] = 'deleted';
+    for (const { value } of kept('imported:')) out[value.session] = 'here';
+    return out;
+  }
+  // Each chat with its place: on the folder as P9 keeps it, project the one already on it, shut when P9 may not open it.
+  async function look(reader) {
+    const on = new Map();
+    for (const p of await projects.records()) if (typeof p.work?.folder === 'string') on.set(path.resolve(workspace, p.work.folder), p.id);
+    const { chats, left } = await reader.scan({ known: known(), projects: [...on.keys()], apart, now: now() });
+    const places = new Map();
+    for (const { folder } of chats) if (folder && !places.has(folder)) {
+      const at = stored(folder), project = on.get(path.resolve(workspace, at)) ?? null;
+      places.set(folder, { at, project, shut: !project && !await allowed(at), chats: 0 });
+    }
+    for (const chat of chats) if (chat.folder) places.get(chat.folder).chats += 1;
+    return { chats, left, places };
+  }
+  // What can be brought in: chats, the projects they go to, left out by reason, and the folders P9 may not open.
+  const told = ({ chats, left, places }) => ({ chats: chats.length, projects: [...places.values()].filter((p) => !p.shut).length, left,
+    outside: [...places].filter(([, p]) => p.shut).map(([folder, p]) => ({ folder, chats: p.chats })) });
+
+  // What a project is, as far as the user can change it: the same later means they have not used it.
+  const FIELDS = ['name', 'about', 'instructions', 'files', 'skills', 'icon', 'color', 'needsLabel', 'github', 'prMerge', 'archived', 'work', 'sprints', 'sprint'];
+  const shape = (project) => JSON.stringify(FIELDS.map((key) => project[key] ?? null));
+
+  async function projectOn(place) {
+    if (place.project || place.shut) return place.project;
+    const made = await projects.create({ name: cutAt(path.basename(path.resolve(workspace, place.at)), 120), work: { kind: 'linked', folder: place.at } });
+    if (made.status !== 201) { place.shut = true; return null; }
+    put.run('imported-project:' + made.project.id, JSON.stringify({ was: shape(made.project) }));
+    return place.project = made.project.id;
+  }
+  // One chat, whole or not at all. Its session is not made P9's own, so P9 never writes to the original.
+  function copy(chat, turns, project, folder) {
+    const id = randomUUID(), events = [{ type: 'created', at: chat.first, data: { provider: chat.provider, title: chat.title, folder, ...(project && { project }) } }];
+    let at = chat.first, open = false;
+    const end = () => { if (open) events.push({ type: 'turn-end', at, data: { stopReason: 'end_turn' } }); open = false; };
+    for (const turn of turns) {
+      if (turn.role === 'user') end();
+      at = turn.at ?? at;
+      if (turn.role === 'user') events.push({ type: 'user', at, data: { text: turn.text } });
+      else for (let rest = (events.at(-1).type === 'update' ? '\n\n' : '') + turn.text; rest;) {
+        const text = cutAt(rest, CHUNK);
+        events.push({ type: 'update', at, data: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } });
+        rest = rest.slice(text.length);
+      }
+      open = true;
+    }
+    end();
+    db.exec('BEGIN');
+    try {
+      add.run(id, chat.provider, chat.title, chat.first, folder, project);
+      const last = ledger.bring(id, events);
+      put.run('imported:' + id, JSON.stringify({ session: chat.session, start: chat.start, folder: chat.folder, at: now(), last, unread: true }));
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+  async function bring(reader) {
+    const seen = await look(reader), made = { chats: 0, failed: 0 }, starts = new Map(), into = new Set();
+    for (const chat of seen.chats) {
+      try {
+        const turns = await reader.read(chat);
+        const project = chat.folder ? await projectOn(seen.places.get(chat.folder)) : null, start = stored(chat.start);
+        if (!starts.has(start)) starts.set(start, await allowed(start));
+        if (known()[chat.session]) continue; // it came in another way meanwhile
+        copy(chat, turns, project, starts.get(start) ? start : '');
+        made.chats += 1;
+        if (project) into.add(project);
+      } catch (error) { made.failed += 1; console.error('P9_IMPORT_FAILED', error?.code ?? error?.message); }
+    }
+    return { status: 200, ...told(seen), ...made, projects: into.size };
+  }
+
+  // A chat the user has not touched since: no event after the copy but what P9 writes by itself, and nothing set on it.
+  const touched = db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type NOT IN ('folder', 'archived')
+    AND NOT (type = 'project' AND data ->> '$.project' IS NULL) LIMIT 1`);
+  const state = db.prepare('SELECT state FROM conversations WHERE id = ?'), pref = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?) LIMIT 1');
+  const used = (id, last) => state.get(id).state !== 'idle' || Boolean(touched.get(id, last) || pref.get('pinned:' + id, 'quick-note:' + id));
+  async function remove() {
+    const out = { chats: 0, kept: 0, projects: 0 };
+    for (const { id, value } of kept('imported:')) {
+      if (!state.get(id)) { drop.run('imported:' + id); continue; }
+      if (used(id, value.last)) { out.kept += 1; continue; }
+      put.run('imported:' + id, JSON.stringify({ ...value, leaving: true })); // chat.mjs: not a delete by the user, so it may come back
+      const gone = await projects.chats.delete(id).catch(() => null);
+      if (gone?.status === 200) { out.chats += 1; continue; }
+      if (state.get(id)) put.run('imported:' + id, JSON.stringify(value));
+      out.kept += 1;
+    }
+    for (const { id, value } of kept('imported-project:')) {
+      const { project } = await projects.get(id);
+      if (!project) { drop.run('imported-project:' + id); continue; }
+      if (project.chats || shape(project) !== value.was) continue;
+      if ((await projects.remove(id, {})).status === 200) out.projects += 1;
+    }
+    return { status: 200, ...out };
+  }
+
+  let running = false;
+  const alone = (work) => async () => {
+    if (running) return busy;
+    running = true;
+    try { return await work(); } finally { running = false; }
+  };
+  const reading = (work) => alone(async () => {
+    const reader = open({ home });
+    try { return await work(reader); } finally { await reader.close(); }
+  });
+  return { find: reading(async (reader) => ({ status: 200, ...told(await look(reader)) })), bring: reading(bring), remove: alone(remove) };
+}

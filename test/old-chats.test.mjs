@@ -1,0 +1,109 @@
+// Finding the chats from before P9, their project and their words (apps/server/old-chats.mjs).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openOldChats } from '../apps/server/old-chats.mjs';
+import { oldHome } from './old-chats-helpers.mjs';
+
+const setup = (t, under = os.tmpdir()) => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(under, 'old-chats-'))), reader = openOldChats({ home }), awake = setInterval(() => {}, 1000); // the worker holds nothing open
+  t.after(async () => { clearInterval(awake); await reader.close(); fs.rmSync(home, { recursive: true, force: true }); });
+  const made = oldHome(home), root = made.folder(path.join(home, 'workspace'));
+  const scan = (more) => reader.scan({ known: {}, projects: [], apart: [], now: made.now, ...more });
+  const placed = async (more) => Object.fromEntries((await scan(more)).chats.map((c) => [c.session, c.folder && path.relative(home, c.folder)]));
+  return { ...made, root, reader, scan, placed };
+};
+const times = (n, make) => Array.from({ length: n }, make);
+
+test('a chat started in a shared folder goes to the project it worked on, and P9 does not guess', { timeout: 60_000 }, async (t) => {
+  const s = setup(t);
+  s.folder(s.root, '.git/', 'AGENTS.md');
+  const shop = s.folder(path.join(s.root, 'shop'), '.git/', 'src/'), site = s.folder(path.join(s.root, 'site'), 'AGENTS.md');
+  const inShop = times(3, () => s.claude(s.root, ['Fix the cart', { edit: path.join(shop, 'src', 'cart.js') }, 'And the tests', { run: 'cd shop && npm test' }]).id);
+  const byPatch = s.codex(s.root, ['Fix the cart', { patch: 'shop/src/cart.js' }, 'thanks']).id;
+  const inSite = times(3, () => s.claude(s.root, ['Fix the page', { edit: path.join(site, 'index.html') }, 'ok']).id);
+  const mixed = s.claude(s.root, ['Both', { edit: path.join(shop, 'a.js') }, { edit: path.join(site, 'b.js') }, 'ok']).id, none = s.claude(s.root, ['What is a cart?', { agent: 'A cart.' }, 'ok']).id;
+  const at = await s.placed();
+  for (const id of [...inShop, byPatch]) assert.equal(at[id], path.join('workspace', 'shop'));
+  for (const id of inSite) assert.equal(at[id], path.join('workspace', 'site'));
+  assert.equal(at[mixed], null); assert.equal(at[none], null);
+});
+
+test('a shared folder with one project in use is shared from 3 chats on', { timeout: 60_000 }, async (t) => {
+  const s = setup(t);
+  s.folder(s.root, 'AGENTS.md');
+  const shop = s.folder(path.join(s.root, 'shop'), '.git/');
+  const work = () => s.claude(s.root, ['Fix the cart', { edit: path.join(shop, 'cart.js') }, 'ok']).id;
+  const two = times(2, work);
+  // Two are not enough to call it shared, and a project needs 3 chats or P9's own project on that folder.
+  assert.equal((await s.placed())[two[0]], null);
+  assert.equal((await s.placed({ projects: [s.root] }))[two[0]], 'workspace');
+  const third = work(), at = await s.placed();
+  for (const id of [...two, third]) assert.equal(at[id], path.join('workspace', 'shop'));
+});
+
+test('a repository is one project, whatever is inside it', { timeout: 60_000 }, async (t) => {
+  const s = setup(t);
+  // Packages with an AGENTS.md each, under a package file of its own.
+  const mono = s.folder(path.join(s.root, 'mono'), '.git/', 'package.json'), ids = [];
+  for (const name of ['web', 'api']) { const dir = s.folder(path.join(mono, 'packages', name), 'package.json', 'AGENTS.md'); ids.push(...times(3, () => s.claude(mono, ['Fix it', { edit: path.join(dir, 'x.js') }, 'ok']).id)); }
+  // Packages that are only packages, with nothing at the top.
+  const plain = s.folder(path.join(s.root, 'plain'), '.git/'), plains = [];
+  for (const name of ['web', 'api']) { const dir = s.folder(path.join(plain, name), 'package.json'); plains.push(...times(3, () => s.claude(plain, ['Fix it', { edit: path.join(dir, 'x.js') }, 'ok']).id)); }
+  // One folder inside with a package file, and work on the folder's own files.
+  const app = s.folder(path.join(s.root, 'horizon'), 'AGENTS.md', 'plan.md', 'app/'), apps = times(3, () => s.claude(app, ['Plan it', { edit: path.join(app, 'plan.md') }, { edit: path.join(app, 'app', 'x.js') }, 'ok']).id);
+  fs.writeFileSync(path.join(app, 'app', 'package.json'), '');
+  const gone = times(3, () => s.claude(path.join(s.root, 'gone'), ['Hello', 'there']).id);
+  const at = await s.placed();
+  for (const id of ids) assert.equal(at[id], path.join('workspace', 'mono'));
+  for (const id of plains) assert.equal(at[id], path.join('workspace', 'plain'));
+  for (const id of apps) assert.equal(at[id], path.join('workspace', 'horizon'));
+  for (const id of gone) assert.equal(at[id], null, 'its folder is not there any more');
+});
+
+test('what is left out is counted by reason', { timeout: 60_000 }, async (t) => {
+  const s = setup(t, import.meta.dirname), says = ['One', { agent: 'ok' }, 'Two'];
+  const own = path.join(s.home, 'state'), kept = [s.claude(s.root, says), s.claude(s.root, says, { entrypoint: 'cli' }), s.codex(s.root, says), s.codex(s.root, says, { originator: 'codex_vscode' })].map((c) => c.id);
+  s.claude(s.root, says, { entrypoint: 'sdk-cli' }); s.codex(s.root, says, { originator: 'codex_exec' });
+  s.claude(s.root, says, { name: 'agent-a1.jsonl' }); s.codex(s.root, says, { source: { subagent: 'review' } });
+  s.claude(s.root, says, { entrypoint: 'sdk-ts' }); s.codex(s.root, says, { originator: 'p9' }); s.claude(own, says); s.claude(s.root, ['[P9: a note]\n\nOne', 'Two']);
+  s.claude('/tmp/x', says); s.claude(s.root, ['One', { agent: 'ok' }]); s.claude(s.root, says, { days: 100 });
+  fs.writeFileSync(path.join(s.home, '.claude', 'projects', randomUUID() + '.txt'), 'not a chat');
+  const here = s.claude(s.root, says).id, deleted = s.codex(s.root, says).id;
+  const { chats, left } = await s.scan({ known: { [here]: 'here', [deleted]: 'deleted' }, apart: [own] });
+  assert.deepEqual(chats.map((c) => c.session).sort(), kept.sort());
+  assert.deepEqual(left, { automated: 2, subagent: 2, app: 4, temp: 1, short: 1, old: 1, here: 1, deleted: 1 });
+});
+
+test('the newest 300 are taken', { timeout: 60_000 }, async (t) => {
+  const s = setup(t), oldest = s.claude(s.root, ['One', 'Two'], { days: 50 }).id;
+  times(300, () => s.claude(s.root, ['One', 'Two']));
+  const { chats, left } = await s.scan();
+  assert.equal(chats.length, 300); assert.deepEqual(left, { many: 1 }); assert.ok(!chats.some((c) => c.session === oldest));
+});
+
+test('only the words of the user and the agent are read, each once, and nothing is written', { timeout: 60_000 }, async (t) => {
+  const s = setup(t);
+  const { id, file } = s.claude(s.root, ['<system-reminder>be good</system-reminder>Fix the cart\u2028now', '<command-name>/clear</command-name>', { agent: 'On it.' }, { read: path.join(s.root, 'a') },
+    { raw: { isMeta: true, message: { content: 'meta' } } }, { raw: { isSidechain: true, message: { content: 'side' } } }, { raw: { origin: { kind: 'task' }, message: { content: 'task' } } },
+    { raw: { message: { content: [{ type: 'tool_result', content: 'secret output' }] } } }, 'Thanks'], { rows: ['{broken', { type: 'ai-title', aiTitle: 'Made up' }, { type: 'custom-title', customTitle: 'The cart' }] });
+  const ide = '# Context from my IDE setup:\n\n## Open tabs:\n- a.js\n\n## My request for Codex:\nFix the page';
+  const codex = [true, false].map((events) => s.codex(s.root, [ide, { agent: 'Done.' }, 'Fix the page', 'Again'], { events }));
+  const files = [file, ...codex.map((c) => c.file)], before = files.map((f) => [fs.readFileSync(f), fs.statSync(f).mtimeMs]);
+  const { chats } = await s.scan(), of = (id) => chats.find((c) => c.session === id), words = async (id) => (await s.reader.read(of(id))).map((turn) => [turn.role, turn.text]);
+  assert.equal(of(id).title, 'The cart');
+  assert.deepEqual(await words(id), [['user', 'Fix the cart\u2028now'], ['agent', 'On it.'], ['user', 'Thanks']]);
+  for (const c of codex) { assert.equal(of(c.id).title, 'Fix the page'); assert.deepEqual(await words(c.id), [['user', 'Fix the page'], ['agent', 'Done.'], ['user', 'Fix the page'], ['user', 'Again']]); }
+  assert.deepEqual(files.map((f) => [fs.readFileSync(f), fs.statSync(f).mtimeMs]), before);
+});
+
+test('a secret is taken out before a long text is cut', { timeout: 60_000 }, async (t) => {
+  const s = setup(t), key = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+  const { id } = s.claude(s.root, ['Use ' + key + ' for it', 'x '.repeat(49_990) + key + ' and more']);
+  const chat = (await s.scan()).chats.find((c) => c.session === id), all = JSON.stringify([chat, await s.reader.read(chat)]);
+  assert.ok(!all.includes('ghp_') && all.includes('[secret:'), all.slice(0, 400));
+  assert.ok((await s.reader.read(chat)).every((turn) => turn.text.length <= 100_000));
+});

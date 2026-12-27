@@ -332,7 +332,7 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
         moved.push(chat);
       }
       await rm(folderOf(id), { recursive: true, force: true });
-      db.prepare('DELETE FROM prefs WHERE key IN (?, ?)').run('project-github:' + id, 'project-merge:' + id);
+      db.prepare('DELETE FROM prefs WHERE key IN (?, ?, ?)').run('project-github:' + id, 'project-merge:' + id, 'imported-project:' + id);
       changed();
       return { status: 200, deleted: id, moved };
     },
