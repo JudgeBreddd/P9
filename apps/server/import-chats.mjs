@@ -1,17 +1,19 @@
 // Copies the chats from before P9 into it, and takes them out again (SECURITY.md § Earlier chats). old-chats.mjs finds and
 // reads them in a worker; here each becomes a chat of P9's own. Loaded on first use (chat.mjs importChats).
-// What is kept, in prefs: imported:<chat> { session, start, folder, at, last, unread }, imported-project:<project> (what the
+// What is kept, in prefs: imported:<chat> { session, start, folder, at, last }, imported-project:<project> (what the
 // project was when made) and import-gone:<session> (the user deleted that chat, so it is not brought in again).
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { inside } from './mission.mjs';
 import { cutAt, openOldChats } from './old-chats.mjs';
 
 const CHUNK = 20_000; // an agent's text, a piece
 const busy = { status: 409, error: 'import-busy' };
 
-// home: whose Claude Code and Codex folders are read. apart: P9's own folders.
-export function createImportChats({ db, ledger, projects, workspace, home, apart, folderCheck, now = Date.now, open = openOldChats }) {
+// home: whose Claude Code and Codex folders are read. apart: P9's own folders. projectHome: where P9 keeps its projects' files.
+// leaving: the chats "Remove" is taking out now; chat.mjs reads it, so those are not kept as deleted by the user.
+export function createImportChats({ db, ledger, projects, workspace, home, apart, projectHome, leaving, folderCheck, now = Date.now, open = openOldChats }) {
   const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   const add = db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project) VALUES (?, ?, ?, 'idle', ?, ?, ?)");
   const drop = db.prepare('DELETE FROM prefs WHERE key = ?');
@@ -21,8 +23,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   const stored = (folder) => {
     let real = folder;
     try { real = realpathSync(folder); } catch {}
-    const relative = path.relative(workspace, real);
-    return relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) ? real : relative.split(path.sep).join('/');
+    return inside(workspace, real) ? path.relative(workspace, real).split(path.sep).join('/') : real;
   };
   const allowed = (folder) => folderCheck(folder).then(() => true, () => false);
 
@@ -35,6 +36,9 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     for (const { value } of kept('imported:')) out[value.session] = 'here';
     return out;
   }
+  // The same for one session, as of now.
+  const has = db.prepare(`SELECT EXISTS (SELECT 1 FROM conversations WHERE session = ?1) OR EXISTS (SELECT 1 FROM prefs WHERE key = 'import-gone:' || ?1)
+    OR EXISTS (SELECT 1 FROM prefs WHERE (key >= 'sessions:' AND key < 'sessions;' OR key >= 'imported:' AND key < 'imported;') AND instr(value, ?1)) AS n`);
   // Each chat with its place: on the folder as P9 keeps it, project the one already on it, shut when P9 may not open it.
   async function look(reader) {
     const on = new Map();
@@ -80,50 +84,61 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
       open = true;
     }
     end();
+    let made;
     db.exec('BEGIN');
     try {
       add.run(id, chat.provider, chat.title, chat.first, folder, project);
-      const last = ledger.bring(id, events);
-      put.run('imported:' + id, JSON.stringify({ session: chat.session, start: chat.start, folder: chat.folder, at: now(), last, unread: true }));
+      made = ledger.bring(id, events);
+      put.run('imported:' + id, JSON.stringify({ session: chat.session, start: chat.start, folder: chat.folder, at: now(), last: made.last }));
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
+    // The watcher learns which agent the chat has, so a turn sent in it later is counted under that agent.
+    try { ledger.tap?.({ cursor: made.first, conversation: id, ...events[0] }); } catch {}
   }
   async function bring(reader) {
-    const seen = await look(reader), made = { chats: 0, failed: 0 }, starts = new Map(), into = new Set();
+    const seen = await look(reader), made = { chats: 0, failed: 0 }, starts = new Map(), joined = new Set();
     for (const chat of seen.chats) {
       try {
         const turns = await reader.read(chat);
         const project = chat.folder ? await projectOn(seen.places.get(chat.folder)) : null, start = stored(chat.start);
         if (!starts.has(start)) starts.set(start, await allowed(start));
-        if (known()[chat.session]) continue; // it came in another way meanwhile
+        if (has.get(chat.session).n) continue; // it came in another way meanwhile
         copy(chat, turns, project, starts.get(start) ? start : '');
         made.chats += 1;
-        if (project) into.add(project);
+        if (project) joined.add(project);
       } catch (error) { made.failed += 1; console.error('P9_IMPORT_FAILED', error?.code ?? error?.message); }
     }
-    return { status: 200, ...told(seen), ...made, projects: into.size };
+    return { status: 200, ...told(seen), ...made, projects: joined.size };
   }
 
-  // A chat the user has not touched since: no event after the copy but what P9 writes by itself, and nothing set on it.
+  // A chat the user has not touched since: no event after the copy but what P9 writes by itself, nothing set on it and no
+  // scheduled prompt from or to it. Leaving a project is P9's own only when that project was deleted.
   const touched = db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type NOT IN ('folder', 'archived')
-    AND NOT (type = 'project' AND data ->> '$.project' IS NULL) LIMIT 1`);
+    AND NOT (type = 'project' AND data ->> '$.project' IS NULL AND ?) LIMIT 1`);
   const state = db.prepare('SELECT state FROM conversations WHERE id = ?'), pref = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?) LIMIT 1');
-  const used = (id, last) => state.get(id).state !== 'idle' || Boolean(touched.get(id, last) || pref.get('pinned:' + id, 'quick-note:' + id));
+  const into = db.prepare("SELECT data ->> '$.project' AS project FROM events WHERE conversation = ? AND type = 'created' ORDER BY cursor LIMIT 1");
+  const scheduled = (id) => { try { return db.prepare('SELECT 1 FROM schedules WHERE chat = ? OR owner = ? LIMIT 1').get(id, id); } catch { return null; } }; // no schedules table: none
+  async function used(id, last) {
+    const project = into.get(id)?.project, gone = !project || !await projects.record(project);
+    return state.get(id)?.state !== 'idle' || Boolean(touched.get(id, last, Number(gone)) || pref.get('pinned:' + id, 'quick-note:' + id) || scheduled(id));
+  }
+  // What the user made in a project that is not part of what it is (FIELDS): macros, and rules or ideas of their own.
+  const own = db.prepare('SELECT 1 FROM project_memory WHERE project = ? AND chat IS NULL LIMIT 1');
+  const holds = (id) => Boolean(own.get(id)) || Boolean(projectHome) && existsSync(path.join(projectHome, id, 'macros.json'));
   async function remove() {
     const out = { chats: 0, kept: 0, projects: 0 };
     for (const { id, value } of kept('imported:')) {
       if (!state.get(id)) { drop.run('imported:' + id); continue; }
-      if (used(id, value.last)) { out.kept += 1; continue; }
-      put.run('imported:' + id, JSON.stringify({ ...value, leaving: true })); // chat.mjs: not a delete by the user, so it may come back
+      if (await used(id, value.last)) { out.kept += 1; continue; }
+      leaving.add(id);
       const gone = await projects.chats.delete(id).catch(() => null);
-      if (gone?.status === 200) { out.chats += 1; continue; }
-      if (state.get(id)) put.run('imported:' + id, JSON.stringify(value));
-      out.kept += 1;
+      leaving.delete(id);
+      out[gone?.status === 200 ? 'chats' : 'kept'] += 1;
     }
     for (const { id, value } of kept('imported-project:')) {
       const { project } = await projects.get(id);
       if (!project) { drop.run('imported-project:' + id); continue; }
-      if (project.chats || shape(project) !== value.was) continue;
+      if (project.chats || shape(project) !== value.was || holds(id)) continue;
       if ((await projects.remove(id, {})).status === 200) out.projects += 1;
     }
     return { status: 200, ...out };

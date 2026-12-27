@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { autoArchive } from '../apps/server/auto-archive.mjs';
 import { NOT_COPIED } from '../apps/server/checkpoint.mjs';
 import { createImportChats } from '../apps/server/import-chats.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
@@ -15,7 +16,7 @@ async function setup(t) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'import-'))), made = oldHome(home), root = made.folder(path.join(home, 'workspace')), was = process.env.P9_TEST_HOME;
   process.env.P9_TEST_HOME = home;
   const ledger = openLedger(path.join(home, 'ledger.db')), tapped = [];
-  ledger.tap = (event) => tapped.push(event.type);
+  ledger.tap = (event) => tapped.push(event);
   const chat = createChat({ ledger, workspace: root, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), ownership: path.join(home, 'state'), instance: 'import-' + process.pid, lifecycle: createLifecycle() });
   t.after(async () => { await chat.shutdown(); if (was === undefined) delete process.env.P9_TEST_HOME; else process.env.P9_TEST_HOME = was; fs.rmSync(home, { recursive: true, force: true }); });
   const db = ledger.db, all = (sql, ...with_) => db.prepare(sql).all(...with_).map((row) => ({ ...row }));
@@ -39,8 +40,9 @@ test('chats come in once, whole, with their own dates and project', { timeout: 1
   assert.deepEqual([row.provider, row.title, row.session, row.state, row.folder, row.project], ['claude', 'Fix the zebra cart', null, 'idle', 'shop', projects[0].id]);
   assert.deepEqual(events.map((e) => e.type), ['created', 'user', 'update', 'turn-end', 'user', 'update', 'turn-end']);
   assert.ok(events.every((e) => Math.abs(s.now - 2 * 86_400_000 - e.at) < 600_000) && row.created === events[0].at, 'their own dates');
-  // Not counted, not learned from, not watched.
-  assert.equal(s.all(`SELECT 1 FROM events WHERE conversation = ? AND ${NOT_COPIED}`, id).length, 0); assert.ok(!s.tapped.includes('user'));
+  // Not counted, not learned from, not watched: the watcher hears once that the chat is there and whose it is, for its later turns.
+  assert.deepEqual(s.all(`SELECT type FROM events WHERE conversation = ? AND ${NOT_COPIED}`, id), [{ type: 'created' }]);
+  assert.deepEqual(s.tapped.filter((e) => e.conversation === id).map((e) => [e.type, e.data.provider, e.cursor]), [['created', 'claude', s.all('SELECT MIN(cursor) AS n FROM events WHERE conversation = ?', id)[0].n]]);
   // Search reads them like any chat: the user's words and the agent's.
   const said = async (word) => (await s.chat.search(word)).matches.map((m) => m.chat).sort();
   assert.deepEqual(await said('zebra'), made.map((m) => s.idOf(m.id)).sort()); assert.deepEqual(await said('Done.'), await said('zebra'));
@@ -90,4 +92,37 @@ test('a project of the user’s on that folder is joined, and Remove leaves it',
   assert.deepEqual(s.all('SELECT project FROM conversations'), [{ project: project.id }]);
   assert.deepEqual(await s.imports.remove(), { status: 200, chats: 1, kept: 0, projects: 0 });
   assert.equal((await s.chat.projects.list()).projects.length, 1);
+});
+
+test('Remove leaves a chat with a schedule or moved by the user, and a project with macros or ideas', { timeout: 120_000 }, async (t) => {
+  const s = await setup(t), made = [1, 2, 3].map((n) => s.work({ days: n }));
+  await s.imports.bring();
+  s.db.exec('CREATE TABLE schedules (id TEXT, owner TEXT, chat TEXT)');
+  s.db.prepare("INSERT INTO schedules VALUES ('a', 'x', ?)").run(s.idOf(made[0].id));
+  await s.chat.projects.chats.move(s.idOf(made[1].id), { project: null }); // the project is still there: the user's own move
+  assert.deepEqual(await s.imports.remove(), { status: 200, chats: 1, kept: 2, projects: 0 });
+  s.db.exec('DELETE FROM schedules');
+  const [{ id }] = (await s.chat.projects.list()).projects, macros = path.join(s.home, 'state', 'projects', id, 'macros.json');
+  fs.writeFileSync(macros, '[]');
+  assert.deepEqual(await s.imports.remove(), { status: 200, chats: 1, kept: 1, projects: 0 }, 'macros');
+  fs.rmSync(macros);
+  s.db.prepare("INSERT INTO project_memory (id, kind, project, topic, key, words, checked, said, state, at) VALUES ('i', 'idea', ?, 'Cart', 'cart', 'A cart', 0, 1, 'live', 1)").run(id);
+  assert.equal((await s.imports.remove()).projects, 0, 'an idea');
+  s.db.exec('DELETE FROM project_memory');
+  // Its project deleted: P9 takes the chats out of it, and that is not a use of them. The one moved before reads the same by then.
+  assert.equal((await s.imports.bring()).chats, 2);
+  await s.chat.projects.remove(id, {});
+  assert.deepEqual(await s.imports.remove(), { status: 200, chats: 3, kept: 0, projects: 0 });
+});
+
+test('an old chat is not archived for its dates, and only the user deleting it keeps it out', { timeout: 120_000 }, async (t) => {
+  const s = await setup(t), made = [30, 31].map((days) => s.work({ days }));
+  await s.imports.bring();
+  s.chat.setArchiveAfter(24);
+  assert.deepEqual(autoArchive({ chat: s.chat, db: s.db }), []);
+  assert.equal(autoArchive({ chat: s.chat, db: s.db, now: Date.now() + 25 * 3600_000 }).length, 2);
+  s.db.prepare("INSERT INTO prefs (key, value) VALUES (?, 'on')").run('purging:' + s.idOf(made[0].id)); // as the cleanup of old chats does (retention.mjs)
+  for (const { id } of made) await s.chat.projects.chats.delete(s.idOf(id));
+  const again = await s.imports.bring();
+  assert.deepEqual([again.chats, again.left], [1, { deleted: 1 }]); assert.ok(s.idOf(made[0].id));
 });

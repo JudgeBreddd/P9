@@ -12,6 +12,9 @@ const CLAUDE = 'claude', CODEX = 'codex';
 export const LIMITS = { days: 90, chats: 300, messages: 2, perProject: 3, share: 0.6, own: 0.1, title: 120, user: 100_000, agent: 200_000 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_LINE = 64 << 20; // a longer line (pictures in it) is passed by
+const MAX_PATH = 4096, MAX_COMMAND = 20_000; // characters; a longer path is no path, and of a longer command only the start is read
+const MAX_DEEP = 40; // folders below the start that are looked at
+const WAIT = { scan: 600_000, read: 60_000 }; // ms a worker gets for one request
 
 // --- Lines ---
 // Split on the newline byte only: readline also splits on characters that JSON text may hold.
@@ -38,8 +41,22 @@ function* rows(file) {
 // --- Words ---
 // What the apps put into a user's message themselves. A message that starts with one of these is not the user's.
 const INJECTED = /^(?:<(?:command-|local-command|bash-|task-notification|environment_context|user_instructions|turn_aborted|permissions |collaboration_mode|skill>|subagent_)|# AGENTS\.md instructions|\[Request interrupted|\[Image: )/;
+// The text without the blocks an app put in, each from its tag to the closing one. One pass: a tag with no closing one is looked
+// for once, and after 20 such tags the rest stays as it is.
+function withoutTags(text) {
+  const open = /<(system-reminder|ide_[a-z_]+)>/g, never = new Set();
+  let out = '', from = 0;
+  for (let m; never.size < 20 && (m = open.exec(text));) {
+    if (never.has(m[1])) continue;
+    const end = text.indexOf(`</${m[1]}>`, open.lastIndex);
+    if (end < 0) { never.add(m[1]); continue; }
+    out += text.slice(from, m.index);
+    from = open.lastIndex = end + m[1].length + 3;
+  }
+  return out + text.slice(from);
+}
 export function ownWords(text) {
-  let own = text.replace(/<(system-reminder|ide_[a-z_]+)>[\s\S]*?<\/\1>/g, '').trim();
+  let own = withoutTags(text).trim();
   if (own.startsWith('# Context from my IDE setup')) own = /(?:^|\n)## My request[^\n]*\n([\s\S]*)$/.exec(own)?.[1].trim() ?? '';
   return INJECTED.test(own) ? '' : own;
 }
@@ -47,8 +64,9 @@ const joined = (content, types) => (typeof content === 'string' ? content
   : Array.isArray(content) ? content.filter((b) => types.includes(b?.type) && typeof b.text === 'string').map((b) => b.text).join('\n\n') : '');
 // Never between the two halves of a character.
 export const cutAt = (text, max) => (text.length <= max ? text : text.slice(0, /[\uD800-\uDBFF]/.test(text[max - 1]) ? max - 1 : max));
-// Scanned first and cut after: a secret cut in half would pass the scan.
-const clean = (text, max) => cutAt(scrub(cutAt(text, max * 2)), max);
+// Scanned first and cut after: a secret cut in half would pass the scan. A text too long to scan whole may be cut in a secret
+// before the scan too, so what was next to that cut is dropped: the scan can shorten the text enough to bring it below max.
+const clean = (text, max) => { const all = scrub(cutAt(text, max * 2)); return cutAt(text.length > max * 2 ? all.slice(0, -20_000) : all, max); };
 
 // --- What a tool call touched: [{ edit, paths }], one per command, file read or file changed ---
 const TOKEN = /[^\s'"`;|&<>()=,[\]{}]+/g;
@@ -61,7 +79,8 @@ const full = (name, cwd) => {
 function commandPaths(command, cwd, start) {
   const out = new Set(cwd === start ? [] : [cwd]);
   let now = cwd;
-  for (const part of command.split(/\n|&&|;|\|\|/)) {
+  for (const part of command.slice(0, MAX_COMMAND).split(/\n|&&|;|\|\|/)) {
+    if (now.length > MAX_PATH) break;
     const cd = /^\s*cd\s+['"]?([^\s'"]+)/.exec(part);
     if (cd) { now = full(cd[1], now) ?? now; out.add(now); continue; }
     for (const [token] of part.matchAll(TOKEN)) {
@@ -186,13 +205,15 @@ export function folders() {
     return kept.get(dir);
   };
 }
+// The folder a file says its chat started in, or null: a relative one says nothing, and a network one is never opened.
+export const localStart = (start, p = path) => (typeof start === 'string' && start.length <= MAX_PATH && p.isAbsolute(start) && !/^[\\/]{2}/.test(start) ? p.normalize(start) : null);
 const below = (dir, root) => { const r = path.relative(root, dir); return r !== '' && r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r); };
 // The project folder a path belongs to, strictly below start. Hidden and installed folders (.git, node_modules) are part of the one that holds them.
 function ownerOf(p, start, marks) {
   if (!below(p, start)) return null;
   let dir = start;
   const line = [];
-  for (const part of path.relative(start, p).split(path.sep)) { if (part.startsWith('.') || part === 'node_modules') break; line.push(dir = path.join(dir, part)); }
+  for (const part of path.relative(start, p).split(path.sep, MAX_DEEP)) { if (part.startsWith('.') || part === 'node_modules') break; line.push(dir = path.join(dir, part)); }
   line.reverse();
   return line.find((d) => marks(d).strong || marks(d).build && !line.some((up) => marks(up).strong)) ?? null;
 }
@@ -210,7 +231,7 @@ function scorer(start, marks) {
     const worth = act.edit ? 3 : 1, to = new Set();
     let mine = false;
     for (const p of act.paths) {
-      if (!p || !below(p, start)) continue;
+      if (!p || p.length > MAX_PATH || !below(p, start)) continue;
       const folder = ownerOf(p, start, marks);
       if (folder) to.add(folder); else mine ||= act.edit || existsSync(p);
     }
@@ -267,27 +288,27 @@ function scan({ known, projects, apart, now }) {
     try {
       const made = f.why ? f : madeBy(f.provider, f.file), session = f.session ?? made.session;
       if (made.why === 'subagent' || made.why === 'automated') { drop(made.why); continue; }
-      if (known[session]) { drop(known[session]); continue; }
-      if (made.why || !UUID.test(session ?? '')) { drop(made.why ?? 'short'); continue; }
+      if (typeof session !== 'string' || !UUID.test(session)) { drop(made.why ?? 'short'); continue; }
+      if (Object.hasOwn(known, session)) { drop(known[session]); continue; }
+      if (made.why) { drop(made.why); continue; }
       if (f.changed < since) { drop('old'); continue; }
       let start = null, score = null, title = f.provider === CODEX ? names.get(session) : null;
-      const turns = turnsOf(f, { start: (cwd) => { start = path.normalize(cwd); score = scorer(start, marks); }, act: (a) => score.add(a), title: (text, spare) => { if (!spare || !title) title = text; } });
+      const turns = turnsOf(f, { start: (cwd) => { start = localStart(cwd); if (start) score = scorer(start, marks); }, act: (a) => score?.add(a), title: (text, spare) => { if (!spare || !title) title = text; } });
       const said = turns.filter((t) => t.role === 'user'), times = turns.map((t) => t.at).filter(Boolean);
-      // A network folder named in a file is never opened.
-      if (!start || !path.isAbsolute(start) || /^[\\/]{2}/.test(start)) { drop('short'); continue; }
+      if (!start) { drop('short'); continue; }
       if (inside(start, apart) || said.some((t) => t.text.startsWith('[P9:'))) { drop('app'); continue; }
       if (inside(start, temp) && !inside(home, temp)) { drop('temp'); continue; }
       if (said.length < LIMITS.messages || !times.length) { drop('short'); continue; }
       const last = Math.max(...times.slice(-50));
       if (last < since) { drop('old'); continue; }
       chats.push({ provider: f.provider, session, file: f.file, start, first: times[0], last, messages: said.length,
-        title: clean(title?.trim() || said[0].text, LIMITS.title * 4).replace(/\s+/g, ' ').trim(), ...score.result() });
+        title: title?.trim() || said[0].text, ...score.result() });
     } catch { drop('unreadable'); }
   }
   chats.sort((a, b) => b.last - a.last);
   for (let extra = chats.length - LIMITS.chats; extra > 0; extra--) { chats.pop(); drop('many'); }
   const at = place(chats, new Set(projects), marks);
-  return { left, chats: chats.map(({ clear, own, total, title, ...chat }, i) => ({ ...chat, title: cutAt(title, LIMITS.title), folder: at[i] })) };
+  return { left, chats: chats.map(({ clear, own, total, title, ...chat }, i) => ({ ...chat, title: cutAt(clean(title, LIMITS.user).replace(/\s+/g, ' ').trim(), LIMITS.title), folder: at[i] })) };
 }
 if (!isMainThread && workerData?.p9OldChats) {
   home = workerData.home;
@@ -295,23 +316,31 @@ if (!isMainThread && workerData?.p9OldChats) {
     try {
       parentPort.postMessage({ ok: ask.scan ? scan(ask.scan)
         : turnsOf(ask.read).map((t) => ({ role: t.role, at: t.at, text: clean(t.text, t.role === 'user' ? LIMITS.user : LIMITS.agent) })) });
-    } catch (error) { parentPort.postMessage({ error: String(error?.message ?? error) }); }
+    } catch (error) { parentPort.postMessage({ error: error?.code ?? 'unreadable' }); } // never its message: it may hold a path
   });
 }
 
-// Main thread: one worker, asked one thing at a time. A worker that stops fails what is waiting on it.
-export function openOldChats({ home: from }) {
-  const worker = new Worker(new URL('./old-chats.mjs', import.meta.url), { workerData: { p9OldChats: true, home: from } });
-  worker.unref();
-  let waiting = null, dead = null;
-  const settle = (error, value) => { const w = waiting; waiting = null; if (w) error ? w.reject(error) : w.resolve(value); };
-  worker.on('message', (m) => settle(m.error ? new Error(m.error) : null, m.ok));
-  worker.on('error', (error) => { dead = error; settle(error); });
-  worker.on('exit', () => { dead ??= new Error('old-chats-stopped'); settle(dead); });
-  const ask = (message) => new Promise((resolve, reject) => {
-    if (dead || waiting) return reject(dead ?? new Error('busy'));
-    waiting = { resolve, reject };
-    worker.postMessage(message);
+// Main thread: one worker, asked one thing at a time. One that stops, or takes longer than wait, fails what it was asked; the
+// next request gets a new one, so one bad file does not fail the rest.
+export function openOldChats({ home: from, wait = WAIT }) {
+  let worker = null, waiting = null, closed = false;
+  const settle = (error, value) => { const w = waiting; waiting = null; if (w) { clearTimeout(w.timer); error ? w.reject(error) : w.resolve(value); } };
+  const start = () => {
+    const mine = new Worker(new URL('./old-chats.mjs', import.meta.url), { workerData: { p9OldChats: true, home: from } });
+    const over = (error) => { if (worker === mine) { worker = null; settle(error); } };
+    mine.unref();
+    mine.on('message', (m) => { if (worker === mine) settle(m.error ? new Error(m.error) : null, m.ok); });
+    mine.on('error', over);
+    mine.on('exit', () => over(new Error('old-chats-stopped')));
+    return mine;
+  };
+  const ask = (kind, value) => new Promise((resolve, reject) => {
+    if (closed || waiting) return reject(new Error(closed ? 'old-chats-stopped' : 'busy'));
+    worker ??= start();
+    waiting = { resolve, reject, timer: setTimeout(() => { const slow = worker; worker = null; slow.terminate(); settle(new Error('old-chats-slow')); }, wait[kind]) };
+    waiting.timer.unref();
+    worker.postMessage({ [kind]: value });
   });
-  return { scan: (options) => ask({ scan: options }), read: ({ provider, file }) => ask({ read: { provider, file } }), close: () => worker.terminate() };
+  return { scan: (options) => ask('scan', options), read: ({ provider, file }) => ask('read', { provider, file }),
+    async close() { closed = true; const last = worker; await last?.terminate(); } };
 }

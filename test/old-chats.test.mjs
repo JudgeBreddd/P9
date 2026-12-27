@@ -5,16 +5,16 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openOldChats } from '../apps/server/old-chats.mjs';
+import * as old from '../apps/server/old-chats.mjs';
 import { oldHome } from './old-chats-helpers.mjs';
 
 const setup = (t, under = os.tmpdir()) => {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(under, 'old-chats-'))), reader = openOldChats({ home }), awake = setInterval(() => {}, 1000); // the worker holds nothing open
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(under, 'old-chats-'))), wait = { scan: 60_000, read: 60_000 }, reader = old.openOldChats({ home, wait }), awake = setInterval(() => {}, 1000); // the worker holds nothing open
   t.after(async () => { clearInterval(awake); await reader.close(); fs.rmSync(home, { recursive: true, force: true }); });
   const made = oldHome(home), root = made.folder(path.join(home, 'workspace'));
   const scan = (more) => reader.scan({ known: {}, projects: [], apart: [], now: made.now, ...more });
   const placed = async (more) => Object.fromEntries((await scan(more)).chats.map((c) => [c.session, c.folder && path.relative(home, c.folder)]));
-  return { ...made, root, reader, scan, placed };
+  return { ...made, root, reader, wait, scan, placed };
 };
 const times = (n, make) => Array.from({ length: n }, make);
 
@@ -106,4 +106,39 @@ test('a secret is taken out before a long text is cut', { timeout: 60_000 }, asy
   const chat = (await s.scan()).chats.find((c) => c.session === id), all = JSON.stringify([chat, await s.reader.read(chat)]);
   assert.ok(!all.includes('ghp_') && all.includes('[secret:'), all.slice(0, 400));
   assert.ok((await s.reader.read(chat)).every((turn) => turn.text.length <= 100_000));
+});
+
+test('a secret cut in half, in a title or at the end of a long text, does not stay', { timeout: 60_000 }, async (t) => {
+  const s = setup(t), block = (n) => '-----BEGIN RSA ' + 'PRIVATE KEY-----\n' + 'MIIEowIBAAKCAQEA'.repeat(n / 16) + '\n-----END RSA ' + 'PRIVATE KEY-----', token = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+  const long = (block(150_000) + ' word'.repeat(20_000)).slice(0, 199_979) + ' ' + token + ' and more', short = (block(840) + ' word'.repeat(100)).slice(0, 939) + ' ' + token;
+  const ids = [block(1_696), short, long].map((first) => s.claude(s.root, [first, 'ok']).id), { chats } = await s.scan();
+  for (const id of ids) {
+    const chat = chats.find((c) => c.session === id), all = JSON.stringify([chat, await s.reader.read(chat)]);
+    assert.ok(!all.includes('MIIE') && !all.includes('ghp_') && all.includes('[secret:'), all.slice(0, 300));
+  }
+});
+
+test('a start folder that is relative, on the network or too long is not looked at, nor an odd id taken', { timeout: 60_000 }, async (t) => {
+  for (const bad of ['work', '', 5, null, '\\\\server\\share', '//server/share', '\\\\?\\UNC\\server\\share', 'C:work', 'C:\\' + 'a'.repeat(10_000)]) assert.equal(old.localStart(bad, path.win32), null, String(bad).slice(0, 40));
+  assert.equal(old.localStart('C:\\work\\.\\shop', path.win32), 'C:\\work\\shop'); assert.equal(old.localStart('//server/share'), null);
+  const s = setup(t), says = ['One', { run: 'cat a/b' }, { patch: 'a/b' }, 'Two'];
+  for (const cwd of ['work', '//server/share', '/' + 'a/'.repeat(5_000)]) s.codex(cwd, says);
+  s.codex(s.root, says, { id: '__proto__' });
+  assert.deepEqual(await s.scan(), { chats: [], left: { short: 4 } });
+});
+
+test('a text made to be slow is not, and a request that takes too long fails alone', { timeout: 60_000 }, async (t) => {
+  const from = performance.now(), names = Array.from({ length: 50_000 }, (_, i) => `<ide_${i.toString(26).replace(/\d/g, (d) => 'qrstuvwxyz'[d])}>`).join('');
+  assert.equal(old.ownWords('<ide_a>'.repeat(100_000) + '<ide_b>x</ide_b>'), '<ide_a>'.repeat(100_000)); assert.equal(old.ownWords(names), names);
+  assert.equal(old.ownWords('<ide_a>1</ide_a>One<system-reminder>2</system-reminder> two'), 'One two');
+  assert.ok(performance.now() - from < 5_000);
+  const s = setup(t); s.claude(s.root, ['One', { run: 'cd a; '.repeat(100_000) }, 'Two']);
+  const [chat] = (await s.scan()).chats;
+  await assert.rejects(s.reader.read({ ...chat, file: path.join(s.home, 'gone.jsonl') }), { message: 'ENOENT' }, 'the code only, no path');
+  s.wait.scan = 1;
+  await s.reader.close(); // a new reader, so the time runs out while its worker starts
+  const reader = old.openOldChats({ home: s.home, wait: s.wait });
+  t.after(() => reader.close());
+  await assert.rejects(reader.scan({ known: {}, projects: [], apart: [], now: s.now }), { message: 'old-chats-slow' });
+  assert.equal((await reader.read(chat)).length, 2, 'the next request gets a new worker');
 });
