@@ -187,7 +187,7 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
     await eventually(async () => (await events(instance, asker)).filter((e) => e.type === 'mode').at(-1)?.data.mode === id, mode + ' mode');
   };
   write('roles.json', JSON.stringify({ folder: 'repo', roles: [{ ...lead, mode: 'Auto' }] }));
-  got = await heldStart(() => setMode('Default', 'default'));
+  got = await heldStart(() => setMode('Manual', 'default'));
   assert.deepEqual([got.error, got.role, got.field], ['role-refused', 'lead', 'mode'], JSON.stringify(got)); assert.match(got.detail, /never wider than you: your mode is Manual/);
   assert.equal((await page()).started, undefined, 'a start wider than its caller left an approval record');
   assert.equal((await rows(instance)).length, before + 1, 'a start wider than its caller made a chat');
