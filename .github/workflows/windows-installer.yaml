@@ -8,7 +8,7 @@
 # then push its v* tag, or run this by hand (Actions -> Installers -> Run workflow) with the tag. It builds that tag,
 # attaches the installers, their .blockmap and SHA256SUMS-x64, -arm64 and -linux-x64, and only then the update feeds
 # (latest.yml, latest-linux.yml, latest-mac.yml), so an app is never offered a version whose files are not all there. One installer
-# failing attaches no feed, but a nightly goes out without the Mac when a Mac build fails (the feed job).
+# failing attaches no feed, but a nightly goes out without a chip's Mac files when that Mac build fails (the feed job).
 # Installed apps take only a published release that is not a pre-release (Stable channel),
 # unless Nightly builds is on in Settings > Maintenance (0.1.8 O2), which takes pre-releases too.
 # Tags before v0.1.2 lack the packaging fix and fail on this machine (the NSIS 260-character path).
@@ -1289,7 +1289,7 @@ jobs:
             !${{ runner.temp }}/mac-check/keys
           retention-days: 14
       - run: cat "dist/mac/SHA256SUMS-mac-$P9_ARCH" dist/mac/latest-mac.yml
-      # Last, so it exists only for a chip whose build passed: the feed job puts both chips' files on the release, or neither's.
+      # Last, so it exists only for a chip whose build passed: the feed job puts only such a chip's files on the release.
       - uses: actions/upload-artifact@v7
         with:
           name: feed-mac-${{ matrix.arch }}
@@ -1303,7 +1303,7 @@ jobs:
           retention-days: 30
 
   # AU3: the update feeds, attached last and only when every Windows and Linux installer is on the release (a failed job
-  # skips this one). A nightly goes on without the Mac when a Mac build failed or GitHub had no Mac to run it on; a stable
+  # skips this one). A nightly goes on without a chip whose Mac build failed or got no machine from GitHub; a stable
   # release stops here until the Mac jobs are rerun.
   feed:
     needs: [installer, appimage, mac]
@@ -1334,13 +1334,15 @@ jobs:
           mkdir -p out
           node scripts/merge-latest.mjs out/latest.yml feed/feed-windows-x64/latest.yml feed/feed-windows-arm64/latest.yml
           cp feed/feed-linux-x64/latest-linux.yml out/
-          if [ -f feed/feed-mac-x64/latest-mac.yml ] && [ -f feed/feed-mac-arm64/latest-mac.yml ]; then
-            node scripts/merge-latest.mjs out/latest-mac.yml feed/feed-mac-x64/latest-mac.yml feed/feed-mac-arm64/latest-mac.yml
+          macs=() missing=()
+          for chip in x64 arm64; do if [ -f "feed/feed-mac-$chip/latest-mac.yml" ]; then macs+=("feed/feed-mac-$chip/latest-mac.yml"); else missing+=("$chip"); fi; done
+          if [ ${#missing[@]} -gt 0 ]; then
+            if [ -z "$NOTES" ]; then echo "::error::A Mac build is missing (${missing[*]}): rerun the failed Mac jobs, then this one"; exit 1; fi
+            echo "::warning::$TAG goes out without the Mac files for ${missing[*]}: that build is missing"
+          fi
+          if [ ${#macs[@]} -gt 0 ]; then
+            node scripts/merge-latest.mjs out/latest-mac.yml "${macs[@]}"
             gh release upload "$TAG" feed/feed-mac-*/*.dmg feed/feed-mac-*/*.zip feed/feed-mac-*/*.zip.blockmap feed/feed-mac-*/SHA256SUMS-mac-* --clobber
-          elif [ -z "$NOTES" ]; then
-            echo "::error::A Mac build is missing: rerun the failed Mac jobs, then this one"; exit 1
-          else
-            echo "::warning::$TAG goes out for Windows and Linux only: a Mac build is missing"
           fi
           cat out/*.yml
           gh release upload "$TAG" out/*.yml --clobber

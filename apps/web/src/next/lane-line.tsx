@@ -8,7 +8,7 @@ import { StepList, type Step } from "@/components/ui/tool-steps"
 import { laneStart } from "./live-store.mjs"
 
 /**
- * The back lane's turns and what other chats sent (other) as one line across the chat, its label in a break at the middle
+ * The back lane's turns and what other chats and P9 sent (other) as one line across the chat, its label in a break at the middle
  * so it never reads as a group of steps. Opened, its entries, oldest first. The whole line is the button.
  * data-curs names each entry's message, in order, so a search pick finds the one to open.
  */

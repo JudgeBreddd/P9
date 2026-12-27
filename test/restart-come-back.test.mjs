@@ -181,6 +181,7 @@ test('after a restart a chat cut while it waited on an approval or a question is
     const notes = (await events(box.instance, id)).filter((e) => e.cursor > mark && e.type === 'note');
     assert.equal(notes.length, 1, `${waits[n].join(' ')}: ${JSON.stringify(notes)}`);
     assert.match(notes[0].data.text, /^\[p9\] P9 restarted while this chat waited on you to answer: .+\. Send a message/, notes[0].data.text);
+    assert.deepEqual([notes[0].data.fromTitle, notes[0].data.from], ['P9', undefined], 'P9 speaks to the user: its name, no sender id');
   }
   console.log('PASS restart come-back: chats cut while waiting on an approval or a question stayed stopped, with no go-on line');
 });

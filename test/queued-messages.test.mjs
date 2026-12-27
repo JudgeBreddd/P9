@@ -1,6 +1,6 @@
 // A user's messages sent while the agent worked never reached it (a release blocker): a coordinator's background
 // tasks kept it working with no turn-end for 8 h, and P9 held them for that end. The daemon half, on the fake agent:
-// what /next draws from these events is tested in next-live and next-phone.
+// what /next draws from these events is tested in next-live and next-phone-2.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';

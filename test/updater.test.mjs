@@ -225,6 +225,9 @@ test('the merged latest.yml lists both Windows installers and keeps the first on
   assert.deepEqual(both.files.map((file) => [file.url, file.sha512, file.size]), [['p9-event-horizon-0.1.6-mac-x64.zip', 'x64-zip', 7], ['p9-event-horizon-0.1.6-mac-intel.dmg', 'x64-dmg', 8],
     ['p9-event-horizon-0.1.6-mac-arm64.zip', 'arm64-zip', 7], ['p9-event-horizon-0.1.6-mac-apple-chip.dmg', 'arm64-dmg', 8]]);
   assert.deepEqual([both.path, both.sha512], ['p9-event-horizon-0.1.6-mac-x64.zip', 'x64-zip']);
+  // One chip's alone: the same file, and older apps are held back; a pair is not.
+  assert.deepEqual(yaml.load(mergeLatest([mac('x64', 'intel')])), { ...yaml.load(mac('x64', 'intel')), minimumSystemVersion: '99.0.0' });
+  assert.equal(both.minimumSystemVersion, undefined);
   assert.throws(() => mergeLatest([latest('x64'), latest('arm64').replace('0.1.6', '0.1.5')]), /latest-yml-versions-differ/);
   assert.throws(() => mergeLatest([latest('x64'), 'version: 0.1.6\n']), /latest-yml-unreadable/);
 });

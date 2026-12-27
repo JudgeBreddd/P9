@@ -118,6 +118,8 @@ test('Chat notes: context 75% full, five messages with no change, and a long fil
   await say(instance, id, 'fill 760'); await say(instance, id, 'fill 800');
   await wait(() => count(FULL) === 1, 'full'); await pause(500);
   assert.equal(count(FULL), 1, 'once for this fill');
+  // Neither line may leave the agent waiting for a compaction, or stopped after one.
+  assert.ok(told(instance).find((l) => l.startsWith(FULL)).endsWith(`(${file}). Then carry on with the task in this same turn. The chat compacts by itself; do not stop or wait for it.]`));
   await call(instance, `/chat/${id}/stop`, 'POST', {});
   await say(instance, id, 'fill 800'); await say(instance, id, 'hello');
   assert.equal(count(FULL), 1, 'nor after its agent starts again');
