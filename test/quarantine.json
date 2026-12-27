@@ -16,11 +16,5 @@
     "name": "Server mode macro preview in the window: the saved address through the proxy, a port-less address, a close, a reload and a switch while it opens",
     "row": "O614",
     "since": "2026-12-24"
-  },
-  {
-    "file": "test/next-live.test.mjs",
-    "name": "/next: the live Workspace card lists the chat's background tasks and its workers; a worker opens, a stopped one clears; its menu sets and clears the git repository folder",
-    "row": "O754",
-    "since": "2026-12-26"
   }
 ]
