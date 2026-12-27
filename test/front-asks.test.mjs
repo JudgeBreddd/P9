@@ -162,6 +162,7 @@ test('Capcom Status: a recorded PR shows "merge PR #N" with its link; P9 sees it
   fs.writeFileSync(state, 'open\n');
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncat '${state}'\n`, { mode: 0o755 });
   const instance = await start(t, { PATH: bin + path.delimiter + process.env.PATH, P9_PR_EVERY_MS: '300' });
+  await call(instance, '/asks/setting', 'POST', { on: true });
   const p = await agent(t, instance, { front: true });
   const made = await p.tool('open_chat', { text: 'hello', title: 'W1' });
   const first = await laneRow(instance, p.conversation, p.cursor);
