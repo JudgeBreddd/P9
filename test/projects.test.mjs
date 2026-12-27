@@ -654,17 +654,14 @@ test('chat safety: an outside project can link its checkout and start a chat in 
     return { args: ['--acp-override', fake], env: { PATH: bin + path.delimiter + process.env.PATH } };
   });
   const repo = await realpath(await mkdtemp(path.join(instance.directory, 'external-checkout-')));
-  const remote = path.join(instance.directory, 'remote.git');
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
-  git(instance.directory, 'init', '--bare', '-b', 'main', remote);
   git(repo, 'init', '-b', 'main');
   git(repo, 'remote', 'add', 'origin', 'https://github.com/example/app.git');
-  git(repo, 'config', `url.${remote}.insteadOf`, 'https://github.com/example/app.git');
   await writeFile(path.join(repo, 'file.txt'), 'example');
   git(repo, 'add', 'file.txt');
   git(repo, '-c', 'user.name=P9 Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'Example');
-  git(repo, 'push', '-u', 'origin', 'main');
-  git(repo, 'push', 'origin', 'HEAD:refs/heads/fix');
+  const worktree = repo + '-pr-7';
+  git(repo, 'worktree', 'add', '-b', 'fix', worktree);
   await writeFile(response, JSON.stringify({ state: 'open', head: { ref: 'fix', sha: git(repo, 'rev-parse', 'HEAD'), repo: { full_name: 'example/app' } } }));
 
   const { project } = (await call(instance, '/projects', 'POST', { name: 'Example', work: { kind: 'linked', folder: '' } })).body;
@@ -679,6 +676,7 @@ test('chat safety: an outside project can link its checkout and start a chat in 
   assert.equal(chat.status, 201, chat.text);
   const picked = await call(instance, `/chat/${chat.body.conversation}/git`, 'POST', { action: 'work-pr', number: 7 });
   assert.equal(picked.status, 200, picked.text);
+  assert.deepEqual([picked.body.folder, picked.body.reused], [worktree, true]);
   const body = { provider: 'claude', project: project.id, folder: picked.body.folder };
   const worker = await call(instance, '/chat', 'POST', body);
   assert.equal(worker.status, 201, worker.text);
