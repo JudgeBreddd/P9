@@ -94,11 +94,11 @@ test('a project of the user’s on that folder is joined, and Remove leaves it',
   assert.equal((await s.chat.projects.list()).projects.length, 1);
 });
 
-test('Remove leaves a chat with a schedule or moved by the user, and a project with macros or ideas', { timeout: 120_000 }, async (t) => {
+test('Remove leaves a chat with a schedule or moved by the user, and a project with macros, ideas or a schedule', { timeout: 120_000 }, async (t) => {
   const s = await setup(t), made = [1, 2, 3].map((n) => s.work({ days: n }));
   await s.imports.bring();
-  s.db.exec('CREATE TABLE schedules (id TEXT, owner TEXT, chat TEXT)');
-  s.db.prepare("INSERT INTO schedules VALUES ('a', 'x', ?)").run(s.idOf(made[0].id));
+  s.db.exec('CREATE TABLE schedules (id TEXT, owner TEXT, chat TEXT, start TEXT, script TEXT)');
+  s.db.prepare("INSERT INTO schedules (id, owner, chat) VALUES ('a', 'x', ?)").run(s.idOf(made[0].id));
   await s.chat.projects.chats.move(s.idOf(made[1].id), { project: null }); // the project is still there: the user's own move
   assert.deepEqual(await s.imports.remove(), { status: 200, chats: 1, kept: 2, projects: 0 });
   s.db.exec('DELETE FROM schedules');
@@ -109,10 +109,15 @@ test('Remove leaves a chat with a schedule or moved by the user, and a project w
   s.db.prepare("INSERT INTO project_memory (id, kind, project, topic, key, words, checked, said, state, at) VALUES ('i', 'idea', ?, 'Cart', 'cart', 'A cart', 0, 1, 'live', 1)").run(id);
   assert.equal((await s.imports.remove()).projects, 0, 'an idea');
   s.db.exec('DELETE FROM project_memory');
-  // Its project deleted: P9 takes the chats out of it, and that is not a use of them. The one moved before reads the same by then.
+  for (const what of ['start', 'script']) {
+    s.db.prepare(`INSERT INTO schedules (id, owner, chat, ${what}) VALUES ('b', 'x', '', ?)`).run(JSON.stringify({ project: id }));
+    assert.equal((await s.imports.remove()).projects, 0, 'a schedule in it: ' + what);
+    s.db.exec('DELETE FROM schedules');
+  }
+  // Its project deleted: P9 takes the chats out of it, and that is not a use of them. The one the user moved before stays.
   assert.equal((await s.imports.bring()).chats, 2);
   await s.chat.projects.remove(id, {});
-  assert.deepEqual(await s.imports.remove(), { status: 200, chats: 3, kept: 0, projects: 0 });
+  assert.deepEqual(await s.imports.remove(), { status: 200, chats: 2, kept: 1, projects: 0 });
 });
 
 test('an old chat is not archived for its dates, and only the user deleting it keeps it out', { timeout: 120_000 }, async (t) => {

@@ -112,24 +112,23 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   }
 
   // A chat the user has not touched since: no event after the copy but what P9 writes by itself, nothing set on it and no
-  // scheduled prompt from or to it. Leaving a project is P9's own only when that project was deleted.
+  // scheduled prompt from or to it. Leaving a project is P9's own only when that project's removal
+  // did it (projects.mjs marks it removed).
   const touched = db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type NOT IN ('folder', 'archived')
-    AND NOT (type = 'project' AND data ->> '$.project' IS NULL AND ?) LIMIT 1`);
+    AND NOT (type = 'project' AND data ->> '$.removed' IS NOT NULL) LIMIT 1`);
   const state = db.prepare('SELECT state FROM conversations WHERE id = ?'), pref = db.prepare('SELECT 1 FROM prefs WHERE key IN (?, ?) LIMIT 1');
-  const into = db.prepare("SELECT data ->> '$.project' AS project FROM events WHERE conversation = ? AND type = 'created' ORDER BY cursor LIMIT 1");
-  const scheduled = (id) => { try { return db.prepare('SELECT 1 FROM schedules WHERE chat = ? OR owner = ? LIMIT 1').get(id, id); } catch { return null; } }; // no schedules table: none
-  async function used(id, last) {
-    const project = into.get(id)?.project, gone = !project || !await projects.record(project);
-    return state.get(id)?.state !== 'idle' || Boolean(touched.get(id, last, Number(gone)) || pref.get('pinned:' + id, 'quick-note:' + id) || scheduled(id));
-  }
-  // What the user made in a project that is not part of what it is (FIELDS): macros, and rules or ideas of their own.
+  const planned = (where, ...of) => { try { return db.prepare(`SELECT 1 FROM schedules WHERE ${where} LIMIT 1`).get(...of); } catch { return null; } }; // no schedules table: none
+  const used = (id, last) => state.get(id)?.state !== 'idle' || Boolean(touched.get(id, last) || pref.get('pinned:' + id, 'quick-note:' + id)
+    || planned('chat = ? OR owner = ?', id, id));
+  // What the user made in a project that is not part of what it is (FIELDS): macros, rules or ideas of their own, and a scheduled
+  // prompt or script that runs in it.
   const own = db.prepare('SELECT 1 FROM project_memory WHERE project = ? AND chat IS NULL LIMIT 1');
-  const holds = (id) => Boolean(own.get(id)) || Boolean(projectHome) && existsSync(path.join(projectHome, id, 'macros.json'));
+  const holds = (id) => Boolean(own.get(id) || planned("start ->> '$.project' = ? OR script ->> '$.project' = ?", id, id)) || Boolean(projectHome) && existsSync(path.join(projectHome, id, 'macros.json'));
   async function remove() {
     const out = { chats: 0, kept: 0, projects: 0 };
     for (const { id, value } of kept('imported:')) {
       if (!state.get(id)) { drop.run('imported:' + id); continue; }
-      if (await used(id, value.last)) { out.kept += 1; continue; }
+      if (used(id, value.last)) { out.kept += 1; continue; }
       leaving.add(id);
       const gone = await projects.chats.delete(id).catch(() => null);
       leaving.delete(id);

@@ -1870,7 +1870,7 @@ and take them out again. Nothing in the window starts it yet.
   with no project and starts in the workspace; its folder is kept as text, and the import counts it.
 - **Going back.** An imported chat is P9's copy: P9 does not keep the original's session as its own, so it writes nothing to it. "Remove" takes the
   imported chats and the projects made for them, but not one you have used since: a chat you wrote in, renamed, pinned, moved or put a schedule on,
-  a project you changed, or one with macros, rules or ideas of yours. An earlier chat you delete in P9 is not imported again; one P9's own
+  a project you changed, or one with macros, rules, ideas or a scheduled prompt of yours. An earlier chat you delete in P9 is not imported again; one P9's own
   cleanup of old chats deleted can be. The hours before an unused chat is archived count from the import, not from its old dates.
 - **Failures.** A chat goes in whole or not at all. One that fails is counted, logged by its error only (`P9_IMPORT_FAILED`), and tried at the next import.
 
