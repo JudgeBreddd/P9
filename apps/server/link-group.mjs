@@ -6,8 +6,9 @@
 //   4. The ordinary finish follows: N and B make their own tokens, and A never sees one.
 // A removal is a number per machine id, one higher each time. A link or an introduction made under a lower number loses to
 // it, however late it arrives, and no clock is compared. An approval adds the machines its card names to that number (kept): between
-// those, a link made under a lower one stays.
-import { createHash, randomBytes } from 'node:crypto';
+// those, a link made under a lower one stays. Two machines that link for the first time take each other's numbers, but not what they
+// ended: so each number goes with the highest one that was heard as a removal (ends), and links made under a lower one than that end.
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { tailnetRpId } from '../../packages/protocol/machine.mjs';
 import { authority } from './authority.mjs';
 
@@ -31,7 +32,8 @@ const epochOf = (value) => (Number.isInteger(value) && value >= 0 && value <= EP
 // links: machine-links.mjs's own functions this needs. origin(): this machine's address, or null.
 export function createLinkGroup({ db, self, origin, originOf, links, now = Date.now }) {
   db.exec(`CREATE TABLE IF NOT EXISTS link_removed (machine_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, by TEXT, at INTEGER NOT NULL);
-    -- owed: a removal pressed here that this linked machine has not acted on yet. told: a number from it that was cut to the ceiling.
+    -- owed: a removal pressed here that this linked machine has not acted on yet. told: the number that
+    -- machine gave when the two first linked, or one from it that was cut to the ceiling. Nothing up to it ends a link here.
     CREATE TABLE IF NOT EXISTS link_owed (machine_id TEXT NOT NULL, peer TEXT NOT NULL, PRIMARY KEY (machine_id, peer));
     CREATE TABLE IF NOT EXISTS link_told (machine_id TEXT NOT NULL, by TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY (machine_id, by));
     CREATE TABLE IF NOT EXISTS link_joins (a TEXT NOT NULL, b TEXT NOT NULL, hash TEXT, got INTEGER NOT NULL DEFAULT 0, over TEXT NOT NULL, PRIMARY KEY (a, b));
@@ -39,16 +41,28 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       machine_id TEXT NOT NULL, by TEXT NOT NULL, origin TEXT NOT NULL, hash TEXT NOT NULL,
       level TEXT NOT NULL, epoch INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (machine_id, by));`);
   if (!db.prepare('PRAGMA table_info(link_removed)').all().some((c) => c.name === 'kept')) db.exec('ALTER TABLE link_removed ADD COLUMN kept TEXT');
+  // ends: the highest number heard as a removal. mark: which press made the number, so two with the same number are told apart.
+  if (!db.prepare('PRAGMA table_info(link_removed)').all().some((c) => c.name === 'ends')) db.exec('ALTER TABLE link_removed ADD COLUMN ends INTEGER NOT NULL DEFAULT 0; ALTER TABLE link_removed ADD COLUMN mark TEXT; UPDATE link_removed SET ends = epoch');
   const active = () => db.prepare("SELECT * FROM machine_links WHERE state = 'active' ORDER BY created").all();
   const row = (id) => db.prepare("SELECT * FROM machine_links WHERE machine_id = ? AND state = 'active'").get(id);
-  const epoch = (id) => db.prepare('SELECT epoch FROM link_removed WHERE machine_id = ?').get(id)?.epoch ?? 0;
-  const setEpoch = (id, value, by = null, kept = []) => db.prepare(`INSERT INTO link_removed (machine_id, epoch, by, at, kept) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(machine_id) DO UPDATE SET epoch = excluded.epoch, at = excluded.at, kept = excluded.kept`).run(id, value, by, now(), kept.length ? JSON.stringify(kept) : null);
+  const entry = (id) => db.prepare('SELECT epoch, ends, mark FROM link_removed WHERE machine_id = ?').get(id) ?? { epoch: 0, ends: 0, mark: null };
+  const epoch = (id) => entry(id).epoch;
+  // at: when a removal was pressed or heard here. A number alone leaves it as it was.
+  const setEpoch = (id, { epoch: value, ends, mark = null, by = null, kept = [], removal = true }) => {
+    db.prepare(`INSERT INTO link_removed (machine_id, epoch, ends, mark, by, at, kept) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(machine_id) DO UPDATE SET epoch = excluded.epoch, ends = excluded.ends, mark = excluded.mark, at = max(at, excluded.at), kept = excluded.kept`)
+      .run(id, value, ends, mark, by, removal ? now() : 0, kept.length ? JSON.stringify(kept) : null);
+    stays(id, kept);
+  };
+  const removeAt = (id, value, by = null) => setEpoch(id, { epoch: value, ends: value, mark: randomUUID(), by });
+  // An approval named this machine and that one for each other: their link goes on under the number held now.
+  const stays = (id, named) => { if (named.includes(self().id)) db.prepare("UPDATE machine_links SET epoch = max(epoch, ?) WHERE machine_id = ? AND state = 'active'").run(epoch(id), id); };
   // Names added to the number this machine holds. Another machine's go last, so machines that are full never send each other the
   // rest. An approval's go first: what the user just pressed never falls off the end.
   function keep(id, named, first = false) {
     const had = JSON.parse(db.prepare('SELECT kept FROM link_removed WHERE machine_id = ?').get(id)?.kept ?? '[]');
     const all = [...new Set(first ? [...named, ...had] : [...had, ...named])].slice(0, KEPT_MAX);
+    stays(id, all);
     return all.some((each) => !had.includes(each)) && db.prepare('UPDATE link_removed SET kept = ? WHERE machine_id = ?').run(JSON.stringify(all), id).changes > 0;
   }
   // The user approved these for one another: a removal from before that, wherever it is still heard, ends no link between them.
@@ -59,7 +73,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
     }
   }
   // Never more than the other machine reads: what this one is still owed, then the ones that were linked here, newest first.
-  const removals = (peer) => db.prepare(`SELECT machine_id AS id, epoch, kept FROM link_removed
+  const removals = (peer) => db.prepare(`SELECT machine_id AS id, epoch, ends, mark, kept FROM link_removed
     ORDER BY machine_id IN (SELECT machine_id FROM link_owed WHERE peer = ?) DESC, machine_id IN (SELECT machine_id FROM machine_links) DESC, at DESC, rowid DESC LIMIT ${LIST_MAX}`)
     .all(peer ?? null).map(({ kept, ...r }) => (kept ? { ...r, kept: JSON.parse(kept) } : r));
   // Taken at once, so machines never stay apart on it, but never above this clock's seconds: real ones are small, and one
@@ -69,32 +83,48 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   // its own number, and the highest would end the others' new links.
   const under = (id, value) => (epochOf(value) > near(id, epochOf(value)) ? epoch(id) : epochOf(value));
   const known = (id) => id === self().id || Boolean(db.prepare('SELECT 1 FROM machine_links WHERE machine_id = ?').get(id));
-  // The number that machine holds for this one, where this machine did not take it over (learn).
+  // The number that machine gave for this one at their first link, or one that was cut (learn).
   const toldBy = (id, by) => db.prepare('SELECT value FROM link_told WHERE machine_id = ? AND by = ?').get(id, by)?.value ?? -1;
-  // Linked here, or with a machine that is, by what that one last said.
-  const held = (id) => Boolean(row(id)) || active().some((l) => lists(l.machine_id, id));
+  const note = (id, by, value) => db.prepare('INSERT INTO link_told VALUES (?, ?, ?) ON CONFLICT(machine_id, by) DO UPDATE SET value = max(value, excluded.value)').run(id, by, value);
   const roomFrom = (by) => db.prepare('SELECT count(*) AS n FROM link_removed WHERE by = ? AND machine_id <> ? AND machine_id NOT IN (SELECT machine_id FROM machine_links)').get(by, self().id).n < UNKNOWN_MAX;
-  // The removals another machine knows of. A link made under a lower number ends, whichever way the news came, unless the
-  // number names this machine: then the link goes on under it, and as after linking again, Full doesn't come back by itself.
-  // first: the two are only now being linked, so these removals are from before that. They end no link this machine or one linked
-  // with it holds: the number is only noted as told, and that machine's later ones count again.
+  // The numbers another machine holds. A link made under a lower number than one heard as a removal ends, whichever way the news
+  // came, unless the number names this machine: then the link goes on under it, and as after linking again, Full doesn't come
+  // back by itself.
+  // first: the two are only now being linked, so that machine's removals are from before that. Its numbers are taken, so a later
+  // removal on either side goes above them, but they end nothing, here or on the machines this one tells.
   function learn(from, removed, first = false) {
     let news = false;
-    for (const { id, epoch: value, kept: named } of list(removed)) {
-      const kept = ids(named).slice(0, KEPT_MAX);
-      if (epochOf(value) === epoch(id) && keep(id, kept)) news = true;
-      if (!(epochOf(value) > epoch(id)) || (id !== from && !known(id) && epoch(id) === 0 && !roomFrom(from))) continue;
-      const taken = near(id, value), passed = first && held(id);
+    for (const { id, epoch: given, ends: gone = given, mark, kept: names } of list(removed)) {
+      const value = epochOf(given), mine = entry(id), kept = ids(names).slice(0, KEPT_MAX), said = matches(UUID, mark) ? mark : null;
+      // Names go with the press they were approved after: on another removal with the same number they would keep what it ends.
+      const same = value === mine.epoch && (!said || !mine.mark || said === mine.mark);
+      if (same && keep(id, kept)) news = true;
+      const passed = toldBy(id, from);
+      if (value <= Math.max(0, passed) || (id !== from && !known(id) && mine.epoch === 0 && !roomFrom(from))) continue;
       // One cut to the ceiling counts once: clocks that differ must not end a newer link again at each sync.
-      if (value <= toldBy(id, from) || (!passed && taken <= epoch(id))) continue;
-      if (passed || taken < value) db.prepare('INSERT OR REPLACE INTO link_told VALUES (?, ?, ?)').run(id, from, value);
-      if (passed) continue;
-      setEpoch(id, taken, from, kept);
-      if (id === self().id) continue;
-      if (kept.includes(self().id)) db.prepare("UPDATE machine_links SET epoch = ?, level = CASE level WHEN 'read' THEN 'read' ELSE 'tasks' END WHERE machine_id = ? AND state = 'active' AND epoch < ?").run(taken, id, taken);
-      const ends = (row(id)?.epoch ?? taken) < taken;
+      const taken = near(id, value), isCut = taken < value;
+      const heard = first || epochOf(gone) <= passed ? 0 : Math.min(epochOf(gone), taken), removal = heard > mine.ends;
+      const higher = taken > mine.epoch, meant = id === self().id || kept.includes(self().id);
+      if (first || (isCut && (removal || higher))) note(id, from, value);
+      if (!removal && !higher) continue;
+      // A removal by a machine that did not know the number held here, or one pressed here that this machine has yet to hear of:
+      // others may hold that number for an older removal, and would take this for the same. So it goes above both.
+      const crossed = removal ? !meant && heard <= mine.epoch && !same
+        : !first && Boolean(db.prepare('SELECT 1 FROM link_owed WHERE machine_id = ? AND peer = ?').get(id, from));
+      if (crossed) {
+        const above = near(id, Math.max(mine.epoch, taken) + 1);
+        if (above <= mine.epoch) continue; // at the ceiling: a second later it can rise
+        removeAt(id, above, from);
+        if (row(id)) drop(id);
+        news = true;
+        continue;
+      }
+      const link = row(id), ends = removal && !meant && link && link.epoch < heard;
+      if (removal && meant && link && link.epoch < heard) db.prepare("UPDATE machine_links SET level = CASE level WHEN 'read' THEN 'read' ELSE 'tasks' END WHERE machine_id = ?").run(id);
+      if (higher) setEpoch(id, { epoch: taken, ends: removal ? heard : mine.ends, mark: said, by: from, kept, removal });
+      else db.prepare('UPDATE link_removed SET ends = ?, at = ? WHERE machine_id = ?').run(heard, now(), id);
       if (ends) drop(id);
-      if (ends || taken === value) news = true; // one held at the ceiling is not worth a round to everyone
+      if (ends || !isCut) news = true; // one held at the ceiling is not worth a round to everyone
     }
     return news;
   }
@@ -121,7 +151,6 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
     db.prepare('DELETE FROM link_joins WHERE a = ? OR b = ?').run(id, id);
     // A used one stays, so it still counts toward its introducer's limit.
     db.prepare('DELETE FROM link_expected WHERE (machine_id = ? AND used = 0) OR by = ?').run(id, id);
-    db.prepare('DELETE FROM link_told WHERE by = ?').run(id);
     db.prepare('DELETE FROM link_owed WHERE machine_id = ? OR peer = ?').run(id, id);
   };
 
@@ -188,7 +217,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
     crowded: (id, by) => !db.prepare('SELECT 1 FROM machine_links WHERE machine_id = ?').get(id)
       && db.prepare('SELECT count(*) AS n FROM machine_links WHERE introduced_by = ? AND created > ?').get(by, now() - USED_MS).n >= GROUP_MAX,
     // An introduction made under a higher number than this machine knew: from here on it knows it too.
-    raise(id, value, by) { if (value > epoch(id)) setEpoch(id, near(id, value), by); },
+    raise(id, value, by) { if (near(id, value) > epoch(id)) setEpoch(id, { epoch: near(id, value), ends: entry(id).ends, by, removal: false }); },
 
     send(peer) {
       const id = peer.machine_id, all = active(), link = (machine) => all.find((l) => l.machine_id === machine);
@@ -231,7 +260,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         const there = list(body.members).find((m) => m.id === id);
         if (!there || row(id)) { db.prepare('DELETE FROM link_owed WHERE machine_id = ? AND peer = ?').run(id, from); continue; }
         const above = near(id, epochOf(there.epoch) + 1);
-        if (above > epoch(id)) { setEpoch(id, above); news.add(from); }
+        if (above > epoch(id)) { removeAt(id, above); news.add(from); }
       }
       // Introductions their introducer stopped naming.
       for (const [key, c] of claims) if (!c.busy && now() - c.at > WAIT_MS) claims.delete(key);
@@ -346,7 +375,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
     async remove(id, also, by) {
       const gone = [String(id), ...ids(also)].filter((each, i, all) => all.indexOf(each) === i && row(each));
       if (!row(String(id))) return { status: 404, error: 'unknown-link' };
-      for (const each of gone) { setEpoch(each, Math.min(epoch(each) + 1, EPOCH_MAX)); forget(each); }
+      for (const each of gone) { removeAt(each, Math.min(epoch(each) + 1, EPOCH_MAX)); forget(each); }
       const calls = gone.map((each) => links.unlink(each, by));
       // After the links ended here, which forgets what was owed about them.
       for (const each of gone) for (const l of active()) db.prepare('INSERT OR IGNORE INTO link_owed VALUES (?, ?)').run(each, l.machine_id);

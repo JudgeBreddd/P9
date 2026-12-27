@@ -676,3 +676,92 @@ test('an approval\'s names go before older ones when a removal number carries as
   const { kept } = a.links.group.removals().find((r) => r.id === c.id);
   assert.deepEqual([kept.length, ...kept.slice(0, 4)], [32, a.id, b.id, c.id, n.id]);
 });
+
+test('a removal pressed two links away from an older one reaches every machine', async () => {
+  for (const wait of [false, true]) {
+    const net = network(), [a, c, d, n] = ['A', 'C', 'D', 'N'].map((name) => net.add(name));
+    await net.pair(d, n); await net.pair(c, n, [d]);
+    await until('C, D and N are linked', () => net.linked(c, d, n));
+    await net.pair(c, a);
+    await a.links.group.remove(c.id, [], 'desktop'); await quiet();
+    await net.pair(c, a);
+    d.off = !wait; // off: it has not heard the number, and its removal gets the same one
+    await net.pair(n, a);
+    await rounds(a, c, n, ...(wait ? [d] : []));
+    assert.ok(net.linked(a, c, n));
+    await d.links.group.remove(c.id, [], 'desktop');
+    d.off = false;
+    await rounds(a, c, d, n);
+    assert.deepEqual([a, d, n].map((m) => m.row(c).state), ['unlinked', 'unlinked', 'unlinked'], 'heard: ' + wait);
+    await net.pair(c, a);
+    await rounds(a, c, d, n);
+    assert.ok(net.linked(a, c), 'and it ends the new link no more');
+  }
+});
+
+test('Link them ends no link a third machine has', async () => {
+  const net = network(), [a, c, d, n] = ['A', 'C', 'D', 'N'].map((name) => net.add(name));
+  await net.pair(c, a); await net.pair(c, d); await net.pair(n, d);
+  d.links.setLevel(c.id, 'full');
+  await a.links.group.remove(c.id, [], 'desktop'); await quiet();
+  await net.pair(c, a);
+  await net.pair(n, a);
+  assert.equal((await a.links.group.connect(n.id, [c.id])).status, 200);
+  await rounds(a, c, d, n);
+  assert.ok(net.linked(c, d) && net.linked(n, c) && net.linked(a, c) && net.linked(a, n));
+  assert.equal(d.links.levelOf(c.id), 'full');
+});
+
+test('a removal a machine that was off had yet to hear reaches it when the two are unlinked and linked again', async () => {
+  const { net, a, b, c } = await group();
+  b.off = true;
+  await a.links.group.remove(c.id, [], 'desktop');
+  await a.links.removeLink(b.id, 'desktop');
+  b.off = false;
+  await b.links.broadcastSync();
+  assert.deepEqual([b.row(a).state, b.row(c).state], ['unlinked', 'active']);
+  await net.pair(b, a);
+  await rounds(a, b, c);
+  assert.deepEqual([b.row(a).state, b.row(c).state], ['active', 'unlinked']);
+});
+
+test('a machine that was off hears a removal although it heard its number first from one that is new', async () => {
+  const { net, a, b, c, n } = await group();
+  await net.pair(n, b);
+  await quiet();
+  b.off = true;
+  await a.links.group.remove(c.id, [], 'desktop');
+  await until('C is off A', () => a.row(c).state === 'unlinked');
+  await net.pair(n, a);
+  a.off = true; b.off = false;
+  await n.links.broadcastSync(); await quiet();
+  assert.deepEqual([b.row(c).state, epochOn(b, c.id)], ['active', 1]);
+  a.off = false;
+  await rounds(a, b, n);
+  assert.equal(b.row(c).state, 'unlinked');
+});
+
+test('a removal pressed while two others are being linked, with a number one of them holds for an older one, ends their links too', async () => {
+  const net = network(), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name) => net.add(name));
+  await net.pair(b, c); await net.pair(d, a); await net.pair(a, c); await quiet();
+  await b.links.group.remove(c.id, [], 'desktop'); await quiet();
+  await net.pair(c, b); await quiet();
+  await net.pair(d, b, [c]);
+  await a.links.group.remove(c.id, [], 'desktop');
+  await rounds(a, b, c, d);
+  assert.equal(c.peers(), '');
+});
+
+test('a machine that is linked again does not take its own old removal for a new one, which would refuse the next approval', async () => {
+  for (const asks of [true, false]) {
+    const net = network(), [b, c] = ['B', 'C'].map((name) => net.add(name));
+    await net.pair(c, b);
+    await b.links.group.remove(c.id, [], 'desktop'); await quiet();
+    const since = Date.now();
+    assert.equal((await (asks ? net.pair(c, b) : net.pair(b, c))).status, 200);
+    await rounds(b, c);
+    assert.equal(c.links.group.epoch(c.id), 1);
+    assert.equal(c.links.group.removedSince([c.id], since), false);
+    assert.ok(net.linked(b, c));
+  }
+});

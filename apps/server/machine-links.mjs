@@ -194,6 +194,13 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     return [...outboundPending].filter(([, v]) => v.allowed?.() && !v.result && !isLinkActive(v.peerMachineId));
   };
 
+  // What the other machine removed before this link. Two that were linked before are no strangers: what either removed meanwhile
+  // counts, and comes whole with their first sync. Only a removal of this machine itself is older than the approval that links it again.
+  function learnBefore(from, removed) {
+    const again = db.prepare('SELECT 1 FROM machine_links WHERE machine_id = ?').get(from), all = Array.isArray(removed) ? removed : [];
+    return group.learn(from, again ? all.filter((r) => r?.id === machine.read().id) : all, true);
+  }
+
   function upsertLink({ machineId, name, origin, outboundToken, inboundHash, intro = null }) {
     if (intro) group.raise(machineId, intro.epoch, intro.by);
     const t = now(), epoch = group.epoch(machineId);
@@ -392,7 +399,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       // Removed, or its introducer unlinked, between the request and this: nothing is linked.
       if (intro && (!isLinkActive(intro.by) || intro.epoch < group.epoch(row.machine_id))) return { status: 404, error: 'unknown-request' };
       const tokenForRequester = randomBytes(32).toString('base64url');
-      const news = group.learn(row.machine_id, (Array.isArray(body.removed) ? body.removed : []).filter((r) => r?.id !== row.machine_id), true);
+      const news = learnBefore(row.machine_id, (Array.isArray(body.removed) ? body.removed : []).filter((r) => r?.id !== row.machine_id));
       upsertLink({
         machineId: row.machine_id,
         name: row.name,
@@ -473,6 +480,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       }
       if (intro && res.body.machineId !== intro.id) return { status: 502, error: 'invalid-peer-response' };
       outboundPending.set(res.body.requestId, {
+        addressed: Boolean(plain.origin),
         peerOrigin,
         peerMachineId: res.body.machineId ?? null,
         peerName: res.body.name ?? peerOrigin,
@@ -560,15 +568,16 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       const removed = (more = []) => !pending.intro && group.removedSince([machine.read().id, pending.peerMachineId, ...pending.members, ...more].filter(Boolean), pending.asked);
       const complete = '/machines/link/' + encodeURIComponent(requestId) + '/complete';
       if (removed()) {
-        // Without this machine's token, so a P9 there that doesn't know the word links nothing.
-        if (remote?.origin) await peerPost(pending.peerOrigin, complete, { claimSecret: pending.claimSecret, over: true }).catch(() => {});
+        // Without this machine's token, so a P9 there that doesn't know the word links nothing: it waits for one when the
+        // request came with an address.
+        if (pending.addressed) await peerPost(pending.peerOrigin, complete, { claimSecret: pending.claimSecret, over: true }).catch(() => {});
         return { status: 404, error: 'removed-meanwhile' };
       }
       const tokenForPeer = remote?.origin ? randomBytes(32).toString('base64url') : null;
       const res = await peerPost(pending.peerOrigin, complete, {
         claimSecret: pending.claimSecret,
         ...(tokenForPeer ? { tokenForPeer } : {}),
-        removed: group.removals(pending.peerMachineId).map(({ id, epoch }) => ({ id, epoch })),
+        removed: group.removals(pending.peerMachineId).map(({ id, epoch, mark }) => ({ id, epoch, mark })),
       });
       // Nothing is linked here after all: the other side ends its half now, or at its next sync (401) when this does not reach it.
       const giveUp = (error = 'unknown-request') => {
@@ -592,7 +601,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       if (isLinkActive(res.body.machineId)) return { status: 409, error: 'already-linked' };
       if (pending.intro && (!isLinkActive(pending.intro.by) || pending.intro.epoch < group.epoch(res.body.machineId))) return giveUp();
       if (!pending.intro && res.body.group) group.agreed(res.body.machineId, pending.members, res.body.group);
-      group.learn(res.body.machineId, res.body.removed, true);
+      const news = learnBefore(res.body.machineId, res.body.removed);
       if (pending.intro && (!isLinkActive(pending.intro.by) || group.crowded(res.body.machineId, pending.intro.by))) return giveUp();
       const link = upsertLink({
         intro: pending.intro,
@@ -606,6 +615,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       if (auth && Array.isArray(res.body.devices)) auth.mergeDevices(res.body.devices, link.name);
       // Push our own devices back to the peer right away so both sides start in sync.
       const row = db.prepare('SELECT * FROM machine_links WHERE machine_id = ?').get(link.machineId);
+      if (news) group.poke(api.listPeers().map((l) => l.machineId).filter((id) => id !== link.machineId));
       if (row) await syncPeer(row);
       if (!pending.intro && res.body.group) group.merge(link.machineId, pending.members, res.body.group);
       return { status: 200, link };

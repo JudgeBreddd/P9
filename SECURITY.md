@@ -473,9 +473,12 @@ enrollment mutation; a missing or different Origin is 403.
     machine has finished, on either of the two, ends the approval: ask and approve again. One pressed later, or on a machine that was off and had not
     heard of the approval, wins again. A linked machine that was taken over can send such names too, and so keep a removed
     machine linked on another until it is removed again on a machine that still lists it: remove the one that was taken over first.
-    Two machines that link for the first time tell each other the removals they know. One from before that ends no link either
-    side has, nor one of a machine linked with it, as far as it has said since P9 started; the numbers still refuse an older
-    introduction. A removal pressed after that counts as any other. When the new machine stops at the last step, because one of
+    Two machines that link for the first time take each other's numbers, so a later removal on either side goes above them and an
+    older introduction is refused. A removal from before that ends no link on either side, nor on a machine linked with one of
+    them. Two that were linked before are no strangers: when they link again, a removal pressed meanwhile on either counts on the
+    other too. Each number carries a random mark of the press that made it. A machine that hears a removal with a number it
+    holds already for another one goes above it and tells the rest; that can end a link approved meanwhile once: approve again.
+    When the new machine stops at the last step, because one of
     the approval's machines was removed meanwhile, it tells the machine that was asked, which ends its half of the link.
     A sync carries at most 64 removals: first those the other machine has not acted on yet, then those of machines linked here,
     the newest first. A machine can tell of at most
