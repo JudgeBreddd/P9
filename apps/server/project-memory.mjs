@@ -120,7 +120,7 @@ export function sourceOf(words, date, sources, own = false) {
 // Words that only answer or point ("yes", "do it", "the first one"): they say nothing without the question, and the line's
 // topic, which an agent words, would say it for them. So a quote of nothing else is an agent's reading. A short quote that
 // names a thing ("Use Postgres") is the user's.
-const BARE = new Set(('none of yes yep yeah yup ya y ok okay k sure fine good great perfect nice cool right correct agreed agree exactly absolutely definitely alright lgtm yours you decide can later not yet please thanks thank you no nope n '
+const BARE = new Set(('none of yes yep yeah yup ya y ok okay k sure fine good great perfect nice cool right correct agreed agree exactly absolutely definitely alright lgtm yours you decide can later please thanks thank you no nope n '
   + 'do does it its that thats this those these them one ones first second third last both all either option recommended recommendation your the a an b c d i me we to so too now then just also and '
   + 'go going ahead on with for sounds sound looks look lets let s is works work approve approved allow allowed accept accepted confirm confirmed continue proceed merge ship send push delete remove run start stop').split(' '));
 export const bare = (words) => keyOf(words).split(' ').every((word) => BARE.has(word) || /^\d+$/.test(word));

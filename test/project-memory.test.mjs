@@ -236,6 +236,10 @@ test('Letting go counts from the words that did it, over a later line in another
   { const s = setup(); s.say(A, 'Use Postgres'); s.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"')); s.clock.at += DAY; s.say(B, 'Use Postgres 17'); s.memory.take(B, P, decided('Database (2026-01-06): "Use Postgres 17"'));
     s.clock.at += DAY; s.say(A, 'forget Postgres for now'); assert.equal(s.memory.take(A, P, decided('Database (2026-01-07): "forget Postgres for now" dropped')).stale.length, 1);
     assert.deepEqual(s.memory.take(B, P, decided('Database (2026-01-06): "Use Postgres 17" dropped')).stale, [], 'told once: it did as it was told'); }
+  for (const [chat, stale] of [[A, []], [B, [A]]]) {
+    const s = setup(); s.say(A, 'push when the tests pass'); s.memory.take(A, P, decided('Pushing (2026-01-05): "push when the tests pass"')); s.clock.at += DAY; s.say(chat, 'do not push');
+    assert.deepEqual(s.memory.take(chat, P, decided('Pushing (2026-01-06): "do not push"')).stale.map((l) => l.chat), stale); assert.deepEqual(live(s.memory), ['Pushing|do not push|user'], 'a no that names the thing is the user\u2019s own');
+  }
   assert.deepEqual(run(null, 'Database (2026-01-05): "Use Postgres" dropped'), [['Database|Use Postgres 17|user'], 0], 'its agent tidying up ends no newer decision');
   assert.deepEqual(run("don't forget Postgres", 'Database (2026-01-07): "forget Postgres" dropped')[0], ['Database|Use Postgres 17|user']);
   const s = setup(); s.say(A, 'Use Postgres'); s.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"')); s.say(B, 'yes'); s.memory.take(B, P, decided('Database (2026-01-05): "yes" dropped'));

@@ -1824,7 +1824,7 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
   The mark is the window's claim. A program with your signed-in session can make it, as it can send messages as you.
 - **Two chats, one topic.** Your words beat an agent's reading, and of two of a kind the newer wins. A chat whose notes hold the old one is
   told once. Topics are matched by name only.
-  A line you let go counts from the words that did it. A bare "no" lets go only what you said in that same chat. A reading has the day its line names.
+  A line you let go counts from the words that did it. A bare "no" lets go only what you said in that same chat, though it also counts over a line of another chat that P9 reads only after it. A reading has the day its line names.
 - **Learned rules allow nothing.** They come only from checked quotes that are your own typed words: said in 3 chats over 2 days, or
   once with "always", "never" or "from now on". Words that could read as leave (approve, merge, delete, send, spend, a mode) and
   words on health, family, money or beliefs are refused, as are secrets, addresses, links and text that is not plain English
