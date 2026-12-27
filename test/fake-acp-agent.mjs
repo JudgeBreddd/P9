@@ -742,7 +742,7 @@ const connection = acp.connectAgent(stream, {
     }
     // "compactheld" ends, then compacts for 3 s. As Claude Code does, a prompt that arrives meanwhile ends with nothing said
     // when the compaction does, and its work comes 1 s later in a marked run nobody prompted.
-    if (text === 'compactheld') {
+    if (text.endsWith('compactheld')) {
       setTimeout(async () => {
         const update = (status, sessionUpdate) => connection.sessionUpdate({ sessionId, update: { sessionUpdate, toolCallId: 'compact-held', title: 'Compact conversation', kind: 'think', status } });
         await update('in_progress', 'tool_call');
