@@ -9,7 +9,7 @@ import { ownCall, ownChat } from "./phone-chat.mjs"
 import { Row } from "./settings"
 
 const RUNNING = { find: "Looking for chats…", bring: "Bringing them in…", remove: "Removing them…" }
-const NOTE = "Copies your chats with Claude Code and Codex from before P9 into P9 and learns from them, using a little of your plan. They show on their project's page and in search. Your originals aren't changed."
+const NOTE = "Copies your chats with Claude Code and Codex from before P9 into P9. Whichever of the two you use next reads them to learn from them, even if that sends them to another company. That uses your plan or API key. They show on their project's page and in search. Your originals aren't changed."
 export default function EarlierChats() {
   const [now, setNow] = React.useState<Import | null>(null)
   const [bad, setBad] = React.useState("")
@@ -25,7 +25,7 @@ export default function EarlierChats() {
     if (r?.status === 202) setNow(r.body); else if (r?.status !== 409) return setBad("P9 did not answer; try again in a moment.")
     await watch() // 409: another window started something, which is shown to its end
   }
-  if (!now || now.off) return null
+  if (!now) return bad ? <p role="status" className="py-2 text-xs text-destructive">Earlier chats: {bad}</p> : null
   const running = now.running ?? null, ended = running ? null : now.ended
   const said = bad || (ended?.error ? "That did not work; try again in a moment."
     : ended?.do === "bring" ? broughtText(ended)
@@ -51,7 +51,7 @@ export default function EarlierChats() {
         </div>
       )}
       {!!now.imported && !running && (
-        <Row title="Remove imported chats" note={asking ? `Removes ${plural(now.imported, "imported chat")} and the projects made for them. Chats and projects you have used since then stay. Your originals aren't touched.` : `${plural(now.imported, "chat")} from before P9.`}>
+        <Row title="Remove imported chats" note={asking ? `Removes ${plural(now.imported, "imported chat")}, the projects made for them and what P9 learned from them. Chats and projects you have used since then stay. Your originals aren't touched.` : `${plural(now.imported, "chat")} from before P9.`}>
           {asking ? <><Button variant="ghost" size="sm" onClick={() => setAsking(false)}>Cancel</Button><Button variant="destructive" size="sm" onClick={() => begin("remove")}>Remove</Button></>
             : <Button variant="outline" size="sm" onClick={() => setAsking(true)}>Remove…</Button>}
         </Row>

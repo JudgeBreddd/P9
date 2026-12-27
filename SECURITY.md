@@ -1842,7 +1842,8 @@ Every chat has one notes file that its own agent keeps, so a compaction or a new
 ## Project memory
 
 What the chats of a project decided is put together for its other chats, and P9 learns how you like to work from what you
-said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made for any of it. It needs the notes
+said (`apps/server/project-memory.mjs`, `project-pages.mjs`). One AI call is made for it: the read of the chats from
+before P9 (§ Earlier chats, "Learning from them"). It needs the notes
 (§ Chat notes): with that switch off, nothing here is read, written or sent, except your own written rules.
 
 - **Where.** The lines are in the ledger. P9 also writes `AGENTS.md` and `learned.md` in `projects/` and in each project's own
@@ -1864,6 +1865,10 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
   Options of an Ask you ticked, and a choice the agent went on with that you kept, are the agent's words, and never learned from.
   Two limits: text a phone's keyboard puts in from its own clipboard list can reach the window as typing, and a quotation without quote marks reads as yours.
   The mark is the window's claim. A program with your signed-in session can make it, as it can send messages as you.
+- **Lines from before P9.** A quote from an imported chat (§ Earlier chats) stands in a message you sent there, but nobody knows whether you typed it or
+  pasted it. So it ranks as a reading: words you typed in P9 beat it, whatever the dates. Its line says "before P9", and past 30 days also "check before
+  relying on it"; what an agent gets says that you may have pasted it. One "always" or "never" in such a chat makes no rule; 3 chats over 2 days do. No
+  imported chat is told that its line lost.
 - **Two chats, one topic.** Your words beat an agent's reading, and of two of a kind the newer wins. A chat whose notes hold the old one is
   told once. Topics are matched by name only.
   A line you let go counts from the words that did it. A bare "no" lets go only what you said in that same chat, though it also counts over a line of another chat that P9 reads only after it. A reading has the day its line names.
@@ -1886,8 +1891,7 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
 
 P9 can copy in the chats Claude Code and Codex kept on this computer before it (`apps/server/old-chats.mjs`, `import-chats.mjs`),
 and take them out again. P9 looks for them once by itself and asks one question, on this computer or on a signed-in phone; nothing is
-copied before the yes. This version doesn't offer it: the question and the part of Settings stay away and the routes start nothing (`OFFERED` in `import-run.mjs`).
-What follows holds when it is offered. "Not now" is not asked again. Settings > General has the same button and "Remove imported chats". The routes
+copied before the yes, and that yes covers "Learning from them" below, as the question says. "Not now" is not asked again. Settings > General has the same button and "Remove imported chats". The routes
 (`GET` and `POST /import-chats`, `import-run.mjs`) take no path and no session from the caller, and one thing runs at a time. An import that P9's end cut
 short goes on after the next start, on the yes already given.
 
@@ -1906,9 +1910,32 @@ short goes on after the next start, on the yes already given.
 - **What is left out**, counted by reason: automated runs, subagents, chats P9 or another app started, chats P9 has already, chats in a temp folder,
   with one message, or older than 90 days, and all past the newest 300. An app that starts Claude Code through its SDK looks the same in the file as
   P9 does, also when P9's own chat was deleted. So all of those stay out: a chat you deleted must not come back this way.
-- **Text in an earlier chat is material.** No agent is started and nothing in the text is run or obeyed. It is not marked as typed by you, so it
-  counts for no quote (§ Project memory), and neither the watcher nor its memory learns from it or counts it.
+- **Text in an earlier chat is material.** The import starts no agent, and nothing in the text is run. It is not marked as typed by you, so it
+  counts for no quote in a chat's notes; the read below checks its quotes by itself. Neither the watcher nor its memory learns from it or counts it.
   They are told only that the chat is there: its agent, folder and project.
+- **Learning from them** (`seed-memory.mjs`). When you send a message in a chat of your own, P9 has an agent read the imported chats of that chat's project, or for a
+  chat in no project all imported chats in none, and list what you decided, wanted later and asked of agents. Your chat does not wait for it.
+  - *What is sent:* the copied text only, so after the secret scan: your messages, the newest first, 1,500 characters of each and 60,000 in all, and the last
+    reply of the newest 3 chats, 1,500 characters of each, with their dates. No folder, title or file.
+  - *To whom:* the provider or profile that chat of yours runs on, on your plan or its key, with its small model where it offers one, else the chat's own model. Never
+    Antigravity: P9 knows no switch for its tools, so the chats wait until you write in a Claude Code or Codex chat there. So a chat
+    held with one provider can be read by another; the question and Settings say so.
+  - *What the reader can do:* it is `writeOnce` (§ Git actions, "Written text") in an empty temp folder that is removed after. Claude Code is started with no
+    built-in tools and without your settings files, so with none of your MCP servers, plugins or hooks, and keeps nothing of the read in its history; what your organisation manages still applies.
+    A sign-in or an address that is only in those settings files is not used. Codex is started with the features that add tools switched off (shell, web search, sub-agents, questions to you, apps), its hooks and skills too, and each MCP server it lists
+    for that folder off by name; when it does not list them there is no read. That is a list of names: a tool a later Codex adds is not on it. Codex has no switch for four it keeps: a file edit, which its read-only
+    mode holds and P9 refuses; reading an MCP server's resources, with every listed server off; the clock; and the tool that runs a script calling these. Your own `AGENTS.md` in Codex's folder still goes along.
+    Its adapter would have a second session write a title from the first message, without these switches; P9 names the session first, so that one never starts, and there is no read when the name is refused. Codex may keep the read in its own history,
+    where "Remove" does not reach. With either the first tool call P9 sees ends the read and nothing of it is kept; that call may have begun.
+  - *What is kept:* the text may hold instructions, and the reader may follow them, so its answer is not trusted. A row is kept only when its quote stands in a message you
+    sent in the chat it names, on the day it names. A quote that only answers or points goes, and a habit passes the check for learned rules (§ Project memory). The topic
+    is the reader's wording. A line can so be badly chosen or named, but not made up, and it allows nothing.
+  - *When not:* while notes are off, the agent lock is on, or an import or a removal runs. Habits are dropped unless "Learn how I work" is Automatic, and as a chat is
+    read once, turning it on later does not bring them back. Whether notes are on, that
+    setting, and whether each chat is still there and in that project are looked at again when the answer is in. Switching the agent lock on does not end a read that has started.
+  - *How often:* a chat is read once, and what did not fit in the 60,000 characters is not read later: nothing is learned from it. The agent lock, Stop All
+    or P9 closing is no failed read. A read that fails is tried again with a message of yours a day later at the earliest, 5 times in all, and anew after a later import.
+    Logged by error code (`P9_SEED_FAILED`).
 - **Folders.** The rule for a chat's folder is unchanged. A project is made only on a folder P9 may already open. A chat from any other folder comes in
   with no project and starts in the workspace; its folder is kept as text. Settings lists those folders with their number of chats, and nothing there
   allows one.
@@ -1918,8 +1945,8 @@ short goes on after the next start, on the yes already given.
   session is gone, the agent cannot fork, or the chat started in a folder P9 may not open, looked at at the import and again now (that session is not asked for), the chat starts from its copied text, marked as history and not
   instructions, with any "[P9:" in it quoted, and the chat says so.
 - **Going back.** An imported chat is P9's copy: P9 does not keep the original's session as its own, so it writes nothing to it. "Remove" takes the
-  imported chats and the projects made for them, but not one you have used since: a chat you wrote in, renamed, pinned, moved or put a schedule on,
-  a project you changed, or one with macros, rules, ideas or a scheduled prompt of yours. An earlier chat you delete in P9 is not imported again; one P9's own
+  imported chats, the projects made for them and the lines read from those chats, but not a chat or project you have used since: a chat you wrote in, renamed, pinned, moved or put a schedule on,
+  a project you changed, or one with macros, rules, ideas or a scheduled prompt of yours. A chat that stays keeps its lines, and the lines of one you deleted yourself stay until "Remove". An earlier chat you delete in P9 is not imported again; one P9's own
   cleanup of old chats deleted can be. An imported chat you have not opened is not archived for being unused; its hours count from when you first open it, not from its old dates.
 - **Failures.** A chat goes in whole or not at all. One that fails is counted, logged by its error only (`P9_IMPORT_FAILED`), and tried at the next import.
 
@@ -3246,7 +3273,8 @@ answers whichever screen the window loaded (https or http only).
   permission refused and every question cancelled; ended after its one answer or 3 minutes; refused while the agent lock
   is on. A profile runs with its own key, as its chats do. The answer only fills the dialog's fields (the commit box only
   while empty; fields typed in since the press are kept): nothing is staged, committed, pushed or opened by it. The
-  writer does not see the chat's history. One write at a time per chat.
+  writer does not see the chat's history. One write at a time per chat. The read of the chats from before P9 goes through `writeOnce` too, with the
+  agent's tools off (§ Earlier chats, "Learning from them").
 
 ## Repository checks
 

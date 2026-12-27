@@ -43,7 +43,7 @@ export async function readMemory(store: LibStore, tab: "ideas" | "rules" | "deci
   const what = tab === "decisions" ? "decision" : "idea"
   return { bad: b.on ? undefined : `Keep notes for every chat is off, so no new ${what === "decision" ? "decisions" : "ideas"} come in from chats.`,
     rows: (what === "decision" ? b.decisions : b.ideas).map((x: any): Shown => ({ project: project ?? x.project ?? null, raw: { id: x.id, what, words: x.words, topic: x.topic, checked: x.checked, edited: x.edited, said: x.said, from: x.from ? [x.from] : [] },
-      line: [x.topic !== x.words && x.topic, day(x.said), !x.checked && "the agent's reading", x.edited && "edited by you"].filter(Boolean).join(" · ") })) }
+      line: [x.topic !== x.words && x.topic, day(x.said), x.seeded && "from a chat before P9", !x.checked && "the agent's reading", x.edited && "edited by you"].filter(Boolean).join(" · ") })) }
 }
 
 const LONG = { rule: 300, line: 600 } // as the daemon takes them (project-memory.mjs)

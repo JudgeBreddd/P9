@@ -1,5 +1,4 @@
 // The setup wizard's routes (/setup*, /terminal-greeting, /telemetry-tab) on the desktop app and api. Split out of server.mjs's createListener (F9) with no change in behaviour; names that stay in createListener come in through outer.
-import { OFFERED } from './import-run.mjs';
 import { parseSettings, createMission } from './mission.mjs';
 import path from 'node:path';
 import { agentDirs } from './limits.mjs';
@@ -309,10 +308,8 @@ export function setupRoutes(outer) {
   });
   // The chats from before P9 (import-run.mjs): where it stands, and { do: 'find' | 'bring' | 'remove' | 'later' } or
   // { opened: <chat> }. Finding, bringing and removing answer at once and run on; a window reads this again for the end.
-  // Not offered (OFFERED): { off: true }, and nothing can be started.
-  outer.api.get('/import-chats', (c) => c.json(OFFERED ? outer.chat.importRun.state() : { off: true }));
+  outer.api.get('/import-chats', (c) => c.json(outer.chat.importRun.state()));
   outer.api.post('/import-chats', async (c) => {
-    if (!OFFERED) return c.json({ error: 'not-found' }, 404);
     const body = await outer.json(c), keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).join() : '';
     const r = keys === 'do' ? outer.chat.importRun.act(body.do) : keys === 'opened' && typeof body.opened === 'string' ? outer.chat.importRun.opened(body.opened) : null;
     return r ? c.json(r.body, r.status) : c.json({ error: 'bad-request' }, 400);

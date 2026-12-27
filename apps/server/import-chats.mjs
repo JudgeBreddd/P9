@@ -15,8 +15,9 @@ const busy = { status: 409, error: 'import-busy' };
 
 // home: whose Claude Code and Codex folders are read. apart: P9's own folders. projectHome: where P9 keeps its projects' files.
 // leaving: the chats "Remove" is taking out now; chat.mjs reads it, so those are not kept as deleted by the user.
+// unlearn(): what the memory took from imported chats that are gone goes too.
 // stopping: P9 is shutting down, so no further chat is started on.
-export function createImportChats({ db, ledger, projects, workspace, home, apart, projectHome, leaving, folderCheck, stopping = () => false, now = Date.now, open = openOldChats }) {
+export function createImportChats({ db, ledger, projects, workspace, home, apart, projectHome, leaving, unlearn = () => {}, folderCheck, stopping = () => false, now = Date.now, open = openOldChats }) {
   const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   const add = db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project) VALUES (?, ?, ?, 'idle', ?, ?, ?)");
   const drop = db.prepare('DELETE FROM prefs WHERE key = ?');
@@ -146,6 +147,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
       leaving.delete(id);
       out[gone?.status === 200 ? 'chats' : 'kept'] += 1;
     }
+    unlearn();
     for (const { id, value } of kept('imported-project:')) {
       const { project } = await projects.get(id);
       if (!project) { drop.run('imported-project:' + id); continue; }
