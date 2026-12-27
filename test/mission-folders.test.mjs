@@ -5,7 +5,7 @@ import path from 'node:path';
 import { daemon, http, authenticated, root, remoteDaemon } from './helpers.mjs';
 import { phoneNext } from './phone-c16-helpers.mjs';
 import os from 'node:os';
-import { rootRefused } from '../apps/server/mission.mjs';
+import { driveRoot, rootRefused } from '../apps/server/mission.mjs';
 import { Client } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
 import { StdioClientTransport } from '../node_modules/.pnpm/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
 
@@ -95,6 +95,11 @@ test('folder list: workspace folders, ? patterns, refused roots and malformed it
 test('a root may be a home subfolder, never home itself', async () => {
   const home = os.homedir(), guard = { workspace: path.join(home, 'no-such-workspace'), recovery: path.join(home, 'no-such-recovery') };
   assert.deepEqual([await rootRefused(path.join(home, 'icm-logs'), guard), await rootRefused(path.join(home, '.local/state/sprint'), guard), await rootRefused(home, guard)], [false, false, true]);
+});
+
+test('a whole drive or share is told from a folder in it, by Windows\' rules and by POSIX ones', () => {
+  assert.deepEqual(['C:\\', 'D:\\', '\\\\srv\\share\\', 'D:\\work', '\\\\srv\\share\\work'].map((f) => driveRoot(f, path.win32)), [true, true, true, false, false]);
+  assert.deepEqual(['/', '/work'].map((f) => driveRoot(f, path.posix)), [true, false]);
 });
 
 // P11 (access to the machine and its files is not restricted): a space folder in _private lists and

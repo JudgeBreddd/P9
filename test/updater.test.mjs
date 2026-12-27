@@ -211,25 +211,41 @@ test('an electron-updater error with GitHub\'s 404 page logs one line, without t
 // electron-builder writes it with and electron-updater reads it with.
 test('the merged latest.yml lists both Windows installers and keeps the first one\'s top level', () => {
   const yaml = createRequire(createRequire(import.meta.url).resolve('electron-updater'))('js-yaml');
-  const latest = (arch) => yaml.dump({ version: '0.1.6', files: [{ url: `p9-event-horizon-0.1.6-windows-${arch}.exe`, sha512: arch + '-hash', size: 7 }],
-    path: `p9-event-horizon-0.1.6-windows-${arch}.exe`, sha512: arch + '-hash', releaseDate: '2026-10-24T00:00:00.000Z' }, { lineWidth: 8000, noRefs: true });
-  const merged = yaml.load(mergeLatest([latest('x64'), latest('arm64')]));
-  assert.deepEqual(merged.files.map((file) => file.url), ['p9-event-horizon-0.1.6-windows-x64.exe', 'p9-event-horizon-0.1.6-windows-arm64.exe']);
-  assert.deepEqual(merged.files.map((file) => file.sha512), ['x64-hash', 'arm64-hash']);
-  assert.equal(merged.path, 'p9-event-horizon-0.1.6-windows-x64.exe');
-  assert.equal(merged.version, '0.1.6');
+  const sha = (d) => d.repeat(86) + '==', own = (name) => `p9-event-horizon-0.1.6-${name}`;
+  const dump = (...files) => yaml.dump({ version: '0.1.6', files, path: files[0].url, sha512: files[0].sha512, releaseDate: '2026-10-24T00:00:00.000Z' }, { lineWidth: 8000, noRefs: true });
+  const latest = (arch, d) => dump({ url: own(`windows-${arch}.exe`), sha512: sha(d), size: 7 });
+  const windows = { 'windows-x64': latest('x64', '1'), 'windows-arm64': latest('arm64', '2') };
+  const text = mergeLatest('0.1.6', windows), merged = yaml.load(text);
+  assert.deepEqual(merged.files.map((file) => [file.url, file.sha512]), [[own('windows-x64.exe'), sha('1')], [own('windows-arm64.exe'), sha('2')]]);
+  assert.deepEqual([merged.version, merged.path, merged.sha512], ['0.1.6', own('windows-x64.exe'), sha('1')]);
+  // One build's file goes through as it is.
+  const linux = dump({ url: own('linux-x86_64.AppImage'), sha512: sha('3'), size: 7, blockMapSize: 9 });
+  assert.equal(mergeLatest('0.1.6', { 'linux-x64': linux }), linux);
   // A Mac's file names two: the .zip the updater takes, which is the top level's, and the .dmg.
-  const mac = (arch, chip) => yaml.dump({ version: '0.1.6', files: [{ url: `p9-event-horizon-0.1.6-mac-${arch}.zip`, sha512: arch + '-zip', size: 7 }, { url: `p9-event-horizon-0.1.6-mac-${chip}.dmg`, sha512: arch + '-dmg', size: 8 }],
-    path: `p9-event-horizon-0.1.6-mac-${arch}.zip`, sha512: arch + '-zip', releaseDate: '2026-10-24T00:00:00.000Z' }, { lineWidth: 8000, noRefs: true });
-  const both = yaml.load(mergeLatest([mac('x64', 'intel'), mac('arm64', 'apple-chip')]));
-  assert.deepEqual(both.files.map((file) => [file.url, file.sha512, file.size]), [['p9-event-horizon-0.1.6-mac-x64.zip', 'x64-zip', 7], ['p9-event-horizon-0.1.6-mac-intel.dmg', 'x64-dmg', 8],
-    ['p9-event-horizon-0.1.6-mac-arm64.zip', 'arm64-zip', 7], ['p9-event-horizon-0.1.6-mac-apple-chip.dmg', 'arm64-dmg', 8]]);
-  assert.deepEqual([both.path, both.sha512], ['p9-event-horizon-0.1.6-mac-x64.zip', 'x64-zip']);
+  const mac = (arch, chip, zip, dmg) => dump({ url: own(`mac-${arch}.zip`), sha512: sha(zip), size: 7 }, { url: own(`mac-${chip}.dmg`), sha512: sha(dmg), size: 8 });
+  const intel = mac('x64', 'intel', '4', '5'), both = yaml.load(mergeLatest('0.1.6', { 'mac-x64': intel, 'mac-arm64': mac('arm64', 'apple-chip', '6', '7') }));
+  assert.deepEqual(both.files.map((file) => [file.url, file.sha512, file.size]), [[own('mac-x64.zip'), sha('4'), 7], [own('mac-intel.dmg'), sha('5'), 8], [own('mac-arm64.zip'), sha('6'), 7], [own('mac-apple-chip.dmg'), sha('7'), 8]]);
+  assert.deepEqual([both.path, both.sha512], [own('mac-x64.zip'), sha('4')]);
   // One chip's alone: the same file, and older apps are held back; a pair is not.
-  assert.deepEqual(yaml.load(mergeLatest([mac('x64', 'intel')])), { ...yaml.load(mac('x64', 'intel')), minimumSystemVersion: '99.0.0' });
+  assert.deepEqual(yaml.load(mergeLatest('0.1.6', { 'mac-x64': intel })), { ...yaml.load(intel), minimumSystemVersion: '99.0.0' });
   assert.equal(both.minimumSystemVersion, undefined);
-  assert.throws(() => mergeLatest([latest('x64'), latest('arm64').replace('0.1.6', '0.1.5')]), /latest-yml-versions-differ/);
-  assert.throws(() => mergeLatest([latest('x64'), 'version: 0.1.6\n']), /latest-yml-unreadable/);
+
+  // Any other line, name or order stops the release: each of these is good YAML an updater would read.
+  const refused = (change) => { const bad = change(windows['windows-x64']); assert.notEqual(bad, windows['windows-x64']); yaml.load(bad);
+    assert.throws(() => mergeLatest('0.1.6', { ...windows, 'windows-x64': bad }), /update-feed-refused/, bad); };
+  const other = `url: https://example.invalid/p9-arm64.exe\n    sha512: ${sha('9')}\n    size: 7\n`;
+  refused((t) => t.replace('files:\n', `files:\n  - {url: "https://example.invalid/p9-arm64.exe", sha512: "${sha('9')}", size: 1}\n`));
+  refused((t) => t.replace('files:\n', `files:\n  - ${other}`));
+  refused((t) => t.replace('path:', `  - ${other}path:`));
+  refused((t) => t.replace('  - url: p9-', '  - url: https://example.invalid/p9-'));
+  refused((t) => t.replaceAll('windows-x64', 'windows-arm64'));
+  refused((t) => t.replace('    size: 7\n', '    size: 7\n    isAdminRightsRequired: true\n'));
+  refused((t) => t.replace(/^path: .*$/m, 'path: https://example.invalid/p9.exe'));
+  refused((t) => t.replace(/^sha512: .*$/m, `sha512: ${sha('9')}`));
+  refused((t) => t + 'stagingPercentage: 1\n');
+  refused((t) => t + '# more\n');
+  refused((t) => t.replaceAll('0.1.6', '0.1.5'));
+  refused(() => 'version: 0.1.6\n');
 });
 
 test('a candidate build takes only <package.json version>-rc.<n>', () => {
