@@ -1920,13 +1920,14 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     try {
       for (const { id, folder } of db.prepare('SELECT id, folder FROM conversations WHERE folder IS NOT NULL').iterate()) {
         if (!path.isAbsolute(folder)) continue;
+        let info;
         try {
           if (realpathSync.native(folder) !== folder) continue;
-          const info = statSync(folder, { bigint: true });
-          if (info.isDirectory()) save.run('outside:' + id, JSON.stringify({ folder, identity: String(info.dev) + ':' + String(info.ino) }));
-        } catch (error) {
-          if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+          info = statSync(folder, { bigint: true });
+        } catch {
+          continue; // A disconnected or unreadable mount must not prevent startup.
         }
+        if (info.isDirectory()) save.run('outside:' + id, JSON.stringify({ folder, identity: String(info.dev) + ':' + String(info.ino) }));
       }
       save.run('outside-chat-grants-v1', 'true');
       db.exec('COMMIT');

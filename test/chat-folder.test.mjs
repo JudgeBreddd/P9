@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, rename, rm, symlink, realpath, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from '@playwright/test';
 import { restart, stopChild, remoteDaemon, passkeyDevice, enrollDevice, ledgerPath } from './helpers.mjs';
 import { start, call, until, agent } from './delegate-helpers.mjs';
@@ -178,4 +179,28 @@ test('chat safety: a saved outside path without a grant cannot start an agent', 
   finally { db.close(); }
   const result = await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'mode', mode: 'Manual' });
   assert.equal(result.status, 409, JSON.stringify(result.body));
+});
+
+test('chat safety: an unreadable outside mount does not prevent migration or grant access', async (t) => {
+  const instance = await start(t), [outside, healthy] = await folders(instance, 'broken-mount', 'healthy-mount');
+  const broken = await blank(instance), good = await blank(instance);
+  const db = new DatabaseSync(ledgerPath(instance));
+  try {
+    const move = db.prepare('UPDATE conversations SET folder = ? WHERE id = ?');
+    move.run(outside, broken);
+    move.run(healthy, good);
+    db.prepare('DELETE FROM prefs WHERE key = ?').run('outside-chat-grants-v1');
+  } finally { db.close(); }
+  await stopChild(instance.child);
+  const preload = path.join(instance.directory, 'broken-mount.mjs');
+  await writeFile(preload, `import fs from 'node:fs';
+    const realpath = fs.realpathSync.native;
+    fs.realpathSync.native = (file, ...args) => {
+      if (file === ${JSON.stringify(outside)}) throw Object.assign(new Error('Mount is disconnected'), { code: 'ENOTCONN' });
+      return realpath(file, ...args);
+    };`);
+  const upgraded = await restart(t, { ...instance, extra: { ...instance.extra,
+    env: { ...instance.extra.env, NODE_OPTIONS: '--import=' + pathToFileURL(preload).href } } }, 'broken-mount-start');
+  assert.ok(!outsides(upgraded).includes(broken));
+  assert.ok(outsides(upgraded).includes(good));
 });
