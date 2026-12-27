@@ -454,7 +454,7 @@ async function outsideChat(laptop, folder, mode) {
 
 test('Send to remote from outside the workspace: the same folder on the remote, the chat lands there and resumes in it', { skip, timeout: 60000 }, async (t) => {
   const { laptop, server, directory, ssh, local, move } = await pair(t);
-  const outside = path.join(directory, 'experiments'), id = await outsideChat(laptop, outside, 'bypassPermissions'), userData = path.join(directory, 'user-data');
+  const outside = path.join(directory, 'experiments'), id = await outsideChat(laptop, outside, 'Bypass permissions'), userData = path.join(directory, 'user-data');
   const got = await planFolder({ local: laptop.state, host: 'test-host', folder: outside, chat: id, userData, ssh, runtime: local });
   assert.equal(got.error, undefined, JSON.stringify(got));
   assert.deepEqual(got.plan.roots, { laptop: outside, server: outside });
