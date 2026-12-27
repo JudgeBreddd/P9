@@ -127,6 +127,34 @@ test('a long run of a frequent job stays in sight: the times it skips are one ro
   assert.deepEqual([s.of(id).last.state, s.runs(id).find((r) => r.state === 'stopped')?.tail], ['stopped', 'begun']);
 });
 
+test('a run still going when its macro stops fitting keeps its Stop, and however it ends the job still waits', async (t) => {
+  const s = await setup(t), m = await s.macro({ command: 'echo begun; until [ -e go ]; do sleep 0.1; done', args: ['Source'] }), id = await s.job(m, { inputs: ['a'] });
+  await s.due(id);
+  const now = await s.macro({ command: m.command, args: ['Destination'] }, m.id);
+  assert.match(await s.due(id), /^not sent: inputs/);
+  assert.deepEqual([s.of(id).last.state, s.of(id).paused, s.of(id).script.labels], ['running', true, ['Source']]);
+  const p = await s.jobs.prepare({ project: s.project, macro: m.id, rev: now.rev, inputs: ['b'] });
+  s.schedules.save('jobs:', { id, script: p.script, paused: false });
+  assert.equal(s.of(id).last.state, 'running', 'saved again, the run is still the one shown');
+  await s.macro({ command: m.command, args: ['Else'] }, m.id);
+  assert.match(await s.due(id), /^not sent: inputs/);
+  await fsp.writeFile(path.join(s.work, 'go'), '');
+  for (let i = 0; LIVE.includes(s.of(id).last.state) || s.runs(id).some((r) => LIVE.includes(r.state)); i += 1) { assert.ok(i < 100, 'it never ended'); await s.macros.tick(); await wait(100); }
+  assert.ok(s.runs(id).some((r) => r.state === 'exited' && r.tail === 'begun'));
+  assert.deepEqual([s.of(id).paused, s.of(id).fail?.key], [true, 'inputs'], 'a run that ended well took the question away');
+});
+
+test('a run is kept with its output however many times since could not start', async (t) => {
+  const s = await setup(t), m = await s.macro({ command: 'echo begun; sleep 300' }), id = await s.job(m);
+  await s.due(id);
+  for (let i = 0; i < 25; i += 1) s.macros.jobs.note(id, s.project, m, 'schedule', 'failed', 'folder-unavailable', i);
+  assert.deepEqual([s.runs(id).length, s.of(id).last.state], [20, 'running']);
+  await wait(300);
+  assert.equal((await s.jobs.stop(id)).action, 'stopped');
+  s.macros.jobs.note(id, s.project, m, 'schedule', 'failed', 'folder-unavailable', 25);
+  assert.deepEqual([s.runs(id).length, s.runs(id).find((r) => r.state === 'stopped')?.tail], [20, 'begun']);
+});
+
 test('a stopped run has ended only once its command is gone', async (t) => {
   const s = await setup(t), m = await s.macro({ command: '#!/bin/sh\ntrap \'sleep 1.5; echo > bye; exit\' TERM\necho > up\nwhile :; do sleep 0.1; done' }), id = await s.job(m);
   const there = (f) => fsp.access(path.join(s.work, f)).then(() => true, () => false);

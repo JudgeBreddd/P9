@@ -2606,7 +2606,8 @@ stop; what differs is below (`apps/server/script-jobs.mjs`).
   that one. A hand edit of the macros file, or a macro an agent added, is neither. When a macro asks for other inputs than the
   job's were given for (another number, name or order), the job pauses until the user fills them in again, whoever changed it.
 - **Approving a change.** The job's row in the Library shows the script as it was beside the script as it is, with the inputs
-  and the time limit; a character that is not seen or that reorders its line shows as its code (`\u{202e}`). The approval names
+  and the time limit; a character that is not seen or that reorders its line shows as its code (`\u{202e}`), and
+  right-to-left letters are drawn in the order they are written. The approval names
   the `rev` that was shown; one changed again meanwhile is refused (`macro-changed`). It goes through `POST /jobs`, on
   the desktop's own sign-in or a paired phone's session, CSRF and op ledger. No agent tool reaches that route, and no
   tool gives this approval: an agent's `schedule_macro` asks the user in its chat, with the macro as it is then.
@@ -2628,7 +2629,8 @@ stop; what differs is below (`apps/server/script-jobs.mjs`).
   allow-listed environment, with none of P9's keys. It is stopped, with everything still in its process group, at its time limit (60
   minutes unless set, at most 24 hours) or by Stop; what it left running in that group is ended when it ends. A program
   that starts its own session leaves the group and is not. A stopped run counts as
-  ended only once its command is gone (it gets 5 seconds, then it is killed), so the next never works beside it. It counts toward the same limit on macros running at once.
+  ended only once its command is gone (it gets 5 seconds, then it is killed), so the next never works beside it; the one exception is
+  P9 itself restarting within those seconds. It counts toward the same limit on macros running at once.
 - **What is kept.** The newest 20 runs of each job, in P9's database: when, how it ended, the command and the last 4,000 characters of
   output. Output can hold secrets: it is shown to the user, on the desktop and a paired phone (`GET /jobs/:id/runs`), never to an agent
   tool. A failure notice carries the job's name and the reason, not the output. "Start a chat with the output" puts the

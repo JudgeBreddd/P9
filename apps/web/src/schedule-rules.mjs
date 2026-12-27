@@ -60,8 +60,8 @@ export function jobBody({ x, text = '', at, every, minutes = '', clock, start = 
     script: { project: script.project, macro: script.macro.id, rev: script.macro.rev, ...(script.macro.args?.length && { inputs: script.inputs.slice(0, script.macro.args.length) }), minutes: stop } } : { text, start: st }) } };
 }
 // Text as an approval shows it: a character that is not seen, or that reorders the line it is in, shows as its code (an
-// agent's own question does the same, macro-tools.mjs). U+FE0F stays: it only makes the emoji before it a coloured one.
-export const seen = (t) => t.replace(/(?![\t\n\ufe0f])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+// agent's own question does the same, macro-tools.mjs). U+FE0F stays right after an emoji only: there it makes that one coloured.
+export const seen = (t) => t.replace(/(?![\t\n]|(?<=\p{Extended_Pictographic})\ufe0f)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 // A macro's inputs, each with the name of what it is for. args: the macro's own list.
 export const named = (args, inputs) => (inputs ?? []).map((v, i) => { const a = args?.[i]; return seen(`${a?.label ?? a ?? 'Input ' + (i + 1)}: ${v}`); });
 // What a macro runs, as text to compare: its command, and what it asks for. lines: each with '-' (only before), '+' (only now) or ' '.

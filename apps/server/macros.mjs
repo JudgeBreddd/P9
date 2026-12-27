@@ -231,7 +231,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   let jobEnded = null; const early = []; // runs that ended before the jobs were there to hear of it (a daemon's start)
   // A job keeps its newest runs only; one still going is never dropped. A skipped time is no run: it goes with the run it waited for.
   const trim = (chat) => db.prepare(`DELETE FROM macro_runs WHERE chat = ?1 AND state NOT IN ('starting', 'running', 'ending')
-    AND rowid < (SELECT MIN(r) FROM (SELECT rowid AS r FROM macro_runs WHERE chat = ?1 AND state <> 'skipped' ORDER BY rowid DESC LIMIT ${LIMITS.jobRuns}))`).run(chat);
+    AND (ended, rowid) < (SELECT ended, rowid FROM macro_runs WHERE chat = ?1 AND state <> 'skipped' ORDER BY ended IS NULL DESC, ended DESC, rowid DESC LIMIT 1 OFFSET ${LIMITS.jobRuns - 1})`).run(chat);
   const get = (id) => db.prepare('SELECT * FROM macro_runs WHERE id = ?').get(id);
   const liveRows = () => db.prepare("SELECT * FROM macro_runs WHERE state IN ('starting', 'running', 'ending')").all();
   const view = ({ session: _, pane: __, due, until, ...run }) => ({ ...run, ...(due != null && { due }), ...(until != null && { until }) });
@@ -582,7 +582,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     stop,
     hooks,
     // Scheduled jobs (script-jobs.mjs). ended: told of every job run's end. note: a run that never started, kept in the
-    // job's list. runs: newest first, output included. last: the newest that is no skipped time. stop: its live run, if any. drop: a removed job's rows.
+    // job's list. runs: newest first, output included. last: the one still going, whatever was noted since, else the newest that is no skipped time. stop: its live run, if any. drop: a removed job's rows.
     jobs: {
       ended: (fn) => { jobEnded = fn; for (const run of early.splice(0)) fn(run); },
       note: (id, project, macro, trigger, state, why, due) => {
@@ -595,7 +595,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
         trim('job:' + id);
       },
       runs: (id) => db.prepare('SELECT * FROM macro_runs WHERE chat = ? ORDER BY started DESC, rowid DESC').all('job:' + id).map(view),
-      last: (id) => { const row = db.prepare('SELECT id, state, why, code, started, ended, due FROM macro_runs WHERE chat = ? AND state <> \'skipped\' ORDER BY started DESC, rowid DESC LIMIT 1').get('job:' + id); return row ?? null; },
+      last: (id) => { const row = db.prepare('SELECT id, state, why, code, started, ended, due FROM macro_runs WHERE chat = ? AND state <> \'skipped\' ORDER BY state IN (\'starting\', \'running\', \'ending\') DESC, started DESC, rowid DESC LIMIT 1').get('job:' + id); return row ?? null; },
       stop: async (id) => {
         const live = liveRows().find((row) => row.chat === 'job:' + id);
         return live ? stop(live.chat, live.macro, live.id) : { status: 200, run: null };

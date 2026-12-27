@@ -43,8 +43,8 @@ export function createScriptJobs({ chat, macros, schedules }) {
     : macro.rev === st.rev || (trusted && macro.by === 'user') ? null : 'macro-changed');
 
   // The values were given for the inputs the macro asked for then: renamed or in another order, each would go to the wrong one.
-  const asks = (args) => JSON.stringify((args ?? []).map((a) => a.label ?? a));
-  const misfit = (st, macro) => !!inputsError(macro, st.inputs) || asks(macro.args) !== asks(st.was.args);
+  const labels = (args) => (args ?? []).map((a) => a.label ?? a);
+  const misfit = (st, macro) => !!inputsError(macro, st.inputs) || JSON.stringify(labels(macro.args)) !== JSON.stringify(labels(st.was.args));
 
   async function find(project, id, rev) {
     const listed = await macros.list(project);
@@ -97,7 +97,10 @@ export function createScriptJobs({ chat, macros, schedules }) {
   // The end of a job's run, from macros.mjs. A Stop by the user is no failure, and says nothing of whether it works.
   macros?.jobs?.ended((run) => {
     const id = run.chat.slice(4);
-    if (!schedules().row(id)) return void macros.jobs.drop(id); // removed while its run was being stopped
+    const row = schedules().row(id), said = row?.fail && JSON.parse(row.fail);
+    if (!row) return void macros.jobs.drop(id); // removed while its run was being stopped
+    // The job began to wait for the user while this run was going: how the run ended does not answer that.
+    if (row.paused && PAUSES.includes(said?.key) && run.started <= said.at) return wake();
     if (run.state === 'exited') well(id);
     else if (run.why === 'exit') fail(id, 'exit:' + run.code, 'it ended with exit code ' + run.code + '.');
     else if (run.why === 'time') fail(id, 'time', 'it was stopped at its time limit.');
@@ -127,10 +130,11 @@ export function createScriptJobs({ chat, macros, schedules }) {
     fire: (row, byHand) => (!macros ? refuse('macros-unavailable') : byHand ? attempt(row, true) : authority.exit(() => attempt(row, false))),
     prepare,
     // A job as the lists show it: the approved text stays out (detail has it), its last run without the output.
+    // labels: what its inputs were given for, so the form does not fill them in under other names.
     listed: ({ script, ...job }) => {
       if (!script) return job;
-      const { was: _, ...rest } = script, from = script.by && chat.info(script.by);
-      return { ...job, script: { ...rest, ...(from && { byTitle: from.title }) }, last: macros?.jobs.last(job.id) ?? null };
+      const { was, ...rest } = script, from = script.by && chat.info(script.by);
+      return { ...job, script: { ...rest, ...(was.args?.length && { labels: labels(was.args) }), ...(from && { byTitle: from.title }) }, last: macros?.jobs.last(job.id) ?? null };
     },
     // Its runs, and the macro as approved beside the macro as it is now: ask names why it waits for the user's approval.
     async detail(id) {

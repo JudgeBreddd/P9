@@ -21,7 +21,7 @@ type Start = { provider: string; mode?: string; model?: string; effort?: string;
 type Common = { id: string; text: string; paused: boolean; nextRun: string; everyMinutes?: number; clock?: { time: string; days: number[] }; fail?: { key: string; at: number; words: string } }
 // A macro job: rev is the macro as it was approved; by: the chat whose agent set it up. last: its last run, without the output.
 export type Run = { id: string; state: string; why?: string | null; code?: number | null; started: number; ended?: number | null; due?: number; trigger?: string; command?: string; tail?: string | null }
-export type Script = { project: string; macro: string; rev: string; inputs?: string[]; minutes: number; approved: boolean; by?: string; byTitle?: string }
+export type Script = { project: string; macro: string; rev: string; inputs?: string[]; labels?: string[]; minutes: number; approved: boolean; by?: string; byTitle?: string }
 export type Job = Common & ({ start: Start; last?: string; script?: undefined } | { start?: undefined; last: Run | null; script: Script })
 type Opt = { value: string; name: string }
 export type JobStore = { jobs: (job?: object | string) => Promise<Answer>; projectMacros: (id: string) => Promise<{ status?: number; body?: any }>; startable: () => { id: string; name: string }[] }
@@ -31,10 +31,12 @@ const effortOf = (a: string) => ((lastPickers as Record<string, any[]>)[a] ?? []
 const defaults = (a: string) => { const m = (listMark as Record<string, any>)[a], e = effortOf(a)
   return { model: m?.model ?? "", effort: (e && m?.pickers?.[e.id]) ?? "", mode: defaultMode(a) || "" } }
 
+// Text an approval covers is drawn in the order it is written: right-to-left letters would swap two names on a line. Not inherited by a block inside.
+export const ORDER = "[direction:ltr] [unicode-bidi:bidi-override]"
 // Why a script that runs other files is named in the form and where it is approved: P9 compares only the macro.
 export function OutsideNote({ command }: { command: string }) {
   const files = outsideFiles(command)
-  return files.length ? <span role="note" data-slot="outside-files" className="text-xs text-muted-foreground wrap-anywhere">Runs files outside this macro: {seen(files.join(", "))}. P9 can't tell when those change.</span> : null
+  return files.length ? <span role="note" data-slot="outside-files" className="text-xs text-muted-foreground wrap-anywhere">Runs files outside this macro: <span className={ORDER}>{seen(files.join(", "))}</span>. P9 can't tell when those change.</span> : null
 }
 
 // projects: those a job can be set in, each with the store of its machine; project: the one a new job starts on; macro: the
@@ -59,7 +61,7 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
   const [want, setWant] = React.useState(job?.script?.macro ?? macro ?? "")
   const [read, setRead] = React.useState<{ of: string; macros?: Macro[]; bad?: string } | null>(null)
   const [stop, setStop] = React.useState(String(job?.script?.minutes ?? STOP_AFTER))
-  const [typed, setTyped] = React.useState<{ of: string; vals: string[] }>({ of: job?.script?.macro ?? "", vals: job?.script?.inputs ?? [] })
+  const [typed, setTyped] = React.useState<{ of: string; asks: string; vals: string[] }>({ of: job?.script?.macro ?? "", asks: JSON.stringify(job?.script?.labels ?? []), vals: job?.script?.inputs ?? [] })
   React.useEffect(() => {
     if (!runs || !store || !proj) return
     let on = true
@@ -67,8 +69,10 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
     return () => { on = false }
   }, [runs, proj]) // eslint-disable-line react-hooks/exhaustive-deps
   const list = read?.of === proj ? read.macros : undefined, picked = list?.find((m) => m.id === want), args = (picked?.args ?? []) as MacroArg[]
+  // Values given for other inputs (renamed, or in another order) are not filled in under these.
+  const asks = JSON.stringify(args.map((a) => (typeof a === "string" ? a : a.label))), given = typed.of === want && typed.asks === asks ? typed.vals : []
   // A choice starts on its first; one kept from before that the macro no longer offers does too.
-  const vals = args.map((a, i) => { const v = typed.of === want ? typed.vals[i] ?? "" : ""; return typeof a === "string" || a.choices.includes(v) ? v : a.choices[0] ?? "" })
+  const vals = args.map((a, i) => { const v = given[i] ?? ""; return typeof a === "string" || a.choices.includes(v) ? v : a.choices[0] ?? "" })
   const off = !projects.length ? (runs ? "Add a project first: a macro belongs to one." : "Add a project first: each run starts its chat in one.") : !runs && !agents.length ? "No agent can start a chat here." : ""
   const submit = async () => {
     if (busy || off) return
@@ -115,11 +119,11 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
                     : <span className="text-xs text-muted-foreground">{read?.of !== proj ? "Reading…" : read.bad ?? "No command macros in this project yet. Add one first."}</span>}
                 </div>
                 {picked && <>
-                  <pre tabIndex={0} aria-label="The script it runs" data-slot="job-script" className="max-h-40 overflow-auto rounded-md border border-border p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{seen(picked.command ?? "")}</pre>
+                  <pre tabIndex={0} aria-label="The script it runs" data-slot="job-script" className={"max-h-40 overflow-auto rounded-md border border-border p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere " + ORDER}>{seen(picked.command ?? "")}</pre>
                   <OutsideNote command={picked.command ?? ""} />
                   {job?.script && (job.script.rev !== picked.rev || !job.script.approved) && <span role="note" className="text-xs text-destructive">Not the script you last approved. Saving approves it as shown here.</span>}
                   {!!args.length && <span className="text-sm text-muted-foreground">This macro asks for</span>}
-                  <ArgFields args={args} vals={vals} set={(i, v) => { setErr(""); setTyped({ of: want, vals: vals.map((was, j) => (j === i ? v : was)) }) }} />
+                  <ArgFields args={args} vals={vals} set={(i, v) => { setErr(""); setTyped({ of: want, asks, vals: vals.map((was, j) => (j === i ? v : was)) }) }} />
                 </>}
               </>}
               <div className="flex flex-col gap-1 text-sm"><span>Repeats</span>

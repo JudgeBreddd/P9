@@ -35,6 +35,7 @@ test('the files a macro names outside itself', () => {
 
 test('what the Library says of a job: hidden characters as codes, inputs by name, skipped times counted; a finished once job given a time runs', () => {
   assert.equal(seen('a\u202eb\u200bc\u3164\r\n\té 日本 ⚠️'), 'a\\u{202e}b\\u{200b}c\\u{3164}\\u{d}\n\té 日本 ⚠️');
+  assert.equal(seen('bash a.sh\ufe0f ⚠️\ufe0f'), 'bash a.sh\\u{fe0f} ⚠️\\u{fe0f}', 'only right after an emoji');
   assert.deepEqual(named(['Folder', { label: 'Keep', choices: ['x'] }], ['/w\u202e', 'x']), ['Folder: /w\\u{202e}', 'Keep: x']);
   assert.deepEqual([null, 1, 3].map((code) => wentHow({ state: 'skipped', code })), ['Skipped: the run before was still going', 'Skipped: the run before was still going', 'Skipped 3 times: the run before was still going']);
   const x = { id: 'j', paused: true, nextRun: soon(-3600), last: { state: 'exited' }, script: {} }, script = { project: 'p', macro: { id: 'm', rev: 'r' }, inputs: [], minutes: '60' };

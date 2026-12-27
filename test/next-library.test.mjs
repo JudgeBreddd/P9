@@ -287,7 +287,7 @@ const scripted = () => {
   const bad = ran(0, { state: 'failed', code: 2, tail: 'Traceback:\n```\nno such bed' });
   w.jobs.push(
     { id: NIGHTLY, text: 'Count the beds', paused: false, nextRun: new Date(nextClock(WEEKDAYS, Date.now())).toISOString(), clock: WEEKDAYS, script: script(WATER), last: bad, fail: { key: 'exit:2', at: 5, words: 'it ended with exit code 2.' } },
-    { id: EDITED, text: 'Tidy the shed', paused: true, nextRun: soon(6), everyMinutes: 90, script: script(ASKS, { inputs: ['/w', 'a week'], by: CHAT, byTitle: 'Plant the beds' }), last: ran(1), fail: { key: 'macro-changed', at: 6, words: 'macro changed. Review it to resume.' } },
+    { id: EDITED, text: 'Tidy the shed', paused: true, nextRun: soon(6), everyMinutes: 90, script: script(ASKS, { inputs: ['/w', 'a week'], labels: ['Folder', 'Keep'], by: CHAT, byTitle: 'Plant the beds' }), last: ran(1), fail: { key: 'macro-changed', at: 6, words: 'macro changed. Review it to resume.' } },
     { id: GOING, text: 'Long soak', paused: false, nextRun: soon(7), everyMinutes: 60, script: script(WATER), last: ran(0, { state: 'running', why: null, code: null, ended: null, tail: null }) });
   w.detail = {
     [NIGHTLY]: { runs: [bad, ran(1), ran(2, { state: 'skipped', why: 'still-running', tail: null }), ran(3, { due: Date.now() - 4 * 86400_000 })], was: { name: 'Count the beds', command: 'python3 count.py' }, now: { name: 'Count the beds', command: 'python3 count.py', rev: 'r1' } },
@@ -298,6 +298,7 @@ const scripted = () => {
 
 for (const phone of [false, true]) test(`/next Library: a macro job shows its runs, stops, and one whose macro changed is approved on what is shown, by ${phone ? 'touch' : 'mouse'}`, { timeout: 120000 }, async (t) => {
   const w = scripted(); w.health = { ['job:' + NIGHTLY]: { at: 5, kind: 'Scheduled job', level: 'bad', txt: '"Count the beds": it ended with exit code 2.' } };
+  const tidy = w.jobs.find((x) => x.id === EDITED); tidy.last = ran(0, { state: 'running', why: null, code: null, ended: null, tail: null }); w.detail[EDITED].runs.unshift(tidy.last);
   const o = await open(t, { w, phone }), { page, press, tab, row, lib, opener } = o, opened = lib.locator('[data-slot="library-open"]');
   const toggle = (name) => press(row(name).getByRole('button').first());
   // The failure is said once on this device: not again after a reload.
@@ -329,6 +330,10 @@ for (const phone of [false, true]) test(`/next Library: a macro job shows its ru
   assert.equal(await page.getByRole('button', { name: 'Stop: Count the beds', exact: true }).count(), 0);
   await press(page.getByRole('button', { name: 'Stop: Long soak', exact: true })); await row('Long soak').getByText(/Stopped by you/).waitFor();
 
+  // One that waits while its run is still going has both: Stop, and Review.
+  await page.getByRole('button', { name: 'Review: Tidy the shed', exact: true }).waitFor();
+  await press(page.getByRole('button', { name: 'Stop: Tidy the shed', exact: true })); await page.getByRole('button', { name: 'Stop: Tidy the shed', exact: true }).waitFor({ state: 'detached' });
+
   // Changed since it was approved: no plain Resume or Run now; Review opens it, and the approval names the script that was shown.
   for (const none of ['Resume', 'Run now']) assert.equal(await page.getByRole('button', { name: none + ': Tidy the shed', exact: true }).count(), 0, none);
   await row('Tidy the shed').getByText(/^Macro changed\. Review it to resume\./).first().waitFor();
@@ -338,6 +343,12 @@ for (const phone of [false, true]) test(`/next Library: a macro job shows its ru
   assert.deepEqual(await okay.locator('[data-line]').evaluateAll((all) => all.map((x) => x.textContent)), ['  cd shed', '− ls', '+ bash $HOME/bin/tidy.sh # \\u{202e}ko', '  echo done', '   ', '  Asks for: Folder; Keep']);
   assert.deepEqual(await okay.locator('[data-slot="job-with"] > span').allTextContents(), ['Folder: /w', 'Keep: a week', 'Stops after 60 min']);
   await okay.locator('[data-slot="outside-files"]').getByText(/\$HOME\/bin\/tidy\.sh/).waitFor();
+  // Two Hebrew names on a line are drawn in the order they are written, in the script and in the inputs.
+  assert.deepEqual(await okay.locator('[data-line], [data-slot="job-with"] > span').evaluateAll((all) => [...new Set(all.slice(0, -1).map((el) => {
+    const own = el; el = own.parentNode.appendChild(own.cloneNode()); el.textContent = '\u05d0\u05d1 \u05d2\u05d3';
+    const x = (i) => { const r = document.createRange(); r.setStart(el.firstChild, i); r.setEnd(el.firstChild, i + 1); return r.getBoundingClientRect().left; }, right = x(0) < x(1) && x(1) < x(3);
+    el.remove(); return right;
+  }))]), [true]);
   await okay.scrollIntoViewIfNeeded(); await o.fits(); await o.shot('review'); w.asked.length = 0;
   w.detail[EDITED] = { ...w.detail[EDITED], was: w.detail[EDITED].now, ask: undefined };
   assert.equal(await opened.getByText(/^Macro changed/).count(), 0, 'the opened row says it twice');
@@ -379,6 +390,13 @@ for (const phone of [false, true]) test(`/next Library: a command macro is put o
   await form.getByText(/Not the script you last approved/).waitFor(); await form.getByText('ls # \\u{202e}ko', { exact: true }).waitFor(); assert.equal(await form.getByRole('button', { name: 'Send a prompt' }).count(), 0);
   assert.equal(await form.locator('input[name="i0"]').inputValue(), '/w'); await press(form.getByRole('button', { name: 'Save and resume' })); await form.waitFor({ state: 'detached' });
   assert.deepEqual(saved(), { id: EDITED, every: 90, paused: false, script: { project: GARDEN, macro: ASKS, rev: 'r2', inputs: ['/w', 'a week'], minutes: 60 } });
+
+  // Inputs in another order since: the old values are not filled in under the new names.
+  Object.assign(w.macros[GARDEN].find((m) => m.id === ASKS), { rev: 'r3', args: ['Copy to', 'Folder'] });
+  await press(page.locator('button:visible[aria-label="Edit: Tidy the shed"]')); await form.locator('input[name="i1"]').waitFor();
+  assert.deepEqual([await form.locator('input[name="i0"]').inputValue(), await form.locator('input[name="i1"]').inputValue()], ['', '']);
+  await form.locator('input[name="i1"]').fill('/w'); assert.equal(await form.locator('input[name="i1"]').inputValue(), '/w');
+  await press(form.getByRole('button', { name: 'Cancel' })); await form.waitFor({ state: 'detached' });
 
   // A failure's button fills a new chat's message box in its project, and sends nothing.
   if (!phone || !(await row('Count the beds').locator('[data-slot="library-open"]').count())) await press(row('Count the beds').getByRole('button').first());
