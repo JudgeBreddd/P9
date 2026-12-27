@@ -64,11 +64,11 @@ import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
 import { MacroCard, type MacroItem } from "@/components/ui/macro-card"
 import {
-  ModelMenu,
   type ModelAgent,
   type ModelConfig,
   type ModelOption,
 } from "@/components/ui/model-menu"
+import { ChatModelMenu } from "./chat-model-menu"
 import { Panel, PanelRow } from "@/components/ui/panel"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ProjectIcon } from "./project-icon"
@@ -4180,14 +4180,14 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 className="border border-transparent focus-within:border-ring/50"
                 trailing={
                   <>
-                  <ModelMenu
+                  <ChatModelMenu
                     agents={snap.agents as ModelAgent[]}
                     models={snap.models as ModelOption[]}
                     config={snap.modelConfig as ModelConfig}
                     onChange={(patch) => store.setModelConfig(patch)}
                     onToggleFavorite={(id) => store.toggleFavoriteModel(id)}
                     className="min-w-0 shrink" // a long model name cuts short instead of wrapping the row on a phone
-                    {...(snap as { modelMenu?: Partial<React.ComponentProps<typeof ModelMenu>> }).modelMenu}
+                    {...(snap as { modelMenu?: Partial<React.ComponentProps<typeof ChatModelMenu>> }).modelMenu}
                   />
                   {/* The paperclip sits by the send mark. */}
                   <Button
