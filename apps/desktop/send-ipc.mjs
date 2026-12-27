@@ -115,7 +115,7 @@ export function sendIpc(outer) {
     try {
       if (action === 'plan') {
         const confirmFolders = async (local, remote, to) => {
-          const transfer = local.folder + ' on ' + local.machine + '\n' + (remote ? remote.folder + ' on ' + remote.machine : (to || 'Workspace') + ' on ' + outer.serverLast)
+          const transfer = 'From: ' + local.folder + ' on ' + local.machine + '\nTo: ' + (remote ? remote.folder + ' on ' + remote.machine : (to || 'Workspace') + ' on ' + outer.serverLast)
             + '\n\nP9 can copy files between these folders.' + (c ? ' The chat will open in the destination folder.' : '');
           for (const [side, target] of [['source', local], ['destination', remote]]) {
             if (!target?.wide) continue;

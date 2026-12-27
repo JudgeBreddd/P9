@@ -5025,7 +5025,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await page.evaluate(() => window.__done({ sent: 2, received: 1, deletedOnServer: 1, deletedHere: 0, kept: 1 }));
   await ask.getByText('Sent', { exact: true }).waitFor();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-protected-done ' + (await page.screenshot({ animations: 'disabled' })).toString('base64'));
-  assert.ok(await ask.getByText('2 protected files skipped, 1 file could not be compared, 2 sent, 1 taken from the remote, 1 deleted on the remote, 1 old copy kept in recovery.', { exact: true }).isVisible());
+  assert.ok(await ask.getByText('2 sent, 2 protected files skipped, 1 file could not be compared, 1 taken from the remote, 1 deleted on the remote, 1 old copy kept in recovery.', { exact: true }).isVisible());
   await page.waitForFunction(n => window.__calls.filter(c => c[0] === 'mission' && c[1] === 'list').length > n, reads);
   assert.equal(await btn.isDisabled(), false);
   await ask.getByRole('button', { name: 'Close' }).click();

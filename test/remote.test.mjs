@@ -1606,6 +1606,7 @@ test('Send to remote from outside the workspace in the window: Bypass uses the s
   assert.equal(wide.defaultId, 0);
   assert.equal(wide.cancelId, 0);
   assert.match(wide.detail, /The agent works in this whole drive[\s\S]*keys and saved logins/);
+  assert.ok(wide.detail.includes('From: ' + outside + ' on ') && wide.detail.includes('\nTo: / on '), wide.detail);
   const wideShot = await app.evaluate(() => globalThis.wideShot);
   if (wideShot) console.log('P9_SHOT o787-native-transfer-wide-dark ' + wideShot);
   const landing = path.join(server.directory, 'landing');
@@ -1620,7 +1621,7 @@ test('Send to remote from outside the workspace in the window: Bypass uses the s
   assert.equal((await listed(server, id)).folder, landing);
   const confirmed = await approvals();
   assert.equal(confirmed.length, 1);
-  assert.ok(confirmed[0].includes(outside) && confirmed[0].includes(landing), confirmed[0]);
+  assert.ok(confirmed[0].startsWith('From: ' + outside + ' on ') && confirmed[0].includes('\nTo: ' + landing + ' on '), confirmed[0]);
   assert.equal(await readFile(path.join(landing, 'notes.md'), 'utf8'), await readFile(path.join(outside, 'notes.md'), 'utf8'));
   console.log('PASS outside window: the picked folder got the files and the chat');
 });
