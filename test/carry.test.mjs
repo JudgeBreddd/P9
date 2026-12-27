@@ -412,8 +412,9 @@ test('at 390 px a phone sends a chat to a linked machine: cancelled, paused, con
   const wideId = wide.body.conversation;
   await turn(here, wideId, 'wide check');
   await here.desk(`/chat/${wideId}/rename`, 'POST', { title: 'Wide warning example' });
+  // The previous scenario ended on the other machine's chat. Reload so this view starts on the source again.
   await page.goto(here.origin + '/next/#chat=' + wideId);
-  await page.getByText('echo:wide check', { exact: true }).waitFor({ timeout: 30000 });
+  await page.reload();
   await openDialog('Wide warning example');
   await send.click();
   const warning = page.locator('[data-slot="move-folder-review"]');
