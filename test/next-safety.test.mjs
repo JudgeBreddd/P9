@@ -1,10 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { remoteDaemon } from './helpers.mjs';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { ledgerPath, remoteDaemon } from './helpers.mjs';
+import { openLedger } from '../apps/server/ledger.mjs';
 import { openDist } from './next-live-shared.mjs';
 import { phonePage, setup, shot } from './next-phone-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { AGENT_IDS } from '../apps/server/agents.mjs';
+
+async function previousInstall(paths) {
+  const configured = await setup(paths), file = ledgerPath(paths);
+  await mkdir(path.dirname(file), { recursive: true });
+  const ledger = openLedger(file);
+  try {
+    ledger.db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder) VALUES (?, 'claude', 'Previous chat', 'stopped', 1, '')").run(randomUUID());
+  } finally { ledger.db.close(); }
+  return configured;
+}
+
+test('a fresh installation never shows the chat safety update note', async (t) => {
+  const instance = await remoteDaemon(t, { setup });
+  assert.equal((await instance.desk('/chat-safety')).body.notice, false);
+  assert.equal((await instance.desk('/chat', 'POST', { provider: 'claude' })).status, 201);
+  assert.equal((await instance.desk('/chat-safety')).body.notice, false);
+});
 
 const timeout = 20000;
 const slot = (page, name) => page.locator('[data-slot="' + name + '"]');
@@ -59,7 +80,7 @@ async function wideWarning(picker, agent) {
 }
 
 test('desktop safety update, Settings and wide chat folder confirmation', { timeout: 120000 }, async (t) => {
-  const instance = await remoteDaemon(t, { setup });
+  const instance = await remoteDaemon(t, { setup: previousInstall });
   const created = await instance.desk('/chat', 'POST', { provider: 'claude', title: 'Workspace chat' });
   assert.equal(created.status, 201, created.text);
   const preview = await instance.desk('/chat-folder', 'POST', { chat: created.body.conversation, path: '/', use: 'work', check: true });
@@ -120,7 +141,7 @@ test('desktop safety update, Settings and wide chat folder confirmation', { time
 });
 
 test('phone safety update, Settings and wide Files folder confirmation', { timeout: 120000 }, async (t) => {
-  const instance = await remoteDaemon(t, { setup });
+  const instance = await remoteDaemon(t, { setup: previousInstall });
   const created = await instance.desk('/chat', 'POST', { provider: 'claude', title: 'Workspace chat' });
   assert.equal(created.status, 201, created.text);
   const sent = await instance.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'Check the project', mode: 'Manual' });

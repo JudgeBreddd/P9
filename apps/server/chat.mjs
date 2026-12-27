@@ -403,6 +403,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const holderArgv = holders.enabled ? holders.argv : null;
   const KEPT = KEPT_KEYS;
   const db = ledger.db;
+  db.prepare("INSERT OR IGNORE INTO prefs (key, value) VALUES ('chat-safety', ?)").run(JSON.stringify({
+    keepAsking: false,
+    notice: Boolean(db.prepare('SELECT 1 FROM conversations LIMIT 1').get()),
+  }));
   const live = new Map(); // conversation -> { proc, agent, sessionId, exited, turn, pending: Map }
   // A live chat's systemd scope unit, or null. A shared scope counts only while one chat uses it, so a read is never another chat's.
   const scopeUnit = (s) => (s?.shared && s.shared.users.size !== 1 ? null : s?.proc.unit) ?? null;
@@ -2092,7 +2096,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // widen it (a read-only prompt needs read-only, as the lock does; Accept edits may go in Manual, a lower tier, never in
   // Auto). A mode P9 does not know has no tier and is refused. 'unconfirmed'. null: go.
   const tierOf = (provider, value) => TIER[provider]?.[Object.keys(MODES[provider] ?? {}).find((k) => MODES[provider][k] === value)];
-  const safetyState = () => keptPref('chat-safety') ?? { keepAsking: false, notice: true };
+  const safetyState = () => keptPref('chat-safety') ?? { keepAsking: false, notice: false };
   const ownMode = (id) => {
     const provider = row(id)?.provider, session = live.get(id);
     const value = session?.ready ? session.preLockMode ?? session.back ?? session.mode : MODES[provider]?.[lastMode(id)];
