@@ -780,7 +780,6 @@ test('Handover: a switched linked worker gets its first prompt before a steer du
         checking.resolve();
         await release.promise;
       }
-      if (result.body?.origin) delete result.body.origin; // keep the proxy in place during peer sync
       response.writeHead(result.status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(result.body));
     } catch {
@@ -791,7 +790,8 @@ test('Handover: a switched linked worker gets its first prompt before a steer du
   t.after(() => { release.resolve(); proxy.closeAllConnections(); proxy.close(); });
   const db = new DatabaseSync(ledgerPath(worker), { timeout: 5000 });
   try {
-    db.prepare("UPDATE machine_links SET origin = ? WHERE state = 'active'").run(`http://alpha.p9.localhost:${proxy.address().port}`);
+    // A separate hostname keeps either peer’s periodic sync from replacing the proxy with the parent’s real address.
+    db.prepare("UPDATE machine_links SET origin = ? WHERE state = 'active'").run(`http://handover.p9.localhost:${proxy.address().port}`);
   } finally { db.close(); }
 
   await send(worker, id, 'message one');
