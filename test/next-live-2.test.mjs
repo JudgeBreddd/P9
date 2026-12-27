@@ -126,7 +126,7 @@ test('live store: an empty chat outside a project starts again in a picked folde
     { id: S, provider: 'codex', title: 'Started', folder: '/w', created: T0, used: T0, state: 'idle' }];
   const b = swapBridge({ list, codexAlso: [{ value: 'n', name: 'N' }], history: [ev(1, S, 'user', { text: 'hi' }), ev(2, S, 'turn-end', { stopReason: 'end_turn' })] });
   const answers = [null, undefined, { remote: true }, '/w', { remote: true }]; let asked = 0;
-  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, undefined, async () => (asked++, answers.shift())).start();
+  const store = createLiveStore(createSeededFakeStore(), b.bridge, 5000, undefined, undefined, async (...a) => (assert.deepEqual(a, ['chat']), asked++, answers.shift())).start();
   const onServer = [undefined, '/elsewhere']; let serverAsked = 0;
   const off = store.onPickRemote(async () => (serverAsked++, onServer.shift()));
   t.after(() => { off(); store.stop(); b.push(); });
@@ -134,7 +134,7 @@ test('live store: an empty chat outside a project starts again in a picked folde
   await until(store, s => s.activeChatId === E && chat(E).loading === false);
   assert.equal(chat(E).folderPick, true);
   await store.pickFolder(E);
-  assert.match(chat(E).pickNote, /Choose a folder inside the workspace/, 'refused by the window: its words');
+  assert.match(chat(E).pickNote, /P9 cannot start a chat in that folder/, 'refused by the window: its words');
   await store.pickFolder(E);
   assert.ok(!/Choose a folder/.test(chat(E).pickNote ?? ''), 'a cancelled pick clears the last refusal');
   await store.pickFolder(E);

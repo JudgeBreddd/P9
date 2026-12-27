@@ -316,7 +316,7 @@ test('an empty chat\'s folder pick and a pick that changes nothing: said or left
   assert.match(note(), /could not be replaced/, 'the code cannot be read: said, whatever the picker answered');
   fail = false; await new Promise(r => setTimeout(r, 3100));
   await store.pickFolder(E);
-  assert.match(note(), /Choose a folder inside the workspace/, 'a folder the window refuses');
+  assert.match(note(), /P9 cannot start a chat in that folder/, 'a folder the window refuses');
   folder = '/w'; await store.pickFolder(E);
   assert.equal(note(), '', 'the same folder: nothing to do, and the last words are gone');
   // A model row of an agent the daemon does not list: with the code read, the change-over starts, finds nothing to
@@ -327,7 +327,7 @@ test('an empty chat\'s folder pick and a pick that changes nothing: said or left
   assert.deepEqual(b.calls.filter(([a]) => a === 'create' || a === 'deleteChat'), [], 'nothing was made or deleted');
   folder = '/w/other'; await store.pickFolder(E);
   await until(store, s => s.activeChatId === N0 && !s.chats.some(c => c.id === E));
-  assert.deepEqual(b.calls.filter(([a]) => a === 'create').map(([, x]) => [x.provider, x.folder]), [['codex', '/w/other']], 'the chat is made again in the picked folder, the one pick after the empty one');
+  assert.deepEqual(b.calls.filter(([a]) => a === 'create').map(([, x]) => [x.provider, x.folder, x.replaces]), [['codex', '/w/other', E]], 'the chat is made again in the picked folder, the one pick after the empty one');
 });
 
 // The agent hears of a mode pick only with the next message, so the switch itself says what the Mode menu shows.

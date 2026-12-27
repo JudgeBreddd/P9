@@ -144,6 +144,28 @@ test('U2: Trust this folder? with Don\'t ask again, only in Unrestricted mode', 
   console.log('PASS U2: Trust this folder? with Don\'t ask again in the mode, the old confirm without it; U4 picker gated the same way');
 });
 
+// With both restrictions on, a chat's folder outside the workspace is asked about once, after the daemon said P9 could use it.
+test('a chat\'s folder outside the workspace: refused before the question, asked, Cancel changes nothing, the yes goes to the daemon', { timeout: 10000 }, async () => {
+  const go = async ({ found = { status: 200, body: { folder: '/x' } }, set = found, response = 1, loose = false, setup = false } = {}) => {
+    const calls = [];
+    const o = { failedReply, request: async (method, path, body) => { calls.push([method, path, body]); const r = body.check ? found : set; if (r instanceof Error) throw r; return r; }, ask: async options => (calls.push(['ask', options]), { response }) };
+    return { got: await folder.chatFolder('/w', '/x', '/', setup, async () => loose, real => folder.allowFolder(o, real)), calls };
+  };
+  const check = ['POST', '/chat-folder', { path: '/x', check: true }], refused = { status: 403, body: { error: 'root-refused' } };
+  let r = await go();
+  assert.equal(r.got, '/x');
+  assert.deepEqual(r.calls.map(c => c[0] === 'ask' ? 'ask' : c), [check, 'ask', ['POST', '/chat-folder', { path: '/x' }]]);
+  const q = r.calls[1][1];
+  assert.deepEqual([q.buttons, q.defaultId, q.cancelId], [['Cancel', 'Use this folder'], 0, 0], 'Enter and Escape are Cancel');
+  assert.match(q.message, /\/x/); assert.match(q.detail, /outside the workspace/);
+  r = await go({ response: 0 });
+  assert.equal(r.got, undefined, 'Cancel is a cancelled pick, not a refusal'); assert.equal(r.calls.length, 2, 'nothing set');
+  for (const found of [refused, new Error('down')]) { r = await go({ found }); assert.equal(r.got, null); assert.deepEqual(r.calls, [check], 'no question for a folder P9 may not use'); }
+  assert.equal((await go({ set: refused })).got, null, 'refused between the question and the yes');
+  r = await go({ loose: true }); assert.deepEqual([r.got, r.calls], ['/x', []], 'Unrestricted mode asks nothing');
+  r = await go({ setup: true }); assert.deepEqual([r.got, r.calls], [null, []], 'Setup\'s picks stay inside');
+});
+
 // The project menu's Open in Dev Focus: a given folder in place of the picker or the typed path, with every other check the same;
 // the folder already open opens nothing again.
 test('Open in Dev Focus from the project menu: the chat\'s folder, no picker, the same checks', { timeout: 10000 }, async () => {

@@ -215,7 +215,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   // Unrestricted mode (v0.1.6 U1): chat is made on the next line; Mission asks only at request time.
   const loose = () => chat.loose();
   let mission = createMission({ workspace, recovery, settings, instance, lifecycle, allowed, drafts, lastRuns, loose, configReadOnly: (file) => readOnly(file) });
-  const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership });
+  const chat = createChat({ ledger, workspace, adapterOverride, share, instance, lifecycle, socketPath: credentials?.socketPath, state, ownership, recovery });
   const autoArchive = () => archiveUnused({ chat, db: ledger.db }); // O302
   const deleteArchived = () => deleteOld({ chat, ledger }).catch(() => []); // the next daily run tries again
   const idleStop = (only) => stopUnused({ chat, db: ledger.db, only, kept: (id) => mcp.ownerAsks?.warm.kept(id) }); // the idle-chats stop
@@ -1215,6 +1215,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     devRoot = target.root;
     return c.json({ root: devRoot });
   });
+  // The user's yes to one folder outside the workspace for one new chat (threat model row 24): desktop-only, as /dev/root is.
+  // Main sends it after the system dialog and its own question; check: true only answers whether P9 could use the folder.
+  app.post('/chat-folder', async (c) => reply(c, await chat.allowFolder(await json(c))));
   // Server mode's Dev Focus (threat model row 50): the desktop asks the server's daemon for its editor, which listens on
   // editor.sock (0600) in the state folder; the tunnel's second forward carries it. Same answer as the desktop's own start:
   // the token, the release and the data folder; a failure names the cause as Dev Focus's page does, and whether Install can fix it.

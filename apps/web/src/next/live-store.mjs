@@ -1745,7 +1745,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     async pickFolder(id) {
       const s = chats.get(id); if (!s || s.project || !fresh(s)) return;
       if (s.swapNote) { s.swapNote = null; emit(); } // a new pick clears the last one's words
-      const picked = await this.pickDir();
+      const picked = await this.pickDir(undefined, undefined, 'chat');
       if (picked === undefined) return;
       // What the pick comes to (refused, the same folder, a message sent meanwhile, a new chat there) loads with the switch.
       if (!sw) await needSw();
