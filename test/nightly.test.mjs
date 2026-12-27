@@ -64,18 +64,18 @@ test('refuses when main is red, its head is untested or still testing, or main i
   assert.throws(() => nextNightly({ version: '0.1.9-beta.22', head: 'main', tests: green, full, tags, released: [] }), /bad-input/);
 });
 
-test('the gate step fails when main\'s Tests keep new code back, and ends green when there is nothing to build', async () => {
+test('the gate step fails when main\'s Tests or its version keep new code back, and ends green when there is nothing to build', async () => {
   // The workflow's own lines, from the decision to the end of the step, with the facts the lines above them read.
   const yaml = await readFile(path.join(root, '.github/workflows/nightly.yaml'), 'utf8');
   const [block] = runBlocks(yaml, 'nightly.mjs next ');
   const end = block.slice(block.indexOf('node scripts/nightly.mjs next ')).replaceAll('out.txt', '"$DIR/out.txt"');
   const core = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version.replace(/-.*$/, '');
   const ran = conclusion => JSON.stringify([{ headSha: old, conclusion, event: 'schedule' }]);
-  const go = async (tests, { docs = 'false', compare = 'ahead', full = ran('success') } = {}) => {
+  const go = async (tests, { docs = 'false', compare = 'ahead', full = ran('success'), tags = '', stable = false } = {}) => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'nightly-gate-'));
     try {
       const { code = 0, stdout } = await run('bash', ['-ec', end], { cwd: root, env: { ...process.env, DIR: dir, GITHUB_OUTPUT: path.join(dir, 'output'), GITHUB_ENV: path.join(dir, 'env'),
-        HEAD_SHA: head, tests: JSON.stringify(tests), docs, tags: '', releases: `[{"tagName":"v${core}-beta.21","isDraft":false}]`, compare, full, last: `v${core}-beta.21` } }).catch(error => error);
+        HEAD_SHA: head, tests: JSON.stringify(tests), docs, tags, releases: JSON.stringify([`v${core}-beta.21`, ...(stable ? [`v${core}`] : [])].map(tagName => ({ tagName, isDraft: false }))), compare, full, last: `v${core}-beta.21` } }).catch(error => error);
       return [code, /^::(\w+)::No nightly: /m.exec(stdout)?.[1] ?? null, /^go=(\w+)$/m.exec(await readFile(path.join(dir, 'output'), 'utf8'))?.[1]];
     } finally { await rm(dir, { recursive: true, force: true }); }
   };
@@ -85,7 +85,13 @@ test('the gate step fails when main\'s Tests keep new code back, and ends green 
   assert.deepEqual(await go([{ ...green, conclusion: 'failure' }]), failed, 'Tests red');
   assert.deepEqual(await go([green], { full: ran('failure') }), failed, 'the last full run red');
   assert.deepEqual(await go([green], { full: '[]' }), failed, 'no full run');
+  assert.deepEqual(await go([green], { stable: true }), failed, 'the stable version is out');
+  const usedUp = `${old}\trefs/tags/v${core}-beta.9999`;
+  assert.deepEqual(await go([green], { tags: usedUp }), failed, 'the beta numbers are used up');
   assert.deepEqual(await go([], { docs: 'true' }), nothing, 'only Markdown');
+  assert.deepEqual(await go([green], { compare: 'identical', stable: true }), nothing, 'main unchanged, though the stable version is out');
+  assert.deepEqual(await go([green], { compare: 'identical', tags: usedUp }), nothing, 'main unchanged, though the numbers are used up');
+  assert.deepEqual(await go([green], { compare: 'behind' }), nothing, 'main not ahead of the last nightly');
   assert.deepEqual(await go([green], { compare: 'identical' }), nothing, 'main unchanged');
   assert.deepEqual(await go([green], { compare: 'identical', full: ran('failure') }), nothing, 'main unchanged, though the full run is red');
   assert.deepEqual(await go([green]), [0, null, 'true'], 'a nightly to build');

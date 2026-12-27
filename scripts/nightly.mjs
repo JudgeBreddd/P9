@@ -72,7 +72,7 @@ export function publishCheck({ tag, head, released, compare = null, onMain = nul
 // ones, whose tag may not exist yet. compare: GitHub's compare status of head against the last nightly's commit
 // ('ahead', 'behind', 'identical', 'diverged'). full: main's last finished full Tests run ({ headSha, conclusion }, fullRun),
 // the only kind with the editor host, so the only one that runs the Dev Focus tests (a push run skips them). Returns { version, tag, last }
-// to cut, or { stop } with the reason; missed: true when main has code no nightly has, and its Tests kept it back (the gate then fails).
+// to cut, or { stop } with the reason; missed: true when main has code no nightly has, and it gets none until its Tests pass or its version is raised (the gate then fails).
 // A full Tests run: the scheduled one, or one run by hand on main with evidence and no files, bare or windows (test.yaml
 // names it FULL_TITLE), so a red scheduled run fixed on main is cleared by a run by hand, not the next night's.
 export const FULL_TITLE = 'Tests full';
@@ -94,13 +94,13 @@ export function nextNightly({ version = pkg.version, head, tests, docs = false, 
   if (tests.conclusion !== 'success') return missed(`main is not green: Tests ${tests.conclusion} on ${head}`);
   if (!full) return missed('main has no finished full Tests run (the scheduled one, or one run by hand with evidence and no files)');
   if (full.conclusion !== 'success') return missed(`main's last full Tests run is not green: ${full.conclusion} on ${full.headSha}`);
-  if (released.includes(`v${core}`)) return { stop: `v${core} is out, and its betas come before it: raise package.json's version` };
+  if (released.includes(`v${core}`)) return missed(`v${core} is out, and its betas come before it: raise package.json's version`);
   if (unchanged) return { stop: `main is unchanged since ${last} (${head})` };
   // A nightly never carries older code than the one before it under a higher number.
   if (last && compare !== 'ahead') return { stop: `main's head ${head} is ${compare ?? 'not compared'} against ${last}, not ahead of it` };
   const all = [...tags.keys(), ...drafts].map(name => betaN(core, name)).filter(Boolean);
   const n = Math.max(0, betaN(core, 'v' + version) ?? 0, ...all) + 1;
-  if (n > MAX_N) return { stop: `the ${core}-beta numbers are used up (${MAX_N}): raise package.json's version` };
+  if (n > MAX_N) return missed(`the ${core}-beta numbers are used up (${MAX_N}): raise package.json's version`);
   return { version: `${core}-beta.${n}`, tag: `v${core}-beta.${n}`, last };
 }
 
