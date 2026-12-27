@@ -2862,6 +2862,62 @@ test('a phone\'s /next keeps the unsent box and its file through a reload; a sen
   assert.deepEqual(errors, []);
 });
 
+// iOS Safari can drop a file input that is not in the page while its photo picker or camera is open, so the pick is lost.
+// Chromium keeps it either way, so what is checked is where the input is, not only that the file arrives.
+test('a phone\'s paperclip keeps its input in the page until the pick or the cancel, and says so when nothing could be attached', { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, 'next-paperclip');
+  const input = page.locator('body > input[type="file"]'), chips = page.locator('[data-slot="attach-chip"]'), says = page.locator('[data-slot="live-status"]');
+  const open = async () => (await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Attach file' }).first().click()]))[0];
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  let chooser = await open();
+  assert.deepEqual([await input.count(), await input.isVisible()], [1, false], 'the input is in the page, hidden, while the picker is open');
+  await chooser.setFiles({ name: 'image.png', mimeType: 'image/png', buffer: png });
+  await chips.filter({ hasText: 'image.png' }).waitFor();
+  assert.equal(await input.count(), 0, 'gone after the pick');
+  // A plain cancel: the input goes and nothing is said.
+  await open();
+  await input.evaluate((el) => el.dispatchEvent(new Event('cancel', { bubbles: true })));
+  assert.deepEqual([await input.count(), await says.count(), await chips.count()], [0, 0, 1], 'gone after a cancel, with nothing said');
+  // A browser that never says cancel: the next pick takes the old input's place.
+  await open();
+  await open();
+  assert.equal(await input.count(), 1, 'one input, however many picks were left open');
+  // A pick that hands over no file, and a picture that cannot be read, both say so.
+  await input.evaluate((el) => el.dispatchEvent(new Event('change', { bubbles: true })));
+  await says.getByText('Nothing was added: the picker handed over no file. Try again.').waitFor();
+  assert.equal(await input.count(), 0);
+  await both(page, 'phone-next-pick-empty');
+  chooser = await open();
+  await chooser.setFiles({ name: 'broken.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('not a picture') });
+  await says.getByText(/^Not attached: broken\.jpg: /).waitFor();
+  assert.equal(await chips.count(), 1);
+  // A HEIC this browser cannot read goes as a file and says why it is not a picture.
+  chooser = await open();
+  await chooser.setFiles({ name: 'IMG_1.heic', mimeType: 'image/heic', buffer: Buffer.from('heic') });
+  await says.getByText('IMG_1.heic is attached as a file, not a picture: it could not be read as a picture here.', { exact: true }).waitFor();
+  await chips.filter({ hasText: 'IMG_1.heic' }).waitFor();
+  await both(page, 'phone-next-pick-heic');
+  // Where the browser reads HEIC, as Safari does, it is sent as a picture. A slow read says it is adding, over the old message.
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Send', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[data-slot="attach-chip"]'), null, { timeout: 30000 });
+  await page.evaluate((b64) => { const real = window.createImageBitmap.bind(window); window.heics = 0; window.made = []; window.createImageBitmap = async (f, ...a) => { const heic = f.type === 'image/heic'; if (heic && !window.heics++) await new Promise((ok) => setTimeout(ok, 1500)); const bmp = await real(heic ? new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]) : f, ...a); window.made.push(bmp); return bmp; }; }, png.toString('base64'));
+  chooser = await open();
+  await chooser.setFiles({ name: 'IMG_2.heic', mimeType: 'image/heic', buffer: Buffer.from('heic') });
+  await says.getByText('Adding…', { exact: true }).waitFor();
+  await chips.filter({ hasText: 'IMG_2.jpg' }).waitFor();
+  assert.equal(await says.count(), 0, 'nothing left to say once it is attached');
+  await page.locator('[data-slot="chat-dock"] textarea').first().fill('from the camera');
+  await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByText(/^echo:from the camera\[image image\/jpeg \d+\]$/).waitFor({ timeout: 30000 });
+  // Six at once: four go in, the two over the limit are refused without being read, and no decoded photo is kept in memory.
+  await page.evaluate(() => { window.heics = 1; window.made = []; });
+  chooser = await open();
+  await chooser.setFiles([1, 2, 3, 4, 5, 6].map((n) => ({ name: `ROLL_${n}.heic`, mimeType: 'image/heic', buffer: Buffer.from('heic') })));
+  await says.getByText('Not attached: Four images a message at most. Four images a message at most.', { exact: true }).waitFor();
+  assert.deepEqual([await chips.count(), ...await page.evaluate(() => [window.heics - 1, window.made.length, window.made.filter((b) => b.width).length])], [4, 4, 8, 0], 'four read, each bitmap closed');
+  assert.deepEqual(errors, []);
+});
+
 // A page killed after a send, before storage deleted the sent box, must not bring the
 // sent words and file back (Send would send them again). Here storage never answers after the send, as on a page killed then.
 test('a phone\'s /next does not bring a sent box back when the page died before storage deleted it', { timeout: 120000 }, async (t) => {

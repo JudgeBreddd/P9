@@ -3458,8 +3458,11 @@ test('/next: the project page lists its added files, adds them from the picker o
   assert.match(await pj.getByRole('heading', { name: /Added files/ }).textContent(), /Added files\s*1/);
   // Add files: the system's picker; the file goes as base64 and the list is the daemon's answer.
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), pj.getByRole('button', { name: 'Add files' }).click()]);
+  const input = page.locator('body > input[type="file"]');
+  assert.deepEqual([await input.count(), await input.isVisible()], [1, false], 'the input is in the page, hidden, while the picker is open');
   await chooser.setFiles({ name: 'plan.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
   await page.waitForFunction(() => document.querySelectorAll('[data-slot="project-file"]').length === 2);
+  assert.equal(await input.count(), 0, 'gone after the pick');
   assert.deepEqual(await sent('addProjectFile'), [{ id: 'p1', name: 'plan.txt', data: 'aGVsbG8=' }]);
   assert.deepEqual(await rows(), ['notes.md 2 KB', 'plan.txt 5 B']);
   // A drop on the section adds too, and nothing goes to the chat's message box; a name already there says why.
@@ -3472,6 +3475,16 @@ test('/next: the project page lists its added files, adds them from the picker o
   await pj.getByText('Not added: plan.txt: a file with that name is already added.').waitFor();
   assert.deepEqual(await rows(), ['drop.md 6 B', 'notes.md 2 KB', 'plan.txt 5 B']);
   assert.equal(await page.locator('[data-slot="attach-chip"]').count(), 0, 'the drop did not attach to the chat');
+  // A file that cannot be read says so.
+  await page.evaluate(() => {
+    const lost = new File(['x'], 'lost.txt'), dt = new DataTransfer();
+    lost.arrayBuffer = () => Promise.reject(new DOMException('gone', 'NotReadableError'));
+    const e = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'dataTransfer', { value: { items: [{ kind: 'file', getAsFile: () => lost }], files: [lost] } });
+    document.querySelector('[data-slot="project-files"]').dispatchEvent(e);
+  });
+  await pj.getByText('Not added: lost.txt could not be read.').waitFor();
+  assert.deepEqual(await rows(), ['drop.md 6 B', 'notes.md 2 KB', 'plan.txt 5 B']);
   const png = await page.screenshot();
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT project-files ' + png.toString('base64'));
   // Remove: one press, the row goes.

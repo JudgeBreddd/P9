@@ -79,6 +79,8 @@ export const projectRoutes = (uuid) => {
     runSchedule: ({ schedule, ...rest }) => uuid(schedule) && only(rest) && ['POST', `/schedules/${schedule}/run`],
     // Scheduled jobs, set in no chat: no job lists them, a job's id removes it, a job's fields save it.
     jobs: ({ job, ...rest }) => only(rest) && (job === undefined ? ['GET', '/jobs'] : uuid(job) ? ['DELETE', `/jobs/${job}`] : body(job) && ['POST', '/jobs', job]),
+    // A job that runs a macro: its runs, or with stop the end of the one it has going.
+    jobRuns: ({ job, stop, ...rest }) => uuid(job) && only(rest) && (stop === undefined ? ['GET', `/jobs/${job}/runs`] : stop === true && ['POST', `/jobs/${job}/stop`]),
     // The chat's quick note: read it, or save text typed on revision rev.
     quickNote: ({ id, text, rev, ...rest }) => uuid(id) && only(rest) && (text === undefined && rev === undefined ? ['GET', `/chat/${id}/quick-note`]
       : typeof text === 'string' && Number.isSafeInteger(rev) && ['POST', `/chat/${id}/quick-note`, { text, rev }]),
