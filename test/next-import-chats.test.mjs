@@ -165,9 +165,31 @@ test('Not now, on a phone too, is asked once; nothing to bring in and the open s
   await phone.page.getByRole('button', { name: 'Open threads sidebar', exact: true }).click();
   await phone.page.getByRole('button', { name: 'Settings', exact: true }).click();
   await part(phone.page).getByRole('button', { name: 'Bring them in' }).click();
+  const approve = phone.page.locator('[data-slot="remote-folders"]');
+  await approve.getByRole('heading', { name: 'Confirm this chat’s folder' }).waitFor({ timeout: 30000 });
+  assert.equal(await approve.locator('p').innerText(), m.away);
+  await shot(phone.page, 'import-confirm-phone');
+  await approve.getByRole('button', { name: 'Cancel' }).click();
   await part(phone.page).getByText('6 chats brought in.').waitFor({ timeout: 30000 });
   await part(phone.page).getByRole('button', { name: 'Show folders' }).click();
   await part(phone.page).scrollIntoViewIfNeeded(); await shot(phone.page, 'import-settings-phone');
+});
+
+test('Settings approves an exact outside folder for the earlier chats being imported', { timeout: 180000 }, async (t) => {
+  const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home')]);
+  const { page, errors } = await desktop(browser, server, m.peer);
+  await question(page).getByRole('button', { name: 'Not now' }).click({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await part(page).getByRole('button', { name: 'Bring them in' }).click();
+  const approve = page.locator('[data-slot="remote-folders"]');
+  await approve.getByRole('heading', { name: 'Confirm this chat’s folder' }).waitFor({ timeout: 30000 });
+  assert.equal(await approve.locator('p').innerText(), m.away);
+  await shot(page, 'import-confirm-desktop');
+  await approve.getByRole('button', { name: 'Use this folder' }).click();
+  await part(page).getByText('6 chats brought in.').waitFor({ timeout: 30000 });
+  const garden = (await m.list()).filter((chat) => chat.folder === m.away);
+  assert.equal(garden.length, 3); assert.ok(garden.every((chat) => chat.project === garden[0].project && chat.project));
+  assert.deepEqual(errors, []);
 });
 
 test('not offered: no question, nothing in Settings, and the route starts nothing', { timeout: 120000 }, async (t) => {

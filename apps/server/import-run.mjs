@@ -13,16 +13,17 @@ export function createImportRun({ db, load, stopping, done, tell = () => {}, now
   const written = db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'user' LIMIT 1");
   const shut = db.prepare(`SELECT p.value ->> '$.shut' AS folder, COUNT(*) AS chats FROM prefs p JOIN conversations c ON c.id = substr(p.key, 10)
     WHERE p.key >= 'imported:' AND p.key < 'imported;' AND p.value ->> '$.shut' IS NOT NULL AND c.project IS NULL GROUP BY 1 ORDER BY 2 DESC, 1`);
-  let running = null, found = null, ended = null;
+  let running = null, found = null, foundDevice, ended = null;
 
-  async function run(what) {
+  async function run(what, device, tokens) {
     let result;
-    try { const { status, ...out } = await (await load())[what](); result = out; }
+    try { const { status, ...out } = await (await load())[what](device, tokens); result = out; }
     catch (error) { console.error('P9_IMPORT_FAILED', error?.code ?? error?.message); result = { error: 'import-failed' }; }
     running = null;
     if (stopping()) return; // cut short: 'bringing' stays
-    ended = { do: what, ...result };
-    if (what === 'find') { found = result.error ? null : result; if (found && !found.chats) put('import-asked', 'yes'); }
+    const { review, ...publicResult } = result;
+    ended = { do: what, ...publicResult };
+    if (what === 'find') { foundDevice = device; found = result.error ? null : result; if (found && !found.chats) put('import-asked', 'yes'); }
     else {
       found = null;
       if (what === 'bring') { put('import-asked', 'yes'); if (!result.error) put('import-last', JSON.stringify({ at: now(), ...result })); }
@@ -30,23 +31,24 @@ export function createImportRun({ db, load, stopping, done, tell = () => {}, now
       done();
     }
   }
-  const start = (what) => { running = what; ended = null; if (what === 'bring') put('import-asked', 'bringing'); void run(what); };
+  const start = (what, device, tokens) => { running = what; ended = null; if (what === 'bring') put('import-asked', 'bringing'); void run(what, device, tokens); };
   // asked: the question is not put again. imported: the chats brought in that are still here, which grows while one runs.
   // outside: the folders P9 may not open, with the imported chats of each that are still in no project. ended: what the last thing
   // done since P9 started came to.
-  function state() {
+  function state(device) {
     if (!running && get('import-asked') === 'bringing' && !stopping()) start('bring');
     const { n } = db.prepare("SELECT COUNT(*) AS n FROM prefs WHERE key >= 'imported:' AND key < 'imported;'").get();
-    return { asked: get('import-asked') !== undefined, running, found, ended, last: parsed(get('import-last')), imported: n, outside: shut.all().map((row) => ({ ...row })) };
+    const shown = found?.review && foundDevice !== device ? { ...found, review: undefined } : found;
+    return { asked: get('import-asked') !== undefined, running, found: shown, ended, last: parsed(get('import-last')), imported: n, outside: shut.all().map((row) => ({ ...row })) };
   }
   return {
     state,
-    act(what) {
-      if (what === 'later') { if (!get('import-asked')) put('import-asked', 'yes'); return { status: 200, body: state() }; }
+    act(what, device, tokens) {
+      if (what === 'later') { if (!get('import-asked')) put('import-asked', 'yes'); return { status: 200, body: state(device) }; }
       if (!WORK.includes(what)) return null;
       if (running) return { status: 409, body: { error: 'import-busy', running } };
-      start(what);
-      return { status: 202, body: state() };
+      start(what, device, tokens);
+      return { status: 202, body: state(device) };
     },
     // Opened, by the user: listed from now on like any chat, in every window (tell).
     opened(id) {

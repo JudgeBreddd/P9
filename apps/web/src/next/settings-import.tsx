@@ -6,6 +6,7 @@ import { settle, type Import } from "./import-ask"
 import { plural } from "../plural.mjs"
 import { broughtText, leftText, outsideText } from "./import-words.mjs"
 import { ownCall, ownChat } from "./phone-chat.mjs"
+import RemoteFolders, { type FolderPick } from "./remote-folders"
 import { Row } from "./settings"
 
 const RUNNING = { find: "Looking for chats…", bring: "Bringing them in…", remove: "Removing them…" }
@@ -15,15 +16,39 @@ export default function EarlierChats() {
   const [bad, setBad] = React.useState("")
   const [asking, setAsking] = React.useState(false)
   const [folders, setFolders] = React.useState(false)
+  const [pick, setPick] = React.useState<FolderPick | null>(null)
+  const [checking, setChecking] = React.useState(false)
   const gone = React.useRef(false)
-  const watch = () => settle(() => gone.current, setNow).then((end) => { if (!gone.current && !end) setBad("P9 did not answer; try again in a moment.") })
+  const watch = () => settle(() => gone.current, setNow).then((end) => { if (!gone.current && !end) setBad("P9 did not answer; try again in a moment."); return end })
   React.useEffect(() => { gone.current = false; if (ownChat()) void watch(); return () => { gone.current = true } }, []) // eslint-disable-line react-hooks/exhaustive-deps
   if (!ownChat()) return null
   const begin = async (what: "bring" | "remove") => {
     setAsking(false); setBad("")
-    const r: any = await ownCall("importChats", { do: what }).catch(() => null)
-    if (r?.status === 202) setNow(r.body); else if (r?.status !== 409) return setBad("P9 did not answer; try again in a moment.")
-    await watch() // 409: another window started something, which is shown to its end
+    setChecking(true)
+    const call = (body: object) => ownCall("importChats", body).catch(() => null)
+    try {
+      const tokens: string[] = []
+      if (what === "bring") {
+        const found: any = await call({ do: "find" })
+        if (found?.status !== 202 && found?.status !== 409) return setBad("P9 did not answer; try again in a moment.")
+        if (found.status === 202) setNow(found.body)
+        const end = await watch()
+        if (!end || end.ended?.do !== "find" || end.ended.error) return
+        for (const folder of end.found?.review ?? []) {
+          if (gone.current) return
+          const yes = await new Promise((done) => setPick({
+            exact: folder.folder, title: "Confirm this chat’s folder", verb: "Use this folder", ask: async () => null,
+            authorize: async () => ({ status: 200, body: folder }),
+            done: (f) => { setPick(null); done(f) },
+          }))
+          if (yes) tokens.push(folder.token)
+        }
+      }
+      if (gone.current) return
+      const r: any = await call({ do: what, ...(tokens.length && { tokens }) })
+      if (r?.status === 202) setNow(r.body); else if (r?.status !== 409) return setBad("P9 did not answer; try again in a moment.")
+      await watch() // 409: another window started something, which is shown to its end
+    } finally { if (!gone.current) setChecking(false) }
   }
   if (!now || now.off) return null
   const running = now.running ?? null, ended = running ? null : now.ended
@@ -33,8 +58,9 @@ export default function EarlierChats() {
   const left = leftText(now.last?.left)
   return (
     <div data-slot="settings-import" className="flex flex-col">
+      {pick && <RemoteFolders pick={pick} />}
       <Row title="Earlier chats" note={NOTE}>
-        <Button variant="outline" size="sm" disabled={!!running} onClick={() => begin("bring")}>{now.imported ? "Check for new ones" : "Bring them in"}</Button>
+        <Button variant="outline" size="sm" disabled={checking || !!running} onClick={() => begin("bring")}>{now.imported ? "Check for new ones" : "Bring them in"}</Button>
       </Row>
       <div role="status" className="text-xs text-muted-foreground empty:hidden">
         {running ? <p className="pb-2">{RUNNING[running]}{running === "bring" && !!now.imported && ` ${now.imported.toLocaleString("en-US")} so far.`}</p> : said && <p className={bad || ended?.error ? "pb-2 text-destructive" : "pb-2"}>{said}</p>}
@@ -50,7 +76,7 @@ export default function EarlierChats() {
           ))}</ul>}
         </div>
       )}
-      {!!now.imported && !running && (
+      {!!now.imported && !running && !checking && (
         <Row title="Remove imported chats" note={asking ? `Removes ${plural(now.imported, "imported chat")} and the projects made for them. Chats and projects you have used since then stay. Your originals aren't touched.` : `${plural(now.imported, "chat")} from before P9.`}>
           {asking ? <><Button variant="ghost" size="sm" onClick={() => setAsking(false)}>Cancel</Button><Button variant="destructive" size="sm" onClick={() => begin("remove")}>Remove</Button></>
             : <Button variant="outline" size="sm" onClick={() => setAsking(true)}>Remove…</Button>}

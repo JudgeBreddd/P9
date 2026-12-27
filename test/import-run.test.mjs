@@ -126,3 +126,30 @@ test('an import that P9’s end cut short goes on, and an answer or nothing to b
   db.exec('DELETE FROM prefs'); chats = 2; one = run(); one.act('find'); await pause(20);
   assert.deepEqual([one.state().asked, one.state().found], [false, { chats: 2 }]);
 });
+
+test('approved import forks the real outside session and a later swap falls back to text', { timeout: 180_000 }, async (t) => {
+  const s = await setup(t), away = s.folder(path.join(s.home, 'garden'), '.git/');
+  const originals = [1, 2, 3].map((days) => s.claude(away, ['Garden notes ' + days, { agent: 'Tulips.' }, 'More'], { days }));
+  fs.mkdirSync(path.join(away, 'forks'));
+  for (const { id } of originals) fs.writeFileSync(path.join(away, 'forks', id + '.json'), '["from the original"]');
+  assert.equal((await s.act({ do: 'find' })).status, 202);
+  const { found } = await s.ended();
+  const [preview] = found.review;
+  assert.equal(preview.folder, away);
+  assert.equal((await s.act({ do: 'bring', tokens: [preview.token] })).status, 202);
+  assert.equal((await s.ended()).imported, 3);
+  const [here, swapped] = await s.list();
+  assert.equal(here.folder, away); assert.equal(swapped.folder, away);
+  const recall = async ({ id }) => {
+    const after = (await events(s.instance, id)).at(-1).cursor;
+    assert.equal((await call(s.instance, `/chat/${id}/prompt`, 'POST', { text: 'recall' })).status, 202);
+    await until(s.instance, (e) => e.conversation === id && e.type === 'turn-end', after);
+    return text((await events(s.instance, id)).findLast((e) => e.data?.sessionUpdate === 'agent_message_chunk'));
+  };
+  assert.equal(await recall(here), 'recall:from the original');
+  fs.renameSync(away, away + '-old');
+  s.folder(away, '.git/');
+  assert.equal(await recall(swapped), 'recall:');
+  assert.equal(await recall(swapped), 'recall:recall');
+  assert.ok((await events(s.instance, swapped.id)).some((e) => e.type === 'from-history' && e.data.imported));
+});

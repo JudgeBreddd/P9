@@ -1987,7 +1987,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     folderQueue.set(id, step.catch(() => {}));
     return step;
   };
-  const startTarget = async (conversation) => {
+  const startTarget = async (conversation, importFallback = false) => {
     if (conversation.folder === IN_P9) {
       const root = await projects.filesStart(conversation.project);
       if (root) return { root, privateRoot: true };
@@ -2002,9 +2002,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     if (path.isAbsolute(conversation.folder ?? '')) {
       const grant = outsideOf(conversation.id);
-      if (!grant || grant.folder !== conversation.folder) throw new Error('unsafe-path');
-      const target = await outsideCheck(conversation.folder, grant.identity);
-      return { root: target.folder, workspace, wide: target.wide };
+      const target = grant?.folder === conversation.folder && await outsideCheck(conversation.folder, grant.identity).catch(() => null);
+      if (target) return { root: target.folder, workspace, wide: target.wide };
+      const fork = importFallback && !conversation.session && forkOf(conversation.id);
+      if (!fork?.imported || fork.start !== conversation.folder) throw new Error('unsafe-path');
+      await folderCheck('');
+      return { root: workspace, workspace };
     }
     await folderCheck(conversation.folder ?? '');
     return { root: folderPath(conversation.folder), workspace };
@@ -3022,7 +3025,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const init = await bounded(pool ? (pool.init ??= start()) : start());
       if (pool) pool.ready = true;
       // The chat's folder, checked again at every start like a file path (threat model row 24): a folder since swapped for a link fails.
-      const cwd = await bounded(startOf(conversation));
+      const cwd = (await bounded(startTarget(conversation, true))).root;
       session.cwd = cwd; // MC-15: where a turn's shell edits are looked for (shell-edits.mjs)
       session.capabilities = init.agentCapabilities ?? {};
       session.steering = init._meta?.steering?.supported === true;
@@ -3123,7 +3126,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           const min = FORK_STEPS[conversation.provider], version = /^\d+\.\d+\.\d+/.exec(init.agentInfo?.version ?? '')?.[0];
           const step = fork?.step && min && version && !older(version, min) ? fork.step : null;
           // Its folder may have been moved, linked elsewhere or shut since the import: then its session is not asked for.
-          const shut = fork?.imported && !fork.history && !await folderThere(fork.start);
+          const importedOutside = fork?.imported && path.isAbsolute(fork.start ?? '');
+          const canForkOutside = importedOutside && conversation.folder === cwd && cwd === fork.start
+            && outsideOf(conversation.id)?.identity && await startOf(conversation).catch(() => null) === cwd;
+          const shut = fork?.imported && !fork.history && !(importedOutside ? canForkOutside : await folderThere(fork.start));
           let created = null;
           if (fork && !fork.history && !shut && init.agentCapabilities?.sessionCapabilities?.fork && (fork.imported || (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through)))) {
             // Its own no only (an ACP error): no answer in time, a dead process or a missing sign-in fails the start, and the next message tries again.
@@ -3173,7 +3179,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           }
           // Kept only now: a session that never had a turn cannot be resumed (Claude), so a start that stopped here starts a new one,
           // or makes the fork again.
-          const keep = () => { db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id); db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id); };
+          const keep = () => {
+            db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session.sessionId, conversation.id);
+            if (importedOutside && cwd === workspace && fork.start === conversation.folder) db.prepare("UPDATE conversations SET folder = '' WHERE id = ?").run(conversation.id);
+            db.prepare('DELETE FROM prefs WHERE key = ?').run('fork:' + conversation.id);
+          };
           if (fromHistory) {
             // late: the fork's own line did not say so yet, so the chat says it here.
             if (!emit(conversation.id, 'from-history', { handover: fromHistory, since: fork.since ?? forkedAt(conversation.id), ...((!fork.history || fork.imported) && { late: true }), ...(fork.imported && { imported: true }) }, () => { keep(); oweHandover(conversation.id); }, true)) throw new Error('P9 could not save the start of this fork.');
@@ -3683,7 +3693,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const importRun = createImportRun({ db, load: () => api.importChats(), stopping: () => closing, done: () => { indexLater(); wakeAll('imported'); }, tell: (id) => emit(id, 'opened') });
   const api = {
     // The chats from before P9 (SECURITY.md § Earlier chats): { find, bring, remove }.
-    importChats: () => imports ??= import('./import-chats.mjs').then(({ createImportChats }) => createImportChats({ db, ledger, projects, workspace, folderCheck,
+    importChats: () => imports ??= import('./import-chats.mjs').then(({ createImportChats }) => createImportChats({ db, ledger, projects, workspace, folderCheck, outsideFolder: api.outsideFolder,
       home: process.env.P9_TEST_HOME || os.homedir(), apart: [...new Set([ownership, state].filter(Boolean))], leaving: importsLeaving, stopping: () => closing,
       projectHome: (ownership || state) && path.join(ownership || state, 'projects') })),
     importRun,
@@ -3721,9 +3731,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return provider && value ? modeName(provider, value) : null;
     },
     async sendCeiling(id) { return providerCeiling(id, await api.actionParent(id)); },
-    outsideFolder: async (folder) => {
+    outsideFolder: async (folder, expected) => {
       const root = await realpath(folder).catch(() => null);
-      return root && root === path.resolve(folder) ? outsideCheck(root).catch(() => null) : null;
+      return root && root === path.resolve(folder) ? outsideCheck(root, expected).catch(() => null) : null;
     },
     async actionParent(id) {
       for (let depth = 0; id && depth < 4; depth++, id = row(id)?.parent) {
@@ -4102,7 +4112,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!release) return refused(503, lifecycle.refusal());
       let conversation = ID.test(id) && row(id);
       if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
-      if (path.isAbsolute(conversation.folder ?? '') && !await startOf(conversation).catch(() => null)) {
+      if (path.isAbsolute(conversation.folder ?? '') && !await startTarget(conversation, true).catch(() => null)) {
         release();
         return { ...refused(409, 'folder-unavailable'), detail: 'Ask the user to select and approve this folder.' };
       }

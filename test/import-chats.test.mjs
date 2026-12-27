@@ -18,7 +18,7 @@ async function setup(t) {
   process.env.P9_TEST_HOME = home;
   const ledger = openLedger(path.join(home, 'ledger.db')), tapped = [];
   ledger.tap = (event) => tapped.push(event);
-  const chat = createChat({ ledger, workspace: root, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), ownership: path.join(home, 'state'), instance: 'import-' + process.pid, lifecycle: createLifecycle() });
+  const chat = createChat({ ledger, workspace: root, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), ownership: path.join(home, 'state'), recovery: made.folder(path.join(home, 'recovery')), instance: 'import-' + process.pid, lifecycle: createLifecycle() });
   t.after(async () => { await chat.shutdown(); ledger.db.close(); if (was === undefined) delete process.env.P9_TEST_HOME; else process.env.P9_TEST_HOME = was; fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }); });
   const db = ledger.db, all = (sql, ...with_) => db.prepare(sql).all(...with_).map((row) => ({ ...row }));
   const shop = made.folder(path.join(root, 'shop'), '.git/');
@@ -149,3 +149,46 @@ test('an old chat is not archived for its dates, and only the user deleting it k
   const again = await s.imports.bring();
   assert.deepEqual([again.chats, again.left], [1, { deleted: 1 }]); assert.ok(s.idOf(made[0].id));
 });
+
+test('review: an earlier chat from an approved outside project keeps its provider session', { timeout: 30000 }, async (t) => {
+  const s = await setup(t);
+  const folder = s.folder(path.join(s.home, 'garden'), '.git/');
+  const grant = await s.chat.outsideFolder(folder);
+  assert.ok(grant?.identity);
+  const made = await s.chat.projects.create({ name: 'Garden', work: { kind: 'linked', folder } }, async () => grant);
+  assert.equal(made.status, 201, JSON.stringify(made));
+  const old = s.claude(folder, ['Plan the garden', { agent: 'Done.' }, 'Check the example']);
+  assert.equal((await s.imports.bring()).chats, 1);
+  const id = s.idOf(old.id);
+  assert.deepEqual(s.all('SELECT folder, project FROM conversations WHERE id = ?', id), [{ folder, project: made.project.id }]);
+  const fork = s.all('SELECT json_extract(value, ?), json_extract(value, ?) FROM prefs WHERE key = ?', '$.start', '$.history', 'fork:' + id);
+  assert.deepEqual(Object.values(fork[0]), [folder, null]);
+});
+
+for (const answer of ['yes', 'swapped', 'no', 'other device']) {
+  test('an import approval is exact and used once: ' + answer, { timeout: 30000 }, async (t) => {
+    const s = await setup(t);
+    const garden = s.folder(path.join(s.home, 'garden'), '.git/'), away = s.folder(path.join(s.home, 'away'), '.git/');
+    const old = [1, 2, 3].map((days) => s.claude(garden, ['Garden notes', 'Check the example'], { days }));
+    for (const days of [1, 2, 3]) s.claude(away, ['Away notes', 'Check the example'], { days });
+    const { review } = await s.imports.find('desktop');
+    const token = review.find(({ folder }) => folder === garden).token;
+    if (answer === 'swapped') {
+      fs.renameSync(garden, garden + '-old');
+      s.folder(garden, '.git/');
+    }
+    assert.equal((await s.imports.bring(answer === 'other device' ? 'phone' : 'desktop', answer === 'no' ? [] : [token])).chats, 6);
+    const rows = s.all('SELECT folder, project FROM conversations WHERE id IN (?, ?, ?)', ...old.map(({ id }) => s.idOf(id)));
+    const projects = (await s.chat.projects.list()).projects;
+    if (answer === 'yes') assert.deepEqual(rows, old.map(() => ({ folder: garden, project: projects[0].id })));
+    else assert.deepEqual(rows, old.map(() => ({ folder: '', project: null })));
+    assert.equal(projects.length, answer === 'yes' ? 1 : 0);
+    assert.equal((await s.chat.search('Garden notes')).matches.length, 3);
+    assert.deepEqual(s.all("SELECT DISTINCT project FROM conversations WHERE title = 'Away notes'"), [{ project: null }]);
+    if (answer === 'other device') {
+      const later = s.claude(garden, ['Later notes', 'Check the example']);
+      assert.equal((await s.imports.bring('desktop', [token])).chats, 1);
+      assert.deepEqual(s.all('SELECT folder, project FROM conversations WHERE id = ?', s.idOf(later.id)), [{ folder: '', project: null }]);
+    }
+  });
+}

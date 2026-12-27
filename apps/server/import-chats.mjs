@@ -5,6 +5,7 @@
 // which has its first message start from a fork of the original (chat.mjs connect).
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { inside } from './mission.mjs';
 import { NAME } from './agents.mjs';
@@ -16,7 +17,7 @@ const busy = { status: 409, error: 'import-busy' };
 // home: whose Claude Code and Codex folders are read. apart: P9's own folders. projectHome: where P9 keeps its projects' files.
 // leaving: the chats "Remove" is taking out now; chat.mjs reads it, so those are not kept as deleted by the user.
 // stopping: P9 is shutting down, so no further chat is started on.
-export function createImportChats({ db, ledger, projects, workspace, home, apart, projectHome, leaving, folderCheck, stopping = () => false, now = Date.now, open = openOldChats }) {
+export function createImportChats({ db, ledger, projects, workspace, home, apart, projectHome, leaving, folderCheck, outsideFolder, stopping = () => false, now = Date.now, open = openOldChats }) {
   const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   const add = db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder, project) VALUES (?, ?, ?, 'idle', ?, ?, ?)");
   const drop = db.prepare('DELETE FROM prefs WHERE key = ?');
@@ -45,14 +46,19 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     OR EXISTS (SELECT 1 FROM prefs WHERE (key >= 'sessions:' AND key < 'sessions;' OR key >= 'imported:' AND key < 'imported;') AND instr(value, ?1)) AS n`);
   // Each chat with its place: on the folder as P9 keeps it, project the one already on it, shut when P9 may not open it.
   // One folder under two names (a link, a short name) is one place.
-  async function look(reader) {
+  async function look(reader, grants = new Map()) {
     const on = new Map();
-    for (const p of await projects.records()) if (typeof p.work?.folder === 'string') on.set(path.resolve(workspace, p.work.folder), p.id);
+    for (const p of await projects.records()) if (typeof p.work?.folder === 'string') on.set(path.resolve(workspace, p.work.folder), p);
     const { chats, left } = await reader.scan({ known: known(), projects: [...on.keys()], apart, now: now() });
     const places = new Map();
     for (const { folder } of chats) if (folder && !places.has(folder)) {
-      const at = stored(folder), project = on.get(path.resolve(workspace, at)) ?? null;
-      places.set(folder, [...places.values()].find((p) => p.at === at) ?? { at, folder, project, shut: !project && !await allowed(at), chats: 0 });
+      const at = stored(folder), saved = on.get(path.resolve(workspace, at));
+      const same = [...places.values()].find((p) => p.at === at);
+      if (same) { places.set(folder, same); continue; }
+      const outside = path.isAbsolute(at), expected = saved ? saved.work.identity : grants.get(at);
+      const grant = outside && expected ? await outsideFolder?.(at, expected) : null;
+      const shut = outside ? !grant : !saved && !await allowed(at);
+      places.set(folder, { at, folder, project: shut ? null : saved?.id ?? null, shut, grant, review: outside && !saved, chats: 0 });
     }
     for (const chat of chats) if (chat.folder) places.get(chat.folder).chats += 1;
     return { chats, left, places };
@@ -69,7 +75,11 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
 
   async function projectOn(place) {
     if (place.project || place.shut) return place.project;
-    const made = await projects.create({ name: cutAt(path.basename(path.resolve(workspace, place.at)), 120), work: { kind: 'linked', folder: place.at } });
+    const made = await projects.create({ name: cutAt(path.basename(path.resolve(workspace, place.at)), 120), work: { kind: 'linked', folder: place.at } }, place.grant ? async (folder) => {
+      const grant = await outsideFolder(folder, place.grant.identity);
+      if (!grant) throw new Error('folder-refused');
+      return grant;
+    } : undefined);
     if (made.status !== 201) { place.shut = true; return null; }
     put.run('imported-project:' + made.project.id, JSON.stringify({ was: shape(made.project) }));
     return place.project = made.project.id;
@@ -77,7 +87,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   // One chat, whole or not at all. Its session is not made P9's own, so P9 never writes to the original: the first message
   // forks it. There is a session to fork only in the folder it started in (home: whether the chat has that one); any other
   // chat starts from its text. start: that folder, looked at again before the fork. said, used: an open window lists the chat from this event alone.
-  function copy(chat, turns, project, folder, home, shut) {
+  function copy(chat, turns, project, folder, home, shut, grant) {
     const said = turns.findLast((t) => t.role === 'user' && t.at)?.at ?? chat.first;
     const id = randomUUID(), events = [{ type: 'created', at: chat.first, data: { provider: chat.provider, title: chat.title, folder, ...(project && { project }), imported: true, said, used: chat.last ?? said } }];
     let at = chat.first, open = false;
@@ -99,6 +109,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     try {
       add.run(id, chat.provider, chat.title, chat.first, folder, project);
       made = ledger.bring(id, events);
+      if (grant) put.run('outside:' + id, JSON.stringify({ folder, identity: grant.identity }));
       put.run('imported:' + id, JSON.stringify({ session: chat.session, start: chat.start, folder: chat.folder, at: now(), last: made.last, ...(shut && { shut }) }));
       put.run('fork:' + id, JSON.stringify({ session: chat.session, imported: true, through: made.last, since: made.last, ...(home ? { start: folder } : { history: true }) }));
       db.exec('COMMIT');
@@ -106,16 +117,39 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     // The watcher learns which agent the chat has, so a turn sent in it later is counted under that agent.
     try { ledger.tap?.({ cursor: made.first, conversation: id, ...events[0] }); } catch {}
   }
-  async function bring(reader) {
-    const seen = await look(reader), made = { chats: 0, failed: 0 }, starts = new Map(), joined = new Set();
+  let previews = new Map();
+  async function find(reader, device) {
+    previews = new Map();
+    const seen = await look(reader), review = [];
+    for (const place of new Set(seen.places.values())) if (device !== undefined && place.review) {
+      const target = await outsideFolder?.(place.at);
+      if (!target) continue;
+      const { identity, ...shown } = target, token = randomUUID();
+      previews.set(token, { folder: place.at, identity, device });
+      review.push({ ...shown, token, machine: os.hostname() });
+    }
+    return { status: 200, ...told(seen), ...(review.length && { review }) };
+  }
+  async function bring(reader, device, tokens = []) {
+    const grants = new Map();
+    for (const token of tokens) {
+      const preview = previews.get(token);
+      if (preview && preview.device === device) grants.set(preview.folder, preview.identity);
+    }
+    previews = new Map(); // one import only, including a bring with no approvals
+    const seen = await look(reader, grants), made = { chats: 0, failed: 0 }, starts = new Map(), joined = new Set();
     for (const chat of seen.chats) {
       if (stopping()) break;
       try {
         const turns = await reader.read(chat);
-        const place = chat.folder ? seen.places.get(chat.folder) : null, project = place && await projectOn(place), start = stored(chat.start);
-        if (!starts.has(start)) starts.set(start, await allowed(start));
+        const place = chat.folder ? seen.places.get(chat.folder) : null, start = stored(chat.start);
+        if (place?.grant && !await outsideFolder(place.at, place.grant.identity)) { place.shut = true; place.project = null; }
+        const project = place && await projectOn(place);
+        const grant = project && start === place.at && place.grant;
+        if (!starts.has(start) && !path.isAbsolute(start)) starts.set(start, await allowed(start));
+        const home = Boolean(grant || starts.get(start));
         if (has.get(chat.session).n) continue; // it came in another way meanwhile
-        copy(chat, turns, project, starts.get(start) ? start : '', starts.get(start), place?.shut && place.folder);
+        copy(chat, turns, project, home ? start : '', home, place?.shut && place.folder, grant);
         made.chats += 1;
         if (project) joined.add(project);
       } catch (error) { made.failed += 1; console.error('P9_IMPORT_FAILED', error?.code ?? error?.message); }
@@ -156,14 +190,14 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   }
 
   let running = false;
-  const alone = (work) => async () => {
+  const alone = (work) => async (...args) => {
     if (running) return busy;
     running = true;
-    try { return await work(); } finally { running = false; }
+    try { return await work(...args); } finally { running = false; }
   };
-  const reading = (work) => alone(async () => {
+  const reading = (work) => alone(async (...args) => {
     const reader = open({ home });
-    try { return await work(reader); } finally { await reader.close(); }
+    try { return await work(reader, ...args); } finally { await reader.close(); }
   });
-  return { find: reading(async (reader) => ({ status: 200, ...told(await look(reader)) })), bring: reading(bring), remove: alone(remove) };
+  return { find: reading(find), bring: reading(bring), remove: alone(remove) };
 }
