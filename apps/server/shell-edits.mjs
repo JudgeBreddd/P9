@@ -28,16 +28,14 @@
 // ponytail: a sha256 repo adds nothing: reading the repo's object format would take a value from the repo.
 // ponytail: the repo's own core settings (filemode, ignorecase, autocrlf) and a global core.excludesFile are not used;
 // git's defaults are, and its default global ignore file (~/.config/git/ignore).
-import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { diffs } from './acp-v2.mjs';
 import { childEnv } from './child-env.mjs';
+import { runGit } from './git-program.mjs';
 
-const run = promisify(execFile);
 // LIMIT_MS: each snapshot's whole run (every git call in it), so a turn waits at most this long at each end.
 // FILES: the most files one turn lists. EVENT_BYTES: what the call's content and locations come to in all (each file's
 // whole item: its path twice, a move's old path, its hunks), so the event stays under chat.mjs's MAX_EVENT (64 KB); a file
@@ -51,7 +49,7 @@ export const LIMIT_MS = 3000, FILES = 40, EVENT_BYTES = 60 * 1024, SLACK_MS = 10
 // Review round 5: git refreshes the time of an object it would write but finds (object-file.c freshen), and a link there
 // would lead that anywhere; so add and write-tree (which write) never see the repo's objects (write-tree --missing-ok: the
 // index names blobs only the repo has), and only diff (which only reads) gets them, as an alternate.
-const git = (cwd, args, deadline, p) => run('git', ['-C', cwd, '-c', 'core.quotePath=false', '-c', 'core.hooksPath=' + os.devNull,
+const git = (cwd, args, deadline, p) => runGit(['-C', cwd, '-c', 'core.quotePath=false', '-c', 'core.hooksPath=' + os.devNull,
   '-c', 'core.fsmonitor=false', '--literal-pathspecs', ...args], {
   timeout: Math.max(50, deadline - Date.now()), maxBuffer: 8 << 20, windowsHide: true,
   env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_DIR: p.dir, GIT_WORK_TREE: p.top, GIT_OBJECT_DIRECTORY: p.objects, ...(args.at(0) === 'diff' ? { GIT_ALTERNATE_OBJECT_DIRECTORIES: p.repoObjects } : {}), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull },

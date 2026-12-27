@@ -3,7 +3,6 @@
 // applyCopy: the change from the copy's baseline to its pinned main line onto the owner's folder, only on the owner's yes,
 // through packages/files (the only module that writes workspace files): check, backup, stage, temp, rename, guarded
 // rollback, three lists. The bytes applied are the commit's blobs, staged in P9's record folder before the first write.
-import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { mkdir, open, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
@@ -11,6 +10,7 @@ import path from 'node:path';
 import { hash, isGuarded, openSafe, protection, replaceFile, removeFile } from '../../packages/files/index.mjs';
 import os from 'node:os';
 import { childEnv } from './child-env.mjs';
+import { runGit } from './git-program.mjs';
 import { stillAuthorized } from './authority.mjs';
 
 // Every git P9 runs: allow-listed environment, never a prompt, no hooks, no file-system monitor, no external diff.
@@ -18,8 +18,9 @@ import { stillAuthorized } from './authority.mjs';
 export function git(cwd, args, { timeout = 60_000 } = {}) {
   const env = { ...childEnv(), GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never', GIT_PAGER: 'cat', GIT_OPTIONAL_LOCKS: '0' };
   const safe = ['-c', 'core.hooksPath=' + os.devNull, '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat'];
-  return new Promise((resolve) => execFile('git', [...safe, ...args], { cwd, env, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
-    (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === 'number' ? error.code : -1) : 0, out: String(stdout), err: String(stderr) })));
+  return runGit([...safe, ...args], { cwd, env, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true })
+    .then(({ stdout, stderr }) => ({ code: 0, out: stdout, err: stderr }),
+      (error) => ({ code: typeof error.code === 'number' ? error.code : -1, out: String(error.stdout ?? ''), err: String(error.stderr ?? '') }));
 }
 
 const AUTHOR = ['-c', 'user.name=P9', '-c', 'user.email=p9@localhost'];
@@ -58,9 +59,8 @@ async function writeNew(to, bytes, mode = 0o600) {
 }
 
 // One blob's bytes from the copy's object store. The commit fixes the blob id, so no worktree file is read to apply.
-const blobOf = (copy, id) => new Promise((resolve, reject) => execFile('git', ['-C', copy, 'cat-file', 'blob', id],
-  { encoding: 'buffer', maxBuffer: Infinity, timeout: 60_000, windowsHide: true, env: childEnv() },
-  (error, out) => (error ? reject(error) : resolve(out))));
+const blobOf = async (copy, id) => (await runGit(['-C', copy, 'cat-file', 'blob', id],
+  { encoding: 'buffer', maxBuffer: Infinity, timeout: 60_000, windowsHide: true, env: childEnv() })).stdout;
 
 // Git's index for folder: regular files are copied. Links, submodules, deleted files, and untracked or ignored files are
 // named with their reason, never read; the names only, as SECURITY.md says. beforeRead(rel) is a test seam.
