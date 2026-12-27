@@ -280,7 +280,7 @@ test('Capcom lanes: on a phone the line\'s label is a full-size touch target and
 
 test('Capcom lanes: Capcom stopped, its lane still sends workers their next step; no late second lane turn; a worker cannot ask_chat its Capcom; Capcom\'s delete takes its lane', { timeout: 180000 }, async (t) => {
   const instance = await start(t, { P9_WAKE_AFTER_MS: '1500' });
-  const p = await agent(t, instance, { front: true });
+  const p = await agent(t, instance, { front: true, mode: 'Auto' });
   // On Codex, which keeps no goal, its task is the bare word 'mcp' (a Claude worker's comes after its brief label).
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   const made = await p.tool('open_chat', { text: 'mcp', title: 'W3', provider: 'codex' });

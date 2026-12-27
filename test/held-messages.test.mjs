@@ -72,7 +72,7 @@ test('O125 point 5: 40 notes from 4 workers and 2 coordinator messages, the seco
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
   const folder = path.join(instance.workspace, 'fresh');
   for (const dir of [instance.workspace, folder]) fs.writeFileSync(path.join(dir, 'no-steering'), ''); // the adapter's own cwd
-  const lead = await agent(t, instance, { mode: 'Auto', project }), coordinator = await agent(t, instance, { project });
+  const lead = await agent(t, instance, { mode: 'Auto', project }), coordinator = await agent(t, instance, { mode: 'Auto', project });
   assert.equal((await call(instance, `/chat/${lead.conversation}/prompt`, 'POST', { text: 'gate' })).status, 202);
   await until(instance, (event) => event.conversation === lead.conversation && event.data?.content?.text?.includes('gating'));
   // Each worker's turn ends one at a time, and the next turn waits until the lead holds a note for that end, so 40
