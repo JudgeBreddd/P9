@@ -3,7 +3,7 @@
 // Loaded with the page, so startup carries none of it.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
 import { Box, Pick, Row } from "./settings"
 import { NOTICES, CHATS, DELEGATION, hoursText, minutesText } from "../delegation.mjs"
@@ -244,9 +244,10 @@ function PromptEdit({ kind, front, save, reload, read, label = FRONT.prompts[kin
       </PopoverTrigger>
       {/* As tall as the screen at most, and on it even when a keyboard hides its button (sticky): the text shrinks and scrolls, so the buttons always show. Its side margins centre it on a phone. */}
       <PopoverContent align="start" sticky data-slot="front-prompt-pop" className="max-h-(--available-height) w-[min(36rem,calc(100vw-2rem))] gap-2 overflow-y-auto p-2 max-sm:mx-2.75">
+        <PopoverTitle>{label}</PopoverTitle>
         {front.machine && <p data-slot="front-prompt-machine" className="text-xs">{FRONT.where(front.machine)}</p>}
         <p className="text-xs text-muted-foreground">{reach}{prompt.changed && ' ' + FRONT.changed}</p>
-        <Textarea rows={14} value={text} disabled={busy} aria-label={label} onChange={(e) => type(e.target.value)} className="min-h-24 font-mono text-xs" />
+        <Textarea rows={14} value={text} disabled={busy} aria-label="Text" onChange={(e) => type(e.target.value)} className="min-h-24 font-mono text-xs" />
         {wrong && <p role="alert" className="text-xs text-destructive">{wrong}</p>}
         {dirty && <p role="status" data-slot="front-prompt-unsaved" className="text-xs">{FRONT.unsaved}</p>}
         {children}

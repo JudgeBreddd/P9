@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { restart, versionSeen } from './helpers.mjs';
+import { inView, restart, versionSeen } from './helpers.mjs';
 import { boot, call, until, events, rows, pause } from './delegate-helpers.mjs';
 import { NOTES, NOTES_FROM, NOTES_TEXT } from '../apps/server/chat-notes.mjs';
 
@@ -264,7 +264,14 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   await button.click();
   assert.equal(await pop.locator('textarea').inputValue(), NOTES_TEXT);
   assert.deepEqual(await pop.locator('li').allTextContents(), (await setting()).lines);
-  await shot('notes-text');
+  // Its heading names the popup; the text has a name of its own, so a screen reader does not say the heading twice.
+  await page.getByRole('dialog', { name: 'What every chat is told', exact: true }).getByRole('textbox', { name: 'Text', exact: true }).waitFor();
+  const shown = async () => { for (const part of ['[data-slot="popover-title"]', '[data-slot="front-prompt-machine"]', 'textarea', '[data-slot="front-prompt-reset"]', '[data-slot="front-prompt-save"]']) await inView(page, pop.locator(part)); };
+  await shown(); await shot('notes-text');
+  const wide = page.viewportSize();
+  // The popup takes its new height just after the window's own resize.
+  await page.setViewportSize({ width: 1280, height: 480 }); await wait(async () => { const b = await pop.boundingBox(); return b && b.y + b.height <= 480; }, 'the popup fits the short window'); await shown(); await shot('notes-text-short');
+  await page.setViewportSize(wide);
   await pop.locator('textarea').fill('Keep notes.');
   await pop.getByRole('alert').waitFor();
   assert.ok(await pop.locator('[data-slot="front-prompt-save"]').isDisabled());
@@ -281,7 +288,7 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   const box = await pop.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, JSON.stringify(box));
   assert.ok(Math.abs(box.x - (390 - box.x - box.width)) <= 1, 'centred: ' + JSON.stringify(box));
-  await shot('notes-phone-text');
+  await shown(); await shot('notes-phone-text');
   const last = await pop.locator('[data-slot="front-prompt-save"]').boundingBox();
   assert.ok(last.y + last.height <= box.y + box.height, 'Save shows without scrolling');
   await pop.getByRole('button', { name: 'Close' }).click(); await pop.waitFor({ state: 'hidden' });
