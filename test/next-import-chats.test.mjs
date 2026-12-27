@@ -32,17 +32,18 @@ async function machine(t, name) {
   return { peer, old, shop, away, state: async () => (await peer.desk('/import-chats')).body, list: async () => (await peer.desk('/chat')).body.conversations };
 }
 // Short waits: a wrong selector fails in seconds.
-async function desktop(browser, server, peer, setup = { writable: true, claude: true, tmux: true }) {
+async function desktop(browser, server, peer, setup = { writable: true, claude: true, tmux: true }, app = 0) { // app: the desktop app, whose /setup answers after so many tries
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(), errors = [], routes = chatRoutes(['claude', 'codex']);
   page.setDefaultTimeout(10000); page.on('pageerror', (e) => errors.push(e.message));
   await page.exposeFunction('__chat', async (action, payload) => {
-    if (action === 'setup') return { status: 200, body: setup };
+    if (action === 'setup') return app > 0 && app-- > 1 ? { status: 503, body: { error: 'daemon-unavailable' } } : { status: 200, body: setup };
     const { op = randomUUID(), ...rest } = payload, route = routes[action]?.(rest);
     if (!route) return { status: 400, body: { error: 'request-refused' } };
     return peer.desk(route[1], route[0], route[2], { 'x-p9-op': op }).then((r) => ({ status: r.status, body: r.body ?? {} }), () => ({ status: 503, body: { error: 'daemon-unavailable' } }));
   });
   await page.addInitScript(() => { const kept = { zoom: 1, closeOnSend: false, focus: { chat: true, dev: true, bento: true }, pet: {}, name: '' };
     window.p9 = { version: '0.2.0', firstRun: true, getSettings: async () => kept, setSettings: async (s) => s, mission: async () => ({ status: 200, body: { queue: [] } }), chat: (action, payload) => window.__chat(action, payload ?? {}) }; });
+  if (app) await page.addInitScript(() => { window.p9.workspaceChange = async () => ({ changed: false }); });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   return { page, errors };
 }
@@ -154,6 +155,11 @@ test('Not now, on a phone too, is asked once; nothing to bring in and the open s
   assert.equal(await question(fresh.page).count(), 0, 'not over the wizard');
   await fresh.page.locator('[data-slot="setup-wizard"]').getByRole('button', { name: 'Skip' }).click();
   await question(fresh.page).waitFor({ timeout: 10000 });
+  // Nothing left to set up, and P9 answers late: no question before the folder screen or over it, one after Start.
+  const ready = await desktop(browser, server, m.peer, { workspace: '/work/P9', writable: true, claude: true, tmux: true, settingsPresent: false, found: {} }, 3), folder = ready.page.locator('[data-slot="setup-wizard"]');
+  await folder.getByText('Your workspace').waitFor({ timeout: 30000 }); await ready.page.waitForTimeout(1500);
+  assert.equal(await question(ready.page).count(), 0, 'not over the folder screen');
+  await folder.getByRole('button', { name: 'Start', exact: true }).click(); await question(ready.page).waitFor({ timeout: 10000 });
 
   await question(phone.page).getByRole('button', { name: 'Not now' }).click();
   await until('kept', async () => (await m.state()).asked); assert.equal((await m.state()).imported, 0);
