@@ -24,8 +24,8 @@ export const notices = {
   dismiss: (a: Notice) => { kept = kept.filter((x) => x !== a); changed() },
   // Kept with no toast (a notice drawn again from a record after a reload), and taken away by its key.
   keep: (a: Notice) => { kept = [...kept.filter((x) => !a.key || x.key !== a.key), { ...a, at: a.at ?? Date.now() }]; changed() },
-  // A linked machine's notices, all or those gone() picks.
-  clear: (machine: string, gone: (a: Notice) => boolean = () => true) => { kept = kept.filter((x) => x.machine !== machine || !gone(x)); changed() },
+  // A linked machine's notices, or with none this page's own P9's: all, or those gone() picks.
+  clear: (machine: string | undefined, gone: (a: Notice) => boolean = () => true) => { kept = kept.filter((x) => x.machine !== machine || !gone(x)); changed() },
   forget: (key: string) => { kept = kept.filter((x) => x.key !== key); changed() },
 }
 // back: opened from the Notification Center, which its Back and Dismiss return to (the old window's m.back).

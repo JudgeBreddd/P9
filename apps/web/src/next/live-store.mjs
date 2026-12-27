@@ -377,27 +377,29 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: asked again four times a second while one waits, so nothing has to say when the name is known.
   let formatNotice = n => n, machine, held = [], holding = null, late = false;
   const bell = fn => { import('./say').then(fn, () => {}); };
+  // A failed job is said once on this device: noted when it is said, not while it waits.
+  const noted = n => { if (n.key?.startsWith('health:job:')) keepJob(n.key.slice(7), n.at); };
   const release = () => {
-    held = held.filter(n => { const said = !stopped && formatNotice(n, late); if (said) bell(({ say }) => say({ ...said, machine })); return !stopped && !said; });
+    held = held.filter(n => { const said = !stopped && formatNotice(n, late); if (said) bell(({ say }) => { say({ ...said, machine }); noted(n); }); return !stopped && !said; });
     if (!held.length) { clearInterval(holding); holding = null; }
   };
   const tell = n => {
     const was = n.key && held.find(x => x.key === n.key);
     held = held.filter(x => x !== was);
-    if (!was || was.level === 'ok' || n.level !== 'ok') held.push(n);
+    if (!was || was.level === 'ok' || n.level !== 'ok') held.push(n); else noted(n);
     release();
     if (held.length && !holding) { const since = Date.now(); holding = setInterval(() => { late ||= Date.now() - since > 5000; release(); }, 250); }
   };
-  // A linked machine back after its store was ended: what the last store said about it that no longer holds leaves the
-  // bell. A scheduled job's failure happened once, so it stays.
+  // A P9 restarted, or a linked machine back after its store was ended: what was said about it before that no longer
+  // holds leaves the bell. A scheduled job's failure happened once, so it stays.
   const clearStale = health => bell(({ notices }) => notices.clear(machine, a => {
-    const about = a.key?.slice(machine.length + 1) ?? '', reading = about.startsWith('health:') && about.slice(7);
+    const about = a.key?.slice(machine ? machine.length + 1 : 0) ?? '', reading = about.startsWith('health:') && about.slice(7);
     return about === 'up' || !!reading && !reading.startsWith('job:') && (health[reading]?.level ?? 'ok') === 'ok';
   }));
   // The unused-chats check's quiet line in the bell (archive-notice.ts).
   const archive = fn => { import('./archive-notice').then(fn, () => {}); };
   // Its read goes straight through the desktop bridge, or a phone's own calls, with an empty body (an op would make it a save).
-  const readArchived = () => { const raw = globalThis.window?.p9?.chat ?? chat; if (raw) archive(m => m.readArchived((a, b) => raw(a, b).catch(() => ({})))); };
+  const readArchived = () => { const own = globalThis.window?.p9?.chat, raw = own ?? chat; if (raw) archive(m => m.readArchived((a, b) => raw(a, b).catch(() => ({})), own ? undefined : machine)); };
   // newSay: why the last New chat was not made, or that it waits for the daemon (shown where the daemon's word goes, until a
   // chat is opened or New chat is pressed again); newBusy: one out; newWait: a press made before the daemon answered and the
   // agents are known, kept and made then (the old screen's waitingNew; the newest press wins); ready: the first list is in;
@@ -824,7 +826,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   const said = lost => lost.length ? `No longer offered: ${lost.join(', ')}. Your next message goes without it; pick again.` : null;
   const take = ev => {
-    if (ev.type === 'archived' && ev.data?.archived && ev.data.auto) archive(m => m.autoArchived({ ...ev.data.auto, ids: [ev.conversation] }));
+    if (ev.type === 'archived' && ev.data?.archived && ev.data.auto) archive(m => m.autoArchived({ ...ev.data.auto, ids: [ev.conversation] }, machine));
     // An Ask's change comes on the asking chat, or on a chat its answer opened: it is kept by its ID either way.
     if (ev.type === 'ask' && typeof ev.data?.id === 'string') { asks.set(ev.data.id, ev.data); askTouched.add(ev.data.id);
       globalThis.dispatchEvent?.(new Event('p9:asks')); // Bento's widgets that use Asks read them again (k9/widgets/card.mjs)
@@ -1195,12 +1197,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         await pause(2000); continue;
       }
       fails = 0;
-      if (first && machine) clearStale(r.body.health ?? {});
-      first = false;
       // P9 near its memory cap (server memory-guard.mjs): its notice rides each answer while it lasts; the phone keeps a banner.
       if ((r.body.memory?.txt ?? null) !== memory) { memory = r.body.memory?.txt ?? null; emit(); }
       // The daemon says it is going down (server chat.mjs closing), or answers again: under a new boot, it restarted.
       const b = r.body.boot, again = boot != null && b != null && b !== boot; if (b != null) boot = b;
+      if (again || (first && machine)) clearStale(r.body.health ?? {});
+      first = false;
       if (r.body.closing) { if (down !== 'closing') { down = 'closing'; tell({ key: 'up', kind: 'P9', level: 'warn', txt: 'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.' }); } }
       else if (down || again) { down = null; tell({ key: 'up', kind: 'P9', level: 'ok', txt: again ? 'P9 restarted and is back up.' : 'P9 is answering again.' }); }
       if (r.body.events.length >= PAGE) { await catchUp(); if (error) await pause(2000); continue; }
@@ -1225,7 +1227,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (r.body.quickNotes !== notesSeen || again) { notesSeen = r.body.quickNotes; noteStamp++; emit(); }
       // P9's health readings (server memory-guard.mjs health(): memory, total memory, a slow P9): each notice is said once,
       // and a back to normal only in a window that heard that reading go wrong.
-      for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at !== was && (n.level !== 'ok' || was !== undefined)) tell({ ...n, key: 'health:' + k }); if (n.at !== was && k.startsWith('job:')) keepJob(k, n.at); }
+      for (const [k, n] of Object.entries(r.body.health ?? {})) { const was = heard[k]; heard[k] = n.at; if (n.at === was) continue; const a = { ...n, key: 'health:' + k }; if (n.level !== 'ok' || was !== undefined) tell(a); else noted(a); }
       cursor = r.body.cursor;
       if (r.body.events.length || was) emit();
     }

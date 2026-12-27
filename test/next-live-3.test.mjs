@@ -2213,7 +2213,7 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
     window.push = (e = [], x = {}) => { queue.push(...e); extra = x; wake?.(); };
     window.fail = n => { fail = n; wake?.(); };
     window.p9 = { chat: async (action, body) => {
-      if (action === 'machine') return { status: 404, body: {} };
+      if (action === 'machine' || action === 'machineLink') return { status: 404, body: {} };
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -2236,6 +2236,9 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
     ev(10, B, 'stopped', { result: 'stopped', by: 'memory' }), ev(11, C, 'stopped', { result: 'stopped', by: 'idle', minutes: 61 }),
     // A macro's end: finished and failed, each said once and kept.
     ev(12, A, 'macro', { run: { id: 'r1', macro: 'm1', name: 'Build', state: 'failed', code: 2 } }), ev(13, A, 'macro', { run: { id: 'r2', macro: 'm2', name: 'Lint', state: 'exited' } })], { health: { working: MEM } }]);
+  const asked = Date.now();
+  await toast('P9 is near its memory limit');
+  assert.ok(Date.now() - asked < 4000, 'one machine: said at once, not after the wait for a name (5 s)');
   await toast('Claude chat “Deploy check” stopped after 61 minutes unused');
   await toast('Codex chat “Old chat” stopped to free memory');
   await toast('P9 is near its memory limit');
@@ -2277,7 +2280,7 @@ test('/next: P9\'s health readings are notices said once each way: total memory 
     window.health = { working: { at: 1, kind: 'memory', level: 'ok', txt: 'P9\'s memory in use is back under its limit: 1.0 GB of 8.0 GB.' } };
     window.poll = () => { more += 1; wake?.(); };
     window.p9 = { chat: async (action, body) => {
-      if (action === 'machine') return { status: 404, body: {} };
+      if (action === 'machine' || action === 'machineLink') return { status: 404, body: {} };
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [{ id: 'p1', name: 'P9 · Event Horizon', folder: '/w' }] } };
       if (action === 'events' && body.only?.length === 0) return { status: 200, body: { events: [], cursor: 8 } };
@@ -2353,7 +2356,7 @@ test('/next: a memory notice that names a chat and its command opens the chat, o
     window.stops = []; window.answer = { status: 200, body: { stopped: true } };
     window.push = h => { health = h; wake?.(); };
     window.p9 = { chat: async (action, body) => {
-      if (action === 'machine') return { status: 404, body: {} };
+      if (action === 'machine' || action === 'machineLink') return { status: 404, body: {} };
       if (action === 'list') return { status: 200, body: { conversations: LIST, lists: {} } };
       if (action === 'projects') return { status: 200, body: { projects: [] } };
       if (action === 'stopCommand') { window.stops.push(body); return window.answer; }

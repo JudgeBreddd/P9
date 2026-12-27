@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { archivedWords } from '../apps/web/src/helpers.mjs';
 import { http, authenticated } from './helpers.mjs';
 import { openDist } from './next-live-shared.mjs';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
@@ -1355,7 +1356,7 @@ test('/next: P9 notices name the linked machine even when its poll fails', { tim
 // machine and server are what the page waits for before it knows its own machine's name.
 async function noticeDesk(t, { server: serverAnswer = null, own = {} } = {}) {
   const { server, browser } = await openDist(t);
-  const make = (name, over) => ({ id: randomUUID(), name, address: `https://${name.split(' ')[0].toLowerCase()}.example.test`, health: {}, events: [], up: true,
+  const make = (name, over) => ({ id: randomUUID(), name, address: `https://${name.split(' ')[0].toLowerCase()}.example.test`, health: {}, events: [], up: true, boot: 1,
     chat: { id: randomUUID(), provider: 'claude', title: 'Copy to ' + name, state: 'idle', created: 1, used: 1, sent: true }, asked: 0, ready: Promise.resolve(), ...over });
   const desk = { own: make('Cedar Desk', own), maple: make('Maple Server'), birch: make('Birch Server') };
   let links = [desk.maple, desk.birch], cursor = 0;
@@ -1371,7 +1372,7 @@ async function noticeDesk(t, { server: serverAnswer = null, own = {} } = {}) {
     if (action === 'events') {
       if (body?.wait) await new Promise((resolve) => setTimeout(resolve, 100));
       const events = body?.wait ? m.events.splice(0).map((e) => ({ ...e, seq: ++cursor, at: Date.now() })) : [];
-      return { status: 200, body: { events, cursor, boot: 1, ...(body?.wait && Object.keys(m.health).length && { health: m.health }) } };
+      return { status: 200, body: { events, cursor, boot: m.boot, ...(body?.wait && Object.keys(m.health).length && { health: m.health }) } };
     }
     return { status: 404, body: {} };
   };
@@ -1466,10 +1467,15 @@ test('/next: unlinking a machine clears its notices only, also one with no machi
   for (const m of [desk.maple, desk.birch]) {
     m.health = { loop: standing(SLOW) };
     m.events.push({ type: 'macro', conversation: m.chat.id, data: { run: { id: 'run-1', name: 'Copy to ' + m.name, state: 'exited', code: 0 } } });
+    m.events.push({ type: 'archived', conversation: m.chat.id, data: { archived: true, auto: { hours: m === desk.maple ? 24 : 48, at: Date.now() + (m === desk.maple ? 1 : 2) } } });
   }
   for (const name of ['Cedar Desk', 'Maple Server', 'Birch Server']) await desk.toast(`${name}: ${SLOW}`);
   for (const name of ['Maple Server', 'Birch Server']) await waitFor(async () => (await desk.said()).includes(`Copy to ${name} finished`), 'the macro end of ' + name);
   const { page } = desk;
+  await desk.openCenter();
+  for (const hours of [24, 48]) await desk.has(archivedWords(1, hours));
+  await page.keyboard.press('Escape');
+  await desk.center.waitFor({ state: 'detached' });
   page.on('dialog', (d) => d.accept());
   await page.locator('[data-slot="sidebar-footer-settings"]').click();
   await page.getByRole('button', { name: 'Remote Connect' }).click();
@@ -1479,10 +1485,52 @@ test('/next: unlinking a machine clears its notices only, also one with no machi
   await desk.openCenter();
   await desk.gone(`Maple Server: ${SLOW}`);
   await desk.gone('Copy to Maple Server finished');
+  await desk.has(archivedWords(1, 48));
+  await desk.gone(archivedWords(1, 24));
   await desk.has('Copy to Birch Server finished');
   for (const name of ['Cedar Desk', 'Birch Server']) await desk.has(`${name}: ${SLOW}`);
   await desk.shot('after-unlink');
   await page.close();
+});
+
+test('/next: a machine whose P9 restarts quickly loses the warnings its new P9 does not report', { timeout: 60000 }, async (t) => {
+  const FAILED = '"Backup": it failed.', job = () => standing(FAILED, { kind: 'Scheduled job', level: 'bad' });
+  const desk = await noticeDesk(t, { server: { host: null, self: 'cedar', names: {} }, own: { health: { loop: standing(SLOW), 'job:1': job() } } });
+  for (const m of [desk.maple, desk.birch]) m.health = { loop: standing(SLOW), machine: standing(LOW), 'job:2': job() };
+  for (const name of ['Cedar Desk', 'Maple Server', 'Birch Server']) await desk.toast(`${name}: ${SLOW}`);
+  desk.maple.health = { machine: desk.maple.health.machine };
+  desk.maple.boot = 2;
+  await desk.openCenter();
+  await desk.has('Maple Server: P9 restarted and is back up.');
+  await desk.gone(`Maple Server: ${SLOW}`);
+  await desk.has('Maple Server is low on memory: 1 GB left.');
+  for (const text of [`Cedar Desk: ${SLOW}`, `Birch Server: ${SLOW}`, 'Birch Server is low on memory: 1 GB left.']) await desk.has(text);
+  // This page's own P9 the same way.
+  desk.own.health = {};
+  desk.own.boot = 2;
+  await desk.has('Cedar Desk: P9 restarted and is back up.');
+  await desk.gone(`Cedar Desk: ${SLOW}`);
+  for (const text of [`Birch Server: ${SLOW}`, ...['Cedar Desk', 'Maple Server', 'Birch Server'].map((name) => `${name}: ${FAILED}`)]) await desk.has(text);
+  await desk.shot('quick-restart');
+  await desk.page.close();
+});
+
+test('/next: a failed job whose notice still waited for the machine\'s name when the page closed is said by the next page, once', { timeout: 60000 }, async (t) => {
+  let answer; const wait = new Promise((resolve) => { answer = resolve; });
+  const desk = await noticeDesk(t, { server: { host: null, self: 'cedar', names: {} },
+    own: { ready: wait, health: { 'job:1': standing('"Backup": it failed.', { kind: 'Scheduled job', level: 'bad' }) } } });
+  const bell = desk.page.getByRole('button', { name: /^Notification Center/ });
+  await bell.waitFor();
+  await desk.page.waitForTimeout(1000);
+  assert.equal(await desk.said(), '');
+  await desk.page.reload();
+  answer();
+  await desk.toast('Cedar Desk: "Backup": it failed.');
+  await desk.page.reload();
+  await bell.waitFor();
+  await desk.page.waitForTimeout(1500);
+  assert.equal(await desk.said(), '', 'said once on this device');
+  await desk.page.close();
 });
 
 test('/next: a linked machine\'s tools server notice says to restart P9 there', { timeout: 60000 }, async (t) => {
@@ -1496,5 +1544,12 @@ test('/next: a linked machine\'s tools server notice says to restart P9 there', 
   await desk.shot('tools-server');
   await desk.page.setViewportSize({ width: 390, height: 844 });
   await desk.shot('tools-server-phone');
+  await desk.page.setViewportSize({ width: 1440, height: 900 });
+  // The same for its private address, which only its own Settings turn on.
+  desk.maple.health = { 'phone-address': standing("P9 could not reopen this machine's private https address, so the phone and linked machines cannot reach it. Settings > Remote Connect > Private https address turns it on again.") };
+  await desk.toast("Maple Server: P9 could not reopen this machine's private https address, so the phone and linked machines cannot reach it. In P9 on Maple Server, Settings > Remote Connect > Private https address turns it on again.");
+  await desk.shot('phone-address');
+  await desk.page.setViewportSize({ width: 390, height: 844 });
+  await desk.shot('phone-address-phone');
   await desk.page.close();
 });

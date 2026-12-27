@@ -103,7 +103,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     // The notice window's maintenance actions target the daemon this window connects to.
     return machine.local ? { ...notice, txt } :
       { ...notice, key: `${machine.id}:${notice.key}`, restart: false, command: undefined,
-        txt: txt.replace(/(restart(?:ing)? P9) \(Settings > Maintenance > Restart daemon\)/gi, (_, action) => `${action} on ${name}`) };
+        txt: txt.replace(/(restart(?:ing)? P9) \(Settings > Maintenance > Restart daemon\)/gi, (_, action) => `${action} on ${name}`)
+          .replace('Settings > Remote Connect', () => `In P9 on ${name}, Settings > Remote Connect`) };
   };
   primaryStore.setNoticeFormatter?.(formatNotice(primaryId));
   primaryStore.setDrawn?.(() => ownerStore() === primaryStore);
