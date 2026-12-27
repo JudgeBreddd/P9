@@ -101,28 +101,32 @@ export function nextNightly({ version = pkg.version, head, tests, docs = false, 
   return { version: `${core}-beta.${n}`, tag: `v${core}-beta.${n}`, last };
 }
 
-// Every file a nightly's draft must hold before it is published; without mac, a nightly whose Mac build failed. The
+// Every file a nightly's draft must hold before it is published; chips: the Mac builds that passed. The
 // Mac's .dmg is what a person downloads, its .zip what P9's updater takes; the .dmg says its chip in words (package-mac.mjs).
 const CHIPS = { x64: 'intel', arm64: 'apple-chip' };
 const macFiles = (version, arch) => [`p9-event-horizon-${version}-mac-${arch}.zip`, `p9-event-horizon-${version}-mac-${CHIPS[arch]}.dmg`];
-export const draftFiles = (version, mac = true) => [
+export const draftFiles = (version, chips = ['x64', 'arm64']) => [
   ...['x64', 'arm64'].flatMap(arch => [`p9-event-horizon-${version}-windows-${arch}.exe`, `p9-event-horizon-${version}-windows-${arch}.exe.blockmap`]),
   `p9-event-horizon-${version}-linux-x86_64.AppImage`, 'SHA256SUMS-x64', 'SHA256SUMS-arm64', 'SHA256SUMS-linux-x64', 'latest.yml', 'latest-linux.yml',
-  ...(mac ? [...['x64', 'arm64'].flatMap(arch => [...macFiles(version, arch), `p9-event-horizon-${version}-mac-${arch}.zip.blockmap`, `SHA256SUMS-mac-${arch}`]), 'latest-mac.yml'] : []),
+  ...(chips.length ? [...chips.flatMap(arch => [...macFiles(version, arch), `p9-event-horizon-${version}-mac-${arch}.zip.blockmap`, `SHA256SUMS-mac-${arch}`]), 'latest-mac.yml'] : []),
 ];
 
-// The draft as an installed app would take it: every file there (the Mac's all or none), each feed naming this version
+// The draft as an installed app would take it: every file there (a Mac chip's all or none), each feed naming this version
 // and only attached files, each with the size attached and the sha512 of the installer itself, and each SHA256SUMS line
 // its sha256.
 // assets: [{ name, size }]. files: { name: text } for the feeds and the SHA256SUMS files. hashes: { installer:
 // { sha256 (hex), sha512 (base64) } } of the downloaded installers. Returns the problems.
 export function checkDraft(version, assets, files, hashes) {
-  const problems = [], byName = new Map(assets.map(a => [a.name, a])), mac = assets.some(a => /-mac[-.]/.test(a.name));
-  for (const name of draftFiles(version, mac)) if (!byName.has(name)) problems.push(`${name} is not on the draft`);
+  const problems = [], byName = new Map(assets.map(a => [a.name, a]));
+  const chips = Object.keys(CHIPS).filter(arch => assets.some(a => new RegExp(`-mac-(${arch}|${CHIPS[arch]})(\\.|$)`).test(a.name)));
+  if (!chips.length && byName.has('latest-mac.yml')) problems.push('latest-mac.yml is on the draft without a Mac file');
+  // merge-latest.mjs: what keeps an older P9 off the other chip's app.
+  if (chips.length === 1 && !/^minimumSystemVersion: 99\.0\.0$/m.test(files['latest-mac.yml'] ?? '')) problems.push('latest-mac.yml names one chip and does not hold older apps back');
+  for (const name of draftFiles(version, chips)) if (!byName.has(name)) problems.push(`${name} is not on the draft`);
   const feeds = {
     'latest.yml': ['x64', 'arm64'].map(arch => `p9-event-horizon-${version}-windows-${arch}.exe`),
     'latest-linux.yml': [`p9-event-horizon-${version}-linux-x86_64.AppImage`],
-    ...(mac && { 'latest-mac.yml': ['x64', 'arm64'].flatMap(arch => macFiles(version, arch)) }),
+    ...(chips.length && { 'latest-mac.yml': chips.flatMap(arch => macFiles(version, arch)) }),
   };
   const sha512 = (feed, name, given) => {
     if (given !== hashes[name]?.sha512) problems.push(`${feed}'s sha512 for ${name} is ${given ?? 'missing'}, not the file's ${hashes[name]?.sha512 ?? '(not downloaded)'}`);
@@ -143,7 +147,7 @@ export function checkDraft(version, assets, files, hashes) {
     else sha512(feed, target, /^sha512: (\S+)$/m.exec(text)?.[1]);
   }
   const sums = { 'SHA256SUMS-x64': [feeds['latest.yml'][0]], 'SHA256SUMS-arm64': [feeds['latest.yml'][1]], 'SHA256SUMS-linux-x64': feeds['latest-linux.yml'],
-    ...(mac && { 'SHA256SUMS-mac-x64': macFiles(version, 'x64'), 'SHA256SUMS-mac-arm64': macFiles(version, 'arm64') }) };
+    ...Object.fromEntries(chips.map(arch => [`SHA256SUMS-mac-${arch}`, macFiles(version, arch)])) };
   for (const [file, installer] of Object.entries(sums).flatMap(([file, installers]) => installers.map(installer => [file, installer]))) {
     const line = (files[file] ?? '').split('\n').map(l => l.trim().split(/\s+\*?/)).find(([, name]) => name === installer);
     if (!line) problems.push(`${file} does not list ${installer}`);
