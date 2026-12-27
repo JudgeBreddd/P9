@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rename, rm, symlink, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, symlink, realpath, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from '@playwright/test';
-import { restart, stopChild, remoteDaemon, passkeyDevice, enrollDevice, ledgerPath } from './helpers.mjs';
-import { start, call, until, agent } from './delegate-helpers.mjs';
+import { http, restart, stopChild, remoteDaemon, passkeyDevice, enrollDevice, ledgerPath } from './helpers.mjs';
+import { start, call, until, agent, events } from './delegate-helpers.mjs';
 
 // One folder outside the workspace that the user allowed for one chat (threat model row 24), both restrictions on.
 const win = process.platform === 'win32';
@@ -213,6 +213,37 @@ test('project folder: replaced or swapped for a link, it is refused for all its 
   await projectYes(instance, one);
   assert.equal((await setFolder(instance, id, true)).status, 200);
   assert.equal((await turn(instance, chat)).end.type, 'turn-end');
+});
+
+test('project folder: an agent cannot give or take the yes, and with the agent lock on the user still can', { timeout: 120000 }, async (t) => {
+  const instance = await start(t), [one] = await folders(instance, 'one'), { id } = await linked(instance, one);
+  const who = await agent(t, instance, { project: id });
+  assert.deepEqual((await who.list()).filter((name) => /project|import/i.test(name)), []);
+  const [entry] = JSON.parse((await events(instance, who.conversation)).find((e) => e.data?.content?.text?.startsWith('mcp:')).data.content.text.slice(4));
+  const token = entry.env.find((e) => e.name === 'P9_MCP_TOKEN').value; assert.ok(token);
+  for (const [route, body] of [['/project-folder', { path: one, check: true }], [`/projects/${id}/folder`, { allow: false }], [`/projects/${id}/folder`, { allow: true }], ['/import-chats/use', { folder: one }]]) {
+    const r = await http({ socketPath: instance.credentials.socketPath, route, method: 'POST', headers: { 'x-p9-mcp': token, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(r.status, 401, route);
+  }
+  for (const file of ['mcp.mjs', 'delegate.mjs', 'mcp-relay.mjs']) assert.doesNotMatch(await readFile(new URL('../apps/server/' + file, import.meta.url), 'utf8'), /projects\.(allowFolder|takeFolder|relocate)|importRun|project-folder/, file);
+  assert.equal((await call(instance, '/agent-lock', 'POST', { on: true })).status, 200);
+  assert.equal((await setFolder(instance, id, false)).body.project.outside, 'taken');
+  await projectYes(instance, one);
+  assert.equal((await setFolder(instance, id, true)).body.project.outside, 'allowed');
+});
+
+test('project folder: a phone uses only its own confirmation', { timeout: 60000, skip: win && 'Windows CI has no Playwright Chromium' }, async (t) => {
+  const server = await remoteDaemon(t), [one] = await folders(server, 'one'), { id } = await linked(server, one);
+  const browser = await chromium.launch(); t.after(() => browser.close());
+  const session = await enrollDevice(server, await passkeyDevice(browser, server, 'phone'));
+  const phone = (route, body) => server.remote(route, { method: 'POST', session, body, headers: { 'x-p9-op': crypto.randomUUID() } });
+  assert.equal((await phone(`/projects/${id}/folder`, { allow: false })).body.project.outside, 'taken');
+  await projectYes(server, one);
+  assert.equal((await phone(`/projects/${id}/folder`, { allow: true })).status, 400, 'the desktop\'s yes');
+  const shown = await phone('/project-folder', { path: one, check: true });
+  assert.equal((await projectSay(server, one, shown.body.token)).status, 409, 'the phone\'s question answered on the desktop');
+  assert.equal((await phone('/project-folder', { path: one, token: shown.body.token })).status, 200);
+  assert.equal((await phone(`/projects/${id}/folder`, { allow: true })).body.project.outside, 'allowed');
 });
 
 test('chat folder: a phone can confirm for its own chat and cannot use a desktop confirmation', { timeout: 60000, skip: win && 'Windows CI has no Playwright Chromium' }, async (t) => {
