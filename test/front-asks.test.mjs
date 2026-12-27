@@ -9,7 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { start, call, agent, connect, until, events, rows } from './delegate-helpers.mjs';
 import { DatabaseSync } from 'node:sqlite';
-import { ledgerPath } from './helpers.mjs';
+import { inView, ledgerPath } from './helpers.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { createChat } from '../apps/server/chat.mjs';
 import { createLifecycle } from '../apps/server/lifecycle.mjs';
@@ -475,16 +475,15 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   await pop.getByRole('alert').getByText('20,001 characters').waitFor();
   assert.equal(await pop.locator('[data-slot="front-prompt-save"]').isDisabled(), true);
   // A long prompt in a short window: the text scrolls, and every button stays on screen.
-  const inView = async (at) => { const b = await at.boundingBox(), v = page.viewportSize(); assert.ok(b && b.y >= 0 && b.x >= 0 && b.y + b.height <= v.height && b.x + b.width <= v.width, `off screen: ${at} ${JSON.stringify(b)}`); };
   await page.setViewportSize({ width: 1280, height: 480 });
   await pop.locator('textarea').fill(Array.from({ length: 500 }, (_, i) => `Line ${String(i).padStart(4, '0')} of a very long prompt.....`).join('\n').slice(0, 20000));
   await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
   await shot('capcom-prompt-long-short-window');
-  for (const b of ['reset', 'discard', 'save']) await inView(pop.locator(`[data-slot="front-prompt-${b}"]`));
-  await inView(pop.locator('textarea'));
+  for (const b of ['reset', 'discard', 'save']) await inView(page, pop.locator(`[data-slot="front-prompt-${b}"]`));
+  await inView(page, pop.locator('textarea'));
   await page.setViewportSize({ width: 1280, height: 900 });
   await shot('capcom-prompt-long');
-  for (const b of ['reset', 'discard', 'save']) await inView(pop.locator(`[data-slot="front-prompt-${b}"]`));
+  for (const b of ['reset', 'discard', 'save']) await inView(page, pop.locator(`[data-slot="front-prompt-${b}"]`));
   await pop.locator('textarea').fill('You are my own Capcom. Be brief.');
   await pop.locator('[data-slot="front-prompt-unsaved"]').waitFor();
   // Under unsaved text the line says which prompt the chat has; with nothing unsaved it is the one shown.

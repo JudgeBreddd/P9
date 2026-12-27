@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { restart, versionSeen } from './helpers.mjs';
+import { inView, restart, versionSeen } from './helpers.mjs';
 import { boot, call, until, events, rows, pause } from './delegate-helpers.mjs';
 import { NOTES, NOTES_FROM, NOTES_TEXT } from '../apps/server/chat-notes.mjs';
 
@@ -264,7 +264,7 @@ test('Chat notes in Settings: the switch, every line as it is sent, a text witho
   assert.deepEqual(await pop.locator('li').allTextContents(), (await setting()).lines);
   // Its heading names the popup; the text has a name of its own, so a screen reader does not say the heading twice.
   await page.getByRole('dialog', { name: 'What every chat is told', exact: true }).getByRole('textbox', { name: 'Text', exact: true }).waitFor();
-  const shown = async () => { const { width, height } = page.viewportSize(); for (const part of ['[data-slot="popover-title"]', '[data-slot="front-prompt-machine"]', 'textarea', '[data-slot="front-prompt-reset"]', '[data-slot="front-prompt-save"]']) { const b = await pop.locator(part).boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= width && b.y + b.height <= height, `off screen: ${part} ${JSON.stringify(b)}`); } };
+  const shown = async () => { for (const part of ['[data-slot="popover-title"]', '[data-slot="front-prompt-machine"]', 'textarea', '[data-slot="front-prompt-reset"]', '[data-slot="front-prompt-save"]']) await inView(page, pop.locator(part)); };
   await shown(); await shot('notes-text');
   await pop.locator('textarea').fill('Keep notes.');
   await pop.getByRole('alert').waitFor();
