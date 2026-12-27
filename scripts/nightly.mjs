@@ -133,7 +133,7 @@ export function checkDraft(version, assets, files, hashes) {
   };
   for (const [feed, want] of Object.entries(feeds)) {
     const text = files[feed] ?? '', urls = [];
-    if (!new RegExp(`^version: ${version.replaceAll('.', '\\.')}$`, 'm').test(text)) problems.push(`${feed} does not say version: ${version}`);
+    if (!text.split(/\r?\n/).includes(`version: ${version}`)) problems.push(`${feed} does not say version: ${version}`);
     for (const [, url, block] of text.matchAll(/^ *- url: (\S+)\n((?: {4,}\S.*(?:\n|$))*)/gm)) {
       const size = /^ +size: (\d+)$/m.exec(block)?.[1];
       urls.push(url);
