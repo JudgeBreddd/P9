@@ -815,10 +815,10 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.post('/chat-notes', async (c) => { const r = chat.setNotes(await json(c).catch(() => null)); return reply(c, r.error ? r : { status: 200, ...notesNow() }); });
   // The user's rules for every chat, what P9 learned, the pages' lines and the ideas (chat.mjs memorySetting, setMemory, setLines).
   const memoryNow = (r) => ({ status: 200, ...r, machine: machine.read().name, machineId: machine.read().id });
-  api.get('/memory', (c) => reply(c, memoryNow(chat.memorySetting())));
-  api.post('/memory', async (c) => { const r = await chat.setMemory(await json(c).catch(() => null)); return reply(c, r.error ? r : memoryNow(r)); });
-  api.get('/memory/ideas', (c) => reply(c, chat.ideas()));
-  api.post('/memory/lines', async (c) => reply(c, await chat.setLines(await json(c).catch(() => null))));
+  api.get('/work-memory', (c) => reply(c, memoryNow(chat.memorySetting())));
+  api.post('/work-memory', async (c) => { const r = await chat.setMemory(await json(c).catch(() => null)); return reply(c, r.error ? r : memoryNow(r)); });
+  api.get('/work-memory/ideas', (c) => reply(c, chat.ideas()));
+  api.post('/work-memory/lines', async (c) => reply(c, await chat.setLines(await json(c).catch(() => null))));
   api.get('/projects/:id/memory', async (c) => reply(c, await chat.projectMemory(c.req.param('id'))));
   // Suggest my next message (chat.mjs nextMessage): { on }, or { codex } for Codex chats.
   api.get('/next-message', (c) => c.json(chat.nextMessage()));

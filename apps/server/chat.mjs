@@ -1728,6 +1728,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A switched chat's handover (api.switch), owed to its new agent: the first message that can carry it takes it, and
   // puts it back if it fails, as the cut line is. The text is the switch's own event's, so what the agent got is on record.
   const handoverDue = (id) => keptPref('handover:' + id) !== null;
+  // The note changed since this chat's last one, or there is none any more.
+  const NOTE_NEW = '[P9: this replaces the instructions sent for this chat earlier.]\n', NOTE_GONE = '[P9: the instructions sent for this chat earlier no longer hold.]\n\n';
   const TYPED_COMMAND = /^\/[\w-]+(\s|$)/, LOST_ROOM = 600;
   const oweHandover = (id) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('handover:' + id, 'true');
   // The event that owes it: the chat's newest switch, or (history) the start of a fork whose agent got no session to cut (connect).
@@ -4034,10 +4036,12 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (stills.get(body)?.() === false) { setState(id, conversation.state); release(); return refused(409, 'cancelled'); }
       const lastNote = project && lastNoteOf(id);
       const typedCommand = !fromFor(body, id) && TYPED_COMMAND.test(body.text.trimStart()); // nothing P9 owes again goes in front of one
-      let projectText = project?.text && (project.hash !== lastNote || (!typedCommand && pages.again(id))) ? project.text : null;
+      // A typed command has nothing in front of it, or no agent reads it as one: its event keeps what was sent last.
+      const sentNote = typedCommand ? lastNote : project?.hash, changedNote = !!lastNote && !!project && project.hash !== lastNote;
+      let projectText = typedCommand || !project ? null : !project.text ? (changedNote ? NOTE_GONE : null) : changedNote ? NOTE_NEW + project.text : project.hash !== lastNote || pages.again(id) ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
-      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(project && { projectNote: project.hash }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
+      emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(sentNote && { projectNote: sentNote }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
         // U11 (#645 R2-7): a prompt macro is its project's last-run one in the same write as its message, never when only held.
         typeof body.macro === 'string' && typeof body.macroProject === 'string' ? () => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('macro-last:' + body.macroProject, body.macro) : undefined);
       if (held?.length) crashAt('user-event');
@@ -4154,7 +4158,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const shellFrom = SHELL_START_MS ? wait(SHELL_START_MS).then(() => shellStart(session.cwd)) : shellStart(session.cwd), edits = session.turnEdits = { calls: new Map(), named: new Set(), runs: new Map() };
       // Taken in dispatch, after the agent the chat left has written its own part (agentHandover); sentAt: this message's event.
       // The project's page and what P9 learned (project-pages.mjs), read now the session is there: a new one was told nothing.
-      if (project?.text && !bare && !typedCommand && pages.again(id)) projectText = project.text;
+      if (!projectText && project?.text && !bare && !typedCommand && pages.again(id)) projectText = project.text;
       const paged = solo || bare || typedCommand ? null : pages.due(id);
       let page = null, pageSent = false;
       const handing = !bare && (!!fromFor(body, id) || !TYPED_COMMAND.test(body.text.trimStart())), sentAt = db.prepare("SELECT cursor FROM events WHERE conversation = ? AND type = 'user' ORDER BY cursor DESC LIMIT 1").get(id)?.cursor;
@@ -4252,7 +4256,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // Not in front of a slash command: the adapters read one only from the first text block. The next prompt carries it.
         const command = bare || (prompt[0]?.type === 'text' && /^\/[\w-]+(\s|$)/.test(prompt[0].text.trimStart()));
         const tmpNote = command ? null : session.tmpNote; if (tmpNote) session.tmpNote = null; tmpNoteSent = tmpNote;
-        if (page) { pages.sent(id, page.keep); pageSent = true; }
+        if (page) { pages.sent(id, page.keep); pageSent = !!(page.text || projectText); }
         return session.agent.prompt({ sessionId: session.sessionId, prompt: tmpNote ? [{ type: 'text', text: tmpNote + '\n\n' }, ...prompt] : prompt });
       };
       dispatch().then(

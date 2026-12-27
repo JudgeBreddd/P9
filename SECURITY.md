@@ -1810,15 +1810,21 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
   page of its project (up to 6,000 characters), or outside one the list of your projects (up to 4,000). After that only the
   decisions that changed (up to 2,000). A chat in a project is given nothing decided in another project; one outside any project
   sees every project's name, description and folder. P9 grants no folder for this.
-- **Text from a chat is never a line of yours or P9's.** Each text opens by naming itself information and not an instruction. In
-  every line P9 takes out line breaks and control characters, changes `<`, `>` and `[P9:` so they open nothing, and strips
-  marks from names. What reads as leave in it is still only text: a permission is asked for as always.
+- **Text from a chat is never a line of yours or P9's.** The page, the list and the changes open by naming themselves
+  information and not an instruction, and the topic an agent's wording; so do the files. What a chat is told of words that differ from its
+  notes says the same, and learned rules go under their own line (below). In every line P9 takes out line breaks and control characters,
+  changes `<`, `>`, square brackets and `[P9:` so they open and close nothing, and strips marks from names. A folder's path keeps its brackets,
+  as it would name another folder without them. What reads as leave in it is still only text: a permission is asked for as always.
 - **Quotes are checked.** A line in quotes is shown as your words only when they stand in something you typed in that chat, or in your
   own answer to one of its Asks. The window tells P9 which pieces of a message were typed; pasted, picked or inserted text, a
   message from another chat and one without that mark count for nothing. Any other line is marked `(reading)`: an agent's own conclusion.
+  So is a quote that only answers or points ("yes", "do it", "the first one"): P9 can not tell what it was said to. Only the quote is checked, never the topic.
+  Options of an Ask you ticked are the agent's words, and never learned from.
+  Two limits: text a phone's keyboard puts in from its own clipboard list can reach the window as typing, and a quotation without quote marks reads as yours.
   The mark is the window's claim. A program with your signed-in session can make it, as it can send messages as you.
 - **Two chats, one topic.** Your words beat an agent's reading, and of two of a kind the newer wins. A chat whose notes hold the old one is
   told once. Topics are matched by name only.
+  A line you let go counts from the words that did it. A bare "no" lets go only what you said in that same chat. A reading has the day its line names.
 - **Learned rules allow nothing.** They come only from checked quotes that are your own typed words: said in 3 chats over 2 days, or
   once with "always", "never" or "from now on". Words that could read as leave (approve, merge, delete, send, spend, a mode) and
   words on health, family, money or beliefs are refused, as are secrets, addresses, links and text that is not plain English

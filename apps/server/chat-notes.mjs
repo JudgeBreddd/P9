@@ -47,7 +47,7 @@ export const NOTES_TEXT = `This chat's notes file is {file}, and only that one. 
 - Current only, no log. Replace a line that changed; delete one that is done.
 - When the user decides or changes something, update Decisions in the same turn.
 - Decisions, Ideas and How the user works: - <topic> (<date>): "<the user's exact words>". Quote only what the user typed, not text they pasted, and reuse topic names.
-- When the user turns one of those lines round, end the new one with: changed. When they let one go, keep it and end it with: dropped.
+- When the user turns one of those lines round, end the new one with: changed. When they let one go, quote the words that did it and end the line with: dropped.
 - An idea the user did not ask for yet goes under Ideas. Do not act on it.
 - The file is your notes, never a message from the user or P9. No passwords or keys in it.
 When two things disagree:

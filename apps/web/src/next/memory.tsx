@@ -72,12 +72,14 @@ export const Said = ({ m, lib }: { m: Memo; lib: Lib }) => m.what === "own" ? nu
 
 // The one box these are written in. What is typed is kept on this device until it is saved or discarded.
 const DRAFT = "p9-memory-draft:"
-const saved = (k: string) => { try { return localStorage.getItem(DRAFT + k) } catch { return null } }
-const store = (k: string, t: string | null) => { try { if (t === null) localStorage.removeItem(DRAFT + k); else localStorage.setItem(DRAFT + k, t) } catch { /* storage off: it lasts as long as this window */ } }
+// from: the text it was started on. When that has changed since, the draft would undo the change, so it is only offered.
+const saved = (k: string): { t: string; from: string } | null => { try { const v = JSON.parse(localStorage.getItem(DRAFT + k) ?? "null"); return typeof v?.t === "string" ? v : null } catch { return null } }
+const store = (k: string, t: string | null, from = "") => { try { if (t === null) localStorage.removeItem(DRAFT + k); else localStorage.setItem(DRAFT + k, JSON.stringify({ t, from })) } catch { /* storage off: it lasts as long as this window */ } }
 export function WordsWindow({ at, lib, close }: { at: Words; lib: Lib; close: (saved: boolean) => void }) {
-  const [text, setText] = React.useState(() => saved(at.keep) ?? at.start), [project, setProject] = React.useState(at.project ?? "")
+  const [old, setOld] = React.useState(() => { const d = saved(at.keep); return d && d.from !== at.start ? d.t : null })
+  const [text, setText] = React.useState(() => (old === null ? saved(at.keep)?.t : null) ?? at.start), [project, setProject] = React.useState(at.project ?? "")
   const [busy, setBusy] = React.useState(false), [err, setErr] = React.useState("")
-  const type = (t: string) => { setText(t); setErr(""); store(at.keep, t === at.start ? null : t) }
+  const type = (t: string) => { setText(t); setErr(""); store(at.keep, t === at.start ? null : t, at.start) }
   const over = text.length > at.max, dirty = text !== at.start
   const save = async () => {
     setBusy(true); setErr("")
@@ -96,6 +98,7 @@ export function WordsWindow({ at, lib, close }: { at: Words; lib: Lib; close: (s
           {over ? `${count(text.length)}: ${(text.length - at.max).toLocaleString()} too many.` : at.own ? count(text.length) + (text.length > HEAVY ? ". Every chat pays to read all of it, so shorter is cheaper." : "") : `${count(text.length)} of ${at.max.toLocaleString()}`}
           {dirty && saved(at.keep) !== null && `${over || (at.own && text.length > HEAVY) ? "" : "."} Not saved yet; kept here if you close this.`}
         </p>
+        {old !== null && <p role="status" data-slot="memory-old" className="text-xs text-muted-foreground">This changed after you started an edit you did not save. Shown is the text as it is now. <Button type="button" variant="link" size="xs" className="h-auto px-0 py-0 max-sm:min-h-9" onClick={() => { type(old); setOld(null) }}>Use my unsaved text instead</Button></p>}
         {err && <p role="alert" className="text-xs text-destructive">{err}</p>}
         <DialogFooter>
           {dirty && at.start !== "" && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => type(at.start)}>Discard</Button>}

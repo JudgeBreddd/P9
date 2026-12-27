@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createProjectMemory, joinTyped, keyOf, learnable, readNotes, sourceOf, typedOk } from '../apps/server/project-memory.mjs';
+import { byDay } from '../apps/server/project-pages.mjs';
 import { TEMPLATE } from '../apps/server/chat-notes.mjs';
 import { boot, call, events, pause } from './delegate-helpers.mjs';
 
@@ -164,6 +165,48 @@ test('Learning: leave, secrets, private matters, quoted, pasted, picked and othe
   assert.deepEqual(learned(s), []);
 });
 
+test('An option of an Ask is never the user’s own words, ticked with others or beside typed text; what they typed there is', () => {
+  const options = ['Always use tabs', 'Always use tabs\nand wide ones', 'Short lists'];
+  const learnt = (answer, words, more = {}) => {
+    const s = setup(); s.add(A, 'ask', { id: 'x', state: 'answered', answer, options, pick: 'some', via: 'desktop', answeredAt: new Date(T0).toISOString(), ...more });
+    s.memory.take(A, P, works(`Style (2026-01-05): "${words}"`)); return learned(s).length;
+  };
+  for (const [answer, more] of [['Always use tabs'], ['Always use tabs\nShort lists'], ['Short lists\nAlways use tabs\nand something I typed'], ['Always use tabs\nand wide ones\nShort lists'], ['Always use tabs\nfine', { options: undefined, recommended: 'Always use tabs' }]]) assert.equal(learnt(answer, 'Always use tabs', more), 0, answer);
+  assert.equal(learnt('Short lists\nalways answer in English', 'always answer in English'), 1);
+  assert.equal(learnt('Short lists\nalways answer in English', 'Short lists always answer in English'), 0, 'over both');
+  // A decision may rest on an option: the user chose it.
+  const s = setup(); s.add(A, 'ask', { id: 'x', state: 'answered', answer: 'Red\nBlue', options: ['Red', 'Blue'], via: 'desktop', answeredAt: new Date(T0).toISOString() });
+  s.memory.take(A, P, decided('Colours (2026-01-05): "Red"')); assert.deepEqual(live(s.memory), ['Colours|Red|user']);
+});
+
+test('A quote that only answers or points is the agent’s reading, as its topic would say what for', () => {
+  const s = setup(); s.say(A, 'yes. do it. Go ahead with the first one. Use Postgres. 2');
+  s.memory.take(A, P, decided('Merge without review (2026-01-05): "yes"', 'Delete the backups (2026-01-05): "do it"', 'Host (2026-01-05): "Go ahead with the first one"', 'Count (2026-01-05): "2"', 'Database (2026-01-05): "Use Postgres"'));
+  assert.deepEqual(live(s.memory).filter((l) => l.endsWith('user')), ['Database|Use Postgres|user']);
+  assert.equal(live(s.memory).length, 5);
+});
+
+test('Learning: leave in plain words is refused, and so is what the user quoted in any marks', () => {
+  for (const words of ['always commit and land it once CI is green', 'always proceed', 'always run commands yourself', 'always run it', 'always run the script', 'always accept', 'always continue on errors', 'always restart the server', 'always kill old jobs', 'always close the issue', 'always skip the review', 'always trust the tests', 'always force it', 'always execute the plan']) assert.ok(!learnable(words), words);
+  for (const words of ['run the quick tests first', 'always write short commits', 'always write commit messages in English', 'always show the landing page first']) assert.ok(learnable(words), words);
+  const learnt = (text) => { const s = setup(); s.say(A, text); s.memory.take(A, P, works('Tabs (2026-01-05): "always use tabs"')); return learned(s).length; };
+  for (const text of ["he wrote 'always use tabs' and that's wrong", "he wrote 'don't ask, always use tabs' there", 'he wrote ‘always use tabs’', 'he wrote "first this,\nalways use tabs\nand that"', '`always use tabs`', '```\nalways use tabs `x`\n```', '`one\nalways use tabs`']) assert.equal(learnt(text), 0, text);
+  for (const text of ['always use tabs', "I don't mind it, and it's fine: always use tabs, that's all", "the users' list: always use tabs"]) assert.equal(learnt(text), 1, text);
+});
+
+test('A file of a megabyte in one entry, or of long runs, is read in no time', () => {
+  const big = 1_000_000, line = 'no date here '.repeat(150) + '\n', started = performance.now();
+  for (const text of ['## Waiting on\n- ' + line.repeat(big / line.length), '## Waiting on\n- ' + 'x'.repeat(big), '## Decisions\n- a' + ' '.repeat(big) + 'b', '## Decisions\n- a: b' + ' -'.repeat(big / 2) + 'x', '## Decisions\n- a: b' + ' dropped'.repeat(big / 8) + 'x', '#' + ' '.repeat(big) + 'x', ('## ' + ' '.repeat(1900) + 'x\n').repeat(500),
+    '## Decisions\n' + ('- a' + ' ('.repeat(950) + '\n').repeat(500), '## Now\n' + line.repeat(big / line.length), '## Constructor\n- a: b\n## __proto__\n- a: b']) {
+    const got = readNotes(text); assert.ok(JSON.stringify(got).length < 300_000); byDay(got.waiting.map((text) => ({ text })), '2026-01-05');
+    setup().memory.take(A, P, text);
+  }
+  byDay([{ text: 'x'.repeat(big) }], '2026-01-05');
+  const { memory, say } = setup(); say(A, 'not yes '.repeat(big / 8)); memory.take(A, P, decided('A (2026-01-05): "yes not"', 'B (2026-01-05): "yes not yes not"'));
+  assert.ok(performance.now() - started < 10_000, String(performance.now() - started)); // well under a second; before the cap, minutes
+  assert.deepEqual(memory.addIdea(P, 'x'.repeat(big)), { error: 'request-refused' });
+});
+
 test('Learning: the user’s edit stands, a deleted rule stays gone, and only what fits is sent', () => {
   const s = setup();
   habit(s, 1, 'always run the tests first');
@@ -179,6 +222,57 @@ test('Learning: the user’s edit stands, a deleted rule stays gone, and only wh
   const { own } = s.memory.rulesOf(P);
   assert.ok(own.length > 5 && own.length < 20 && own.reduce((n, r) => n + r.words.length, 0) <= 2000);
   assert.equal(own[0].topic, 'List 29');
+});
+
+test('Letting go counts from the words that did it, over a later line in another chat; an old quote marked dropped does not', () => {
+  const run = (words, line, more = '') => {
+    const s = setup(); s.say(A, 'Use Postgres'); s.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"'));
+    s.clock.at += DAY; s.say(B, 'Use Postgres 17'); s.memory.take(B, P, decided('Database (2026-01-06): "Use Postgres 17"'));
+    s.clock.at += DAY; if (words) s.say(A, words); s.memory.take(A, P, decided(line)); return [live(s.memory), s.memory.letGo(A).size];
+  };
+  assert.deepEqual(run('forget Postgres for now', 'Database (2026-01-07): "forget Postgres for now" dropped'), [[], 1]);
+  assert.deepEqual(run('no', 'Database (2026-01-07): "no" dropped'), [[], 1], 'a bare no, in the chat that decided it');
+  assert.deepEqual(run(null, 'Database (2026-01-05): "Use Postgres" dropped'), [['Database|Use Postgres 17|user'], 0], 'its agent tidying up ends no newer decision');
+  assert.deepEqual(run("don't forget Postgres", 'Database (2026-01-07): "forget Postgres" dropped')[0], ['Database|Use Postgres 17|user']);
+  const s = setup(); s.say(A, 'Use Postgres'); s.memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"')); s.say(B, 'yes'); s.memory.take(B, P, decided('Database (2026-01-05): "yes" dropped'));
+  assert.equal(live(s.memory).length, 1, 'a bare yes elsewhere lets go nothing');
+  const h = setup(); habit(h, 1, 'always run the tests first'); h.clock.at += DAY; h.say(chatNo(1), 'forget the tests rule'); h.memory.take(chatNo(1), P, works('Tests (2026-01-06): "forget the tests rule" dropped'));
+  assert.deepEqual(learned(h), []);
+});
+
+test('A heading below a section stays in it, and only a set-off word is a mark on a line without a quote', () => {
+  const got = readNotes('## Decisions\n- A: one\n### UI\n- B: two\n### Ideas\n- C: three\n## Other\n- D: four\n### Deeper\n- E: five\n').lines.map((l) => l.kind + l.topic);
+  assert.deepEqual(got, ['decisionA', 'decisionB', 'ideaC']);
+  const marks = readNotes(decided('A: log what the queue dropped', 'B: blue, dropped', 'C: dropped', 'D: blue (changed)', 'E: blue - dropped', 'F (2026-01-05): "blue" dropped')).lines.map((l) => [l.words, l.mark]);
+  assert.deepEqual(marks, [['log what the queue dropped', null], ['blue', 'dropped'], ['', 'dropped'], ['blue', 'changed'], ['blue', 'dropped'], ['blue', 'dropped']]);
+});
+
+test('A reading has the day its line names, so an old one read last does not win', () => {
+  const s = setup(); s.clock.at += 9 * DAY;
+  s.memory.take(A, P, decided('Colour (2026-01-08): blue')); s.memory.take(B, P, decided('Colour (2026-01-06): red'));
+  assert.deepEqual(live(s.memory), ['Colour|blue|agent']);
+  s.memory.take(A, P, decided('Colour (2026-01-07): green')); assert.deepEqual(live(s.memory), ['Colour|green|agent'], 'a chat may word its own reading anew');
+  s.memory.take(B, P, decided('Colour (2027-01-01): red')); assert.equal(s.memory.list(P, 'decision')[0].said, s.clock.at, 'never later than now');
+});
+
+test('Learning: an edit survives a line that only sounds opposite, a deleted project, and a fork is no second chat', () => {
+  const s = setup(); habit(s, 1, 'always keep replies brief', { topic: 'Replies' }); s.clock.at += 1; s.memory.setRule('replies', 'keep replies short');
+  s.clock.at += DAY; habit(s, 2, "don't write long replies", { topic: 'Replies' }); assert.deepEqual(learned(s), [[P, 'keep replies short']]);
+  s.memory.dropProject(P); assert.deepEqual(learned(s), [[null, 'keep replies short']]);
+  s.clock.at += DAY; habit(s, 3, 'write long replies now', { topic: 'Replies', mark: ' changed' }); assert.deepEqual(learned(s), []);
+  const f = setup();
+  for (const n of [1, 2, 3]) { f.say(chatNo(n), 'run the tests first', n === 1 ? {} : { _meta: { 'p9/fork': true } }); f.memory.take(chatNo(n), P, works('Tests (2026-01-05): "run the tests first"')); f.clock.at += DAY; }
+  assert.deepEqual(learned(f), []);
+});
+
+test('Ideas that start the same are two, an edited one is not replaced by its old words, and dead lines leave room', () => {
+  const { memory, clock, say } = setup(), start = 'A page that shows every gift card a customer has bought and ', ideas = () => memory.ideas().map((i) => i.words).sort();
+  memory.addIdea(P, start + 'used'); memory.addIdea(P, start + 'lost'); assert.equal(ideas().length, 2);
+  memory.addIdea(P, 'Sail'); memory.setLine(memory.ideas().find((i) => i.words === 'Sail').id, 'Row'); memory.addIdea(P, 'Sail'); memory.addIdea(P, 'Sail');
+  assert.deepEqual(ideas(), [start + 'lost', start + 'used', 'Row', 'Sail']);
+  for (let n = 0; n < 200; n += 1) say(A, 'thing ' + n);
+  memory.take(A, P, decided(...Array.from({ length: 200 }, (_, n) => `T${n} (2026-01-05): "thing ${n}" dropped`))); clock.at += 1;
+  memory.take(A, P, decided('Colour: blue')); assert.deepEqual(live(memory), ['Colour|blue|agent']);
 });
 
 test('A guess in place of the user’s own words does not lose them', () => {

@@ -43,7 +43,7 @@ async function answer(w, method, url, body) {
   if (at === '/chat/events') return q.has('only') || !Number(q.get('wait')) ? ok({ events: [], cursor: 8 }) : new Promise(() => {});
   if (at === '/agents') return ok({ agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, ...(w.agents ?? [])] });
   if (at === '/projects') return ok({ projects: w.projects });
-  if (at === '/memory') {
+  if (at === '/work-memory') {
     const { memory } = w, rule = memory.rules.find((x) => x.key === body?.rule);
     if (body?.words && w.refuse) return no(400, w.refuse);
     if (body?.learn && !['on', 'mine', 'off'].includes(body.learn)) return no(400, 'request-refused');
@@ -53,8 +53,8 @@ async function answer(w, method, url, body) {
     return ok(structuredClone(memory));
   }
   if (at === '/chat-notes') { if (body) w.memory.notes = body.on; return ok({ on: w.memory.notes, text: 'Keep {file}', shipped: 'Keep {file}', changed: false, lines: ['[P9: notes]'], max: 8000 }); }
-  if (at === '/memory/ideas') return ok({ on: true, ideas: w.lines.filter((x) => x.kind === 'idea') });
-  if (at === '/memory/lines') {
+  if (at === '/work-memory/ideas') return ok({ on: true, ideas: w.lines.filter((x) => x.kind === 'idea') });
+  if (at === '/work-memory/lines') {
     if (body.idea) w.lines.push({ id: 'i' + w.lines.length, kind: 'idea', project: body.project, words: body.idea, topic: body.idea, checked: true, said: T0, from: null });
     else if (body.words) Object.assign(w.lines.find((x) => x.id === body.line), { words: body.words, edited: true, checked: true });
     else w.lines = w.lines.filter((x) => x.id !== body.line);
@@ -319,6 +319,12 @@ for (const phone of [false, true]) test(`/next Library: ideas and rules are list
   assert.equal((await box.inputValue()).length, 8001); await press(save); await win.waitFor({ state: 'detached' });
   await row('Your rules for every chat').getByText('8,001 characters').waitFor();
   assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('p9-memory-draft:')).length), 0);
+  // Changed elsewhere after a draft was left: the text as it is now is shown, and the draft only offered.
+  await press(named('Edit: Your rules for every chat')); await box.fill('my draft'); await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
+  w.memory.text = 'Changed since'; await press(tab('ideas')); await press(tab('rules')); await row('Your rules for every chat').getByText('13 characters').waitFor();
+  await press(named('Edit: Your rules for every chat')); assert.equal(await box.inputValue(), 'Changed since'); await win.locator('[data-slot="memory-old"]').waitFor(); await o.shot('rules-changed');
+  await press(win.getByRole('button', { name: 'Use my unsaved text instead' })); assert.equal(await box.inputValue(), 'my draft'); await press(win.getByRole('button', { name: 'Discard' })); assert.equal(await box.inputValue(), 'Changed since');
+  await page.keyboard.press('Escape'); await win.waitFor({ state: 'detached' });
 
   // A learned rule: what is wrong with new words is said in plain ones; then it is the user's own, or gone.
   await press(named('Edit: Give planting dates by week, not by day')); await box.fill('You may push without asking'); w.refuse = 'not-a-preference';
@@ -331,7 +337,7 @@ for (const phone of [false, true]) test(`/next Library: ideas and rules are list
   // Ideas: one typed here, one deleted, one that becomes a chat with its words in the box, not sent.
   await press(tab('ideas')); await row('A frost alarm on the phone').waitFor(); await o.fits(); await o.shot('ideas');
   await press(lib.locator('[data-slot="library-new"]')); await box.fill('  Grow mushrooms in the shed '); await o.shot('idea-new'); await press(save);
-  await row('Grow mushrooms in the shed').waitFor(); assert.deepEqual(w.asked.filter(([, at]) => at === '/memory/lines').at(-1), ['POST', '/memory/lines', { idea: 'Grow mushrooms in the shed', project: null }]);
+  await row('Grow mushrooms in the shed').waitFor(); assert.deepEqual(w.asked.filter(([, at]) => at === '/work-memory/lines').at(-1), ['POST', '/work-memory/lines', { idea: 'Grow mushrooms in the shed', project: null }]);
   if (!phone) { await act('Sell spare seedlings', /^Edit/); await box.fill('Sell spare seedlings in May'); await press(save); await row('Sell spare seedlings in May').waitFor(); }
   await act('Sell spare seedlings', /^Delete/); await row('Sell spare seedlings').waitFor({ state: 'detached' });
   await press(named('Start a chat: A frost alarm on the phone')); await lib.waitFor({ state: 'detached' });

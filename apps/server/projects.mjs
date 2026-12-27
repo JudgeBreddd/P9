@@ -547,12 +547,12 @@ export function createProjects({ home, workspace, folderCheck, db, row, emit, st
     // project gets a note only when all-chats skills are on, or the user wrote instructions for every chat.
     async note(conversation) {
       const value = conversation.project ? await record(conversation.project) : null, skills = await skillsFor(conversation), every = everyOn() ? (everyChat() ?? '').trim() : '';
-      if (!value && !skills.length && !every) return null;
       const said = value ? (await instructions(value.id)).trim() : '', added = value ? await files(value.id) : [];
       const body = (every ? '\nThe user\'s instructions for every chat:\n' + every + '\n' : '') + (said ? '\nProject instructions:\n' + said + '\n' : '')
         + (added.length ? '\nFiles added to this project:\n' + added.map((file) => '- ' + path.join(filesOf(value.id), file.name)).join('\n') + '\n' : '')
         + (skills.length ? '\nSkills (read one with the read_skill tool when the work calls for it):\n' + skills.map((s) => '- ' + s.name + ': ' + s.description).join('\n') + '\n' : '');
-      const hash = createHash('sha256').update((value?.id ?? '') + '\n' + body).digest('hex');
+      // Nothing to send: no hash, so a chat that was sent something is told it no longer holds (chat.mjs prompt).
+      const hash = body && createHash('sha256').update((value?.id ?? '') + '\n' + body).digest('hex');
       return { hash, text: body ? (value ? `[P9: this chat is in the project "${value.name}".\n` : every ? '[P9: for this chat.\n' : '[P9: skills for this chat.\n') + body + ']\n\n' : null };
     },
   };
