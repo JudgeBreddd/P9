@@ -1050,3 +1050,48 @@ test('an approval links what its card named, whichever of the two had unlinked t
     await until(`B and D are linked, unlinked by ${by}`, () => net.linked(b, c, d));
   }
 });
+
+test('a removed machine cannot add names to its own removal at a first link', async () => {
+  const { net, a, b, n } = await group();
+  await net.pair(n, a, [b]);
+  await until('A, B and N are linked', () => net.linked(a, b, n));
+  await quiet();
+  await a.links.group.remove(n.id, [], 'desktop'); await quiet();
+  await net.pair(n, a); await quiet(); // only with A: N hears its own removal there
+  const [{ mark, order }] = JSON.parse(a.db.prepare('SELECT marks FROM link_removed WHERE machine_id = ?').get(n.id).marks);
+  a.links.group.learn(n.id, [{ id: n.id, marks: [{ mark, order, kept: [b.id] }] }], true);
+  assert.deepEqual(JSON.parse(a.db.prepare('SELECT marks FROM link_removed WHERE machine_id = ?').get(n.id).marks).flatMap((m) => m.kept), []);
+  says(n, a, { wants: [{ id: b.id, marks: [] }] });
+  assert.equal(a.db.prepare('SELECT count(*) AS n FROM link_joins').get().n, 0);
+});
+
+test('a press skipped for a removal its machine never heard of is dropped there, and one on the machine linked with both works', async () => {
+  const { net, a, b, n } = await group();
+  await net.pair(n, a); await quiet();
+  a.db.prepare('INSERT INTO link_removed (machine_id, marks, at) VALUES (?, ?, 1)').run(b.id, JSON.stringify([{ mark: randomUUID(), order: 1, kept: [a.id, b.id, n.id] }]));
+  says(n, a, { wants: [{ id: b.id, marks: [] }] });
+  assert.deepEqual(a.links.group.send(a.row(n)).barred, [b.id], 'N hears that it is not done from there');
+  assert.equal((await a.links.group.connect(n.id, [b.id])).status, 200);
+  await rounds(a, b, n);
+  await until('B and N are linked', () => net.linked(a, b, n));
+});
+
+test('a machine whose every answer asks for another round is not called without a pause', async () => {
+  const { a, b } = await group();
+  let calls = 0;
+  b.links.receiveSync = () => { calls++; return { status: 200, group: { expect: [{ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', origin: 'https://x.tail1234.ts.net', level: 'tasks', marks: [], hash: HASH(randomUUID()) }] } }; };
+  a.links.group.poke([b.id]);
+  await new Promise((r) => setTimeout(r, 600));
+  assert.ok(calls > 5 && calls <= 21, `${calls} calls`);
+});
+
+test('two machines that keep asking for each other\'s next round are not called without a pause', async () => {
+  const { net, a, b, n } = await group();
+  await net.pair(n, a); await quiet();
+  let calls = 0;
+  n.links.receiveSync = () => { calls++; return { status: 200, group: { claims: [{ id: b.id, hash: HASH(randomUUID()) }] } }; };
+  says(n, a, { wants: [{ id: b.id, marks: [] }] });
+  a.links.group.poke([n.id]);
+  await new Promise((r) => setTimeout(r, 900));
+  assert.ok(calls > 5 && calls <= 21, `${calls} calls`);
+});

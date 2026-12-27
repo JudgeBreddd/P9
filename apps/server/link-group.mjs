@@ -91,7 +91,8 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   const roomFrom = (by) => db.prepare('SELECT count(*) AS n FROM link_removed WHERE by = ? AND machine_id <> ? AND machine_id NOT IN (SELECT machine_id FROM machine_links)').get(by, self().id).n < UNKNOWN_MAX;
   // The removals another machine holds. One not known here ends the link, whichever way the news came, unless it names this
   // machine: then the link goes on, and as after linking again, Full doesn't come back by itself.
-  // first: the two are only now being linked, so these are from before that. They are noted and end nothing.
+  // first: the two are only now being linked, so these are from before that. They are noted and end nothing. Names never come
+  // that way: a removed machine could add some to its own removal.
   function learn(from, removed, first = false) {
     let news = false;
     skipped.delete(from);
@@ -99,7 +100,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       for (const { mark, order, kept: names, noted } of (Array.isArray(given) ? given : []).slice(0, 2 * MARKS_MAX).filter((m) => matches(UUID, m?.mark))) {
         // Real orders are small. One far above this clock was made up, to push the real ones out.
         if (!Number.isInteger(order) || order < 1 || order > now() / 1000 + 600) continue;
-        const had = marksOf(id), mine = had.find((m) => m.mark === mark), rest = had.filter((m) => m !== mine), kept = named(mine?.kept ?? [], ids(names));
+        const had = marksOf(id), mine = had.find((m) => m.mark === mark), rest = had.filter((m) => m !== mine), kept = named(mine?.kept ?? [], first ? [] : ids(names));
         const quiet = first || noted === true;
         if (mine && (!mine.from || noted === true || mine.from.includes(from))) { if (kept.length > mine.kept.length) { save(id, had.map((m) => (m === mine ? { ...m, kept } : m))); news = true; } continue; }
         if (quiet && !first && !kept.length) continue;
@@ -160,12 +161,21 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   // Work a sync brought up, after its answer is out and outside its caller's session. One round per machine at a time; what
   // comes up meanwhile gets one more.
   const poking = new Map();
+  // More than 20 rounds with one machine in 20 seconds: a second between them from there. Counted per machine, not per run of
+  // rounds: two machines can keep asking for each other's next one.
+  const rounds = new Map(); // machine id -> { at, n }
+  function often(id) {
+    const had = rounds.get(id);
+    if (had && Date.now() - had.at < 20_000) return ++had.n > 20;
+    rounds.set(id, { at: Date.now(), n: 1 });
+    return false;
+  }
   function poke(ids) {
     for (const id of new Set(ids)) {
       if (poking.has(id)) { poking.set(id, true); continue; }
       poking.set(id, false);
       setImmediate(() => authority.run(undefined, async () => {
-        try { do { poking.set(id, false); const link = row(id); if (link) await links.sync(link); } while (poking.get(id)); } catch { /* the next round tries again */ } finally { poking.delete(id); }
+        try { do { if (often(id)) await new Promise((r) => setTimeout(r, 1000).unref()); poking.set(id, false); const link = row(id); if (link) await links.sync(link); } while (poking.get(id)); } catch { /* the next round tries again */ } finally { poking.delete(id); }
       }));
     }
   }
@@ -188,7 +198,8 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   }
   // Whether the other machine is done with this one: it unlinked it on purpose, or a removal of it held here does not name that
   // one. What this one asks for itself can't undo that. An approval, or a press on another machine, can.
-  const barred = (id, other) => Boolean(declined(other, id)) || marksOf(id).some((m) => !m.kept.includes(other));
+  const stale = new Map(); // a press skipped because its machine had yet to hear of a removal of the other one -> when. It is refused for 10 minutes
+  const barred = (id, other) => now() - (stale.get(claimKey(other, id)) ?? 0) < WAIT_MS || Boolean(declined(other, id)) || marksOf(id).some((m) => !m.kept.includes(other));
   // Linked with each other already, by what either last said.
   const lists = (a, b) => Boolean(seen.get(a)?.members?.some((m) => m.id === b));
   const together = (a, b) => lists(a, b) || lists(b, a);
@@ -330,7 +341,8 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       // Link them, pressed on that machine: only pairs with itself in them, and it speaks only for itself. It names the removals
       // of the other one it knows; one it has yet to hear of is newer than the press.
       for (const { id, marks } of list(body.wants)) {
-        if (!row(id) || id === from || together(from, id) || barred(from, id) || behind(id, marks)) continue;
+        if (!row(id) || id === from || together(from, id) || barred(from, id)) continue;
+        if (behind(id, marks)) { stale.set(claimKey(id, from), now()); continue; } // that machine hears so, and drops the press
         if (addJoin(from, id, { marks: [...knows(from), ...knows(id).filter((mark) => ids(marks).includes(mark))], pressed: false })) { news.add(from); news.add(id); }
       }
       for (const id of said.barred) wanted.get(from)?.delete(id);

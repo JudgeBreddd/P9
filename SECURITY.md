@@ -445,7 +445,8 @@ enrollment mutation; a missing or different Origin is 403.
   The window, and a phone signed in here, open a file linked in a chat that runs on a linked machine from that machine, and
   save it there (§ File paths in chat).
 - **One approval for all your machines.** Approving a machine links it with every machine its card names, up to 16 in all.
-  **Only link with** links it with the one it asked alone. The daemon links no machine that the approval did not name.
+  **Only link with** links it with the one it asked alone. The approval itself links no
+  machine it did not name; a later **Link them** can (What this trusts, below).
   - **Introductions.** The machine that was asked (A) tells each of the others (B) which machine id, https address and claim hash
     to expect from the new one (N), over the link's own sync. N makes the claim secret, keeps it in memory, and gives A only its
     hash. B approves N by itself only when all three match and A is the one that said so, once. Any other introduced request is
@@ -458,6 +459,9 @@ enrollment mutation; a missing or different Origin is 403.
     name and id of one you are adding if it gets there first, or approve one that asks. Your machines says who added it. That widens the trust zone above to every machine in the group. An introduced machine must be on the same
     tailnet. It starts at Delegated tasks at most, or at Read only where the machine that introduced it is kept at Read only.
     Each machine added raises a notice.
+    A linked machine can also ask to be introduced to any machine its peer is linked with, also when it was approved with
+    **Only link with**: a press of **Link them** there can't be told from a made-up one. It can't where one of them removed or
+    unlinked it. So **Only link with** is a choice of what is linked now, not a wall against a machine you don't trust.
   - **Requests show on every linked machine**, with name and code, in its window and on phones signed in to it. The first answer
     counts. The answer goes over the link's token and the device audit names the machine it came from. An approval given on
     another machine makes that one the introducer: the new link starts at Read where that machine is kept at Read, and the
@@ -501,8 +505,8 @@ enrollment mutation; a missing or different Origin is 403.
     Removing a machine offers to remove the ones it added, not ticked at first.
   - **Only unlink from this machine** ends that one link, and what that machine was approved for but has not finished. An
     introduction from before it doesn't bring the link back, also when it comes from a machine that was off. A new approval that
-    names both does, and so does **Link them** pressed on the machine that unlinked or on one linked with both, not on the one
-    that was unlinked. An approval given before this unlink was heard of ends too, unless the new machine is the one that
+    names both does. **Link them** is not shown for two that were linked before. A call for it made by a client is taken on the
+    machine that unlinked or on one linked with both, not on the one that was unlinked. An approval given before this unlink was heard of ends too, unless the new machine is the one that
     unlinked: approve again.
   - **A call that was open.** A removed machine's token is checked again once the whole call is in, so a call it opened before
     the removal does nothing.
