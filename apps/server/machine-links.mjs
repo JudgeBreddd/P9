@@ -1,11 +1,11 @@
 // Linked P9 machines: 6-digit approval handshake, per-direction bearer tokens (stored hashed on the receiver),
 // device state sync (revoked always wins), one-time pass relay, and unlink across both sides.
-import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { parsePeerOrigin, tailnetRpId } from '../../packages/protocol/machine.mjs';
 import { stillAuthorized, captureAuthority } from './authority.mjs';
 import { tailnetFetch } from './tailnet.mjs';
-import { createLinkGroup, ids, people, GROUP_MAX } from './link-group.mjs';
+import { createLinkGroup, ids, people, sha as hash, GROUP_MAX, UUID, HEX64, NAME } from './link-group.mjs';
 
 const APPROVAL_MS = 10 * 60 * 1000;
 const WINDOW_MS = 5 * 60 * 1000;
@@ -20,11 +20,7 @@ const FIND_MS = 3000;
 const OTHER_PORTS = [8443, 8444, 8445, 8446, 8447, 8448, 8449, 8450, 9443, 10443];
 // The answers that end a wait: linked, refused or expired there, already linked. Anything else is asked again.
 const FINAL = [200, 404, 409];
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HEX64 = /^[0-9a-f]{64}$/;
-const NAME = /^[\p{L}\p{N} ._'-]{1,64}$/u;
 
-const hash = (token) => createHash('sha256').update(token).digest('hex');
 function equal(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   const left = Buffer.from(a), right = Buffer.from(b);
@@ -71,8 +67,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
   // machine last said of its own.
   if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'introduced_by')) db.exec('ALTER TABLE machine_links ADD COLUMN introduced_by TEXT; ALTER TABLE machine_links ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0; ALTER TABLE machine_links ADD COLUMN declined TEXT');
   if (!db.prepare('PRAGMA table_info(machine_links)').all().some((c) => c.name === 'marks')) db.exec('ALTER TABLE machine_links ADD COLUMN marks TEXT');
-  // members: the asking machine's own links. joins: the machines the owner approved it for, or the introduction it came with.
-  // via: the linked machine the owner approved it on.
+  // members: the asking machine's own links. joins: the machines the user approved it for, or the introduction it came with.
+  // via: the linked machine the user approved it on.
   if (!db.prepare('PRAGMA table_info(link_requests)').all().some((c) => c.name === 'members')) db.exec('ALTER TABLE link_requests ADD COLUMN members TEXT; ALTER TABLE link_requests ADD COLUMN joins TEXT; ALTER TABLE link_requests ADD COLUMN via TEXT');
 
   // Who changed a link, in the device audit. Without auth (the private https address is off) only the desktop could have.
@@ -276,7 +272,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     await Promise.allSettled(rows.map((row) => syncPeer(row)));
   }
 
-  // The requests that wait for the owner here, as the machines linked with this one show them too.
+  // The requests that wait for the user here, as the machines linked with this one show them too.
   const requests = () => {
     expire();
     return db.prepare("SELECT id, machine_id AS machineId, name, origin, code, claim_hash AS claimHash, members, state, created, COALESCE(approved, created) + ? AS expires FROM link_requests WHERE state IN ('pending', 'approved') AND joins IS NOT 'introduced' ORDER BY created").all(APPROVAL_MS)
@@ -374,6 +370,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       if (row.state !== 'approved') return { status: 404, error: 'unknown-request' };
       // A request that was waiting before this machine's link went active must not replace the link's tokens and origin.
       if (isLinkActive(row.machine_id)) return { status: 409, error: 'already-linked' };
+      const intro = row.joins === 'introduced' ? JSON.parse(row.members) : null, broughtBy = intro?.by ?? row.via;
+      if (broughtBy && group.crowded(row.machine_id, broughtBy)) return { status: 404, error: 'unknown-request' };
       let outboundToken = null;
       if (row.origin) {
         if (typeof body?.tokenForPeer !== 'string' || body.tokenForPeer.length < 32 || body.tokenForPeer.length > 256) {
@@ -384,7 +382,6 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       if (!db.prepare("UPDATE link_requests SET state = 'used' WHERE id = ? AND state = 'approved'").run(id).changes) {
         return { status: 403, error: 'approval-required' };
       }
-      const intro = row.joins === 'introduced' ? JSON.parse(row.members) : null;
       // Removed, or its introducer unlinked, between the request and this: nothing is linked.
       if (intro && (!isLinkActive(intro.by) || intro.epoch < group.epoch(row.machine_id))) return { status: 404, error: 'unknown-request' };
       const tokenForRequester = randomBytes(32).toString('base64url');
@@ -407,7 +404,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         origin: remote?.origin ?? null,
         tokenForPeer: tokenForRequester,
         devices: auth ? auth.exportDevices() : [],
-        removed: group.removals(),
+        removed: group.removals(row.machine_id),
         ...(told ? { group: told } : {}),
       };
     },
@@ -446,6 +443,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       const peerOrigin = peerOriginOf(originInput);
       if (!peerOrigin) return { status: 400, error: 'invalid-origin' };
       if (remote?.origin && peerOrigin === remote.origin) return { status: 400, error: 'self-link' };
+      if (intro && group.crowded(intro.id, intro.by)) return { status: 429, error: 'rate-limited' };
       dropExpired();
       if ([...outboundPending.values()].filter((v) => !v.result).length >= MAX_OUTBOUND) return { status: 429, error: 'too-many-pending' };
       const claimSecret = intro?.claimSecret ?? randomBytes(32).toString('base64url'), claimHash = hash(claimSecret);
@@ -568,8 +566,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       // An answer naming a machine that is already linked must not replace that link's address and token.
       if (isLinkActive(res.body.machineId)) return { status: 409, error: 'already-linked' };
       if (pending.intro && (!isLinkActive(pending.intro.by) || pending.intro.epoch < group.epoch(res.body.machineId))) return { status: 404, error: 'unknown-request' };
+      if (!pending.intro && res.body.group) group.agreed(res.body.machineId, pending.members, res.body.group);
       group.learn(res.body.machineId, res.body.removed);
-      if (pending.intro && !isLinkActive(pending.intro.by)) return { status: 404, error: 'unknown-request' };
+      if (pending.intro && (!isLinkActive(pending.intro.by) || group.crowded(res.body.machineId, pending.intro.by))) return { status: 404, error: 'unknown-request' };
       const link = upsertLink({
         intro: pending.intro,
         machineId: res.body.machineId,
@@ -599,7 +598,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       }
       return answer === 'approve' ? api.approveRequest(id, by, joins) : api.refuseRequest(id, by);
     },
-    // Authenticated daemon-to-daemon: the owner's answer, given on that machine.
+    // Authenticated daemon-to-daemon: the user's answer, given on that machine.
     receiveAnswer(peer, body) {
       if (typeof body?.id !== 'string' || !['approve', 'refuse'].includes(body.answer)) return { status: 400, error: 'request-refused' };
       // The first answer counts: an approval given meanwhile is taken back only on the machine that was asked.
@@ -608,7 +607,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     },
 
     // Desktop or signed-in phone: approve or refuse an inbound link request. joins: the machines the card named, so what is
-    // linked is what the owner saw; without it, this machine alone.
+    // linked is what the user saw; without it, this machine alone.
     approveRequest(id, by, joins = [], via = null) {
       expire();
       const asked = db.prepare("SELECT machine_id, members FROM link_requests WHERE id = ? AND state = 'pending'").get(String(id));
@@ -635,7 +634,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       record('unlinked', row.machine_id, by);
       let peerNotified = true;
       if (row.origin && row.outbound_token) {
-        const res = await peerPost(row.origin, '/machines/unlink', {}, row.outbound_token);
+        // Shorter than the window's own wait for this (daemon-client.mjs), so one that is off is still answered with what happened.
+        const res = await peerCall(row.origin, '/machines/unlink', { payload: '{}', bearer: row.outbound_token, ms: 5000 });
         peerNotified = res.status === 200;
       }
       return { status: 200, result: 'unlinked', peerNotified };

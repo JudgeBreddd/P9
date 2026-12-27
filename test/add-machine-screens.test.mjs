@@ -91,14 +91,14 @@ test('/next UI: Add this machine to my others is one press to a code, and a slow
 test('/next UI: a machine that asks to join shows a notice with its card, and Approve sends the machines the card named', { timeout: 120000, skip }, async (t) => {
   const ask = { id: id(8), name: 'studio', code: '271828', machineId: STUDIO.id, origin: 'https://studio.tail1234.ts.net', state: 'pending', expires: Date.now() + 600_000, members: [{ id: id(5), name: 'attic' }] };
   const group = { ...nothing().group, members: [NAS, LAPTOP] };
-  const now = { body: { ...nothing(), links: [link(NAS), link(LAPTOP)], group: { ...group, asks: [{ ...ask, on: NAS.id }] } } };
+  const now = { body: { ...nothing(), links: [link(NAS), link(LAPTOP)], group: { ...group, members: [NAS, LAPTOP, { id: id(6), name: 'cellar' }], asks: [{ ...ask, on: NAS.id, linked: [{ id: LAPTOP.id, name: 'laptop' }] }] } } };
   const { tab, section, settings, shots, sent, errors } = await open(t, now);
   await tab.getByText('studio wants to join your machines. Code 271828').first().waitFor({ timeout: 20000 });
   await shots('o764-notice');
   await tab.getByRole('button', { name: 'Open', exact: true }).click();
   const card = tab.locator('[data-slot="alert-window"] [data-slot="join-card"]');
   await card.waitFor();
-  // Asked of nas: that one first, then this one, then the rest.
+  // Asked of nas: that one first, then this one, then the rest of its own list, so not cellar, which only this one knows.
   assert.deepEqual(await card.locator('li').allTextContents(), ['nas', 'desk', 'laptop (offline, joins when it is back)']);
   await card.getByText('It is linked with attic already, so that one joins too.').waitFor();
   await shots('o764-card', card);
@@ -119,6 +119,10 @@ test('/next UI: a machine that asks to join shows a notice with its card, and Ap
   // Then it was added, by nas: one notice, which says so.
   now.body = { ...nothing(), links: [link(NAS), link(LAPTOP), link(STUDIO, { introducedBy: NAS.id })], group: { ...group, members: [NAS, LAPTOP, STUDIO] } };
   await tab.getByText('studio was added to your machines, through nas.').first().waitFor({ timeout: 20000 });
+  // The window works on another P9 from here on: what is linked there was not just added.
+  now.body = { ...nothing(), links: [link(DESK)], group: { ...nothing().group, me: { id: NAS.id, name: 'nas' }, members: [DESK] } };
+  await tab.waitForFunction((key) => localStorage.getItem(key), 'p9-added-machines:' + NAS.id, { timeout: 20000 });
+  assert.equal(await tab.getByText('desk was added to your machines').count(), 0);
   assert.deepEqual(errors, []);
 });
 

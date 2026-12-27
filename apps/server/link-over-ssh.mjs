@@ -255,7 +255,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
   return {
     // ago: how long ago the job ended, so a page opened later leaves an old one out.
     state: () => ({ status: 200, ...state, ...(running || !ended ? {} : { ago: Date.now() - ended }) }),
-    // body: { ssh, password?, update?, with? }, with: the linked machines the owner saw named, which the new one joins too.
+    // body: { ssh, password?, update?, with? }, with: the linked machines the user saw named, which the new one joins too.
     // Answers at once; the job goes on and state() tells how far it is.
     start(body) {
       const { ssh: host, password, update, with: joins, ...extra } = body && typeof body === 'object' && !Array.isArray(body) ? body : {};

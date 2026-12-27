@@ -449,7 +449,8 @@ enrollment mutation; a missing or different Origin is 403.
     to expect from the new one (N), over the link's own sync. N makes the claim secret, keeps it in memory, and gives A only its
     hash. B approves N by itself only when all three match and A is the one that said so, once. Any other introduced request is
     refused (403), counts toward the request limit, and never waits for you. N and B then make their own link tokens; A never
-    sees them, nor the secret. One machine can introduce at most 16 different ones to another in a day. One that its introducer
+    sees them, nor the secret. One machine can bring at most 16 new ones to another in a day: by introducing them, by sending
+    this one to ask them, or by approving their requests. One that its introducer
     stops naming ends after 10 minutes.
   - **What this trusts.** A linked machine that was taken over can introduce a machine of its own to your others, also under the
     name and id of one you are adding if it gets there first, or approve one that asks. Your machines says who added it. That widens the trust zone above to every machine in the group. An introduced machine must be on the same
@@ -465,7 +466,13 @@ enrollment mutation; a missing or different Origin is 403.
     refused or ended, however late it arrives; no two clocks are compared. Any linked machine can remove another from all of them.
     The one it was pressed on keeps at it with each of the others until that one no longer lists the removed machine.
     An approval given meanwhile that leaves that machine out can end once by this: approve again.
-    A sync carries at most 64 removals, those of machines linked here first and the newest first. A machine can tell of at most
+    An approval is newer than the removals the machine that was asked and the new one knew of: for each machine its card names
+    they raise the number once more and send those names along, and a link between two of them stays, at Delegated tasks at most.
+    A link with any other machine still ends. A removal pressed after that, or on a machine that was off and had not heard of the
+    approval, wins again. A linked machine that was taken over can send such names too, and so keep a removed machine linked on
+    another until it is removed again: remove the one that was taken over first.
+    A sync carries at most 64 removals: first those the other machine has not acted on yet, then those of machines linked here,
+    the newest first. A machine can tell of at most
     16 that were never linked here, and can raise a number no higher than this machine's clock in seconds, so it can't crowd out a real removal or block a later one.
     A linked machine with a P9 from before this ignores removals and stays linked with the removed one until it is unlinked
     there; the Remove window names it once the two have synced since P9 started.

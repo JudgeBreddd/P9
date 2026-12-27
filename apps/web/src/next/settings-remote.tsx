@@ -9,6 +9,7 @@ import { Row, Pick, settings, save, type SettingsAt } from "./settings"
 import { chosenName, machineName } from "./machine"
 import { noLocal } from "./keys.mjs"
 import { ownChat, toLogin } from "./phone-chat.mjs"
+import { at } from "./join-machine"
 import { LINKED_WINDOW, YourMachines } from "./your-machines"
 
 const p9 = () => (window as any).p9
@@ -117,7 +118,6 @@ export function Remote() {
 // ponytail: polling, not a pushed event; one small socket request every 5 s while the page is open.
 type Device = { id: string; name: string; state: string; created: number; via?: string | null }
 type Enroll = { id?: string; name: string; state: string; code: string; expires: number }
-const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 // turned: goes up when the private https address above is turned on or off, so the list never says the old state.
 export function Devices({ turned }: { turned?: number }) {
   const [chat] = React.useState(ownChat)

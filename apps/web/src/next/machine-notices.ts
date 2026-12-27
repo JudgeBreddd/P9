@@ -5,7 +5,7 @@ import { ownCall } from "./phone-chat.mjs"
 import { alertWindow, notices, say } from "./say"
 import type { Ask, Group } from "./join-machine"
 
-const EVERY_MS = 10_000, SEEN = "p9-added-machines", KEY = "machine-ask:"
+const EVERY_MS = 10_000, SEEN = "p9-added-machines:", KEY = "machine-ask:"
 type Link = { machineId: string; name: string; introducedBy?: string | null }
 
 const told = new Set<string>()
@@ -26,15 +26,17 @@ async function look() {
     if (alertWindow.get()?.a.key === key) alertWindow.close()
   }
   const links = r.body.links as Link[], ids = links.map((l) => l.machineId)
+  // One list for each P9 this window works on.
+  const key = SEEN + group.me.id
   let seen: unknown = null
-  try { seen = JSON.parse(localStorage.getItem(SEEN) ?? "null") } catch { /* as if never written */ }
+  try { seen = JSON.parse(localStorage.getItem(key) ?? "null") } catch { /* as if never written */ }
   // The first look only writes down what is linked already.
   if (Array.isArray(seen)) for (const l of links) {
     if (seen.includes(l.machineId)) continue
     const by = l.introducedBy && links.find((other) => other.machineId === l.introducedBy)?.name
     say({ kind: "Your machines", level: "ok", txt: `${l.name} was added to your machines${by ? `, through ${by}` : ""}.`, key: "machine-added:" + l.machineId })
   }
-  try { localStorage.setItem(SEEN, JSON.stringify(ids)) } catch { /* full: told again later */ }
+  try { localStorage.setItem(key, JSON.stringify(ids)) } catch { /* full: told again later */ }
 }
 
 export function watchMachines() {

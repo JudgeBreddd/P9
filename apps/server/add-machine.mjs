@@ -1,5 +1,5 @@
 // "Add this machine to my others" (Settings > Your machines), pressed on the new machine. One press turns its private address
-// on, finds P9 on another of the owner's computers and asks it. The code then waits for a yes on any machine already in that
+// on, finds P9 on another of the user's computers and asks it. The code then waits for a yes on any machine already in that
 // group (machine-links.mjs askToLink finishes it, link-group.mjs links the rest).
 import { tailnet as listTailnet } from './tailnet.mjs';
 
@@ -11,7 +11,7 @@ const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref()
 export function createAddMachine({ links, address, tailnet = listTailnet, reachMs = REACH_MS, retryMs = RETRY_MS }) {
   let state = { phase: 'idle' }, run = 0;
 
-  // The owner's other computers where a P9 answers and that are not linked yet.
+  // The user's other computers where a P9 answers and that are not linked yet.
   const others = async () => {
     const { machines, error } = await tailnet(), linked = new Set([...links.activeOrigins()].map((origin) => new URL(origin).hostname));
     const online = machines.filter((m) => m.online && !linked.has(m.address));
@@ -51,7 +51,8 @@ export function createAddMachine({ links, address, tailnet = listTailnet, reachM
     state() {
       if (state.phase === 'waiting') {
         const outcome = links.outcome(state.id);
-        if (outcome === 'linked') state = { phase: 'done', on: state.on, machineId: state.machineId };
+        // The request itself is forgotten after ten minutes; the link is what counts.
+        if (outcome === 'linked' || links.isLinkActive(state.machineId)) state = { phase: 'done', on: state.on, machineId: state.machineId };
         else if (outcome !== 'waiting') state = { phase: 'failed', error: outcome, on: state.on };
       }
       return { status: 200, ...state };

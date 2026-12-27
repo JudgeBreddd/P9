@@ -53,7 +53,7 @@ function press({ on = { on: true, origin: 'https://new.tail1234.ts.net' }, reach
       findP9: async (origin) => (says.p9.some((name) => origin === 'https://' + at(name)) ? origin + ':8443' : null),
       reach: async () => (says.reach.length > 1 ? says.reach.shift() : says.reach[0]),
       askToLink: async (origin, by) => { calls.push(['ask', origin, by]); return { status: 201, requestId: 'r' + calls.length, code: '519408', peerMachineId: 'm', ...asked }; },
-      cancelRequest: async (id) => { calls.push(['cancel', id]); }, outcome: () => says.outcome,
+      cancelRequest: async (id) => { calls.push(['cancel', id]); }, outcome: () => says.outcome, isLinkActive: () => Boolean(says.active),
     } });
   const until = async (phase) => { for (const end = Date.now() + 3000; Date.now() < end; await new Promise((r) => setTimeout(r, 3))) if (add.state().phase === phase) return add.state(); assert.fail(`waited for ${phase}, is ${JSON.stringify(add.state())}`); };
   return { add, calls, says, until };
@@ -67,6 +67,14 @@ test('one press turns the address on, asks a machine where P9 answers, shows its
   assert.deepEqual(calls, ['on', ['ask', 'https://a.tail1234.ts.net:8443', 'desktop']]);
   says.outcome = 'linked';
   assert.deepEqual([add.state().phase, add.state().on], ['done', 'a']);
+});
+
+test('a link made while nobody looked is not called a code that ran out', async () => {
+  const { add, says, until } = press();
+  await add.start({}, 'desktop');
+  await until('waiting');
+  Object.assign(says, { outcome: 'expired', active: true });
+  assert.equal(add.state().phase, 'done');
 });
 
 test('a first certificate that is slow or never comes says so, asks nobody, and can be tried again', async () => {

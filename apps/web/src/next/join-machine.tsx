@@ -9,20 +9,22 @@ import { StepCard } from "./private-address"
 import { ownCall } from "./phone-chat.mjs"
 
 export type Member = { id: string; name: string; online?: boolean; old?: boolean }
-export type Ask = { id: string; name: string; code: string; expires: number; machineId?: string; origin?: string | null; state?: string; members?: Member[]; /** the linked machine that was asked, when not this one */ on?: string }
+export type Ask = { id: string; name: string; code: string; expires: number; machineId?: string; origin?: string | null; state?: string; members?: Member[]; /** the linked machine that was asked, when not this one, and the machines it is linked with */ on?: string; linked?: Member[] }
 export type Group = {
   me: Member; members: Member[]; asks: Ask[]; gaps: [Member, Member][]
   joining: { a: string; b: string; names: [string | null, string | null]; why: "linking" | "offline" | "old" | "no-address"; late: string[] }[]
 }
 type Chat = (action: string, body?: unknown) => Promise<{ status: number; body?: any } | null>
-const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+export const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 const and = (names: string[]) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names.at(-1))
 const send = (chat: Chat, body: unknown) => Promise.resolve(chat("machineLink", body)).catch(() => null)
 
 // Whom an approval links the new machine with: the one that was asked, the rest of the group, and the new one's own machines.
 export function joinsOf(ask: Ask, group: Group) {
   const asked = ask.on ? group.members.find((m) => m.id === ask.on) ?? { id: ask.on, name: "the machine it asked" } : group.me
-  const rest = [...(ask.on ? [{ ...group.me, online: true }] : []), ...group.members].filter((m) => m.id !== asked.id && m.id !== ask.machineId)
+  // Asked elsewhere: that machine's own list, since it links the new one with no other. What is online is what this one knows.
+  const theirs = (ask.linked ?? []).map((m) => group.members.find((mine) => mine.id === m.id) ?? m)
+  const rest = (ask.on ? [{ ...group.me, online: true }, ...theirs] : group.members).filter((m) => m.id !== asked.id && m.id !== ask.machineId)
   const known = new Set([asked.id, ...rest.map((m) => m.id)])
   return { asked, rest, brings: (ask.members ?? []).filter((m) => !known.has(m.id)) }
 }
@@ -135,7 +137,7 @@ export function GroupLines({ chat, group, can, done }: { chat: Chat; group: Grou
     lines.push({ one, others: left.filter((pair) => pair.some((m) => m.id === one.id)).map(([a, b]) => (a.id === one.id ? b : a)) })
     left = left.filter((pair) => !pair.some((m) => m.id === one.id))
   }
-  const link = async ({ one, others }: (typeof lines)[number]) => {
+  const linkThem = async ({ one, others }: (typeof lines)[number]) => {
     setBusy(true); setNote("")
     const r = await send(chat, { join: one.id, with: others.map((m) => m.id) })
     setBusy(false)
@@ -155,7 +157,7 @@ export function GroupLines({ chat, group, can, done }: { chat: Chat; group: Grou
       {lines.map((l) => (
         <div key={l.one.id} data-slot="machine-gap" className="flex flex-wrap items-center gap-3 py-1.5 text-xs">
           <span className="min-w-0 flex-1 basis-48">{l.one.name} is not linked with {and(l.others.map((m) => m.name))}.</span>
-          {can && <Button size="sm" variant="outline" disabled={busy} onClick={() => void link(l)}>Link them</Button>}
+          {can && <Button size="sm" variant="outline" disabled={busy} onClick={() => void linkThem(l)}>Link them</Button>}
         </div>
       ))}
       {note && <p role="alert" className="py-1.5 text-xs text-destructive">{note}</p>}

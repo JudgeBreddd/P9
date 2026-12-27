@@ -16,7 +16,7 @@ import { ownChat } from "./phone-chat.mjs"
 import { PrivateAddress } from "./private-address"
 import { noLocal } from "./keys.mjs"
 import { MachineList, LinkProgress, useSshLink, running, codeCan, linkWhy, whyByCode, hostOf, nameOf, requestFailed, type Job, type Machine, type Tailnet } from "./link-machine"
-import { AddMachine, GroupLines, JoinCard, RemoveMachine, type Ask, type Group } from "./join-machine"
+import { AddMachine, at, GroupLines, JoinCard, RemoveMachine, type Ask, type Group } from "./join-machine"
 
 // level: what that machine's agents may do on this one; a P9 from before it sends none.
 type Level = "read" | "tasks" | "full"
@@ -28,7 +28,6 @@ type PendingOutbound = { requestId: string; code: string; peerName: string; peer
 const p9 = () => (window as { p9?: { chat?: (action: string, body?: unknown) => Promise<{ status: number; body?: any }>; openDocs?: (section: string) => Promise<unknown>; server?: () => Promise<{ host?: string } | null> } }).p9
 const GUIDE = "https://github.com/JudgeBreddd/P9/blob/main/docs/guide.md#your-machines"
 const HELP = "How to link a machine"
-const at = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 
 // Said in place of the buttons in a window that another machine opened here through a link: this machine refuses it those.
 export const LINKED_WINDOW = "This page is signed in from a linked machine, so it can only look. To change devices or links, use this machine or a phone signed in to it."
