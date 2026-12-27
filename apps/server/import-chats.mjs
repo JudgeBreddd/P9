@@ -5,7 +5,6 @@
 // which has its first message start from a fork of the original (chat.mjs connect).
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { inside } from './mission.mjs';
 import { NAME } from './agents.mjs';
@@ -47,7 +46,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     OR EXISTS (SELECT 1 FROM prefs WHERE (key >= 'sessions:' AND key < 'sessions;' OR key >= 'imported:' AND key < 'imported;') AND instr(value, ?1)) AS n`);
   // Each chat with its place: on the folder as P9 keeps it, project the one already on it, shut when P9 may not open it.
   // One folder under two names (a link, a short name) is one place.
-  async function look(reader, grants = new Map()) {
+  async function look(reader) {
     const on = new Map();
     for (const p of await projects.records()) if (typeof p.work?.folder === 'string') on.set(path.resolve(workspace, p.work.folder), p);
     const { chats, left } = await reader.scan({ known: known(), projects: [...on.keys()], apart, now: now() });
@@ -56,10 +55,10 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
       const at = stored(folder), saved = on.get(path.resolve(workspace, at));
       const same = [...places.values()].find((p) => p.at === at);
       if (same) { places.set(folder, same); continue; }
-      const outside = path.isAbsolute(at), expected = saved ? saved.work.identity : grants.get(at);
+      const outside = path.isAbsolute(at), expected = saved?.work.identity;
       const grant = outside && expected ? await outsideFolder?.(at, expected) : null;
       const shut = outside ? !grant : !saved && !await allowed(at);
-      places.set(folder, { at, folder, project: shut ? null : saved?.id ?? null, shut, grant, review: outside && !saved, chats: 0 });
+      places.set(folder, { at, folder, project: shut ? null : saved?.id ?? null, shut, grant, chats: 0 });
     }
     for (const chat of chats) if (chat.folder) places.get(chat.folder).chats += 1;
     return { chats, left, places };
@@ -76,11 +75,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
 
   async function projectOn(place) {
     if (place.project || place.shut) return place.project;
-    const made = await projects.create({ name: cutAt(path.basename(path.resolve(workspace, place.at)), 120), work: { kind: 'linked', folder: place.at } }, place.grant ? async (folder) => {
-      const grant = await outsideFolder(folder, place.grant.identity);
-      if (!grant) throw new Error('folder-refused');
-      return grant;
-    } : undefined);
+    const made = await projects.create({ name: cutAt(path.basename(path.resolve(workspace, place.at)), 120), work: { kind: 'linked', folder: place.at } });
     if (made.status !== 201) { place.shut = true; return null; }
     put.run('imported-project:' + made.project.id, JSON.stringify({ was: shape(made.project) }));
     return place.project = made.project.id;
@@ -118,27 +113,11 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     // The watcher learns which agent the chat has, so a turn sent in it later is counted under that agent.
     try { ledger.tap?.({ cursor: made.first, conversation: id, ...events[0] }); } catch {}
   }
-  let previews = new Map();
-  async function find(reader, device) {
-    previews = new Map();
-    const seen = await look(reader), review = [];
-    for (const place of new Set(seen.places.values())) if (device !== undefined && place.review) {
-      const target = await outsideFolder?.(place.at);
-      if (!target) continue;
-      const { identity, ...shown } = target, token = randomUUID();
-      previews.set(token, { folder: place.at, identity, device });
-      review.push({ ...shown, token, machine: os.hostname() });
-    }
-    return { status: 200, ...told(seen), ...(review.length && { review }) };
+  async function find(reader) {
+    return { status: 200, ...told(await look(reader)) };
   }
-  async function bring(reader, device, tokens = []) {
-    const grants = new Map();
-    for (const token of tokens) {
-      const preview = previews.get(token);
-      if (preview && preview.device === device) grants.set(preview.folder, preview.identity);
-    }
-    previews = new Map(); // one import only, including a bring with no approvals
-    const seen = await look(reader, grants), made = { chats: 0, failed: 0 }, starts = new Map(), joined = new Set();
+  async function bring(reader) {
+    const seen = await look(reader), made = { chats: 0, failed: 0 }, starts = new Map(), joined = new Set();
     for (const chat of seen.chats) {
       if (stopping()) break;
       try {
@@ -197,9 +176,9 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     running = true;
     try { return await work(...args); } finally { running = false; }
   };
-  const reading = (work) => alone(async (...args) => {
+  const reading = (work) => alone(async () => {
     const reader = open({ home });
-    try { return await work(reader, ...args); } finally { await reader.close(); }
+    try { return await work(reader); } finally { await reader.close(); }
   });
   return { find: reading(find), bring: reading(bring), remove: alone(remove) };
 }

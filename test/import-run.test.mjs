@@ -23,7 +23,7 @@ test('a window looks, brings in, opens and takes out; only the new chats reach t
   const s = await setup(t);
   for (const days of [1, 2, 3]) s.claude(s.shop, ['Fix cart ' + days, { agent: 'Done.' }, 'And the tests', { agent: 'Passed.' }], { days });
   assert.deepEqual(await s.state(), { asked: false, running: null, found: null, ended: null, last: null, imported: 0, outside: [] });
-  for (const body of [{}, [], null, 'find', { do: 'state' }, { do: 'find', more: 1 }, { opened: 1 }, { do: ['find'] }]) assert.equal((await s.act(body)).status, 400, JSON.stringify(body));
+  for (const body of [{}, [], null, 'find', { do: 'state' }, { do: 'find', more: 1 }, { do: 'bring', tokens: ['old-token'] }, { opened: 1 }, { do: ['find'] }]) assert.equal((await s.act(body)).status, 400, JSON.stringify(body));
   const found = { chats: 3, from: ['Claude Code'], projects: 1, left: {}, outside: [] };
   assert.equal((await s.act({ do: 'find' })).status, 202);
   const looked = await s.ended();
@@ -128,20 +128,22 @@ test('an import that P9’s end cut short goes on, and an answer or nothing to b
   assert.deepEqual([one.state().asked, one.state().found], [false, { chats: 2 }]);
 });
 
-test('approved import forks the real outside session and a later swap falls back to text', { timeout: 180_000 }, async (t) => {
+test('an existing outside project keeps its sessions across imports and a later swap falls back to text', { timeout: 180_000 }, async (t) => {
   const s = await setup(t), away = s.folder(path.join(s.home, 'garden'), '.git/');
-  const originals = [1, 2, 3].map((days) => s.claude(away, ['Garden notes ' + days, { agent: 'Tulips.' }, 'More'], { days }));
+  const made = await call(s.instance, '/projects', 'POST', { name: 'Garden', work: { kind: 'linked', folder: away } });
+  assert.equal(made.status, 201, made.text);
+  const original = (day) => s.claude(away, ['Garden notes ' + day, { agent: 'Tulips.' }, 'More'], { days: day });
   // The fake adapter process lives in the workspace and receives the chat folder over ACP.
   fs.mkdirSync(path.join(s.root, 'forks'));
-  for (const { id } of originals) fs.writeFileSync(path.join(s.root, 'forks', id + '.json'), '["from the original"]');
-  assert.equal((await s.act({ do: 'find' })).status, 202);
-  const { found } = await s.ended();
-  const [preview] = found.review;
-  assert.equal(preview.folder, away);
-  assert.equal((await s.act({ do: 'bring', tokens: [preview.token] })).status, 202);
+  const seed = (day) => fs.writeFileSync(path.join(s.root, 'forks', original(day).id + '.json'), '["from the original"]');
+  seed(3);
+  assert.equal((await s.act({ do: 'bring' })).status, 202);
+  assert.equal((await s.ended()).imported, 1);
+  seed(1); seed(2);
+  assert.equal((await s.act({ do: 'bring' })).status, 202);
   assert.equal((await s.ended()).imported, 3);
   const [here, swapped] = await s.list();
-  assert.equal(here.folder, away); assert.equal(swapped.folder, away);
+  assert.ok((await s.list()).every((chat) => chat.folder === away && chat.project === made.body.project.id));
   const recall = async ({ id }) => {
     const after = (await events(s.instance, id)).at(-1).cursor;
     assert.equal((await call(s.instance, `/chat/${id}/prompt`, 'POST', { text: 'recall' })).status, 202);

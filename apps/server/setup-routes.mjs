@@ -314,12 +314,10 @@ export function setupRoutes(outer) {
   });
   // The chats from before P9 (import-run.mjs): where it stands, and { do: 'find' | 'bring' | 'remove' | 'later' } or
   // { opened: <chat> }. Finding, bringing and removing answer at once and run on; a window reads this again for the end.
-  outer.api.get('/import-chats', (c) => c.json(outer.chat.importRun.state(c.get('device') ?? '')));
+  outer.api.get('/import-chats', (c) => c.json(outer.chat.importRun.state()));
   outer.api.post('/import-chats', async (c) => {
     const body = await outer.json(c), keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).join() : '';
-    const approved = body?.do === 'bring' && keys.split(',').length === 2 && Object.hasOwn(body, 'tokens')
-      && Array.isArray(body.tokens) && body.tokens.every((token) => typeof token === 'string');
-    const r = keys === 'do' || approved ? outer.chat.importRun.act(body.do, c.get('device') ?? '', body.tokens) : keys === 'opened' && typeof body.opened === 'string' ? outer.chat.importRun.opened(body.opened) : null;
+    const r = keys === 'do' ? outer.chat.importRun.act(body.do) : keys === 'opened' && typeof body.opened === 'string' ? outer.chat.importRun.opened(body.opened) : null;
     return r ? c.json(r.body, r.status) : c.json({ error: 'bad-request' }, 400);
   });
   // Settings > Chats (#646): the minutes a running chat sits unused before it is stopped quietly, one of

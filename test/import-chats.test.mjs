@@ -166,30 +166,20 @@ test('review: an earlier chat from an approved outside project keeps its provide
   assert.deepEqual([start, history], [folder, undefined]);
 });
 
-for (const answer of ['yes', 'swapped', 'no', 'other device']) {
-  test('an import approval is exact and used once: ' + answer, { timeout: 30000 }, async (t) => {
-    const s = await setup(t);
-    const garden = s.folder(path.join(s.home, 'garden'), '.git/'), away = s.folder(path.join(s.home, 'away'), '.git/');
-    const old = [1, 2, 3].map((days) => s.claude(garden, ['Garden notes', 'Check the example'], { days }));
-    for (const days of [1, 2, 3]) s.claude(away, ['Away notes', 'Check the example'], { days });
-    const { review } = await s.imports.find('desktop');
-    const token = review.find(({ folder }) => folder === garden).token;
-    if (answer === 'swapped') {
-      fs.renameSync(garden, garden + '-old');
-      s.folder(garden, '.git/');
-    }
-    assert.equal((await s.imports.bring(answer === 'other device' ? 'phone' : 'desktop', answer === 'no' ? [] : [token])).chats, 6);
-    const rows = s.all('SELECT folder, project FROM conversations WHERE id IN (?, ?, ?)', ...old.map(({ id }) => s.idOf(id)));
-    const projects = (await s.chat.projects.list()).projects;
-    if (answer === 'yes') assert.deepEqual(rows, old.map(() => ({ folder: garden, project: projects[0].id })));
-    else assert.deepEqual(rows, old.map(() => ({ folder: '', project: null })));
-    assert.equal(projects.length, answer === 'yes' ? 1 : 0);
-    assert.equal((await s.chat.search('Garden notes')).matches.length, 3);
-    assert.deepEqual(s.all("SELECT DISTINCT project FROM conversations WHERE title = 'Away notes'"), [{ project: null }]);
-    if (answer === 'other device') {
-      const later = s.claude(garden, ['Later notes', 'Check the example']);
-      assert.equal((await s.imports.bring('desktop', [token])).chats, 1);
-      assert.deepEqual(s.all('SELECT folder, project FROM conversations WHERE id = ?', s.idOf(later.id)), [{ folder: '', project: null }]);
-    }
-  });
-}
+test('an unopened outside folder stays recorded for later even though import grants no access', { timeout: 30000 }, async (t) => {
+  const s = await setup(t), folder = s.folder(path.join(s.home, 'garden'), '.git/');
+  const chats = [1, 2, 3].map((days) => s.claude(folder, ['Garden notes', 'Check the example'], { days }));
+  const found = await s.imports.find();
+  assert.deepEqual(found.outside, [{ folder, chats: 3 }]);
+  assert.equal('review' in found, false);
+  assert.equal((await s.imports.bring()).chats, 3);
+  for (const chat of chats) {
+    const id = s.idOf(chat.id);
+    assert.deepEqual(s.all('SELECT folder, project FROM conversations WHERE id = ?', id), [{ folder: '', project: null }]);
+    const [{ value }] = s.all('SELECT value FROM prefs WHERE key = ?', 'imported:' + id);
+    assert.deepEqual([JSON.parse(value).folder, JSON.parse(value).start, JSON.parse(value).shut], [folder, folder, folder]);
+    assert.equal(s.all('SELECT value FROM prefs WHERE key = ?', 'outside:' + id).length, 0);
+  }
+  assert.equal((await s.chat.projects.list()).projects.length, 0);
+  assert.equal((await s.chat.search('Garden notes')).matches.length, 3);
+});

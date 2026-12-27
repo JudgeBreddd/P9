@@ -1904,6 +1904,9 @@ short goes on after the next start, on the yes already given.
   started outside it. It opens none of those files. A chat is left out when its start folder is a network path (`\\server`, `//server`), is not a
   whole path or is over 4,096 characters. P9 cannot tell a mapped drive, a mounted share or a link to one from a folder of this computer, so
   listing names there does reach that machine; a link inside a work folder is followed the same way.
+- **Folders outside the workspace.** An earlier chat joins an existing project only when its saved folder identity still matches.
+  A chat from an unapproved folder comes in as text with no project. Its original folder stays recorded so Settings can list it.
+  Bringing in chats gives P9 no additional access to folders.
 - **A file made to be slow or odd.** The worker gets 10 minutes to find the chats and 1 minute to read one. Past that, or when it
   stops, that request fails and the next one gets a new worker. Only the first 20,000 characters of a command are looked at for folders.
 - **What is copied.** Your words and the agent's, the title, the dates and the start folder. No tool output, no pictures, and not what the apps
