@@ -1063,6 +1063,13 @@ export function createMcp({ workspace, recovery, state, settingsFile, settings: 
             const queuedTier = providerTier();
             authorized.afterPromptAccepted = () => !chat.lock().on && (!chat.info(conversation) || providerTier() >= queuedTier);
           }
+          if (params.name === 'open_chat') {
+            // Only the initial brief accepted by the worker outlives the caller's turn.
+            const providerTier = () => Math.min(chat.providerCeiling(conversation, linked), chat.providerCeiling(as, frontLinked));
+            const acceptedTier = providerTier();
+            authorized.afterPromptAccepted = () => inherited?.() !== false && !chat.lock().on
+              && Boolean(chat.info(conversation)) && providerTier() >= acceptedTier;
+          }
           const invoke = () => {
             if (args.space === undefined || !SPACE_TOOLS.has(params.name)) return call();
             return args.space === '' || draftAt(drafts, args.space) ? drafting.run(args.space, call) : badName();

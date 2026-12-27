@@ -2482,3 +2482,18 @@ test('chat safety: Auto may switch its worker provider without asking again', { 
   assert.equal((await rows(box)).find(({ id }) => id === child.chat).provider, 'codex');
 });
 
+test('chat safety: a worker brief already accepted survives the end of the parent turn', { timeout: 35000 }, async (t) => {
+  const box = await start(t, { P9_SHELL_START_MS: '3000' });
+  const lead = await agent(t, box, { mode: 'Auto' });
+  const ended = await until(box, (e) => e.conversation === lead.conversation && e.type === 'turn-end', lead.cursor);
+  assert.equal((await reviewPrompt(box, lead.conversation, 'gate')).status, 202);
+  const gating = await until(box, (e) => e.conversation === lead.conversation && e.data?.content?.text === 'gating', ended.cursor);
+  const open = lead.tool('open_chat', { mode: 'Auto', text: 'accepted brief' });
+  const accepted = await until(box, (e) => e.conversation !== lead.conversation && e.type === 'user' && e.data.text === 'accepted brief', gating.cursor);
+  fs.writeFileSync(path.join(box.workspace, 'go'), '');
+  await until(box, (e) => e.conversation === lead.conversation && e.type === 'turn-end', gating.cursor);
+  const child = await open;
+  assert.equal(child.chat, accepted.hit.conversation, JSON.stringify(child));
+  const outcome = await until(box, (e) => e.conversation === child.chat && (e.type === 'error' || e.data?.content?.text === 'echo:accepted brief'), accepted.cursor);
+  assert.equal(outcome.hit.data?.content?.text, 'echo:accepted brief', JSON.stringify(outcome.hit.data));
+});

@@ -4336,6 +4336,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const sentNote = typedCommand ? lastNote : project?.hash || (project && lastNote && 'gone'), changedNote = !!lastNote && !!project && project.hash !== lastNote;
       let projectText = typedCommand || !project ? null : !project.text ? (changedNote ? NOTE_GONE : null) : changedNote ? NOTE_NEW + project.text : project.hash !== lastNote || pages.again(id) ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
+      const source = authority.getStore();
+      const acceptedWorker = from === conversation.parent && Boolean(from) && source?.afterPromptAccepted;
+      if (acceptedWorker && !source()) { setState(id, conversation.state); release(); return refused(403, 'session-ended'); }
+      const permitted = captureAuthority({ acceptedPrompt: Boolean(acceptedWorker) });
+      const authorityLost = acceptedWorker ? 'The parent chat can no longer send this brief.' : 'This device was signed out; nothing was sent.';
       // note: the moved note goes in with this message (movedNote), so the history shows what the agent was told.
       emit(id, 'user', { text: body.text, ...shown(images), ...(held && { held }), ...(note && { note }), ...(sentNote && { projectNote: sentNote }), ...(rules && { rules: rules.hash }), ...(body.typed && { typed: body.typed }), ...sender(body), ...(solo && { ask: true }), ...(repeats.has(body) && { repeat: true }), ...(bare && { command: true }), ...(typeof body.macro === 'string' && { macro: body.macro, ...(typeof body.macroProject === 'string' && { macroProject: body.macroProject }) }) }, // hash and type only: events stay small; macroProject: whose Last run it marks
         // U11 (#645 R2-7): a prompt macro is its project's last-run one in the same write as its message, never when only held.
@@ -4381,7 +4386,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       let begun = false, want; // want: the mode this prompt goes in (admit, here and in dispatch)
       try {
         if (session.stopping) return unsent(409, 'stopping');
-        stillAuthorized();
+        if (!permitted()) { emit(id, 'error', { message: authorityLost, ends: true }); return unsent(403, 'session-ended'); }
         setState(id, 'turn');
         // A mode that cannot be set stops the turn: running it in another mode could do what Plan or Manual would not.
         // A question to the user that the agent raised on its own stays open: another chat's question does not decline it.
@@ -4454,7 +4459,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         const why = admit(session, want);
         if (why === 'unsettled') { emit(id, 'error', { message: 'An earlier setting has not answered; nothing was sent.', ends: true }); return unsent(500, 'config-failed'); }
         if (why) { emit(id, 'error', { message: 'The agent did not confirm mode ' + (locked ? NARROW[conversation.provider] : want) + '; nothing was sent.', ends: true }); return unsent(500, 'mode-failed'); }
-        stillAuthorized();
+        if (!permitted()) { emit(id, 'error', { message: authorityLost, ends: true }); return unsent(403, 'session-ended'); }
         begun = true;
       } finally { if (!begun) startFailed(); }
       decline(id, session, body);
@@ -4554,7 +4559,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (!locked && (tierOf(session.provider, session.mode) ?? 4) > workerCeiling(id, linked)) handBack('The parent chat has tighter permissions. Start this worker in a mode the parent allows.');
         const why = admit(session, want);
         if (why) handBack(why === 'unsettled' ? 'A setting has not answered; nothing was sent.' : locked ? 'The agent lock is not confirmed; nothing was sent.' : 'The mode changed before it went; nothing was sent.');
-        try { stillAuthorized(); } catch { handBack('This device was signed out; nothing was sent.'); }
+        if (!permitted()) handBack(authorityLost);
         // A script's note for a chat archived now is dropped, and said so: its note event alone would read as told.
         const dropped = told.filter((n) => archivedFor(id, n));
         told = told.filter((n) => !dropped.includes(n));
