@@ -3,7 +3,7 @@
 import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
-import { broughtText, FAILED, foundText, STOPPED } from "./import-words.mjs"
+import { bringIn, foundText } from "./import-words.mjs"
 import { ownCall } from "./phone-chat.mjs"
 import { say } from "./say"
 import { setupStore } from "./setup-open"
@@ -40,15 +40,8 @@ export default function ImportAsk() {
   const later = () => { setFound(null); void ask({ do: "later" }) }
   const bring = async () => {
     setFound(null)
-    const tell = (txt: string, level?: string) => say({ kind: "Earlier chats", txt, level })
-    for (let tries = 0; tries < 5; tries++) {
-      await ask({ do: "bring" }) // refused as busy: another window's import or look runs; it is waited for, and a look asks again
-      const end = await settle(() => false), did = end?.ended
-      if (!end) return tell(STOPPED, "warn")
-      if (did?.do === "bring") return did.error ? tell(FAILED, "warn") : tell(broughtText(did), did.failed ? "warn" : "ok")
-      await new Promise((r) => setTimeout(r, 700))
-    }
-    tell(FAILED, "warn")
+    const said = await bringIn(() => ownCall("importChats", { do: "bring" }).catch(() => null), () => settle(() => false))
+    if (said) say({ kind: "Earlier chats", txt: said[0], level: said[1] })
   }
   if (!found || setup) return null
   return (

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
-import { broughtText, foundText, leftText, outsideText } from '../apps/web/src/next/import-words.mjs';
+import { bringIn, broughtText, foundText, leftText, outsideText } from '../apps/web/src/next/import-words.mjs';
 import { passkeyDevice, enrollDevice } from './helpers.mjs';
 import { startPeer } from './link-peers.mjs';
 import { bridge, openDist, until as state, waitFor } from './next-live-shared.mjs';
@@ -54,8 +54,19 @@ test('the words', () => {
   assert.equal(broughtText({ chats: 84, failed: 0, projects: 9 }), "84 chats brought in. Find them in search or on their project's page.");
   assert.equal(broughtText({ chats: 1, failed: 2, projects: 0 }), '1 chat brought in. Find it in search. 2 chats could not be copied; try again in Settings > General.');
   assert.equal(broughtText({ chats: 0, failed: 0, projects: 0 }), 'No new chats to bring in.');
+  assert.equal(broughtText({ chats: 0, failed: 3 }), '3 chats could not be copied; try again in Settings > General.');
   assert.equal(outsideText([{ chats: 40 }, { chats: 1 }, { chats: 1 }]), "42 chats are from 3 folders P9 can't open yet.");
   assert.equal(leftText({ automated: 1187, here: 4, short: 1 }), 'Left out: 1,187 automated runs, 1 chat with one message.'); assert.equal(leftText({ here: 4 }), '');
+});
+
+test('a yes asks for the import again only when a look was in its way, so chats taken out meanwhile stay out', async () => {
+  const run = async (statuses, ends) => { let asked = 0, read = 0; const said = await bringIn(async () => ({ status: statuses[asked++] }), async () => ends[read++]); return [asked, said?.[0] ?? null]; };
+  const find = { ended: { do: 'find' } }, remove = { ended: { do: 'remove' } }, bring = { ended: { do: 'bring', chats: 2 } };
+  assert.deepEqual(await run([409, 202], [find, bring]), [2, '2 chats brought in. Find them in search.'], 'after a look');
+  assert.deepEqual(await run([202], [remove]), [1, null], 'taken out in another window before this one read the end');
+  assert.deepEqual(await run([409], [bring]), [1, '2 chats brought in. Find them in search.'], 'another window brought them in');
+  assert.match((await run([409], [remove]))[1], /were not brought in/); assert.match((await run([503], [find]))[1], /were not brought in/);
+  assert.match((await run([202], [null]))[1], /stopped answering/);
 });
 
 test('earlier chats in the window: light rows, listed once opened in any window, and the daemon is told again when it did not hear', { timeout: 30000 }, async (t) => {

@@ -1,11 +1,14 @@
-// Dialogs only a click opens: a worker's notes, and a chat row's Rename and Delete. NextApp draws this
+// Dialogs only a click opens: a worker's notes, Continue on phone, and a chat row's Rename and Delete. NextApp draws this
 // after its first paint, so their code is not in the startup JS.
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 
 type Chat = { id: string; title: string; state?: string }
-export default function ChatDialogs<T extends Chat>({ workerNotes, setWorkerNotes, renaming, setRenaming, deleting, setDeleting, chatAct }: {
+export default function ChatDialogs<T extends Chat>({ phone, setPhone, openPhone, workerNotes, setWorkerNotes, renaming, setRenaming, deleting, setDeleting, chatAct }: {
+  phone: { id: string; html: string | null } | null
+  setPhone: (v: null) => void
+  openPhone: (id: string) => void
   workerNotes: { title: string; text: string } | null
   setWorkerNotes: (v: null) => void
   renaming: { id: string; title: string } | null
@@ -16,6 +19,22 @@ export default function ChatDialogs<T extends Chat>({ workerNotes, setWorkerNote
 }) {
   return (
     <>
+      <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
+        <DialogContent data-slot="phone-link" showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md">
+          <DialogTitle>Continue on phone</DialogTitle>
+          {phone?.html != null ? (
+            <div className="next-phone grid gap-3 text-[13px]" dangerouslySetInnerHTML={{ __html: phone.html }} />
+          ) : (
+            <p role="status" className="flex items-center gap-2 text-[13px]">
+              Cannot show the phone link right now.
+              <Button variant="outline" size="xs" onClick={() => phone && openPhone(phone.id)}>Try again</Button>
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" autoFocus onClick={() => setPhone(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={!!workerNotes} onOpenChange={(open) => { if (!open) setWorkerNotes(null) }}>
         <DialogContent data-slot="worker-notes" aria-describedby={undefined} className="sm:max-w-2xl">
           <DialogTitle className="truncate pr-6 leading-normal">Notes · {workerNotes?.title}</DialogTitle>

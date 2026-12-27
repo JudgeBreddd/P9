@@ -4574,23 +4574,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        <Dialog open={!!phone} onOpenChange={(open) => { if (!open) setPhone(null) }}>
-          <DialogContent data-slot="phone-link" showCloseButton={false} aria-describedby={undefined} className="sm:max-w-md">
-            <DialogTitle>Continue on phone</DialogTitle>
-            {phone?.html != null ? (
-              <div className="next-phone grid gap-3 text-[13px]" dangerouslySetInnerHTML={{ __html: phone.html }} />
-            ) : (
-              <p role="status" className="flex items-center gap-2 text-[13px]">
-                Cannot show the phone link right now.
-                <Button variant="outline" size="xs" onClick={() => phone && openPhone(phone.id)}>Try again</Button>
-              </p>
-            )}
-            <DialogFooter>
-              <Button variant="outline" autoFocus onClick={() => setPhone(null)}>Close</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-        <Later asked={!!(workerNotes || renaming || deleting)} unask={() => { setWorkerNotes(null); setRenaming(null); setDeleting(null) }}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></Later>
+        <Later asked={!!(workerNotes || renaming || deleting || phone)} unask={() => { setWorkerNotes(null); setRenaming(null); setDeleting(null); setPhone(null) }}><ChatDialogs phone={phone} setPhone={setPhone} openPhone={openPhone} workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></Later>
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}
