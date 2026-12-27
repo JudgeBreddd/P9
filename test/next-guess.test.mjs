@@ -1,5 +1,5 @@
 // The agent's guess at the user's next message (Suggest my next message), grey in /next's empty message box: Tab puts it in
-// the box and never sends it. The fold is in chat-events.test.mjs, the setting in profiles.test.mjs, the phone in next-phone.test.mjs.
+// the box and never sends it. The fold is in chat-events.test.mjs, the setting in profiles.test.mjs, the phone in next-phone-3.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { A, B, LIST, T0, HISTORY, bridge, ev, chunk, opened, openDist, sends, until } from './next-live-shared.mjs';
