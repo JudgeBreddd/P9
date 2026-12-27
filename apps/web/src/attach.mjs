@@ -6,14 +6,24 @@ export { MAX_IMAGES, MAX_FILES, MAX_SENT };
 // and the phone's + (P8). Over 1568 px or near 2 MB it is scaled to a JPEG; still over 2 MB, refused with the reason.
 export const MAX_IMAGE = 2 * 1024 * 1024;
 const base64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+const scaleOf = bmp => Math.min(1, 1568 / Math.max(bmp.width, bmp.height));
+// Each bitmap is closed once used: a phone's photo is about 48 MB decoded, and the browser frees it only when it collects it.
+const jpegOf = bmp => {
+  const k = scaleOf(bmp), c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k)); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  return c.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+};
+// An iPhone photo can arrive as HEIC, which is not a picture an agent is sent: made a JPEG where the browser can read it
+// (Safari can). Elsewhere it stays the file it is, and the caller says so.
+export const isHeic = file => /^image\/hei[cf]/i.test(file.type) || (!file.type && /\.hei[cf]$/i.test(file.name));
+export const fromHeic = async file => {
+  try { return new File([await jpegOf(await createImageBitmap(file))], file.name.replace(/\.hei[cf]$/i, '') + '.jpg', { type: 'image/jpeg' }); }
+  catch { return file; }
+};
 export async function readImage(file) {
   if (!IMG_OK.includes(file.type)) throw new Error('PNG, JPEG, GIF or WebP only');
   let blob = file, mimeType = file.type;
-  const bmp = await createImageBitmap(file), k = Math.min(1, 1568 / Math.max(bmp.width, bmp.height));
-  if (k < 1 || file.size > MAX_IMAGE * 3 / 4) {
-    const c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k)); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.85 }); mimeType = 'image/jpeg';
-  }
+  const bmp = await createImageBitmap(file);
+  if (scaleOf(bmp) < 1 || file.size > MAX_IMAGE * 3 / 4) { blob = await jpegOf(bmp); mimeType = 'image/jpeg'; } else bmp.close();
   const data = await base64(blob);
   if (data.length > MAX_IMAGE) throw new Error('still over 2 MB after scaling');
   return { mimeType, data, name: file.name };
