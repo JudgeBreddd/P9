@@ -33,6 +33,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
   const projectOwner = new Map(); // projectId -> machineId
   const askOwner = new Map(); // askId -> machineId
   let activeOwner = catalog.primary().id;
+  let newOn = null; // the store the last New chat was asked of
   let farSay = null; // why another machine did not make the last New chat, until a chat is opened or New chat is pressed again
   let picking = null; // the empty chat a machine pick is starting again: one at a time
   let stopped = false;
@@ -410,12 +411,15 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     async addChat(opts = {}) {
       const st = opts.projectId ? resolveProjectStore(opts.projectId) : typeof opts.folder === 'string' ? ownerStore() : newChatStore();
       farSay = null;
+      if (!opts.quiet) newOn = st;
       const id = await st.addChat(opts);
       if (opts.quiet || st === ownerStore()) return id;
       if (id) api.selectChat(id);
       else { farSay = st.getState(false).live?.error ?? null; emit(); }
       return id;
     },
+    // Why that New chat was not made, from the machine it was asked of; null while it is being made.
+    newWhy: () => newOn?.newWhy?.() ?? null,
     // The agents a new chat can start with: those of the machine it will start on (its project's, else the picked one),
     // not the open chat's.
     newChatAgents: (projectId) => (projectId ? resolveProjectStore(projectId) : newChatStore()).startable?.() ?? [],

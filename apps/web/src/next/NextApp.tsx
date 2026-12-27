@@ -409,6 +409,7 @@ type Kept = { typed?: string; quotes?: Quote[]; names?: AtName[] }
 // Why a dropped folder did not go in (dropped-folder.mjs's refusals).
 // The start of the message a failed visual sends the agent (a reply to one never reports again).
 const VISUAL_FAILED = "A visual in your reply failed to draw. Fix it and send it again:"
+const STARTING = "Starting a chat for your message…"
 const FOLDER_CAP = `Not added: with what is in the box, it would be over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`
 const FOLDER_SAY: Record<string, string> = {
   remote: "This folder is on this computer; the agent runs on the server and cannot read it.",
@@ -2670,10 +2671,19 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     if (!e.isPropagationStopped() && e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.target === composerBox()
       && touchScreen()) e.stopPropagation()
   }
+  const firstSend = React.useRef<string | null>(null)
   // how: Steer (Enter, the send mark, its button) or Interrupt; none queues it (Tab, Queue) or, with no turn running, sends it.
   const handleSend = (text: string, how?: "steer" | "now") => {
     const trimmed = text.trim()
-    if ((!trimmed && !quotes.length && !(isLive && files.length)) || !activeChat) return
+    if (!trimmed && !quotes.length && !(isLive && files.length)) return
+    if (!activeChat) {
+      if (!isLive || pane) return
+      if (overCap([], trimmed)) return setAttachSay(`Not sent: it is over the ${MAX_TEXT.toLocaleString()} characters one message can hold.`)
+      firstSend.current = trimmed
+      setAttachSay(STARTING)
+      store.addChat({ projectId: snap.selectedProjectId === "all" ? null : snap.selectedProjectId } as Parameters<typeof store.addChat>[0])
+      return
+    }
     // A slash command the agent (or P9: /goal) answers goes alone, its quotes left in the box, as the old screen sends it.
     const cmd = /^\/(\S+)/.exec(trimmed)?.[1], bare = !!cmd && (cmd === "goal" || !!activeChat.commands?.some((c) => c.name === cmd))
     const going = bare ? [] : quotes
@@ -2700,6 +2710,24 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       { author: replyAuthor() }
     )
   }
+
+  // Send with no chat open: the words wait in the box for the chat being made (one New chat already had out, too), which
+  // takes the box (onReplaced), and go once it is open. What was typed after them stays; words changed meanwhile are not
+  // sent. A chat that could not be made leaves them there, and the store says why.
+  React.useEffect(() => {
+    const words = firstSend.current
+    if (words === null) return
+    const over = () => { firstSend.current = null; setAttachSay((s) => (s === STARTING ? null : s)) }
+    if ((store as { newWhy?: () => string | null }).newWhy?.()) return over()
+    const id = movedRef.current.get("")
+    if (!id || snap.activeChatId !== id || drafts[""]?.text) return
+    over()
+    const typed = draft.trimStart()
+    if (!typed.startsWith(words)) return
+    handleSend(words)
+    const rest = typed.slice(words.length).trimStart()
+    if (rest) setDraft(rest)
+  })
 
   // The newest chat other than not, as the old toggleSplit's: archived ones left out, the pinned ones (listed first) last.
   const newestBut = (not: string) => { const o = chats.filter((c) => !c.archived && c.id !== not); return (o.find((c) => !c.pinned) ?? o[0])?.id ?? null }

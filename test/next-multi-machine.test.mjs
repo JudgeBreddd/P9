@@ -876,9 +876,9 @@ test('/next UI: a linked machine\'s sprint is set up, watched and closed on that
 });
 
 test('a new chat for a named project starts on the machine that project is on and opens; one refused there says why', async () => {
-  const made = [], store = (name, project) => { const chats = []; let active = null, error = null; return { start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
+  const made = [], store = (name, project) => { const chats = []; let active = null, error = null; return { start() { return this; }, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], newWhy: () => error,
     getState: () => ({ chats, activeChatId: active, projects: [{ id: project }], archivedProjects: [], openAsks: [], live: { error } }), selectChat: (id) => { active = id; return true; },
-    addChat: async (o) => { if (o.agent === 'none') { error = 'No such agent.'; return null; } made.push([name, o]); const id = name + made.length; chats.push({ id }); if (!o.quiet) active = id; return id; } }; };
+    addChat: async (o) => { error = null; if (o.agent === 'none') { error = 'No such agent.'; return null; } made.push([name, o]); const id = name + made.length; chats.push({ id }); if (!o.quiet) active = id; return id; } }; };
   const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
   const multi = createMultiStore(store('here', 'p-here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: () => () => {},
     connectable: () => machines, picked: () => null, pick() {} },
@@ -889,8 +889,10 @@ test('a new chat for a named project starts on the machine that project is on an
   assert.deepEqual(now(), ['here1', null]); // quiet: the chat showing stays
   assert.equal(await multi.addChat({ projectId: 'p-far', agent: 'none' }), null);
   assert.deepEqual(now(), ['here1', 'No such agent.']);
+  assert.equal(multi.newWhy(), 'No such agent.', 'the machine asked says why, though the chat showing is on another');
   assert.equal(await multi.addChat({ projectId: 'p-far', title: 'Work' }), 'far3');
   assert.equal(now()[0], 'far3');
+  assert.equal(multi.newWhy(), null);
   assert.deepEqual(made.map(([name]) => name), ['here', 'far', 'far']);
   assert.equal(await multi.addChat({}), 'here4'); // no project and no pick: this page's own machine, whichever chat is showing
   assert.equal(now()[0], 'here4');

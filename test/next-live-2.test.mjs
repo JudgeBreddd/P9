@@ -4253,3 +4253,68 @@ test('/next: words typed with no chat open go along to the new chat, however lat
     await context.close();
   }
 });
+
+// Send with no chat open starts one and sends the words to it, once. The daemon answers as the test tells it to.
+test('/next: Send with no chat open starts a chat and sends the words once; when it cannot start they stay and it says why', { timeout: 120000 }, async (t) => {
+  const { server, browser } = await openDist(t);
+  for (const [label, width] of [['desktop', 1440], ['phone', 390]]) for (const way of ['answer', 'row first', 'typed on', 'changed', 'twice', 'refused']) {
+    const phone = width === 390, context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, ...(phone && { hasTouch: true, isMobile: true }) });
+    const page = await context.newPage(), at = `${label}, ${way}`;
+    await page.addInitScript(() => {
+      window.calls = []; let cursor = 0, poll = null; const out = [];
+      const flush = () => { if (poll && out.length) { poll({ status: 200, body: { events: out.splice(0), cursor } }); poll = null; } };
+      window.say = (conversation, type, data) => { out.push({ cursor: ++cursor, conversation, type, data, at: Date.now() }); flush(); };
+      window.p9 = { chat: async (action, body) => {
+        window.calls.push([action, body]);
+        if (action === 'agents') return { status: 200, body: { agents: [{ id: 'claude', name: 'Claude', modes: [] }] } };
+        if (action === 'profiles') return { status: 200, body: { profiles: [] } };
+        if (action === 'list') return { status: 200, body: { conversations: [], lists: {} } };
+        if (action === 'projects') return { status: 200, body: { projects: [] } };
+        if (action === 'newChatDefaults') return { status: 200, body: {} };
+        if (action === 'create') return new Promise((r) => { window.answer = r; });
+        if (action === 'quickNote') return { status: 404, body: {} };
+        if (action === 'prompt') return { status: 202, body: {} };
+        if (action === 'events' && body.only) return { status: 200, body: { events: [], cursor } };
+        if (action === 'events') return new Promise((r) => { poll = r; flush(); });
+        return new Promise(() => {});
+      } };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
+    const box = page.getByRole('textbox', { name: 'Message composer' }), send = page.getByRole('button', { name: 'Send', exact: true });
+    const count = (a) => page.evaluate((a) => window.calls.filter(([b]) => b === a).length, a);
+    const sent = () => page.evaluate(() => window.calls.filter(([a]) => a === 'prompt').map(([, b]) => [b.id, b.text]));
+    const shot = async (n) => { if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${n}-${label} ` + (await page.screenshot({ animations: 'disabled' })).toString('base64')); };
+    const making = (n) => page.waitForFunction((n) => window.calls.filter(([a]) => a === 'create').length === n, n, { timeout: 5000 })
+      .catch(async () => assert.equal(await count('create'), n, `${at}: Send starts a chat`));
+    const made = () => page.evaluate(() => window.answer({ status: 201, body: { conversation: 'new-1' } }));
+    await box.fill('Hello there');
+    if (phone) await send.tap(); else await box.press('Enter');
+    await making(1);
+    await page.getByText('Starting a chat for your message…').first().waitFor();
+    assert.equal(await box.inputValue(), 'Hello there', `${at}: the words are in the box until the chat is there`);
+    assert.deepEqual(await sent(), [], `${at}: nothing is sent before the chat is there`);
+    let left = '', want = [['new-1', 'Hello there']];
+    if (way === 'twice') { await send.click(); await send.click(); }
+    if (way === 'row first') { await page.evaluate(() => window.say('new-1', 'created', { ...window.calls.find(([a]) => a === 'create')[1], title: 'New chat' })); await page.waitForTimeout(300); }
+    if (way === 'typed on') { await box.click(); await box.press('End'); await box.pressSequentially(' and more'); left = 'and more'; }
+    if (way === 'changed') { await box.fill('Something else'); left = 'Something else'; want = []; }
+    if (way === 'refused') {
+      await page.evaluate(() => window.answer({ status: 500, body: { detail: 'The disk is full' } }));
+      await page.getByText('The disk is full').last().waitFor();
+      await shot('send-no-chat-refused');
+      assert.equal(await box.inputValue(), 'Hello there', `${at}: the words stay`);
+      assert.equal(await page.getByText('Starting a chat for your message…').count(), 0, `${at}: it no longer says a chat is starting`);
+      assert.deepEqual(await sent(), [], `${at}: nothing is sent`);
+      await send.click(); // and Send tries again
+      await making(2);
+    }
+    await made();
+    if (want.length) await page.waitForFunction(() => window.calls.some(([a]) => a === 'prompt'), null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500); // and not a second time
+    assert.deepEqual(await sent(), want, `${at}: what is sent`);
+    assert.equal(await box.inputValue(), left, `${at}: what is left in the box`);
+    assert.equal(await count('create'), way === 'refused' ? 2 : 1, `${at}: one chat`);
+    if (way === 'answer') await shot('send-no-chat-sent');
+    await context.close();
+  }
+});
