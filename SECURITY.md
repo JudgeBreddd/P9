@@ -223,7 +223,15 @@ registry, the Mission space file and workspace-hub's `mission_control.py`.
 
 You turn it off in Settings > Security settings. On the desktop that raises a native warning that the page can
 neither draw nor answer; on a paired phone it is a confirm in the same words, behind the phone's session, CSRF check,
-Origin check and operation ledger. Unrestricted mode turns it off too (with the same warning when protection is on).
+Origin check and operation ledger. File protection controls file access independently of the chat's approval mode.
+P9's file views hide credential paths when opened on wide folders even with File protection off.
+
+P9 applies the current chat's effective permissions to each agent action. Plan and Read-only allow reads. Manual asks
+once for each approval-gated action. Accept edits and Workspace access allow routine project edits. Auto and Auto
+review also allow routine commands and project actions, and ask for high-impact actions. In Bypass, actions that
+require an individual chat approval run directly. Pairing devices and loosening P9's own safety still require the
+owner. Keep asking applies Manual approvals to chats below Bypass on this machine. Agent lock limits all chats
+to read-only behavior. The provider still governs its own shell commands and editor access.
 "Keep protection on" is the default and Escape keeps it on; turning it back on never asks. The choice is kept in the
 daemon's ledger, so it survives a restart, and one switch covers the desktop and every phone.
 
@@ -363,7 +371,7 @@ enrollment mutation; a missing or different Origin is 403.
   the front chat, the New chat defaults, notices, the archive, delete and stop times, the Git writer, the terminal
   greeting, the Usage tabs, Bento's files and provider profiles. Each goes through the session, Origin check, CSRF
   check and operation ledger, and through the same value checks as the desktop's. So anyone holding your unlocked,
-  signed-in phone can set the mode workers start in under Unrestricted, shorten the time after which archived chats are deleted,
+  signed-in phone can set the default mode for workers whose parent is in Bypass, shorten the time after which archived chats are deleted,
   or save a profile whose key command P9 runs as you at the next chat start. None of that is more than the terminal the
   same phone can already open, but it stays after the phone is revoked: after losing a phone, look through Settings
   too. A window signed in through a linked machine can change these as well (one trust zone, below). Dev Focus shows no
@@ -1124,14 +1132,10 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   a chat starts a turn no wider than the sender's mode, and a chat that is working in a wider
   mode takes no message from it until that turn ends. The agent lock
   and File protection are global, so they cover every worker as they cover its parent.
-- **A worker's mode under Unrestricted (O137, the owner's call, 2026-11-19).** Under Unrestricted
-  (agent lock and File protection both off), a worker started with no mode named, by `open_chat` or
-  its roles.json row, starts in the Default mode you saved in Settings > New chats start in for its
-  agent, else in the agent's Auto (Claude Auto, Codex Auto review), never wider than its parent.
-  So a parent in Bypass permissions no longer hands Bypass on by default: its workers keep the
-  agent's own checks unless you set a wider default or the call names one. The mode the Unrestricted
-  switch itself gives new chats in the window is not that saved default. Restricted, nothing
-  changes: the worker takes the parent's mode.
+- **A worker's mode under Bypass.** A worker started with no mode named by `open_chat` or its roles.json row
+  uses the agent's saved default in Settings > New chats start in, or its Auto mode (Claude Auto, Codex Auto
+  review). The parent's effective permissions cap the worker, including when the worker is on a linked machine.
+  A parent below Bypass starts its worker at a matching mode unless the request selects a narrower one.
 - **A worker's model and effort (I3).** `send_chat` with `model` or `effort` moves a worker to them from that
   message's turn on, only for the chat that started it, only while it is idle or stopped (a running turn keeps its own),
   never with a note. In a sprint it moves only to what a roles.json row other than the lead's starts; anything else is
@@ -1148,8 +1152,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
 - **A worker's provider.** `send_chat` with `provider` switches a worker to another agent or provider profile and
   sends the message as its first turn there; the worker's chat so far goes to that agent as a handover. Only the chat
   that started the worker may, only while it is idle or stopped, never with a note, and never while it is paused or
-  held. It passes the gates a new worker on that agent passes: you are asked first unless the mode is Unrestricted or
-  the sender is the front chat you turned on, a sprint's blocking `before-new-worker` script may refuse it, and an
+  held. It passes the gates a new worker on that agent passes: Manual asks first, Auto and Bypass normally allow it directly, and the front chat you turned on
+  follows its existing delegation approval rule, a sprint's blocking `before-new-worker` script may refuse it, and an
   agent signed out or with none of its plan left is refused. The message runs no wider than its sender. In a sprint
   the agent must be one a roles.json row other than the lead's starts, and the worker lands on a row's model and
   effort. A model or effort the agent does not list, or a message too long to send, is refused before the switch.
@@ -1265,14 +1269,13 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   directly or through a worker, and by no other chat. For an approval, P9 first asks you in
   the parent's chat, naming the worker, what it asked and the answer the parent wants to give;
   only your Allow sends it. An answer that names none of the approval's own options is refused before you
-  are asked, so you are never asked about an answer that cannot be sent. In Unrestricted mode (agent lock and File protection both off) it does
-  not ask, like `run_script`. The tool tells the parent to answer only what is within the task
+  are asked, so you are never asked about an answer that cannot be sent. Only effective Bypass skips this question. The tool tells the parent to answer only what is within the task
   it gave; that is an instruction to the agent, not a check P9 makes. Every answer is recorded in
   the worker's chat with the chat that gave it. The approval also stays in the worker's own
   chat, where you can answer it yourself.
 - **Ready and verdict.** A worker that was given a task with checks ends it with `ready`: its commit, one result
   per check and its weakest part. A chat's agent marks another chat's ready commit with `verdict` (pass or fix, with a
-  note). Both write only P9's own sprint record for that chat, never a file, so they work in ordinary read-only modes too; solo peer-answer turns allow only read tools, and the agent lock refuses both. `ready` needs a parent and a task, and a folder with nothing unsaved; where
+  note). Both update P9's sprint record, and a verdict can send a message to the worker. Read-only modes, solo peer-answer turns and Agent lock refuse both. `ready` needs a parent and a task, and a folder with nothing unsaved; where
   git can be read the commit and changed files are git's, not the agent's word. The task is the open_chat item, or
   the plan row the worker names (O224: a row other than its open_chat item is its own, with the worker's own checks; a
   row id may hold inner spaces). Every ready that goes through pins its report card in the parent's chat, whether or
@@ -1291,8 +1294,9 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   The transcript keeps a hash of the rules sent, and the text is in the parent's tool call.
   The rules are the sprint folder's `rules.md` (see "Sprint files" below).
 - **Folders.** A worker's folder passes the same check as a folder the parent asks for itself:
-  inside the workspace or a folder you allowed; any absolute folder only in Unrestricted mode.
-  The folder you allowed for one chat (§ A chat's folder outside the workspace) is not one of these.
+  inside the workspace or the project's exact approved start folder. A new outside folder needs the owner's approval
+  below Bypass. Auto remembers a yes for the exact folder. The chat's own approval grants access to that folder
+  and is inherited only when that chat is copied, forked or opens its back lane in the same folder.
 - **Tokens.** Each worker gets its own token the way every chat does. Tokens live in memory
   only; Delegate saves nothing that grants access. What it adds to the ledger is which chat
   started which, and the name the parent gave it.
@@ -1364,8 +1368,8 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   through a worker. That includes its workers on linked machines: a stop for a machine that is off is kept and
   sent when that machine answers.
 - **Who may start one.** `open_chat` asks you in the parent chat first, naming the agent, the mode
-  and the task. In Unrestricted mode (agent lock and File protection both off) it does not ask,
-  like `run_script`. The same key from the same parent returns the chat it already made and asks
+  and the task in Manual. Auto and Bypass normally skip that question. Auto asks for a linked machine the owner
+  has yet to approve for that chat. The same key from the same parent returns the chat it already made and asks
   nothing. A chat has at most 20 running workers, 3 levels deep (the worker cap; Settings has no
   setting for it).
 - **Who may start workers.** Settings > Chat Focus, "Who may start workers", has three values, kept
@@ -1374,7 +1378,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   It has no hold over a sprint (O225): Off never refuses a sprint's start, from your press or
   from an agent's `start_sprint`, which asks you every time (§ Start sprint).
   **Ask me first** (the default): P9 asks you in the parent chat before that chat's first
-  worker, in every mode, Unrestricted included; your Allow covers that chat's later workers,
+  worker, including in Bypass; your Allow covers that chat's later workers,
   which follow the rule above. **Agent decides**: only the rule above applies. The setting is
   changed from Settings only, on the desktop or a paired phone (`GET`/`POST /delegation`, behind the phone's session,
   CSRF and op ledger, as the agent lock is); no MCP tool reads or writes it. A setting never
@@ -1390,7 +1394,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   so is the lane. Each lane turn runs in Prime's own mode (its last one when Prime is stopped). The lane's own approvals
   are refused at once (nobody sees its window). A tool of the lane's that asks you first (`answer_chat` on a worker's
   approval, `run_script` and the like) asks in Prime's chat; with Prime stopped it is refused (`prime-stopped`), never
-  run unasked. In Unrestricted mode nothing asks, as for any chat.
+  run unasked. Bypass skips chat-mode approvals. Separate owner approvals still apply.
 - **The worker cap.** One chat may have at most 20 workers running at
   once. What each runs on is what its parent names (§ A worker starts on what its parent names). Past the cap `open_chat` is refused (`too-many-chats`). A stopped worker
   has given up its place: `send_chat` to it, or another chat's `ask_chat`, starts it again only
@@ -1408,7 +1412,7 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   start workers does not apply to them: Off does not refuse them, and they take none of a delegating chat's places, so a
   delegate worker running beside a sprint keeps every place. Only the runaway guards
   apply: at most 20 running workers per chat, 3 levels deep. A worker the lead adds mid-sprint must have its row in
-  `roles.json` first; `open_chat` then asks you as it asks for any worker (above), unless the chat runs Unrestricted.
+  `roles.json` first; `open_chat` then asks you as it asks for any worker (above), according to the chat mode.
   A chat that calls `start_sprint` is not a sprint lead: the lead it starts is that chat's worker, under the worker
   cap (Off does not refuse it, O225). A worker inside a sprint is not a lead either: its own workers are under Who may start workers.
 - **A worker's approval, shown in the parent chat.** While a worker waits on an approval or
@@ -2112,8 +2116,7 @@ worker folder is made. Written before the code (sprint spec S18 to S20; threat m
   run. Read the command each time; the name is the agent's to choose.
 - **Run now.** One approved script can be run on request, outside its point: the Run now button in the window (your
   own press, on the desktop or a signed-in phone), or the agent's `run_sprint_script`, which asks you first with the whole command in
-  the question, except in Unrestricted mode (agent lock and File protection both off), where it runs without asking,
-  as `run_script` does. Either way only the copy approved at Start runs, found by name; a row that is only in
+  the question, except in effective Bypass, where it runs directly. Either way only the copy approved at Start runs, found by name; a row that is only in
   `hooks.json` or only in the library is refused, with the reason. If the approved copy changed while you were
   asked, nothing runs. For the agent's run, the cancel, the agent lock and the approved copy are checked once more
   right before the program is started, after its input is gathered. The run is not blocking, has the 60-second limit, gets the same state on its input with
@@ -2302,7 +2305,7 @@ Since v0.1.9 (F10 b) a file path an agent writes in a chat (`src/a.mjs:12`) can 
 sees to `POST /chat/:id/paths` (at most 100 at a time); the daemon looks for each in the chat's folder, then its project's
 folder, takes it to its real path, and answers only the ones that exist where the chat's own reads could reach: inside
 the workspace with no locked name on the way (`_private`, `.git`, `secrets`, `.env*`, `.p9-*` while File protection is
-on), in the chat's In P9 project files, or, only in Unrestricted mode, anywhere else with no locked name. P9's own folders
+on), in the chat's In P9 project files, or, for a desktop chat whose provider ceiling is Bypass, at an absolute path with no locked name. P9's own folders
 (state, recovery, ownership) are never answered, in any mode. A click asks again, so a file moved or a mode changed since
 is not opened. Opening is reading: text, code and scripts open in the editor and never run.
 
@@ -2343,8 +2346,8 @@ What a click opens, by kind (F10 b reopened, 2026-12-06):
   machine that is, it reads nothing.
 - A markdown link whose target is a path (or `file://`; `file:///C:/x` is the Windows path `C:/x`) is a path like the rest. Any other scheme (`javascript:`,
   `mailto:`) stays dead text.
-- A file outside the workspace (Unrestricted mode only, desktop only, never the phone) is read and saved by its
-  absolute path through `GET`/`PUT /files`, which ask for Unrestricted mode again at every read and save. The folder
+- The desktop can read and save a chat-linked absolute path through `GET`/`PUT /files` while the source chat has a
+  Bypass provider ceiling. Both routes check that ceiling on every read and save. The folder
   passes the same checks as a Dev Focus folder, P9's own folders and a locked name on the way are refused, and a save
   keeps the hash guard, so a file changed meanwhile is a conflict, not an overwrite.
 
