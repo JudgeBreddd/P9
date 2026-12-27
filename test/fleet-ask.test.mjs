@@ -62,7 +62,7 @@ test('text that cannot be kept at the go: the daemon hears that it is asking, an
 function engine() {
   const e = { now: 1_000_000, held: false, wait: null };
   e.it = createFleetEngine({ db: new DatabaseSync(':memory:'), root: '/none', now: () => e.now, update: {
-    status: async () => ({ supported: e.checkout ?? false }), fetch: async () => e.fetch, letGo: () => { e.held = false; },
+    status: async () => ({ supported: e.checkout ?? false }), supported: () => e.checkout ?? false, fetch: async () => e.fetch, letGo: () => { e.held = false; },
     turnsEnd: (tell, on) => { tell(2); return new Promise((r) => { e.wait = (ok) => { if (ok) e.held = true; r(ok); }; e.on = on; }); } } });
   e.window = async (body) => (await e.it.window({ installs: true, ...body })).update;
   e.asked = async () => { await e.it.refresh(); await e.window(); await e.it.start(V, false, 5); await e.window({ at: 5, state: 'yes' }); };
@@ -125,8 +125,7 @@ test('an approval that is over for this machine takes its question back, but not
   g.it.drop(); assert.equal(g.it.state(V, 5).state, 'restarting');
 });
 
-test('a machine says which release file it needs: none where it builds itself, nothing before it knows', async () => {
-  const e = engine(); assert.equal(e.it.file(), null);
-  await e.it.refresh(); assert.match(e.it.file(), /^(mac|windows|linux)-/);
-  e.checkout = true; await e.it.refresh(); assert.equal(e.it.file(), 'none');
+test('a machine says which release file it needs: none where it builds itself; and whether it can start with nobody there', () => {
+  const e = engine(); assert.match(e.it.file(), /^(mac|windows|linux)-/); assert.equal(e.it.quiet(), false);
+  e.checkout = true; assert.equal(e.it.file(), 'none'); assert.equal(e.it.quiet(), true, 'before any round');
 });

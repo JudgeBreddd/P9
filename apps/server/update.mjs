@@ -94,6 +94,17 @@ export function newestRelease(list, version, beta = !!VERSION.exec(version)?.[4]
     .reduce((best, v) => (!best || newer(v, best) ? v : best), null);
 }
 
+// The file each system and chip installs (scripts/nightly.mjs, draftFiles). A release can go out without some of them.
+export const RELEASE_FILES = { 'mac-x64': 'mac-x64.zip', 'mac-arm64': 'mac-arm64.zip', 'windows-x64': 'windows-x64.exe', 'windows-arm64': 'windows-arm64.exe', 'linux-x64': 'linux-x86_64.AppImage' };
+export const fileHere = (platform = process.platform, arch = process.arch) => ({ darwin: 'mac', win32: 'windows' }[platform] ?? 'linux') + '-' + arch;
+// Which of them a release in GitHub's answer has; null when the answer does not say.
+export function releaseFiles(release) {
+  const version = /^v(.+)$/.exec(String(release?.tag_name))?.[1];
+  if (!version || !Array.isArray(release.assets)) return null;
+  const names = new Set(release.assets.filter((a) => a?.state === 'uploaded').map((a) => a.name));
+  return Object.keys(RELEASE_FILES).filter((kind) => names.has(`p9-event-horizon-${version}-${RELEASE_FILES[kind]}`));
+}
+
 // ~/.local/bin/p9 as install.sh writes it (its write_command) runs the copy the service runs. One that names another
 // copy's scripts/p9.mjs (a second install into ~/p9 that nothing updates) is pointed at root, with node, the node this daemon
 // runs on. Another program's p9, the AppImage's (it follows daemon/current itself) or none is left alone. home: the test home
@@ -115,6 +126,8 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
   const parent = path.dirname(root), base = path.basename(root);
   let job = null;
   const seen = new Map(); // channel (nightly or not) -> { at, version } or { at, error }
+  const files = new Map(); // version -> releaseFiles, from the last answer that named it
+  const learn = (release) => { const has = releaseFiles(release); if (has) files.set(release.tag_name.slice(1), has); };
   // The newest release for this server, or throws; one answer kept LATEST_MS, so a phone reopening Settings asks GitHub
   // once, and a failure FAILED_MS, so a GitHub that is down or rate-limited is not asked again on every look.
   async function newestHere(beta = nightly()) {
@@ -124,7 +137,9 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       const response = await askGitHub(releasesAsk(releases, version, beta));
       // /latest answers 404 while the project has no stable release.
       if (!response.ok && response.status !== 404) throw new Error('HTTP ' + response.status);
-      seen.set(beta, { at: Date.now(), version: response.ok ? newestRelease(await response.json(), version, beta) : null });
+      const list = response.ok ? await response.json() : null, found = newestRelease(list, version, beta);
+      learn([list].flat().find((r) => r?.tag_name === 'v' + found));
+      seen.set(beta, { at: Date.now(), version: found });
     } catch (error) { seen.set(beta, { at: Date.now(), error }); throw error; }
     return seen.get(beta).version;
   }
@@ -352,8 +367,14 @@ export function createUpdate({ ownership, state, chat, lifecycle, version, root,
       if (response?.status === 404) return false;
       if (!response?.ok) return null;
       const release = await response.json().catch(() => null);
-      return release ? release.tag_name === 'v' + target && release.draft !== true : null;
+      if (!release) return null;
+      learn(release);
+      return release.tag_name === 'v' + target && release.draft !== true;
     },
+    // Whether this daemon rebuilds its own checkout.
+    supported,
+    // The systems and chips a version read above has a file for; null: not known.
+    files: (target) => files.get(target) ?? null,
     // The same wait for an update this module does not install (fleet-engine.mjs), and its end.
     turnsEnd: (tell, on) => turnsEnd(tell, false, on),
     letGo: () => lifecycle.release?.('updating'),
