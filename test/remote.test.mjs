@@ -1355,7 +1355,7 @@ test('xfer window: the first-send and conflict prompts ask in words, and a limit
   await shot('xfer-first-send');
   await dialog.locator('[data-xfer-choice="newer"]').click();
   for (const end = Date.now() + 20000; (await title.innerText()) !== 'Sent'; await new Promise((resolve) => setTimeout(resolve, 100))) assert.ok(Date.now() < end, 'sent: ' + await dialog.innerText());
-  assert.match(await said.innerText(), /2 sent, 1 taken from the remote, 2 old copies kept in recovery/);
+  assert.equal(await said.innerText(), "2 sent, 1 protected file skipped, 1 taken from the remote, 2 old copies kept in recovery.");
   const read = (box, name) => readFile(path.join(box.workspace, name), 'utf8');
   assert.deepEqual([await read(laptop, 'docs/a.md'), await read(server, 'docs/plan.md'), await read(server, 'src/new.js')], ['# A, the server\'s', 'plan, laptop', 'new']);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click(); await dialog.waitFor({ state: 'detached' });
