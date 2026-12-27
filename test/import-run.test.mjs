@@ -12,7 +12,7 @@ import { oldHome } from './old-chats-helpers.mjs';
 
 const ROUTE = '/import-chats', text = (event) => event.data?.content?.text;
 async function setup(t) {
-  const instance = await boot(t), root = fs.realpathSync.native(instance.workspace), made = oldHome(path.dirname(root));
+  const instance = await boot(t, { P9_IMPORT: '1' }), root = fs.realpathSync.native(instance.workspace), made = oldHome(path.dirname(root));
   const act = (body) => call(instance, ROUTE, 'POST', body), state = async () => (await call(instance, ROUTE)).body;
   const ended = async () => { for (let i = 0; i < 300; i += 1) { const now = await state(); if (!now.running) return now; await pause(100); } throw new Error('the import did not end'); };
   const list = async () => (await call(instance, '/chat')).body.conversations;

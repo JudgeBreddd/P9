@@ -9,7 +9,7 @@ import { ownCall, ownChat } from "./phone-chat.mjs"
 import { Row } from "./settings"
 
 const RUNNING = { find: "Looking for chats…", bring: "Bringing them in…", remove: "Removing them…" }
-const NOTE = "Copies your chats with Claude Code and Codex from before P9 into P9. They show on their project's page and in search. Your originals aren't changed."
+const NOTE = "Copies your chats with Claude Code and Codex from before P9 into P9 and learns from them, using a little of your plan. They show on their project's page and in search. Your originals aren't changed."
 export default function EarlierChats() {
   const [now, setNow] = React.useState<Import | null>(null)
   const [bad, setBad] = React.useState("")
@@ -25,21 +25,22 @@ export default function EarlierChats() {
     if (r?.status === 202) setNow(r.body); else if (r?.status !== 409) return setBad("P9 did not answer; try again in a moment.")
     await watch() // 409: another window started something, which is shown to its end
   }
-  const running = now?.running ?? null, ended = running ? null : now?.ended
+  if (!now || now.off) return null
+  const running = now.running ?? null, ended = running ? null : now.ended
   const said = bad || (ended?.error ? "That did not work; try again in a moment."
     : ended?.do === "bring" ? broughtText(ended)
       : ended?.do === "remove" ? `${plural(ended.chats ?? 0, "chat")} removed.${ended.kept ? ` ${plural(ended.kept, "chat")} you used since ${ended.kept === 1 ? "stays" : "stay"}.` : ""}` : "")
-  const left = leftText(now?.last?.left)
+  const left = leftText(now.last?.left)
   return (
     <div data-slot="settings-import" className="flex flex-col">
       <Row title="Earlier chats" note={NOTE}>
-        <Button variant="outline" size="sm" disabled={!now || !!running} onClick={() => begin("bring")}>Bring them in</Button>
+        <Button variant="outline" size="sm" disabled={!!running} onClick={() => begin("bring")}>{now.imported ? "Check for new ones" : "Bring them in"}</Button>
       </Row>
       <div role="status" className="text-xs text-muted-foreground empty:hidden">
-        {running ? <p className="pb-2">{RUNNING[running]}{running === "bring" && !!now?.imported && ` ${now.imported.toLocaleString("en-US")} so far.`}</p> : said && <p className={bad || ended?.error ? "pb-2 text-destructive" : "pb-2"}>{said}</p>}
+        {running ? <p className="pb-2">{RUNNING[running]}{running === "bring" && !!now.imported && ` ${now.imported.toLocaleString("en-US")} so far.`}</p> : said && <p className={bad || ended?.error ? "pb-2 text-destructive" : "pb-2"}>{said}</p>}
       </div>
       {!running && left && <p className="pb-2 text-xs text-muted-foreground">{left}</p>}
-      {!running && !!now?.outside?.length && (
+      {!running && !!now.outside.length && (
         <div data-slot="import-outside" className="pb-2 text-xs">
           <p><b className="font-medium">{outsideText(now.outside)}</b>{" "}
             <Button variant="link" size="xs" className="h-auto p-0" aria-expanded={folders} onClick={() => setFolders((on) => !on)}>{folders ? "Hide folders" : "Show folders"}</Button></p>
@@ -49,8 +50,8 @@ export default function EarlierChats() {
           ))}</ul>}
         </div>
       )}
-      {!!now?.imported && !running && (
-        <Row title="Remove imported chats" note={asking ? `Removes ${plural(now.imported, "imported chat")} and the projects made for them. Any you used since stay, and so do your originals.` : `${plural(now.imported, "chat")} from before P9.`}>
+      {!!now.imported && !running && (
+        <Row title="Remove imported chats" note={asking ? `Removes ${plural(now.imported, "imported chat")} and the projects made for them. Chats and projects you have used since then stay. Your originals aren't touched.` : `${plural(now.imported, "chat")} from before P9.`}>
           {asking ? <><Button variant="ghost" size="sm" onClick={() => setAsking(false)}>Cancel</Button><Button variant="destructive" size="sm" onClick={() => begin("remove")}>Remove</Button></>
             : <Button variant="outline" size="sm" onClick={() => setAsking(true)}>Remove…</Button>}
         </Row>
