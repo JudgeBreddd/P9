@@ -285,7 +285,7 @@ test('every desktop call a /next page makes reaches a handler that checks it com
   assert.deepEqual(open, [], 'these take a call from any frame');
   // The folder picker takes a kind from the loaded page (Settings, Bento page, Pick) and nothing from any other.
   const pick = main.slice(main.indexOf("ipcMain.handle('p9:pick-folder'"), main.indexOf("ipcMain.handle('p9:pick-folder'") + 900);
-  assert.match(pick, /senderFrame\.url !== PAGE_URL\s*\|\| args\.length !== \(args\[0\] === 'chat' \? 2 : args\.length && 1\) \|\| \(args\.length && !Object\.hasOwn\(PICKS, args\[0\]\)\)/, 'a pick with a kind is taken from /next');
+  assert.match(pick, /senderFrame\.url !== PAGE_URL\s*\|\| args\.length !== \(\['chat', 'repo'\]\.includes\(args\[0\]\) \? 2 : args\.length && 1\) \|\| \(args\.length && !Object\.hasOwn\(PICKS, args\[0\]\)\)/, 'chat and Git root picks carry their chat ID and come from /next');
   assert.doesNotMatch(main, /APP_URL|fromApp\(/, 'no old screen address is left');
 });
 
