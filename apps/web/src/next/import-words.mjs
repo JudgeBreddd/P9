@@ -8,6 +8,10 @@ export const outsideText = (rows) => { const n = rows.reduce((all, row) => all +
 // What an import came to.
 export const broughtText = ({ chats = 0, failed = 0, projects = 0 }) => [chats ? `${plural(chats, 'chat')} brought in. Find ${chats === 1 ? 'it' : 'them'} in search${projects ? " or on their project's page" : ''}.` : !failed && 'Nothing new.',
   failed && `${plural(failed, 'chat')} could not be copied; try again in Settings > General.`].filter(Boolean).join(' ');
+export const USE = 'Use this folder';
+// What the yes of "Use this folder" does, and what came of it.
+export const useNote = (n) => `Puts the ${n === 1 ? 'waiting chat' : n + ' waiting chats'} in a project for this folder. Every chat in that project can work in it until you take it back on the project's page.`;
+export const usedText = (n) => n ? `${plural(n, 'chat')} moved to the folder's project.` : 'No chats were waiting for that folder.';
 export const STOPPED = 'P9 stopped answering. Settings > General shows whether your earlier chats came in.';
 export const FAILED = 'Your earlier chats were not brought in. Settings > General has the button to try again.';
 // The question's yes: the import is asked for, waited for, and what to say of it ([text, level]; null for nothing). It is
@@ -17,7 +21,7 @@ export async function bringIn(ask, settle) {
   for (let tries = 0; tries < 5; tries++) {
     const status = (await ask())?.status, end = await settle(), did = end?.ended;
     if (!end) return [STOPPED, 'warn'];
-    if (did?.do === 'bring') return did.error ? [FAILED, 'warn'] : [broughtText(did), did.failed ? 'warn' : 'ok'];
+    if (did?.do === 'bring') return did.error ? [FAILED, 'warn'] : [broughtText(did) + (end.outside?.length ? ` ${outsideText(end.outside)} Settings > General has the button to use ${end.outside.length === 1 ? 'it' : 'them'}.` : ''), did.failed ? 'warn' : 'ok'];
     if (status === 202) return null;
     if (status !== 409 || did?.do !== 'find') break;
   }

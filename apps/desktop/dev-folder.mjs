@@ -96,6 +96,7 @@ export async function chatFolder(root, real, sep, setup, loose, allow = async ()
 // The question for a chat's folder outside the workspace, with both restrictions on: the folder's daemon-checked path, or null when P9
 // may not use it (refused before the question), { failed: true } when the daemon could not say, or undefined on Cancel, which changes
 // nothing. The yes is for that folder and the chat that replaces the empty one, chat; the daemon keeps it (POST /chat-folder), and the page is never asked or told how.
+export const PROJECT_YES = 'Every chat in this project can work in this folder until you take it back on the project\'s page.';
 export async function allowFolder(o, real, chat, use = 'work') {
   const project = use === 'project', scope = project ? {} : { chat, use };
   const send = body => o.request('POST', project ? '/project-folder' : '/chat-folder', { ...body, ...scope }).catch(o.failedReply);
@@ -105,8 +106,8 @@ export async function allowFolder(o, real, chat, use = 'work') {
   if (!found.body.bypass) {
     const wide = found.body.wide && wideFolderWarning(found.body.folder, found.body.machine, found.body.wideKind, true);
     const { response } = await o.ask({ type: wide ? 'error' : 'warning', title: wide ? wide.title : 'Use a folder outside the workspace?',
-      message: wide ? wide.title : 'Let this chat work in ' + found.body.folder + '?',
-      detail: wide ? [wide.body, wide.volume, wide.risk].filter(Boolean).join('\n\n') : 'This lets this chat and copies you make of it use this folder.',
+      message: wide ? wide.title : (project ? 'Let this project work in ' : 'Let this chat work in ') + found.body.folder + '?',
+      detail: wide ? [wide.body, wide.volume, wide.risk, project && PROJECT_YES].filter(Boolean).join('\n\n') : project ? PROJECT_YES : 'This lets this chat and copies you make of it use this folder.',
       buttons: wide ? ['Cancel', 'Choose a folder instead', wide.open] : ['Cancel', 'Use this folder'],
       defaultId: 0, cancelId: 0, noLink: true });
     if (wide && response === 1) return o.chooseAgain?.();

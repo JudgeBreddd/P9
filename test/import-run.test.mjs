@@ -105,7 +105,7 @@ test('going on in an imported chat: a fork of its session, else its own text, an
 
 test('an import that P9’s end cut short goes on, and an answer or nothing to bring ends the question', async (t) => {
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
-  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE events (cursor INTEGER, conversation TEXT, type TEXT); CREATE TABLE conversations (id TEXT, project TEXT)');
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE events (cursor INTEGER, conversation TEXT, type TEXT, data TEXT); CREATE TABLE conversations (id TEXT, project TEXT)');
   const calls = []; let stop = false, fail = false, chats = 0;
   const does = (what) => async () => { calls.push(what); await pause(5); if (fail) throw new Error('no'); return { status: 200, chats }; };
   const run = () => createImportRun({ db, load: async () => ({ find: does('find'), bring: does('bring'), remove: does('remove') }), stopping: () => stop, done: () => calls.push('done') });

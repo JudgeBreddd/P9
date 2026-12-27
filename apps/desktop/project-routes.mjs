@@ -13,6 +13,7 @@ export const projectRoutes = (uuid) => {
     projectMemory: ({ id, ...rest }) => uuid(id) && only(rest) && ['GET', '/projects/' + id + '/memory'],
     memoryIdeas: (rest) => only(rest) && ['GET', '/work-memory/ideas'],
     memoryLines: (rest) => body(rest) && ['POST', '/work-memory/lines', rest],
+    projectFolder: ({ id, allow, ...rest }) => uuid(id) && typeof allow === 'boolean' && only(rest) && ['POST', '/projects/' + id + '/folder', { allow }],
     locateProject: ({ id, folder, ...rest }) => uuid(id) && typeof folder === 'string' && only(rest) && ['POST', '/projects/' + id + '/locate', { folder }],
     projectGithub: ({ id, folder, ...rest }) => uuid(id) && (folder === null || typeof folder === 'string') && only(rest) && ['POST', '/projects/' + id + '/github', { folder }],
     deleteProject: ({ id, ...rest }) => uuid(id) && only(rest) && ['POST', '/projects/' + id + '/delete', {}],

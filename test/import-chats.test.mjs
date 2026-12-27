@@ -187,7 +187,7 @@ test('an unopened outside folder stays recorded for later even though import gra
 test('"Use this folder" makes one project and moves the waiting chats in, once; a chat the user moved or deleted stays so', { timeout: 120000 }, async (t) => {
   const s = await setup(t), folder = s.folder(path.join(s.home, 'garden'), '.git/'), other = s.folder(path.join(s.home, 'shed'), '.git/');
   const old = [1, 2, 3, 4, 5].map((days) => s.claude(folder, ['Garden notes', { agent: 'Tulips.' }, 'Check'], { days }));
-  s.claude(other, ['One', 'Two']);
+  for (const days of [1, 2, 3]) s.claude(other, ['Shed notes', 'Check'], { days });
   await s.imports.bring();
   const [plain, , moved, back, gone] = old.map((o) => s.idOf(o.id));
   const mine = (await s.chat.projects.create({ name: 'Mine', work: { kind: 'p9' } })).project.id;
@@ -195,11 +195,11 @@ test('"Use this folder" makes one project and moves the waiting chats in, once; 
   await s.chat.projects.chats.move(back, { project: mine }); await s.chat.projects.chats.move(back, { project: null });
   await s.chat.projects.chats.delete(gone);
   const waiting = () => Object.fromEntries(s.chat.importRun.state().outside.map((o) => [o.folder, o.chats]));
-  assert.deepEqual(waiting(), { [folder]: 2, [other]: 1 });
+  assert.deepEqual(waiting(), { [folder]: 2, [other]: 3 });
   const target = await s.chat.outsideFolder(folder), before = s.all('SELECT count(*) AS n FROM conversations')[0].n;
   const did = await s.chat.importRun.use(target);
   assert.equal(did.status, 200, JSON.stringify(did.body));
-  assert.equal(did.body.used.chats, 2); assert.deepEqual(waiting(), { [other]: 1 }, 'the other folder still waits');
+  assert.equal(did.body.used.chats, 2); assert.deepEqual(waiting(), { [other]: 3 }, 'the other folder still waits');
   const project = (await s.chat.projects.get(did.body.used.project)).project;
   assert.deepEqual([project.name, project.work.folder, project.outside, project.chats], ['garden', folder, 'allowed', 2]);
   const row = (id) => s.all('SELECT folder, project FROM conversations WHERE id = ?', id)[0];
@@ -215,7 +215,7 @@ test('"Use this folder" makes one project and moves the waiting chats in, once; 
   assert.equal((await s.chat.projects.takeFolder(project.id)).project.outside, 'taken');
   assert.equal((await s.chat.prompt(plain, { text: 'hi' })).error, 'folder-unavailable');
   // The move was P9's, so Remove still takes them and the project out.
-  assert.deepEqual(await s.imports.remove(), { status: 200, chats: 3, kept: 2, projects: 1 });
+  assert.deepEqual(await s.imports.remove(), { status: 200, chats: 5, kept: 2, projects: 1 });
 });
 
 test('"Use this folder" on an older project with no saved identity asks the user first, then joins it', { timeout: 60000 }, async (t) => {

@@ -594,7 +594,7 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
       });
     },
     lock,
-    startFolder,
+    startFolder, folderYes,
     filesStart,
     readRoot,
     ownFiles,
