@@ -6095,7 +6095,7 @@ test('/next: the Usage page shows every agent\'s sign-in in one group below the 
 
   // Too old for P9: Update beside the reason, no command; when the programs cannot be read, where to update instead.
   const say = (detail, programs) => page.evaluate(([d, p]) => { window.tooOld = d; window.programs = p; }, [detail, programs]);
-  const OLD = 'Codex 0.150.0 is too old for P9, which needs 0.178.0 or newer.';
+  const OLD = 'Codex 0.150.0 is too old for P9, which needs 0.180.0 or newer.';
   await say(OLD, { status: 200, body: { programs: [{ id: 'codex', name: 'Codex', version: '0.150.0', latest: null, error: 'too-old', message: OLD, install: 'x', update: 'codex update' }] } });
   await codex.getByRole('button', { name: 'Retry the Codex sign-in' }).click();
   await codex.getByRole('button', { name: 'Update Codex', exact: true }).waitFor();

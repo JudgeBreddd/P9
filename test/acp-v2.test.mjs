@@ -120,6 +120,26 @@ test('the agent\'s sign-in notices stop at the translator', async () => {
   assert.equal(next.params.update.content.text, 'next');
 });
 
+// codex-acp 2.18.0 leaves the usage off the idle: it sends each model call's as a token_usage update, whose input counts
+// the cached tokens too, and the turn's total in the idle's _meta.quota.
+test('a turn whose idle has only a quota still ends with its token counts, and token_usage updates stop at the translator', async () => {
+  const toAgent = new TransformStream(), fromAgent = new TransformStream();
+  const p9 = v1Stream({ readable: fromAgent.readable, writable: toAgent.writable });
+  const write = p9.writable.getWriter(), agent = fromAgent.writable.getWriter(), read = p9.readable.getReader(), sent = toAgent.readable.getReader();
+  const update = (body) => agent.write({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: body } });
+  write.write({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 2, clientCapabilities: {} } }); await sent.read();
+  agent.write({ jsonrpc: '2.0', id: 1, result: { protocolVersion: 2, info: { name: 'x' }, capabilities: {} } }); await read.read();
+  write.write({ jsonrpc: '2.0', id: 2, method: 'session/prompt', params: { sessionId: 's', prompt: [] } }); await sent.read();
+  agent.write({ jsonrpc: '2.0', id: 2, result: { messageId: 'm' } });
+  assert.equal((await read.read()).value.method, '_p9/prompt_taken');
+  update({ sessionUpdate: 'token_usage', usage: { totalTokens: 120, inputTokens: 100, cachedReadTokens: 60, cachedWriteTokens: 10, outputTokens: 20, thoughtTokens: 5 } });
+  update({ sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn', _meta: { quota: { model_usage: [],
+    token_count: { totalTokens: 120, inputTokens: 30, cachedInputTokens: 60, cacheWriteInputTokens: 10, outputTokens: 20, reasoningOutputTokens: 5 } } } });
+  const end = (await read.read()).value;
+  assert.equal(end.id, 2, JSON.stringify(end));
+  assert.deepEqual(end.result.usage, { totalTokens: 120, inputTokens: 30, cachedReadTokens: 60, cachedWriteTokens: 10, outputTokens: 20, thoughtTokens: 5 });
+});
+
 // O121 part 3, O219: codex-acp 2.6.0 streams a command's output to a v2 client as terminal_output_chunk pieces, and its
 // exit (terminal_update with exitStatus) carries no output when the output streamed. P9 sends each new piece once, as a
 // tool_call_update marked _meta['p9/append'] that the window and phone add to the tool's text: the first piece at once,

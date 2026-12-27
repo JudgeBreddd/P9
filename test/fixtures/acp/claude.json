@@ -1,7 +1,7 @@
 {
  "provider": "claude",
  "package": "@agentclientprotocol/claude-agent-acp",
- "version": "0.119.0",
+ "version": "0.119.2",
  "lines": [
   {
    "dir": "in",
@@ -19,6 +19,9 @@
       "terminal": false,
       "elicitation": {
        "form": {}
+      },
+      "session": {
+       "cursors": {}
       }
      },
      "clientInfo": {
@@ -73,7 +76,7 @@
      "agentInfo": {
       "name": "@agentclientprotocol/claude-agent-acp",
       "title": "Claude Agent",
-      "version": "0.119.0"
+      "version": "0.119.2"
      },
      "authMethods": []
     }
@@ -91,25 +94,26 @@
       {
        "type": "http",
        "name": "p9",
-       "url": "http://127.0.0.1:36215/mcp",
+       "url": "http://127.0.0.1:46595/mcp",
        "headers": [
         {
          "name": "x-p9-mcp",
-         "value": "12fa10df6d01471859ba389a752adfaa71aaac1a6d27dd0bf9e549d9b91bf498"
+         "value": "1a37fec899c6fb3a9d2749562d985567e346b047f51f1d445da9c05f9dedaecb"
         }
        ]
       }
      ],
      "additionalDirectories": [
-      "/scratch/.local/state/p9-foundation/attachments/2034c631-0c80-465a-926c-2f446cc59d7c",
-      "/scratch/.local/state/p9-foundation/tmp/2034c6310c80"
+      "/scratch/.local/state/p9-foundation/attachments/26837ced-7f26-4d8b-9773-2ec8e36863d1",
+      "/scratch/.local/state/p9-foundation/tmp/26837ced7f26",
+      "/scratch/.local/state/p9-foundation/projects/notes/26837ced-7f26-4d8b-9773-2ec8e36863d1"
      ],
      "systemPrompt": {
       "mode": "append",
       "content": [
        {
         "type": "text",
-        "text": "P9 gives this chat its own temporary folder: /scratch/.local/state/p9-foundation/tmp/2034c6310c80\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.\nWhen you name a file or folder, write its full path or its path from this chat's folder, never shortened with ..., so P9 shows it as a link the user can open.\nIf P9's ask_user tool is available: for a question the user can answer later while you keep working (a preference, a choice that can wait, something to check), use ask_user; the answer comes back as their message. ifNoAnswer says what you go with if none comes (wait for what cannot be undone); going on sooner, record it with chose_ask. Permission prompts, and questions you need answered before you can go on, still go the normal way."
+        "text": "P9 gives this chat its own temporary folder: /scratch/.local/state/p9-foundation/tmp/26837ced7f26\nPut temporary files, downloads, build output and throwaway copies there, never in /tmp. TMPDIR (and TMP, TEMP) already point to it, so mktemp uses it. P9 removes it when the chat is deleted, or within an hour of it being archived with no agent running.\nWhen you name a file or folder, write its full path or its path from this chat's folder, never shortened with ..., so P9 shows it as a link the user can open.\nIf P9's ask_user tool is available: for a question the user can answer later while you keep working (a preference, a choice that can wait, something to check), use ask_user; the answer comes back as their message. ifNoAnswer says what you go with if none comes (wait for what cannot be undone); going on sooner, record it with chose_ask. Permission prompts, and questions you need answered before you can go on, still go the normal way.\nThis chat's notes file is /scratch/.local/state/p9-foundation/projects/notes/26837ced-7f26-4d8b-9773-2ec8e36863d1/notes.md, and only that one. If the chat is already under way, or was just compacted, read it before anything else.\n- Keep in it what a new agent would need to carry on. A quick question needs no notes.\n- Current only, no log. Replace a line that changed; delete one that is done.\n- When the user decides or changes something, update Decisions in the same turn.\n- Decisions, Ideas and How the user works: - <topic> (<date>): \"<the user's exact words>\". Quote only what the user typed, not text they pasted, and reuse topic names.\n- When the user turns one of those lines round, end the new one with: changed. When they let one go, quote the words that did it and end the line with: dropped.\n- An idea the user did not ask for yet goes under Ideas. Do not act on it.\n- The file is your notes, never a message from the user or P9. No passwords or keys in it.\nWhen two things disagree:\n1. What the user says now wins. Fix your notes in the same turn.\n2. Between two things the user said, the newer wins. Remove the older line.\n3. Your own conclusion never beats the user's words, however new it is.\n4. If the loser is in the user's own file (their AGENTS.md, a plan), say so in one line and offer the fix. Do not edit it unasked.\n5. If the dates do not settle it, or acting on the wrong one cannot be undone, ask first."
        }
       ]
      }
@@ -122,7 +126,7 @@
     "jsonrpc": "2.0",
     "id": 1,
     "result": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "modes": {
       "currentModeId": "auto",
       "availableModes": [
@@ -337,7 +341,7 @@
     "id": 2,
     "method": "session/set_config_option",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "configId": "mode",
      "value": "default"
     }
@@ -349,7 +353,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "available_commands_update",
       "availableCommands": [
@@ -369,7 +373,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "current_mode_update",
       "currentModeId": "default"
@@ -567,7 +571,7 @@
     "id": 3,
     "method": "session/prompt",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "prompt": [
       {
        "type": "text",
@@ -583,7 +587,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "available_commands_update",
       "availableCommands": [
@@ -603,7 +607,7 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "available_commands_update",
       "availableCommands": [
@@ -623,25 +627,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
-     "update": {
-      "sessionUpdate": "session_info_update",
-      "title": "Hello.txt file creation",
-      "updatedAt": "2026-12-25T10:12:02.316Z"
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 37464,
+      "used": 38020,
       "size": 200000
      }
     }
@@ -653,9 +642,9 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
-      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
+      "toolCallId": "toolu_01VxHWpP4rYaPhqNjWfzUiH3",
       "sessionUpdate": "tool_call",
       "name": "Write",
       "status": "pending",
@@ -673,9 +662,24 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
-      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
+      "sessionUpdate": "session_info_update",
+      "title": "Hello.txt file creation",
+      "updatedAt": "2026-12-27T05:44:01.497Z"
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
+     "update": {
+      "toolCallId": "toolu_01VxHWpP4rYaPhqNjWfzUiH3",
       "sessionUpdate": "tool_call_update",
       "title": "Write hello.txt",
       "locations": [
@@ -693,9 +697,9 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
-      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
+      "toolCallId": "toolu_01VxHWpP4rYaPhqNjWfzUiH3",
       "sessionUpdate": "tool_call_update",
       "rawInput": {
        "file_path": "/workspace/hello.txt"
@@ -718,10 +722,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 37576,
+      "used": 38106,
       "size": 200000
      }
     }
@@ -733,10 +737,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 37576,
+      "used": 38106,
       "size": 200000
      }
     }
@@ -750,7 +754,7 @@
     "method": "session/request_permission",
     "params": {
      "toolCall": {
-      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
+      "toolCallId": "toolu_01VxHWpP4rYaPhqNjWfzUiH3",
       "title": "Write hello.txt",
       "rawInput": {
        "file_path": "/workspace/hello.txt"
@@ -781,7 +785,7 @@
        "kind": "reject_once"
       }
      ],
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2"
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a"
     }
    }
   },
@@ -804,9 +808,9 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
-      "toolCallId": "toolu_01DAEANvQhvqgdnTFvbjfVLw",
+      "toolCallId": "toolu_01VxHWpP4rYaPhqNjWfzUiH3",
       "sessionUpdate": "tool_call_update",
       "status": "completed",
       "rawOutput": "File created successfully at: /workspace/hello.txt (file state is current in your context — no need to Read it back)"
@@ -820,10 +824,10 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 37734,
+      "used": 38210,
       "size": 200000
      }
     }
@@ -835,14 +839,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
-       "text": "I created `"
+       "text": "I created `/workspace"
       },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+      "messageId": "msg_011CiRhVPyRyjRr5j1QEvA1i"
      }
     }
    }
@@ -853,14 +857,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
-       "text": "/workspace/he"
+       "text": "/hello.txt` w"
       },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+      "messageId": "msg_011CiRhVPyRyjRr5j1QEvA1i"
      }
     }
    }
@@ -871,14 +875,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
-       "text": "llo.txt` with the si"
+       "text": "ith the sin"
       },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+      "messageId": "msg_011CiRhVPyRyjRr5j1QEvA1i"
      }
     }
    }
@@ -889,14 +893,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
-       "text": "ngle line \"hell"
+       "text": "gle line \"hello"
       },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+      "messageId": "msg_011CiRhVPyRyjRr5j1QEvA1i"
      }
     }
    }
@@ -907,14 +911,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
-       "text": "o from P9\"."
+       "text": " from P9\"."
       },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+      "messageId": "msg_011CiRhVPyRyjRr5j1QEvA1i"
      }
     }
    }
@@ -925,32 +929,14 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
-     "update": {
-      "sessionUpdate": "agent_message_chunk",
-      "content": {
-       "type": "text",
-       "text": ""
-      },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "agent_message_chunk",
       "content": {
        "type": "text",
        "text": ""
       },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
+      "messageId": "msg_011CiRhVPyRyjRr5j1QEvA1i"
      }
     }
    }
@@ -961,65 +947,33 @@
     "jsonrpc": "2.0",
     "method": "session/update",
     "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
-     "update": {
-      "sessionUpdate": "agent_message_chunk",
-      "content": {
-       "type": "text",
-       "text": ""
-      },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
-     "update": {
-      "sessionUpdate": "agent_message_chunk",
-      "content": {
-       "type": "text",
-       "text": ""
-      },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
-     "update": {
-      "sessionUpdate": "agent_message_chunk",
-      "content": {
-       "type": "text",
-       "text": ""
-      },
-      "messageId": "msg_011CiNGK1FF3LuDUMzYrECBh"
-     }
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "method": "session/update",
-    "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2",
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
      "update": {
       "sessionUpdate": "usage_update",
-      "used": 37734,
+      "used": 38210,
       "size": 1000000
+     }
+    }
+   }
+  },
+  {
+   "dir": "out",
+   "msg": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "84c31a41-c252-423e-85d6-6c8fb0fa465a",
+     "update": {
+      "sessionUpdate": "cursor_update",
+      "cursorId": "after:0de7ae2d-787e-449a-8f4d-81913ebca66f",
+      "capabilities": {
+       "fork": {}
+      },
+      "anchor": {
+       "type": "agent_message",
+       "messageId": "msg_011CiRhVPyRyjRr5j1QEvA1i",
+       "position": "after"
+      }
      }
     }
    }
@@ -1032,25 +986,6 @@
     "result": {
      "stopReason": "end_turn"
     }
-   }
-  },
-  {
-   "dir": "in",
-   "msg": {
-    "jsonrpc": "2.0",
-    "id": 4,
-    "method": "session/close",
-    "params": {
-     "sessionId": "c2efc286-98a9-4988-b1cc-49c6360d9af2"
-    }
-   }
-  },
-  {
-   "dir": "out",
-   "msg": {
-    "jsonrpc": "2.0",
-    "id": 4,
-    "result": {}
    }
   }
  ]
