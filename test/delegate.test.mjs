@@ -1972,6 +1972,11 @@ test('Delegate dogfood 3.5: ready names the field at fault; verdict before ready
   assert.ok(ok.ready, JSON.stringify(ok));
   await a.tool('stop_chat', { chat: made.chat });
   await a.done(made.chat);
+  const planReviewer = await agent(t, instance, { mode: 'Plan', project });
+  const beforeVerdict = await events(instance, made.chat);
+  const refused = await planReviewer.tool('verdict', { chat: made.chat, commit: head, result: 'fix', note: 'Review fixture' });
+  assert.equal(refused.error, 'read-only', JSON.stringify(refused));
+  assert.deepEqual(await events(instance, made.chat), beforeVerdict, 'the refused verdict creates no worker event');
   const passed = await reviewer.tool('verdict', { chat: made.chat, commit: head, result: 'pass', note: 'checked' });
   assert.equal(passed.verdict?.by, rev.chat, 'a sibling reviewer records a verdict after a ready that went through: ' + JSON.stringify(passed));
   // The pass also sends the worker "[p9] D1 passed review ... Start your next item." (delegate.mjs verdict, not awaited there),

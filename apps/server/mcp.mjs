@@ -215,7 +215,7 @@ const FRONT_ONLY = new Set(['ledger', 'hands_off', 'pass_ask', 'worker_goal']), 
 // useSpace(file): records file as settings.space (server.mjs, through the settings save queue).
 const ANSWERING = new Set(['describe_mission', 'status', 'validate_registry', 'validate_space', 'list_chats', 'list_providers', 'plan_usage', 'read_chat', 'wait_chat', 'list_macros', 'read_skill']);
 const OWNER_REQUESTS = new Set(['ask_user', 'request_restart', 'chose_ask', 'withdraw_ask']);
-const READ_TOOLS = new Set(['ready', 'verdict', 'ask_chat', 'preview_card', 'list_machines', 'list_prs', 'list_needs_you', 'list_schedules', 'sprint_status', 'sprint_setup', 'sprint_scripts', 'ledger']);
+const READ_TOOLS = new Set(['ask_chat', 'preview_card', 'list_machines', 'list_prs', 'list_needs_you', 'list_schedules', 'sprint_status', 'sprint_setup', 'sprint_scripts', 'ledger']);
 
 export function createMcp({ workspace, recovery, state, settingsFile, settings: current, mission: currentMission, chat, links = null, readOnly, protection, useSpace, changeSettings, usage, macros, community, github }) {
   const inflight = new Map(); // conversation + request ID -> AbortController, for notifications/cancelled

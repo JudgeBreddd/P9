@@ -277,8 +277,16 @@ let s = ''; process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
   assert.equal((await L.tool('send_chat', { chat: made.chat, text: 'mcp' })).error, undefined);
   const W = await attach(t, instance, made.chat);
   await eventually(async () => (await turns()) >= 2, 'the worker\'s second turn');
-  await L.tool('send_chat', { chat: made.chat, text: 'late' }); // the fake agent's long turn: ready is called inside a turn
   const head = g(made.folder, 'rev-parse', 'HEAD');
+  const sentToPlan = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'late', mode: 'Plan' });
+  assert.equal(sentToPlan.status, 202, JSON.stringify(sentToPlan.body));
+  await eventually(async () => (await events(instance, made.chat)).some((e) => e.type === 'mode' && e.data.mode === 'plan'), 'Plan took effect');
+  const refusedReady = await W.tool('ready', { commit: head, results: [{ check: 'check', result: 'passed' }], weakest: 'not live' });
+  assert.equal(refusedReady.error, 'read-only', JSON.stringify(refusedReady));
+  assert.ok(!out().some((r) => r.point === 'before-ready'), 'the Plan call did not start the script');
+  assert.equal((await call(instance, `/chat/${made.chat}/stop`, 'POST')).status, 200);
+  const sentToWork = await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'late', mode: 'Manual' });
+  assert.equal(sentToWork.status, 202, JSON.stringify(sentToWork.body));
   const ready = await W.tool('ready', { commit: head, results: [{ check: 'check', result: 'passed' }], weakest: 'not live' });
   assert.ok(ready.ready, JSON.stringify(ready));
   const br = await ran('before-ready');
