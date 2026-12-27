@@ -2497,3 +2497,22 @@ test('chat safety: a worker brief already accepted survives the end of the paren
   const outcome = await until(box, (e) => e.conversation === child.chat && (e.type === 'error' || e.data?.content?.text === 'echo:accepted brief'), accepted.cursor);
   assert.equal(outcome.hit.data?.content?.text, 'echo:accepted brief', JSON.stringify(outcome.hit.data));
 });
+
+test('review: a worker waits for the parent’s mode change before testing its ceiling', { timeout: 25000 }, async (t) => {
+  const box = await start(t);
+  const lead = await agent(t, box, { mode: 'Auto' });
+  await until(box, (event) => event.conversation === lead.conversation && event.type === 'turn-end', lead.cursor);
+  const child = await lead.tool('open_chat', { mode: 'Auto', text: 'mode' });
+  assert.ok(child.chat, JSON.stringify(child));
+  await lead.done(child.chat);
+  fs.writeFileSync(path.join(box.workspace, 'slow-config'), '1800');
+  const change = reviewPrompt(box, lead.conversation, 'mode', 'Bypass permissions');
+  try {
+    for (let n = 0; !fs.existsSync(path.join(box.workspace, 'config-started')); n++) {
+      assert.ok(n < 80, 'the parent did not start changing mode');
+      await pause(50);
+    }
+    const sent = await reviewPrompt(box, child.chat, 'mode', 'Auto');
+    assert.equal(sent.status, 202, JSON.stringify(sent.body));
+  } finally { assert.equal((await change).status, 202); }
+});

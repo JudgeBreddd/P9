@@ -2151,7 +2151,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const current = tools && UNPROVEN[own.provider] && !(session?.ready && !answering && session.confirmedMode)
         ? Math.min(own.tier, 1) : own.tier;
       const turn = session?.turn && !answering ? (tools ? session.turnActionTier : session.turnProviderTier) ?? 0 : 4;
-      if (site === id && (session?.stopping || session?.setWaits || (tools && answering))) return 0;
+      if (session?.setWaits || (site === id && (session?.stopping || (tools && answering)))) return 0;
       const parent = remote ? far.parentTier(site, linked, tools) : 4;
       tier = Math.min(tier, keptPref('worker-mode-ceiling:' + site) ?? 4, current, turn, parent);
     }
@@ -3727,6 +3727,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     async actionParent(id) {
       for (let depth = 0; id && depth < 4; depth++, id = row(id)?.parent) {
+        const session = live.get(id);
+        if (session?.setWaits) await settled(session);
         if (far?.childOf(id)) return far.checkParent(id);
       }
       return null;
