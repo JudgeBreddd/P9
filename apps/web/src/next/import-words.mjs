@@ -3,7 +3,7 @@ const APPS = { claude: 'Claude Code', codex: 'Codex' };
 export const some = (n, one, many = one + 's') => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 export const apps = (from) => (from ?? []).map((id) => APPS[id] ?? id).join(' and ');
 export const foundText = ({ chats, from, projects }) => `P9 found ${some(chats, 'chat')} from ${apps(from)}${projects ? `, in ${some(projects, 'project')}` : ''}. `
-  + `It copies ${chats === 1 ? 'it' : 'them'} in and learns from ${chats === 1 ? 'it' : 'them'}, using a little of your plan. Your originals aren't changed.`;
+  + `It copies ${chats === 1 ? 'it' : 'them'} in. Your originals aren't changed.`;
 export const outsideText = (rows) => { const n = rows.reduce((all, row) => all + row.chats, 0); return `${some(n, 'chat')} ${n === 1 ? 'is' : 'are'} from ${some(rows.length, 'folder')} P9 can't open yet.`; };
 export const FAILED = 'Your earlier chats were not brought in. Settings > General has the button to try again.';
 // Why a chat was left out (server old-chats.mjs), in the order shown. Those P9 has already are not a reason to tell.

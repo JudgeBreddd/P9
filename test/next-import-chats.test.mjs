@@ -47,8 +47,8 @@ async function desktop(browser, server, peer, setup = { writable: true, claude: 
 const question = (page) => page.locator('[data-slot="import-ask"]'), part = (page) => page.locator('[data-slot="settings-import"]');
 
 test('the words', () => {
-  assert.equal(foundText({ chats: 84, from: ['claude', 'codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, in 9 projects. It copies them in and learns from them, using a little of your plan. Your originals aren't changed.");
-  assert.equal(foundText({ chats: 1, from: ['codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in and learns from it, using a little of your plan. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 84, from: ['claude', 'codex'], projects: 9 }), "P9 found 84 chats from Claude Code and Codex, in 9 projects. It copies them in. Your originals aren't changed.");
+  assert.equal(foundText({ chats: 1, from: ['codex'], projects: 0 }), "P9 found 1 chat from Codex. It copies it in. Your originals aren't changed.");
   assert.equal(outsideText([{ chats: 40 }, { chats: 1 }, { chats: 1 }]), "42 chats are from 3 folders P9 can't open yet.");
   assert.equal(leftText({ automated: 1187, here: 4, short: 1 }), 'Left out: 1,187 automated runs, 1 chat with one message.'); assert.equal(leftText({ here: 4 }), '');
 });
@@ -56,7 +56,7 @@ test('the words', () => {
 test('a yes brings them in: on the project page and in search, in the sidebar once opened; Settings shows the rest and takes them out', { timeout: 180000 }, async (t) => {
   const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home')]), { page, errors } = await desktop(browser, server, m.peer);
   await question(page).waitFor({ timeout: 30000 });
-  assert.equal(await question(page).locator('p').innerText(), "P9 found 6 chats from Claude Code and Codex, in 1 project. It copies them in and learns from them, using a little of your plan. Your originals aren't changed.");
+  assert.equal(await question(page).locator('p').innerText(), "P9 found 6 chats from Claude Code and Codex, in 1 project. It copies them in. Your originals aren't changed.");
   assert.equal(await question(page).evaluate((box) => box === document.activeElement), true, 'a key typed as it comes up presses nothing');
   await shot(page, 'import-ask');
   await question(page).getByRole('button', { name: 'Bring them in' }).click();
