@@ -43,10 +43,12 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
     const work = files?.work, fileBytes = work ? [...work.toServer.map((i) => i.laptop.size), ...work.toLaptop.map((i) => i.server.size)].reduce((a, b) => a + b, 0) : 0;
     const total = fileBytes + manifest.parts.transcript.bytes + manifest.parts.events.bytes;
     tell('stopping', 0, { sent: 0, total });
+    let protectedSkipped = files?.plan.protectedSkipped ?? 0;
+    const unverifiedSkipped = files?.plan.unverifiedSkipped ?? 0;
     // Settles this computer's copy: moved for good, or runnable here again with the reason.
     const settle = async (ok, message, extra) => {
       await daemonRequest(local, 'POST', `/chat/${id}/moved`, { ok, host, ...(message && { message: message.slice(0, 600) }) }).catch(() => {});
-      if (ok) tell('done', 100, { sent: total, total }); else tell('failed', undefined, undefined, { error: 'move-failed', message, ...extra });
+      if (ok) tell('done', 100, { sent: total, total }, { protectedSkipped, unverifiedSkipped }); else tell('failed', undefined, undefined, { error: 'move-failed', message, ...extra });
       return ok ? { status: 200, body: { moved: true, host } } : { status: 409, body: { error: 'move-failed', message, ...extra } };
     };
     if (files && files.plan.folder !== manifest.folder) return settle(false, 'The files checked were not this chat\'s folder. Press Send to remote again. The chat stays here.');
@@ -81,6 +83,7 @@ export async function sendToServer({ local, id, host, ssh = 'ssh', runtime = pro
       if (files) {
         const sent = await runPlan({ local, host, userData: files.userData, plan: files.plan, work, ssh, runtime, signal,
           onProgress: (bytes) => tell('uploading', total ? Math.floor(99 * bytes.sent / total) : 0, { sent: bytes.sent, total }) });
+        protectedSkipped += sent.skipped ?? 0;
         if (sent.error === 'cancelled') return settle(false, CANCELLED, { cancelled: true });
         if (sent.error) return settle(false, 'The files of ' + (manifest.folder || 'the workspace') + ' did not all reach the remote: ' + sent.message + ' The chat stays here.');
       }

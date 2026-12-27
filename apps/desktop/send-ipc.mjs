@@ -122,7 +122,7 @@ export function sendIpc(outer) {
         return { id: xferPlan.id, host: outer.serverLast, folder: a, ...(p.roots && { to: p.roots.server }), send: p.send.length, same: p.same.length, sendBytes: p.send.reduce((n, i) => n + i.laptop.size, 0),
           kind: p.first.length ? 'first' : p.conflicts.length ? 'conflict' : null, summary: p.summary, asked: asked.length,
           list: asked.slice(0, SHOWN).map(item => ({ path: item.path, text: describeXfer(item, record) })),
-          deletes: p.deletes.length, deleteList: p.deletes.slice(0, SHOWN).map(item => item.path), skipped: p.skipped, syncthing: p.syncthing };
+          deletes: p.deletes.length, deleteList: p.deletes.slice(0, SHOWN).map(item => item.path), skipped: p.skipped, protectedSkipped: p.protectedSkipped, unverifiedSkipped: p.unverifiedSkipped, syncthing: p.syncthing };
       }
       if (xferPlan?.id !== a) return { error: 'stale', message: 'That plan is gone: press Send files again.' };
       const { host, plan: p } = xferPlan, work = resolveXfer(p, b, c);

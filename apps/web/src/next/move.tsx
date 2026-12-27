@@ -11,7 +11,8 @@ import mark from "../move-mark.html?raw"
 import RemoteFolders, { type FolderAsk, type FolderPick } from "./remote-folders"
 import "../styles/move-fx.css"
 
-export type MoveEvent = { id: string; phase: string; host: string; percent?: number; bytes?: { sent: number; total: number }; message?: string }
+type Skips = { protectedSkipped?: number; unverifiedSkipped?: number }
+export type MoveEvent = Skips & { id: string; phase: string; host: string; percent?: number; bytes?: { sent: number; total: number }; message?: string }
 export type MoveView = { session: string | null; state: string; moves: boolean; movedTo: string; carried?: boolean; profile: boolean; title: string; folder: string; busy: boolean; leaving: boolean }
 export type MoveStore = {
   moveOf: (id: string) => MoveView | undefined
@@ -22,11 +23,16 @@ export type MoveStore = {
 }
 // Move events come before this file loads (a window reloaded mid-move): NextApp keeps them here until take is set.
 export type MoveBus = { q: MoveEvent[]; take: ((m: MoveEvent) => void) | null }
-type Plan = {
+type Plan = Skips & {
   id: string; error?: string; message?: string; host: string; folder?: string; to?: string; kind?: "first" | "conflict"
   asked: number; deletes: number; send: number; sendBytes: number; same: number
   syncthing: { laptop: string[]; server: string[] }; summary: { laptopNewer: number; serverNewer: number }
   list: { path: string; text: string }[]; deleteList: string[]
+}
+const skipWords = ({ protectedSkipped: locked, unverifiedSkipped: unknown }: Skips, during = 0) => {
+  const count = (locked ?? 0) + during
+  return [count ? n(count) + " protected file" + (count === 1 ? "" : "s") + " skipped" : "",
+    unknown ? n(unknown) + " file" + (unknown === 1 ? "" : "s") + " could not be compared" : ""].filter(Boolean)
 }
 type Answer = { status?: number; body?: { error?: string; message?: string; setting?: string } }
 type Refused = { message?: string; error?: string; setting?: string }
@@ -136,15 +142,16 @@ export default function Move({ store, press, files, last, active, ids, bus, open
     if (!p) return false
     if (p.error) return setXfer({ refused: p }), false
     const where = (p.folder || "The workspace") + " on " + p.host
+    const skipped = skipWords(p).join(", ")
     let answer: [string | null, boolean] | null = [null, false]
     if (p.asked || p.deletes || p.syncthing.laptop.length || p.syncthing.server.length) answer = await xferAsk(p, false)
-    else if (!p.send) return setXfer({ said: { title: "Nothing to send", text: where + " already matches this computer (" + n(p.same) + " files the same)." } }), false
+    else if (!p.send) return setXfer({ said: { title: "Nothing to send", text: skipped ? "No eligible files need sending. " + skipped + "." : where + " already matches this computer (" + n(p.same) + " files the same)." } }), false
     if (!answer) return false // Cancel
     setProgress(null)
     setXfer({ said: { title: "Sending to " + p.host, text: (p.folder || "The workspace") + ". Closing this leaves the send running.", sending: p.id } })
     const r = await p9.xferRun!(p.id, ...answer).catch((): Ran => ({ error: "no-answer", message: "P9 did not answer." }))
     if (r.error === "limit" || r.error && !r.sent && !r.received && !r.deletedOnServer && !r.deletedHere) return setXfer({ refused: r }), false
-    const done = [r.skipped && n(r.skipped) + " protected files skipped", r.sent && n(r.sent) + " sent", r.received && n(r.received) + " taken from the remote", r.deletedOnServer && n(r.deletedOnServer) + " deleted on the remote",
+    const done = [...skipWords(p, r.skipped), r.sent && n(r.sent) + " sent", r.received && n(r.received) + " taken from the remote", r.deletedOnServer && n(r.deletedOnServer) + " deleted on the remote",
       r.deletedHere && n(r.deletedHere) + " deleted here", r.kept && n(r.kept) + " old cop" + (r.kept === 1 ? "y" : "ies") + " kept in recovery"].filter(Boolean)
     setXfer({ said: { title: r.error ? "Partly sent" : "Sent", text: (done.join(", ") || "Nothing needed sending") + ".", more: r.message } })
     return true
@@ -178,8 +185,10 @@ export default function Move({ store, press, files, last, active, ids, bus, open
   // "Don't show again" keeps the answer it was ticked with: always open on the remote, or always stay.
   const afterMove = async (m: MoveEvent) => {
     let kept = null; try { kept = localStorage.getItem("p9-after-move-ask") } catch { /* storage off: ask */ }
+    const skipped = skipWords(m).join(", "), summary = skipped ? " " + skipped + "." : ""
+    if (summary && (kept === "open" || kept === "stay")) store.moveNote(m.id, "Files for this move." + summary)
     const pick = kept === "open" || kept === "stay" ? { yes: kept === "open", never: false } : await moveAsk({ title: "Open it on " + m.host + "?", yes: "Open it", no: "Stay here", never: true,
-      text: "The chat is on " + m.host + " now. Opening it switches this window to the remote; your chats on this computer stay here for when you switch back." })
+      text: "The chat is on " + m.host + " now. Opening it switches this window to the remote; your chats on this computer stay here for when you switch back." + summary })
     if (pick.never) keep("p9-after-move-ask", pick.yes ? "open" : "stay")
     if (!pick.yes) return end()
     keep("p9-after-move", JSON.stringify({ id: m.id }))
@@ -292,7 +301,7 @@ export default function Move({ store, press, files, last, active, ids, bus, open
         <DialogContent data-slot="xfer-ask" showCloseButton={false} className="sm:max-w-2xl">
           {x ? <>
             <DialogTitle>{x.kind === "first" ? "First send to " + x.host : x.kind === "conflict" ? "Files changed on both sides" : "Send files to " + x.host}</DialogTitle>
-            <DialogDescription>{(x.folder || "The workspace") + " on " + x.host + ": " + n(x.send) + " file" + (x.send === 1 ? "" : "s") + " to send (" + bytes(x.sendBytes) + ")." + (xfer && "moving" in xfer && xfer.moving ? " The chat moves once they are there." : "")}</DialogDescription>
+            <DialogDescription>{(x.folder || "The workspace") + " on " + x.host + ": " + n(x.send) + " file" + (x.send === 1 ? "" : "s") + " to send (" + bytes(x.sendBytes) + ")." + (xfer && "moving" in xfer && xfer.moving ? " The chat moves once they are there." : "") + (skipWords(x).length ? " " + skipWords(x).join(", ") + "." : "")}</DialogDescription>
             <div className="grid gap-3 text-sm">
               {synced.length > 0 && <p data-xfer-syncthing><strong>Syncthing already syncs this folder</strong><br />
                 <span className="text-muted-foreground">Two copiers on one folder fight: each undoes the other. Found .stfolder at {synced.map(([d, side]) => (d === ".." ? "a folder above the workspace" : d || "the workspace") + " (" + side + ")").join(", ")}. Send only if Syncthing is off for it.</span></p>}

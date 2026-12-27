@@ -3615,7 +3615,7 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   // whose list comes after this window loads. sky: the hole's sky is drawn. This browser has no graphics card, so the
   // processors draw it and every press waits behind it (45 s over this test): only the part that looks at the sky has it.
   const open = async (list, { after = null, late = false, sky = false } = {}) => {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: sky ? 'no-preference' : 'reduce' });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "dark", reducedMotion: sky ? 'no-preference' : 'reduce' });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
@@ -3707,9 +3707,11 @@ test('/next send to remote: the button, the files ask, the move drawn with Cance
   await page.locator('[data-slot="chat-main"][data-pulled]').waitFor({ state: 'attached' });
 
   // Landed: Open it on box?, Don't show again kept with Open it; main switches the window.
-  await move(page, { id: A, phase: 'done', host: 'box', percent: 100 });
+  await move(page, { id: A, phase: 'done', host: 'box', percent: 100, protectedSkipped: 2 });
   const after = page.locator('[data-slot="move-ask"]');
   await after.getByText('Open it on box?', { exact: true }).waitFor();
+  assert.match(await after.locator('[data-slot="dialog-description"]').innerText(), /2 protected files skipped/);
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT chat-move-protected-done ' + (await page.screenshot()).toString('base64'));
   await after.getByRole('checkbox', { name: 'Don\'t show again' }).click();
   await after.getByRole('button', { name: 'Open it' }).click();
   await page.waitForFunction(() => window.__calls.some(c => c[0] === 'server' && c.length === 2));

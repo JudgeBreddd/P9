@@ -4950,10 +4950,10 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   const errors = [];
   const P3 = '44444444-4444-4444-8444-444444444444';
   const list = LIST.map(c => c.id === B ? { ...c, project: P3 } : c);
-  const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10,
+  const plan = { id: '55555555-5555-4555-8555-555555555555', host: 'box', folder: 'proj', kind: 'conflict', asked: 2, deletes: 1, send: 3, sendBytes: 3 * 1048576, same: 10, protectedSkipped: 2, unverifiedSkipped: 1,
     syncthing: { laptop: [], server: ['docs'] }, summary: { laptopNewer: 1, serverNewer: 1 }, list: [{ path: 'a.txt', text: 'newer here' }], deleteList: ['gone.txt'] };
   const open = async (xfer, status = null) => {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
     const scripts = [];
     page.on('request', q => q.url().endsWith('.js') && scripts.push(q.url()));
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push('console: ' + m.text()));
@@ -5003,6 +5003,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   assert.equal(chunk(scripts), 1);
   assert.deepEqual(await calls(page, 'xferPlan'), [['proj']]);
   assert.ok(await ask.getByText('proj on box: 3 files to send (3.0 MiB).', { exact: true }).isVisible());
+  assert.match(await ask.locator('[data-slot="dialog-description"]').innerText(), /2 protected files skipped, 1 file could not be compared/);
   assert.match(await ask.locator('[data-xfer-syncthing]').innerText(), /Syncthing already syncs this folder.*docs \(server\)/s);
   assert.equal(await btn.isDisabled(), true, 'one send at a time from the panel');
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-ask ' + (await page.screenshot()).toString('base64'));
@@ -5017,7 +5018,7 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   const reads = (await calls(page, 'mission')).filter(c => c[0] === 'list').length;
   await page.evaluate(() => window.__done({ sent: 2, received: 1, deletedOnServer: 1, deletedHere: 0, kept: 1 }));
   await ask.getByText('Sent', { exact: true }).waitFor();
-  assert.ok(await ask.getByText('2 sent, 1 taken from the remote, 1 deleted on the remote, 1 old copy kept in recovery.', { exact: true }).isVisible());
+  assert.ok(await ask.getByText('2 protected files skipped, 1 file could not be compared, 2 sent, 1 taken from the remote, 1 deleted on the remote, 1 old copy kept in recovery.', { exact: true }).isVisible());
   await page.waitForFunction(n => window.__calls.filter(c => c[0] === 'mission' && c[1] === 'list').length > n, reads);
   assert.equal(await btn.isDisabled(), false);
   await ask.getByRole('button', { name: 'Close' }).click();
@@ -5027,7 +5028,8 @@ test('/next Files panel: Send files asks, sends with its bar, says what was sent
   await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0, send: 0, syncthing: { laptop: [], server: [] } }; }, plan);
   await btn.click();
   await ask.getByText('Nothing to send', { exact: true }).waitFor();
-  assert.ok(await ask.getByText('proj on box already matches this computer (10 files the same).', { exact: true }).isVisible());
+  assert.ok(await ask.getByText('No eligible files need sending. 2 protected files skipped, 1 file could not be compared.', { exact: true }).isVisible());
+  if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT files-send-protected-nothing ' + (await page.screenshot()).toString('base64'));
   await ask.getByRole('button', { name: 'Close' }).click();
   // Nothing to ask: sent at once; a limit's refusal names its Setting.
   await page.evaluate(p => { window.__plan = { ...p, asked: 0, deletes: 0, syncthing: { laptop: [], server: [] } }; window.__run = { error: 'limit', setting: 'fileMiB', message: 'One file is over the 512 MiB limit.' }; }, plan);
