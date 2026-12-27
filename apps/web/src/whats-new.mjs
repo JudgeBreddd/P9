@@ -46,5 +46,6 @@ export const WHATS_NEW = {
     "Windows: Dev Focus works from the first start, offline too. P9 now brings its editor server, on this update as well.",
     "Updates has a row for Antigravity too: its version, the newest one, and an Update button when it is behind.",
     "Open any localhost page beside the chat, on a remote P9 too: the side panel's + menu, Localhost page, then its port.",
+    "What P9 tells a chat's agent is now in the Back lane line, not the conversation. Open the line to read it.",
   ],
 };
