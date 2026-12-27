@@ -701,9 +701,9 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   const a = s.chats.find(c => c.id === A);
   assert.equal(a.title, 'My name', "the agent's title does not replace a named one");
   assert.equal(a.state, 'needs-review');
-  assert.deepEqual(a.messages.filter(m => m.role === 'user' && !m.other).map(m => [m.author, m.text]), [['P9', 'a P9 note']], "P9's notes say P9 (its from is 'p9', not a chat) and stay in the thread");
+  assert.deepEqual(a.messages.filter(m => m.role === 'user' && !m.other), [], "what other chats and P9 sent is no bubble");
   const named = () => store.getState().chats.find(c => c.id === A).messages.find(m => m.role === 'lane').events.map(e => e.label.split(' · ')[0]);
-  assert.deepEqual(named(), ['Message from Old chat', 'Note from Old chat', 'Message from a deleted chat', 'Message from Old chat', 'Question from Old chat'], "another chat's are in the line, by kind and its title");
+  assert.deepEqual(named(), ['Message from Old chat', 'Note from P9', 'Note from Old chat', 'Message from a deleted chat', 'Message from Old chat', 'Question from Old chat'], "in the line, by kind and sender: another chat's title, or P9 (its from is 'p9', not a chat)");
   assert.equal(new Set(a.messages.map(m => m.id)).size, a.messages.length, 'each message keeps its own id, not its sender\'s');
   assert.equal(s.chats.find(c => c.id === D).state, 'running', 'a run nobody prompted is Working before it is opened');
   assert.equal(s.chats.find(c => c.id === E).state, 'running', "the daemon's turn state is Working");
@@ -718,11 +718,11 @@ test('live store: a named title stays, a waiting or running chat is Working, not
   // A rename of the sender redraws each heading with no send-time title (a note, an old message), with no reload.
   b.push(ev(11, B, 'created', { title: 'Old chat renamed' }));
   await until(store, () => named().some(l => l.endsWith('Old chat renamed')));
-  assert.deepEqual(named(), ['Message from Old chat', 'Note from Old chat renamed', 'Message from a deleted chat', 'Message from Old chat renamed', 'Question from Old chat renamed']);
+  assert.deepEqual(named(), ['Message from Old chat', 'Note from P9', 'Note from Old chat renamed', 'Message from a deleted chat', 'Message from Old chat renamed', 'Question from Old chat renamed']);
   // Deleting the sender redraws the same entries as a deleted chat; a send-time title stays.
   b.push(ev(12, B, 'deleted', {}));
   await until(store, () => named().at(-1) === 'Question from a deleted chat');
-  assert.deepEqual(named(), ['Message from Old chat', 'Note from a deleted chat', 'Message from a deleted chat', 'Message from a deleted chat', 'Question from a deleted chat']);
+  assert.deepEqual(named(), ['Message from Old chat', 'Note from P9', 'Note from a deleted chat', 'Message from a deleted chat', 'Message from a deleted chat', 'Question from a deleted chat']);
 });
 
 // A chat by an agent the catalog added (not one of the two built in) shows the catalog's short name as its agent and as
@@ -1403,7 +1403,7 @@ test('live store: a held send is drawn as waiting, and what the daemon hands bac
   t.after(() => { store.stop(); b.push(); });
   b.push(ev(20, A, 'held', { id: 'h1', text: 'after this', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'from a worker', when: 'queue', from: B }));
   const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'after this'))).chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:'));
-  assert.deepEqual(held.map(m => [m.text, m.author]), [['after this', 'Waiting for this turn to end'], ['from a worker', 'Waiting for this turn to end']]);
+  assert.deepEqual(held.map(m => [m.text, m.author]), [['after this', 'Waiting for this turn to end'], ['from a worker', 'Old chat · Waiting for this turn to end']]);
   b.push(ev(22, A, 'unheld', { id: 'h1', text: 'after this', why: 'cancelled' }), ev(23, A, 'unheld', { id: 'h2', text: 'from a worker', why: 'cancelled', from: B }),
     ev(24, A, 'held', { id: 'h3', text: 'resumed one', when: 'queue', from: B }), ev(25, A, 'unheld', { id: 'h3', text: 'resumed one', why: 'resumed', from: B }),
     // A newer message took its place (replaced) or another sender's was taken off the queue (removed): neither is a failure.

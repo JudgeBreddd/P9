@@ -121,6 +121,10 @@ const partsOf = e => {
 export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)
   && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && same(a[k], b[k])));
 const REPEAT = 'sent again after a restart, may be a repeat';
+// What P9 puts before a chat's own scheduled prompt (delegate.mjs), for the agent: not drawn.
+const SCHEDULED = /^\[P9: your scheduled prompt [^\]]*\]\n\n/;
+// A message's first line, P9's without its own mark: "[p9] words" and "[P9: words]" both read as words.
+const firstLine = (text, who) => { const line = (text ?? '').trim().split('\n')[0]; return who === 'p9' ? line.replace(/^\[p9\] */i, '').replace(/^\[p9: *(.*?)\]?$/i, '$1') : line; };
 // Where the lane line's opened list starts: at the entry it started with (from, its id), so one hidden or dropped before
 // it moves nothing, and never with fewer than the newest 10. null: all of them.
 export const laneStart = (events, from) => from === null ? 0 : Math.min(events.findIndex(e => e.id === from) >>> 0, Math.max(0, events.length - 10)); // >>> 0: an entry not found counts as past the end
@@ -179,15 +183,16 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     if (e.t !== 'approval' && e.t !== 'question') steps = null;
     if (e.t === 'user') {
       if (e.cur != null) turn = e.cur;
-      // Another chat's note, message or question is not the user's: it is an entry in the lane's line, named by its kind,
-      // sender, time and first words (cut between characters), so the thread holds only what the user and the agent said.
+      // Another chat's note, message or question, or what P9 tells the agent, is not the user's: it is an entry in the
+      // lane's line, named by its kind, sender, time and first words (cut between characters; without P9's own mark), so the thread holds only what the user and the agent said.
       // A row that is not drawn (other) marks where its turn starts, for what reads a turn from its start. Nothing is drawn
       // between that turn's steps and a group right above it, so they go on in that group, the row before it.
       // ponytail: until the new turn's first step, the group's last step reads as that turn's (the phone's current step).
-      const who = e.ask || e.info || e.from;
-      if (typeof who === 'string' && who !== 'p9') {
+      // In the thread as before: P9's word to the user (it names no sender id), and a scheduled prompt, which the reply after it answers.
+      const who = e.ask || e.info || e.from, scheduled = who === 'p9' && SCHEDULED.test(e.text ?? '');
+      if (typeof who === 'string' && !scheduled) {
         const row = { id, role: 'user', text: e.text ?? '', other: true };
-        lane.push({ id, label: [`${e.ask ? 'Question' : e.info ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...(e.text ?? '').trim().split('\n')[0].trimEnd()].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
+        lane.push({ id, label: [`${e.ask ? 'Question' : e.info || who === 'p9' ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...firstLine(e.text, who).trimEnd()].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
         if (above) { out.splice(-1, 0, row); steps = above; } else out.push(row); // an open group is always the last row
         return;
       }
@@ -195,8 +200,8 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       const pics = (Array.isArray(e.images) ? e.images : []).map(i => i?.hash).filter(h => typeof h === 'string');
       const attached = [...(e.files ?? []).map(f => f?.name ?? 'file'), ...(Array.isArray(e.images) ? e.images : []).filter(i => typeof i?.hash !== 'string').map((_, k) => `picture ${k + 1}`)];
       // P9's own note says so. A message P9 sent again after a restart (repeat) says so too, as the agent was told.
-      const by = [who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && REPEAT].filter(Boolean).join(' · ') || null;
-      out.push({ id, role: 'user', text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
+      const by = [scheduled ? 'Scheduled prompt' : who ? senderName(who, e.fromTitle, titleOf) : e.repeat && 'You', e.repeat && REPEAT].filter(Boolean).join(' · ') || null;
+      out.push({ id, role: 'user', text: scheduled ? e.text.replace(SCHEDULED, '') : e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(by && { author: by }), ...(e.at && stamp(e.at)), ...(attached.length && { attached }), ...(pics.length && { images: pics }) });
     } else if (e.t === 'agent') { const parts = partsOf(e); out.push(front = last = newest = ending = { id, role: 'assistant', author: e.by ? NAMES[e.by] ?? e.by : author, text: e.text ?? '', ...(e.cur != null && { cur: e.cur }), ...(e.fork && s.forks && e.cur > (s.switchedAt ?? 0) && !s.owed && { fork: true }), ...(e.forkAt != null && { forkAt: e.forkAt }), ...(parts && { parts }), ...(e.at && stamp(e.at)), ...(e.images?.length && { images: e.images }), ...(picsOf(e.cur) && { pics: picsOf(e.cur) }) }); }
     else if (e.t === 'userAsk') { if (asks.has(e.ask.id)) { out.push({ id: `${s.id}:userAsk:${e.ask.id}`, role: 'steps', userAsk: asks.get(e.ask.id) }); asks.delete(e.ask.id); } }
     else if (e === skip) return; // the open worker report: shown above the composer instead (the old screen's rule)
@@ -216,7 +221,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
     else if (e.t === 'approval' || e.t === 'question') open.push({ id: `${s.id}:ask:${e.request}`, role: 'assistant', author, text: e.plan ?? ((e.diff ?? []).map(([k, l]) => k === 'file' || k === 'hunk' ? l : (k === 'add' ? '+ ' : k === 'del' ? '− ' : '  ') + l).join('\n') || [e.why, e.input].filter(Boolean).join('\n\n')), ask: { ...(e.t === 'question' ? { question: e.title, fields: e.fields, unsupported: e.unsupported } : { question: e.title, options: labels(e.options ?? []), ...(e.plan && { plan: e.plan }) }), ...(e.at && { at: e.at }) } });
   });
   // The lane's line sits directly above the newest front reply (none yet: at the end) and holds the back lane's newest 10
-  // turns, and every entry from another chat.
+  // turns, and every entry from another chat or P9.
   const old = lane.filter(x => !x.other).slice(0, -10);
   if (lane.length) out.splice(front ? out.indexOf(front) : out.length, 0, { id: `${s.id}:lane`, role: 'lane', events: lane.filter(x => !old.includes(x)), dropped: !!old.length });
   // Fork is offered on the newest reply of a chat at rest whose agent can fork, and on each older reply its agent gave a point for.
@@ -227,7 +232,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
-  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from, at: h.at, now: !h.info && h.when !== 'pause', edit: !h.from && !h.info && !h.fixed && h.when !== 'pause' } }); // back: the daemon hands it to the box (toBox)
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.from === 'p9' ? (h.text ?? '').replace(SCHEDULED, '') : h.text ?? '', author: [h.from && (h.from === 'p9' && SCHEDULED.test(h.text ?? '') ? 'Scheduled prompt' : senderName(h.from, h.fromTitle, titleOf)), h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end'].filter(Boolean).join(' · '), held: { id: h.id, back: !h.from, at: h.at, now: !h.info && h.when !== 'pause', edit: !h.from && !h.info && !h.fixed && h.when !== 'pause' } }); // back: the daemon hands it to the box (toBox)
   out.push(...open);
   return out;
 }
@@ -378,7 +383,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // userName: Settings' "Your name", off the chat list (a phone's greeting); null until the first list is in or fails.
   // ponytail: read at load and at a full catch-up only, so a page left open keeps the old name until it is opened again.
   let userName = null;
-  let newSay = null, newWhy = null, newBusy = false, newWait = null, ready = false, making = null, starts = null;
+  let newSay = null, newWhy = null, newBusy = false, newWait = null, newOut = null, ready = false, making = null, starts = null;
   // The front chat's switch and name (GET /front), read once the daemon answers and again when Settings saves the switch
   // ('p9:front'); null until read or on a P9 without it, so its button stays hidden.
   let front = null;
@@ -1287,7 +1292,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // front (CAPCOM-PLAN phase 3): the chat starts as the front chat, set at create only.
   // mode: the chat's mode instead of startMode (Bento's approved sends), on this chat only: the agent's last pick is untouched.
   // folder (Work on PR): where the chat starts instead of its project's start folder; the daemon checks it as any chat folder.
-  const newChat = ({ projectId = null, agent: asked = null, title = null, quiet = false, front: asFront = false, mode, folder } = {}) => {
+  const makeChat = ({ projectId = null, agent: asked = null, title = null, quiet = false, front: asFront = false, mode, folder } = {}) => {
     const ids = (agentList ?? preload?.agents ?? []).map(a => a.id), last = store('p9-agent-last');
     const agent = asked ?? (ids.includes(last) ? last : ids[0]), project = projectId || null;
     newWhy = null;
@@ -1325,6 +1330,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       });
     });
   };
+  // newOut: the New chat the user has out, until its answer. join (Send with no chat open): that one's answer is this one's
+  // too, and so is a later press's that took its place while connecting.
+  const newChat = ({ join = false, ...opts } = {}) => {
+    const follow = out => out.then(id => id ?? (newOut && newOut !== out ? follow(newOut) : null));
+    if (join && newOut) return follow(newOut);
+    const mine = !opts.quiet && !newBusy, out = makeChat(opts);
+    if (mine) { newOut = out; out.then(() => { if (newOut === out) newOut = null; }); }
+    return join ? follow(out) : out;
+  };
   // The chat this New chat made takes the saved defaults its agent offers, once (the old screen's claimFresh and startDefaults);
   // a pick made in the chat after is never overwritten.
   const claim = (m, id) => {
@@ -1341,7 +1355,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     if (!agentList?.find(a => a.id === agent)?.effortDefaultFrom && def.effort && eff?.options.some(o => o.value === def.effort)) s.pick = { ...s.pick, [eff.id]: def.effort };
   };
   // A press kept while connecting is made once the daemon answered and an agent is known.
-  const flushNew = () => { if (!newWait || !ready || stopped || !(agentList ?? preload?.agents ?? []).length) return; const w = newWait; newWait = null; newChat(w).then(w.res); };
+  const flushNew = () => { if (!newWait || !ready || stopped || !(agentList ?? preload?.agents ?? []).length) return; const w = newWait; newWait = null; makeChat(w).then(w.res); };
   // project:fields -> its newest updateProject call: a 409 retry it overtook hands back its answer. One entry per project
   // and field set, never cleared (a cleared one would leave that retry with no answer).
   const lastSave = new Map();

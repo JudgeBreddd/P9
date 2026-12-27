@@ -184,7 +184,7 @@ jobs:
       - name: The draft holds every file, and its feeds name them
         run: |
           d="$RUNNER_TEMP/draft"
-          shopt -s nullglob # a nightly without its Mac files has no .dmg or .zip
+          shopt -s nullglob # a nightly without any Mac files has no .dmg or .zip
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$d" -p latest.yml -p latest-linux.yml -p latest-mac.yml -p 'SHA256SUMS-*' -p '*.exe' -p '*.AppImage' -p '*.dmg' -p '*.zip'
           touch -a "$d/latest-mac.yml" "$d/SHA256SUMS-mac-x64" "$d/SHA256SUMS-mac-arm64" # empty reads as missing; check-draft goes by the draft's own list
           (cd "$d" && sha256sum -- *.exe *.AppImage *.dmg *.zip) > "$RUNNER_TEMP/sha256"
