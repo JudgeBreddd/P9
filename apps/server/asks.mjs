@@ -5,12 +5,12 @@
 import { randomUUID } from 'node:crypto';
 import { FRONT_NAME, SHORT } from './agents.mjs';
 import { authority } from './authority.mjs';
+import { PR_URL } from './git-actions.mjs';
 import { createKeepWarm } from './keep-warm.mjs';
 
 export const QUESTION_MAX = 500, OPTION_MAX = 120, OPTIONS_MAX = 6, WHY_MAX = 500, OPEN_MAX = 10, ANSWER_MAX = 10_000;
 export const CHOICE_MAX = 800, MINUTES = 10, MINUTES_MAX = 7 * 24 * 60; // CHOICE_MAX fits every option of a tick-some Ask, one a line
 const MINUTE = 60_000; // also how far ahead the timer is armed at most, so a changed clock is caught, and when a choice not told is tried again
-const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/;
 const KEEP_MS = 7 * 24 * 60 * 60_000; // answered and withdrawn Asks are listed this long, then pruned
 const OFF = { error: 'asks-off', detail: 'Asks are off in Settings. Ask in your reply, or as a question that waits.' };
 const VIA = /^(chat|list|capcom|widget:[^\n]{1,60})$/;
@@ -47,7 +47,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const get = (id) => (typeof id === 'string' ? db.prepare('SELECT * FROM asks WHERE id = ?').get(id) : undefined);
   // opened and mode are internal (deliver); the rest is the Ask as the routes and the 'ask' event show it.
   const shown = (r) => ({ id: r.id, chat: r.chat, folder: r.folder, ...(r.project && { project: r.project }), question: r.question,
-    ...(r.recommended && { recommended: r.recommended }), ...(r.options && { options: JSON.parse(r.options) }), ...(r.why && { why: r.why }),
+    ...(r.recommended && { recommended: r.recommended }), ...(r.options && { options: JSON.parse(r.options) }), ...(r.why && { why: r.why }), ...(r.merges && { merges: r.merges }),
     ...(r.ticked !== null && { pick: 'some', ticked: JSON.parse(r.ticked) }), at: new Date(r.at).toISOString(), state: r.state, ...(r.act !== null && { p9: true }), ...(r.answer !== null && { answer: r.answer }),
     ...(r.answeredAt && { answeredAt: new Date(r.answeredAt).toISOString() }), ...(r.via && { via: r.via }), ...(r.withdrawnBy && { withdrawnBy: r.withdrawnBy }),
     // agent: the short name the Ask is shown with ("Claude went with ..."). ifNoAnswer: what P9 goes with, and when.
@@ -85,7 +85,7 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
       return { error: 'request-refused', detail: 'options: 1 to ' + OPTIONS_MAX + ', each 1 to ' + OPTION_MAX + ' characters.' };
     if (why !== undefined && !words(why, WHY_MAX)) return { error: 'request-refused', detail: 'why: 1 to ' + WHY_MAX + ' characters.' };
     if (pick !== undefined && !['one', 'some'].includes(pick)) return { error: 'request-refused', detail: 'pick: one or some.' };
-    if (merges !== undefined && !PR_URL.test(merges)) return { error: 'request-refused', detail: 'merges: a GitHub PR link, https://github.com/<owner>/<repo>/pull/<number>.' };
+    if (merges !== undefined && (typeof merges !== 'string' || !PR_URL.test(merges))) return { error: 'request-refused', detail: 'merges: a GitHub PR link, https://github.com/<owner>/<repo>/pull/<number>.' };
     const some = pick === 'some' || perms !== undefined;
     if (some && !options) return { error: 'request-refused', detail: 'pick some: options to tick.' };
     if (ticked !== undefined && (!some || !Array.isArray(ticked) || !ticked.every((o) => options.includes(o)))) return { error: 'request-refused', detail: 'ticked: some of options, with pick some.' };
@@ -127,10 +127,13 @@ export function createAsks({ chat, now = () => Date.now(), told = () => {}, asle
   const lower = (match) => raised(match).filter(({ id }) => close(id, "state = 'withdrawn', withdrawnBy = 'p9'", []) && (push(id), true)).map((r) => r.act);
 
   // P9 saw a pull request merged: the Asks to merge it (merges, set by the asker, never read from the words) are settled,
-  // whoever asked. It starts no turn anywhere. One whose answer is being delivered is left to it.
+  // whoever asked. Each asker is told, which starts no turn. One whose answer is being delivered is left to it.
   function merged(repo, number) {
-    for (const { id } of db.prepare("SELECT id FROM asks WHERE merges = ? AND state IN ('open', 'held')").all(`https://github.com/${repo}/pull/${number}`.toLowerCase()))
-      if (close(id, "state = 'withdrawn', withdrawnBy = 'merged'", [])) { push(id); told('changed', get(id)); }
+    for (const { id, chat: asker, question } of db.prepare("SELECT id, chat, question FROM asks WHERE merges = ? AND state IN ('open', 'held')").all(`https://github.com/${repo}/pull/${number}`.toLowerCase())) {
+      if (!close(id, "state = 'withdrawn', withdrawnBy = 'merged'", [])) continue;
+      push(id); told('changed', get(id));
+      if (chat.info(asker)) chat.remark?.(asker, `Pull request #${number} was merged, so your Ask closed and no answer comes: ` + question).catch(() => {});
+    }
   }
 
   // by: 'agent' (withdraw_ask: the asker, or a chat above it) or 'user' (the UI's dismiss). An asker that did not do it is told.

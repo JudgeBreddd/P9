@@ -76,6 +76,8 @@ async function stagedInWay(cwd, head, tip) {
   return files.length ? { files, at: [...new Set(files.map(over))] } : null;
 }
 export const ghWhy = (r) => r.code === 'missing' ? 'missing' : /gh auth login|not logged in|authenticat/i.test(r.out) ? 'signed-out' : 'error';
+// A pull request's link: its repository and number.
+export const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)$/;
 export const ghApi = (args, options) => run('gh', ['api', '--hostname', 'github.com', ...args], options);
 const look = (cwd, args, env = {}, input) => run('git', [...QUIET, ...args], { cwd, timeout: LIMITS.statusMs, input, env: { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', ...env } });
 
