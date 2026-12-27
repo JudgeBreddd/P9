@@ -52,8 +52,9 @@ async function notice(page, device, button) {
 async function security(page, device) {
   const settings = slot(page, 'settings-window');
   const security = slot(settings, 'settings-security');
-  await security.waitFor({ timeout });
-  await security.scrollIntoViewIfNeeded();
+  await security.getByText('Safety', { exact: true }).evaluate((heading) => {
+    heading.scrollIntoView({ block: 'start', behavior: 'instant' });
+  });
   await screenshots(page, 'safety-' + device + '-settings');
 }
 
