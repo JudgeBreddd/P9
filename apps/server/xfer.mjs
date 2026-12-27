@@ -3,15 +3,13 @@
 // manifest lists a folder's files with their sha256; file hands one out in pieces; part stages pieces; commit writes the
 // staged files and deletes through packages/files (each against the hash the plan saw, old copies to recovery); abort
 // drops the staging. Desktop routes only, never the phone's.
-import { execFile } from 'node:child_process';
 import { appendFile, lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { HEAVY, listDirectory, lockedName, openSafe, removeFile, replaceFile } from '../../packages/files/index.mjs';
 import { appendPiece, checkStaged, readPiece, sha256File, validPiece } from './pieces.mjs';
 import { childEnv } from './child-env.mjs';
+import { runGit } from './git-program.mjs';
 
-const run = promisify(execFile);
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, HASH = /^[0-9a-f]{64}$/;
 // Ceilings: each the largest value its laptop Setting allows (main.mjs XFER_LIMITS); the Settings refuse below these.
 export const MAX_FILE = 64 * 1024 ** 3, MAX_COUNT = 200_000;
@@ -23,7 +21,7 @@ const relative = (value) => typeof value === 'string' && value.length > 0 && val
 // git's own list of a repo folder's files (tracked and untracked, ignored left out), no shell; null when not a repo.
 async function gitList(cwd, args) {
   try {
-    const { stdout } = await run('git', ['-C', cwd, 'ls-files', '-z', ...args], { maxBuffer: 256 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' } });
+    const { stdout } = await runGit(['-C', cwd, 'ls-files', '-z', ...args], { maxBuffer: 256 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' } });
     return stdout.split('\0').filter(Boolean);
   } catch { return null; }
 }

@@ -4,12 +4,12 @@
 //   checkout:  a source checkout under systemd rebuilds itself (update.mjs fetch), unless it holds work of its own.
 //   installer: Windows with no window open runs the release's installer (windows-update.mjs).
 // Any other machine waits until P9 is opened there. Agent programs run their own update command.
-import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { agentCli, latestCli, updateCli } from './deps.mjs';
 import { CATALOG } from './agents.mjs';
 import { childEnv } from './child-env.mjs';
+import { runGit } from './git-program.mjs';
 import { toolPath } from './update.mjs';
 
 // A window says every 5 s that it is open. One that said it is installing is gone while it does.
@@ -20,8 +20,8 @@ const CODE = /^[a-z][a-z0-9-]{0,59}$/;
 // Work in the checkout that the update's swap would put aside: changed or new files, or commits no remote has.
 export async function checkoutHasWork(root) {
   if (!existsSync(path.join(root, '.git'))) return false;
-  const git = (...args) => new Promise((resolve) => execFile('git', ['-C', root, ...args], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), PATH: toolPath() } },
-    (error, stdout) => resolve(error ? null : String(stdout).trim())));
+  const git = (...args) => runGit(['-C', root, ...args], { timeout: 30_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), PATH: toolPath() } })
+    .then(({ stdout }) => stdout.trim(), () => null);
   const [files, commits] = await Promise.all([git('status', '--porcelain'), git('log', '--branches', 'HEAD', '--not', '--remotes', '--max-count=1', '--format=%H')]);
   return files !== '' || commits !== ''; // null: git did not answer, so nothing is known to be safe
 }

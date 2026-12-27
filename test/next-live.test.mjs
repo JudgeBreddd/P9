@@ -379,7 +379,7 @@ test('live card: a folder is read once, again on a project change during its rea
 
 test('live card: git says reading, failed, not a repository and folder gone apart; a failed read drops the old status; a read out when a turn ends is read again; git saying the folder is gone reads the folder again; no chat open is not loading', async () => {
   const calls = [], held = new Map(), tick = () => new Promise(r => setTimeout(r, 0));
-  const GIT = { e: { status: 409, body: { error: 'not-a-repo' } }, f: { status: 409, body: { error: 'status-failed' } }, g: { status: 409, body: { error: 'folder-unavailable' } } };
+  const GIT = { e: { status: 409, body: { error: 'not-a-repo' } }, f: { status: 409, body: { error: 'status-failed' } }, g: { status: 409, body: { error: 'folder-unavailable' } }, h: { status: 409, body: { error: 'git-missing-mac' } } };
   let a = { status: 200, body: { branch: 'main', ahead: 0, behind: 1, files: [{ path: 'x', xy: ' M' }] } };
   const call = (action, { id }) => {
     calls.push([action, id]);
@@ -387,16 +387,17 @@ test('live card: git says reading, failed, not a repository and folder gone apar
     return Promise.resolve({ gitStatus: id === 'a' ? a : GIT[id] ?? { status: 200, body: { branch: 'main', files: [] } }, macros: { status: 200, body: { macros: [] } },
       macroRuns: { status: 200, body: { runs: [] } }, chatFolder: { status: 200, body: { folder: '/w', cursor: 1 } } }[action]);
   };
-  const chats = Object.fromEntries(['a', 'd', 'e', 'f', 'g'].map(id => [id, { id, loaded: true, project: 'p', agent: 'x', events: [] }]));
+  const chats = Object.fromEntries(['a', 'd', 'e', 'f', 'g', 'h'].map(id => [id, { id, loaded: true, project: 'p', agent: 'x', events: [] }]));
   const timers = [], card = liveCard({ call, usage: null, chat: id => chats[id], emit() {}, later: fn => timers.push(fn) });
   const n = (act, id) => calls.filter(c => c[0] === act && c[1] === id).length, status = id => card.view(chats[id]).workspace.status;
-  for (const id of ['a', 'e', 'f', 'g']) card.view(chats[id]);
+  for (const id of ['a', 'e', 'f', 'g', 'h']) card.view(chats[id]);
   assert.equal(status('d'), 'Reading git…', 'a git read not back yet says so');
   await tick();
   assert.equal(status('a'), '1 changed · ↓1');
   assert.equal(status('e'), 'No git repository', 'only not-a-repo says no repository');
   assert.equal(status('f'), 'Git status unavailable', 'a failed git command is not "no repository"');
   assert.equal(status('g'), 'Folder unavailable');
+  assert.match(status('h'), /^Git is not installed\. .*xcode-select --install/, 'a Mac without its tools says how to install git');
   assert.equal(n('chatFolder', 'g'), 2, 'git saying the folder is gone reads the folder again');
   card.turnEnded(chats.e); held.get('d')(); await tick(); card.view(chats.d); await tick();
   assert.equal(n('gitStatus', 'd'), 2, 'a turn that ended while d\'s first read was out: d reads again');
