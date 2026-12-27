@@ -81,7 +81,7 @@ export const DELEGATE_TOOLS = (input) => {
   };
   return [
     ['open_chat', 'Start a worker: a new chat in your project that begins work on text, on this machine or, with machine, on one the user linked (it has its own files and folders; no worktree, skills, rules, budget or goal there; a machine that is off or refuses starts nothing). Left out, provider is yours and model and effort are what the user set for new chats (Settings > New chats start in), else yours. Any provider P9 runs may be named (list_providers), a profile as profile:<id>; one signed out or at 0% of its plan left is refused (provider-refused, with the reason), never swapped. Pick it by work left (plan_usage workLeft; plans differ in size, so a lower % left can hold more; by % left where a size is not known) and the task\'s size: a quick task can run on a plan with little left, a long one needs a plan with much more. mode and folder are yours. At most ' + MAX_CHILDREN + ' of your workers run at once. mode may be narrower '
-      + 'than yours, never wider. The same key from you returns the chat it made before instead of a second one. The user is asked first, except in Unrestricted mode. '
+      + 'than yours, never wider. The same key from you returns the chat it made before instead of a second one. Manual asks before starting a worker. Auto and Bypass follow the worker start setting. Opening an outside folder follows the chat’s folder permissions. '
       + 'rules replaces your sprint rules (see set_rules). Returns the chat\'s ID, the folder it works in and your sprint\'s folder: sprint.md there is your plan to fill in, rules.md your sprint rules, '
       + 'roles/<key>.instructions.md what a worker gets at its start and roles/<key>.rules.md what it gets with your rules; notes/<key>.md (notes/<chat ID>.md without a key) is the worker\'s own. Follow it with wait_chat.',
     input({ text: { type: 'string', description: 'The first message: the whole task, since the worker knows nothing of your chat.' },
@@ -187,7 +187,7 @@ export const DELEGATE_TOOLS = (input) => {
       input({ chat, text: { type: 'string', description: 'The whole question: the helper knows nothing of your chat.' }, cancel: { type: 'boolean' },
         timeoutMs: { type: 'integer', minimum: 0, maximum: WAIT_MS, description: 'How long this call waits for the answer (default and most: ' + WAIT_MS + '). 0 asks and returns at once.' } })],
     ['answer_chat', 'Answer a question a chat you started is waiting on (wait_chat\'s waiting, kind question or approval). Answer an approval only when what it asks is within the task you gave that chat; '
-      + 'otherwise leave it for the user, who sees it in that chat. For an approval P9 asks the user in your chat first, except in Unrestricted mode.',
+      + 'otherwise leave it for the user, who sees it in that chat. For an approval P9 asks the user in Manual and Auto. Bypass can answer ordinary approvals. User-only approvals always go to the user.',
       input({ chat, machine, request: { type: 'string', description: 'waiting.request from wait_chat.' },
         answer: { type: 'object', description: 'An approval: { "optionId": one of waiting.options[].optionId }. A question: { "action": "accept", "content": { field: value } } with the fields of waiting.form, or { "action": "decline" }.' } }, ['chat', 'request', 'answer'])],
     ['new_sprint', 'Make a sprint to prepare, in your project: returns its id and its folder. Fill in the folder\'s files before start_sprint: sprint.md the plan; roles.json one row per chat, '
@@ -420,7 +420,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     return { mode: want, ceiling };
   };
 
-  // O137 (the owner, 2026-11-19): under Unrestricted a new worker with no mode asked (by open_chat or its roles.json row)
+  // In Bypass, a new worker with no mode requested (by open_chat or its roles.json row)
   // starts in the Settings > New chats start in mode the user saved for its agent, else the agent's Auto, never wider than
   // its parent (a narrower parent's own mode). Restricted, it takes the parent's mode, as before (modeFor).
   const startMode = (caller, provider, asked) => {
@@ -1551,7 +1551,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
   // the agent does not list is refused here, never after the switch. A worker kept waiting by a pause takes no switch:
   // what is kept for it was written for the agent it is on. The agent it is on already is no switch ({ same }), so a
   // call sent twice is safe.
-  function moveTo(caller, target, args) {
+  function moveTo(caller, target, args, ceiling) {
     if (target.parent !== caller) return { error: 'request-refused', detail: 'Only the chat that started a worker can change its provider.' };
     const named = PROFILE.test(args.provider) ? chat.profiles.list().profiles.find((p) => p.id === args.provider.slice(8)) : null;
     if (PROFILE.test(args.provider) && !named) return { error: 'provider-refused', field: 'provider', detail: `${args.provider}: no provider profile by that id (list_providers).` };
@@ -1584,7 +1584,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     if (effort !== undefined && !levels?.options?.some((o) => o.value === effort))
       return { error: 'provider-refused', field: 'effort', detail: `${to} has no effort "${effort}" (${(levels?.options ?? []).map((o) => o.value).join(', ')}).` };
     // The message will run no wider than its sender: an agent with no mode that narrow takes no switch from it.
-    const fits = modeFor(caller, { provider: to, mode: null });
+    const fits = modeFor(caller, { provider: to, mode: null }, undefined, ceiling);
     if (fits.error) return fits.error === 'request-refused' ? { error: 'mode-refused', detail: 'That agent has no mode as narrow as yours, so the worker stays on the agent it is on.' } : fits;
     const profile = named && { id: named.id, model };
     return { to, mode: fits.mode, model: model ?? null, effort: effort ?? null, from: agentKey(target.provider, was), key: agentKey(to, profile), body: { provider: to, ...(named && { profile: named.id, model }) },
@@ -1666,7 +1666,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     }
     // A switch to another agent (provider), checked before anything changes: one signed out or with none of its plan left
     // is refused here, as open_chat refuses it. The switch itself comes last, just before the message.
-    const move = args.provider !== undefined ? moveTo(caller, target, args) : null;
+    const move = args.provider !== undefined ? moveTo(caller, target, args, picked.ceiling) : null;
     if (move?.error) return move;
     const limits = move?.body && usage ? (await Promise.resolve().then(usage).catch(() => null))?.limits ?? null : null;
     const full = move?.body && !move.body.profile ? noRoom(limits, move.to) : null;
@@ -1721,8 +1721,9 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       if (move?.body) {
         // What the prompt would refuse for its length is refused here, with the worker still on its agent.
         if ((told + chat.quoted(args.text)).length > 100_000) { back(); return long; }
-        const moved = await chat.switch(args.chat, move.body, { limits, by: caller });
-        const fits = moved.status === 200 ? modeFor(caller, { provider: moved.provider, mode: moved.mode }) : null;
+        const ceiling = Math.min(picked.ceiling, await chat.sendCeiling?.(caller) ?? 4);
+        const moved = await chat.switch(args.chat, move.body, { limits, by: caller, ceiling });
+        const fits = moved.status === 200 ? modeFor(caller, { provider: moved.provider, mode: moved.mode }, undefined, ceiling) : null;
         if (!fits || fits.error) {
           back();
           if (fits) return { ...fits, detail: NOT_SENT };

@@ -2812,6 +2812,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // The check above is the one wait before this start registers itself: a start or Stop that came meanwhile wins.
     if (live.has(conversation.id)) return live.get(conversation.id);
     if (stops.has(conversation.id) || wanted?.() === false) throw Object.assign(new Error('stopping'), { status: 409 });
+    const previousTier = ownMode(conversation.id).tier;
     // O311: ENV, the catalog's start environment per agent. An SDK run of Claude Code gets its checklist tools (TaskCreate,
     // TaskUpdate, TaskList, TaskGet) only when CLAUDE_CODE_ENABLE_TODO_TOOLS is set, so a P9 chat had no plan to show;
     // claude-agent-acp turns that checklist into the plan update the strip above the composer draws (pinned.mjs).
@@ -3185,7 +3186,6 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         }
       }
       if (!session.stopping) setState(conversation.id, 'running');
-      const previousTier = ownMode(session.id).tier;
       session.ready = true; // #540 review 13: started; until now an Interrupt is refused (prompt), as with no session yet
       reconcileWorkers(session, ownMode(session.id).tier < previousTier);
       return session;
@@ -3701,9 +3701,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       status: s.shared ? null : s.proc.status ?? null })),
     // With a chat's id: also on while that chat's turn answers another chat's question (peer help), for P9's own tools.
     lock: (id) => ({ status: 200, on: locked || answers(id), rev: lockRev }),
-    // Unrestricted mode (v0.1.6 U1-U5): the agent lock off and File protection off, the two switches the mode turns off and the
-    // daemon holds. Folder roots may hold home and the workspace, P9's MCP tools stop asking, a chat may start in any folder.
-    loose: (id) => loose() && !answers(id),
+    // Legacy owner notes roots still use their previous eligibility. Agent approvals use the chat's effective mode.
+    loose: (id) => id === undefined ? loose() : actionTier(id) === 4,
     machineName: os.hostname(),
     folderConsent(id, scope, folder, identity, remember = false) {
       const key = 'folder-grant:' + id + ':' + scope + ':' + createHash('sha256').update(folder).digest('hex');
@@ -4766,7 +4765,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // limits: GET /usage's. by: 'user', or the chat whose agent asked. body.mode: the mode the user's window shows.
     // Skip, while the agent the chat left writes its handover: the message goes on with P9's own record.
     skipHandover(id) { const skip = writing.get(id); skip?.(); return skip ? { status: 200 } : refused(409, 'not-writing'); },
-    async switch(id, body, { limits = null, by = 'user' } = {}) {
+    async switch(id, body, { limits = null, by = 'user', ceiling = 4 } = {}) {
       await recovered;
       await restarted(id);
       await live.get(id)?.warm?.done;
@@ -4807,7 +4806,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           && !db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND cursor > ? LIMIT 1").get(id, back.cursor);
         // Unless the Mode menu shows a narrower one, picked on the agent between and not sent: that pick holds.
         const picked = undo && shown && shown !== back.mode && tier < TIER[to][back.fromMode];
-        const mode = undo && !picked ? back.fromMode : modeUnder(to, tier, offered);
+        const mode = undo && !picked && TIER[to][back.fromMode] <= ceiling ? back.fromMode : modeUnder(to, Math.min(tier, ceiling), offered);
         return mode === undefined ? refused(409, 'mode-refused') : { c, was, mode, fromMode, narrowed: TIER[to][mode] < tier };
       };
       let plan = check();

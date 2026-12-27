@@ -21,7 +21,7 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   const approval = (after) => until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', after);
   const answer = (request, optionId) => call(instance, `/chat/${a.conversation}/answer`, 'POST', { request, answer: { optionId } });
 
-  // File protection is on in a new install, so P9 asks in the parent's chat. Reject: nothing is made.
+  // The parent is in Manual, so P9 asks in its chat. Reject: nothing is made.
   let pending = a.tool('open_chat', { text: 'mode', title: 'Kid', key: 'kid-1', mode: 'Plan' });
   let asked = await approval(a.cursor);
   assert.match(asked.hit.data.toolCall.title, /^P9 Delegate: start a Claude worker "Kid" in mode "Plan"\. Its task: "mode"$/);
@@ -77,15 +77,10 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   assert.match(half.detail, /Missing: done_means, checks\.$/, 'it names the fields that were left out');
   assert.match((await a.tool('open_chat', { text: 'x', item: 'One item', done_means: 'd', checks: [] })).detail, /All three were given/);
   assert.equal((await rows(instance)).length, 2);
-  // A folder outside the workspace: you allow the start, and the folder check a chat of your own gets still refuses it.
-  for (const folder of ['../', '/etc']) {
-    pending = a.tool('open_chat', { text: 'x', folder });
-    asked = await approval(asked.cursor);
-    await answer(asked.hit.data.request, 'allow');
-    assert.equal((await pending).error, 'folder-refused', folder);
-  }
+  // An invalid outside folder is refused; a valid one can be approved with the worker start.
+  assert.equal((await a.tool('open_chat', { text: 'x', folder: path.join(instance.workspace, '..', 'missing-worker-folder') })).error, 'folder-refused');
   assert.equal((await rows(instance)).length, 2, 'a refused folder made a chat');
-  // File protection on: a parent's answer to its worker's approval is asked of the user in the parent's chat first.
+  // Manual: a parent's answer to its worker's approval is asked of the user in the parent's chat first.
   await call(instance, `/chat/${made.chat}/prompt`, 'POST', { text: 'permission' });
   await until(instance, (event) => event.conversation === made.chat && event.type === 'approval');
   const waits = (await a.tool('wait_chat', { chat: made.chat, timeoutMs: 0 })).waiting;
@@ -158,17 +153,21 @@ test('Delegate: open_chat asks the user first; the worker is an ordinary chat wi
   console.log('PASS Delegate open_chat: reject made nothing, allow made one Plan chat with its parent, the key returned it again, wider modes refused unasked');
 });
 
-test('O137: under Unrestricted a worker with no mode asked starts in Auto, or in the Settings default mode; restricted, it keeps its parent\'s', { timeout: 120000 }, async (t) => {
+test('O137: Bypass uses new-chat defaults independently of File protection; Manual asks and uses its own mode', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
-  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', mode: 'Bypass permissions' });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', mode: 'Manual' });
   const a = await connect(t, instance, conversation);
-  // Restricted (File protection on, as installed): asked first, and the worker takes the parent's mode, as before.
+  // Manual asks with File protection off, and its worker takes Manual.
+  await call(instance, '/file-protection', 'POST', { on: false });
   const pending = a.tool('open_chat', { text: 'hello', title: 'Kid' });
   const asked = await until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', a.cursor);
   await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'allow' } });
-  assert.equal((await pending).mode, 'Bypass permissions', 'restricted: the parent\'s mode');
-  await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted
+  assert.equal((await pending).mode, 'Manual', 'the parent’s mode');
+  await call(instance, '/file-protection', 'POST', { on: true });
+  const at = (await call(instance, '/chat/events?after=0')).body.cursor;
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mode', mode: 'Bypass permissions' });
+  await until(instance, (event) => event.conversation === conversation && event.type === 'turn-end', at);
   assert.equal((await a.tool('open_chat', { text: 'hello', title: 'Kid 2' })).mode, 'Auto', 'Unrestricted, no Settings default: Auto');
   assert.equal((await call(instance, '/start-defaults', 'POST', { set: { claude: { mode: 'Accept edits' } } })).status, 200);
   assert.equal((await a.tool('open_chat', { text: 'hello', title: 'Kid 3' })).mode, 'Accept edits', 'the Settings default wins over Auto');
@@ -181,22 +180,7 @@ test('A worker is put only in a mode its agent offers here: AGY without Auto is 
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
   await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', mode: 'Bypass permissions' });
   const a = await connect(t, instance, conversation);
-  // Restricted, the first AGY worker on this computer (its mode list not read yet) under the Bypass parent: never wider than
-  // AGY's own worker mode, so it does not get an Auto its session may not list. Its session lists default, accept-edits and
-  // plan (no auto), as agy does where its sandbox is not rolled out.
-  await call(instance, '/file-protection', 'POST', { on: true });
-  let seen = a.cursor; // each call waits for its own approval, never the one before
-  const restricted = async (title) => {
-    const pending = a.tool('open_chat', { text: 'mode', title, provider: 'agy' });
-    const asked = await until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', seen);
-    seen = asked.cursor;
-    await call(instance, `/chat/${a.conversation}/answer`, 'POST', { request: asked.hit.data.request, answer: { optionId: 'allow' } });
-    const made = await pending;
-    assert.equal(made.mode, 'Accept edits', JSON.stringify(made));
-    assert.equal((await a.done(made.chat)).last, 'mode:accept-edits');
-  };
-  await restricted('Agy 0');
-  await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat does not ask
+  // The provider offers no Auto until its session lists it.
   const first = await a.tool('open_chat', { text: 'mode', title: 'Agy 1', provider: 'agy' });
   assert.equal(first.mode, 'Accept edits', JSON.stringify(first));
   assert.equal((await a.done(first.chat)).last, 'mode:accept-edits');
@@ -216,17 +200,14 @@ test('A worker is put only in a mode its agent offers here: AGY without Auto is 
   const job = await call(instance, '/jobs', 'POST', { text: 'job', at, start: { provider: 'agy', mode: 'Accept edits' } });
   assert.equal(job.status, 200, JSON.stringify(job.body));
   assert.equal((await call(instance, '/jobs/' + job.body.id, 'DELETE')).status, 200);
-  // Restricted, once the list is read: the widest mode AGY offers under the Bypass parent, never Auto.
-  await call(instance, '/file-protection', 'POST', { on: true });
-  await restricted('Agy 4');
 });
 
 test('Delegate: send, wait, read, list and stop reach a chat\'s own workers; another chat sees none of them; an approval stays the user\'s; the lock refuses', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat does not ask
-  const a = await agent(t, instance), b = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Bypass permissions' }), b = await agent(t, instance, { mode: 'Bypass permissions' });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Kid', key: 'kid' });
-  assert.equal(made.mode, 'Manual', 'left out, the mode is the parent\'s');
+  assert.equal(made.mode, 'Auto', 'Bypass uses the default worker mode');
   assert.equal((await a.done(made.chat)).last, 'echo:hello');
 
   // send_chat then read_chat: what it was sent (and by whom) and what it replied; next carries on.
@@ -294,7 +275,7 @@ test('Delegate: send, wait, read, list and stop reach a chat\'s own workers; ano
 test('Delegate: a finished worker tells its running parent in one note, not while the parent waits on it; a stopped parent is not started', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   // The parent waits on it from before the turn ends: wait_chat's own answer is the news, so no notice.
   const made = await a.tool('open_chat', { text: 'late', title: 'Kid' });
   assert.equal((await a.done(made.chat)).last, 'late reply');
@@ -320,7 +301,7 @@ test('Delegate: a finished worker tells its running parent in one note, not whil
 test('O188: a worker\'s end is a note to its running parent; still stopped after the wake time it prompts once; a new turn first prompts nobody; a failed turn prompts at once', { timeout: 180000 }, async (t) => {
   const WAKE = 8000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE) });
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const turns = async () => (await events(instance, a.conversation)).filter((e) => e.type === 'turn-end').length;
   const woken = async () => (await notices(instance, a.conversation)).filter((text) => text.includes('has been stopped'));
   // The end: one note, and no turn in the parent.
@@ -365,7 +346,7 @@ test('O188: a worker\'s end is a note to its running parent; still stopped after
 test('O188 FIX1: a worker that starts a tool inside the end hold and finishes it before the wake prompts nobody', { timeout: 120000 }, async (t) => {
   const WAKE = 6000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE) });
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const turns = async () => (await events(instance, a.conversation)).filter((e) => e.type === 'turn-end').length;
   const had = await turns();
   const made = await a.tool('open_chat', { text: 'bg-tool', title: 'Kid' });
@@ -384,7 +365,7 @@ test('O188 FIX1: a worker that starts a tool inside the end hold and finishes it
 test('O192: an unprompted run that ends gives its parent an end note and one wake', { timeout: 120000 }, async (t) => {
   const WAKE = 5000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE), P9_UNPROMPTED_QUIET_MS: '2000' });
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'bg-run', title: 'Kid' });
   await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9' && e.data.text.includes('bg-run reply'));
   await until(instance, (e) => e.conversation === made.chat && e.type === 'update' && e.data?.toolCallId === 'resume-1' && e.data.status === 'completed');
@@ -403,7 +384,7 @@ test('O192 FIX1: a compaction inside an unprompted run ends it once: one end not
   // The quiet time (6 s) is longer than delegate.mjs's 3 s end hold, so a second end would be a second note, not merged.
   const WAKE = 5000, instance = await start(t, { P9_WAKE_AFTER_MS: String(WAKE), P9_UNPROMPTED_QUIET_MS: '6000' });
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'bg-compact', title: 'Kid' });
   await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9' && e.data.text.includes('bg-compact reply'));
   await until(instance, (e) => e.conversation === made.chat && e.type === 'update' && e.data?.sessionUpdate === 'usage_update' && e.data.cost?.amount === 2);
@@ -422,7 +403,7 @@ test('O192 FIX1: a compaction inside an unprompted run ends it once: one end not
 test('O194: an unprompted run with the adapter marks ends at its end mark, not after the quiet time', { timeout: 120000 }, async (t) => {
   const QUIET = 12000, instance = await start(t, { P9_UNPROMPTED_QUIET_MS: String(QUIET) });
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'bg-marked', title: 'Kid' });
   await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9' && e.data.text.includes('bg-marked reply'));
   const done = await until(instance, (e) => e.conversation === made.chat && e.type === 'update' && e.data?.sessionUpdate === 'agent_message_chunk' && e.data.content?.text === 'bg-marked done');
@@ -443,7 +424,7 @@ for (const origin of ['task-notification', 'observer-activity']) {
   test('O190: an unprompted run adds its tokens to the totals; the prompted turn counts once; origin ' + origin, { timeout: 120000 }, async (t) => {
     const instance = await start(t, { P9_UNPROMPTED_QUIET_MS: '12000' });
     await call(instance, '/file-protection', 'POST', { on: false });
-    const a = await agent(t, instance);
+    const a = await agent(t, instance, { mode: 'Auto' });
     const text = 'bg-usage ' + origin;
     const made = await a.tool('open_chat', { text, title: 'Kid' });
     await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9' && e.data.text.includes(text + ' reply'));
@@ -466,7 +447,7 @@ for (const origin of ['task-notification', 'observer-activity']) {
 test('O190 compaction: a compact turn whose reply usage is 0 adds its model_usage tokens to the totals', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const before = (await call(instance, '/usage')).body;
   const made = await a.tool('open_chat', { text: 'compact-usage', title: 'Compactor' });
   await a.done(made.chat);
@@ -483,7 +464,7 @@ test('O190 compaction: a compact turn whose reply usage is 0 adds its model_usag
 const lostMark = async (t, text) => {
   const QUIET = 30000, BOUND = 5000, instance = await start(t, { P9_UNPROMPTED_QUIET_MS: String(QUIET), P9_UNPROMPTED_MARK_MS: String(BOUND) });
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text, title: 'Kid' });
   await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9' && e.data.text.includes(text + ' reply'));
   const done = await until(instance, (e) => e.conversation === made.chat && e.type === 'update' && e.data?.sessionUpdate === 'agent_message_chunk' && e.data.content?.text === text + ' done');
@@ -510,7 +491,7 @@ test('Delegate F2: archive_chat archives and brings back a chat the caller start
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project }), out = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project }), out = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'cwd', title: 'Kid' });
   await a.done(made.chat);
   const archived = async (id) => (await rows(instance)).find((c) => c.id === id)?.archived;
@@ -572,7 +553,7 @@ test('Delegate daemon-10: compact_chat sends an idle chat the caller started its
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project }), out = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project }), out = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'fill 600', title: 'Kid' });
   await a.done(made.chat);
   const context = async () => (await a.tool('list_chats')).chats.find((c) => c.id === made.chat).context;
@@ -604,7 +585,7 @@ test('Delegate daemon-10: rename_chat renames a chat the caller started, or its 
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project }), out = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project }), out = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'cwd', title: 'Kid' });
   await a.done(made.chat);
   const title = async (id) => (await rows(instance)).find((c) => c.id === id)?.title;
@@ -631,7 +612,7 @@ test('Delegate: chats in one project read and message each other but stop only t
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project }), out = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project }), out = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'cwd', title: 'Kid' });
   const first = await a.done(made.chat);
   assert.equal((await rows(instance)).find((c) => c.id === made.chat).project, project);
@@ -653,7 +634,7 @@ test('Delegate: only a worker\'s parent gets the line that a relayed Ask answer 
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' });
   await a.done(made.chat);
   assert.equal((await b.tool('send_chat', { chat: made.chat, text: 'peer' })).sent, 'started a turn');
@@ -674,7 +655,7 @@ test('I3: send_chat moves a worker its caller started to another model or effort
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project });
   const made = await a.tool('open_chat', { text: 'config', title: 'Kid' });
   assert.match((await a.done(made.chat)).last, /^config:model=default,effort=medium,/);
   const sent = async () => (await events(instance, made.chat)).filter((e) => e.type === 'user').length;
@@ -716,7 +697,7 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   const hash = createHash('sha256').update(KEY).digest('hex');
   const seen = () => fs.readFileSync(path.join(instance.workspace, 'profile.log'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const { profile } = (await call(instance, '/profiles', 'POST', { name: 'Far \u05e2\u05e0\u05df', baseUrl: 'https://models.example.test/api/', models: ['glm-5.3', 'kimi-k3:cloud'], key: KEY })).body;
-  const a = await agent(t, instance, { profile: profile.id, model: 'glm-5.3' });
+  const a = await agent(t, instance, { mode: 'Auto', profile: profile.id, model: 'glm-5.3' });
   const started = async (args) => {
     const before = seen().length, made = await a.tool('open_chat', { text: 'hello', ...args });
     if (made.error) return made.error;
@@ -751,7 +732,7 @@ test('Delegate: a provider-profile chat\'s worker stays on that profile and its 
   assert.equal((await a.tool('open_chat', { text: 'hello', provider: 'profile:' })).error, 'request-refused');
   assert.equal((await rows(instance)).length, 5);
   // Review 695 r3 #2: the approval quotes the profile's name (right-to-left letters here) and the mode, each on its own.
-  await call(instance, '/file-protection', 'POST', { on: true });
+  await call(instance, '/chat-safety', 'POST', { keepAsking: true });
   const at = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
   const asking = a.tool('open_chat', { text: 'hello', title: 'Rtl' });
   const q = await until(instance, (e) => e.conversation === a.conversation && e.type === 'approval', at);
@@ -766,17 +747,17 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   // No project: the parent, its worker and a chat that is neither.
-  const a = await agent(t, instance), other = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' }), other = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid' }), kid = await connect(t, instance, made.chat);
   const said = (id, text, after) => until(instance, (event) => event.conversation === id && String(event.data?.content?.text ?? '').includes(text), after); // O335: a run of reply chunks is one event
   const of = async (id, type) => (await events(instance, id)).filter((e) => e.type === type);
   const state = async (id) => (await rows(instance)).find((c) => c.id === id).state;
   const quiet = async (id) => { for (let i = 0; i < 100 && await state(id) === 'turn'; i += 1) await pause(100); assert.notEqual(await state(id), 'turn'); };
-  // The worker is in Plan; its parent is mid-turn in Auto. An ordinary message is refused; a note goes into the turn.
+  // The worker is in Manual; its parent is mid-turn in Auto. An ordinary message is refused; a note goes into the turn.
   await quiet(kid.conversation);
   const beforeKid = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
-  await call(instance, `/chat/${kid.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
-  await said(kid.conversation, 'mode:plan', beforeKid);
+  await call(instance, `/chat/${kid.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Manual' });
+  await said(kid.conversation, 'mode:default', beforeKid);
   await quiet(kid.conversation);
   await until(instance, (e) => e.conversation === a.conversation && e.type === 'note' && e.data.from === 'p9' && e.data.text.includes('Kid ended its turn'), beforeKid);
   await quiet(a.conversation);
@@ -815,11 +796,11 @@ test('Delegate notes: a note reaches a wider working chat and a worker\'s parent
   assert.equal((await kid.tool('send_chat', { chat: a.conversation, text: 'x'.repeat(20001), when: 'note' })).error, 'request-refused');
   // A prompt the agent refuses does not use up the waiting note: the next prompt carries it.
   const heard = async () => (await events(instance, kid.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string').join('').split('note:thanks').length - 1; // a reply run is one event
-  await call(instance, `/chat/${kid.conversation}/prompt`, 'POST', { text: 'auth-required', mode: 'Plan' });
+  await call(instance, `/chat/${kid.conversation}/prompt`, 'POST', { text: 'auth-required', mode: 'Manual' });
   await until(instance, (event) => event.conversation === kid.conversation && event.type === 'error');
   await quiet(kid.conversation);
   const first = await heard();
-  await call(instance, `/chat/${kid.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
+  await call(instance, `/chat/${kid.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Manual' });
   for (let i = 0; i < 100 && await heard() === first; i += 1) await pause(100);
   assert.equal(await heard(), first + 1, 'a note sent with a refused prompt was lost');
 });
@@ -828,12 +809,12 @@ test('Delegate: a chat working in a wider mode takes no message from a narrower 
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), u = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project }), u = await agent(t, instance, { mode: 'Auto', project });
   const said = (id, text, after) => until(instance, (event) => event.conversation === id && String(event.data?.content?.text ?? '').includes(text), after); // O335: a run of reply chunks is one event
   const sentTo = async (id) => (await events(instance, id)).filter((e) => e.type === 'user').map((e) => e.data.text);
-  // The sender is in Plan; the other chat of its project is mid-turn in Auto.
-  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Plan' });
-  await said(a.conversation, 'mode:plan');
+  // The sender is in Manual; the other chat of its project is mid-turn in Auto.
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Manual' });
+  await said(a.conversation, 'mode:default');
   await call(instance, `/chat/${u.conversation}/prompt`, 'POST', { text: 'slow', mode: 'Auto' });
   await said(u.conversation, 'working');
   for (const when of ['auto', 'steer', 'queue']) {
@@ -844,30 +825,30 @@ test('Delegate: a chat working in a wider mode takes no message from a narrower 
   await call(instance, `/chat/${u.conversation}/cancel`, 'POST', {});
   assert.equal((await a.done(u.conversation)).state, 'idle');
   assert.equal((await a.tool('send_chat', { chat: u.conversation, text: 'mode' })).sent, 'started a turn');
-  assert.equal((await a.done(u.conversation)).last, 'mode:plan');
-  // The other way round is not an escalation: the Auto chat's message waits for the Plan chat's turn to end. Your own
-  // message for Auto, queued after it, is not joined to it: yours runs first in Auto, and the chat's text after it in Plan.
+  assert.equal((await a.done(u.conversation)).last, 'mode:default');
+  // The other way round is not an escalation: the Auto chat's message waits for the Manual chat's turn to end. Your own
+  // message for Auto, queued after it, is not joined to it: yours runs first in Auto, and the chat's text after it in Manual.
   await call(instance, `/chat/${u.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto' });
   await said(u.conversation, 'mode:auto');
   const late = (await call(instance, '/chat/events?after=0&wait=0')).body.cursor;
-  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'late', mode: 'Plan' });
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'late', mode: 'Manual' });
   assert.equal((await u.tool('send_chat', { chat: a.conversation, text: 'mode', when: 'queue' })).sent, 'waiting for the turn to end');
   assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode: 'Auto', when: 'queue' })).status, 202);
-  await said(a.conversation, 'mode:plan', (await said(a.conversation, 'mode:auto', late)).cursor);
+  await said(a.conversation, 'mode:default', (await said(a.conversation, 'mode:auto', late)).cursor);
   const replies = (await events(instance, a.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
-  assert.deepEqual(replies.slice(replies.indexOf('late reply') + 1), ['mode:auto', 'mode:plan'], 'the chat\'s queued text ran in the mode of your later message, or before it');
+  assert.deepEqual(replies.slice(replies.indexOf('late reply') + 1), ['mode:auto', 'mode:default'], 'the chat\'s queued text ran in the mode of your later message, or before it');
 
   // Three of your own messages waiting, the middle one for another mode: they run in the order sent, each in its mode.
   // The third is not joined to the first across the second.
-  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'late', mode: 'Plan' });
-  for (const mode of ['Plan', 'Auto', 'Plan']) assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode, when: 'queue' })).status, 202);
+  await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'late', mode: 'Manual' });
+  for (const mode of ['Manual', 'Auto', 'Manual']) assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'mode', mode, when: 'queue' })).status, 202);
   let order = [];
   for (let i = 0; i < 100 && order.length < 3; i++) {
     const all = (await events(instance, a.conversation)).map((e) => e.data?.content?.text).filter((x) => typeof x === 'string');
     order = all.slice(all.lastIndexOf('late reply') + 1);
     if (order.length < 3) await new Promise((r) => setTimeout(r, 100));
   }
-  assert.deepEqual(order, ['mode:plan', 'mode:auto', 'mode:plan'], 'waiting messages ran in the order sent');
+  assert.deepEqual(order, ['mode:default', 'mode:auto', 'mode:default'], 'waiting messages ran in the order sent');
 
   // A 25,000-character task: the first page is that message cut to 20,000, and next moves on to the reply.
   const long = 'x'.repeat(25_000);
@@ -881,13 +862,13 @@ test('Delegate: a chat working in a wider mode takes no message from a narrower 
   assert.ok(second.next > first.next, 'next did not move past the long message');
   const third = await u.tool('read_chat', { chat: made.chat, after: second.next });
   assert.deepEqual([third.messages, third.more], [[], false]);
-  console.log('PASS Delegate ceiling and paging: 3 sends to a wider running turn refused, the later one ran in Plan, a queued one was not joined to an Auto message; a 25,000-character message read as 20,000 truncated, then its reply');
+  console.log('PASS Delegate ceiling and paging: 3 sends to a wider running turn refused, the later one ran in Manual, a queued one was not joined to an Auto message; a 25,000-character message read as 20,000 truncated, then its reply');
 });
 
 test('Delegate: stop_chat ends a worker\'s own worker first; the user\'s Stop on a chat stops the chats it started; a worker that dies mid-turn is reported as failed', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const state = async (id) => (await rows(instance)).find((c) => c.id === id).state;
   // a -> kid -> grand, both working.
   const kid = await a.tool('open_chat', { text: 'mcp', title: 'Kid' });
@@ -919,7 +900,7 @@ test('Delegate: stop_chat ends a worker\'s own worker first; the user\'s Stop on
 test('Delegate: sprint rules ride with every message a parent\'s agent sends its worker, the default until set_rules; the user\'s own message carries none; list_chats tells model, context and last use', { timeout: 180000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' });
   await a.done(made.chat);
   const log = path.join(path.resolve(instance.workspace, made.folder), 'rules.log');
@@ -993,7 +974,7 @@ test('Delegate: sprint rules ride with every message a parent\'s agent sends its
 test('Delegate: after a restart a worker cut mid-turn starts again on its own and its lead is not woken; one cut again during that start is not, and its lead is told; the third start in 10 minutes starts nothing', { timeout: 300000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const busy = await agent(t, instance), idle = await agent(t, instance);
+  const busy = await agent(t, instance, { mode: 'Auto' }), idle = await agent(t, instance, { mode: 'Auto' });
   const kid = await busy.tool('open_chat', { text: 'slow', title: 'Busy kid' });
   const rested = await idle.tool('open_chat', { text: 'hello', title: 'Idle kid' });
   await idle.done(rested.chat);
@@ -1057,7 +1038,7 @@ test('Delegate: after a restart a worker cut mid-turn starts again on its own an
 test('Delegate: a waiting note survives a P9 restart and goes with the chat\'s next prompt, once, as a note from its sender; the newest 20 go, in order, with one sent after the restart', { timeout: 240000 }, async (t) => {
   let instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  let a = await agent(t, instance);
+  let a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Kid' });
   await a.done(made.chat);
   const kept = Array.from({ length: 20 }, (_, i) => 'kept ' + (i + 1));
@@ -1099,7 +1080,7 @@ test('Delegate: Chat settings, Who may start workers: Ask me first asks before a
 
   // Unrestricted: no acting P9 tool asks. The start of a sprint still does.
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Bypass permissions' });
   const approval = (after) => until(instance, (event) => event.conversation === a.conversation && event.type === 'approval', after);
   const answer = (request, optionId) => call(instance, `/chat/${a.conversation}/answer`, 'POST', { request, answer: { optionId } });
   let pending = a.tool('open_chat', { text: 'config', title: 'First' });
@@ -1221,7 +1202,7 @@ test('Delegate: an archived worker holds no place under the worker cap, whatever
   const instance = await start(t, { P9_MAX_CHILDREN: '2' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
-  const a = await agent(t, instance, { project }), kids = [];
+  const a = await agent(t, instance, { mode: 'Auto', project }), kids = [];
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   // Two leaves a background command running, so the idle stop never takes it once the user archives it: it stays running.
   for (const [title, text] of [['One', 'hello'], ['Two', 'bg-hold']]) { const k = await a.tool('open_chat', { text, title }); assert.equal((await a.done(k.chat)).state, 'idle'); kids.push(k.chat); }
@@ -1250,7 +1231,7 @@ test('Delegate: an agent\'s archive_chat stops a worker its background command k
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
-  const a = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project });
   const kid = (await a.tool('open_chat', { text: 'bg-hold', title: 'Held' })).chat;
   assert.equal((await a.done(kid)).state, 'idle');
   const done = await a.tool('archive_chat', { chat: kid });
@@ -1265,7 +1246,7 @@ test('Delegate: archive_chat refuses a worker whose own worker is still in a tur
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Shelf', work: { kind: 'new', parent: '', name: 'shelf' } })).body.project.id;
-  const a = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project });
   const mid = (await a.tool('open_chat', { text: 'mcp', title: 'Mid' })).chat, m = await connect(t, instance, mid);
   await a.done(mid);
   const deep = (await m.tool('open_chat', { text: 'slow', title: 'Deep' })).chat;
@@ -1399,7 +1380,7 @@ const sevenSetup = async (t) => {
   const instance = await start(t, { P9_MAX_CHILDREN: '2' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project }), kids = [];
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project }), kids = [];
   const close = async (id) => {
     assert.deepEqual((await a.tool('stop_chat', { chat: id, close: true })).archived, [id]);
     assert.equal((await a.tool('archive_chat', { chat: id, archived: false })).action, 'unarchived'); // O132: closed is archived; back first
@@ -1421,7 +1402,7 @@ test('Delegate: a worker that names another model does not take its parent\'s ef
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat does not ask
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
-  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', config: { effort: 'high' } });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', mode: 'Auto', config: { effort: 'high' } });
   const a = await connect(t, instance, conversation);
   assert.equal((await call(instance, '/delegation', 'POST', { start: 'agent' })).status, 200);
   const same = await a.tool('open_chat', { text: 'config', title: 'Same model' });
@@ -1437,7 +1418,7 @@ test('Delegate: a parent with no reported model passes its effort to a worker on
   await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat does not ask
   fs.writeFileSync(path.join(instance.workspace, 'no-model'), '');
   const { body: { conversation } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
-  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', config: { effort: 'high' } });
+  await call(instance, `/chat/${conversation}/prompt`, 'POST', { text: 'mcp', mode: 'Auto', config: { effort: 'high' } });
   const a = await connect(t, instance, conversation);
   const kid = await a.tool('open_chat', { text: 'config', title: 'No model' });
   assert.match((await a.done(kid.chat)).last, /config:model=default,effort=high,/, 'a worker on no named model lost its no-model parent\'s effort');
@@ -1449,7 +1430,7 @@ test('Delegate O132: a close archives, a plain stop does not, a close under the 
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project }), kids = [];
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project }), kids = [];
   for (const title of ['Plain', 'Closed', 'Locked']) { const k = await a.tool('open_chat', { text: 'hello', title }); await a.done(k.chat); kids.push(k.chat); }
   const [plain, closed, locked] = kids;
   const listed = async () => (await a.tool('list_chats')).chats.map((c) => c.id);
@@ -1552,8 +1533,8 @@ test('Delegate peer help: ask_chat asks a chat the user opened to questions; its
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project }), out = await agent(t, instance);
-  const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid' }), kid = await connect(t, instance, made.chat);
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project }), out = await agent(t, instance, { mode: 'Auto' });
+  const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid', mode: 'Manual' }), kid = await connect(t, instance, made.chat);
   const open = (id, on = true) => call(instance, `/chat/${id}/askable`, 'POST', { on });
   const said = (id, text, after) => until(instance, (e) => e.conversation === id && e.data?.content?.text === text, after);
   const B = b.conversation;
@@ -1732,7 +1713,7 @@ test('Delegate ready emits one parent report after the worker turn ends', { time
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Report', work: { kind: 'new', parent: '', name: 'report' } })).body.project.id;
-  const a = await agent(t, instance, { project }), peer = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project }), peer = await agent(t, instance, { mode: 'Auto', project });
   const made = await a.tool('open_chat', { text: 'first', item: 'B4', done_means: 'reported', checks: ['check'] });
   await a.done(made.chat);
   await a.tool('send_chat', { chat: made.chat, text: 'mcp' });
@@ -1778,7 +1759,7 @@ test('Delegate O224: ready followed by a failed turn still pins one parent repor
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Crash', work: { kind: 'new', parent: '', name: 'crash' } })).body.project.id;
-  const a = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project });
   const made = await a.tool('open_chat', { text: 'first', item: 'B9', done_means: 'reported', checks: ['check'] });
   await a.done(made.chat);
   await a.tool('send_chat', { chat: made.chat, text: 'mcp' });
@@ -1807,7 +1788,7 @@ test('Delegate O176: ready is accepted from a run the worker started itself, wit
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Own', work: { kind: 'new', parent: '', name: 'own' } })).body.project.id;
-  const a = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project });
   const made = await a.tool('open_chat', { text: 'first', item: 'B6', done_means: 'reported', checks: ['check'] });
   await a.done(made.chat);
   await a.tool('send_chat', { chat: made.chat, text: 'mcp' });
@@ -1847,7 +1828,7 @@ const { execFileSync } = await import('node:child_process');
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Own', work: { kind: 'new', parent: '', name: 'own' } })).body.project.id;
-  const a = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project });
   const made = await a.tool('open_chat', { text: 'first', item: 'B6', done_means: 'reported', checks: ['check'] });
   await a.done(made.chat);
   await a.tool('send_chat', { chat: made.chat, text: 'mcp' });
@@ -1898,7 +1879,7 @@ test('Delegate O147: ready records the sent commit, refuses one git does not kno
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Commit', work: { kind: 'new', parent: '', name: 'commit' } })).body.project.id;
-  const a = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project });
   const made = await a.tool('open_chat', { text: 'first', item: 'C1', done_means: 'reported', checks: ['check'] });
   await a.done(made.chat);
   await a.tool('send_chat', { chat: made.chat, text: 'mcp' });
@@ -1949,7 +1930,7 @@ test('Delegate dogfood 3.5: ready names the field at fault; verdict before ready
   const instance = await start(t, { P9_MAX_CHILDREN: '2' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Dogfood', work: { kind: 'new', parent: '', name: 'dogfood' } })).body.project.id;
-  const a = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project });
   const made = await a.tool('open_chat', { text: 'first', key: 'work', item: 'D1', done_means: 'done', checks: ['tests pass'] });
   await a.done(made.chat);
   await a.tool('send_chat', { chat: made.chat, text: 'mcp' });
@@ -2026,7 +2007,7 @@ test('Delegate dogfood 3.5: ready names the field at fault; verdict before ready
 test('Work queue on the chat list: a keyed worker carries its role\'s items from the plan, done counted by P9 (0 until a merge — a ticked box is not done), none for a chat with no key', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false }); // Unrestricted: open_chat does not ask
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Daemon', key: 'daemon' });
   const loose = await a.tool('open_chat', { text: 'hello', title: 'Loose' });
   await a.done(made.chat); await a.done(loose.chat);
@@ -2047,7 +2028,7 @@ test('Work queue on the daemon: a pass moves a queue worker to its next item; it
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Queue', work: { kind: 'new', parent: '', name: 'queue' } })).body.project.id;
-  const a = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project });
   const w = await a.tool('open_chat', { text: 'mcp', title: 'Daemon', key: 'daemon' }), r = await a.tool('open_chat', { text: 'mcp', title: 'Reviewer', key: 'review' });
   const worker = await connect(t, instance, w.chat), reviewer = await connect(t, instance, r.chat);
   await a.done(w.chat); await a.done(r.chat);
@@ -2099,7 +2080,7 @@ test('Work queue on the daemon: a pass moves a queue worker to its next item; it
 test('O246: five messages held from two senders (an agent and the user) go as five prompts, in order, each under its own sender', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'gate', title: 'Target' });
   const folder = path.resolve(instance.workspace, made.folder);
   fs.writeFileSync(path.join(folder, 'log-prompts'), ''); // the fake agent logs every prompt from here on
@@ -2130,7 +2111,7 @@ test('O246: five messages held from two senders (an agent and the user) go as fi
 test('O109: the user\'s message told along with an agent\'s note that waited is marked the user\'s', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'hello', title: 'Target' });
   await a.done(made.chat);
   const folder = path.resolve(instance.workspace, made.folder), USER = '[P9: from the user, in this chat.]';
@@ -2153,7 +2134,7 @@ test('O125 #199 FIX1: send_chat default auto with replaces replaces the queued w
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   // No project: a project chat's folder is not where this fake reads its go file (the gate turn never ended).
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'gate', title: 'Target' });
   const folder = path.resolve(instance.workspace, made.folder);
   await until(instance, (event) => event.conversation === made.chat && event.data?.content?.text === 'gating');
@@ -2193,7 +2174,7 @@ test('O125 #199 FIX1: send_chat default auto with replaces replaces the queued w
 test('O125 point 2: a worker whose end line says nothing for its parent sends no note, and its status keeps the line', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'nothing for you', title: 'Kid' });
   assert.equal((await a.done(made.chat)).last, 'echo:nothing for you');
   await pause(500);
@@ -2206,7 +2187,7 @@ test('O125 point 2: a worker whose end line says nothing for its parent sends no
 test('O125 point 2: an end line that says nothing for the parent sends no note either', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const made = await a.tool('open_chat', { text: 'nothing for the parent', title: 'Kid' });
   assert.equal((await a.done(made.chat)).last, 'echo:nothing for the parent');
   await pause(500);
@@ -2221,7 +2202,7 @@ test('O125 point 2: two notes from one worker waiting for a parent in a turn: th
   const instance = await start(t, { P9_WAKE_AFTER_MS: '2000' }); // O188: the end is a note; the 2 s late wake is the line that waits
   await call(instance, '/file-protection', 'POST', { on: false });
   fs.writeFileSync(path.join(instance.workspace, 'no-steering'), '');
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'gate' })).status, 202);
   await until(instance, (event) => event.conversation === a.conversation && event.data?.content?.text === 'gating');
   // Not waited on with wait_chat: an open wait holds the parent's notes back, so the worker's turn ends are watched instead.
@@ -2247,7 +2228,7 @@ test('O139 FIX2: a held end line keeps its text across an ask_chat answer; a can
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
   const project = (await call(instance, '/projects', 'POST', { name: 'Fresh', work: { kind: 'new', parent: '', name: 'fresh' } })).body.project.id;
-  const a = await agent(t, instance, { project }), b = await agent(t, instance, { project });
+  const a = await agent(t, instance, { mode: 'Auto', project }), b = await agent(t, instance, { mode: 'Auto', project });
   const ends = async () => (await told(instance, a.conversation)).filter((text) => text.includes('Kid ended its turn'));
   const turnEnds = async (chat) => (await events(instance, chat)).filter((e) => e.type === 'turn-end').length;
   const made = await a.tool('open_chat', { text: 'first', title: 'Kid' });
@@ -2278,7 +2259,7 @@ test('O125 point 2: two notes from one worker while the steerable parent runs a 
   await call(instance, '/file-protection', 'POST', { on: false });
   fs.writeFileSync(path.join(instance.workspace, 'slow-tools'), '');
   fs.writeFileSync(path.join(instance.workspace, 'slower-tools'), ''); // the parent's tool runs 40 s, past both wakes
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   assert.equal((await call(instance, `/chat/${a.conversation}/prompt`, 'POST', { text: 'tool-open' })).status, 202);
   await until(instance, (event) => event.conversation === a.conversation && JSON.stringify(event).includes('Run tool 1'));
   const turnEnds = async (chat) => (await events(instance, chat)).filter((e) => e.type === 'turn-end').length;
@@ -2303,7 +2284,7 @@ test('O125 point 2: two notes from one worker while the steerable parent runs a 
 test('O125 point 3: send_chat steer reaches a working chat at its next tool step, before the turn ends; without steering it waits for the turn end (O255)', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance);
+  const a = await agent(t, instance, { mode: 'Auto' });
   const tools = (chat, after) => until(instance, (e) => e.conversation === chat && e.type === 'update' && e.data.sessionUpdate === 'tool_call', after);
   const made = await a.tool('open_chat', { text: 'tools 2', title: 'Steers' });
   const first = await tools(made.chat);
@@ -2338,7 +2319,7 @@ test('O125 point 3: send_chat steer reaches a working chat at its next tool step
 test('O73: a message and a note another chat sent carry its id and title in the event; P9 and the user carry none', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   await call(instance, '/file-protection', 'POST', { on: false });
-  const a = await agent(t, instance, { title: 'Lead "one"' });
+  const a = await agent(t, instance, { mode: 'Auto', title: 'Lead "one"' });
   const made = await a.tool('open_chat', { text: 'mcp', title: 'Kid' }), kid = await connect(t, instance, made.chat);
   await a.done(made.chat);
   await a.tool('send_chat', { chat: made.chat, text: 'second' });
@@ -2375,7 +2356,7 @@ test('O133: a saved default effort applies to a worker an agent opens, after a r
   instance.child.kill('SIGTERM'); await once(instance.child, 'exit');
   instance = await restart(t, instance, 'state-2');
   assert.equal((await call(instance, '/start-defaults')).body.codex.effort, 'high', 'the default survived the restart');
-  const a = await agent(t, instance, { title: 'Lead' });
+  const a = await agent(t, instance, { mode: 'Auto', title: 'Lead' });
   const made = await a.tool('open_chat', { text: 'config', provider: 'codex', title: 'Review2' });
   assert.ok(made.chat, JSON.stringify(made));
   assert.match((await a.done(made.chat)).last, /config:model=[^,]*,effort=high,/, 'the worker ran on the saved default, not Codex\'s own');
@@ -2432,4 +2413,42 @@ test('chat safety: a worker may use its parent ceiling after the daemon restarts
   const again = await restart(t, box, 'state-review');
   const resumed = await reviewPrompt(again, child.chat, 'mode', 'Bypass permissions');
   assert.equal(resumed.status, 202, JSON.stringify(resumed.body));
+});
+
+
+test('chat safety: a temporary answering turn and Agent lock leave the worker session running', { timeout: 45000 }, async (t) => {
+  const box = await start(t);
+  const project = (await call(box, '/projects', 'POST', { name: 'Help', work: { kind: 'new', parent: '', name: 'help' } })).body.project.id;
+  const lead = await agent(t, box, { project, mode: 'Auto' });
+  const peer = await agent(t, box, { project, mode: 'Auto' });
+  const child = await lead.tool('open_chat', { text: 'slow', mode: 'Auto' });
+  assert.ok(child.chat, JSON.stringify(child));
+  await until(box, (e) => e.conversation === child.chat && e.data?.content?.text === 'working');
+  const folder = path.resolve(box.workspace, child.folder);
+  fs.writeFileSync(path.join(folder, 'signed-out'), '');
+  await call(box, `/chat/${lead.conversation}/askable`, 'POST', { on: true });
+  const pending = peer.tool('ask_chat', { chat: lead.conversation, text: 'late gate' });
+  await until(box, (e) => e.conversation === lead.conversation && e.type === 'user' && e.data.ask);
+  for (let i = 0; i < 100 && !fs.existsSync(path.join(folder, 'late-waiting')); i++) await pause(20);
+  assert.ok(fs.existsSync(path.join(folder, 'late-waiting')), 'the parent has entered its answering turn');
+  assert.equal((await rows(box)).find(({ id }) => id === child.chat).state, 'turn');
+  fs.writeFileSync(path.join(folder, 'late-go'), '');
+  assert.equal((await pending).reply, 'late reply');
+  assert.equal((await call(box, '/agent-lock', 'POST', { on: true })).status, 200);
+  assert.equal((await call(box, '/agent-lock', 'POST', { on: false })).status, 200);
+  assert.equal((await rows(box)).find(({ id }) => id === child.chat).state, 'turn');
+});
+
+test('chat safety: a send keeps the running turn ceiling when the provider reports a wider mode', { timeout: 30000 }, async (t) => {
+  const box = await start(t);
+  const project = (await call(box, '/projects', 'POST', { name: 'Shared', work: { kind: 'new', parent: '', name: 'shared' } })).body.project.id;
+  const sender = await agent(t, box, { project, mode: 'Auto' });
+  const peer = await agent(t, box, { project, mode: 'Bypass permissions' });
+  await until(box, (e) => e.conversation === peer.conversation && e.type === 'turn-end', peer.cursor);
+  await until(box, (e) => e.conversation === sender.conversation && e.type === 'turn-end', sender.cursor);
+  assert.equal((await reviewPrompt(box, sender.conversation, 'own-mode bypassPermissions hold')).status, 202);
+  await until(box, (e) => e.conversation === sender.conversation && e.data?.content?.text === 'mode updated', sender.cursor);
+  const sent = await sender.tool('send_chat', { chat: peer.conversation, text: 'mode' });
+  assert.equal(sent.sent, 'started a turn', JSON.stringify(sent));
+  assert.equal((await sender.done(peer.conversation)).last, 'mode:auto');
 });

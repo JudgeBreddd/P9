@@ -638,7 +638,18 @@ const connection = acp.connectAgent(stream, {
     }
     // The agent changing its own mode (Claude's approved ExitPlanMode sends current_mode_update): "own-mode <id>".
     if (text.startsWith('own-mode-helper ')) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: text.slice(16), _meta: { claudeCode: { parentToolUseId: 'toolu_helper' } } } }); return { stopReason: 'end_turn' }; }
-    if (text.startsWith('own-mode ')) { mode = text.slice(9); await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: mode } }); return { stopReason: 'end_turn' }; }
+    if (text.startsWith('own-mode ')) {
+      const [, next, hold] = text.split(' ');
+      mode = next;
+      await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: mode } });
+      if (hold === 'hold') {
+        cancelled.delete(sessionId);
+        await say('mode updated');
+        while (!cancelled.has(sessionId)) await new Promise((resolve) => setTimeout(resolve, 20));
+        return { stopReason: 'cancelled' };
+      }
+      return { stopReason: 'end_turn' };
+    }
     if (text.startsWith('title ')) { await connection.sessionUpdate({ sessionId, update: { sessionUpdate: 'session_info_update', title: text.slice(6) } }); return { stopReason: 'end_turn' }; }
     if (text === 'cwd') { await say('cwd:' + cwd); return { stopReason: 'end_turn' }; }
     // A chat's notes kept for its next message go in front of it (chat.mjs parked): 'mcp' as the last block still answers.
