@@ -549,13 +549,14 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
     for (const frame of dev.frames().filter(frame => frame.url().includes('/assets/fake-')))
       readme = await frame.evaluate(() => document.body?.innerText ?? '').catch(() => readme);
   assert.ok(readme.length >= 200 && /YAML/.test(readme), 'the extension page shows its README: ' + JSON.stringify(readme.slice(0, 200)));
-  // Its README images show too (they were missing): badges and a
-  // raw.githubusercontent.com demo, each loaded with a real size.
+  // Its README images show too (they were missing): badges and a raw.githubusercontent.com demo. One loaded with a real
+  // size from each host is enough: a badge the outside site fails to draw is not P9's.
   let pics = [];
-  for (let i = 0; i < 60 && !(pics.length && pics.every(([, w]) => w > 0)); i++, await new Promise(resolve => setTimeout(resolve, 500)))
+  const shown = () => pics.length >= 2 && ['img.shields.io', 'raw.githubusercontent.com'].every(host => pics.some(([from, w]) => from === host && w > 0));
+  for (let i = 0; i < 60 && !shown(); i++, await new Promise(resolve => setTimeout(resolve, 500)))
     for (const frame of dev.frames().filter(frame => frame.url().includes('/assets/fake-')))
       pics = await frame.evaluate(() => [...document.images].map(img => [new URL(img.src).host, img.naturalWidth])).catch(() => pics);
-  assert.ok(pics.length >= 2 && pics.every(([, w]) => w > 0), 'README images load: ' + JSON.stringify(pics));
+  assert.ok(shown(), 'README images load: ' + JSON.stringify(pics));
   if (evidence) await dev.screenshot({ path: path.join(evidence, 'dev-extension-page.png') });
 
   stage('// Open in VS Code'); // Open in VS Code: the file and line reach code -g, and the reason is logged.
