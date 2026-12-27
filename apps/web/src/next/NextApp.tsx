@@ -1,6 +1,6 @@
 import * as React from "react"
 import { flushSync } from "react-dom"
-import { lazy } from "./lazy"
+import { Later, lazy } from "./lazy"
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -755,9 +755,6 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const [isPhone] = React.useState(onPhone)
   // The window's first draw is on screen and its buttons answer: test/next-bundle.test.mjs counts the JS parsed before it.
   React.useEffect(() => { if (!pane) performance.mark("p9-next-usable") }, [])
-  // The dialogs a click opens (chat-dialogs.tsx) load after that mark and stay drawn, so they open and close as before.
-  const [late, setLate] = React.useState(false)
-  React.useEffect(() => setLate(true), [])
   // Load multi-machine client support after first paint so startup JS stays unchanged.
   React.useEffect(() => {
     if (pane) return
@@ -4628,8 +4625,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        {/* The wrapper shows only with a dialog asked for: a failed load's "did not load" line then floats there, never unasked. The loaded dialogs are drawn outside it. */}
-        {late && <div className={workerNotes || renaming || deleting ? "fixed right-4 bottom-4 z-50" : "hidden"}><React.Suspense fallback={null}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></React.Suspense></div>}
+        <Later asked={!!(workerNotes || renaming || deleting)} unask={() => { setWorkerNotes(null); setRenaming(null); setDeleting(null) }}><ChatDialogs workerNotes={workerNotes} setWorkerNotes={setWorkerNotes} renaming={renaming} setRenaming={setRenaming} deleting={deleting} setDeleting={setDeleting} chatAct={chatAct} /></Later>
         {/* A picture full size, centred: a click anywhere or Esc closes it; arrows and swipes step through the chat's. */}
         {picture && <React.Suspense fallback={null}><PictureView at={picture} srcOf={(key) => store.imageOf?.(activeId, key) ?? ""} onAt={(at) => setPicture((p) => p && { ...p, at })} onClose={() => setPicture((p) => p && { ...p, open: false })} /></React.Suspense>}
         {/* An artifact, in its frame; Esc or the close button closes it (after a click in the frame, only the button). */}

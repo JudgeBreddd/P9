@@ -1,7 +1,6 @@
 // A phone's /next: the live store's chat(action, body) over this origin's HTTP, as main.mjs's p9:chat is over the daemon's
 // socket. The same route table and /next's actions; the daemon checks each request again (session, CSRF, operation ID),
 // and refuses a phone the few desktop-only routes itself. Answers { status, body }, as the window's bridge does (liveCall).
-import { chatRoutes, NEXT_ACTIONS, uuid } from '../../../desktop/chat-routes.mjs';
 import { csrfToken } from '../csrf.mjs';
 import { clearPhoneCache } from './phone-cache.mjs';
 
@@ -77,9 +76,16 @@ export const projectCall = (/** @type {string} */ project) => async (/** @type {
 };
 
 // No agent ids: the routes that check them (agentTerminal, the agents fetch) are not /next's.
-export function phoneChat(net = {}) {
-  const routes = chatRoutes([]);
+// The route table loads with the first phoneChat(), so the desktop window, which names its routes in main.mjs, does not
+// parse it at its start. A table that did not load is tried again at the next call; that call answers as a daemon that is
+// not there, and is not unsure, since nothing went out.
+const loadRoutes = () => import('../../../desktop/chat-routes.mjs').then(m => ({ ...m, routes: m.chatRoutes([]) }));
+export function phoneChat(net = {}, load = loadRoutes) {
+  let table = load().catch(() => null);
   return async (action, payload = {}) => {
+    const got = await table ?? await (table = load().catch(() => null));
+    if (!got) return { status: 503, body: { error: 'daemon-unavailable' } };
+    const { NEXT_ACTIONS, routes, uuid } = got;
     if (!NEXT_ACTIONS.includes(action) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return refused;
     const { op, ...rest } = payload;
     if (action === 'newChatDefaults' && Object.keys(rest).some(k => k !== 'set')) return refused;
