@@ -502,7 +502,7 @@ export function saveWords(r, host) {
     'outcome-unknown': 'no answer came' + (host ? ' from ' + host : '') + ', so it may or may not have saved; try again',
     EACCES: 'no permission to write it', EPERM: 'no permission to write it', EROFS: 'the disk is read-only', ENOSPC: 'the disk is full',
     EDQUOT: 'the disk quota is full', EBUSY: 'the file is busy; try again', ENOENT: 'its folder is gone' }[code];
-  return (words || 'P9 could not write it') + ' (' + code + ')';
+  return (words || 'P9 could not write it') + (['not-linked', 'link-unknown', 'chat-moved'].includes(code) ? '' : ' (' + code + ')');
 }
 // Why a file did not open, in words, naming the machine it was looked for on (name; none: the one this P9 runs on, unnamed).
 // A storage fault keeps its code. far: on a linked machine, not this window's own.

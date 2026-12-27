@@ -299,6 +299,7 @@ test('why a file did not open names the machine, and a storage fault still reads
   assert.equal(openWords('storage-unavailable', 'Shelf', true), 'Not readable on Shelf: storage-unavailable');
   assert.equal(openWords('storage-unavailable', 'Desk'), 'Not readable: storage-unavailable');
   assert.equal(openWords('request-refused', 'Shelf', true), 'Shelf did not open this file: a locked or protected name, or not a text file in its workspace.');
+  for (const error of ['not-linked', 'link-unknown', 'chat-moved']) assert.ok(!saveWords({ status: 400, body: { error } }, 'Shelf').includes('('), 'no code after ' + error);
   assert.match(saveWords({ status: 400, body: { error: 'chat-moved' } }, 'Shelf'), /copy your text, then open the file from the chat again/);
   assert.equal(openWords('constructor'), 'Not readable: constructor');
 });

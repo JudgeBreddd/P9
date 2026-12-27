@@ -81,9 +81,28 @@ test('a kept file tab stays with its machine when the window comes back on anoth
 
 test('a file tab kept before its machine was known opens nothing on a machine that is', async () => {
   const one = await load(21); one.panelTabs.show('u', one.fileTab('a.txt'));
-  const { panelTabs, tabHome } = await load(22), [tab] = panelTabs.of('u').tabs, own = { on: '', own: 'desk' };
+  const { panelTabs, tabHome, fileHome } = await load(22), [tab] = panelTabs.of('u').tabs, own = { on: '', own: 'desk' };
   assert.equal(tabHome(tab, { home: own, own }), null);
   assert.deepEqual(tabHome(tab, { home: { on: '' }, own: { on: '' } }), { on: '' }, 'a P9 that never says its id: as before');
+  const asking = fileHome({}, [{ id: 'local', local: true, name: 'This computer', status: 'connecting' }]), silent = fileHome({}, [{ id: 'local', local: true, name: 'This computer', status: 'connected' }]);
+  assert.equal(tabHome(tab, { home: asking, own: asking }), null, 'this P9 has not answered yet');
+  assert.equal(tabHome(tab, { home: silent, own: silent }), silent);
+});
+
+test('once this window\'s machine is known, its open file tabs name it and another machine\'s get their own id', async () => {
+  const one = await load(24), desk = { on: '', name: 'Desk', own: 'desk' }, shelf = { on: '', name: 'Shelf', own: 'shelf' };
+  one.panelTabs.show('s', one.fileTab('a.txt', 0, desk)); one.panelTabs.show('s', one.fileTab('c.txt', 0, { on: 'shelf', name: 'Shelf' }));
+  one.panelTabs.show('t', one.fileTab('d.txt', 0, shelf)); one.panelTabs.show('t', one.fileTab('d.txt', 0, { on: 'desk', name: 'Desk' }));
+  const { panelTabs, fileTab, tabHome } = await load(25); // the window is on the shelf now
+  panelTabs.show('s', fileTab('b.txt')); // opened before the shelf said its id
+  panelTabs.ownRead('shelf', 'Shelf');
+  assert.deepEqual(panelTabs.of('s').tabs.map((t) => [t.id, t.on, t.own]), [['file:desk:a.txt', 'desk', undefined], ['file:c.txt', '', 'shelf'], ['file:b.txt', '', 'shelf']]);
+  assert.equal(panelTabs.of('s').front, 'file:b.txt');
+  panelTabs.show('s', fileTab('a.txt', 0, shelf));
+  assert.deepEqual(ids(panelTabs.of('s')), ['file:desk:a.txt', 'file:c.txt', 'file:b.txt', 'file:a.txt'], 'the same path on both machines: two tabs');
+  const other = await load(26); other.panelTabs.show('t', other.fileTab('e.txt', 0, shelf)); panelTabs.ownRead('shelf', 'Shelf');
+  assert.equal((await load(27)).panelTabs.of('t').tabs.length, 3, 'nothing to change: another window\'s tabs are not written over');
+  assert.deepEqual(tabHome(panelTabs.of('s').tabs[0], { home: shelf, own: shelf }), { on: 'desk', name: 'Desk' });
 });
 
 test('a kept draft goes back to the file it was typed in, on whichever P9 the window is', async () => {

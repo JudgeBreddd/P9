@@ -20,7 +20,7 @@ import { CodeView } from "@/components/ui/code-view"
 import { cn } from "@/lib/utils"
 import { lazy } from "./lazy"
 import { subscribeCatalog, type MachineCatalog } from "./machines.mjs"
-import { draftAt } from "./panel-tabs.mjs"
+import { draftAt, panelTabs } from "./panel-tabs.mjs"
 import { beforeLogin, phoneRequest, shownChat } from "./phone-chat.mjs"
 import { say } from "./say"
 import { useInTab, useKept, View, ViewContent, ViewDescription, ViewTitle } from "./view-frame"
@@ -139,7 +139,7 @@ export function desktopFiles(mission: Mission, host?: string, name?: string): Fi
 // read, shown and saved in its workspace, by its own rules. No list, new file, rename, delete or run.
 /** Where drafts of a file on machine on are kept: apart from this window's own of the same name. */
 export const placeOn = (on?: string) => on ? "far:" + on : ""
-export type Home = { on: string; name?: string; own?: string }
+export type Home = { on: string; name?: string; own?: string; asking?: boolean }
 function farFiles({ on, name }: Home, chat: string, call: (action: string, body: object) => Promise<Answer> | undefined): Files {
   const chatCall = async (action: string, body: object): Promise<Answer> => {
     const r = await Promise.resolve(call(action, body)).catch(() => undefined) ?? { status: 503, body: { error: "daemon-unavailable" } }
@@ -454,7 +454,8 @@ const held: Kept[] = [] // read back, and waiting for ownId, or for the file's o
 const placeHeld = () => {
   for (const row of held.splice(0)) {
     const key = DESKTOP ? draftAt(row[0], row[2], ownId) : row[0]
-    if (key === null || (DESKTOP && docs.has(key))) held.push(row); else docs.set(key, row[1])
+    const there = DESKTOP && key !== null ? docs.get(key) : undefined
+    if (key === null || (there && there.text !== there.saved)) held.push(row); else docs.set(key, row[1])
   }
   for (const heard of draftsHeard) heard()
 }
@@ -497,7 +498,7 @@ if (DESKTOP) {
   let stop: (() => void) | undefined
   subscribeCatalog((catalog: MachineCatalog | null) => {
     stop?.()
-    const read = () => { const id = catalog?.primary().id; if (id && id !== "local" && id !== ownId) { ownId = id; placeHeld() } }
+    const read = () => { const id = catalog?.primary().id; if (id && id !== "local" && id !== ownId) { ownId = id; panelTabs.ownRead(id, catalog!.primary().name); placeHeld() } }
     stop = catalog?.subscribe(read); read()
   })
 }
@@ -566,6 +567,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
     else {
       // Also for a file that opens to read: Edit then works if the signal is gone by the time it is pressed.
       loadEditor().catch(() => {})
+      if (held.length) placeHeld() // one that waited for what was typed here since
       const old = docs.get(key)
       if (old && old.text === old.saved) { docs.delete(key); redraw() }
       void files.read(name).then((r) => {
@@ -585,6 +587,7 @@ export function FileEditor({ files, name, line, n, onClose, readMd, ask }: { fil
   const conflict = answer?.name === name ? answer : null
   const dirty = !!d && d.text !== d.saved
   React.useEffect(() => { for (const heard of draftsHeard) heard() }, [key, dirty])
+  React.useEffect(() => onDrafts(redraw), []) // a kept draft put back while its file is open
   const busy = !!key && saving.has(key)
   const far = files.on?.far ? files.on.name || "another machine" : "", there = far && " on " + far
   // Whether the text was saved; it says why when it was not.
@@ -989,11 +992,11 @@ export function PhoneFiles({ net, openAt, find, found, ask, changes }: { net?: N
   React.useEffect(() => {
     void phoneRequest("GET", "/files/root", undefined, net).then((r) => {
       if (r.status === 401) return // on the way to /login: leave the kept drafts for after it
-      const at = r.status === 200 && typeof r.body?.root === "string" && !openAt ? r.body.root : null, open = takeKept()
+      const at = r.status === 200 && typeof r.body?.root === "string" && !openAt ? r.body.root : null, had = new Set(docs.keys()), open = takeKept()
       setPlace(at)
       if (open?.startsWith((at ?? "") + "\0")) setOpenName(open.slice((at ?? "").length + 1))
       const left = []
-      for (const [key, { from, text, saved }] of docs) if (key.startsWith("far:") && from && text !== saved) {
+      for (const [key, { from, text, saved }] of docs) if (key.startsWith("far:") && !had.has(key) && from && text !== saved) {
         const cut = key.indexOf("\0"), name = key.slice(cut + 1)
         if (key === open) setFar({ name, chat: from.chat, home: { on: key.slice(4, cut), name: from.name } })
         else left.push(name + " on " + (from.name || "another machine"))

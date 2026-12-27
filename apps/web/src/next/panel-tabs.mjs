@@ -55,6 +55,22 @@ export const panelTabs = {
   keep(chat, id) { const k = chat + '\0' + id; if (!kept.has(k)) kept.set(k, new Map()); return kept.get(k); },
   /** What is typed in any open tab and gone with the window, in words (cant-keep.ts useCantKeep). */
   unsaved() { return [...kept.values()].flatMap((store) => [...store]).filter(([name, what]) => name.startsWith('cant-keep:') && what).map(([, what]) => what); },
+  /** This window's machine is known (own: its id): open file tabs of its own files name it, and one of another machine's gets
+   * that machine in its id, so the same path can be open on both. */
+  ownRead(own, name) {
+    load();
+    for (const [chat, v] of [...chats]) {
+      let front = v.front;
+      const tabs = new Map();
+      for (const t of v.tabs) {
+        const at = t.kind === 'file' && t.on !== undefined && t.own !== UNREAD ? t.on || t.own || own : null;
+        const now = at === null || (at === own ? !t.on && t.own === own : t.on) ? t : at === own ? { ...t, id: 'file:' + t.path, on: '', own, name } : { ...t, id: 'file:' + at + ':' + t.path, on: at, own: undefined };
+        if (front === t.id) front = now.id;
+        if (!tabs.has(now.id)) tabs.set(now.id, now);
+      }
+      if (v.tabs.some((t) => tabs.get(t.id) !== t)) put(chat, { ...v, tabs: [...tabs.values()], front });
+    }
+  },
   /** A renamed or moved file, or folder, in this machine's workspace (own: its id): its tabs follow, not another machine's of the same name. */
   fileMoved(from, to, own) {
     load();
@@ -89,7 +105,8 @@ export const fileHome = (chat, machines) => {
   const own = machines?.find((m) => m.local);
   if (chat ? chat.machineId && chat.machineId !== own?.id : machines?.length > 1) return chat ? { on: chat.machineId, name: chat.machineName || 'another machine' } : null;
   // The catalog's words until this machine's id and name are read.
-  return { on: '', name: own?.name === 'This computer' ? undefined : own?.name, ...(own && own.id !== 'local' && { own: own.id }) };
+  return { on: '', name: own?.name === 'This computer' ? undefined : own?.name, ...(own && own.id !== 'local' && { own: own.id }),
+    ...(own?.id === 'local' && own.status && own.status !== 'connected' && { asking: true }) }; // it has not answered yet
 };
 /** Where a file tab's file is. A tab keeps its machine by id: this window can be on another P9 when the tab comes back, and
  * '' is then another machine. null: not known (now), so nothing is read. home, own: the chat's machine and this window's (fileHome).
@@ -97,7 +114,7 @@ export const fileHome = (chat, machines) => {
 export const tabHome = (t, { home, own }, typed = false) => {
   const at = t.on || t.own;
   if (t.on === undefined) return typed ? own : home;
-  if (!at || at === own.own || (at === UNREAD && !own.own)) return own;
+  if (!at || at === own.own || (at === UNREAD && !own.own && !own.asking)) return own;
   return at === UNREAD || !own.own ? null : { on: at, name: t.name || 'another machine' };
 };
 /** Where files.tsx puts a kept draft: key, its place and name in the window that kept it; on, that window's machine; own, this
