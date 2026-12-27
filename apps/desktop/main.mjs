@@ -14,7 +14,7 @@ import { sshLogin, makeKey, installKey } from './ssh-login.mjs';
 import { offerInstalled } from './installed-offer.mjs';
 import { versionNote } from './use-installed.mjs';
 import { droppedFolder } from './dropped-folder.mjs';
-import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey, forgetPassword, sweepAsks } from './remote.mjs';
+import { connectServer, forwardPath, restartServer, startServer, stopServer, sshHosts, sshTarget, serverFolder, probeServer, remoteMode, remoteDeps, HOST, PASSWORD, useKey, forgetPassword, sweepAsks } from './remote.mjs';
 import { updateServer, updateAsker, slimOnce } from './server-update.mjs';
 import { installRemote, sourceArchive, slimArchive, adminLocal, adminArgs } from './remote-install.mjs';
 import { slimSource } from './slim-source.mjs';
@@ -931,8 +931,10 @@ export async function createDesktop({ state, open } = {}) {
     if (!remoteInstall) {
       const started = Date.now();
       remoteInstall = { phase: 'starting', started };
-      busyWith(host, startServer(host, sshCommand).then(r => {
+      busyWith(host, startServer(host, sshCommand).then(async r => {
+        const user = r === 'mac' ? (await sshTarget(host, sshCommand)).user : ''; // whose P9 it looked for, for the window's words
         if (serverHost !== host || remoteInstall?.started !== started) return;
+        if (r === 'mac') return void (remoteInstall = { phase: 'failed', error: 'mac', user, started });
         if (r !== 'ok') return void (answers ? (remoteInstall = { phase: 'failed', error: 'not-answering', started }) : runInstall());
         remoteInstall = { phase: 'starting', started, until: Date.now() + 30000 };
         return useServer(host);

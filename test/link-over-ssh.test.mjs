@@ -138,8 +138,11 @@ test('Link over ssh finds the P9 on a Mac, turns its address on, and never says 
   assert.equal(done.phase, 'done', JSON.stringify(done));
   assert.ok(!done.seen.some((state) => state.phase === 'installing'));
   assert.deepEqual((await linked(b.desk)).links.map((l) => l.origin), [a.origin]);
-  // Remote Connect does not look there: what turns P9 off or updates it there knows Linux only.
-  await assert.rejects(connectServer({ host: 'darwin-b', ssh: path.join(ssh.bin, 'ssh'), runtime: ssh.top }), /server-no-p9/);
+  // Remote Connect finds the same one.
+  const window = await connectServer({ host: 'darwin-b', ssh: path.join(ssh.bin, 'ssh'), runtime: ssh.top });
+  assert.equal((await window.check()).status, 'ok');
+  assert.equal(window.background, false);
+  await window.close();
 });
 
 test('Link over ssh says which user name ssh used, from the ssh config, this account or the one typed', { timeout: 60000, skip }, async (t) => {

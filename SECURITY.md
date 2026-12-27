@@ -480,8 +480,9 @@ enrollment mutation; a missing or different Origin is 403.
 - **Linking over ssh.** **Link** on a machine starts it, and the route is on the owner-only desktop socket: a phone, a
   linked machine and an agent's P9 tools have none. P9 logs in with your own `ssh`, keys first (P9's own key too, once you
   let Remote Connect make one), and reaches the P9 there on its owner-only socket (on Windows its named
-  pipe, below; on a Mac in the `.p9` folder of the user ssh logs in as), as you would sitting at it. There it may do these things, and nothing else: start or install P9 when it is not running or not there (Linux; the Always-on P9
-  for your user, never as root: what needs an admin is shown as a command for you to run), update a P9 that is too old
+  pipe, below; on a Mac in the `.p9` folder of the user ssh logs in as), as you would sitting at it. There it may do these things, and nothing else: start or install P9 when it is not running or not there (the Always-on P9
+  for your user, never as root: what needs an admin is shown as a command for you to run; on a Mac it only starts the P9
+  that is already set up there), update a P9 that is too old
   after you press **Update and link** (one on Temporary is replaced by the Always-on P9, and the card says so first), turn
   on **Private https address** on both machines, end the link it already has with this machine when that is only half
   there or to an address this machine no longer has, refuse requests waiting there that carry this machine's id, and
@@ -708,6 +709,11 @@ socket's name and the app's path, and are removed when that ssh ends.
   is trusted here, as with the control master on Linux. Another Windows user gets read access to a named pipe by
   default, which is not enough to ask (the helper must write first). A host whose only login is keyboard-interactive
   (a one-time code) cannot be reached by password from Windows; it needs a key.
+
+On a Mac, P9 is found in the `.p9` folder of the user ssh logs in as, and Connect, Disconnect and Restart run `launchctl` on
+that user's own P9 service, never as root: a login as root finds no P9 to start or stop. The commands are fixed. P9 itself is
+not installed or updated there over ssh (P9's ssh key and the editor's download can be put there, as on Linux), and
+Disconnect leaves the service set up.
 
 ## Phase 8 Dev Focus
 

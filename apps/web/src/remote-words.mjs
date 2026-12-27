@@ -26,7 +26,8 @@ export const installWhy = (host, i) => ({
   done: 'P9 is ready on ' + host + '. Connecting…',
   admin: host + ' needs ' + (needNames(i.need) || 'a few tools') + ' before P9 can run there, and only an admin can add ' + ((i.need?.length ?? 0) > 1 ? 'them' : 'it') + '. Press Continue.',
   'already-there': host + ' has a ~/p9 folder this app did not make, so P9 leaves it alone. Rename or remove that folder there, then press Try again.',
-  failed: 'Setting up P9 on ' + host + ' stopped' + ({ 'timed-out': ' after 30 minutes', 'not-answering': ': P9 started there but did not answer', 'server-unreachable': ': the connection was lost', 'ssh-failed': ': ssh did not start', 'install-failed': '', 'missing-tools': ': ' + host + ' is missing ' + (needNames(i.need) || 'tools P9 needs') + ' and has no package manager P9 knows', 'not-allowed': ': your account there cannot install software', 'newer-there': ': ' + host + ' has P9 ' + (i.server ?? '') + ', newer than this app, and P9 never replaces it with an older one. Update this app first' }[i.error ?? ''] ?? ' (' + i.error + ')')
+  failed: i.error === 'mac' ? 'P9 isn\'t running on ' + host + '. On that Mac, log in as ' + (i.user || 'the user you connect with') + ' and open P9, then press Try again.'
+    : 'Setting up P9 on ' + host + ' stopped' + ({ 'timed-out': ' after 30 minutes', 'not-answering': ': P9 started there but did not answer', 'server-unreachable': ': the connection was lost', 'ssh-failed': ': ssh did not start', 'install-failed': '', 'missing-tools': ': ' + host + ' is missing ' + (needNames(i.need) || 'tools P9 needs') + ' and has no package manager P9 knows', 'not-allowed': ': your account there cannot install software', 'newer-there': ': ' + host + ' has P9 ' + (i.server ?? '') + ', newer than this app, and P9 never replaces it with an older one. Update this app first' }[i.error ?? ''] ?? ' (' + i.error + ')')
     + '. ' + (i.error === 'not-allowed' || i.error === 'missing-tools' ? 'Someone who administers ' + host + ' must install ' + (needNames(i.need) || 'them') + ', then press Try again.' : (i.tail ? 'Its last lines are below. ' : '') + 'Press Try again.'),
 }[i.phase]);
 
@@ -40,6 +41,7 @@ export const keepLine = (host, background, k, slim) => {
     'wrong-password': ['That admin password did not work on ' + host, 'Use admin password'],
     'not-allowed': ['Your account on ' + host + ' cannot make P9 always on; someone who administers it can allow it', ''],
     'no-start': ['P9 on ' + host + ' was installed before this choice existed, so it cannot switch', ''],
+    mac: ['P9 on ' + host + ' runs whenever its user is logged in; a Mac has no temporary P9', ''],
     failed: ['Could not change how P9 runs on ' + host, 'Try again'],
   }[k.phase];
   if (said) return /** @type {[string, string]} */ (said);

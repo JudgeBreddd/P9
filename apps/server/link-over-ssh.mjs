@@ -76,7 +76,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     throw stop('failed', 'ssh-refused', { user: at.user || undefined });
   };
   const folder = () => path.join(CONTROL_DIR, 'link-' + process.pid + '-' + randomBytes(4).toString('hex'));
-  const connect = (host) => connectServer({ host, ssh, editor: false, mac: true, signal: job.signal, folder: folder() });
+  const connect = (host) => connectServer({ host, ssh, editor: false, signal: job.signal, folder: folder() });
   const connectPipe = (host) => connectWindows({ host, ssh, signal: job.signal, folder: folder() });
   // Right after P9 was started or installed there: it takes a moment to answer.
   const connectSoon = async (host, reach = connect, ms = START_MS) => {
@@ -116,7 +116,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
     const windows = /^(MINGW|MSYS|CYGWIN)/.test(system) ? await openWindows(host) : null;
     live(); // a cancelled read says nothing, as a machine with no P9 does
     if (windows) return windows;
-    // A Mac's P9 was looked for already (connect). It can be closed, or be another account's, which this login does not see.
+    // A Mac's P9 was looked for and started already where it could be. It can be another account's, which this login does not see.
     if (system === 'Darwin') {
       const { user } = await sshTarget(host, ssh);
       live();
@@ -140,7 +140,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       const started = await startServer(host, ssh, job.signal);
       live();
       if (started === 'ok') return connectSoon(host);
-      if (started === 'none') return install(host);
+      if (started === 'none' || started === 'mac') return install(host); // which stops on a Mac, with whose P9 was looked for
       throw new Error('server-not-answering');
     });
     try { return await first(); } catch (error) {

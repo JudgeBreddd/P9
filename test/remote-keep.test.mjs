@@ -6,13 +6,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { stage, bash, nodeLog, stopDaemon } from './install-runtime.test.mjs';
 import { createKeeper } from '../apps/desktop/keep.mjs';
-import { READ, REREAD, remoteMode, restartServer, startServer, stopServer } from '../apps/desktop/remote.mjs';
+import { READ, REREAD, probeServer, remoteMode, restartServer, startServer, stopServer } from '../apps/desktop/remote.mjs';
+import { LABEL } from '../apps/server/launchd.mjs';
+import { keepLine } from '../apps/web/src/remote-words.mjs';
 import { watchIdle } from '../apps/server/idle.mjs';
 import { daemon, fixture, root } from './helpers.mjs';
 
@@ -247,6 +250,68 @@ test('Restart P9 there: a slim remote\'s hung daemon is replaced by start\'s res
   assert.equal(await restartServer('test-host', path.join(service.bin, 'ssh')), true);
   assert.match(await read(service.systemctlLog), /^--user restart p9-foundation\.service$/m);
   assert.equal(await restartServer('-oProxyCommand=x', path.join(service.bin, 'ssh')), false, 'HOST check');
+});
+
+// A Mac's P9 is a LaunchAgent, not a unit: fake-ssh.mjs's darwin host with its stand-in launchctl.
+async function macHost() {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'p9-mac-')), home = path.join(dir, 'home'), ssh = path.join(dir, 'ssh'), state = path.join(home, 'Library', 'launchd');
+  await mkdir(state, { recursive: true });
+  await writeFile(ssh, `#!/bin/sh\nFAKE_HOME='${home}' FAKE_RUNTIME=/nonexistent FAKE_SSH_LOG='${dir}/ssh.log' exec '${process.execPath}' '${path.join(root, 'test/fake-ssh.mjs')}' "$@"\n`, { mode: 0o755 });
+  const plist = path.join(home, 'Library', 'LaunchAgents', LABEL + '.plist'), at = (name) => path.join(state, name);
+  const m = { home, ssh, plist, has: (name) => existsSync(at(name)), put: (name, text = '') => writeFile(at(name), text), drop: (name) => rm(at(name)),
+    install: async () => { await mkdir(path.dirname(plist), { recursive: true }); await writeFile(plist, 'plist'); },
+    // What launchctl was asked to do since the last look, print aside.
+    ran: async () => { const said = (await read(at('log'))).trim().split('\n'); await rm(at('log'), { force: true }); return said.map((line) => line.split(' ')[0]).filter(Boolean); } };
+  return m;
+}
+
+test('A Mac: Start, Disconnect and Restart use its LaunchAgent; Disconnect waits until it has gone and leaves it set up', { skip, timeout: 60000 }, async () => {
+  const m = await macHost(), uid = process.getuid();
+  assert.equal(await startServer('darwin-b', m.ssh), 'mac', 'no P9 there');
+  assert.equal(await stopServer('darwin-b', m.ssh), 'none');
+  assert.equal(await restartServer('darwin-b', m.ssh), false);
+  assert.deepEqual(await m.ran(), []);
+  await m.install();
+  assert.equal(await startServer('darwin-b', m.ssh), 'ok', 'set up, not loaded');
+  assert.ok(m.has('running'));
+  assert.match(await read(path.join(m.home, 'Library/launchd/log')), new RegExp(`^enable gui/${uid}/${LABEL}\nbootstrap gui/${uid} ${m.plist}\n$`));
+  await m.ran();
+  await m.drop('running');
+  assert.equal(await startServer('darwin-b', m.ssh), 'ok', 'loaded, not running');
+  assert.ok(m.has('running'));
+  assert.deepEqual(await m.ran(), ['enable', 'kickstart']);
+  assert.equal(await restartServer('darwin-b', m.ssh), true);
+  assert.deepEqual(await m.ran(), ['bootout', 'enable', 'bootstrap'], 'loaded again only once the old one has gone');
+  assert.ok(m.has('running'));
+  assert.equal(await stopServer('darwin-b', m.ssh), 'ok');
+  assert.ok(!m.has('loaded') && existsSync(m.plist), 'off now, and back at the next login');
+  assert.deepEqual(await m.ran(), ['bootout'], 'never disabled');
+  assert.equal(await stopServer('darwin-b', m.ssh), 'ok', 'already off');
+  assert.equal(await startServer('darwin-b', m.ssh), 'ok', 'Connect starts it again');
+  // Connect while the last Disconnect is still ending it.
+  await m.put('leaving', '4');
+  assert.equal(await startServer('darwin-b', m.ssh), 'ok');
+  assert.ok(m.has('running') && !m.has('leaving'));
+  await m.put('stuck');
+  assert.equal(await stopServer('darwin-b', m.ssh), 'failed', 'one that never goes');
+  assert.equal(await restartServer('darwin-b', m.ssh), false);
+  await m.put('signed-out');
+  assert.equal(await startServer('darwin-b', m.ssh), 'mac', 'nobody logged in there: nothing P9 can start');
+  for (const name of ['signed-out', 'stuck', 'leaving']) await m.drop(name);
+  await m.ran();
+  await m.put('root');
+  assert.deepEqual([await startServer('darwin-b', m.ssh), await stopServer('darwin-b', m.ssh), await restartServer('darwin-b', m.ssh)], ['mac', 'none', false], 'ssh logs in as root');
+  assert.deepEqual(await m.ran(), [], 'root\'s launchd is never asked');
+});
+
+test('A Mac: the machine menu finds its P9, and Always on or Temporary has its own words', { skip, timeout: 30000 }, async () => {
+  const m = await macHost();
+  assert.equal(await probeServer('darwin-b', m.ssh), 'no-p9');
+  await mkdir(path.join(m.home, '.p9', 'p9-foundation'), { recursive: true });
+  await writeFile(path.join(m.home, '.p9', 'p9-foundation', 'desktop.json'), '{}');
+  assert.equal(await probeServer('darwin-b', m.ssh), 'p9');
+  for (const action of ['keep', 'release']) assert.equal((await remoteMode('darwin-b', action, m.ssh)).phase, 'mac');
+  assert.deepEqual(keepLine('mini', false, { phase: 'mac', action: 'release' }, false), ['P9 on mini runs whenever its user is logged in; a Mac has no temporary P9', '']);
 });
 
 // U8 (threat model row 50 U8 and U9): the slim Temporary P9. install.sh --slim writes a start that marks it and points at the
