@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { constants as fsConstants, existsSync, realpathSync, statSync } from 'node:fs';
+import { constants as fsConstants, existsSync, realpathSync } from 'node:fs';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getRequestListener } from '@hono/node-server';
@@ -153,7 +153,9 @@ export function authorizeRemote(headers, method, route, auth, remote, linkedOrig
     const originOk = route === '/auth/pass' ? (sameOrigin || linkedOrigin) : sameOrigin;
     return { status: mutating && !originOk ? 403 : 0 };
   }
-  const session = auth.session(cookieValue(headers.cookie, 'p9s'));
+  // P9's own frames load from this origin, so a cross-site one is never the signed-in page asking.
+  const framed = headers['sec-fetch-dest'] === 'iframe' && headers['sec-fetch-site'] === 'cross-site';
+  const session = framed ? { status: 401 } : auth.session(cookieValue(headers.cookie, 'p9s'), !/^\/(?:frame\/|[^/]*%)/i.test(route)); // nothing under /frame/ renews the sign-in, nor a path whose first part is still percent-encoded
   if (session.status) return session;
   // A browser WebSocket cannot send x-p9-csrf, so upgrades stay pinned to this machine's exact origin.
   if (upgrade) return sameOrigin ? session : { status: 403 };
@@ -980,11 +982,9 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/usage/turns', async (c) => {
     if (!ownership) return c.json({ state: 'unavailable' });
     const file = path.join(ownership, 'telemetry.db');
-    let exists = true; // only a confirmed absence (ENOENT) is no turns yet; a stat that fails otherwise lets the reader say unavailable
-    try { exists = Boolean(statSync(file, { throwIfNoEntry: false })); } catch {}
-    const days = c.req.query('days'), page = readTurns({ file, exists, days });
+    const days = c.req.query('days'), page = readTurns({ file, days });
     const openRouter = page.rows?.some((row) => row.pool === 'openrouter') ? await openRouterPrices(2000) : null;
-    const turns = openRouter ? readTurns({ file, exists, days, openRouter }) : page;
+    const turns = openRouter ? readTurns({ file, days, openRouter }) : page;
     const spend = history.readSpend(turns.days), profiles = chat.profiles.list().profiles, savedKey = (id) => chat.profileSavedKey(id);
     const gaps = ACCOUNTS.filter((a) => a.keySpend).map((a) => ({ name: a.name, reason: unreadKeyReason(a, profiles, savedKey) })).filter((g) => g.reason);
     const rows = spend.rows.map((row) => ({ ...row, name: ACCOUNTS.find((a) => a.id === row.provider)?.name ?? row.provider }));
@@ -1797,11 +1797,11 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       await next();
       // img-src data: an agent's own images and attachment chips; a data: image makes no request.
       // font-src 'self': the theme picker's fonts, the same bundled files the desktop loads.
-      // frame-src 'self': the artifact frame, /frame/, which gets its own sandboxed CSP and may sit only in this origin's pages.
+      // frame-src: only addresses under /frame/, the artifact frame's, which gets its own sandboxed CSP and may sit only in this origin's pages.
       // connect-src: this origin and each active linked machine's exact origin.
       const connectSrc = ["'self'", ...links.activeOrigins()].join(' ');
       c.header('Content-Security-Policy', c.req.path === '/frame/' ? FRAME_CSP + "; frame-ancestors 'self'"
-        : `default-src 'none'; script-src 'self'; connect-src ${connectSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+        : `default-src 'none'; script-src 'self'; connect-src ${connectSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src ${remote.origin}/frame/; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
       c.header('Referrer-Policy', 'no-referrer');
     });
     const login = (c, { status, token, csrf, expires, created, ...result }) => {

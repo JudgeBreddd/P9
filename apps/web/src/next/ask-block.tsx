@@ -20,8 +20,12 @@ export type UserAsk = {
   pick?: "some"
   ticked?: string[]
   why?: string
+  // The pull request this Ask asks to merge, as its GitHub link: P9 closes the Ask once it is merged.
+  merges?: string
   at: string
   state: "open" | "delivering" | "answered" | "withdrawn"
+  // merged: P9 saw the pull request it asked to merge merged.
+  withdrawnBy?: "agent" | "user" | "p9" | "merged"
   answer?: string
   // The asking agent's short name; what it went with while the Ask waited (the Ask stays open); else what it goes with, and when.
   agent?: string
@@ -37,10 +41,12 @@ export type UserAsk = {
 const ANSWER_MAX = 10000
 const NONE = "None of these"
 
+const prOf = (ask: UserAsk) => `PR #${ask.merges?.split("/").pop()}`
+
 // One line once it is settled: the answer given (or being delivered), or that it was withdrawn; the question on hover.
 function AskLine({ ask }: { ask: UserAsk }) {
   const text =
-    ask.state === "withdrawn" ? `Withdrawn: ${ask.question}`
+    ask.state === "withdrawn" ? `${ask.withdrawnBy === "merged" ? `${prOf(ask)} merged` : "Withdrawn"}: ${ask.question}`
     : ask.state === "delivering" ? (ask.answer ? `Sending your answer: ${ask.answer}` : "An answer is being sent")
     : ask.chose && ask.answer === ask.chose.choice ? `You kept: ${ask.answer}`
     : ask.answer ? `You answered: ${ask.answer}` : "Answered"
@@ -99,6 +105,7 @@ export function AskBlock({ ask, onAnswer, onJump, prose = (s) => s }: { ask: Use
       <div className="flex min-w-0 flex-col gap-2 px-2.5 pb-2.5">
         <p className="text-sm whitespace-pre-wrap break-words">{prose(ask.question)}</p>
         {ask.why && <p className="text-xs whitespace-pre-wrap break-words text-muted-foreground">{prose(ask.why)}</p>}
+        {ask.merges && <p data-ask-merges="" title={ask.merges} className="text-xs text-muted-foreground">Closes by itself once {prOf(ask)} is merged.</p>}
         {chose && (
           <div data-ask-chose="" className="flex min-w-0 flex-col items-start gap-1.5 rounded-md bg-muted px-2.5 py-2">
             <p className="max-w-full text-sm font-medium whitespace-pre-wrap break-words">

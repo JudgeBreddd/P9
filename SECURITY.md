@@ -958,8 +958,8 @@ protocol ever carries them, that becomes the source and these reads go.
   and a dollar estimate from a fixed price table in the code (Claude models only; any other model, and every chat on
   a provider profile, is no price). Only turns that reported all four token counts are priced, and each row says how
   many were. The figures are the turns P9 recorded, of chats not deleted. The read never waits: while telemetry.db is
-  being rebuilt it answers `rebuilding`, and when the file is busy or damaged `unavailable`. The answer carries no
-  chat id, title, folder or text, and nothing is sent anywhere.
+  being rebuilt it answers `rebuilding`, and when the file is not there yet, busy or damaged `unavailable`. The answer
+  carries no chat id, title, folder or text, and nothing is sent anywhere.
 - **What this adds to telemetry.db.** Each turn row (already a chat id, provider, model alias and token counts) gains
   two 0/1 flags: whether the chat is on a provider profile, and whether the turn's counts include calls outside its
   main loop (a compaction or subagent). Plus an index on the turn's end time. Still no prompt, reply, path or key.
@@ -1200,7 +1200,11 @@ sprint. A worker is an ordinary chat: you can open it, type in it and stop it.
   database and returns at once; nothing is stored while Settings > Chat Focus > "Agents can ask without stopping" is off
   (the default), and no tool turns it on. `chose_ask` touches only the caller's own; `withdraw_ask` also those of the chats it
   started, at any depth, and tells that chat; those it may not touch under the agent lock. `list_chats` gives a chat the id and
-  question of each open Ask of the chats it started, and of no other. P9's own questions are the user's alone. With `ifNoAnswer` a
+  question of each open Ask of the chats it started, and of no other. An Ask whose agent named a pull
+  request it would merge (`merges`) closes, starting no turn, once that one is merged. While such an Ask is open on
+  your list, P9 reads that pull request's state about every two minutes, once however many Asks name it, and with none open it
+  reads nothing for this. The link must be a GitHub pull request's, only its state is used, and it can only take an Ask off the
+  list, never answer it; a failed read or a close without a merge changes nothing. P9's own questions are the user's alone. With `ifNoAnswer` a
   choice, P9 tells the agent to go on with that choice when its time (10 minutes unless it says) is up. That message is P9's,
   says it is not the user's answer or approval, and widens nothing: the chat keeps its mode and its approvals still ask. The
   agent names the choice and P9 cannot judge it, so "wait for what cannot be undone" is an instruction, not a control; a
@@ -2877,7 +2881,7 @@ answers whichever screen the window loaded (https or http only).
   repository's allowed merge methods, with fixed GraphQL queries, the names as variables, through the same `gh` login.
   It reads every 15 seconds while a P9 page is on screen (the page's live poll says so), never with none, and also when a
   list or a view opens on data older than 5 seconds and after P9 pushes, or opens, readies or merges a pull request, and
-  about every two minutes while a worker's recorded pull request is open and its repository is linked. It shares the login's hourly limit:
+  about every two minutes while a worker's recorded pull request is open, or an Ask to merge one is, and its repository is linked. It shares the login's hourly limit:
   under 1,000 points left it reads once a minute, under 300 it stops until the limit resets, and it waits as long as
   GitHub tells it to. The answers are kept in `p9.db`, in this user's own files like the chats, so they show at once
   after a restart: a list row per pull request and issue, and for one somebody opened, its text, comments and diff as last
@@ -3278,6 +3282,8 @@ in more detail above or in its own section (threat model rows 5, 13, 15, 16, 28,
   title and site in memory. Rendering the message by itself sends no request.
 - **A pull request's news.** While a chat could be woken by it, the daemon asks GitHub through your `gh` sign-in
   about every two minutes. See [A pull request's news](#a-pull-requests-news).
+- **An Ask to merge.** While one is open on your list, the daemon reads that pull request's state through your `gh`
+  sign-in about every two minutes. See Asks, above.
 - **Alerts.** Only after a paired device turns them on: P9 posts each encrypted alert to that browser's push company
   (Apple, Google or Mozilla), and nowhere else. See Alerts, under "Phase 10 remote access".
 - **Pets (petdex).** Settings > Pets fetches petdex.dev's manifest (https only, capped) and,
