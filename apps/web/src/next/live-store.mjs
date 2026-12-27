@@ -123,6 +123,8 @@ export const same = (a, b) => a === b || (!!a && !!b && typeof a === 'object' &&
 const REPEAT = 'sent again after a restart, may be a repeat';
 // What P9 puts before a chat's own scheduled prompt (delegate.mjs), for the agent: not drawn.
 const SCHEDULED = /^\[P9: your scheduled prompt [^\]]*\]\n\n/;
+// A message's first line, P9's without its own mark: "[p9] words" and "[P9: words]" both read as words.
+const firstLine = (text, who) => { const line = (text ?? '').trim().split('\n')[0]; return who === 'p9' ? line.replace(/^\[p9\] */i, '').replace(/^\[p9: *(.*?)\]?$/i, '$1') : line; };
 // Where the lane line's opened list starts: at the entry it started with (from, its id), so one hidden or dropped before
 // it moves nothing, and never with fewer than the newest 10. null: all of them.
 export const laneStart = (events, from) => from === null ? 0 : Math.min(events.findIndex(e => e.id === from) >>> 0, Math.max(0, events.length - 10)); // >>> 0: an entry not found counts as past the end
@@ -186,11 +188,11 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
       // A row that is not drawn (other) marks where its turn starts, for what reads a turn from its start. Nothing is drawn
       // between that turn's steps and a group right above it, so they go on in that group, the row before it.
       // ponytail: until the new turn's first step, the group's last step reads as that turn's (the phone's current step).
-      // In the thread as before: P9's word to the user (toUser), and a scheduled prompt, which the reply after it answers.
+      // In the thread as before: P9's word to the user (it names no sender id), and a scheduled prompt, which the reply after it answers.
       const who = e.ask || e.info || e.from, scheduled = who === 'p9' && SCHEDULED.test(e.text ?? '');
-      if (typeof who === 'string' && !e.toUser && !scheduled) {
+      if (typeof who === 'string' && !scheduled) {
         const row = { id, role: 'user', text: e.text ?? '', other: true };
-        lane.push({ id, label: [`${e.ask ? 'Question' : e.info || who === 'p9' ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...(e.text ?? '').trim().replace(who === 'p9' ? /^\[p9(\]|:) */i : '', '').split('\n')[0].trimEnd()].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
+        lane.push({ id, label: [`${e.ask ? 'Question' : e.info || who === 'p9' ? 'Note' : 'Message'} from ${senderName(who, e.fromTitle, titleOf)}`, stamp(e.at).time, e.repeat && REPEAT, [...firstLine(e.text, who).trimEnd()].slice(0, 80).join('')].filter(Boolean).join(' · '), status: 'done', detail: e.text ?? '', other: true, ...(e.cur != null && { cur: e.cur }) });
         if (above) { out.splice(-1, 0, row); steps = above; } else out.push(row); // an open group is always the last row
         return;
       }
@@ -230,7 +232,7 @@ export function toMessages(s, titleOf = () => null, skip = null, div = null) {
   // An ask open holds the turn: its running steps are waiting on you, not working (the old screen's Needs you).
   if (s.pending) for (const m of out) if (m.steps?.some(x => x.status === 'running')) m.summary = s.pending === 'approval' ? 'Waiting for your OK' : 'Waiting for your answer';
   // What the daemon holds for the end of the run (a send while it works): shown as waiting until it runs or comes back.
-  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.text ?? '', author: h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end', held: { id: h.id, back: !h.from, at: h.at, now: !h.info && h.when !== 'pause', edit: !h.from && !h.info && !h.fixed && h.when !== 'pause' } }); // back: the daemon hands it to the box (toBox)
+  for (const h of s.held ?? []) out.push({ id: `${s.id}:held:${h.id}`, role: 'user', text: h.from === 'p9' ? (h.text ?? '').replace(SCHEDULED, '') : h.text ?? '', author: [h.from && (h.from === 'p9' && SCHEDULED.test(h.text ?? '') ? 'Scheduled prompt' : senderName(h.from, h.fromTitle, titleOf)), h.info ? 'Note · waiting' : h.when === 'pause' ? 'Waiting for the sprint to resume' : 'Waiting for this turn to end'].filter(Boolean).join(' · '), held: { id: h.id, back: !h.from, at: h.at, now: !h.info && h.when !== 'pause', edit: !h.from && !h.info && !h.fixed && h.when !== 'pause' } }); // back: the daemon hands it to the box (toBox)
   out.push(...open);
   return out;
 }

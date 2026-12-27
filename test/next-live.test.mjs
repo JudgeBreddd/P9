@@ -1403,7 +1403,7 @@ test('live store: a held send is drawn as waiting, and what the daemon hands bac
   t.after(() => { store.stop(); b.push(); });
   b.push(ev(20, A, 'held', { id: 'h1', text: 'after this', when: 'queue' }), ev(21, A, 'held', { id: 'h2', text: 'from a worker', when: 'queue', from: B }));
   const held = (await until(store, s => s.chats.find(c => c.id === A).messages.some(m => m.text === 'after this'))).chats.find(c => c.id === A).messages.filter(m => m.id.includes(':held:'));
-  assert.deepEqual(held.map(m => [m.text, m.author]), [['after this', 'Waiting for this turn to end'], ['from a worker', 'Waiting for this turn to end']]);
+  assert.deepEqual(held.map(m => [m.text, m.author]), [['after this', 'Waiting for this turn to end'], ['from a worker', 'Old chat · Waiting for this turn to end']]);
   b.push(ev(22, A, 'unheld', { id: 'h1', text: 'after this', why: 'cancelled' }), ev(23, A, 'unheld', { id: 'h2', text: 'from a worker', why: 'cancelled', from: B }),
     ev(24, A, 'held', { id: 'h3', text: 'resumed one', when: 'queue', from: B }), ev(25, A, 'unheld', { id: 'h3', text: 'resumed one', why: 'resumed', from: B }),
     // A newer message took its place (replaced) or another sender's was taken off the queue (removed): neither is a failure.

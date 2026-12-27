@@ -2549,7 +2549,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     if (asked) {
       // The restart's end clears its card, and its agent is gone, so a line keeps what it asked in view.
       const data = JSON.parse(asked.data || '{}'), what = (asked.type === 'approval' ? data.toolCall?.title : data.message) || (asked.type === 'approval' ? 'an approval' : 'a question');
-      emit(id, 'note', { text: `[p9] P9 restarted while this chat waited on you to answer: ${what}. Send a message with your answer to go on.` });
+      emit(id, 'note', { fromTitle: 'P9', text: `[p9] P9 restarted while this chat waited on you to answer: ${what}. Send a message with your answer to go on.` });
       return 'waiting';
     }
     if (live.has(id) || db.prepare("SELECT 1 FROM prefs, json_each(CASE WHEN json_valid(prefs.value) THEN prefs.value ELSE '[]' END) AS item WHERE prefs.key LIKE 'resuming:%' AND item.value ->> '$.chat' = ? LIMIT 1").get(id)) return 'started';

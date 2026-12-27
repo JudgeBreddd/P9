@@ -481,7 +481,7 @@ test('lane line: what P9 tells the agent is an entry in the line, a note whateve
   assert.deepEqual(toMessages(s).filter((m) => !m.other).map((m) => [m.role, m.text ?? null, m.author ?? null]), [['user', 'mine', null], ['steps', null, null], ['assistant', 'one', 'Claude'],
     ['lane', null, null], ['assistant', 'two', 'Claude'], ['user', 'unsigned', 'another chat']]);
   assert.deepEqual(toMessages(s).find((m) => m.role === 'steps').steps.map((x) => x.label), ['Read a', 'Read b'], 'a note splits no group of steps');
-  assert.deepEqual(lineOf(s).events.map((e) => [e.label.replace(/ · .*\d\d:\d\d · /, ' | '), e.detail, e.other]), [['Note from P9 | this chat was just compacted.]', '[P9: this chat was just compacted.]\n\nmore', true],
+  assert.deepEqual(lineOf(s).events.map((e) => [e.label.replace(/ · .*\d\d:\d\d · /, ' | '), e.detail, e.other]), [['Note from P9 | this chat was just compacted.', '[P9: this chat was just compacted.]\n\nmore', true],
     ['Note from P9 | W1 ended its turn', '[p9] W1 ended its turn', true], ['Note from P9 | steered in', 'steered in', true]], 'opened, the words are whole');
   const rows = toMessages(s);
   assert.equal(rows.filter((m) => m.role === 'user' && m.other && m.text === '[p9] W1 ended its turn').length, 1, 'a turn P9 started still marks its start');
@@ -495,6 +495,25 @@ test('lane line: what P9 tells the user stays in the thread, as does a scheduled
   // The screen knows a scheduled prompt by the words the daemon puts before it: a rewording there changes live-store's too.
   assert.ok(readFileSync(new URL('../apps/server/delegate.mjs', import.meta.url), 'utf8').includes(`'[P9: your scheduled prompt ' + s.id + ' (list_schedules). It is not a message from the user.]\\n\\n' + s.text`), 'delegate.mjs words it as live-store.mjs reads it');
   assert.deepEqual(toMessages(s).map((m) => [m.role, m.text, m.author]), [['user', 'No memory cap here.', 'P9'], ['user', 'Check the build.\n\n[P9: kept]', 'Scheduled prompt'], ['assistant', 'green', 'Claude']]);
+});
+
+test('lane line: what P9 puts before a message for the agent is an entry in the line; P9\'s word after a restart stays, under its name', () => {
+  const s = chat();
+  applyEvent(s, { conversation: 'c1', type: 'user', data: { text: 'go on', note: '[P9: this chat moved here from another computer.]\n\n' }, at: 1, cursor: 7 });
+  reply(s, 'ok', 'm1');
+  applyEvent(s, { conversation: 'c1', type: 'note', data: { text: '[p9] P9 restarted', fromTitle: 'P9' }, at: 2 });
+  assert.deepEqual(toMessages(s).filter((m) => !m.other).map((m) => [m.role, m.text ?? null, m.author ?? null]), [['user', 'go on', null], ['lane', null, null], ['assistant', 'ok', 'Claude'], ['user', '[p9] P9 restarted', 'P9']]);
+  assert.match(lineOf(s).events[0].label, /^Note from P9 · .* · this chat moved here from another computer\.$/);
+});
+
+test('a waiting message names its sender, and a scheduled prompt shows its own words', () => {
+  const s = chat(), held = (id, data) => applyEvent(s, { conversation: 'c1', type: 'held', data: { id, when: 'queue', ...data }, at: 1 });
+  held('h1', { text: 'mine' });
+  held('h2', { text: '[p9] review passed', from: 'p9' });
+  held('h3', { text: '[P9: your scheduled prompt s1 (list_schedules). It is not a message from the user.]\n\nCheck the build.', from: 'p9' });
+  held('h4', { text: 'hello', from: 'c2', fromTitle: 'Other', info: true });
+  assert.deepEqual(toMessages(s).filter((m) => m.held).map((m) => [m.author, m.text]), [['Waiting for this turn to end', 'mine'], ['P9 · Waiting for this turn to end', '[p9] review passed'],
+    ['Scheduled prompt · Waiting for this turn to end', 'Check the build.'], ['Other · Note · waiting', 'hello']]);
 });
 
 test('lane line: a back-lane turn that lands mid-turn cuts neither the reply nor a group of steps', () => {
