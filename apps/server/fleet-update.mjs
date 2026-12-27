@@ -8,11 +8,14 @@
 //   rest:    the first answers on the new version, so the approval is let go and all others act at the same time.
 //   self:    those that were on are done or gave up, so this machine updates, last.
 //   stopped: the first failed or went back. The approval stays held, so nothing else is touched.
+// A version counts for a machine only if its release has a file for that system and chip. Each machine says which file it
+// needs, so the pressed one can tell too. One with no file has nothing to do, and says `current`: an older P9 that was
+// pressed would wait for a state it does not know.
 // The press is in the database, so the order goes on after this machine's own restart. Agent programs have no order.
-import { newer } from './update.mjs';
+import { newer, RELEASE_FILES } from './update.mjs';
 
 const DAY = 86_400_000, GONE_MS = 15 * 60_000, FRESH_MS = 20_000, ASKED_MS = 3 * 60_000, AGAIN_MS = 2 * 60_000;
-const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?$/, BY = /^[\w-]{1,64}$/, CODE = /^[a-z][a-z0-9-]{0,59}$/;
+const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?$/, BY = /^[\w-]{1,64}$/, FILE = /^(?:none|(?:mac|windows|linux)-[a-z0-9]{1,12})$/, CODE = /^[a-z][a-z0-9-]{0,59}$/;
 // A machine's state for one product. busy: worth waiting for. The rest have ended, or wait for a person there.
 const BUSY = new Set(['waiting', 'downloading', 'building', 'waiting-turns', 'restarting', 'asking']);
 const ENDED_BADLY = new Set(['failed', 'rolled-back', 'skipped']);
@@ -21,9 +24,10 @@ const STATES = new Set([...BUSY, ...ENDED_BADLY, 'current', 'behind', 'later', '
 // self(): this machine's id. links(): the linked machines, [{ machineId, name, origin }]. ask(id, body): this module's answer()
 // on that machine, { status, body }. spread(): sync with every machine. version: this P9's. nightly(): this machine's channel.
 // newest(): { stable, nightly }, the newest published releases. published(version): whether it is one.
-// engine: { quiet(): it can start with nobody's answer, refresh(), start(version, pressed, at), state(version, at): { state, error, turns } or null }.
+// files(version): the RELEASE_FILES that release has, or null while not known.
+// engine: { quiet(): it can start with nobody's answer, file(): the one it needs, 'none' or null, drop(): stop asking, refresh(), start(version, pressed, at), state(version, at): { state, error, turns } or null }.
 // programs: { ids, read(id): { version, error }, update(id): { version, error }, newest(id) }.
-export function createFleetUpdate({ db, self, links, ask, spread, version, nightly, newest, published, engine, programs, changed = () => {}, now = Date.now }) {
+export function createFleetUpdate({ db, self, links, ask, spread, version, nightly, newest, published, files, engine, programs, changed = () => {}, now = Date.now }) {
   db.exec(`CREATE TABLE IF NOT EXISTS fleet_updates (product TEXT PRIMARY KEY, stable TEXT, nightly TEXT, at INTEGER NOT NULL, by TEXT NOT NULL,
       held INTEGER NOT NULL, result TEXT);
     CREATE TABLE IF NOT EXISTS fleet_press (id INTEGER PRIMARY KEY CHECK (id = 1), press TEXT NOT NULL);`);
@@ -41,13 +45,21 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
   let readAt = 0; // when a look last read every program; each read starts it
 
   // The version an approval means on this machine: Nightly's only when it follows Nightly and that one is the newer.
-  const target = (r) => (nightly() && r.nightly && (!r.stable || newer(r.nightly, r.stable)) ? r.nightly : r.stable);
-  const needs = (r) => { const to = target(r); return !!to && newer(to, version); };
+  const pick = (r, beta) => (beta && r.nightly && (!r.stable || newer(r.nightly, r.stable)) ? r.nightly : r.stable);
+  const target = (r) => pick(r, nightly());
+  // Known only: a machine that did not say, or a release GitHub did not tell about, is not held back.
+  const lacks = (to, file) => { const has = file && file !== 'none' && files(to); return !!has && !has.includes(file); };
+  const missing = (r) => lacks(target(r), engine.file());
+  const older = (r) => { const to = target(r); return !!to && newer(to, version); };
+  const needs = (r) => older(r) && !missing(r);
+  // A file can be added after its release came out, so no file is believed once the release was read again for this approval.
+  let readFor = null;
+  const unread = (r) => older(r) && missing(r) && readFor !== r.at;
   const resultOf = (r) => { try { return JSON.parse(r.result); } catch { return null; } };
   const settle = (r, result) => { db.prepare('UPDATE fleet_updates SET result = ? WHERE product = ? AND at = ?').run(JSON.stringify(result), r.product, r.at); changed(); };
 
   function ownP9() {
-    const r = rowOf('p9'), base = { version, nightly: nightly(), quiet: engine.quiet() };
+    const r = rowOf('p9'), file = engine.file(), base = { version, nightly: nightly(), quiet: engine.quiet(), ...(file && { file }) };
     if (!r || !needs(r)) return { ...base, state: 'current' };
     return { ...base, ...(resultOf(r) ?? engine.state(target(r), r.at) ?? { state: 'waiting' }), to: target(r), at: r.at };
   }
@@ -73,6 +85,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       if (typeof s.error === 'string' && CODE.test(s.error)) one.error = s.error;
       if (Number.isSafeInteger(s.turns) && s.turns >= 0 && s.turns < 10_000) one.turns = s.turns;
       if (Number.isSafeInteger(s.at)) one.at = s.at;
+      if (typeof s.file === 'string' && FILE.test(s.file)) one.file = s.file;
       for (const flag of ['nightly', 'quiet']) if (typeof s[flag] === 'boolean') one[flag] = s[flag];
       out[product] = one;
     }
@@ -143,23 +156,30 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
     if (p.phase === 'first') {
       if (!p.first) {
         await look();
-        const wants = (id) => { const s = lately(id)?.here?.p9; const to = s && (s.nightly && r.nightly && (!r.stable || newer(r.nightly, r.stable)) ? r.nightly : r.stable); return !!to && newer(to, s.version ?? to); };
+        const wants = (id) => { const s = lately(id)?.here?.p9, to = s && pick(r, s.nightly); return !!to && newer(to, s.version ?? to) && !lacks(to, s.file); };
         const able = links().filter((l) => l.origin && !p.passed.includes(l.machineId) && wants(l.machineId));
-        const first = able.find((l) => lately(l.machineId).here.p9.quiet) ?? able[0];
+        // One whose P9 is too old to say which file it needs may have none, so it goes after those that say.
+        const first = able.find((l) => lately(l.machineId).here.p9.quiet) ?? able.find((l) => lately(l.machineId).here.p9.file) ?? able[0];
         if (first) return keep({ ...p, first: first.machineId, since: now() });
         db.prepare("UPDATE fleet_updates SET held = 0 WHERE product = 'p9'").run();
         keep({ ...p, phase: 'rest', since: now() });
         return spread();
       }
-      if (!known.has(p.first)) return keep({ ...p, first: null, passed: [...p.passed, p.first] }); // unlinked meanwhile
+      const another = () => keep({ ...p, first: null, passed: [...p.passed, p.first] });
+      if (!known.has(p.first)) return another(); // unlinked meanwhile
       const { product, stable, nightly: beta, at, by } = r;
       await look([p.first], { first: { product, stable, nightly: beta, at, by } });
       const said = heard.get(p.first), s = said?.here?.p9;
       if (!said || now() - Math.max(said.at, p.since) > GONE_MS) return keep({ ...p, phase: 'stopped', error: 'no-answer' });
       if (said.at < p.since || !s) return;
+      const to = pick(r, s.nightly);
+      // A P9 too old to say which file it needs, in a window that found nothing to install, where the release has no file for
+      // some machines: it may be one of them. Nothing was installed there, and the next first tries the version.
+      if (s.state === 'failed' && s.at === r.at && !s.file && !s.quiet && ['download-failed', 'not-offered'].includes(s.error) && files(to)?.length < Object.keys(RELEASE_FILES).length) return another();
       if (ENDED_BADLY.has(s.state) && s.at === r.at) return keep({ ...p, phase: 'stopped', error: s.error ?? s.state, state: s.state });
-      if (s.state === 'later' || s.state === 'waiting-open' || waitsForUser(said)) return keep({ ...p, first: null, passed: [...p.passed, p.first] });
+      if (s.state === 'later' || s.state === 'waiting-open' || waitsForUser(said)) return another();
       if (s.state !== 'current') return;
+      if (to && s.version && newer(to, s.version)) return another(); // nothing to do there, yet not on the version: it proves nothing
       db.prepare("UPDATE fleet_updates SET held = 0 WHERE product = 'p9'").run();
       keep({ ...p, phase: 'rest', since: now() });
       return spread();
@@ -178,6 +198,12 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
 
   async function actP9() {
     const r = rowOf('p9'), p = press();
+    if (r && missing(r)) {
+      engine.drop();
+      if (!unread(r) || resultOf(r)) return;
+      readFor = r.at;
+      await published(target(r)).catch(() => null);
+    }
     if (!r || !needs(r) || resultOf(r) || running.has('p9') || now() < askAt) return;
     const pressed = p?.at === r.at && r.by === self();
     if (pressed && p.phase !== 'self') return;
@@ -189,6 +215,7 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       const real = await published(to).catch(() => null);
       if (real === null) { askAt = now() + AGAIN_MS; return; }
       if (!real) return settle(r, { state: 'failed', error: 'not-a-release' });
+      if (missing(r)) return engine.drop();
       const refused = await engine.start(to, pressed, r.at);
       if (refused?.error && refused.error !== 'update-running') settle(r, { state: refused.state ?? 'failed', error: refused.error });
     } finally { running.delete('p9'); changed(); }
@@ -243,11 +270,12 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       return { status: 202, missed };
     },
     // For the page: every machine, this one first, and where the press is. found: the newest release of each product now,
-    // { stable, nightly }; behind marks what is older than its own channel's.
+    // { stable, nightly }; behind marks what is older than its own channel's, none a version its machine has no file of
+    // (other: another chip of that system has one).
     view(found = {}) {
       const p = press(), mark = (products) => Object.fromEntries(Object.entries(products).map(([id, s]) => {
-        const f = found[id] ?? {}, to = s.nightly && f.nightly && (!f.stable || newer(f.nightly, f.stable)) ? f.nightly : f.stable;
-        return [id, { ...s, behind: !!to && !!s.version && newer(to, s.version) }];
+        const to = pick(found[id] ?? {}, s.nightly), out = !!to && !!s.version && newer(to, s.version), none = out && id === 'p9' && lacks(to, s.file);
+        return [id, { ...s, behind: out && !none, ...(none && { none: { version: to, other: files(to).some((kind) => kind.split('-')[0] === s.file.split('-')[0]) } }) }];
       }));
       return { machines: [{ id: self(), here: true, on: true, products: mark(here()) },
         ...links().map((l) => {
@@ -258,6 +286,6 @@ export function createFleetUpdate({ db, self, links, ask, spread, version, night
       press: p && { phase: p.phase, first: p.first, ...(p.error ? { error: p.error, state: p.state } : {}) } };
     },
     // Whether tick has something to do, so an idle machine asks nobody.
-    busy: () => { const p = press(); return (!!p && !['stopped', 'done'].includes(p.phase)) || rows().some((r) => !r.result && (r.product !== 'p9' || needs(r))); },
+    busy: () => { const p = press(); return (!!p && !['stopped', 'done'].includes(p.phase)) || rows().some((r) => !r.result && (r.product !== 'p9' || needs(r) || unread(r))); },
   };
 }

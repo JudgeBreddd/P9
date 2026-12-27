@@ -9,12 +9,16 @@ const WHY = {
 const why = (code) => WHY[code] ?? (code ? code.replaceAll('-', ' ') : 'no reason given');
 const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const BUSY = new Set(['waiting', 'downloading', 'building', 'waiting-turns', 'restarting', 'asking']);
+const SYSTEM = { mac: 'Mac', windows: 'Windows', linux: 'Linux' };
+// The system a release has no file for; with its chip when another chip of that system has one.
+const without = ({ file, none }) => { const [system, chip] = file.split('-'); return (none.other ? (chip === 'arm64' ? (system === 'mac' ? 'Apple silicon ' : 'Arm ') : 'Intel ') : '') + SYSTEM[system]; };
 
 // One machine's words for one product. tone: good, bad, busy or plain. retry: it ended without the update.
 function machineRow(m, id, view, going) {
   const s = m.products[id], pressed = !!view.approved[id], held = id === 'p9' && view.press, was = s?.version ? ` (has ${s.version})` : '';
   const say = (text, tone = 'plain', more = {}) => ({ id: m.id, name: m.here ? 'This machine' : m.name, text, tone, ...more });
   if (m.old) return say(id === 'p9' ? 'Its P9 is too old. Update it on that machine once.' : 'Its P9 is too old for this.');
+  if (s?.none && !BUSY.has(s.state)) return say(`No ${without(s)} version of ${s.none.version} yet`);
   if (!m.on) return s?.state === 'current' && !s.behind ? say('Offline, up to date') : say(pressed && held?.phase !== 'stopped' ? "Offline. Updates when it's back." : 'Offline');
   if (!s) return say('No answer yet');
   if (s.state === 'not-installed') return say('Not installed');
@@ -51,7 +55,8 @@ export function fleetLines(view) {
       : busy ? `${name} is updating.`
       : !to ? `Could not check for a newer ${name}.`
       : `${name} ${to} is the newest.`;
-    const quiet = !behind.length && !busy && !bad && !rows.some((r, i) => (!all[i].on && view.approved[id] && !r.text.endsWith('up to date')) || ['later', 'waiting-open'].includes(all[i].products[id]?.state));
-    return [{ id, name, note, bad: !!stopped, need: behind.length, busy, action: busy ? 'Updating…' : behind.length ? 'Update' : null, done: !busy && !behind.length && !bad && !!newest, rows: quiet ? [] : rows }];
+    const none = have.some((m) => m.products[id].none);
+    const quiet = !behind.length && !busy && !bad && !none && !rows.some((r, i) => (!all[i].on && view.approved[id] && !r.text.endsWith('up to date')) || ['later', 'waiting-open'].includes(all[i].products[id]?.state));
+    return [{ id, name, note, bad: !!stopped, need: behind.length, busy, action: busy ? 'Updating…' : behind.length ? 'Update' : null, done: !busy && !behind.length && !bad && !none && !!newest, rows: quiet ? [] : rows }];
   });
 }

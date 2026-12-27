@@ -10,6 +10,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { childEnv } from './child-env.mjs';
 import { system32, windowsJobCommand } from './process-tree.mjs';
+import { RELEASE_FILES } from './update.mjs';
 import { unitOf, windowsStateRoot, windowsTaskName } from './windows.mjs';
 
 export const DOWNLOADS = 'https://github.com/JudgeBreddd/P9/releases/download/';
@@ -55,7 +56,7 @@ export function createWindowsUpdate({ ownership, update, downloads = DOWNLOADS, 
     return response;
   };
   async function install(mine, at, opened) {
-    const { version } = mine, name = `p9-event-horizon-${version}-windows-${arch}.exe`, file = path.join(folder, name);
+    const { version } = mine, name = `p9-event-horizon-${version}-${RELEASE_FILES['windows-' + arch]}`, file = path.join(folder, name);
     const fail = (error, detail = '') => { console.error(`p9 update to ${version} failed: ${error}${detail && ' (' + detail + ')'}`); Object.assign(mine, { state: 'failed', error }); };
     for (const old of await readdir(folder)) if (old.endsWith('.exe')) await rm(path.join(folder, old), { force: true });
     try {
