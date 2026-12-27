@@ -323,6 +323,18 @@ test('one introducer cannot fill the database with introductions that were used'
   assert.equal(kept.get().n, 0);
 });
 
+test('one machine introduces at most 16 different ones a day, however they end, and a number pushed high is not kept with one', async () => {
+  const { a, b, n } = await group();
+  const statuses = [];
+  for (let i = 0; i < 20; i++) {
+    statuses.push(b.links.receiveRequest(expect(a, b, { ...n, id: randomUUID() }, 'secret ' + i)).status);
+    b.db.exec('DELETE FROM link_expected'); // as when the introducer stops naming it, or unlinks and links again
+  }
+  assert.equal(statuses.filter((s) => s === 201).length, 15); // A introduced C to B in the setup: that is the 16th
+  says(a, b, { expect: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 1e15, hash: HASH('other') }] });
+  assert.equal(b.db.prepare('SELECT epoch FROM link_expected WHERE machine_id = ?').get(n.id).epoch, epochOn(b, n.id));
+});
+
 test('a removal heard while linking ends the link made under the lower number', async () => {
   const { net, a, b, c, n } = await group();
   await net.pair(n, a);

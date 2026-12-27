@@ -449,8 +449,8 @@ enrollment mutation; a missing or different Origin is 403.
     to expect from the new one (N), over the link's own sync. N makes the claim secret, keeps it in memory, and gives A only its
     hash. B approves N by itself only when all three match and A is the one that said so, once. Any other introduced request is
     refused (403), counts toward the request limit, and never waits for you. N and B then make their own link tokens; A never
-    sees them, nor the secret. One machine can have at most 16 introductions on another, used ones of the last day included. One
-    that its introducer stops naming ends after 10 minutes.
+    sees them, nor the secret. One machine can introduce at most 16 different ones to another in a day. One that its introducer
+    stops naming ends after 10 minutes.
   - **What this trusts.** A linked machine that was taken over can introduce a machine of its own to your others, also under the
     name and id of one you are adding if it gets there first, or approve one that asks. Your machines says who added it. That widens the trust zone above to every machine in the group. An introduced machine must be on the same
     tailnet. It starts at Delegated tasks at most, or at Read only where the machine that introduced it is kept at Read only.
@@ -464,6 +464,7 @@ enrollment mutation; a missing or different Origin is 403.
     its next sync. Each removal raises a number for that machine id, and a link or introduction made under a lower number is
     refused or ended, however late it arrives; no two clocks are compared. Any linked machine can remove another from all of them.
     The one it was pressed on keeps at it with each of the others until that one no longer lists the removed machine.
+    An approval given meanwhile that leaves that machine out can end once by this: approve again.
     A sync carries at most 64 removals, those of machines linked here first and the newest first. A machine can tell of at most
     16 that were never linked here, and can raise a number no higher than this machine's clock in seconds, so it can't crowd out a real removal or block a later one.
     A linked machine with a P9 from before this ignores removals and stays linked with the removed one until it is unlinked

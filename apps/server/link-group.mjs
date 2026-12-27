@@ -47,6 +47,9 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   // Taken at once, so machines never stay apart on it, but never above this clock's seconds: real ones are small, and one
   // pushed as high as it goes can still rise a second later. The clock is only this ceiling; it is never compared.
   const near = (id, value) => Math.min(value, Math.max(epoch(id), Math.floor(now() / 1000)));
+  // The number an introduction is kept under. One above the ceiling was pushed there: cutting it here would give each machine
+  // its own number, and the highest would end the others' new links.
+  const under = (id, value) => (epochOf(value) > near(id, epochOf(value)) ? epoch(id) : epochOf(value));
   const known = (id) => id === self().id || Boolean(db.prepare('SELECT 1 FROM machine_links WHERE machine_id = ?').get(id));
   const roomFrom = (by) => db.prepare('SELECT count(*) AS n FROM link_removed WHERE by = ? AND machine_id <> ? AND machine_id NOT IN (SELECT machine_id FROM machine_links)').get(by, self().id).n < UNKNOWN_MAX;
   // The removals another machine knows of. A link made under a lower number ends, whichever way the news came.
@@ -209,7 +212,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         claim.at = now();
         claim.why = ['offline', 'old', 'no-address'].includes(t.why) ? t.why : 'linking';
         if (t.ready === claim.hash) {
-          const target = { id: t.id, origin: at, level: t.level === 'read' ? 'read' : 'tasks', epoch: near(t.id, t.epoch) };
+          const target = { id: t.id, origin: at, level: t.level === 'read' ? 'read' : 'tasks', epoch: under(t.id, t.epoch) };
           setImmediate(() => authority.run(undefined, () => join(target, from).catch(() => {})));
         }
       }
@@ -223,7 +226,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         if (!kept && db.prepare('SELECT count(*) AS n FROM link_expected WHERE by = ?').get(from).n >= GROUP_MAX) continue;
         db.prepare(`INSERT INTO link_expected VALUES (?, ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(machine_id, by) DO UPDATE SET
           at = excluded.at, origin = excluded.origin, hash = excluded.hash, level = excluded.level, epoch = excluded.epoch, used = 0`).run(
-          t.id, from, at, t.hash, t.level === 'read' ? 'read' : 'tasks', near(t.id, t.epoch), now());
+          t.id, from, at, t.hash, t.level === 'read' ? 'read' : 'tasks', under(t.id, t.epoch), now());
         news.add(from);
       }
       // Unlinked on purpose since the approval: that introduction is over.

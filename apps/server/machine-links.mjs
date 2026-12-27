@@ -340,7 +340,9 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     // owner, and takes no room from requests that do. A wrong one counts toward the limit, a right one is never held up by it.
     receiveIntroduced({ machineId, name, origin, claimHash, introducedBy, ...extra }) {
       expire();
-      // A linked machine can name one after another: no more than this many from one in ten minutes.
+      // A linked machine can name one after another: no more than this many from one in ten minutes, and 16 different ones a day.
+      // Counted on what came in, which no unlink or removal clears.
+      if (db.prepare("SELECT count(DISTINCT machine_id) AS n FROM link_requests WHERE joins = 'introduced' AND json_extract(members, '$.by') = ? AND machine_id <> ? AND created > ?").get(String(introducedBy), String(machineId), now() - 24 * 60 * 60_000).n >= 16) return { status: 429, error: 'rate-limited' };
       if (db.prepare("SELECT count(*) AS n FROM link_requests WHERE joins = 'introduced' AND json_extract(members, '$.by') = ? AND created > ?").get(String(introducedBy), now() - 10 * 60_000).n >= 64) return { status: 429, error: 'rate-limited' };
       const kept = !Object.keys(extra).length && [machineId, introducedBy].every((id) => typeof id === 'string' && UUID.test(id)) && typeof name === 'string' && NAME.test(name.trim())
         && typeof claimHash === 'string' && HEX64.test(claimHash) && !isLinkActive(machineId) ? group.match({ machineId, origin: peerOriginOf(origin), claimHash, introducedBy }) : null;
