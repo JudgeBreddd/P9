@@ -9,7 +9,7 @@ import * as old from '../apps/server/old-chats.mjs';
 import { oldHome } from './old-chats-helpers.mjs';
 
 const setup = (t, under = os.tmpdir()) => {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(under, 'old-chats-'))), wait = { scan: 60_000, read: 60_000 }, reader = old.openOldChats({ home, wait }), awake = setInterval(() => {}, 1000); // the worker holds nothing open
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(under, 'old-chats-'))), wait = { scan: 60_000, read: 60_000 }, reader = old.openOldChats({ home, wait }), awake = setInterval(() => {}, 1000); // the worker holds nothing open
   t.after(async () => { clearInterval(awake); await reader.close(); fs.rmSync(home, { recursive: true, force: true }); });
   const made = oldHome(home), root = made.folder(path.join(home, 'workspace'));
   const scan = (more) => reader.scan({ known: {}, projects: [], apart: [], now: made.now, ...more });
@@ -70,12 +70,17 @@ test('what is left out is counted by reason', { timeout: 60_000 }, async (t) => 
   s.claude(s.root, says, { entrypoint: 'sdk-cli' }); s.codex(s.root, says, { originator: 'codex_exec' });
   s.claude(s.root, says, { name: 'agent-a1.jsonl' }); s.codex(s.root, says, { source: { subagent: 'review' } });
   s.claude(s.root, says, { entrypoint: 'sdk-ts' }); s.codex(s.root, says, { originator: 'p9' }); s.claude(own, says); s.claude(s.root, ['[P9: a note]\n\nOne', 'Two']);
+  // The system's temp folder, named by a link here as Windows may name it by its short name: left out under both names.
+  const temp = s.folder(path.join(s.home, 'temp')), named = path.join(s.home, 'temp-link'), was = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP };
+  fs.symlinkSync(temp, named, 'junction'); process.env.TMPDIR = process.env.TEMP = named;
+  t.after(() => { for (const [key, value] of Object.entries(was)) if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+  s.claude(path.join(temp, 'x'), says); s.claude(path.join(named, 'x'), says);
   s.claude('/tmp/x', says); s.claude(s.root, ['One', { agent: 'ok' }]); s.claude(s.root, says, { days: 100 });
   fs.writeFileSync(path.join(s.home, '.claude', 'projects', randomUUID() + '.txt'), 'not a chat');
   const here = s.claude(s.root, says).id, deleted = s.codex(s.root, says).id;
   const { chats, left } = await s.scan({ known: { [here]: 'here', [deleted]: 'deleted' }, apart: [own] });
   assert.deepEqual(chats.map((c) => c.session).sort(), kept.sort());
-  assert.deepEqual(left, { automated: 2, subagent: 2, app: 4, temp: 1, short: 1, old: 1, here: 1, deleted: 1 });
+  assert.deepEqual(left, { automated: 2, subagent: 2, app: 4, temp: 3, short: 1, old: 1, here: 1, deleted: 1 });
 });
 
 test('the newest 300 are taken', { timeout: 60_000 }, async (t) => {

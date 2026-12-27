@@ -69,11 +69,14 @@ test('an import cut short leaves whole chats, and the next one brings the rest',
 test('one folder under several names is one project', { timeout: 120_000 }, async (t) => {
   const s = await setup(t), link = path.join(s.home, 'link');
   fs.symlinkSync(s.shop, link, 'junction');
-  for (const at of [s.shop, link, path.join(s.typed, 'workspace', 'shop')]) for (const days of [1, 2, 3]) s.claude(at, ['Fix the cart', 'And the tests'], { days });
-  assert.deepEqual(await s.imports.find(), { status: 200, chats: 9, projects: 1, left: {}, outside: [] });
+  for (const at of [s.shop, link, path.join(s.typed, 'workspace', 'shop')]) for (const days of [1, 2]) s.claude(at, ['Fix the cart', 'And the tests'], { days }); // too few under any one name
+  assert.deepEqual(await s.imports.find(), { status: 200, chats: 6, projects: 1, left: {}, outside: [] });
   await s.imports.bring();
-  assert.deepEqual((await s.chat.projects.list()).projects.map((p) => [p.work.folder, p.chats]), [['shop', 9]]);
+  assert.deepEqual((await s.chat.projects.list()).projects.map((p) => [p.work.folder, p.chats]), [['shop', 6]]);
   assert.deepEqual(s.all('SELECT DISTINCT folder FROM conversations'), [{ folder: 'shop' }]);
+  const later = s.claude(link, ['One more', 'Thanks']);
+  await s.imports.bring();
+  assert.ok(s.all('SELECT project FROM conversations WHERE id = ?', s.idOf(later.id))[0].project, 'one chat joins the project already there');
 });
 
 test('Remove takes what the import made and leaves what was used since', { timeout: 120_000 }, async (t) => {

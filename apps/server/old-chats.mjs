@@ -2,7 +2,7 @@
 // which project each belongs to, and reads one chat's words. It only reads. It runs as a worker thread, so a long file
 // never holds up the daemon. Text is secret-scanned (memory.mjs scrub) before it leaves the worker.
 // Imports only Node's standard library and memory.mjs: the worker loads this file on its own (bundle-daemon.mjs).
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -217,6 +217,8 @@ function ownerOf(p, start, marks) {
   line.reverse();
   return line.find((d) => marks(d).strong || marks(d).build && !line.some((up) => marks(up).strong)) ?? null;
 }
+// A folder's real path: a link to it, or its short name on Windows, is the same folder. One that is not there stays as it is.
+const real = (dir) => { try { return dir && realpathSync.native(dir); } catch { return dir; } };
 // The project folder a chat started in: the nearest one at or above its start, below home.
 function startedIn(start, marks) {
   if (!existsSync(start)) return null;
@@ -246,8 +248,9 @@ function scorer(start, marks) {
   return { add, result };
 }
 // chats: [{ start, clear, own, total }]. joined: folders P9 has a project on. Gives each chat its folder, or null.
-export function place(chats, joined, marks = folders()) {
-  const base = new Map(chats.map((c) => [c, startedIn(c.start, marks)])), shared = new Set();
+export function place(found, joined, marks = folders()) {
+  const chats = found.map((c) => ({ ...c, clear: real(c.clear) }));
+  const base = new Map(chats.map((c) => [c, real(startedIn(c.start, marks))])), shared = new Set();
   for (const folder of new Set(base.values())) {
     if (!folder) continue;
     const here = chats.filter((c) => base.get(c) === folder && c.clear), inner = new Set(here.map((c) => c.clear).filter((f) => marks(f).strong));
@@ -281,7 +284,7 @@ function files() {
 function scan({ known, projects, apart, now }) {
   const left = {}, chats = [], marks = folders(), since = now - LIMITS.days * 86_400_000, names = new Map();
   const drop = (why) => { left[why] = (left[why] ?? 0) + 1; };
-  const temp = [os.tmpdir(), '/tmp', '/var/tmp', '/private/tmp', '/private/var/folders'];
+  const temp = [os.tmpdir(), real(os.tmpdir()), '/tmp', '/var/tmp', '/private/tmp', '/private/var/folders'];
   const inside = (dir, roots) => roots.some((r) => dir === r || below(dir, r));
   try { for (const row of rows(path.join(home, '.codex', 'session_index.jsonl'))) if (typeof row.thread_name === 'string') names.set(row.id, row.thread_name); } catch {}
   for (const f of files()) {
