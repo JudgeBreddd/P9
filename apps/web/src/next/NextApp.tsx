@@ -1650,10 +1650,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     setInputsAsk({ macro, done: (v) => { setInputsAsk(null); done(v) } }))), [store])
   React.useEffect(() => pane ? undefined : (store as { onOpenPreview?: (fn: (m: { id: string; url: string; name: string }, chat: string) => void) => () => void }).onOpenPreview?.(showPreview), [store]) // eslint-disable-line react-hooks/exhaustive-deps
   const [serverFolders, setServerFolders] = React.useState<import("./remote-folders").FolderPick | null>(null)
-  React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string, authorize?: import("./remote-folders").FolderAuthorize) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb, authorize) => new Promise((done) => setServerFolders({
+  React.useEffect(() => pane ? undefined : (store as { onPickRemote?: (fn: (title?: string, verb?: string, authorize?: import("./remote-folders").FolderAuthorize, exact?: string) => Promise<string | undefined>) => () => void }).onPickRemote?.((title, verb, authorize, exact) => new Promise((done) => setServerFolders({
     // A phone asks its own listener's routes, the ones the window's bridge asks for it.
     ask: (kind, path) => isPhone ? phoneRequest("GET", `/files/${kind}?` + new URLSearchParams({ path })) : (window as any).p9.mission(kind, { path }),
-    title: title ?? (isPhone ? "Start chat in" : undefined), verb, authorize, workspaceRelative: true,
+    title: title ?? (isPhone ? "Start chat in" : undefined), verb, authorize, exact, workspaceRelative: true,
     done: (f) => { setServerFolders(null); done(f) },
   }))), [store])
   React.useEffect(() => store.onReplaced?.(async (old: string, id: string) => {

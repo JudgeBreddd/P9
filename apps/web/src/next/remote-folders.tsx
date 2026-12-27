@@ -14,7 +14,7 @@ export type FolderAsk = (kind: "folders" | "list", path: string) => Promise<Fold
 // note: why it opened (Send to remote: the plan's words); verb names the foot ("Lands in"). done: the folder, the workspace
 // as "", or undefined for Cancel.
 export type FolderAuthorize = (path: string, token?: string) => Promise<{ status?: number; body?: { folder?: string; machine?: string; token?: string; wide?: boolean; wideKind?: string | null; bypass?: boolean } } | null>
-export type FolderPick = { ask: FolderAsk; authorize?: FolderAuthorize; workspaceRelative?: boolean; title?: string; note?: string; verb?: string; done: (folder: string | undefined) => void }
+export type FolderPick = { ask: FolderAsk; authorize?: FolderAuthorize; exact?: string; workspaceRelative?: boolean; title?: string; note?: string; verb?: string; done: (folder: string | undefined) => void }
 
 type View = { at: string; up: string | null; dirs: [string, string][] | null; picked: string | null; bar: string; why: string; drawn: boolean }
 const EMPTY: View = { at: "", up: null, dirs: null, picked: null, bar: "", why: "", drawn: false }
@@ -74,7 +74,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
     w.current = { whole: null, ws: "", limit: "", shown: w.current.shown + 1 }
     setReview(null)
     setV({ ...EMPTY, why: pick.note ?? "" })
-    void go("")
+    if (!pick.exact) void go("")
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pick])
 
@@ -84,11 +84,11 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   const f = chosen()
   const select = async () => {
     if (!pick || busy) return
-    const name = asWorkspace(f)
-    if (!pick.authorize || f === "" || !whole || name !== f) return pick.done(name)
+    const path = pick.exact ?? f, name = pick.exact ?? asWorkspace(f)
+    if (!pick.authorize || (!pick.exact && (f === "" || !whole || name !== f))) return pick.done(name)
     setBusy(true)
     try {
-      const preview = review ?? await pick.authorize(f).then((r) => r?.status === 200 && r.body?.token && r.body?.folder
+      const preview = review ?? await pick.authorize(path).then((r) => r?.status === 200 && r.body?.token && r.body?.folder
         ? { path: r.body.folder, token: r.body.token, machine: r.body.machine, wideKind: r.body.wideKind, warn: r.body.wide && !r.body.bypass } : null)
       if (!preview) throw new Error()
       if (!review && "warn" in preview && preview.warn) return setReview(preview)
@@ -97,7 +97,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
       pick.done(saved.body.folder)
     } catch {
       setReview(null)
-      setV((old) => ({ ...old, why: "P9 could not allow that folder. Choose it again or pick a workspace folder." }))
+      setV((old) => ({ ...old, why: pick.exact ? "P9 could not confirm this folder. Check that it is available and try again." : "P9 could not allow that folder. Choose it again or pick a workspace folder." }))
     } finally {
       setBusy(false)
     }
@@ -112,8 +112,16 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
           <DialogDescription className="whitespace-pre-line">{[warning.body, warning.volume, warning.risk].filter(Boolean).join("\n\n")}</DialogDescription>
           <DialogFooter>
             <Button type="button" variant="outline" autoFocus onClick={() => pick?.done(undefined)}>Cancel</Button>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setReview(null)}>Choose a folder instead</Button>
+            {!pick?.exact && <Button type="button" variant="outline" disabled={busy} onClick={() => setReview(null)}>Choose a folder instead</Button>}
             <Button type="button" variant="destructive" disabled={busy} className="h-auto min-h-8 whitespace-normal wrap-anywhere" onClick={() => void select()}>{warning.open}</Button>
+          </DialogFooter>
+        </> : pick?.exact ? <>
+          <DialogTitle>{pick.title}</DialogTitle>
+          <DialogDescription className="wrap-anywhere">{pick.exact}</DialogDescription>
+          {v.why && <p role="status" className="text-sm text-muted-foreground">{v.why}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" autoFocus onClick={() => pick.done(undefined)}>Cancel</Button>
+            <Button type="button" disabled={busy} onClick={() => void select()}>{pick.verb}</Button>
           </DialogFooter>
         </> : <>
         <DialogTitle>{pick?.title ?? "Choose a folder on the server"}</DialogTitle>

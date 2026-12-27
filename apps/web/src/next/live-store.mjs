@@ -1782,10 +1782,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     },
     async confirmSavedFolder(id) {
       const s = chats.get(id);
-      if (!s?.folderToConfirm) return;
-      const picked = await this.pickDir('Confirm this chat’s folder', 'Use this folder', 'chat', id);
+      const folder = s?.folderToConfirm;
+      if (!folder || !remotePick) return;
+      const authorize = (path, token) => call('allowFolder', { chat: id, use: 'work', path, ...(token ? { token } : { check: true }) });
+      const picked = await remotePick('Confirm this chat’s folder', 'Use this folder', authorize, folder).catch(() => undefined);
       if (picked === undefined) return;
-      if (picked === s.folderToConfirm) {
+      if (picked === folder && s.folderToConfirm === folder) {
         s.folderToConfirm = null;
         s.folderAsked = false;
         s.swapNote = null;
