@@ -92,6 +92,7 @@ test('the gate step fails when main\'s Tests or its version keep new code back, 
   assert.deepEqual(await go([green], { compare: 'identical', stable: true }), nothing, 'main unchanged, though the stable version is out');
   assert.deepEqual(await go([green], { compare: 'identical', tags: usedUp }), nothing, 'main unchanged, though the numbers are used up');
   assert.deepEqual(await go([green], { compare: 'behind' }), nothing, 'main not ahead of the last nightly');
+  assert.deepEqual(await go([{ ...green, conclusion: 'failure' }], { compare: 'behind' }), nothing, 'main behind the last nightly, though its Tests are red');
   assert.deepEqual(await go([green], { compare: 'identical' }), nothing, 'main unchanged');
   assert.deepEqual(await go([green], { compare: 'identical', full: ran('failure') }), nothing, 'main unchanged, though the full run is red');
   assert.deepEqual(await go([green]), [0, null, 'true'], 'a nightly to build');

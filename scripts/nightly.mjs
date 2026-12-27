@@ -84,7 +84,7 @@ export function nextNightly({ version = pkg.version, head, tests, docs = false, 
   const last = lastNightly(version, released);
   // identical: the last nightly's tag is a version commit on top of head (compared from its main commit, nightly.yaml).
   const unchanged = last && (tags.get(last) === head || compare === 'identical');
-  const missed = stop => (unchanged ? { stop } : { stop, missed: true });
+  const missed = stop => (unchanged || (last && compare === 'behind') ? { stop } : { stop, missed: true });
   if (!tests) {
     return docs ? { stop: `main's head ${head} changed only Markdown, which runs no Tests: the next code merge cuts` }
       : missed(`no Tests push run for main's head ${head} appeared within the hour`);
