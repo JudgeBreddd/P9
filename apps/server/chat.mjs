@@ -1908,6 +1908,29 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const wideKind = await wideFolderKind(folder, root);
     return { folder, identity, wide: Boolean(wideKind), wideKind };
   };
+  // Carry forward exact outside folders already saved before the update. A missing grant after that
+  // update is a refusal, including when a previously saved grant has been taken back.
+  if (keptPref('outside-chat-grants-v1') === null) {
+    const save = db.prepare('INSERT OR IGNORE INTO prefs (key, value) VALUES (?, ?)');
+    db.exec('BEGIN');
+    try {
+      for (const { id, folder } of db.prepare('SELECT id, folder FROM conversations WHERE folder IS NOT NULL').iterate()) {
+        if (!path.isAbsolute(folder)) continue;
+        try {
+          if (realpathSync.native(folder) !== folder) continue;
+          const info = statSync(folder, { bigint: true });
+          if (info.isDirectory()) save.run('outside:' + id, JSON.stringify({ folder, identity: String(info.dev) + ':' + String(info.ino) }));
+        } catch (error) {
+          if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+        }
+      }
+      save.run('outside-chat-grants-v1', 'true');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   const allowed = new Map(), folderPreviews = new Map(), ALLOW_MS = 2 * 60000;
   // A chat's git repository folder (prefs repo:<chat>), set by the user when the repository P9's git card, gh and the
   // agent should use is not the chat's own folder. Checked like the chat folder at every use; null when unset or gone.
@@ -1973,8 +1996,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     }
     if (path.isAbsolute(conversation.folder ?? '')) {
       const grant = outsideOf(conversation.id);
-      if (!row(conversation.id) || (grant && grant.folder !== conversation.folder)) throw new Error('unsafe-path');
-      const target = await outsideCheck(conversation.folder, grant?.identity);
+      if (!grant || grant.folder !== conversation.folder) throw new Error('unsafe-path');
+      const target = await outsideCheck(conversation.folder, grant.identity);
       return { root: target.folder, workspace, wide: target.wide };
     }
     await folderCheck(conversation.folder ?? '');
@@ -4033,6 +4056,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       if (!release) return refused(503, lifecycle.refusal());
       let conversation = ID.test(id) && row(id);
       if (!conversation) { release(); return refused(404, 'unknown-conversation'); }
+      if (path.isAbsolute(conversation.folder ?? '') && !await startOf(conversation).catch(() => null)) {
+        release();
+        return { ...refused(409, 'folder-unavailable'), detail: 'Ask the user to select and approve this folder.' };
+      }
       if (archivedFor(id, body)) { release(); return refused(409, 'chat-archived'); }
       const agentAt = switchedAt(id); // the chat's agent as read here; a switch (api.switch) before this prompt claims the chat refuses it
       let images = body?.images ?? [];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rename, rm, symlink, realpath } from 'node:fs/promises';
+import { mkdir, rename, rm, symlink, realpath, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
@@ -132,4 +132,50 @@ test('chat folder: a phone can confirm for its own chat and cannot use a desktop
   assert.equal((await phone('/chat-folder', { path: folder, chat, token: picked.body.token })).status, 200);
   await no(make(server, folder, { replaces: chat }), 'desktop cannot use the phone grant');
   await yes(phone('/chat', { provider: 'claude', folder, replaces: chat }), 'the enrolled phone confirmed this exact folder');
+});
+
+
+test('chat safety: a stopped Bypass chat keeps its desktop link to an outside file', async (t) => {
+  const instance = await start(t);
+  const lead = await agent(t, instance, { mode: 'Bypass permissions' });
+  const [dir] = await folders(instance, 'link-target');
+  const file = path.join(dir, 'sample.txt');
+  await writeFile(file, 'example');
+  const query = new URLSearchParams({ path: file, source: lead.conversation });
+  assert.equal((await call(instance, '/files?' + query)).status, 200);
+  await call(instance, `/chat/${lead.conversation}/stop`, 'POST');
+  assert.equal((await call(instance, '/files?' + query)).status, 200);
+});
+
+test('chat safety: a legacy outside chat forks in exactly its saved folder', async (t) => {
+  const instance = await start(t);
+  const chat = await blank(instance);
+  const [outside] = await folders(instance, 'legacy');
+  const db = new DatabaseSync(ledgerPath(instance));
+  try {
+    db.prepare('UPDATE conversations SET folder = ? WHERE id = ?').run(outside, chat);
+    db.prepare('DELETE FROM prefs WHERE key = ?').run('outside-chat-grants-v1');
+  }
+  finally { db.close(); }
+  await stopChild(instance.child);
+  const upgraded = await restart(t, instance, 'upgrade');
+  const started = await turn(upgraded, chat);
+  assert.equal(started.end?.type, 'turn-end', JSON.stringify(started.sent.body));
+  const { body: { events } } = await call(upgraded, '/chat/events?after=0&only=' + chat);
+  const at = events.find((event) => event.data?.sessionUpdate === 'agent_message_chunk').cursor;
+  const fork = await call(upgraded, `/chat/${chat}/fork`, 'POST', { at });
+  assert.equal(fork.status, 201, JSON.stringify(fork.body));
+  assert.equal((await call(upgraded, `/chat/${fork.body.conversation}/folder`)).body.folder, outside);
+  await no(make(upgraded, outside), 'a new chat does not inherit someone else’s folder');
+});
+
+test('chat safety: a saved outside path without a grant cannot start an agent', async (t) => {
+  const instance = await start(t);
+  const chat = await blank(instance);
+  const [outside] = await folders(instance, 'unapproved');
+  const db = new DatabaseSync(ledgerPath(instance));
+  try { db.prepare('UPDATE conversations SET folder = ? WHERE id = ?').run(outside, chat); }
+  finally { db.close(); }
+  const result = await call(instance, `/chat/${chat}/prompt`, 'POST', { text: 'mode', mode: 'Manual' });
+  assert.equal(result.status, 409, JSON.stringify(result.body));
 });
