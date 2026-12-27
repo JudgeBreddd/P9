@@ -1847,7 +1847,8 @@ said (`apps/server/project-memory.mjs`, `project-pages.mjs`). No AI call is made
 
 P9 can copy in the chats Claude Code and Codex kept on this computer before it (`apps/server/old-chats.mjs`, `import-chats.mjs`),
 and take them out again. P9 looks for them once by itself and asks one question, on this computer or on a signed-in phone; nothing is
-copied before the yes. "Not now" is not asked again. Settings > General has the same button and "Remove imported chats". The routes
+copied before the yes. This version doesn't offer it: the question and the part of Settings stay away and the routes start nothing (`OFFERED` in `import-run.mjs`).
+What follows holds when it is offered. "Not now" is not asked again. Settings > General has the same button and "Remove imported chats". The routes
 (`GET` and `POST /import-chats`, `import-run.mjs`) take no path and no session from the caller, and one thing runs at a time. An import that P9's end cut
 short goes on after the next start, on the yes already given.
 

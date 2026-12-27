@@ -3,6 +3,8 @@
 // 'bringing' until an import is over, so one that P9's end cut short goes on when a window next asks) and import-last, what the
 // newest import did, for Settings.
 const WORK = ['find', 'bring', 'remove'];
+// Whether the windows offer the import at all. Off while nothing is learned from the chats, which the question's one yes covers too.
+export const OFFERED = process.env.P9_IMPORT === '1';
 
 export function createImportRun({ db, load, stopping, done, tell = () => {}, now = Date.now }) {
   const get = (key) => db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value;

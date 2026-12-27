@@ -1,11 +1,11 @@
 // The words of the import of the chats from before P9, for its question (import-ask.tsx) and Settings (settings-import.tsx).
 import { plural } from '../plural.mjs';
 
-export const foundText = ({ chats, from, projects }) => `P9 found ${plural(chats, 'chat')} from ${from.join(' and ')}${projects ? `, in ${plural(projects, 'project')}` : ''}. `
-  + `It copies ${chats === 1 ? 'it' : 'them'} in. Your originals aren't changed.`;
+export const foundText = ({ chats, from, projects }) => `P9 found ${plural(chats, 'chat')} from ${from.join(' and ')}${projects ? `, and ${plural(projects, 'project')}` : ''}. `
+  + `It copies ${chats === 1 ? 'it in and learns from it' : 'them in and learns from them'}, using a little of your plan. Your originals aren't changed.`;
 export const outsideText = (rows) => { const n = rows.reduce((all, row) => all + row.chats, 0); return `${plural(n, 'chat')} ${n === 1 ? 'is' : 'are'} from ${plural(rows.length, 'folder')} P9 can't open yet.`; };
 // What an import came to.
-export const broughtText = ({ chats = 0, failed = 0, projects = 0 }) => [chats ? `${plural(chats, 'chat')} brought in. Find ${chats === 1 ? 'it' : 'them'} in search${projects ? " or on their project's page" : ''}.` : !failed && 'No new chats to bring in.',
+export const broughtText = ({ chats = 0, failed = 0, projects = 0 }) => [chats ? `${plural(chats, 'chat')} brought in. Find ${chats === 1 ? 'it' : 'them'} in search${projects ? " or on their project's page" : ''}.` : !failed && 'Nothing new.',
   failed && `${plural(failed, 'chat')} could not be copied; try again in Settings > General.`].filter(Boolean).join(' ');
 export const STOPPED = 'P9 stopped answering. Settings > General shows whether your earlier chats came in.';
 export const FAILED = 'Your earlier chats were not brought in. Settings > General has the button to try again.';
