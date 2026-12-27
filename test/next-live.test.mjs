@@ -3382,7 +3382,7 @@ test('/next: New project\'s Choose a folder on the server fits the window with a
     const page = await browser.newPage({ viewport: { width, height } });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(({ LIST, HISTORY, ws, name, deep }) => {
-      // The window's picker says the agent is on the server, so the page's server folder walk picks (Unrestricted: the whole server).
+      // The desktop uses the server folder walk. Picks inside its workspace stay relative for project creation.
       window.p9 = { pickFolder: async () => ({ remote: true }),
         mission: async (kind, { path: at }) => kind !== 'folders' ? new Promise(() => {})
           : { status: 200, body: { workspace: ws, path: at || ws, parent: (at || ws).replace(/\/[^/]*$/, '') || '/', dirs: at === deep ? [] : [{ path: (at || ws) + '/' + name, name }] } },
@@ -3407,10 +3407,10 @@ test('/next: New project\'s Choose a folder on the server fits the window with a
     await dlg.getByRole('button', { name: 'Browse…' }).click();
     const pick = page.locator('[data-slot="remote-folders"]');
     await pick.getByText('Choose a folder on the server', { exact: true }).waitFor();
-    await pick.locator(`[data-fdir="${ws}/${name}"]`).dblclick();
-    await pick.locator(`[data-fdir="${deep}"]`).click();
+    await pick.locator(`[data-fdir="${name}"]`).dblclick();
+    await pick.locator(`[data-fdir="${name}/${name}"]`).click();
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map(a => a.finished)));
-    assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), 'Folder: ' + deep);
+    assert.equal(await pick.locator('[data-slot="folder-at"]').textContent(), `Folder: ${name}/${name}`);
     assert.deepEqual(await sticksOut(page, '[data-slot="remote-folders"]'), [], `nothing sticks out at ${width}`);
     for (const b of ['Up', 'Cancel', 'Select']) assert.ok(await pick.getByRole('button', { name: b, exact: true }).isVisible(), b);
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT folder-picker-long-${width} ` + (await page.screenshot()).toString('base64'));
@@ -5441,7 +5441,14 @@ test('live store: a new chat starts in the last mode picked, a loosened one only
 });
 
 test('live store: switching one chat to Bypass keeps the other chat’s mode and the provider default', async (t) => {
-  const A = 'chat-f1', P = 'chat-f2';
+  const A = 'chat-f1', P = 'chat-f2', key = 'p9-mode-default:twelfth';
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const kept = new Map([[key, 'Ask']]);
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: name => kept.get(name) ?? null, setItem: (name, value) => kept.set(name, String(value)) },
+  });
+  t.after(() => { if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete globalThis.localStorage; });
   const list = [{ id: A, provider: 'twelfth', title: 'Plain', folder: '/w', created: T0, used: T0 + 9500, state: 'idle' },
     { id: P, provider: 'twelfth', title: 'Profiled', folder: '/w', created: T0, used: T0 + 9000, state: 'idle', profile: { id: 'p', name: 'Careful', model: 'm' } }];
   const agents = [{ id: 'twelfth', name: 'Twelfth', first: 'Ask', modes: [{ name: 'Look', tier: 0 }, { name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }];
@@ -5457,7 +5464,7 @@ test('live store: switching one chat to Bypass keeps the other chat’s mode and
   assert.equal(mode(), 'Free');
   assert.equal(await store.sendMessage(A, 'Go'), null);
   assert.equal(sends(b).at(-1).mode, 'Free');
-  assert.equal(localStorage.getItem('p9-mode-default:twelfth'), null);
+  assert.equal(startMode('twelfth'), 'Ask', 'new chats still use the selected default');
   store.selectChat(P);
   await until(store, s => s.activeChatId === P && s.modelConfig.permission === 'Look');
   assert.equal(mode(), 'Look', 'the other chat keeps its own mode');
