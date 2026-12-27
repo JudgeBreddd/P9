@@ -485,8 +485,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                     : p.outside === "allowed" ? "Outside the workspace. Every chat in this project can work in it until you take it back."
                       : "Outside the workspace. You have not allowed it for this project's chats yet."}</span>
                   {p.outside !== "allowed" ? <Button type="button" variant="outline" size="xs" disabled={busy} className="pointer-coarse:h-11" onClick={() => void allow(p.work.folder!)}>Use this folder</Button>
-                    : taking ? <><Button type="button" variant="ghost" size="xs" className="pointer-coarse:h-11" onClick={() => setTaking(false)}>Cancel</Button>
-                      <Button type="button" variant="destructive" size="xs" className="pointer-coarse:h-11" onClick={() => void allow(null)}>Take it back</Button></>
+                    : taking ? <div className="flex gap-2"><Button type="button" variant="ghost" size="xs" className="pointer-coarse:h-11" onClick={() => setTaking(false)}>Cancel</Button>
+                      <Button type="button" variant="destructive" size="xs" className="pointer-coarse:h-11" onClick={() => void allow(null)}>Take it back</Button></div>
                       : <Button type="button" variant="outline" size="xs" disabled={busy} className="pointer-coarse:h-11" onClick={() => setTaking(true)}>Take it back…</Button>}
                 </div>
               )}
