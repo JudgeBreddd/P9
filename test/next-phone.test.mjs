@@ -1300,11 +1300,11 @@ test('a phone\'s /next opens a workspace path in a reply in the Files editor, an
     await mkdir(outside, { recursive: true }); await writeFile(path.join(outside, 'away.txt'), 'away\n');
     return setup(paths);
   } });
-  // Unrestricted mode, so the daemon finds the outside file at all.
+  // This chat runs in Bypass, so the daemon can classify the outside link for the phone.
   assert.equal((await server.desk('/agent-lock', 'POST', { on: false })).status, 200);
   assert.equal((await server.desk('/file-protection', 'POST', { on: false })).status, 200);
   const away = path.join(outside, 'away.txt');
-  const created = await server.desk('/chat', 'POST', { provider: 'claude' });
+  const created = await server.desk('/chat', 'POST', { provider: 'claude', mode: 'Bypass permissions' });
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'see `notes/plan.txt`, `notes/sub`, `notes/doc.pdf` and `' + away + '`' })).status, 202);
   const { browser, device, session } = await signedIn(t, server, 'next-paths');
   const { page } = device;
