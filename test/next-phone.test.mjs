@@ -1358,7 +1358,7 @@ test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with t
   const project = (await server.desk('/projects', 'POST', { name: 'Shop', work: { kind: 'new', parent: '', name: 'shop' } })).body.project.id;
   assert.equal((await server.desk('/projects/' + project + '/sprints', 'POST', { title: 'Ship' })).status, 201);
   // A chat of the project whose agent pins a card (the fake agent answers "mcp" with its MCP entry).
-  const chat = (await server.desk('/chat', 'POST', { provider: 'claude', project })).body.conversation;
+  const chat = (await server.desk('/chat', 'POST', { provider: 'claude', project, mode: 'Auto' })).body.conversation;
   assert.equal((await server.desk('/chat/' + chat + '/prompt', 'POST', { text: 'mcp' })).status, 202);
   let entry;
   for (let after = 0, i = 0; !entry && i < 40; i++) {
@@ -1369,7 +1369,8 @@ test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with t
   const client = new Client({ name: 'p9-test', version: '1' });
   await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
   t.after(() => client.close());
-  await client.callTool({ name: 'pin_card', arguments: { id: 'todo', kind: 'checklist', text: '- [ ] pack the boxes' } });
+  const pinned = await client.callTool({ name: 'pin_card', arguments: { id: 'todo', kind: 'checklist', text: '- [ ] pack the boxes' } });
+  assert.notEqual(pinned.isError, true, pinned.content[0]?.text);
   const { device, session } = await signedIn(t, server, 'next-sheets');
   const { page } = device;
   const errors = [];
@@ -1406,8 +1407,9 @@ test('a phone\'s /next folds the pinned cards, shows a project\'s sprints with t
   await where.click();
   const dialog = page.locator('[data-slot="remote-folders"]');
   await dialog.getByText('Start chat in', { exact: true }).waitFor({ timeout: 10000 });
-  // Not Unrestricted: the walk stays in the workspace and says why.
-  await dialog.getByText('Only the workspace is shown because', { exact: false }).waitFor({ timeout: 10000 });
+  // An empty Manual chat starts its picker in the workspace and can browse its parent.
+  await dialog.getByText('Start in: Workspace', { exact: true }).waitFor({ timeout: 10000 });
+  assert.ok(await dialog.getByRole('button', { name: 'Up', exact: true }).isEnabled());
   await dialog.locator('[data-fdir="site"]').click();
   await shot(page, 'phone-next-start-chat-in');
   await dialog.getByRole('button', { name: 'Select', exact: true }).click();

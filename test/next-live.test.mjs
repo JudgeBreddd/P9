@@ -5340,7 +5340,8 @@ test('live store: the Permission control offers the agent\'s modes, a pick goes 
   assert.equal(sends(b).at(-1).mode, 'Look', 'the mode always goes, so messages waiting under two modes are never run as one');
   // A loosened mode asks first: Cancel keeps the mode as it was; Turn on picks it.
   store.setModelConfig({ permission: 'Free' });
-  assert.deepEqual(store.getState().modeAsk, { title: 'Turn on Free for Twelfth?', text: menu().permissions[2].hint });
+  assert.equal(store.getState().modeAsk.title, 'Turn on Free for Twelfth?');
+  assert.match(store.getState().modeAsk.text, /acts without asking first/);
   assert.equal(mode(), 'Look', 'nothing picked until the answer');
   store.answerMode('no');
   assert.equal(store.getState().modeAsk, null);

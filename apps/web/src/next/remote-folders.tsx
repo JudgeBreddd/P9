@@ -1,10 +1,5 @@
-// The server folder picker on /next: the old screen's pickRemoteFolder, the same walk and words.
-// A path bar (type or paste, Enter goes there), Up, breadcrumbs, the folder list (a click selects, a double click or Enter
-// opens), Select and Cancel. In Unrestricted mode it walks the whole server ('folders'); with either switch on, or a server
-// P9 older than that route, it walks the workspace ('list') and says why it stops at the workspace's top. The daemon checks
-// the folder again where it is used. Opened by Send to remote's pick-folder (next/move.tsx), and by an empty chat's folder
-// button and New project's folder picks when the window's own picker says the agent is on the server, or on a phone, which
-// has no picker of its own (live-store pickDir, NextApp).
+// The server's folder walk lists directories. An older daemon can fall back to the workspace list.
+// When the picker changes a chat root, the daemon previews and confirms the selected folder before use.
 import * as React from "react"
 import { ArrowUpIcon, FolderIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -22,6 +17,8 @@ export type FolderPick = { ask: FolderAsk; authorize?: FolderAuthorize; workspac
 
 type View = { at: string; up: string | null; dirs: [string, string][] | null; picked: string | null; bar: string; why: string; drawn: boolean }
 const EMPTY: View = { at: "", up: null, dirs: null, picked: null, bar: "", why: "", drawn: false }
+const windowsPath = /^(?:[a-z]:[/\\]|\\\\)/i
+
 
 export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   // whole: null until the first answer, true for the whole server (full paths), false for the workspace walk (paths
@@ -34,13 +31,18 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
   const whole = !!w.current.whole
   const asWorkspace = (path: string) => {
     if (!pick?.workspaceRelative || !w.current.whole || !w.current.ws) return path
-    const ws = w.current.ws.replace(/[/\\]+$/, "")
-    if (path === w.current.ws) return ""
-    return path.startsWith(ws + "/") || path.startsWith(ws + "\\") ? path.slice(ws.length + 1).replaceAll("\\", "/") : path
+    const windows = windowsPath.test(w.current.ws)
+    const slash = (name: string) => windows ? name.replaceAll("\\", "/") : name
+    const at = slash(path), ws = slash(w.current.ws).replace(/\/$/, "")
+    if (at === ws || at === ws + "/") return ""
+    return at.startsWith(ws + "/") ? at.slice(ws.length + 1) : path
   }
   const label = (f: string) => w.current.whole ? f : f ? "Workspace/" + f : "Workspace"
-  // A relative path typed in whole-server mode is taken from the folder shown.
-  const typed = () => { const t = v.bar.trim().replace(/(.)\/+$/, "$1"); return whole && t && !t.startsWith("/") ? (v.at === "/" ? "" : v.at) + "/" + t : t.replace(/^\.\/?/, "") }
+  const typed = () => {
+    const t = v.bar.trim()
+    if (!whole || !t || t.startsWith("/") || windowsPath.test(t)) return whole ? t : t.replace(/^\.\/?/, "")
+    return v.at.replace(/[/\\]+$/, "") + "/" + t
+  }
   const chosen = () => { const t = typed(), f = v.picked ?? (t && t !== v.at ? t : v.at); return whole && f === w.current.ws ? "" : f } // the workspace stays ""
 
   const go = async (to: string) => {
@@ -57,7 +59,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
       W.whole = false; W.limit = r?.body?.error === "unrestricted-only" ? FOLDER_WHY.locked : FOLDER_WHY.old; to = ""
     }
     // A full path cannot be listed in the workspace walk: say why; Select still sends it and the daemon decides.
-    if (to.startsWith("/")) return say(W.limit)
+    if (to.startsWith("/") || windowsPath.test(to)) return say(W.limit)
     const r = await pick.ask("list", to).catch(() => null)
     if (mine !== W.shown) return
     if (r?.status === 200) return draw(to, to ? to.split("/").slice(0, -1).join("/") : null, (r.body?.entries ?? []).filter((e) => e.dir).map((e) => e.name).sort().map((n) => [(to ? to + "/" : "") + n, n]))
@@ -77,7 +79,7 @@ export default function RemoteFolders({ pick }: { pick: FolderPick | null }) {
 
   // ponytail: breadcrumbs split on "/", so a Windows server gets one crumb; the bar and Up still work there.
   const parts = v.at.split("/").filter(Boolean)
-  const crumbs: [string, string][] = [whole ? ["/", "/"] : ["", "Workspace"], ...parts.map((p, i) => [(whole ? "/" : "") + parts.slice(0, i + 1).join("/"), p] as [string, string])]
+  const crumbs: [string, string][] = windowsPath.test(v.at) ? [[v.at, v.at]] : [whole ? ["/", "/"] : ["", "Workspace"], ...parts.map((p, i) => [(whole ? "/" : "") + parts.slice(0, i + 1).join("/"), p] as [string, string])]
   const f = chosen()
   const select = async () => {
     if (!pick || busy) return
