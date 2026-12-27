@@ -148,11 +148,6 @@ test('Phase 10: auth state machine and threat model surface 12 with real passkey
   assert.equal((await server.remote('/files?path=note.txt', { session: sessionA, headers: { origin: 'https://evil.example' } })).status, 403);
   // P9's own frame is answered as the device; a cross-site one goes to the login page, and the session goes on.
   const framed = (site, route = '/frame/') => server.remote(route, { session: sessionA, headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': site } });
-  assert.equal((await framed('same-origin')).status, 200);
-  for (const route of ['/frame/', '/chat']) {
-    const foreign = await framed('cross-site', route);
-    assert.deepEqual([foreign.status, foreign.headers.location, foreign.headers['set-cookie']], [302, '/login', undefined], route);
-  }
   // Near its end, a session is renewed by the page's own request, never by a frame's.
   const db = new DatabaseSync(ledgerPath(server), { timeout: 5000 });
   t.after(() => { if (db.isOpen) db.close(); });
@@ -164,7 +159,7 @@ test('Phase 10: auth state machine and threat model surface 12 with real passkey
     // The same address in other spellings, with no Sec-Fetch headers.
     ...[['/frame/', 200], ['/%66rame/', 200], ['/frame/..%2fchat', 400], ['/frame%2fx', 404], ['/frame%2f..%2fchat', 404], ['/fram%65%2f%ff', 404], ['/%66%72%61%6d%65%2f%ff', 404]].map(([route, code]) => [route, () => plain(route), code])]) {
     const answer = await ask();
-    assert.deepEqual([answer.status, answer.headers['set-cookie'], ends() === aged], [status, undefined, true], name);
+    assert.deepEqual([answer.status, answer.headers.location, answer.headers['set-cookie'], ends() === aged], [status, status === 302 ? '/login' : undefined, undefined, true], name);
   }
   const own = await server.remote('/health', { session: sessionA });
   assert.equal(own.status, 200); assert.match(String(own.headers['set-cookie']), /^p9s=/); assert.notEqual(ends(), aged);
