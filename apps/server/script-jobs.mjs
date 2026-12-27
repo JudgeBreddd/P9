@@ -42,6 +42,10 @@ export function createScriptJobs({ chat, macros, schedules }) {
   const refusal = (st, macro, trusted) => (chat.loose() ? null : !st.approved ? 'not-approved'
     : macro.rev === st.rev || (trusted && macro.by === 'user') ? null : 'macro-changed');
 
+  // The values were given for the inputs the macro asked for then: renamed or in another order, each would go to the wrong one.
+  const asks = (args) => JSON.stringify((args ?? []).map((a) => a.label ?? a));
+  const misfit = (st, macro) => !!inputsError(macro, st.inputs) || asks(macro.args) !== asks(st.was.args);
+
   async function find(project, id, rev) {
     const listed = await macros.list(project);
     if (listed.error) return refuse(listed.error);
@@ -62,7 +66,7 @@ export function createScriptJobs({ chat, macros, schedules }) {
     if (macro.kind !== 'command') return no('prompt-macro', { ...st.was, id: macro.id });
     const wrong = refusal(st, macro, macro.trusted);
     if (wrong) return no(wrong, macro);
-    if (inputsError(macro, st.inputs)) return no('inputs', macro);
+    if (misfit(st, macro)) return no('inputs', macro);
     // Asked again where the run is claimed, with nothing awaited after: the job as it was when it came due, and the approval.
     const check = ({ trusted }) => {
       const now = schedules().row(row.id);
@@ -134,7 +138,7 @@ export function createScriptJobs({ chat, macros, schedules }) {
       if (!row?.script) return refuse('schedule-not-found');
       if (!macros) return refuse('macros-unavailable');
       const st = JSON.parse(row.script), macro = await find(st.project, st.macro, st.rev);
-      const ask = macro.error ?? (macro.kind !== 'command' ? 'prompt-macro' : refusal(st, macro, macro.trusted) ?? (inputsError(macro, st.inputs) ? 'inputs' : null));
+      const ask = macro.error ?? (macro.kind !== 'command' ? 'prompt-macro' : refusal(st, macro, macro.trusted) ?? (misfit(st, macro) ? 'inputs' : null));
       return { runs: macros.jobs.runs(id), was: st.was, now: macro.error || macro.kind !== 'command' ? null : { ...kept(macro), rev: macro.rev }, ...(ask && { ask, words: WORDS[ask] ?? ask }) };
     },
     stop: async (id) => {

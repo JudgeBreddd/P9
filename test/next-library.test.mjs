@@ -291,7 +291,7 @@ const scripted = () => {
     { id: GOING, text: 'Long soak', paused: false, nextRun: soon(7), everyMinutes: 60, script: script(WATER), last: ran(0, { state: 'running', why: null, code: null, ended: null, tail: null }) });
   w.detail = {
     [NIGHTLY]: { runs: [bad, ran(1), ran(2, { state: 'skipped', why: 'still-running', tail: null }), ran(3, { due: Date.now() - 4 * 86400_000 })], was: { name: 'Count the beds', command: 'python3 count.py' }, now: { name: 'Count the beds', command: 'python3 count.py', rev: 'r1' } },
-    [EDITED]: { runs: [ran(1)], was: { name: 'Tidy', command: 'cd shed\nls\necho done' }, now: { name: 'Tidy', command: 'cd shed\nbash $HOME/bin/tidy.sh\necho done', rev: 'r2' }, ask: 'macro-changed', words: 'macro changed. Review it to resume.' },
+    [EDITED]: { runs: [ran(1)], was: { name: 'Tidy', command: 'cd shed\nls\necho done', args: ['Folder', 'Keep'] }, now: { name: 'Tidy', command: 'cd shed\nbash $HOME/bin/tidy.sh # \u202eko\necho done', args: ['Folder', 'Keep'], rev: 'r2' }, ask: 'macro-changed', words: 'macro changed. Review it to resume.' },
     [GOING]: { runs: [w.jobs.at(-1).last], was: { name: 'Long soak', command: 'soak' }, now: { name: 'Long soak', command: 'soak', rev: 'r1' } } };
   return w;
 };
@@ -335,10 +335,11 @@ for (const phone of [false, true]) test(`/next Library: a macro job shows its ru
   await press(page.getByRole('button', { name: 'Review: Tidy the shed', exact: true }));
   const okay = lib.locator('[data-slot="job-okay"]'); await okay.waitFor();
   assert.equal(await opened.getByText(/^Its macro was changed/).count(), 1, 'the opened row says it once');
-  assert.deepEqual(await okay.locator('[data-line]').evaluateAll((all) => all.map((x) => x.textContent)), ['  cd shed', '− ls', '+ bash $HOME/bin/tidy.sh', '  echo done']);
+  assert.deepEqual(await okay.locator('[data-line]').evaluateAll((all) => all.map((x) => x.textContent)), ['  cd shed', '− ls', '+ bash $HOME/bin/tidy.sh # \\u{202e}ko', '  echo done', '   ', '  Asks for: Folder; Keep']);
+  assert.deepEqual(await okay.locator('[data-slot="job-with"] > span').allTextContents(), ['Folder: /w', 'Keep: a week', 'Stops after 60 min']);
   await okay.locator('[data-slot="outside-files"]').getByText(/\$HOME\/bin\/tidy\.sh/).waitFor();
   await okay.scrollIntoViewIfNeeded(); await o.fits(); await o.shot('review'); w.asked.length = 0;
-  w.detail[EDITED] = { ...w.detail[EDITED], was: { name: 'Tidy', command: 'cd shed\nbash $HOME/bin/tidy.sh\necho done' }, ask: undefined };
+  w.detail[EDITED] = { ...w.detail[EDITED], was: w.detail[EDITED].now, ask: undefined };
   assert.equal(await opened.getByText(/^Macro changed/).count(), 0, 'the opened row says it twice');
   await press(okay.getByRole('button', { name: 'Approve and resume' })); await okay.waitFor({ state: 'detached' });
   assert.deepEqual(w.asked[0], ['POST', '/jobs', { id: EDITED, paused: false, script: { project: GARDEN, macro: ASKS, rev: 'r2', inputs: ['/w', 'a week'], minutes: 60 } }]);
@@ -372,10 +373,10 @@ for (const phone of [false, true]) test(`/next Library: a command macro is put o
   const { at, ...rest } = saved(); assert.ok(Date.parse(at) > Date.now()); assert.deepEqual(rest, { every: 45, script: { project: SHOP, macro: DAMAGED, rev: 'r1', minutes: 60 } });
 
   // Edit keeps its kind and its time, and says when the script is not the one approved; saving approves it and sets it going.
-  w.macros[GARDEN].find((m) => m.id === ASKS).rev = 'r2';
+  Object.assign(w.macros[GARDEN].find((m) => m.id === ASKS), { rev: 'r2', command: 'ls # \u202eko' });
   if (phone) await press(row('Tidy the shed').getByRole('button').first());
   await press(page.locator('button:visible[aria-label="Edit: Tidy the shed"]'));
-  await form.getByText(/Not the script you last approved/).waitFor(); assert.equal(await form.getByRole('button', { name: 'Send a prompt' }).count(), 0);
+  await form.getByText(/Not the script you last approved/).waitFor(); await form.getByText('ls # \\u{202e}ko', { exact: true }).waitFor(); assert.equal(await form.getByRole('button', { name: 'Send a prompt' }).count(), 0);
   assert.equal(await form.locator('input[name="i0"]').inputValue(), '/w'); await press(form.getByRole('button', { name: 'Save and resume' })); await form.waitFor({ state: 'detached' });
   assert.deepEqual(saved(), { id: EDITED, every: 90, paused: false, script: { project: GARDEN, macro: ASKS, rev: 'r2', inputs: ['/w', 'a week'], minutes: 60 } });
 

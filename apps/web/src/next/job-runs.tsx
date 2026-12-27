@@ -2,7 +2,7 @@
 // macro is not the one that was approved, what changed and the button to approve it. While the row is open they are read from GET /jobs/:id/runs.
 import * as React from "react"
 import { Button } from "@/components/ui/button"
-import { LIVE, changedLines, helpText, tookFor, upper, waits, wentHow, when } from "../schedule-rules.mjs"
+import { LIVE, changedLines, helpText, named, seen, tookFor, upper, waits, wentHow, when } from "../schedule-rules.mjs"
 import { OutsideNote, type Job, type Run } from "./jobs"
 
 type Answer = { status?: number; body?: any }
@@ -35,15 +35,19 @@ export function JobRuns({ job, off, read, save, startChat }: { job: Job & { scri
       <div role="group" aria-label="What changed" data-slot="job-okay" className="flex flex-col gap-2 rounded-md border border-border p-2">
         <span className="text-foreground">{ask === "not-approved" ? "An agent set this up in Unrestricted mode, so you have not approved it yet." : "Its macro was changed after you approved it, so it does not run."}
           {changed ? " Lines with − were in the script before; lines with + are in it now." : ask === "macro-changed" ? " The script is the same; its name or another setting changed." : ""}</span>
-        {was.name !== now.name && <span className="text-muted-foreground wrap-anywhere">Named {now.name}; before, {was.name}.</span>}
+        {was.name !== now.name && <span className="text-muted-foreground wrap-anywhere">Named {seen(now.name)}; before, {seen(was.name)}.</span>}
         <pre tabIndex={0} aria-label="The script, with what changed" className={PRE}>{lines!.map(([k, l]: string[], i: number) => (
-          <span key={i} data-line={k} className={"block " + (k === "-" ? "bg-destructive/15" : k === "+" ? "bg-ring/15" : "")}>{changed ? (k === "-" ? "− " : k + " ") : ""}{l || " "}</span>
+          <span key={i} data-line={k} className={"block " + (k === "-" ? "bg-destructive/15" : k === "+" ? "bg-ring/15" : "")}>{changed ? (k === "-" ? "− " : k + " ") : ""}{seen(l) || " "}</span>
         ))}</pre>
         <OutsideNote command={now.command} />
+        <span data-slot="job-with" className="flex flex-col text-muted-foreground wrap-anywhere">
+          {named(now.args, inputs).map((l: string, i: number) => <span key={i}>{l}</span>)}
+          <span>Stops after {minutes} min</span>
+        </span>
         <Button type="button" size="sm" className="self-start max-sm:h-9" disabled={off}
           onClick={() => save({ id: job.id, paused: false, script: { project, macro, rev: now.rev, ...(inputs?.length && { inputs }), minutes } })}>{!job.paused ? "Approve this script" : late ? "Approve and run now" : "Approve and resume"}</Button>
       </div>
-    ) : <pre tabIndex={0} aria-label="The script it runs" className={PRE}>{(now ?? was).command}</pre>}
+    ) : <pre tabIndex={0} aria-label="The script it runs" className={PRE}>{seen((now ?? was).command)}</pre>}
     {ask && !okay && !job.fail && <span className="text-destructive wrap-anywhere">{upper(got.words)}</span>}
     <span className="font-medium text-foreground">Runs</span>
     {!got.runs.length && <span className="text-muted-foreground">None yet.</span>}

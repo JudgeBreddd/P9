@@ -52,11 +52,18 @@ export function jobBody({ x, text = '', at, every, minutes = '', clock, start = 
     : every === EVERY && (!Number.isInteger(n) || n < 1 || n > EVERY_MAX) ? `Every: whole minutes, 1 to ${EVERY_MAX}.`
     : !same && (!at || !(t > Date.now())) ? 'Pick a time still to come.' : null;
   if (no || late) return { no: no || late };
+  // A once macro job stays listed after it ran, paused: given a new time, it is to run again.
+  const again = waits(x) || (x?.last && x.paused && !x.everyMinutes && !x.clock && Date.parse(x.nextRun) <= Date.now() && (!same || n || every === CLOCK));
   const st = Object.fromEntries(Object.entries(start).filter(([, v]) => v));
   const times = every === CLOCK ? { clock } : { ...(x?.clock && { clock: null }), ...(!same && { at: t.toISOString() }), ...(n ? { every: n } : x && { every: null }) };
-  return { job: { ...(x && { id: x.id }), ...times, ...(script ? { ...(waits(x) && { paused: false }),
+  return { job: { ...(x && { id: x.id }), ...times, ...(script ? { ...(again && { paused: false }),
     script: { project: script.project, macro: script.macro.id, rev: script.macro.rev, ...(script.macro.args?.length && { inputs: script.inputs.slice(0, script.macro.args.length) }), minutes: stop } } : { text, start: st }) } };
 }
+// Text as an approval shows it: a character that is not seen, or that reorders the line it is in, shows as its code (an
+// agent's own question does the same, macro-tools.mjs). U+FE0F stays: it only makes the emoji before it a coloured one.
+export const seen = (t) => t.replace(/(?![\t\n\ufe0f])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+// A macro's inputs, each with the name of what it is for. args: the macro's own list.
+export const named = (args, inputs) => (inputs ?? []).map((v, i) => { const a = args?.[i]; return seen(`${a?.label ?? a ?? 'Input ' + (i + 1)}: ${v}`); });
 // What a macro runs, as text to compare: its command, and what it asks for. lines: each with '-' (only before), '+' (only now) or ' '.
 const whole = (m) => m.command + (m.args?.length ? '\n\nAsks for: ' + m.args.map((a) => a.label ? `${a.label} (${a.choices.join(', ')})` : a).join('; ') : '');
 /** ponytail: one changed block, from the first line that differs to the last, not a line-by-line match. */
@@ -70,7 +77,7 @@ export function changedLines(was, now) {
 export const LIVE = ['starting', 'running', 'ending'];
 const WENT = { time: 'Stopped at its time limit', lost: 'Lost track of it', launch: 'Could not start', stop: 'Stopped by you',
   'macro-changed': 'Did not run: its macro was changed', 'not-approved': 'Did not run: not approved yet', 'unknown-macro': 'Did not run: its macro was gone', inputs: 'Did not run: it asks for other inputs' };
-export const wentHow = (r) => LIVE.includes(r.state) ? 'Running' : r.state === 'exited' ? 'Passed' : r.state === 'skipped' ? 'Skipped: the run before was still going'
+export const wentHow = (r) => LIVE.includes(r.state) ? 'Running' : r.state === 'exited' ? 'Passed' : r.state === 'skipped' ? `Skipped${r.code > 1 ? ` ${r.code} times` : ''}: the run before was still going`
   : r.why === 'exit' ? `Failed: exit code ${r.code}` : WENT[r.why] ?? 'Did not run';
 // Whether a run went wrong by itself, and whether the runs list says all of a job's failure (script-jobs.mjs's keys).
 export const wentBad = (r) => ![...LIVE, 'exited', 'skipped'].includes(r.state) && r.why !== 'stop';

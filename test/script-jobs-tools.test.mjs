@@ -8,6 +8,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { projectRoutes } from '../apps/desktop/project-routes.mjs';
 import { outsideFiles } from '../packages/protocol/index.mjs';
+import { jobBody, named, seen, wentHow } from '../apps/web/src/schedule-rules.mjs';
 import { start, call, pause, until, agent } from './delegate-helpers.mjs';
 
 const soon = (s) => new Date(Date.now() + s * 1000).toISOString();
@@ -26,9 +27,20 @@ const jobs = async (instance) => (await call(instance, '/jobs')).body.jobs;
 
 test('the files a macro names outside itself', () => {
   assert.deepEqual(outsideFiles('#!/usr/bin/env bash\nset -e\nbash ~/p9/thing.sh\n./go && $HOME/bin/x; /usr/bin/rsync a b'), ['./go', '$HOME/bin/x', '~/p9/thing.sh']);
+  assert.deepEqual(outsideFiles('/usr/local/bin/backup'), ['/usr/local/bin/backup']);
   assert.deepEqual(outsideFiles('python3 -u tools/run "a b"'), ['tools/run']);
   assert.deepEqual(outsideFiles('#!/usr/bin/env python3\nimport os\nos.system("deploy.sh")'), ['deploy.sh']);
   for (const none of ['echo hi', 'pnpm test && git push', 'curl https://example.com/a.js', 'python3 -c "print(1)"', '# bash x.sh\ndate > /dev/null', undefined]) assert.deepEqual(outsideFiles(none), [], String(none));
+});
+
+test('what the Library says of a job: hidden characters as codes, inputs by name, skipped times counted; a finished once job given a time runs', () => {
+  assert.equal(seen('a\u202eb\u200bc\u3164\r\n\té 日本 ⚠️'), 'a\\u{202e}b\\u{200b}c\\u{3164}\\u{d}\n\té 日本 ⚠️');
+  assert.deepEqual(named(['Folder', { label: 'Keep', choices: ['x'] }], ['/w\u202e', 'x']), ['Folder: /w\\u{202e}', 'Keep: x']);
+  assert.deepEqual([null, 1, 3].map((code) => wentHow({ state: 'skipped', code })), ['Skipped: the run before was still going', 'Skipped: the run before was still going', 'Skipped 3 times: the run before was still going']);
+  const x = { id: 'j', paused: true, nextRun: soon(-3600), last: { state: 'exited' }, script: {} }, script = { project: 'p', macro: { id: 'm', rev: 'r' }, inputs: [], minutes: '60' };
+  const body = (job, more) => jobBody({ x: job, at: soon(86400), every: 0, script, ...more }).job;
+  assert.equal(body(x).paused, false);
+  assert.equal(body({ ...x, nextRun: soon(3600), last: null }).paused, undefined, 'one the user paused before its time stays paused');
 });
 
 test('a macro job over the routes: saved with a clock time, refused when it does not match, told once when it fails, removed', { timeout: 120000 }, async (t) => {
@@ -94,7 +106,7 @@ test('schedule_macro asks with the whole macro, its times and folder; every chan
   const no = await asked(args, 'reject');
   assert.equal(no.out.error, 'not-allowed');
   assert.match(no.title, /^P9 macros: run on a schedule "Backup" from the project "Site"\nWhen: at 06:00 \([^)]+\) on Monday, Friday, next .+\nIn the folder: "[^"]+\/site", with no chat open and without asking again\nStopped after: 5 minutes\nRuns files outside this macro, which can change without P9 asking you: "~\/p9\/thing\.sh"\nCommand: /);
-  assert.ok(no.title.includes('Command: ' + JSON.stringify(m.command) + '\nWith the inputs: "a \\"b\\""'), no.title);
+  assert.ok(no.title.includes('Command: ' + JSON.stringify(m.command) + '\nWith the inputs: "Where" "a \\"b\\""'), no.title);
   assert.deepEqual(await jobs(instance), []);
   const yes = (await asked(args, 'allow')).out;
   assert.deepEqual([yes.action, yes.script?.approved, yes.script?.by, yes.script?.byTitle !== undefined], ['scheduled', true, conversation, true], JSON.stringify(yes));
@@ -112,6 +124,11 @@ test('schedule_macro asks with the whole macro, its times and folder; every chan
   assert.match(slower.title, /\nWhen: every 90 minutes, next /);
   assert.deepEqual([slower.out.everyMinutes, slower.out.paused, slower.out.script.inputs, slower.out.script.minutes], [90, false, ['a "b"'], 5], JSON.stringify(slower.out));
   // The user changes it while the agent's ask waits: that yes was for something else.
+  // A once job resumed after its time runs at once, and the question says so.
+  const gone = (await asked({ macro: m.id, at: soon(3600), inputs: ['x'] }, 'allow')).out.id;
+  assert.equal((await call(instance, '/jobs', 'POST', { id: gone, paused: true, at: soon(-60) })).status, 200);
+  assert.match((await asked({ id: gone }, 'reject')).title, /\nWhen: once, as soon as you allow it\n/);
+  await tool('remove_schedule', { id: gone });
   const crossed = await asked({ id, minutes: 9 }, 'allow', () => call(instance, '/jobs', 'POST', { id, every: 30 }));
   assert.equal(crossed.out.error, 'changed-since-allowed', JSON.stringify(crossed.out));
   assert.deepEqual([(await jobs(instance))[0].everyMinutes, (await jobs(instance))[0].script.minutes], [30, 5]);

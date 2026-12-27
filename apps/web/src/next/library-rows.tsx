@@ -5,7 +5,7 @@ import * as React from "react"
 import { ChevronRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { LIVE, plan, upper, waits, wentHow, when, wentBad, runsSay } from "../schedule-rules.mjs"
+import { LIVE, plan, seen, upper, waits, wentHow, when, wentBad, runsSay } from "../schedule-rules.mjs"
 import { JobRuns } from "./job-runs"
 import JobForm, { type Job, type JobStore } from "./jobs"
 import type { Macro, MacroProject } from "./macro-form"
@@ -277,7 +277,7 @@ const Row = React.memo(function Row({ x, at, many, down }: { x: Item; at: React.
             save={(b) => void act({ label: "Approve", fail: "Not approved", go: () => x.machine.store!.jobs(b) })} />
           : body(x) && <pre tabIndex={0} className="max-h-72 overflow-auto font-mono whitespace-pre-wrap text-foreground wrap-anywhere">{body(x)}</pre>}
           <span className="text-muted-foreground wrap-anywhere">{x.kind === "macro" ? [x.raw.kind === "prompt" ? "Prompt" : "Command", x.raw.key, x.raw.url, x.raw.args?.length && `asks for ${x.raw.args.length} ${x.raw.args.length === 1 ? "input" : "inputs"}`, x.last && "run last"].filter(Boolean).join(" · ")
-            : x.kind === "job" && x.raw.script ? [x.line, x.raw.script.inputs?.length && "inputs: " + x.raw.script.inputs.join(", "), `stops after ${x.raw.script.minutes} min`].filter(Boolean).join(" · ")
+            : x.kind === "job" && x.raw.script ? [x.line, x.raw.script.inputs?.length && "inputs: " + seen(x.raw.script.inputs.join(", ")), `stops after ${x.raw.script.minutes} min`].filter(Boolean).join(" · ")
             : x.kind === "job" && x.raw.start ? [x.line, x.raw.start.provider, x.raw.start.model, x.raw.start.effort, x.raw.start.mode].filter(Boolean).join(" · ")
             : x.kind === "prompt" ? x.line : x.kind === "skill" ? (x.raw.on ? "On" : "Off") + " for " + x.scope : ""}</span>
           <span className="-ml-2 flex flex-wrap gap-1 @xl:hidden">{all.filter((a) => !a.main).map((a) => button(a, ""))}</span>

@@ -2603,8 +2603,10 @@ stop; what differs is below (`apps/server/script-jobs.mjs`).
   the text of the entry whose `rev` was checked; the check is made once more at the claim, with nothing awaited after it.
   A macro that no longer matches does not run: the job pauses and says so on every screen. The one other entry that may
   run is one the user saved in P9 since (`trusted` and `by: user`): that save is the approval, and the job then keeps
-  that one. A hand edit of the macros file, or a macro an agent added, is neither.
-- **Approving a change.** The job's row in the Library shows the script as it was beside the script as it is, and the approval names
+  that one. A hand edit of the macros file, or a macro an agent added, is neither. When a macro asks for other inputs than the
+  job's were given for (another number, name or order), the job pauses until the user fills them in again, whoever changed it.
+- **Approving a change.** The job's row in the Library shows the script as it was beside the script as it is, with the inputs
+  and the time limit; a character that is not seen or that reorders its line shows as its code (`\u{202e}`). The approval names
   the `rev` that was shown; one changed again meanwhile is refused (`macro-changed`). It goes through `POST /jobs`, on
   the desktop's own sign-in or a paired phone's session, CSRF and op ledger. No agent tool reaches that route, and no
   tool gives this approval: an agent's `schedule_macro` asks the user in its chat, with the macro as it is then.
@@ -2625,7 +2627,8 @@ stop; what differs is below (`apps/server/script-jobs.mjs`).
   terminal and nothing on its standard input, so `sudo` and the like fail instead of waiting for a password. It gets the
   allow-listed environment, with none of P9's keys. It is stopped, with everything still in its process group, at its time limit (60
   minutes unless set, at most 24 hours) or by Stop; what it left running in that group is ended when it ends. A program
-  that starts its own session leaves the group and is not. It counts toward the same limit on macros running at once.
+  that starts its own session leaves the group and is not. A stopped run counts as
+  ended only once its command is gone (it gets 5 seconds, then it is killed), so the next never works beside it. It counts toward the same limit on macros running at once.
 - **What is kept.** The newest 20 runs of each job, in P9's database: when, how it ended, the command and the last 4,000 characters of
   output. Output can hold secrets: it is shown to the user, on the desktop and a paired phone (`GET /jobs/:id/runs`), never to an agent
   tool. A failure notice carries the job's name and the reason, not the output. "Start a chat with the output" puts the

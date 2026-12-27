@@ -17,6 +17,7 @@ import { canonKey } from "../../../../packages/protocol/index.mjs"
 import { ICONS, SWITCHES, argsText, FORM_WHY, macroWhy, macroFields, TEXT_MAX, tooLong } from "../macro-rules.mjs"
 import { say } from "./say"
 import { RUN_LABEL } from "../macro-words.mjs"
+import { seen } from "../schedule-rules.mjs"
 import { onMac } from "./keys.mjs"
 
 export type Macro = { id: string; rev: string; name: string; kind: "command" | "prompt"; command?: string; text?: string; icon?: string; key?: string; url?: string; args?: unknown[]; settle?: boolean; openPreview?: boolean }
@@ -212,11 +213,11 @@ export function MacroOutput({ out, phone, close }: { out: MacroOut; phone: boole
 export function ArgFields({ args, vals, set, focus }: { args: MacroArg[]; vals: string[]; set: (i: number, v: string) => void; focus?: boolean }) {
   return args.map((a, i) => (
     <div key={i} className="flex flex-col gap-1 text-sm">
-      {typeof a === "string" ? a : a.label}
+      {seen(typeof a === "string" ? a : a.label)}
       {typeof a === "string"
         ? <Input name={"i" + i} aria-label={a} maxLength={1000} autoComplete="off" spellCheck={false} autoFocus={focus && i === 0} value={vals[i] ?? ""} onChange={(e) => set(i, e.target.value)} />
         : <ToggleGroup aria-label={a.label} data-input={i} size="sm" variant="outline" className="flex-wrap" value={[vals[i] ?? ""]} onValueChange={(v: string[]) => v[0] && set(i, v[0])}>
-            {a.choices.map((c) => <ToggleGroupItem key={c} value={c}>{c}</ToggleGroupItem>)}
+            {a.choices.map((c) => <ToggleGroupItem key={c} value={c}>{seen(c)}</ToggleGroupItem>)}
           </ToggleGroup>}
     </div>
   ))

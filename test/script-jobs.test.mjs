@@ -88,7 +88,7 @@ test('a failure is told once however often it repeats, a success clears it, and 
   await fsp.writeFile(path.join(s.work, 'ok'), '');
   await s.due(id); await s.end(id);
   assert.deepEqual(s.jobs.notices(), {});
-  for (let i = 0; i < 25; i += 1) s.macros.jobs.note(id, s.project, m, 'schedule', 'skipped', 'still-running', i);
+  for (let i = 0; i < 25; i += 1) s.macros.jobs.note(id, s.project, m, 'schedule', 'failed', 'folder-unavailable', i);
   assert.deepEqual([s.runs(id).length, s.runs(id)[0].due, s.runs(id).at(-1).due], [20, 24, 5]);
 });
 
@@ -113,6 +113,43 @@ test('never two at once: the next is skipped and says so; Stop ends the whole co
   assert.deepEqual([late.state, late.why], ['stopped', 'time']);
   assert.ok(await dead());
   assert.match(Object.values(s.jobs.notices())[0].txt, /stopped at its time limit/);
+});
+
+test('a long run of a frequent job stays in sight: the times it skips are one row, and it is kept with its output', async (t) => {
+  const s = await setup(t), m = await s.macro({ command: 'echo begun; sleep 300' }), id = await s.job(m);
+  await s.due(id);
+  assert.match(await s.due(id), /^skipped/);
+  for (let i = 0; i < 25; i += 1) s.macros.jobs.note(id, s.project, m, 'schedule', 'skipped', 'still-running', i);
+  assert.deepEqual(s.runs(id).map((r) => [r.state, r.code]), [['skipped', 26], ['running', null]]);
+  assert.equal(s.of(id).last.state, 'running', 'the row shows the run that is going, with its Stop');
+  await wait(300);
+  assert.equal((await s.jobs.stop(id)).action, 'stopped');
+  assert.deepEqual([s.of(id).last.state, s.runs(id).find((r) => r.state === 'stopped')?.tail], ['stopped', 'begun']);
+});
+
+test('a stopped run has ended only once its command is gone', async (t) => {
+  const s = await setup(t), m = await s.macro({ command: '#!/bin/sh\ntrap \'sleep 1.5; echo > bye; exit\' TERM\necho > up\nwhile :; do sleep 0.1; done' }), id = await s.job(m);
+  const there = (f) => fsp.access(path.join(s.work, f)).then(() => true, () => false);
+  await s.due(id);
+  for (let i = 0; !await there('up') && i < 100; i += 1) await wait(50);
+  const stopping = s.jobs.stop(id);
+  await wait(300); await s.macros.tick(); // the poll meets it on its way out, and waits too
+  assert.ok(await there('bye'), 'said to have ended while it was still working');
+  assert.equal((await stopping).action, 'stopped');
+  assert.equal(s.runs(id)[0].state, 'stopped');
+});
+
+test('inputs renamed or in another order pause the job, even by the user\'s own save and in Unrestricted', async (t) => {
+  const s = await setup(t), m = await s.macro({ command: 'cp "$1" "$2"', args: ['Source', 'Destination'] }), id = await s.job(m, { inputs: ['a', 'b'] });
+  const now = await s.macro({ command: 'cp "$2" "$1"', args: ['Destination', 'Source'] }, m.id);
+  for (const loose of [false, true]) {
+    s.loose = loose; s.schedules.save('jobs:', { id, paused: false });
+    assert.match(await s.due(id), /^not sent: inputs/);
+    assert.deepEqual([s.of(id).paused, (await s.jobs.detail(id)).ask, s.runs(id).some((r) => r.why !== 'inputs')], [true, 'inputs', false]);
+  }
+  const p = await s.jobs.prepare({ project: s.project, macro: m.id, rev: now.rev, inputs: ['b', 'a'] });
+  s.schedules.save('jobs:', { id, paused: false, script: p.script });
+  assert.equal((await s.jobs.detail(id)).ask, undefined);
 });
 
 test('a macro changed by an agent or by hand does not run: the job pauses, says so once and shows both; the user\'s own save runs', async (t) => {

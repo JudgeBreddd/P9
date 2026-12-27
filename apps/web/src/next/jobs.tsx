@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { CLOCK, DAYS, EVERY, EVERY_MAX, REPEATS, STOP_AFTER, STOP_MAX, TEXT_MAX, jobBody, local, repeatOf, waits } from "../schedule-rules.mjs"
+import { CLOCK, DAYS, EVERY, EVERY_MAX, REPEATS, STOP_AFTER, STOP_MAX, TEXT_MAX, jobBody, local, repeatOf, seen, waits } from "../schedule-rules.mjs"
 import { outsideFiles } from "../../../../packages/protocol/index.mjs"
 import { ArgFields, type Macro, type MacroArg } from "./macro-form"
 import { Pick } from "./settings"
@@ -34,7 +34,7 @@ const defaults = (a: string) => { const m = (listMark as Record<string, any>)[a]
 // Why a script that runs other files is named in the form and where it is approved: P9 compares only the macro.
 export function OutsideNote({ command }: { command: string }) {
   const files = outsideFiles(command)
-  return files.length ? <span role="note" data-slot="outside-files" className="text-xs text-muted-foreground wrap-anywhere">Runs files outside this macro: {files.join(", ")}. P9 can't tell when those change.</span> : null
+  return files.length ? <span role="note" data-slot="outside-files" className="text-xs text-muted-foreground wrap-anywhere">Runs files outside this macro: {seen(files.join(", "))}. P9 can't tell when those change.</span> : null
 }
 
 // projects: those a job can be set in, each with the store of its machine; project: the one a new job starts on; macro: the
@@ -111,11 +111,11 @@ export default function JobForm({ projects, project, macro, job, close }: { proj
               </div>
               {runs && <>
                 <div className="flex items-center justify-between gap-2 text-sm"><span>Macro</span>
-                  {list?.length ? <Pick label="Macro" value={want} off={false} change={change(setWant)} choices={[...(picked ? [] : [[want, "Pick one"] as [string, string]]), ...list.map((m) => [m.id, m.name] as [string, string])]} />
+                  {list?.length ? <Pick label="Macro" value={want} off={false} change={change(setWant)} choices={[...(picked ? [] : [[want, "Pick one"] as [string, string]]), ...list.map((m) => [m.id, seen(m.name)] as [string, string])]} />
                     : <span className="text-xs text-muted-foreground">{read?.of !== proj ? "Reading…" : read.bad ?? "No command macros in this project yet. Add one first."}</span>}
                 </div>
                 {picked && <>
-                  <pre tabIndex={0} aria-label="The script it runs" data-slot="job-script" className="max-h-40 overflow-auto rounded-md border border-border p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{picked.command}</pre>
+                  <pre tabIndex={0} aria-label="The script it runs" data-slot="job-script" className="max-h-40 overflow-auto rounded-md border border-border p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{seen(picked.command ?? "")}</pre>
                   <OutsideNote command={picked.command ?? ""} />
                   {job?.script && (job.script.rev !== picked.rev || !job.script.approved) && <span role="note" className="text-xs text-destructive">Not the script you last approved. Saving approves it as shown here.</span>}
                   {!!args.length && <span className="text-sm text-muted-foreground">This macro asks for</span>}

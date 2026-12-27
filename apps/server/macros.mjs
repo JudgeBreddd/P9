@@ -229,9 +229,9 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
   for (const name of ['due', 'until']) if (!db.prepare('PRAGMA table_info(macro_runs)').all().some((c) => c.name === name)) db.exec(`ALTER TABLE macro_runs ADD COLUMN ${name} INTEGER`);
   const isJob = (chat) => chat.startsWith('job:');
   let jobEnded = null; const early = []; // runs that ended before the jobs were there to hear of it (a daemon's start)
-  // A job keeps its newest runs only; one still going is never dropped.
+  // A job keeps its newest runs only; one still going is never dropped. A skipped time is no run: it goes with the run it waited for.
   const trim = (chat) => db.prepare(`DELETE FROM macro_runs WHERE chat = ?1 AND state NOT IN ('starting', 'running', 'ending')
-    AND id NOT IN (SELECT id FROM macro_runs WHERE chat = ?1 ORDER BY started DESC, rowid DESC LIMIT ${LIMITS.jobRuns})`).run(chat);
+    AND rowid < (SELECT MIN(r) FROM (SELECT rowid AS r FROM macro_runs WHERE chat = ?1 AND state <> 'skipped' ORDER BY rowid DESC LIMIT ${LIMITS.jobRuns}))`).run(chat);
   const get = (id) => db.prepare('SELECT * FROM macro_runs WHERE id = ?').get(id);
   const liveRows = () => db.prepare("SELECT * FROM macro_runs WHERE state IN ('starting', 'running', 'ending')").all();
   const view = ({ session: _, pane: __, due, until, ...run }) => ({ ...run, ...(due != null && { due }), ...(until != null && { until }) });
@@ -324,6 +324,21 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     if (isJob(run.chat)) { trim(run.chat); const { deleted: _, ...ended } = run; if (jobEnded) jobEnded(view(ended)); else early.push(view(ended)); }
     return get(id);
   }
+  // A stopped job's command may take its time to end (up to 5 s, then it is killed): its run has ended only once the step
+  // that ends it is gone too, so the next run never works beside it. One wait a run: the poll and a Stop share it.
+  // ponytail: the poll waits with it, so another run's end can show that much later; at most 8 s.
+  const leaving = new Map();
+  const running = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  async function killJob(row) {
+    const [session, pid] = row.pane ? (await tmux(['display-message', '-p', '-t', row.pane, '#{session_name} #{pane_pid}']).catch(() => ({ stdout: '' }))).stdout.trim().split(' ') : [];
+    await kill(row);
+    if (session === row.session && Number(pid) > 1) for (let i = 0; i < 80 && running(Number(pid)); i += 1) await new Promise((done) => setTimeout(done, 100));
+  }
+  const leave = (row) => {
+    if (proc || !isJob(row.chat) || row.why === 'exit') return kill(row);
+    if (!leaving.has(row.id)) leaving.set(row.id, killJob(row).finally(() => leaving.delete(row.id)));
+    return leaving.get(row.id);
+  };
   // Kill the session, confirm it is gone, then finish. A dead pane with no exit recorded yet (a failed run stopped
   // within a poll of its exit) records its code and tail first, so it still ends failed with its note.
   async function settle(id) {
@@ -336,7 +351,7 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
       // A job's run stopped by the person or its time limit has no card to look at: the end of its output is kept.
       else if (pane && !proc && isJob(row.chat)) db.prepare("UPDATE macro_runs SET tail = ? WHERE id = ? AND state = 'ending' AND tail IS NULL").run(await capture(row).catch(() => UNREAD), id);
     }
-    const out = await kill(row);
+    const out = await leave(row);
     // proc has no terminal to watch, so a stopped run keeps the end of its output too, read once it has ended: its only Output.
     if (proc && ['stop', 'time'].includes(row.why) && typeof out === 'string') db.prepare("UPDATE macro_runs SET tail = ? WHERE id = ? AND state = 'ending' AND tail IS NULL").run(cut(out), id);
     return finish(id);
@@ -567,17 +582,20 @@ export function createMacros({ db, home, record, link, lifecycle, tmux, proc = n
     stop,
     hooks,
     // Scheduled jobs (script-jobs.mjs). ended: told of every job run's end. note: a run that never started, kept in the
-    // job's list. runs: newest first, output included. stop: its live run, if any. drop: a removed job's rows.
+    // job's list. runs: newest first, output included. last: the newest that is no skipped time. stop: its live run, if any. drop: a removed job's rows.
     jobs: {
       ended: (fn) => { jobEnded = fn; for (const run of early.splice(0)) fn(run); },
       note: (id, project, macro, trigger, state, why, due) => {
         const now = Date.now(), run = randomUUID();
+        // The times one run made P9 skip are one row, counted in code, so a long run of a frequent job stays in sight.
+        if (state === 'skipped' && db.prepare(`UPDATE macro_runs SET code = COALESCE(code, 1) + 1, ended = ?2, due = ?3
+          WHERE state = 'skipped' AND rowid = (SELECT MAX(rowid) FROM macro_runs WHERE chat = ?1)`).run('job:' + id, now, due ?? null).changes) return;
         db.prepare('INSERT INTO macro_runs (id, chat, project, macro, name, command, trigger, state, why, session, started, ended, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(run, 'job:' + id, project, macro.id, macro.name, macro.command, trigger, state, why, 'p9m-' + run, now, now, due ?? null);
         trim('job:' + id);
       },
       runs: (id) => db.prepare('SELECT * FROM macro_runs WHERE chat = ? ORDER BY started DESC, rowid DESC').all('job:' + id).map(view),
-      last: (id) => { const row = db.prepare('SELECT id, state, why, code, started, ended, due FROM macro_runs WHERE chat = ? ORDER BY started DESC, rowid DESC LIMIT 1').get('job:' + id); return row ?? null; },
+      last: (id) => { const row = db.prepare('SELECT id, state, why, code, started, ended, due FROM macro_runs WHERE chat = ? AND state <> \'skipped\' ORDER BY started DESC, rowid DESC LIMIT 1').get('job:' + id); return row ?? null; },
       stop: async (id) => {
         const live = liveRows().find((row) => row.chat === 'job:' + id);
         return live ? stop(live.chat, live.macro, live.id) : { status: 200, run: null };

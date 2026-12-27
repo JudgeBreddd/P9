@@ -143,7 +143,7 @@ export function serverUpdateNotice(u) {
 const SCRIPT = /\.(?:sh|bash|zsh|fish|py|[cm]?js|ts|rb|pl|php|lua|ps1|bat|cmd|exe)$/i;
 export function outsideFiles(command) {
   const text = String(command ?? '').split('\n').filter((line) => !/^\s*#/.test(line)).join('\n'), found = new Set();
-  const add = (w) => { if (w && !/^[a-z][\w+.-]*:\/\//i.test(w) && !/^\/(?:usr|bin|sbin|dev|proc)\//.test(w) && found.size < 5) found.add(w); };
+  const add = (w) => { if (w && !/^[a-z][\w+.-]*:\/\//i.test(w) && !/^\/(?:usr\/(?!local\/)|bin\/|sbin\/|dev\/|proc\/)/.test(w) && found.size < 5) found.add(w); };
   for (const [, w] of text.matchAll(/(?:^|[;|&({`]|\b(?:then|do|else|exec|sudo|nohup|time|env|command)[ \t])[ \t]*["']?((?:~|\.{1,2}|\$\{?\w+\}?)?\/[^\s"'|&;()<>`]+)/gm)) add(w);
   for (const [, flags, w] of text.matchAll(/(?:^|[\s;|&(`])(?:\.|source|(?:ba|z|da|fi)?sh|python[\d.]*|node|ruby|perl|php|bun)((?:[ \t]+-[\w-]+)*)[ \t]+["']?([^\s"'|&;()<>`-][^\s"'|&;()<>`]*)/gm)) if (!/-[a-z]*[cem]\b/.test(flags)) add(w);
   for (const [w] of text.matchAll(/[^\s"'`|&;()<>=,[\]{}]+/g)) if (SCRIPT.test(w)) add(w);

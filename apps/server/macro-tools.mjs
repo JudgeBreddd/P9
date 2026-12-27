@@ -73,7 +73,7 @@ const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 // When a job runs, in the approval's words: from schedules.mjs's own dry save, so it is what would be kept.
 const times = (w) => { const first = new Date(w.nextRun).toString().replace(/ \(.*/, '');
   return w.clock ? 'at ' + w.clock.time + ' (' + zone() + ') on ' + (w.clock.days.length === 7 ? 'every day' : w.clock.days.map((d) => DAYS[d]).join(', ')) + ', next ' + first
-    : w.everyMinutes ? 'every ' + w.everyMinutes + ' minute' + (w.everyMinutes === 1 ? '' : 's') + ', next ' + first : 'once, ' + first; };
+    : w.everyMinutes ? 'every ' + w.everyMinutes + ' minute' + (w.everyMinutes === 1 ? '' : 's') + ', next ' + first : Date.parse(w.nextRun) <= Date.now() ? 'once, as soon as you allow it' : 'once, ' + first; };
 
 // Explicit allowlists, so a field the store gains later never reaches an agent unlisted. A run's output tail (and its tmux
 // session and pane) stays out: command output can hold secrets, and the agent lock does not stop this read.
@@ -205,7 +205,7 @@ export function createMacroTools({ chat, macros, allowed, protection, jobs = nul
       + '\nStopped after: ' + ready.script.minutes + ' minutes'
       + (macro.trusted ? '' : '\nIt was changed outside P9 since it was last saved in P9.')
       + (outside.length ? '\nRuns files outside this macro, which can change without P9 asking you: ' + outside.map(quote).join(', ') : '')
-      + '\nCommand: ' + quote(ready.macro.command) + (values?.length ? '\nWith the inputs: ' + values.map(quote).join(', ') : '');
+      + '\nCommand: ' + quote(ready.macro.command) + (values?.length ? '\nWith the inputs: ' + values.map((v, i) => { const a = ready.macro.args[i]; return quote(a.label ?? a) + ' ' + quote(v); }).join(', ') : '');
     const unasked = chat.loose(conversation);
     if (!unasked && title.length > TOO_LONG) return { error: 'request-refused', reason: 'the macro is too long to show the user in full; the user schedules it in the Library' };
     if (!await ask(conversation, title, signal)) return { error: 'not-allowed', detail: 'The user did not allow it.' };
