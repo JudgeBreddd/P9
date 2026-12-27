@@ -41,6 +41,9 @@ test('chats come in once, whole, with their own dates and project', { timeout: 1
   assert.ok(events.every((e) => Math.abs(s.now - 2 * 86_400_000 - e.at) < 600_000) && row.created === events[0].at, 'their own dates');
   // Not counted, not learned from, not watched.
   assert.equal(s.all(`SELECT 1 FROM events WHERE conversation = ? AND ${NOT_COPIED}`, id).length, 0); assert.ok(!s.tapped.includes('user'));
+  // Search reads them like any chat: the user's words and the agent's.
+  const said = async (word) => (await s.chat.search(word)).matches.map((m) => m.chat).sort();
+  assert.deepEqual(await said('zebra'), made.map((m) => s.idOf(m.id)).sort()); assert.deepEqual(await said('Done.'), await said('zebra'));
   // A folder P9 may not open: the chat is in, with no project, and which folder it was is kept.
   assert.deepEqual(s.all("SELECT c.folder, c.project FROM conversations c JOIN prefs p ON p.key = 'imported:' || c.id WHERE p.value ->> '$.folder' = ?", outside), [1, 2, 3].map(() => ({ folder: '', project: null })));
   const again = await s.imports.bring();
@@ -63,7 +66,9 @@ test('an import cut short leaves whole chats, and the next one brings the rest',
 test('Remove takes what the import made and leaves what was used since', { timeout: 120_000 }, async (t) => {
   const s = await setup(t), made = [1, 2, 3].map((n) => s.work({ days: n }));
   await s.imports.bring();
+  assert.equal((await s.chat.search('Fix the cart')).matches.length, 3);
   assert.deepEqual(await s.imports.remove(), { status: 200, chats: 3, kept: 0, projects: 1 });
+  assert.equal((await s.chat.search('Fix the cart')).matches.length, 0, 'nor does search know them');
   assert.equal(s.all("SELECT key FROM prefs WHERE key LIKE 'import%'").length, 0);
   assert.equal((await s.imports.bring()).chats, 3, 'and they can come in again');
   // One renamed, one deleted by the user, the project described.
