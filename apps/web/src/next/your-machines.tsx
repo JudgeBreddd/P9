@@ -443,7 +443,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
       })}
       {reads && <p className="py-1.5 text-xs text-muted-foreground">{LINKED_WINDOW}</p>}
       {chat && group && <GroupLines chat={chat} group={group} can={canLink} done={loadLinks} />}
-      {removing && <RemoveMachine name={removing.name} added={links.filter((l) => l.introducedBy === removing.id).map((l) => ({ id: l.machineId, name: l.name }))} busy={!!busy[removing.id]}
+      {removing && <RemoveMachine name={removing.name} added={links.filter((l) => l.introducedBy === removing.id).map((l) => ({ id: l.machineId, name: l.name }))} old={(group?.members ?? []).filter((m) => m.old && m.id !== removing.id)} busy={!!busy[removing.id]}
         close={() => setRemoving(null)} remove={(all, also) => void removeLinked(removing, all, also)} />}
       {canLink && chat && links.length > 0 && <SameSettings chat={chat} links={links} />}
       {canLink && chat && links.some((l) => l.level) && <LinkLevels chat={chat} links={links} isDesktop={isDesktop} done={loadLinks} />}

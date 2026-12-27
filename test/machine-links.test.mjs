@@ -6,6 +6,7 @@ import path from 'node:path';
 import dns from 'node:dns';
 import tls from 'node:tls';
 import { createServer } from 'node:https';
+import { request } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -282,6 +283,29 @@ test('two real daemons: link approval, pair once with real passkey, silent cross
   assert.equal(finished.body.link.machineId, idB);
   assert.equal((await a.desk('/machines/links')).body.links.length, 1);
   assert.equal((await b.desk('/machines/links')).body.links.length, 1);
+
+  // A machine unlinked while its call is still coming in: the rest of the call counts for nothing.
+  {
+    const again = async () => {
+      const { requestId } = (await a.desk('/machines/links/request', 'POST', { origin: b.origin })).body;
+      assert.equal((await b.desk('/machines/links/requests/' + requestId + '/approve', 'POST')).status, 200);
+      assert.equal((await a.desk('/machines/links/complete', 'POST', { requestId })).status, 200);
+    };
+    const kept = new DatabaseSync(ledgerPath(a), { readOnly: true });
+    const token = kept.prepare('SELECT outbound_token FROM machine_links WHERE machine_id = ?').get(idB).outbound_token;
+    kept.close();
+    const calls = ['sync', 'pass', 'answer', 'update', 'chats'].map((route) => {
+      const req = request({ port: b.port, path: '/machines/' + route, method: 'POST', headers: { host: b.host, 'content-type': 'application/json', authorization: 'Bearer ' + token } });
+      const status = new Promise((resolve, reject) => { req.on('error', reject); req.on('response', (res) => { res.resume(); resolve([route, res.statusCode]); }); });
+      req.write('{"devices":');
+      return { req, status };
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal((await b.desk('/machines/links/' + idA + '/unlink', 'POST')).status, 200);
+    for (const { req } of calls) req.end('[]}');
+    for (const { status } of calls) { const [route, code] = await status; assert.equal(code, 401, route); }
+    await again();
+  }
 
   const dbA = new DatabaseSync(ledgerPath(a), { readOnly: true });
   const dbB = new DatabaseSync(ledgerPath(b), { readOnly: true });

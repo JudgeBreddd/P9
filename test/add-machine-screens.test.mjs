@@ -125,7 +125,7 @@ test('/next UI: a machine that asks to join shows a notice with its card, and Ap
 test('/next UI: Your machines says what still joins, links a pair that is not linked, and removes a machine from all of them', { timeout: 120000, skip }, async (t) => {
   const ATTIC = { id: id(5), name: 'attic', online: true };
   const now = { body: { ...nothing(), links: [link(NAS), link(LAPTOP), link(STUDIO, { introducedBy: NAS.id })],
-    group: { me: DESK, members: [NAS, LAPTOP, STUDIO], asks: [], gaps: [[DESK, ATTIC], [LAPTOP, ATTIC]],
+    group: { me: DESK, members: [NAS, { ...LAPTOP, old: true }, STUDIO], asks: [], gaps: [[DESK, ATTIC], [LAPTOP, ATTIC]],
       joining: [{ a: STUDIO.id, b: LAPTOP.id, names: ['studio', 'laptop'], why: 'offline', late: [LAPTOP.id] }, { a: STUDIO.id, b: NAS.id, names: ['studio', 'nas'], why: 'old', late: [NAS.id] }] } } };
   const { tab, section, settings, shots, sent, errors } = await open(t, now);
   await settings();
@@ -142,6 +142,7 @@ test('/next UI: Your machines says what still joins, links a pair that is not li
   const dialog = tab.locator('[data-slot="remove-machine"]'), unlink = () => section.getByRole('button', { name: 'Unlink machine nas' }).click();
   await unlink();
   await dialog.getByText('Also remove what nas added: studio').waitFor();
+  await dialog.getByText('laptop has an older P9, which stays linked with nas until you unlink it there.').waitFor();
   await shots('o764-remove');
   await dialog.getByRole('button', { name: 'Only unlink from this machine' }).click();
   await dialog.waitFor({ state: 'detached' });

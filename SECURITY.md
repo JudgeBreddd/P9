@@ -449,20 +449,32 @@ enrollment mutation; a missing or different Origin is 403.
     to expect from the new one (N), over the link's own sync. N makes the claim secret, keeps it in memory, and gives A only its
     hash. B approves N by itself only when all three match and A is the one that said so, once. Any other introduced request is
     refused (403), counts toward the request limit, and never waits for you. N and B then make their own link tokens; A never
-    sees them, nor the secret.
+    sees them, nor the secret. Each machine can have at most 16 introductions open on another, one that its introducer stops
+    naming ends after 10 minutes, and one introducer can't hold up or replace what another one said.
   - **What this trusts.** A linked machine that was taken over can introduce a machine of its own to your others, or approve one
     that asks. That widens the trust zone above to every machine in the group. An introduced machine must be on the same
     tailnet. It starts at Delegated tasks at most, or at Read only where the machine that introduced it is kept at Read only.
     Each machine added raises a notice, and Your machines says who added it.
   - **Requests show on every linked machine**, with name and code, in its window and on phones signed in to it. The first answer
-    counts. The answer goes over the link's token and the device audit names the machine it came from. A window signed in through
+    counts. The answer goes over the link's token and the device audit names the machine it came from. An approval given on
+    another machine makes that one the introducer: the new link starts at Read where that machine is kept at Read, and the
+    approval ends if that machine is unlinked before the link is made. A window signed in through
     a linked machine still only looks.
   - **Remove from my machines** unlinks a machine here and tells the others, which unlink it too. A machine that is off does so at
     its next sync. Each removal raises a number for that machine id, and a link or introduction made under a lower number is
     refused or ended, however late it arrives; no clock is compared. Any linked machine can remove another from all of them.
+    A sync carries at most 64 removals, those of machines linked here first and the newest first. A machine can tell of at most
+    16 that were never linked here, and can raise a number by at most 1,000 at a time, so it can't crowd out a real removal.
+    A linked machine with a P9 from before this ignores removals and stays linked with the removed one until it is unlinked
+    there; the Remove window names it.
+  - **Only unlink from this machine** ends that one link. An introduction from before it doesn't bring the link back, also when it
+    comes from a machine that was off. Only a new approval or **Link them** does.
+  - **A call that was open.** A removed machine's token is checked again once the whole call is in, so a call it opened before
+    the removal does nothing.
     Removing a machine offers to remove the ones it added, not ticked at first.
   - **Add this machine to my others** is on the desktop socket only, since it turns the private https address on. It asks your
-    own online tailnet computers which port P9 answers on and sends one request.
+    own online tailnet computers which port P9 answers on and sends one request. The finished setup screen asks them the same
+    once, to offer this, and turns nothing on.
   - No agent tool approves, introduces, links or removes a machine. Updating P9 links nothing by itself: a pair that is not
     linked is shown with **Link them**, which waits for your press.
 - **Settings (threat model row O711).** With **Same settings on all my machines** on (off by default), linked machines

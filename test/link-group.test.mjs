@@ -46,6 +46,8 @@ function network() {
         : pathname === '/machines/unlink' ? links.receiveUnlink(peer) : links.receiveAnswer(peer, body);
     if (to.old) { delete answer.group; delete answer.removed; }
     wire.push({ from: from.name, to: to.name, pathname, body, answer, status });
+    // held: the next sync answer from that machine waits for its promise.
+    if (net.held?.to === to.name && pathname === '/machines/sync') { const { until: free } = net.held; net.held = null; await free; }
     return Response.json(answer, { status });
   }
   return net;
@@ -217,4 +219,132 @@ test('a P9 from before this is linked alone, is named as old, and nothing links 
   for (const each of [x, y, z]) await each.links.broadcastSync();
   await quiet();
   assert.deepEqual([x, y, z].flatMap((each) => each.links.groupView().gaps), []);
+});
+
+// What A says to B in a sync, put there by hand.
+const says = (a, b, body) => b.links.group.receive(b.row(a), body);
+const epochOn = (m, id) => m.links.group.epoch(id);
+
+test('made-up removals from one machine never crowd out a real one, nor raise a number to where it cannot rise', async () => {
+  const { net, a, b, c, n } = await group();
+  await net.pair(n, a, [b, c]);
+  await until('all four are linked', () => net.linked(a, b, c, n));
+  await quiet();
+  for (let i = 0; i < 5; i++) says(n, b, { removed: Array.from({ length: 64 }, () => ({ id: randomUUID(), epoch: 1 })) });
+  assert.ok(b.db.prepare('SELECT count(*) AS n FROM link_removed').get().n <= 20, 'few are kept');
+  says(n, b, { removed: [{ id: c.id, epoch: 1e6 }] });
+  assert.ok(epochOn(b, c.id) <= 1000);
+  await quiet();
+  const from = net.wire.length;
+  assert.equal((await b.links.group.remove(n.id, [], 'desktop')).status, 200);
+  await until('gone everywhere', () => ![a, b, c].some((m) => m.row(n)?.state === 'active'));
+  for (const { body, answer } of net.wire.slice(from)) for (const said of [body.group, answer.group]) if (said) assert.ok(said.removed.length <= 64);
+  // More real removals than one message holds: the newest are the ones that go out.
+  for (let i = 0; i < 70; i++) {
+    const old = randomUUID();
+    b.db.prepare("INSERT INTO machine_links (machine_id, name, state, created, updated) VALUES (?, 'old', 'unlinked', 1, 1)").run(old);
+    b.db.prepare('INSERT INTO link_removed VALUES (?, 1, NULL, ?)').run(old, i);
+  }
+  const sent = b.links.group.removals();
+  assert.deepEqual([sent.length, sent.some((r) => r.id === n.id)], [64, true]);
+});
+
+test('a removal heard while linking ends the link made under the lower number', async () => {
+  const { net, a, b, c, n } = await group();
+  await net.pair(n, a);
+  b.off = true;
+  await a.links.group.remove(c.id, [], 'desktop');
+  await until('C is off A', () => a.row(c).state === 'unlinked');
+  assert.equal(b.row(c).state, 'active');
+  // B hears of it in the answer to a request of its own, not in a sync.
+  b.links.group.learn(a.id, a.links.group.removals());
+  await until('and off B', () => b.row(c).state === 'unlinked');
+});
+
+test('an approval given on a machine kept at Read links at Read, names that machine, and ends when it is removed', async () => {
+  const { net, a, b, n } = await group();
+  a.links.setLevel(b.id, 'read');
+  const ask = async () => {
+    const asked = await n.links.startRequest(a.origin);
+    await until('B shows it', () => b.links.groupView().asks.some((r) => r.id === asked.requestId));
+    assert.equal((await b.links.answerRequest(asked.requestId, 'approve', 'desktop')).status, 200);
+    return asked.requestId;
+  };
+  assert.equal((await n.links.finishRequest(await ask(), 'desktop')).status, 200);
+  assert.deepEqual([a.links.levelOf(n.id), a.row(n).introduced_by], ['read', b.id]);
+  await a.links.removeLink(n.id, 'desktop');
+  const id = await ask();
+  await a.links.group.remove(b.id, [], 'desktop');
+  await net.pair(b, a); // linked again within the ten minutes: the old approval stays dead
+  assert.notEqual((await n.links.finishRequest(id, 'desktop')).status, 200);
+  assert.equal(a.row(n).state, 'unlinked');
+});
+
+test('what a machine says after it was unlinked counts for nothing', async () => {
+  const { a, b, c, n } = await group();
+  const row = b.row(a);
+  await b.links.removeLink(a.id, 'desktop');
+  b.links.group.receive(row, { removed: [{ id: c.id, epoch: 5 }], expect: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 0, hash: HASH('late') }] });
+  await quiet();
+  assert.equal(b.row(c).state, 'active');
+  assert.equal(epochOn(b, c.id), 0);
+  assert.equal(b.db.prepare('SELECT count(*) AS n FROM link_expected').get().n, 0);
+});
+
+test('an answer that comes after the link was made again does not end the new link', async () => {
+  const { net, a, b } = await group();
+  let free; net.held = { to: 'A', until: new Promise((r) => { free = r; }) };
+  const late = b.links.broadcastSync(); // on its way with the old token
+  a.links.receiveUnlink(a.row(b)); b.links.receiveUnlink(b.row(a));
+  await until('A refused the old token', () => !net.held);
+  await net.pair(b, a);
+  assert.ok(net.linked(a, b));
+  free(); await late; await quiet();
+  assert.ok(net.linked(a, b));
+});
+
+test('a pair unlinked on purpose stays so when an introducer that was off comes back, until it is approved again', async () => {
+  for (const end of ['b', 'n']) {
+    const all = await group(), { net, a, b, n } = all;
+    b.off = true;
+    await net.pair(n, a, [b]);
+    await until('A holds the pair', () => a.links.groupView().joining.length === 1);
+    a.off = true; b.off = false;
+    await net.pair(n, b);
+    const other = end === 'b' ? n : b;
+    await all[end].links.removeLink(other.id, 'desktop');
+    a.off = false;
+    for (let i = 0; i < 3; i++) { for (const m of [a, b, n]) { await m.links.broadcastSync(); m.links.group.tick(); } await quiet(); }
+    assert.deepEqual([b.row(n).state, n.row(b).state], ['unlinked', 'unlinked'], 'unlinked on ' + end);
+    assert.equal(a.links.groupView().joining.length, 0);
+    assert.equal((await a.links.group.connect(n.id, [b.id])).status, 200);
+    await until('linked once it is asked for', () => net.linked(n, b));
+  }
+});
+
+test('one introducer cannot hold another one up, nor fill the list, and what nobody names any more runs out', async () => {
+  const { a, b, c, n } = await group();
+  expect(a, b, n, 'mine');
+  says(c, b, { expect: Array.from({ length: 40 }, () => ({ id: randomUUID(), origin: 'https://x.tail1234.ts.net', level: 'tasks', epoch: 0, hash: HASH('x') })) });
+  says(c, b, { expect: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 0, hash: HASH('theirs') }], join: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 0, ready: null }] });
+  says(a, b, { join: [{ id: n.id, origin: n.origin, level: 'tasks', epoch: 0, ready: null }] });
+  assert.equal(b.db.prepare('SELECT count(*) AS n FROM link_expected WHERE by = ?').get(c.id).n, 16);
+  for (const by of [a, c]) assert.equal(b.links.group.send(b.row(by)).claims.length, 1, 'a claim for each introducer');
+  assert.equal(b.links.groupView().joining.length, 1, 'one line for the pair');
+  const ask = { machineId: n.id, name: n.name, origin: n.origin, claimHash: HASH('mine'), introducedBy: a.id };
+  b.db.prepare('UPDATE link_expected SET at = at - ?').run(11 * 60_000);
+  assert.equal(b.links.receiveRequest(ask).status, 403);
+  says(c, b, {});
+  assert.equal(b.db.prepare('SELECT count(*) AS n FROM link_expected WHERE used = 0').get().n, 0);
+});
+
+test('a machine unlinked meanwhile is no longer asked for', async () => {
+  const { a, b, c } = await group();
+  const far = randomUUID();
+  says(a, b, { members: [{ id: far, name: 'Far' }] });
+  await b.links.group.connect(b.id, [far]);
+  assert.deepEqual(b.links.group.send(b.row(a)).wants, [far]);
+  b.links.group.forget(far);
+  assert.deepEqual(b.links.group.send(b.row(a)).wants, []);
+  assert.ok(c);
 });

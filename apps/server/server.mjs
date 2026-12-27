@@ -1646,18 +1646,23 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
       c.set('peer', peer);
       await next();
     };
+    // A machine can be removed while the rest of its call is still coming in: asked again once all of it is here.
+    const fromPeer = (answer) => async (c) => {
+      const body = await json(c), peer = links.authenticatePeer(c.req.header('authorization'));
+      return peer ? reply(c, await answer(peer, body)) : c.json({ error: 'unauthorized' }, 401);
+    };
     linkDaemonApp.post('/machines/link', linkLimit, async (c) => reply(c, links.receiveRequest(await json(c))));
     linkDaemonApp.post('/machines/link/:id/complete', linkLimit, async (c) => {
       let id;
       try { id = decodeURIComponent(c.req.param('id')); } catch { return c.json({ error: 'request-refused' }, 400); }
       return reply(c, links.completeRequest(id, await json(c)));
     });
-    linkDaemonApp.post('/machines/sync', requirePeer, linkLimit, async (c) => reply(c, links.receiveSync(c.get('peer'), await json(c))));
-    linkDaemonApp.post('/machines/update', requirePeer, linkLimit, async (c) => reply(c, fleetUpdate.answer(await json(c))));
-    linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, async (c) => reply(c, links.receivePass(c.get('peer'), await json(c))));
+    linkDaemonApp.post('/machines/sync', requirePeer, linkLimit, fromPeer((peer, body) => links.receiveSync(peer, body)));
+    linkDaemonApp.post('/machines/update', requirePeer, linkLimit, fromPeer((_, body) => fleetUpdate.answer(body)));
+    linkDaemonApp.post('/machines/pass', requirePeer, linkLimit, fromPeer((peer, body) => links.receivePass(peer, body)));
     linkDaemonApp.post('/machines/unlink', requirePeer, linkLimit, async (c) => reply(c, links.receiveUnlink(c.get('peer'))));
-    linkDaemonApp.post('/machines/answer', requirePeer, linkLimit, async (c) => reply(c, links.receiveAnswer(c.get('peer'), await json(c))));
-    linkDaemonApp.post('/machines/chats', requirePeer, linkLimit, async (c) => reply(c, { status: 200, ...await mcp.linkChats.serve(c.get('peer'), await json(c)) }));
+    linkDaemonApp.post('/machines/answer', requirePeer, linkLimit, fromPeer((peer, body) => links.receiveAnswer(peer, body)));
+    linkDaemonApp.post('/machines/chats', requirePeer, linkLimit, fromPeer(async (peer, body) => ({ status: 200, ...await mcp.linkChats.serve(peer, body) })));
     remoteApp.use('*', async (c, next) => (isLinkDaemonPath(c.req.path) ? linkDaemonApp.fetch(c.req.raw) : next()));
     remoteApp.use('*', async (c, next) => {
       const headers = Object.fromEntries(c.req.raw.headers);

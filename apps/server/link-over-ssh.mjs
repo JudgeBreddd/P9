@@ -225,7 +225,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
       // is another machine's: neither approved nor refused.
       const waiting = (await there('GET', '/machines/links')).body?.requests?.find((each) => each.id === asked.requestId);
       if (asked.peerMachineId !== peer.id || waiting?.machineId !== self.id || waiting.origin !== mine.origin || waiting.claimHash !== asked.claimHash) throw stop('failed', 'other-machine');
-      if (here()) { unlinked = true; await links.removeLink(peer.id); }
+      if (here()) { unlinked = true; await links.removeLink(peer.id, undefined, false); }
       const request = '/machines/links/requests/' + asked.requestId;
       try {
         if ((await there('POST', request + '/approve', joins.length ? { with: joins } : undefined)).status !== 200) throw stop('failed', 'approve-failed', { failedAt: 'approving' });
@@ -235,7 +235,7 @@ export function createLinkOverSsh({ links, machine, address, root, version, ssh 
         // Both sides hold a link or neither does. A request that was used is not there to refuse, and nothing to unlink is fine.
         await there('POST', request + '/refuse').catch(() => {});
         await there('POST', back()).catch(() => {});
-        if (here()) await links.removeLink(peer.id);
+        if (here()) await links.removeLink(peer.id, undefined, false);
         throw error;
       }
       return done;

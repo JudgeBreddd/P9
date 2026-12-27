@@ -8,7 +8,7 @@ import { Row } from "./settings"
 import { StepCard } from "./private-address"
 import { ownCall } from "./phone-chat.mjs"
 
-export type Member = { id: string; name: string; online?: boolean }
+export type Member = { id: string; name: string; online?: boolean; old?: boolean }
 export type Ask = { id: string; name: string; code: string; expires: number; machineId?: string; origin?: string | null; state?: string; members?: Member[]; /** the linked machine that was asked, when not this one */ on?: string }
 export type Group = {
   me: Member; members: Member[]; asks: Ask[]; gaps: [Member, Member][]
@@ -164,7 +164,7 @@ export function GroupLines({ chat, group, can, done }: { chat: Chat; group: Grou
 }
 
 // also: the machines this one added, which stay unless ticked. all: off every machine; else this link alone.
-export function RemoveMachine({ name, added, busy, close, remove }: { name: string; added: Member[]; busy: boolean; close: () => void; remove: (all: boolean, also: string[]) => void }) {
+export function RemoveMachine({ name, added, old, busy, close, remove }: { name: string; added: Member[]; old: Member[]; busy: boolean; close: () => void; remove: (all: boolean, also: string[]) => void }) {
   const [also, setAlso] = React.useState(false)
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
@@ -173,6 +173,7 @@ export function RemoveMachine({ name, added, busy, close, remove }: { name: stri
         <DialogDescription className="text-sm">Every one of your machines stops sharing chats and devices with it now. One that is off does so when it is back on.</DialogDescription>
         {added.length > 0 && <label className="flex items-start gap-2 text-sm"><Checkbox checked={also} onCheckedChange={(v) => setAlso(!!v)} />
           <span>Also remove what {name} added: {and(added.map((m) => m.name))}</span></label>}
+        {old.length > 0 && <p className="text-sm">{and(old.map((m) => m.name))} {old.length > 1 ? "have" : "has"} an older P9, which stays linked with {name} until you unlink it there.</p>}
         <DialogFooter className="flex-wrap">
           <Button variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
           <Button variant="outline" disabled={busy} onClick={() => remove(false, [])}>Only unlink from this machine</Button>
