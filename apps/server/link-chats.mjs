@@ -217,7 +217,7 @@ export function createLinkChats({ db, chat, links, d }) {
     if (may.error) return may;
     if (chat.lock().on) return locked;
     if (!str(body.text, TEXT) || !Number.isSafeInteger(body.ceiling) || !['auto', 'steer', 'queue', 'now', 'note'].includes(body.when ?? 'auto')) return { error: 'request-refused' };
-    const target = last(body.chat), from = senderOf(peer.machine_id, body);
+    const target = { ...chat.info(body.chat), mode: chat.ownModeName(body.chat) }, from = senderOf(peer.machine_id, body);
     if (d.shelved(body.chat)) return { error: 'chat-archived', detail: 'It is archived. Bring it back first: archive_chat with archived: false.' };
     if (body.when === 'note') {
       if (body.text.length > d.NOTE_MAX) return { error: 'request-refused', detail: `A note is at most ${d.NOTE_MAX} characters.` };
@@ -625,7 +625,7 @@ export function createLinkChats({ db, chat, links, d }) {
       } catch {}
       return (await chat.note(parent.id, said, 'p9')).status === 202;
     }
-    const target = last(parent.id), tier = Number.isSafeInteger(item.tier) ? item.tier : -1, mode = fit(target, tier);
+    const target = { ...chat.info(parent.id), mode: chat.ownModeName(parent.id) }, tier = Number.isSafeInteger(item.tier) ? item.tier : -1, mode = fit(target, tier);
     if (item.kind === 'message' && !mode.error && d.up(parent.id) && !(d.stateOf(target) === 'working' && !(d.tierOf(target.provider, target.mode) <= tier))
       && (await chat.prompt(parent.id, { text, mode: mode.mode }, undefined, from)).status === 202) return true;
     return (await chat.note(parent.id, text, from)).status === 202;

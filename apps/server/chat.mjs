@@ -3715,6 +3715,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     },
     actionTier,
     providerCeiling,
+    ownModeName(id) {
+      const { provider, value } = ownMode(id);
+      return provider && value ? modeName(provider, value) : null;
+    },
     async sendCeiling(id) { return providerCeiling(id, await api.actionParent(id)); },
     outsideFolder: async (folder) => {
       const root = await realpath(folder).catch(() => null);
