@@ -451,3 +451,19 @@ test('archive move: when the file comes back under a fresh name, the board says 
   assert.equal(r.ok, false);
   assert.match(r.text, /back in the list as x \(moved back 1a2b3c4d\)\.md/);
 });
+
+test('wide folder views hide browser profiles and KDE wallets while listing neighboring apps', async (t) => {
+  const { directory } = await fixture(t);
+  const root = await realpath(directory);
+  t.mock.method(os, 'homedir', () => root);
+  const wide = { wide: true, opened: true };
+  const profiles = ['snap/firefox', '.var/app/org.mozilla.firefox', '.var/app/com.vivaldi.Vivaldi',
+    '.config/vivaldi', 'AppData/Local/Vivaldi', 'Library/Application Support/Vivaldi', '.local/share/kwalletd'];
+  for (const profile of profiles) {
+    await mkdir(path.join(root, profile), { recursive: true });
+    await writeFile(path.join(root, profile, 'sample.txt'), 'synthetic profile');
+    await assert.rejects(readFile(root, profile + '/sample.txt', wide), { message: 'locked-path' });
+  }
+  await mkdir(path.join(root, '.var/app/org.example.Notes'));
+  assert.deepEqual((await listDirectory(root, '.var/app', wide)).map(({ name }) => name), ['org.example.Notes']);
+});

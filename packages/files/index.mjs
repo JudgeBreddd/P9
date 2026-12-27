@@ -92,16 +92,21 @@ const unlocked = (name) => protect && /^\.p9-/i.test(name);
 const credentialPaths = () => {
   const home = os.homedir();
   const config = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+  const data = process.env.XDG_DATA_HOME || path.join(home, '.local', 'share');
   const local = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   const roaming = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
   const appSupport = path.join(home, 'Library', 'Application Support');
   return [
     ...['.ssh', '.gnupg', '.aws', '.mozilla', '.netrc', '.git-credentials', '.claude/.credentials.json', '.codex/auth.json',
-      '.local/share/keyrings', 'Library/Keychains', 'Library/Safari'].map((name) => path.join(home, name)),
-    ...[config, path.join(home, '.config')].flatMap((dir) => ['google-chrome', 'chromium', 'microsoft-edge', 'BraveSoftware', 'opera', '1Password', 'Bitwarden'].map((name) => path.join(dir, name))),
-    ...['Google/Chrome', 'Chromium', 'Microsoft/Edge', 'BraveSoftware', 'Microsoft/Credentials', 'Microsoft/Vault'].map((name) => path.join(local, name)),
+      '.local/share/keyrings', '.local/share/kwalletd', 'snap/firefox', 'Library/Keychains', 'Library/Safari'].map((name) => path.join(home, name)),
+    path.join(data, 'kwalletd'),
+    ...['org.mozilla.firefox', 'org.chromium.Chromium', 'com.google.Chrome', 'com.brave.Browser', 'com.microsoft.Edge',
+      'com.vivaldi.Vivaldi', 'com.opera.Opera', 'io.gitlab.librewolf-community', 'org.mozilla.Thunderbird']
+      .map((app) => path.join(home, '.var', 'app', app)),
+    ...[config, path.join(home, '.config')].flatMap((dir) => ['google-chrome', 'chromium', 'microsoft-edge', 'BraveSoftware', 'opera', 'vivaldi', '1Password', 'Bitwarden'].map((name) => path.join(dir, name))),
+    ...['Google/Chrome', 'Chromium', 'Microsoft/Edge', 'BraveSoftware', 'Vivaldi', 'Microsoft/Credentials', 'Microsoft/Vault'].map((name) => path.join(local, name)),
     ...['Mozilla/Firefox', 'Opera Software', 'Microsoft/Credentials', 'Microsoft/Protect', '1Password', 'Bitwarden'].map((name) => path.join(roaming, name)),
-    ...['Google/Chrome', 'Chromium', 'Microsoft Edge', 'BraveSoftware', 'Firefox', '1Password', 'Bitwarden'].map((name) => path.join(appSupport, name)),
+    ...['Google/Chrome', 'Chromium', 'Microsoft Edge', 'BraveSoftware', 'Vivaldi', 'Firefox', '1Password', 'Bitwarden'].map((name) => path.join(appSupport, name)),
     ...(process.env.CODEX_HOME ? [path.join(process.env.CODEX_HOME, 'auth.json')] : []),
     ...(process.env.CLAUDE_CONFIG_DIR ? [path.join(process.env.CLAUDE_CONFIG_DIR, '.credentials.json')] : []),
   ].flatMap((name) => [path.resolve(name), realOf(path.resolve(name))]);
