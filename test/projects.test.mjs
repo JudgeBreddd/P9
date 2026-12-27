@@ -642,3 +642,46 @@ test('chat safety: the owner can start a new chat in a previously saved outside 
   const arbitrary = await call(instance, '/chat', 'POST', { provider: 'claude', project: id, folder: path.dirname(outside) });
   assert.equal(arbitrary.status, 400, arbitrary.text);
 });
+
+
+test('chat safety: an outside project can link its checkout and start a chat in a PR worktree selected by the owner', async (t) => {
+  let response;
+  const instance = await daemon(t, undefined, false, async ({ workspace }) => {
+    const bin = path.join(path.dirname(workspace), 'bin');
+    response = path.join(bin, 'pull.json');
+    await mkdir(bin);
+    await writeFile(path.join(bin, 'gh'), '#!/bin/sh\ncat "$(dirname "$0")/pull.json"\n', { mode: 0o755 });
+    return { args: ['--acp-override', fake], env: { PATH: bin + path.delimiter + process.env.PATH } };
+  });
+  const repo = await realpath(await mkdtemp(path.join(instance.directory, 'external-checkout-')));
+  const remote = path.join(instance.directory, 'remote.git');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+  git(instance.directory, 'init', '--bare', '-b', 'main', remote);
+  git(repo, 'init', '-b', 'main');
+  git(repo, 'remote', 'add', 'origin', 'https://github.com/example/app.git');
+  git(repo, 'config', `url.${remote}.insteadOf`, 'https://github.com/example/app.git');
+  await writeFile(path.join(repo, 'file.txt'), 'example');
+  git(repo, 'add', 'file.txt');
+  git(repo, '-c', 'user.name=P9 Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'Example');
+  git(repo, 'push', '-u', 'origin', 'main');
+  git(repo, 'push', 'origin', 'HEAD:refs/heads/fix');
+  await writeFile(response, JSON.stringify({ state: 'open', head: { ref: 'fix', sha: git(repo, 'rev-parse', 'HEAD'), repo: { full_name: 'example/app' } } }));
+
+  const { project } = (await call(instance, '/projects', 'POST', { name: 'Example', work: { kind: 'linked', folder: '' } })).body;
+  const file = path.join(home(instance), project.id, 'project.json');
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  await writeFile(file, JSON.stringify({ ...saved, work: { ...saved.work, folder: repo } }));
+  const linked = await call(instance, `/projects/${project.id}/github`, 'POST', { folder: repo });
+  assert.equal(linked.status, 200, linked.text);
+  assert.equal(linked.body.project.github.repo, 'example/app');
+
+  const chat = await call(instance, '/chat', 'POST', { provider: 'claude', project: project.id });
+  assert.equal(chat.status, 201, chat.text);
+  const picked = await call(instance, `/chat/${chat.body.conversation}/git`, 'POST', { action: 'work-pr', number: 7 });
+  assert.equal(picked.status, 200, picked.text);
+  const body = { provider: 'claude', project: project.id, folder: picked.body.folder };
+  const worker = await call(instance, '/chat', 'POST', body);
+  assert.equal(worker.status, 201, worker.text);
+  assert.equal((await call(instance, `/chat/${worker.body.conversation}/folder`)).body.folder, picked.body.folder);
+  assert.equal((await call(instance, '/chat', 'POST', body)).status, 400, 'the worktree receipt was consumed');
+});

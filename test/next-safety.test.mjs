@@ -12,7 +12,7 @@ import { AGENT_IDS } from '../apps/server/agents.mjs';
 
 async function previousInstall(paths) {
   const configured = await setup(paths), file = ledgerPath(paths);
-  await mkdir(path.dirname(file), { recursive: true });
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const ledger = openLedger(file);
   try {
     ledger.db.prepare("INSERT INTO conversations (id, provider, title, state, created, folder) VALUES (?, 'claude', 'Previous chat', 'stopped', 1, '')").run(randomUUID());
