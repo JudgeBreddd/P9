@@ -457,7 +457,10 @@ test('wide folder views hide browser profiles and KDE wallets while listing neig
   const root = await realpath(directory);
   t.mock.method(os, 'homedir', () => root);
   const wide = { wide: true, opened: true };
-  const profiles = ['snap/firefox', '.var/app/org.mozilla.firefox', '.var/app/com.vivaldi.Vivaldi',
+  const data = process.env.XDG_DATA_HOME;
+  process.env.XDG_DATA_HOME = path.join(root, 'xdg-data');
+  t.after(() => { if (data === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = data; });
+  const profiles = ['snap/chromium', '.librewolf', '.thunderbird', 'xdg-data/keyrings', 'snap/firefox', '.var/app/org.mozilla.firefox', '.var/app/com.vivaldi.Vivaldi',
     '.config/vivaldi', 'AppData/Local/Vivaldi', 'Library/Application Support/Vivaldi', '.local/share/kwalletd'];
   for (const profile of profiles) {
     await mkdir(path.join(root, profile), { recursive: true });

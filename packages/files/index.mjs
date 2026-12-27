@@ -98,8 +98,8 @@ const credentialPaths = () => {
   const appSupport = path.join(home, 'Library', 'Application Support');
   return [
     ...['.ssh', '.gnupg', '.aws', '.mozilla', '.netrc', '.git-credentials', '.claude/.credentials.json', '.codex/auth.json',
-      '.local/share/keyrings', '.local/share/kwalletd', 'snap/firefox', 'Library/Keychains', 'Library/Safari'].map((name) => path.join(home, name)),
-    path.join(data, 'kwalletd'),
+      '.local/share/keyrings', '.local/share/kwalletd', '.librewolf', '.thunderbird', 'snap/chromium', 'snap/firefox', 'Library/Keychains', 'Library/Safari'].map((name) => path.join(home, name)),
+    path.join(data, 'kwalletd'), path.join(data, 'keyrings'),
     ...['org.mozilla.firefox', 'org.chromium.Chromium', 'com.google.Chrome', 'com.brave.Browser', 'com.microsoft.Edge',
       'com.vivaldi.Vivaldi', 'com.opera.Opera', 'io.gitlab.librewolf-community', 'org.mozilla.Thunderbird']
       .map((app) => path.join(home, '.var', 'app', app)),
