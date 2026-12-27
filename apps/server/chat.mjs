@@ -1591,7 +1591,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const seen = session.compactions ??= new Set();
     if (seen.has(key)) return;
     seen.add(key);
-    if (!session.turn) compacting(session, id);
+    if (session.turn) session.turnCompacted = true; else compacting(session, id);
     const line = chatNotes.tells(id) ? null : lineOf(id); // told by chatNotes, unless its switch is off
     if (!line) return;
     // O215: the block still on its way was read before this compaction: the line follows once it is confirmed.
@@ -1611,12 +1611,17 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // and no tool call open, it has ended and the turn's end hooks run (delegate.mjs: the parent's end note and late wake).
   // ponytail: a tool call that never completes keeps the run open; a run that pauses longer than the quiet time ends twice.
   const UNPROMPTED_QUIET_MS = process.env.P9_TEST_HOME && Number(process.env.P9_UNPROMPTED_QUIET_MS) > 0 ? Number(process.env.P9_UNPROMPTED_QUIET_MS) : 60000;
+  // A message that arrives while the agent compacts is a prompt it ends with nothing said, as the compaction ends; its work
+  // follows in a run of its own. That end is not told (resumes, at the prompt's end): the chat counts as compacting until
+  // the run ends, or until it has been quiet as long as one may be. turnCompacted: a compaction ran in this turn.
+  const compactingOn = (id) => { const session = live.get(id); return Boolean(session?.compacting || (session?.resumes && session.quiet)); };
   const unpromptedOn = (id) => { const session = live.get(id); return !!session && !session.turn && !!(session.quiet || session.ghost); };
   // ended: the run ended (its quiet time, its end mark, or Codex's ghost timer), and this is the one place its turn-end is
   // written: every timer that could end it again is cleared. Not while a Stop's cancel is still being sent (the Stop writes the
   // cancelled end once it is; what the agent sends after that is kept from opening a run by unprompted()),
   // an ask is open (the ask moved the chat already), or a compaction holds the run (a compaction's end runs the hooks only).
   const unpromptedEnd = (session, id, ended = false) => {
+    session.resumes = false;
     if (ended) { clearTimeout(session.quiet); clearTimeout(session.ghost); session.quiet = session.ghost = session.marked = null; }
     if (ended && live.get(id) === session && !session.turn && !session.stopping && !session.unstop && !session.compacting && !session.pending.size) { emit(id, 'turn-end', { stopReason: 'end_turn', unprompted: true }); replyLimited(id, session); }
     if (live.get(id) === session && !session.turn && !session.stopping && !session.compacting && session.held.length + session.queued.length === 0) for (const hook of settledHooks) { try { hook(id, true, 'unprompted'); } catch {} }
@@ -4188,6 +4193,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       clearTimeout(session.quiet); session.quiet = null; // O192: likewise for a resumed run
       session.marked = null; // O194: the prompt ends a marked run too (the adapter ends its mark as it takes the prompt)
       session.afterStop = false;
+      session.turnCompacted = Boolean(session.compacting); session.resumes = false;
       compacted.end(session, id, false);
       let ended;
       // Notes that waited for this chat go in first, each one block under its own sender line. Not into a turn that
@@ -4324,7 +4330,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           }
         }
         // Nor after a turn that answered another chat: its asker has the reply, and it was not the parent's task.
-        else if (!more && !session.stopping && ended?.stopReason !== 'cancelled') for (const hook of settledHooks) { try { hook(id, Boolean(ended)); } catch {} }
+        else if (!more && !session.stopping && ended?.stopReason !== 'cancelled') {
+          if (ended?.stopReason === 'end_turn' && session.turnCompacted && !session.typedCompact && live.get(id) === session && !api.reply(id)) { session.resumes = true; quiet(session, id); }
+          else for (const hook of settledHooks) { try { hook(id, Boolean(ended)); } catch {} }
+        }
         drain(id, session, ended?.stopReason === 'cancelled' || session.halt === turn); // a Stop as it ended: still stopped
       });
       return { status: 202, turn };
@@ -4654,7 +4663,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // session.back: during and after a turn that answered another chat, the chat's own mode is the one it returns to.
         mode: (session?.back ?? session?.mode) ? Object.keys(MODES[c.provider]).find((k) => MODES[c.provider][k] === (session.back ?? session.mode)) ?? null : null,
         model: session?.models?.current ?? null, effort: effort ? { id: effort.id, value: effort.current } : null,
-        profile: c.provider === 'claude' ? profileOf(id) : null, asks, busy: Boolean(session && (session.held.length || session.queued.length)), compacting: Boolean(session?.compacting), ...(goalNow(id) && { goal: goalNow(id) }),
+        profile: c.provider === 'claude' ? profileOf(id) : null, asks, busy: Boolean(session && (session.held.length || session.queued.length)), compacting: compactingOn(id), ...(goalNow(id) && { goal: goalNow(id) }),
         asked: epochOf(id) };
     },
     turnEnded: (hook) => { turnEndedHooks.add(hook); },
@@ -5315,7 +5324,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     setFar: (it) => { far = it; },
     // Every approval and question that stops a chat now, for the alerts and the app icon's number (push.mjs).
     waiting: () => [...live].flatMap(([id, session]) => (session.solo ? [] : [...session.pending.keys()].map((request) => ({ id: request, chat: id })))),
-    compacting: (id) => Boolean(live.get(id)?.compacting),
+    compacting: compactingOn,
     stopAll,
     projects,
     ...(() => {

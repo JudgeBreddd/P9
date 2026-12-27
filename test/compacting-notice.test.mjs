@@ -21,8 +21,9 @@ async function until(check, ms) {
   throw new Error('timeout');
 }
 
-test('O139: a worker compacting after its turn tells its parent it will continue; the end line comes when it stops', { timeout: 240000 }, async (t) => {
-  const instance = await daemon(t, undefined, false, async ({ workspace }) => { fs.writeFileSync(path.join(workspace, 'profile.log'), ''); return { args: ['--acp-override', fake] }; });
+// A lead chat and its P9 tools.
+async function start(t, env) {
+  const instance = await daemon(t, undefined, false, async ({ workspace }) => { fs.writeFileSync(path.join(workspace, 'profile.log'), ''); return { args: ['--acp-override', fake], env }; });
   await call(instance, '/delegation', 'POST', { start: 'agent' });
   await call(instance, '/file-protection', 'POST', { on: false });
   const { body: { conversation: lead } } = await call(instance, '/chat', 'POST', { provider: 'claude' });
@@ -33,6 +34,11 @@ test('O139: a worker compacting after its turn tells its parent it will continue
   await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }));
   t.after(() => client.close());
   const tool = async (name, args = {}) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
+  return { instance, lead, tool };
+}
+
+test('O139: a worker compacting after its turn tells its parent it will continue; the end line comes when it stops', { timeout: 240000 }, async (t) => {
+  const { instance, lead, tool } = await start(t);
 
   // Compacts 0.5 s after its turn, works on for 6 s, then stops.
   const made = await tool('open_chat', { text: 'compactgo', title: 'Kid' });
@@ -82,4 +88,28 @@ test('O139: a worker compacting after its turn tells its parent it will continue
   assert.ok(Date.now() - sentAt < 30000);
   assert.deepEqual((await ends()).slice(had), ['[p9] Kid ended its turn: echo:second'], 'two turns ended inside the hold: one line, the second\'s');
   console.log('PASS O139: compacting note, then the end line at the run\'s end; quiet end after a failed compaction; plain end unchanged; two ends inside the hold sent one line');
+});
+
+test('a message that arrives during a compaction: no empty end line, the work after it gives the one end line', { timeout: 120000 }, async (t) => {
+  const { instance, lead, tool } = await start(t, { P9_UNPROMPTED_QUIET_MS: '4000' });
+  const { chat } = await tool('open_chat', { text: 'compactheld', title: 'Kid' });
+  const turnEnds = async () => (await events(instance, chat)).filter((e) => e.type === 'turn-end').length;
+  const compacts = async () => (await events(instance, chat)).filter((e) => e.data?.title === 'Compact conversation' && e.data.sessionUpdate === 'tool_call').length;
+  await until(compacts, 20000);
+  await tool('send_chat', { chat, text: 'go on' });
+  await until(async () => await turnEnds() === 2, 20000);
+  const waited = await tool('wait_chat', { chat, timeoutMs: 0 });
+  assert.deepEqual([waited.state, waited.ended], ['working', false], 'wait_chat ended on the empty turn: ' + JSON.stringify(waited));
+  await until(async () => (await told(instance, lead)).length, 30000);
+  await pause(4000);
+  assert.deepEqual(await told(instance, lead), ['[p9] Kid ended its turn: did what came during the compaction']);
+  assert.equal((await tool('wait_chat', { chat, timeoutMs: 0 })).state, 'idle');
+
+  // No work comes after it: the chat still ends, once it has been quiet.
+  const had = await turnEnds();
+  await tool('send_chat', { chat, text: 'compactheld' });
+  await until(async () => await compacts() === 2, 20000);
+  await tool('send_chat', { chat, text: 'nothing after' });
+  await until(async () => await turnEnds() === had + 3, 30000);
+  assert.equal((await tool('wait_chat', { chat, timeoutMs: 0 })).state, 'idle');
 });

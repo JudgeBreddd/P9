@@ -78,6 +78,7 @@ const png = (w, h) => {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
 };
 // The notes instructions sent as a message, and P9's reminders about them, are not the message: notes.log, when it exists, gets each.
+const squeezing = new Map(); // session compacting between turns ("compactheld") -> what ends the prompt that arrived meanwhile
 const KEPT = ["[P9: about this chat's notes file, not from the user.]", "[P9: this chat's context is about ", '[P9: this chat was just compacted.', '[P9: the user has sent ', "[P9: this chat's notes file is over "];
 // The project's page, the router, what changed in them and the learned rules (project-pages.mjs): pages.log, the same way.
 // The instructions of the project and of every chat go there too, but stay part of the message.
@@ -739,6 +740,31 @@ const connection = acp.connectAgent(stream, {
       }, 1500);
       return { stopReason: 'end_turn' };
     }
+    // "compactheld" ends, then compacts for 3 s. As Claude Code does, a prompt that arrives meanwhile ends with nothing said
+    // when the compaction does, and its work comes 1 s later in a marked run nobody prompted.
+    if (text === 'compactheld') {
+      setTimeout(async () => {
+        const update = (status, sessionUpdate) => connection.sessionUpdate({ sessionId, update: { sessionUpdate, toolCallId: 'compact-held', title: 'Compact conversation', kind: 'think', status } });
+        await update('in_progress', 'tool_call');
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        await update('completed', 'tool_call_update');
+        squeezing.get(sessionId)?.(); squeezing.delete(sessionId);
+      }, 500);
+      squeezing.set(sessionId, null);
+      return say('the first reply').then(() => ({ stopReason: 'end_turn' }));
+    }
+    if (squeezing.has(sessionId)) {
+      await new Promise((resolve) => squeezing.set(sessionId, resolve));
+      if (!text.includes('nothing after')) setTimeout(async () => {
+        const mark = (update) => connection.sessionUpdate({ sessionId, update: { asyncTaskId: 'held-run', ...update } });
+        await mark({ sessionUpdate: 'async_task_spawned', taskType: 'turn' });
+        await say('did what came during the compaction');
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        await mark({ sessionUpdate: 'async_task_state_update', state: 'completed' });
+      }, 1000);
+      return { stopReason: 'end_turn' };
+    }
+
     // O139, as P9's history shows Claude Code after a turn: the prompt ends, 0.5 s later the compaction (tool call, then a
     // usage_update with the cost so far), then "compactgo" works on unprompted and ends on a usage_update with a higher
     // cost; "compactstop" is a compaction that failed: nothing more comes.
