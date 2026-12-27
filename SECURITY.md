@@ -1882,8 +1882,10 @@ short goes on after the next start, on the yes already given.
     held with one provider can be read by another; the question and Settings say so.
   - *What the reader can do:* it is `writeOnce` (§ Git actions, "Written text") in an empty temp folder that is removed after. Claude Code is started with no
     built-in tools and without your settings files, so with none of your MCP servers, plugins or hooks, and keeps nothing of the read in its history; what your organisation manages still applies.
-    A sign-in or an address that is only in those settings files is not used. Codex is started with the features that add tools switched off, its hooks too, and each MCP server it lists
-    for that folder off by name; when it does not list them there is no read. That is a list of names: a tool a later Codex adds is not on it. Codex may keep the read in its own history,
+    A sign-in or an address that is only in those settings files is not used. Codex is started with the features that add tools switched off (shell, web search, sub-agents, questions to you, apps), its hooks and skills too, and each MCP server it lists
+    for that folder off by name; when it does not list them there is no read. That is a list of names: a tool a later Codex adds is not on it. Codex has no switch for four it keeps: a file edit, which its read-only
+    mode holds and P9 refuses; reading an MCP server's resources, with every listed server off; the clock; and the tool that runs a script calling these. Your own `AGENTS.md` in Codex's folder still goes along.
+    Its adapter would have a second session write a title from the first message, without these switches; P9 names the session first, so that one never starts, and there is no read when the name is refused. Codex may keep the read in its own history,
     where "Remove" does not reach. Antigravity has no such switch P9 knows of: it runs with your own setup, and may keep the read too. With any agent the first tool call P9 sees ends the read and nothing of it is kept; that call may have begun.
   - *What is kept:* the text may hold instructions, and the reader may follow them, so its answer is not trusted. A row is kept only when its quote stands in a message you
     sent in the chat it names, on the day it names. A quote that only answers or points goes, and a habit passes the check for learned rules (§ Project memory). The topic

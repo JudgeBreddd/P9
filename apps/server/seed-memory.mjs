@@ -58,7 +58,7 @@ export function answered(text) {
 }
 
 // pages: project-pages.mjs. on(): whether notes are kept. ownWriter(id): the agent a chat runs on. models(provider): what its
-// picker lists. write(who, text, folder): one answer of an agent with no tools. busy(): an import or a removal runs.
+// picker lists. write(who, text, folder): one answer of an agent with no tools. busy(): an import or a removal runs, or the agent lock is on.
 export function createSeeding({ db, pages, on, ownWriter, models, write, stopping, busy, now = Date.now }) {
   const get = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   const put = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');

@@ -2367,6 +2367,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const m = opts.find((o) => o.id === 'model'), e = opts.find((o) => o.category === 'thought_level');
       if (!pid && m && offers(m, model)) await set(m.id, model);
       if (e && offers(e, who.effort)) await set(e.id, who.effort);
+      // codex-acp has a second, hidden session write a title from the first prompt, without this one's switches; a session with a title gets none.
+      if (!tools && NO_TOOLS[provider].title) await Promise.race([agent.request('session/set_title', { sessionId: created.sessionId, title: NO_TOOLS[provider].title }), gone]);
       out = ''; // only the answer: nothing a resumed session said while it came back
       await Promise.race([agent.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text }] }), gone]);
       if (toolUsed) return { error: 'writer-failed' };
@@ -3551,7 +3553,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     AND (SELECT data ->> '$.from' FROM events WHERE conversation = c.id AND type = 'user' ORDER BY cursor DESC LIMIT 1) IS NULL`);
   const seedFrom = (id) => {
     if (closing || importRun.busy() || api.hidden(id) || !unreadBy.get(id)) return;
-    seeding ??= import('./seed-memory.mjs').then(({ createSeeding }) => createSeeding({ db, pages, on: () => chatNotes.on(), ownWriter, stopping: () => closing, busy: () => importRun.busy(),
+    seeding ??= import('./seed-memory.mjs').then(({ createSeeding }) => createSeeding({ db, pages, on: () => chatNotes.on(), ownWriter, stopping: () => closing, busy: () => locked || importRun.busy(),
       models: (provider) => (lists[provider]?.model?.options ?? []).map((o) => o.value), write: (who, text, cwd) => writeOnce(who, text, cwd, { tools: false }) }));
     seeding.then((s) => s.start(id)).catch((error) => console.error(JSON.stringify({ event: 'P9_SEED_FAILED', code: error?.code ?? error?.message })));
   };

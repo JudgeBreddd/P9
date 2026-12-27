@@ -305,6 +305,8 @@
   "real-adapter-fork.test.mjs": 1,
   "real-adapter-prompt.test.mjs": 1,
   "real-adapter-steering.test.mjs": 3,
+  "real-codex-toolless.test.mjs": 1,
+  "real-seed.test.mjs": 1,
   "real-fork-daemon.test.mjs": 1,
   "real-logins.test.mjs": 2,
   "real-switch.test.mjs": 1,
