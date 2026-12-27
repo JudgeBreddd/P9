@@ -420,6 +420,13 @@ export function openLedger(file, { steps = MIGRATIONS, crashAfter } = {}) {
     copy(from, to, through, by) {
       return Number(statements.copy.run(to, from, through, by).changes);
     },
+    // A chat from before P9 (import-chats.mjs): its events with their own times, each but 'created' marked (NOT_COPIED), past
+    // the watcher like a fork's. In the caller's transaction. Returns the first and the last cursor.
+    bring(conversation, events) {
+      const cursors = events.map(({ type, data, at }) => Number(statements.append.run(conversation, type,
+        JSON.stringify(type === 'created' ? data : { ...data, _meta: { 'p9/import': true } }), at).lastInsertRowid));
+      return { first: cursors[0], last: cursors.at(-1) };
+    },
     after(cursor, limit = 500) {
       return statements.after.all(cursor, limit).map(parsed);
     },
