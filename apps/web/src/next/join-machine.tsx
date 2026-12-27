@@ -74,6 +74,7 @@ const failed = ({ error, on = "that machine", names = [] }: Add) => ({
     : "None of your other computers is online in Tailscale. Turn one on that runs P9, then try again.",
   "all-linked": "This machine is linked with all of your other computers already.",
   refused: `The request was refused on ${on}, or on a machine linked with it.`,
+  "removed-meanwhile": `A machine was removed while the request to ${on} waited, so nothing was linked. Try again for a new one.`,
   expired: "Nobody approved the code in time. Try again for a new one.",
   "too-many-pending": `Too many link requests are waiting on ${on}. Answer them there, or try again in 10 minutes.`,
   "rate-limited": `${on} has had too many link requests. Try again in 5 minutes.`,

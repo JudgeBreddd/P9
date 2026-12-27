@@ -469,10 +469,14 @@ enrollment mutation; a missing or different Origin is 403.
     An approval given meanwhile that leaves that machine out can end once by this: approve again.
     An approval raises no number. It adds the machines its card names to the ones the machine that was asked and the new one
     hold for each of them. Between two of those, a link older than the removal goes on, at Delegated tasks at most; with any
-    other machine it ends. A link made since the removal is left as it is, its level too. A removal pressed before the new
-    machine has finished ends the approval: ask and approve again. One pressed later, or on a machine that was off and had not
+    other machine it ends. A link made since the removal is left as it is, its level too. A removal of one of its machines, pressed before the new
+    machine has finished, on either of the two, ends the approval: ask and approve again. One pressed later, or on a machine that was off and had not
     heard of the approval, wins again. A linked machine that was taken over can send such names too, and so keep a removed
     machine linked on another until it is removed again on a machine that still lists it: remove the one that was taken over first.
+    Two machines that link for the first time tell each other the removals they know. One from before that ends no link either
+    side has, nor one of a machine linked with it, as far as it has said since P9 started; the numbers still refuse an older
+    introduction. A removal pressed after that counts as any other. When the new machine stops at the last step, because one of
+    the approval's machines was removed meanwhile, it tells the machine that was asked, which ends its half of the link.
     A sync carries at most 64 removals: first those the other machine has not acted on yet, then those of machines linked here,
     the newest first. A machine can tell of at most
     16 that were never linked here, and can raise a number no higher than this machine's clock in seconds, so it can't push one that is still owed off the list.

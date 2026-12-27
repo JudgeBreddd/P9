@@ -365,6 +365,11 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         fail();
         return { status: 403, error: row ? 'invalid-claim' : 'approval-required' };
       }
+      const over = () => {
+        if (db.prepare("UPDATE link_requests SET state = 'refused' WHERE id = ? AND state IN ('pending', 'approved')").run(row.id).changes) group.poke(api.listPeers().map((l) => l.machineId));
+        return { status: 404, error: 'removed-meanwhile' };
+      };
+      if (body.over === true) return over(); // the asker gave it up itself: a machine it named was removed there
       if (row.state === 'pending') return { status: 403, error: 'approval-required' };
       // Refused, expired or used: tell the asker to stop waiting.
       if (row.state !== 'approved') return { status: 404, error: 'unknown-request' };
@@ -372,7 +377,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       if (isLinkActive(row.machine_id)) return { status: 409, error: 'already-linked' };
       const intro = row.joins === 'introduced' ? JSON.parse(row.members) : null, broughtBy = intro?.by ?? row.via;
       // A removal pressed since the approval beats it. An introduction has its own number for that, below.
-      if (!intro && group.removedSince([machine.read().id, row.machine_id, ...JSON.parse(row.joins ?? '[]')], row.approved)) return { status: 404, error: 'unknown-request' };
+      if (!intro && group.removedSince([machine.read().id, row.machine_id, ...JSON.parse(row.joins ?? '[]')], row.approved)) return over();
       if (broughtBy && group.crowded(row.machine_id, broughtBy)) return { status: 404, error: 'unknown-request' };
       let outboundToken = null;
       if (row.origin) {
@@ -387,6 +392,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       // Removed, or its introducer unlinked, between the request and this: nothing is linked.
       if (intro && (!isLinkActive(intro.by) || intro.epoch < group.epoch(row.machine_id))) return { status: 404, error: 'unknown-request' };
       const tokenForRequester = randomBytes(32).toString('base64url');
+      const news = group.learn(row.machine_id, (Array.isArray(body.removed) ? body.removed : []).filter((r) => r?.id !== row.machine_id), true);
       upsertLink({
         machineId: row.machine_id,
         name: row.name,
@@ -397,6 +403,7 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
         intro: intro ?? (row.via ? { by: row.via, epoch: 0 } : null),
       });
       if (intro) { record('linked', row.machine_id, 'link:' + intro.by); group.poke([intro.by]); } // its introducer hears that it is done
+      if (news) group.poke(api.listPeers().map((l) => l.machineId));
       const told = intro ? null : group.approved(row.machine_id, row.joins ? JSON.parse(row.joins) : [], row.members ? JSON.parse(row.members) : []);
       const self = machine.read();
       return {
@@ -550,19 +557,31 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
     },
     async claim(requestId, pending, by) {
       // A machine this request named was removed since: asked before the call, so nothing is linked there, and once more after it.
-      const removed = () => !pending.intro && group.removedSince([machine.read().id, pending.peerMachineId, ...pending.members].filter(Boolean), pending.asked);
-      if (removed()) return { status: 404, error: 'unknown-request' };
+      const removed = (more = []) => !pending.intro && group.removedSince([machine.read().id, pending.peerMachineId, ...pending.members, ...more].filter(Boolean), pending.asked);
+      const complete = '/machines/link/' + encodeURIComponent(requestId) + '/complete';
+      if (removed()) {
+        // Without this machine's token, so a P9 there that doesn't know the word links nothing.
+        if (remote?.origin) await peerPost(pending.peerOrigin, complete, { claimSecret: pending.claimSecret, over: true }).catch(() => {});
+        return { status: 404, error: 'removed-meanwhile' };
+      }
       const tokenForPeer = remote?.origin ? randomBytes(32).toString('base64url') : null;
-      const res = await peerPost(pending.peerOrigin, '/machines/link/' + encodeURIComponent(requestId) + '/complete', {
+      const res = await peerPost(pending.peerOrigin, complete, {
         claimSecret: pending.claimSecret,
         ...(tokenForPeer ? { tokenForPeer } : {}),
+        removed: group.removals(pending.peerMachineId).map(({ id, epoch }) => ({ id, epoch })),
       });
-      // A phone signed out meanwhile links nothing here, whichever page made this call; the other side's half ends itself on
-      // its next sync (401).
-      if (pending.allowed?.() === false) return { status: 404, error: 'unknown-request' };
-      if (!pending.allowed) stillAuthorized();
+      // Nothing is linked here after all: the other side ends its half now, or at its next sync (401) when this does not reach it.
+      const giveUp = (error = 'unknown-request') => {
+        const bearer = res.status === 200 && res.body?.tokenForPeer;
+        if (typeof bearer === 'string' && /^[\w-]{32,256}$/.test(bearer)) void Promise.resolve(peerCall(pending.peerOrigin, '/machines/unlink', { payload: '{}', bearer, ms: 5000 })).catch(() => {});
+        return { status: 404, error };
+      };
+      // A phone signed out meanwhile links nothing here, whichever page made this call.
+      if (pending.allowed?.() === false) return giveUp();
+      if (!pending.allowed) try { stillAuthorized(); } catch (error) { giveUp(); throw error; }
       if (res.status !== 200) return peerRefusal(res, 'complete-failed');
-      if (removed()) return { status: 404, error: 'unknown-request' };
+      // The machines the approval names count too: one of them may have been linked here and removed while it waited.
+      if (removed(ids(res.body?.group?.with))) return giveUp('removed-meanwhile');
       const self = machine.read();
       if (typeof res.body?.machineId !== 'string' || !UUID.test(res.body.machineId) || res.body.machineId === self.id
           || (pending.peerMachineId && res.body.machineId !== pending.peerMachineId)
@@ -571,10 +590,10 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
       }
       // An answer naming a machine that is already linked must not replace that link's address and token.
       if (isLinkActive(res.body.machineId)) return { status: 409, error: 'already-linked' };
-      if (pending.intro && (!isLinkActive(pending.intro.by) || pending.intro.epoch < group.epoch(res.body.machineId))) return { status: 404, error: 'unknown-request' };
+      if (pending.intro && (!isLinkActive(pending.intro.by) || pending.intro.epoch < group.epoch(res.body.machineId))) return giveUp();
       if (!pending.intro && res.body.group) group.agreed(res.body.machineId, pending.members, res.body.group);
-      group.learn(res.body.machineId, res.body.removed);
-      if (pending.intro && (!isLinkActive(pending.intro.by) || group.crowded(res.body.machineId, pending.intro.by))) return { status: 404, error: 'unknown-request' };
+      group.learn(res.body.machineId, res.body.removed, true);
+      if (pending.intro && (!isLinkActive(pending.intro.by) || group.crowded(res.body.machineId, pending.intro.by))) return giveUp();
       const link = upsertLink({
         intro: pending.intro,
         machineId: res.body.machineId,

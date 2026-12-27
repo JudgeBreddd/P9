@@ -44,15 +44,17 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   const epoch = (id) => db.prepare('SELECT epoch FROM link_removed WHERE machine_id = ?').get(id)?.epoch ?? 0;
   const setEpoch = (id, value, by = null, kept = []) => db.prepare(`INSERT INTO link_removed (machine_id, epoch, by, at, kept) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(machine_id) DO UPDATE SET epoch = excluded.epoch, at = excluded.at, kept = excluded.kept`).run(id, value, by, now(), kept.length ? JSON.stringify(kept) : null);
-  // Names added to the number this machine holds. New ones go last, so machines that are full never send each other the rest.
-  function keep(id, named) {
-    const had = JSON.parse(db.prepare('SELECT kept FROM link_removed WHERE machine_id = ?').get(id)?.kept ?? '[]'), all = [...new Set([...had, ...named])].slice(0, KEPT_MAX);
-    return all.length > had.length && db.prepare('UPDATE link_removed SET kept = ? WHERE machine_id = ?').run(JSON.stringify(all), id).changes > 0;
+  // Names added to the number this machine holds. Another machine's go last, so machines that are full never send each other the
+  // rest. An approval's go first: what the user just pressed never falls off the end.
+  function keep(id, named, first = false) {
+    const had = JSON.parse(db.prepare('SELECT kept FROM link_removed WHERE machine_id = ?').get(id)?.kept ?? '[]');
+    const all = [...new Set(first ? [...named, ...had] : [...had, ...named])].slice(0, KEPT_MAX);
+    return all.some((each) => !had.includes(each)) && db.prepare('UPDATE link_removed SET kept = ? WHERE machine_id = ?').run(JSON.stringify(all), id).changes > 0;
   }
   // The user approved these for one another: a removal from before that, wherever it is still heard, ends no link between them.
   function lift(named) {
     for (const id of named) {
-      keep(id, named);
+      keep(id, named, true);
       for (const peer of named) db.prepare('DELETE FROM link_owed WHERE machine_id = ? AND peer = ?').run(id, peer);
     }
   }
@@ -67,19 +69,26 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   // its own number, and the highest would end the others' new links.
   const under = (id, value) => (epochOf(value) > near(id, epochOf(value)) ? epoch(id) : epochOf(value));
   const known = (id) => id === self().id || Boolean(db.prepare('SELECT 1 FROM machine_links WHERE machine_id = ?').get(id));
+  // The number that machine holds for this one, where this machine did not take it over (learn).
+  const toldBy = (id, by) => db.prepare('SELECT value FROM link_told WHERE machine_id = ? AND by = ?').get(id, by)?.value ?? -1;
+  // Linked here, or with a machine that is, by what that one last said.
+  const held = (id) => Boolean(row(id)) || active().some((l) => lists(l.machine_id, id));
   const roomFrom = (by) => db.prepare('SELECT count(*) AS n FROM link_removed WHERE by = ? AND machine_id <> ? AND machine_id NOT IN (SELECT machine_id FROM machine_links)').get(by, self().id).n < UNKNOWN_MAX;
   // The removals another machine knows of. A link made under a lower number ends, whichever way the news came, unless the
   // number names this machine: then the link goes on under it, and as after linking again, Full doesn't come back by itself.
-  function learn(from, removed) {
+  // first: the two are only now being linked, so these removals are from before that. They end no link this machine or one linked
+  // with it holds: the number is only noted as told, and that machine's later ones count again.
+  function learn(from, removed, first = false) {
     let news = false;
     for (const { id, epoch: value, kept: named } of list(removed)) {
       const kept = ids(named).slice(0, KEPT_MAX);
       if (epochOf(value) === epoch(id) && keep(id, kept)) news = true;
       if (!(epochOf(value) > epoch(id)) || (id !== from && !known(id) && epoch(id) === 0 && !roomFrom(from))) continue;
-      const taken = near(id, value);
+      const taken = near(id, value), passed = first && held(id);
       // One cut to the ceiling counts once: clocks that differ must not end a newer link again at each sync.
-      if (taken <= epoch(id) || value <= (db.prepare('SELECT value FROM link_told WHERE machine_id = ? AND by = ?').get(id, from)?.value ?? -1)) continue;
-      if (taken < value) db.prepare('INSERT OR REPLACE INTO link_told VALUES (?, ?, ?)').run(id, from, value);
+      if (value <= toldBy(id, from) || (!passed && taken <= epoch(id))) continue;
+      if (passed || taken < value) db.prepare('INSERT OR REPLACE INTO link_told VALUES (?, ?, ?)').run(id, from, value);
+      if (passed) continue;
       setEpoch(id, taken, from, kept);
       if (id === self().id) continue;
       if (kept.includes(self().id)) db.prepare("UPDATE machine_links SET epoch = ?, level = CASE level WHEN 'read' THEN 'read' ELSE 'tasks' END WHERE machine_id = ? AND state = 'active' AND epoch < ?").run(taken, id, taken);
@@ -144,6 +153,8 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   // Linked with each other already, by what either last said.
   const lists = (a, b) => Boolean(seen.get(a)?.members?.some((m) => m.id === b));
   const together = (a, b) => lists(a, b) || lists(b, a);
+  // And under the number held here. One that was off may still list a link that a removal it has yet to hear of will end.
+  const settled = (a, b) => (seen.get(a)?.numbers?.get(b) ?? -1) >= epoch(b);
 
   // N, told that B expects it: the ordinary request with the secret made for B, and its finish.
   async function join(target, by) {
@@ -181,15 +192,17 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
 
     send(peer) {
       const id = peer.machine_id, all = active(), link = (machine) => all.find((l) => l.machine_id === machine);
+      // As high as the one that machine told of, or it would refuse the introduction.
+      const number = (machine) => Math.max(epoch(machine), toldBy(machine, id));
       const pairs = joins().filter((j) => (j.a === id || j.b === id) && link(j.a)?.origin && link(j.b)?.origin);
       return {
-        members: all.filter((l) => l.machine_id !== id).map((l) => ({ id: l.machine_id, name: l.name, epoch: epoch(l.machine_id) })),
+        members: all.filter((l) => l.machine_id !== id).map((l) => ({ id: l.machine_id, name: l.name, epoch: number(l.machine_id) })),
         apart: db.prepare("SELECT machine_id AS id FROM machine_links WHERE state = 'unlinked' ORDER BY updated DESC LIMIT ?").all(LIST_MAX).map((l) => l.id),
         declined: db.prepare("SELECT machine_id AS id, declined AS mark FROM machine_links WHERE state = 'unlinked' AND declined IS NOT NULL ORDER BY updated DESC LIMIT ?").all(LIST_MAX),
         removed: removals(id),
         asks: links.requests().map((r) => ({ id: r.id, name: r.name, code: r.code, expires: r.expires, members: r.members })),
-        join: pairs.filter((j) => j.a === id).map((j) => ({ id: j.b, origin: link(j.b).origin, level: levelFor(link(j.b)), epoch: epoch(j.b), ready: j.got ? j.hash : null, over: JSON.parse(j.over), why: whyOf(j) })),
-        expect: pairs.filter((j) => j.b === id && j.hash).map((j) => ({ id: j.a, origin: link(j.a).origin, level: levelFor(link(j.a)), epoch: epoch(j.a), hash: j.hash, over: JSON.parse(j.over) })),
+        join: pairs.filter((j) => j.a === id).map((j) => ({ id: j.b, origin: link(j.b).origin, level: levelFor(link(j.b)), epoch: number(j.b), ready: j.got ? j.hash : null, over: JSON.parse(j.over), why: whyOf(j) })),
+        expect: pairs.filter((j) => j.b === id && j.hash).map((j) => ({ id: j.a, origin: link(j.a).origin, level: levelFor(link(j.a)), epoch: number(j.a), hash: j.hash, over: JSON.parse(j.over) })),
         claims: [...claims.values()].filter((c) => c.by === id && !c.busy).map((c) => ({ id: c.id, hash: c.hash })),
         got: db.prepare('SELECT machine_id AS id, hash FROM link_expected WHERE by = ? AND used = 0').all(id),
         wants: [...(wanted.get(id) ?? [])],
@@ -202,7 +215,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       const from = peer.machine_id, before = seen.get(from), mine = self().id;
       if (!row(from)) return; // unlinked while this was on its way: nothing it says counts
       if (body === undefined || body === null || typeof body !== 'object') { seen.set(from, { at: now(), ok: true, old: true }); return; }
-      const said = { at: now(), ok: true, old: false, members: people(body.members), apart: ids(body.apart), joining: (Array.isArray(body.joining) ? body.joining : []).slice(0, LIST_MAX).map(ids).filter((pair) => pair.length === 2),
+      const said = { at: now(), ok: true, old: false, members: people(body.members), numbers: new Map(list(body.members).map((m) => [m.id, epochOf(m.epoch)])), apart: ids(body.apart), joining: (Array.isArray(body.joining) ? body.joining : []).slice(0, LIST_MAX).map(ids).filter((pair) => pair.length === 2),
         asks: list(body.asks).filter((r) => matches(NAME, r.name) && matches(/^\d{6}$/, r.code) && Number.isFinite(r.expires)).slice(0, 3)
           .map((r) => ({ id: r.id, name: r.name, code: r.code, expires: r.expires, members: people(r.members) })) };
       seen.set(from, said);
@@ -271,7 +284,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       // Link them, pressed on that machine: only pairs with itself in them.
       for (const id of ids(body.wants)) if (row(id) && id !== from && !together(from, id) && addJoin(from, id)) { news.add(from); news.add(id); }
       // Done once both say so: one side alone may hold a half whose answer was lost, which its next sync ends.
-      for (const j of joins()) if (lists(j.a, j.b) && lists(j.b, j.a)) db.prepare('DELETE FROM link_joins WHERE a = ? AND b = ?').run(j.a, j.b);
+      for (const j of joins()) if (lists(j.a, j.b) && lists(j.b, j.a) && settled(j.a, j.b) && settled(j.b, j.a)) db.prepare('DELETE FROM link_joins WHERE a = ? AND b = ?').run(j.a, j.b);
       for (const id of wanted.get(from) ?? []) if (row(id)) wanted.get(from).delete(id);
       // A machine not heard from since this P9 started, or that was off: its joins go on now.
       if (!before?.ok) for (const j of joins()) if (j.a === from || j.b === from) { news.add(j.a); news.add(j.b); }

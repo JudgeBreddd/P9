@@ -223,7 +223,7 @@ export function YourMachines({ turned }: { turned?: () => void } = {}) {
         loadLinks()
       } else if (r?.status === 404) {
         endCode(outbound.requestId)
-        setNote(`The request to link ${outbound.peerName} expired or was refused. Start a new request to try again.`)
+        setNote(r.body?.error === "removed-meanwhile" ? `A machine was removed while the request to ${outbound.peerName} waited, so nothing was linked. Start a new request to try again.` : `The request to link ${outbound.peerName} expired or was refused. Start a new request to try again.`)
       } else if (r?.status === 409) {
         endCode(outbound.requestId)
         setNote(`${outbound.peerName} is already linked to this machine.`)

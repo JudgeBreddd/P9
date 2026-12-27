@@ -447,13 +447,13 @@ test('a removal from before the approval does not end a link the card named, on 
   n.links.setLevel(c.id, 'full');
   assert.equal((await net.pair(n, a, [b, c])).status, 200);
   assert.equal(n.row(c)?.state, 'active', 'the link the card promised stays');
-  assert.equal(n.links.levelOf(c.id), 'tasks', 'as after linking again: never back to Full');
   await until('A, C and N are linked', () => net.linked(a, c, n));
   b.off = false;
   await b.links.broadcastSync(); a.links.group.tick(); n.links.group.tick();
   await until('all four are linked', () => net.linked(a, b, c, n));
   for (let i = 0; i < 3; i++) { for (const m of [a, b, c, n]) await m.links.broadcastSync(); await quiet(); }
   assert.ok(net.linked(a, b, c, n), 'nothing ends one later');
+  assert.equal(n.links.levelOf(c.id), 'full', 'a link neither the removal nor the approval made is left as it is');
   await b.links.group.remove(c.id, [], 'desktop');
   await until('C is off all of them', () => [a, b, n].every((m) => m.row(c).state === 'unlinked'));
   await quiet();
@@ -466,6 +466,7 @@ test('nor does one that the new machine kept', async () => {
   await net.pair(n, b);
   await n.links.group.remove(b.id, [], 'desktop');
   await until('N and B are apart', () => b.row(n).state === 'unlinked');
+  await quiet(); // a removal in the same millisecond as the request counts as one pressed after it
   assert.equal((await net.pair(n, a, [b, c])).status, 200);
   await until('all four are linked', () => net.linked(a, b, c, n));
   for (let i = 0; i < 3; i++) { for (const m of [a, b, c, n]) await m.links.broadcastSync(); await quiet(); }
@@ -581,7 +582,9 @@ test('a removal pressed between the approval and the finish wins, on the machine
     const asked = await n.links.startRequest(a.origin);
     assert.equal(a.links.approveRequest(asked.requestId, 'desktop', [b.id, c.id]).status, 200);
     await (onNew ? n : a).links.group.remove(c.id, [], 'desktop');
-    assert.deepEqual(await n.links.finishRequest(asked.requestId, 'desktop').then((r) => [r.status, r.error]), [404, 'unknown-request']);
+    assert.deepEqual(await n.links.finishRequest(asked.requestId, 'desktop').then((r) => [r.status, r.error]), [404, 'removed-meanwhile']);
+    assert.equal(n.links.outcome(asked.requestId), 'removed-meanwhile');
+    assert.deepEqual(a.db.prepare('SELECT state FROM link_requests WHERE id = ?').get(asked.requestId).state, 'refused', 'the machine that was asked waits no longer');
     assert.notEqual(n.row(a)?.state, 'active');
     b.off = false;
     for (let i = 0; i < 3; i++) { for (const m of [a, b, c, n]) await m.links.broadcastSync(); await quiet(); }
@@ -593,4 +596,83 @@ test('a removal pressed between the approval and the finish wins, on the machine
     await quiet();
     assert.notEqual(n.row(c)?.state, 'active');
   }
+});
+
+const rounds = async (...all) => { for (let i = 0; i < 4; i++) { for (const m of all) { await m.links.broadcastSync(); m.links.group.tick(); } await quiet(); } };
+
+test('a machine that hears the removal before the approval, from one that was off too, is linked again', async () => {
+  const net = network(), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((name) => net.add(name));
+  await net.pair(b, a); await net.pair(c, a, [b]);
+  await until('A, B and C are linked', () => net.linked(a, b, c));
+  await net.pair(d, a, [b, c]);
+  await until('all four are linked', () => net.linked(a, b, c, d));
+  await quiet();
+  b.off = true;
+  await a.links.group.remove(c.id, [], 'desktop');
+  await until('D heard it', () => d.row(c).state === 'unlinked');
+  d.off = true;
+  assert.equal((await net.pair(c, a, [b, d])).status, 200);
+  await quiet();
+  a.off = true; b.off = false; d.off = false;
+  await rounds(d, b);
+  assert.equal(b.row(c).state, 'unlinked', 'B heard the removal from D');
+  a.off = false;
+  await rounds(a, b, c, d);
+  await until('all four are linked again', () => net.linked(a, b, c, d));
+  await until('nothing waits', () => !a.links.groupView().joining.length);
+});
+
+test('Only link with ends no other link: not on the new machine, not in the group that was asked', async () => {
+  const net = network(), [a, c, n] = ['A', 'C', 'N'].map((name) => net.add(name));
+  await net.pair(c, a);
+  await a.links.group.remove(c.id, [], 'desktop');
+  await net.pair(n, c);
+  n.links.setLevel(c.id, 'full');
+  assert.equal((await net.pair(n, a)).status, 200);
+  await rounds(a, n, c);
+  assert.ok(net.linked(n, c) && net.linked(n, a));
+  assert.equal(n.links.levelOf(c.id), 'full');
+  assert.notEqual(a.row(c)?.state, 'active', 'and it links no more than was asked');
+
+  const two = network(), [A, B, D, N] = ['A', 'B', 'D', 'N'].map((name) => two.add(name));
+  await two.pair(N, B);
+  await N.links.group.remove(B.id, [], 'desktop');
+  await two.pair(B, A); await two.pair(D, A, [B]);
+  await until('A, B and D are linked', () => two.linked(A, B, D));
+  await quiet();
+  A.links.setLevel(B.id, 'full'); D.links.setLevel(B.id, 'full');
+  assert.equal((await two.pair(N, A)).status, 200);
+  await rounds(A, B, D, N);
+  assert.ok(two.linked(A, B, D));
+  assert.deepEqual([A, D].map((m) => m.links.levelOf(B.id)), ['full', 'full']);
+  // Link them works although N holds the higher number, and a removal pressed later reaches N.
+  assert.equal((await A.links.group.connect(N.id, [B.id])).status, 200);
+  await until('N and B are linked', () => two.linked(N, B));
+  await rounds(A, B, D, N);
+  assert.ok(two.linked(A, B, D) && two.linked(A, B, N));
+  await A.links.group.remove(B.id, [], 'desktop');
+  await rounds(A, D, N);
+  assert.deepEqual([A, D, N].map((m) => m.row(B).state), ['unlinked', 'unlinked', 'unlinked']);
+});
+
+test('a machine removed on the new one while the approval waits stays off it, also when only the approval names it', async () => {
+  const { net, a, b, c, n } = await group();
+  const asked = await n.links.startRequest(a.origin);
+  await net.pair(n, c);
+  await n.links.group.remove(c.id, [], 'desktop');
+  assert.equal(a.links.approveRequest(asked.requestId, 'desktop', [b.id, c.id]).status, 200);
+  assert.deepEqual(await n.links.finishRequest(asked.requestId, 'desktop').then((r) => [r.status, r.error]), [404, 'removed-meanwhile']);
+  await until('A ended its half at once', () => a.row(n)?.state === 'unlinked');
+  await rounds(a, b, c, n);
+  assert.deepEqual([a, b, c].filter((m) => n.row(m)?.state === 'active'), []);
+  assert.ok(net.linked(a, b, c));
+});
+
+test('an approval\'s names go before older ones when a removal number carries as many as it can', async () => {
+  const { a, b, c, n } = await group();
+  await a.links.group.remove(c.id, [], 'desktop');
+  a.db.prepare('UPDATE link_removed SET kept = ? WHERE machine_id = ?').run(JSON.stringify(Array.from({ length: 32 }, () => randomUUID())), c.id);
+  a.links.group.lift([a.id, b.id, c.id, n.id]);
+  const { kept } = a.links.group.removals().find((r) => r.id === c.id);
+  assert.deepEqual([kept.length, ...kept.slice(0, 4)], [32, a.id, b.id, c.id, n.id]);
 });

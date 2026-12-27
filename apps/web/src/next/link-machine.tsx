@@ -68,6 +68,7 @@ export const linkWhy = (job: Job, reasonOnly = false) => {
     "peer-unreachable": `${name}'s private https address is on but does not answer yet. A new one can take a few minutes: press Try again then.`,
     "name-not-found": `P9 could not look up the name of ${name}'s private https address. Check that Tailscale is on on both machines, then press Try again.`,
     "too-many-pending": `Too many link requests are waiting on ${name}. Approve or refuse them there, or try again in 10 minutes.`,
+    "removed-meanwhile": `A machine was removed while P9 was linking ${name}, so nothing was linked. Press Try again.`,
     "rate-limited": `${name} has had too many link requests. Try again in 5 minutes.`,
   }
   if (Object.hasOwn(said, job.error ?? "")) return prefix + said[job.error ?? ""]
