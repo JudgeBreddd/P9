@@ -430,7 +430,7 @@ test('a machine unlinked meanwhile is no longer asked for', async () => {
   const far = randomUUID();
   says(a, b, { members: [{ id: far, name: 'Far' }] });
   await b.links.group.connect(b.id, [far]);
-  assert.deepEqual(b.links.group.send(b.row(a)).wants, [far]);
+  assert.deepEqual(b.links.group.send(b.row(a)).wants, [{ id: far, marks: [] }]);
   b.links.group.forget(far);
   assert.deepEqual(b.links.group.send(b.row(a)).wants, []);
   assert.ok(c);
@@ -950,5 +950,103 @@ test('a pair with a machine the new one never got linked with stops waiting when
     }
     await quiet();
     assert.deepEqual([how, waits(), blank()], [how, 0, 0]);
+  }
+});
+
+test('a removal still goes along when large ones before it fill the message', async () => {
+  const { a, b, c } = await group();
+  const big = () => Array.from({ length: 8 }, () => ({ mark: randomUUID(), order: 5, kept: Array.from({ length: 32 }, () => randomUUID()) }));
+  await a.links.group.remove(c.id, [], 'desktop'); await quiet();
+  for (let i = 0; i < 12; i++) {
+    const other = randomUUID();
+    a.db.prepare("INSERT INTO machine_links (machine_id, name, state, created, updated) VALUES (?, 'old', 'unlinked', 1, 1)").run(other);
+    a.db.prepare('INSERT INTO link_removed (machine_id, marks, at) VALUES (?, ?, ?)').run(other, JSON.stringify(big()), Date.now() + 1000 + i);
+  }
+  const { removed } = a.links.group.send(a.row(b));
+  assert.ok(removed.length < 13 && JSON.stringify(removed).length < 110_000, 'the large ones are cut');
+  assert.ok(removed.some((r) => r.id === c.id));
+});
+
+test('Only unlink ends what that machine was approved for and has not finished', async () => {
+  const net = network(), [a, n] = ['A', 'N'].map((name) => net.add(name));
+  const ask = async () => { const r = await n.links.startRequest(a.origin); assert.equal(r.status, 201); assert.equal(a.links.approveRequest(r.requestId, 'desktop', []).status, 200); return r.requestId; };
+  const first = await ask(), second = await ask();
+  assert.equal((await n.links.finishRequest(first, 'desktop')).status, 200);
+  await a.links.removeLink(n.id, 'desktop'); await quiet();
+  assert.notEqual((await n.links.finishRequest(second, 'desktop')).status, 200);
+  assert.notEqual(a.row(n).state, 'active');
+});
+
+test('a malformed answer does not stop what came with it', async () => {
+  const { a, b, c } = await group();
+  assert.doesNotThrow(() => says(b, a, { got: [{ id: c.id, hash: { toString: 1 } }] }));
+});
+
+// B and N each linked with D only; D removes N; then A links with both, so A only noted the removal B knows.
+async function removedElsewhere() {
+  const net = network(), [a, b, d, n] = ['A', 'B', 'D', 'N'].map((name) => net.add(name));
+  await net.pair(b, d); await net.pair(n, d); await net.pair(n, a); await quiet();
+  await d.links.group.remove(n.id, [], 'desktop'); await quiet();
+  await net.pair(a, b); await rounds(a, b, n);
+  return { net, a, b, n, joins: () => a.db.prepare('SELECT count(*) AS n FROM link_joins').get().n };
+}
+
+test('Link them pressed on a machine the other one knows as removed is refused, and nothing waits', async () => {
+  const { net, a, b, n, joins } = await removedElsewhere();
+  assert.deepEqual([b.row(n)?.state === 'active', a.row(n).state], [false, 'active']);
+  await n.links.group.connect(n.id, [b.id]); await rounds(a, b, n);
+  assert.deepEqual([b.row(n)?.state === 'active', joins()], [false, 0]);
+  assert.equal(n.links.groupView().gaps.length, 0);
+  assert.equal((await n.links.group.connect(n.id, [b.id])).error, 'removed-there');
+  // One that asks anyway gets nothing either.
+  says(n, a, { members: [], wants: [{ id: b.id, marks: marksOn(b, n.id).map((m) => m.mark) }] });
+  assert.equal(joins(), 0);
+  // On the machine that knows the removal, the same press works.
+  assert.equal((await b.links.group.connect(n.id, [b.id])).status, 200);
+  await rounds(a, b, n);
+  await until('B and N are linked', () => net.linked(a, b, n));
+  await until('nothing waits', () => joins() === 0);
+});
+
+test('Link them pressed on the machine linked with both works too', async () => {
+  const { net, a, b, n, joins } = await removedElsewhere();
+  assert.equal((await a.links.group.connect(n.id, [b.id])).status, 200);
+  await rounds(a, b, n);
+  await until('B and N are linked', () => net.linked(a, b, n) && joins() === 0);
+});
+
+test('a machine that was unlinked or removed cannot have itself introduced again', async () => {
+  for (const how of ['unlinked', 'removed']) {
+    const net = network(), [a, b, x] = ['A', 'B', 'X'].map((name) => net.add(name));
+    await net.pair(b, a); await net.pair(x, a, [b]);
+    await until('A, B and X are linked', () => net.linked(a, b, x));
+    await quiet();
+    if (how === 'unlinked') await b.links.removeLink(x.id, 'desktop');
+    else { await a.links.group.remove(x.id, [], 'desktop'); await quiet(); await net.pair(x, a); }
+    await rounds(a, b, x);
+    assert.equal(a.row(x).state, 'active');
+    says(x, a, { members: [{ id: a.id, name: 'A', marks: [] }], wants: [{ id: b.id, marks: [] }] });
+    assert.equal(a.db.prepare('SELECT count(*) AS n FROM link_joins').get().n, 0, how);
+    await rounds(a, b, x);
+    assert.equal(b.row(x).state, 'unlinked', how);
+  }
+});
+
+test('a press loses to a removal of the other machine that it had yet to hear of', async () => {
+  const { a, b, n, net } = await group();
+  await net.pair(n, a); await quiet();
+  a.db.prepare('INSERT INTO link_removed (machine_id, marks, at) VALUES (?, ?, 1)').run(n.id, JSON.stringify([{ mark: randomUUID(), order: 1, kept: [a.id, b.id, n.id] }]));
+  says(b, a, { wants: [{ id: n.id, marks: [] }] });
+  assert.equal(a.db.prepare('SELECT count(*) AS n FROM link_joins').get().n, 0);
+});
+
+test('an approval links what its card named, whichever of the two had unlinked the other', async () => {
+  for (const by of ['B', 'D']) {
+    const net = network(), [b, c, d] = ['B', 'C', 'D'].map((name) => net.add(name));
+    await net.pair(b, d); await net.pair(d, c); await quiet();
+    await (by === 'B' ? b : d).links.removeLink((by === 'B' ? d : b).id, 'desktop'); await quiet();
+    if (by === 'D') await rounds(c, d); // C hears of it; B can tell only once it is linked
+    await net.pair(b, c, [d]); await rounds(b, c, d);
+    await until(`B and D are linked, unlinked by ${by}`, () => net.linked(b, c, d));
   }
 });

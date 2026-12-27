@@ -223,8 +223,8 @@ export function createMachineLinks({ db, machine, remote = null, auth = null, no
   const endedHooks = new Set(); // link-chats.mjs: what a link kept ends with it
   // Ends a link on this side and its desktop sessions here at once.
   function dropLink(machineId) {
-    // What it approved or introduced and nobody finished yet ends with it.
-    db.prepare("UPDATE link_requests SET state = 'refused' WHERE state = 'approved' AND (via = ? OR (joins = 'introduced' AND json_extract(members, '$.by') = ?))").run(machineId, machineId);
+    // What it approved, introduced or was approved for itself, and nobody finished yet, ends with it.
+    db.prepare("UPDATE link_requests SET state = 'refused' WHERE state = 'approved' AND (machine_id = ? OR via = ? OR (joins = 'introduced' AND json_extract(members, '$.by') = ?))").run(machineId, machineId, machineId);
     try { group.forget(machineId); for (const hook of endedHooks) hook(machineId); return endLink(machineId); } finally { if (!db.prepare("SELECT 1 FROM machine_links WHERE state = 'active'").get()) fleet?.reset(); }
   }
   function endLink(machineId) {

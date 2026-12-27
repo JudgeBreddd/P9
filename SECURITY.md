@@ -490,24 +490,28 @@ enrollment mutation; a missing or different Origin is 403.
     the approval's machines was removed meanwhile, it tells the machine that was asked, which ends its half of the link.
     A machine keeps the 8 marks with the highest order of each machine, and as many noted ones. One with an
     order far above its own clock is ignored, so made-up ones can't fill that for good. A removal pushed out before the others
-    heard of it is pressed again by itself. A machine whose
-    clock is behind can take a removal later, once its clock has caught up.
+    heard of it is pressed again by itself, as long as the machine it was pressed on is still waiting for one of them to drop
+    the removed machine. A machine whose clock is behind can take a removal later, once its clock has caught up.
     A sync carries at most 64 removed machines: first those whose marks left no room for one the other machine
-    told of, then those it has not acted on yet, then those of machines linked here, the newest first. A machine can tell of at
+    told of, then those it has not acted on yet, then those of machines linked here, the newest first, and about 100 KB in
+    all: one that does not fit is left out, and the next that fits goes. A machine can tell of at
     most 16 that were never linked here, so it can't push one that is still owed off the list.
     A linked machine with a P9 from before this ignores removals and stays linked with the removed one until it is unlinked
     there; the Remove window names it once the two have synced since P9 started.
     Removing a machine offers to remove the ones it added, not ticked at first.
-  - **Only unlink from this machine** ends that one link. An introduction from before it doesn't bring the link back, also when it
-    comes from a machine that was off. Only a new approval does, and one given before this
-    unlink was heard of ends too: approve again.
+  - **Only unlink from this machine** ends that one link, and what that machine was approved for but has not finished. An
+    introduction from before it doesn't bring the link back, also when it comes from a machine that was off. A new approval that
+    names both does, and so does **Link them** pressed on the machine that unlinked or on one linked with both, not on the one
+    that was unlinked. An approval given before this unlink was heard of ends too, unless the new machine is the one that
+    unlinked: approve again.
   - **A call that was open.** A removed machine's token is checked again once the whole call is in, so a call it opened before
     the removal does nothing.
   - **Add this machine to my others** is on the desktop socket only, since it turns the private https address on. It asks your
     own online tailnet computers which port P9 answers on and sends one request. The finished setup screen asks them the same
     once, to offer this, and turns nothing on.
   - No agent tool approves, introduces, links or removes a machine. Updating P9 links nothing by itself: a pair that is not
-    linked is shown with **Link them**, which waits for your press.
+    linked is shown with **Link them**, which waits for your press. Pressed on one of the two, it speaks only for that one: a
+    machine the other one removed or unlinked can't ask for that link back, and the line is not shown there.
 - **Settings (threat model row O711).** With **Same settings on all my machines** on (off by default), linked machines
   send each other their settings over the link's own sync, and each applies what the others changed. That includes the
   Security switches: the agent lock, File protection, the warnings, the link question and the mode new chats start in.

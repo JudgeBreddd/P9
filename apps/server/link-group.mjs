@@ -74,9 +74,10 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       ORDER BY machine_id IN (SELECT value FROM json_each(?)) DESC, machine_id IN (SELECT machine_id FROM link_owed WHERE peer = ?) DESC, machine_id IN (SELECT machine_id FROM machine_links) DESC, at DESC, rowid DESC`).iterate(JSON.stringify([...(skipped.get(peer) ?? [])]), peer ?? null)) {
       const each = { id, marks: JSON.parse(marks).filter((m) => linking || !m.from || m.kept.length).map(({ mark, order, kept, from }) => ({ mark, order, ...(kept.length && !linking ? { kept, ...(from ? { noted: true } : {}) } : {}) })) };
       if (!each.marks.length) continue;
-      size += JSON.stringify(each).length;
-      if (out.length === LIST_MAX || size > REMOVED_BYTES) break;
-      out.push(each);
+      const more = JSON.stringify(each).length;
+      if (size + more > REMOVED_BYTES) continue; // a smaller one after it may still fit
+      size += more;
+      if (out.push(each) === LIST_MAX) break;
     }
     return out;
   }
@@ -173,11 +174,11 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
   // Kept with its link, so a restart here does not forget it.
   const declined = (id, other) => JSON.parse(row(id)?.marks ?? '[]').find((d) => d.id === other)?.mark;
   const refusedHere = (id, over) => { const mark = db.prepare('SELECT declined FROM machine_links WHERE machine_id = ?').get(id)?.declined; return Boolean(mark) && !ids(over).includes(mark); };
-  // Whether the pair is a new one. pressed: the user approved it here just now, so it knows all that is noted here. One that was
-  // waiting already takes that over.
-  function addJoin(a, b, pressed = true, via = null) {
+  // Whether the pair is a new one. marks: the removals the approval or press knew of, all that is held here when it was here
+  // (pressed). One that was waiting already takes that over.
+  function addJoin(a, b, { marks: known = [...knows(a), ...knows(b)], pressed = true, via = null } = {}) {
     if (a === b || [a, b].includes(self().id)) return false;
-    const marks = JSON.stringify(pressed ? [...knows(a), ...knows(b)] : []);
+    const marks = JSON.stringify(known);
     // Unlinked on purpose before, as either end says: this approval is newer than that.
     const over = JSON.stringify([declined(a, b), declined(b, a)].filter(Boolean));
     const waits = db.prepare('SELECT a, b FROM link_joins WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)').get(a, b, b, a);
@@ -185,6 +186,9 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
     db.prepare('INSERT INTO link_joins (a, b, over, marks, via) VALUES (?, ?, ?, ?, ?)').run(a, b, over, marks, via);
     return true;
   }
+  // Whether the other machine is done with this one: it unlinked it on purpose, or a removal of it held here does not name that
+  // one. What this one asks for itself can't undo that. An approval, or a press on another machine, can.
+  const barred = (id, other) => Boolean(declined(other, id)) || marksOf(id).some((m) => !m.kept.includes(other));
   // Linked with each other already, by what either last said.
   const lists = (a, b) => Boolean(seen.get(a)?.members?.some((m) => m.id === b));
   const together = (a, b) => lists(a, b) || lists(b, a);
@@ -243,7 +247,8 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         expect: pairs.filter((j) => j.b === id && j.hash).map((j) => ({ id: j.a, origin: link(j.a).origin, level: levelFor(link(j.a)), marks: vouched(j.a, j.b, j), hash: j.hash, over: JSON.parse(j.over) })),
         claims: [...claims.values()].filter((c) => c.by === id && !c.busy).map((c) => ({ id: c.id, hash: c.hash })),
         got: db.prepare('SELECT machine_id AS id, hash FROM link_expected WHERE by = ? AND used = 0').all(id),
-        wants: [...(wanted.get(id) ?? [])],
+        wants: [...(wanted.get(id) ?? [])].map((each) => ({ id: each, marks: knows(each) })),
+        barred: all.filter((l) => l.machine_id !== id && barred(id, l.machine_id)).map((l) => l.machine_id),
         joining: joins().map((j) => [j.a, j.b]),
       };
     },
@@ -253,7 +258,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       const from = peer.machine_id, before = seen.get(from), mine = self().id;
       if (!row(from)) return; // unlinked while this was on its way: nothing it says counts
       if (body === undefined || body === null || typeof body !== 'object') { seen.set(from, { at: now(), ok: true, old: true }); return; }
-      const said = { at: now(), ok: true, old: false, members: people(body.members), knows: new Map(list(body.members).map((m) => [m.id, ids(m.marks)])), apart: ids(body.apart), joining: (Array.isArray(body.joining) ? body.joining : []).slice(0, LIST_MAX).map(ids).filter((pair) => pair.length === 2),
+      const said = { at: now(), ok: true, old: false, members: people(body.members), knows: new Map(list(body.members).map((m) => [m.id, ids(m.marks)])), apart: ids(body.apart), barred: ids(body.barred), joining: (Array.isArray(body.joining) ? body.joining : []).slice(0, LIST_MAX).map(ids).filter((pair) => pair.length === 2),
         asks: list(body.asks).filter((r) => matches(NAME, r.name) && matches(/^\d{6}$/, r.code) && Number.isFinite(r.expires)).slice(0, 3)
           .map((r) => ({ id: r.id, name: r.name, code: r.code, expires: r.expires, members: people(r.members) })) };
       seen.set(from, said);
@@ -319,11 +324,16 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         db.prepare('UPDATE link_joins SET hash = ?, got = 0 WHERE a = ? AND b = ?').run(c.hash, from, pair.b);
         news.add(pair.b);
       }
-      for (const c of list(body.got)) {
-        if (db.prepare('UPDATE link_joins SET got = 1 WHERE a = ? AND b = ? AND hash = ? AND got = 0').run(c.id, from, String(c.hash)).changes) news.add(c.id);
+      for (const c of list(body.got).filter((g) => matches(HEX64, g.hash))) {
+        if (db.prepare('UPDATE link_joins SET got = 1 WHERE a = ? AND b = ? AND hash = ? AND got = 0').run(c.id, from, c.hash).changes) news.add(c.id);
       }
-      // Link them, pressed on that machine: only pairs with itself in them.
-      for (const id of ids(body.wants)) if (row(id) && id !== from && !together(from, id) && addJoin(from, id, false)) { news.add(from); news.add(id); }
+      // Link them, pressed on that machine: only pairs with itself in them, and it speaks only for itself. It names the removals
+      // of the other one it knows; one it has yet to hear of is newer than the press.
+      for (const { id, marks } of list(body.wants)) {
+        if (!row(id) || id === from || together(from, id) || barred(from, id) || behind(id, marks)) continue;
+        if (addJoin(from, id, { marks: [...knows(from), ...knows(id).filter((mark) => ids(marks).includes(mark))], pressed: false })) { news.add(from); news.add(id); }
+      }
+      for (const id of said.barred) wanted.get(from)?.delete(id);
       // Done once both say so: one side alone may hold a half whose answer was lost, which its next sync ends.
       for (const j of joins()) if (lists(j.a, j.b) && lists(j.b, j.a) && settled(j.a, j.b) && settled(j.b, j.a)) endJoin(j);
       for (const id of wanted.get(from) ?? []) if (row(id)) wanted.get(from).delete(id);
@@ -354,11 +364,15 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
     // its names would undo the removal. Both times are this machine's own.
     removedSince: (named, at) => named.some((id) => (db.prepare('SELECT at FROM link_removed WHERE machine_id = ?').get(id)?.at ?? 0) >= at),
     // N, before it takes A's removals: the same machines, by what A answered.
-    agreed(by, named, told) { lift([...new Set([self().id, by, ...ids(told.with), ...ids(told.yours).filter((id) => named.includes(id))])].slice(0, GROUP_MAX)); },
+    agreed(by, named, told) {
+      // The card named these, so an unlink pressed here before is undone, though the machine that approved had not heard of it.
+      for (const id of ids(told.with)) db.prepare("UPDATE machine_links SET declined = NULL WHERE machine_id = ? AND state = 'unlinked'").run(id);
+      lift([...new Set([self().id, by, ...ids(told.with), ...ids(told.yours).filter((id) => named.includes(id))])].slice(0, GROUP_MAX));
+    },
     // N: its own machines and A's group become one. Only machines this one named in its request.
     merge(by, named, told) {
       const mine = ids(told?.yours).filter((id) => named.includes(id) && row(id));
-      for (const id of mine) for (const other of ids(told?.with).slice(0, GROUP_MAX)) if (other !== id) addJoin(id, other, true, by);
+      for (const id of mine) for (const other of ids(told?.with).slice(0, GROUP_MAX)) if (other !== id) addJoin(id, other, { via: by });
       poke([by, ...mine]);
     },
     poke,
@@ -373,8 +387,9 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
         const pair = [id, other], far = pair.find((each) => each !== mine);
         if (pair.includes(mine)) {
           if (row(far)) continue;
-          const through = active().find((l) => seen.get(l.machine_id)?.ok && seen.get(l.machine_id).members?.some((m) => m.id === far));
-          if (!through) return { status: 503, error: 'machine-offline' };
+          const both = active().filter((l) => seen.get(l.machine_id)?.ok && seen.get(l.machine_id).members?.some((m) => m.id === far));
+          const through = both.find((l) => !seen.get(l.machine_id).barred.includes(far));
+          if (!through) return both.length ? { status: 409, error: 'removed-there' } : { status: 503, error: 'machine-offline' };
           if (!wanted.has(through.machine_id)) wanted.set(through.machine_id, new Set());
           wanted.get(through.machine_id).add(far); calls.add(through.machine_id);
         } else if (row(id) && row(other)) { addJoin(id, other); calls.add(id); calls.add(other); } else return { status: 404, error: 'unknown-link' };
@@ -412,7 +427,7 @@ export function createLinkGroup({ db, self, origin, originOf, links, now = Date.
       const mine = self(), all = active(), found = new Map();
       const add = (a, b) => { const key = [a.id, b.id].sort().join(' '); if (a.id !== b.id && !found.has(key)) found.set(key, [a, b]); };
       const ended = new Set(db.prepare("SELECT machine_id AS id FROM machine_links WHERE state = 'unlinked'").all().map((l) => l.id));
-      for (const l of all) for (const m of seen.get(l.machine_id)?.members ?? []) if (m.id !== mine.id && !row(m.id) && !ended.has(m.id)) add({ id: mine.id, name: mine.name }, m);
+      for (const l of all) for (const m of seen.get(l.machine_id)?.members ?? []) if (m.id !== mine.id && !row(m.id) && !ended.has(m.id) && !seen.get(l.machine_id).barred.includes(m.id)) add({ id: mine.id, name: mine.name }, m);
       for (const [i, x] of all.entries()) for (const y of all.slice(i + 1)) {
         const [sx, sy] = [seen.get(x.machine_id), seen.get(y.machine_id)];
         if (!sx?.members || !sy?.members || together(x.machine_id, y.machine_id) || sx.apart.includes(y.machine_id) || sy.apart.includes(x.machine_id)) continue;

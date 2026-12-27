@@ -142,7 +142,7 @@ export function GroupLines({ chat, group, can, done }: { chat: Chat; group: Grou
     setBusy(true); setNote("")
     const r = await send(chat, { join: one.id, with: others.map((m) => m.id) })
     setBusy(false)
-    if (r?.status !== 200) setNote(r?.body?.error === "machine-offline" ? "The machine that is linked with both is offline. Try again when it is back on." : "P9 could not link them. Try again in a moment.")
+    if (r?.status !== 200) setNote(r?.body?.error === "removed-there" ? "That machine unlinked this one. Press Link them on a machine that is linked with both." : r?.body?.error === "machine-offline" ? "The machine that is linked with both is offline. Try again when it is back on." : "P9 could not link them. Try again in a moment.")
     done()
   }
   return (

@@ -378,7 +378,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 2. On any machine linked already, or a phone signed in to one, a notice says the machine wants to join. Open it, check that the code matches, and choose **Approve**. The card lists every machine it will be linked with. **Only link with** links it with just the one it asked.
 3. The others link by themselves. One that is off joins when it is back on.
 
-- **Two of your machines are not linked with each other?** Your machines says so, with **Link them**. That needs one machine that is on and linked with both.
+- **Two of your machines are not linked with each other?** Your machines says so, with **Link them**. That needs one machine that is on and linked with both. If one of the two removed or unlinked the other, press it on the machine linked with both, or add that machine again.
 - **One is on an older P9?** It says **Update P9** on that machine. It joins after the update.
 - **Removing:** choose **Unlink** beside a machine, then **Remove from my machines** to take it off all of them, or **Only unlink from this machine**. If it added other machines, you can tick to remove those too.
 
