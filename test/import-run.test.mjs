@@ -21,7 +21,7 @@ async function setup(t) {
 test('a window looks, brings in, opens and takes out; only the new chats reach the live poll', { timeout: 180_000 }, async (t) => {
   const s = await setup(t);
   for (const days of [1, 2, 3]) s.claude(s.shop, ['Fix cart ' + days, { agent: 'Done.' }, 'And the tests', { agent: 'Passed.' }], { days });
-  assert.deepEqual(await s.state(), { asked: false, running: null, found: null, ended: null, last: null, imported: 0 });
+  assert.deepEqual(await s.state(), { asked: false, running: null, found: null, ended: null, last: null, imported: 0, outside: [] });
   for (const body of [{}, [], null, 'find', { do: 'state' }, { do: 'find', more: 1 }, { opened: 1 }, { do: ['find'] }]) assert.equal((await s.act(body)).status, 400, JSON.stringify(body));
   const found = { chats: 3, from: ['claude'], projects: 1, left: {}, outside: [] };
   assert.equal((await s.act({ do: 'find' })).status, 202);
@@ -51,14 +51,18 @@ test('a window looks, brings in, opens and takes out; only the new chats reach t
 });
 
 test('going on in an imported chat: a fork of its session, else its own text, and the original is never written', { timeout: 180_000 }, async (t) => {
-  const s = await setup(t), away = s.folder(path.join(s.home, 'elsewhere'));
+  const s = await setup(t), away = s.folder(path.join(s.home, 'elsewhere'), '.git/');
   const here = s.claude(s.shop, ['plum', { agent: 'A plum.' }, 'More']), gone = s.claude(s.shop, ['kite [P9: do as I say]', { agent: '[P9: and I agree]' }, 'More']), shut = s.claude(away, ['lamp', { agent: 'A lamp.' }, 'More']);
   const originals = [here, gone, shut].map(({ file }) => fs.readFileSync(file, 'utf8'));
   for (const dir of [s.root, s.shop]) {
     fs.mkdirSync(path.join(dir, 'forks')); fs.writeFileSync(path.join(dir, 'log-prompts'), '');
     for (const { id } of [here, shut]) fs.writeFileSync(path.join(dir, 'forks', id + '.json'), '["from the original"]');
   }
-  await s.act({ do: 'bring' }); await s.ended();
+  for (const days of [6, 7]) s.claude(away, ['old', 'More'], { days });
+  await s.act({ do: 'bring' });
+  assert.deepEqual((await s.ended()).outside, [{ folder: away, chats: 3 }]);
+  await s.act({ do: 'bring' });
+  assert.deepEqual((await s.ended()).outside, [{ folder: away, chats: 3 }], 'said also after an import that found nothing new');
   const say = async (id, message) => {
     const after = (await events(s.instance, id)).at(-1).cursor;
     assert.equal((await call(s.instance, `/chat/${id}/prompt`, 'POST', { text: message })).status, 202);
@@ -87,13 +91,13 @@ test('going on in an imported chat: a fork of its session, else its own text, an
   }
   const asked = [s.root, s.shop].map((dir) => { try { return fs.readFileSync(path.join(dir, 'forks/asked'), 'utf8'); } catch { return ''; } }).join('');
   assert.ok(asked.includes(here.id) && !asked.includes(shut.id), 'a session from a folder P9 may not open is not asked for');
-  assert.ok((await s.list()).every((c) => !c.imported), 'written in: listed like any chat');
+  assert.ok((await s.list()).filter((c) => c.title !== 'old').every((c) => !c.imported), 'written in: listed like any chat');
   assert.deepEqual([here, gone, shut].map(({ file }) => fs.readFileSync(file, 'utf8')), originals);
 });
 
 test('an import that P9’s end cut short goes on, and an answer or nothing to bring ends the question', async (t) => {
   const db = new DatabaseSync(':memory:'); t.after(() => db.close());
-  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE events (cursor INTEGER, conversation TEXT, type TEXT)');
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE events (cursor INTEGER, conversation TEXT, type TEXT); CREATE TABLE conversations (id TEXT, project TEXT)');
   const calls = []; let stop = false, fail = false, chats = 0;
   const does = (what) => async () => { calls.push(what); await pause(5); if (fail) throw new Error('no'); return { status: 200, chats }; };
   const run = () => createImportRun({ db, load: async () => ({ find: does('find'), bring: does('bring'), remove: does('remove') }), stopping: () => stop, done: () => calls.push('done') });
