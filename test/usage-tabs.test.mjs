@@ -108,10 +108,10 @@ test('/usage/turns never says there are no turns before the watcher has made tel
     const extra = await seeded()(paths), dir = path.join(paths.directory, 'ownership');
     file = path.join(dir, 'telemetry.db');
     lock = new DatabaseSync(path.join(dir, 'telemetry-samples.db'));
+    t.after(() => { if (lock.isOpen) lock.close(); });
     lock.exec('BEGIN EXCLUSIVE');
     return extra;
   });
-  t.after(() => { if (lock.isOpen) lock.close(); });
   let page, early = 0;
   for (const end = Date.now() + 60000; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) {
     const missing = !existsSync(file);
@@ -120,8 +120,8 @@ test('/usage/turns never says there are no turns before the watcher has made tel
     assert.ok(page.state !== 'ok' || turnsOf(page) === 3, `ok only with the whole history (file ${missing ? 'not made yet' : 'there'}): ${JSON.stringify(page)}`);
     if (page.state === 'ok') break;
   }
-  t.diagnostic(`answers before the file was made: ${early}`);
   assert.equal(page.state, 'ok');
+  if (!early) t.skip('the server started too slowly to answer before the file was made'); // so a pass is always proof
 });
 
 // A3 (3): a paired phone reads the same /usage/turns and has the same switch, and turning it off hides the view only: the

@@ -302,7 +302,7 @@ test('the daemon prices a turn by where it ran, answers while the price list is 
   const read = async () => { const started = Date.now(), page = await call('/usage/turns?days=1'); assert.ok(Date.now() - started < 5000, `answered in ${Date.now() - started} ms`); return page; };
   const turns = async (until) => { let page; for (let i = 0; i < 80; i += 1) { page = await read(); if (until(page)) return page; await new Promise((resolve) => setTimeout(resolve, 250)); } return page; };
   const rows = (page) => page.rows.map((row) => [row.model, row.pool, row.turns, row.priced]);
-  assert.equal((await call('/usage/turns?days=1')).openRouterPricesAsOf, null);
+  assert.equal((await turns((page) => page.state === 'ok')).openRouterPricesAsOf, null);
   assert.equal(listed, 0, 'no OpenRouter turn: the list is not fetched');
   const save = (body) => call('/profiles', 'POST', { models: ['moonshot/kimi-k3'], ...body });
   const { profile: routed } = await save({ name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api', key: 'tok-or-prices' });
