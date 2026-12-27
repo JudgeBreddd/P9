@@ -146,7 +146,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // agents read, write and run under their own permission checks.
 // The ACP version P9 asks each agent for (0.1.9 O52). ACP 2 is still a draft to its authors, so each agent has its own
 // number here and P9_ACP_VERSION=1 in the daemon's environment puts every agent back on 1 if a v2 change breaks a chat.
-// Claude asks for 1: its adapter (0.106.0 to 0.119.0)
+// Claude asks for 1: its adapter (0.106.0 to 0.119.2)
 // has `_session/steering` only on 1, and without it a message sent mid-turn waited for the turn's end instead of going
 // in at the next tool-call boundary (session.steering, hold() and toolStep() below). Steer goes to the agent
 // between tool calls and never cancels a running tool call. Back to 2 once the adapter
@@ -2858,6 +2858,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         // An oversized update is stored without its _meta (trim); its goal (set or cleared, already cut to size) is put
         // back alone, so the read-back after a restart finds it and does not bring back the one before.
         let stored = trim(agentImages(update));
+        // claude-agent-acp 0.119.2 reports a reopened chat's context size with no model call behind it (no cost, no _meta, no
+        // turn or run open). The meter takes it; as P9's own (p9/ledger) it is no use of the chat and no request to its model.
+        if (update?.sessionUpdate === 'usage_update' && !update.cost && !update._meta && !session.turn && !unpromptedOn(conversation.id) && !session.marked && !session.compacting) stored = { ...stored, _meta: { 'p9/ledger': true } };
         if (g !== undefined && stored.truncated) stored = { ...stored, _meta: { jetbrains: { air: { goal: g } } } };
         emit(conversation.id, 'update', stored);
         if (session.ghost) session.ghost.refresh();
@@ -5323,8 +5326,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // A stopped chat's account is the one it would start on; a local profile spends no plan.
     overLimit: (id) => { const session = live.get(id), account = session ? session.account ?? '' : profileOf(id) ? '' : row(id)?.provider ?? ''; return (limited().get(account) ?? 0) > Date.now(); },
     contextUsed: (id) => gauge(id).context?.used ?? 0,
-    // When the chat last asked its model: a turn's or a run's end, or a count of its tokens.
-    lastRequest: (id) => db.prepare(`SELECT at FROM events WHERE conversation = ? AND (type IN ('turn-end', 'usage') OR (type = 'update' AND instr(data, '"usage_update"') > 0)) ORDER BY cursor DESC LIMIT 1`).get(id)?.at ?? 0,
+    // When the chat last asked its model: a turn's or a run's end, or a count of its tokens (not one P9 marked its own).
+    lastRequest: (id) => db.prepare(`SELECT at FROM events WHERE conversation = ? AND (type IN ('turn-end', 'usage') OR (type = 'update' AND instr(data, '"usage_update"') > 0 AND instr(data, '"p9/ledger"') = 0)) ORDER BY cursor DESC LIMIT 1`).get(id)?.at ?? 0,
     // The chat's one line, "Kept warm 3 times while waiting": counted since the chat's last message.
     warmed(id) {
       const { n } = db.prepare(`SELECT COUNT(*) AS n FROM events WHERE conversation = ?1 AND type = 'warm' AND cursor > COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = ?1 AND type = 'user'), 0)`).get(id);

@@ -43,7 +43,16 @@
 // reader above would read both shapes forever, or every old row would be migrated. Either is large, touches the
 // SQL in chat.mjs, ledger.mjs and memory.mjs, and changes nothing the user sees; this one file keeps v2 in one place.
 
-const DROPPED_UPDATES = new Set(['user_message', 'user_message_chunk']);
+// token_usage (codex-acp 2.18.0, one per model call) is dropped: its input counts the cached tokens too, so the turn's usage
+// is read from the idle instead (turnUsage).
+const DROPPED_UPDATES = new Set(['user_message', 'user_message_chunk', 'token_usage']);
+// A turn's token counts: the idle's own usage, or codex-acp 2.18.0's _meta.quota.token_count, which has the same numbers
+// under Codex's names.
+const turnUsage = (u) => {
+  const c = u._meta?.quota?.token_count;
+  return u.usage ?? (c ? { totalTokens: c.totalTokens, inputTokens: c.inputTokens, cachedReadTokens: c.cachedInputTokens, cachedWriteTokens: c.cacheWriteInputTokens,
+    outputTokens: c.outputTokens, thoughtTokens: c.reasoningOutputTokens } : undefined);
+};
 const OUTPUT_CHARS = 20000, OUTPUT_LIVE_CHARS = 2000, OUTPUT_EVERY_MS = 1000;
 // The last n UTF-16 units of a text, never starting with half a surrogate pair.
 const tail = (text, n) => { const t = text.slice(-n); return /^[\uDC00-\uDFFF]/.test(t) ? t.slice(1) : t; };
@@ -239,7 +248,8 @@ export function v1Stream(stream) {
       if (!turn?.live) return held;
       turns.delete(sessionId);
       if (u.stopReason === 'error') return [...held, { jsonrpc: '2.0', id: turn.id, error: { code: u.error?.code ?? -32603, message: String(u.error?.message ?? 'The agent reported an error'), ...(u.error?.data !== undefined && { data: u.error.data }) } }];
-      return [...held, { jsonrpc: '2.0', id: turn.id, result: { stopReason: u.stopReason ?? 'end_turn', ...(u.usage && { usage: u.usage }), ...(u._meta && { _meta: u._meta }) } }];
+      const usage = turnUsage(u);
+      return [...held, { jsonrpc: '2.0', id: turn.id, result: { stopReason: u.stopReason ?? 'end_turn', ...(usage && { usage }), ...(u._meta && { _meta: u._meta }) } }];
     }
     if (kind === 'session_info_update' && !Object.keys(u).some((k) => k !== 'sessionUpdate' && k !== '_meta')) {
       const promptSuggestions = u._meta?.promptSuggestions;
