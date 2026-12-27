@@ -110,6 +110,6 @@ test('a message that arrives during a compaction: no empty end line, the work af
   await tool('send_chat', { chat, text: 'compactheld' });
   await until(async () => await compacts() === 2, 20000);
   await tool('send_chat', { chat, text: 'nothing after' });
-  await until(async () => await turnEnds() === had + 3, 30000);
+  await until(async () => await turnEnds() === had + 3, 30000).catch(async () => assert.fail('no end after the quiet time: ' + JSON.stringify((await events(instance, chat)).slice(-14).map((e) => [e.at, e.type, e.data?.sessionUpdate ?? e.data?.stopReason ?? e.data?.text, e.data?.status, e.data?.unprompted]))));
   assert.equal((await tool('wait_chat', { chat, timeoutMs: 0 })).state, 'idle');
 });
