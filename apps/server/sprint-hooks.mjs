@@ -3,10 +3,11 @@
 // so P9 never runs it: the owner's Start stores the parsed scripts in the approval record (P9's database), and only
 // that copy runs. Each run gets the sprint's state as JSON on stdin (state() below is the contract, field by field) and
 // leaves one line in hooks.log.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { devNull } from 'node:os';
 import { childEnv } from './child-env.mjs';
+import { runGit } from './git-program.mjs';
 import { authority, captureAuthority } from './authority.mjs';
 import { noHints } from './chat-notes.mjs';
 import { quote } from './macro-tools.mjs';
@@ -55,11 +56,9 @@ export function parseStatus(out) {
   }
   return { branch, head, changed: { count: paths.length, files: paths.slice(0, CHANGED_MAX) } };
 }
-const gitLook = (folder) => new Promise((resolve) => {
-  execFile('git', ['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', 'status', '--porcelain=v2', '--branch', '-z'],
-    { cwd: folder, timeout: GIT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } },
-    (err, stdout) => resolve(err ? null : parseStatus(stdout)));
-});
+const gitLook = (folder) => runGit(['-c', 'core.hooksPath=' + devNull, '-c', 'core.fsmonitor=false', 'status', '--porcelain=v2', '--branch', '-z'],
+  { cwd: folder, timeout: GIT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } })
+  .then(({ stdout }) => parseStatus(stdout), () => null);
 // O189: what one script run may send its sprint's chats through POST /script (say, below): calls per run, characters per text.
 const SAY_CALLS = 20, SAY_MAX = 20_000;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;

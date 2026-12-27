@@ -3238,6 +3238,11 @@ answers whichever screen the window loaded (https or http only).
 - **Environment.** Children get the daemon's allow-listed environment (`child-env.mjs`), plus `GIT_TERMINAL_PROMPT=0`
   so nothing waits on a prompt nobody can see. Push alone is also given `SSH_AUTH_SOCK`, the person's own ssh agent, so a
   push over ssh signs in as it would in their terminal; reads and Commit talk to no remote and get no agent.
+- **A Mac without Apple's command line tools.** There `/usr/bin/git` is Apple's stand-in, which opens an install window when
+  it is started. P9 asks `xcode-select -p` first (`git-program.mjs`; a yes is kept while P9 runs, a no for 30 s) and then treats git as not
+  installed, so the window never opens because of P9; another git earlier on `PATH` is used as usual. Programs P9 starts,
+  such as an agent, still run git themselves. So does a P9 run from a source checkout when it sends that source to a machine
+  being linked or updated; an installed app has no checkout.
 - **One file's changes.** `GET /chat/:id/git/diff?file=` serves the phone's Changes view (Files) that file's `git diff`
   against `HEAD`, read as the commit writer below reads it: on the frozen config (no filter, textconv or external diff
   runs), with no git run inside a submodule. The path must be one the chat folder's status lists at that moment, exactly
