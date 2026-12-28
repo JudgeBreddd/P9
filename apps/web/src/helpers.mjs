@@ -176,7 +176,7 @@ const textLink = function (t) { return `<span class="link" title="${esc(t.href)}
 // come from code-colours.mjs's fixed list. false = marked's own escaped block (unlisted language, not closed, not loaded).
 /** Whether a fenced code token's closing fence has arrived (a streaming reply's last block may still be open). */
 export const fenceClosed = t => { const nl = t.raw.indexOf('\n'); return nl > 0 && /\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/.test(t.raw.slice(nl)); };
-const colouredCode = t => {
+export const colouredCode = t => {
   const lang = (t.lang || '').match(/^\S*/)[0];
   const closed = fenceClosed(t);
   const pieces = lang && closed && codePieces(lang, t.text);

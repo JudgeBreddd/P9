@@ -163,6 +163,14 @@ const releaseNotes = [
   '<ul><li><a href="https://github.com/example/sample/releases/tag/v1.3.0"><code>v1.3.0</code></a> improves parsing.</li></ul></blockquote>',
   '',
   '- **Markdown inside** the release notes',
+  '- [x] Update the lockfile',
+  '- [ ] Publish the release',
+  '',
+  'Save the output to <folder> before publishing.',
+  '',
+  '```js',
+  'const retries = 3;',
+  '```',
   '',
   '</details>',
   '',
@@ -178,7 +186,9 @@ const hostileComment = [
   '<script>window.o800Executed = true</script><style>body { display: none }</style>',
   '<iframe src="https://outside.example/frame"></iframe><form><input autofocus></form>',
   '<svg><foreignObject><p onclick="window.o800Executed = true">foreign</p></foreignObject></svg><math><mi>x</mi></math>',
-  '<unknown-widget data-copycode>unknown</unknown-widget>',
+  '<unknown-widget data-copycode>unknown</unknown-widget> with its text.',
+  '<div><kbd>Enter</kbd> and Array<string> after the placeholder.</div>',
+  '<b><p is="sample-element">Plain paragraph</p></b>',
   '<p id="forged" class="fixed" style="position: fixed" onclick="window.o800Executed = true" data-slot="button" data-github-reference="21">Safe text',
   '<img src="https://outside.example/photo" onerror="window.o800Executed = true" alt="Image label">',
   '<a href="JaVaScRiPt&#58;void(0)">bad mixed case</a>',
@@ -187,7 +197,24 @@ const hostileComment = [
   '<a href="data&#58;text/plain,unsafe">bad entity link</a>',
   '<a href="https&#58;//example.com/safe" target="_self" ping="https://outside.example/ping">Safe link</a>',
   '<strong>Unclosed formatting',
+  '',
+  '<chat-id>',
+  '',
+  'First placeholder paragraph.',
+  '',
+  'Second placeholder paragraph.',
 ].join('\n');
+
+const crowdedComment = (names, i) => {
+  const start = '<p>Formatting sample ' + i + ' ' + Array.from({ length: 300 }, (_, n) => {
+    const tag = names[n % names.length];
+    return '<' + tag + (tag === 'a' ? ' href="https://example.invalid/' + n + '"' : ' title="' + n + '"') + '>';
+  }).join('');
+  return (start + '<p>x'.repeat(3000)).slice(0, 12_000);
+};
+const crowdedComments = [['b'], ['b', 'i', 'em', 'strong'], ['font', 'nobr', 'a']].map((names, i) => (
+  { id: i + 2, author: 'sample', body: crowdedComment(names, i) }
+));
 
 test('the GitHub page: Needs me first over every linked repository, main\'s line, filters, the PR view and the row\'s chat, on a desktop and a phone', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
@@ -208,7 +235,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
   const tools = { repo: 'example/tools', me: 'ann', totals: { pulls: 140, issues: 0 }, main: { branch: 'trunk', state: 'green', running: false, failed: [], since: null, least: false },
     pulls: [pr(4, 'A tool for labels', { labels: [{ name: 'for ann', color: '5319e7' }], opened: ago(26) })], issues: [] };
   const wide = { [P1]: { status: 200, body: shop }, [P2]: { status: 200, body: tools } };
-  const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: releaseNotes, checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [{ id: 1, author: 'sample', body: hostileComment }] };
+  const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: releaseNotes, checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [{ id: 1, author: 'sample', body: hostileComment }, ...crowdedComments] };
   const projects = [{ id: P1, name: 'Card shop', github: { repo: 'example/shop', folder: 'shop' } }, { id: P2, name: 'Tools', github: { repo: 'example/tools', folder: 'tools' }, needsLabel: 'for ann' }, { id: 'p3', name: 'Garden' },
     { id: P4, name: 'More tools', github: { repo: 'example/tools', folder: 'more' } }];
   for (const phone of [false, true]) {
@@ -233,6 +260,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
           if (at) window.reads.push([at[1], at[2] ? searchParams.get('diff') ? 'diff' : 'view' : searchParams.get('wide') === '1' ? 'wide' : 'list']);
           if (at && window.hang === at[1]) return new Promise(() => {});
           if (at && searchParams.get('fresh') === '1') window.fresh++;
+          if (at?.[2] && !searchParams.has('diff')) window.o800ViewAt = performance.now();
           if (at) { const a = at[2] ? { status: 200, body: view } : window.wide[at[1]]; return Promise.resolve(Response.json(a.body, { status: a.status })); }
           if (pathname === '/chat') return Promise.resolve(Response.json({ conversations: list, lists: {} }));
           if (pathname === '/projects') return Promise.resolve(Response.json({ projects }));
@@ -251,13 +279,25 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 8 } };
         if (action === 'githubPulls') { window.reads.push([body.id, body.wide ? 'wide' : 'list']); if (body.fresh) window.fresh++; return window.hang === body.id ? new Promise(() => {}) : window.wide[body.id]; }
         if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
-        if (action === 'githubReference') { window.reads.push([body.id, body.diff ? 'diff' : 'view']); return { status: 200, body: window.owner ? { ...view, head: 'a'.repeat(40) } : view }; }
+        if (action === 'githubReference') { if (!body.diff) window.o800ViewAt = performance.now(); window.reads.push([body.id, body.diff ? 'diff' : 'view']); return { status: 200, body: window.owner ? { ...view, head: 'a'.repeat(40) } : view }; }
         if (action === 'githubReview' && window.owner) return { status: 200, body: { repo: view.repo, number: 21, account: 'ann', author: 'ann', mine: true, state: 'OPEN', draft: false, head: 'a'.repeat(40), chat: { id: body.id, title: 'Its chat', archived: false }, how: 'branch', choices: [], reviewed: null, merge: 'me', auto: { on: false, stale: false, offered: false, why: null, ended: false } } };
         if (action === 'githubManage' && window.owner) return { status: 200, body: { repo: view.repo, number: 21, account: 'ann', state: 'OPEN', draft: false, head: 'a'.repeat(40), author: 'ann', base: 'main', behind: 0, conflicts: false,
           labels: [], assignees: [], reviewers: [], teams: [], choices: { labels: [], people: [] }, can: { triage: true, edit: true, close: true, reopen: true, branch: true }, chat: { id: body.id, title: 'Its chat', archived: false }, text: 'Carry on.' } };
         return new Promise(() => {});
       } };
     }, given);
+    await page.addInitScript(() => {
+      const template = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+      window.crowdedTemplateParses = 0;
+      Object.defineProperty(HTMLTemplateElement.prototype, 'innerHTML', {
+        ...template,
+        set(html) {
+          if (/<p>Formatting sample [0-2] <(?:b|font) /.test(html)) window.crowdedTemplateParses++;
+          return template.set.call(this, html);
+        },
+      });
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.copiedCode = text; } } });
+    });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     const shot = async (name) => { await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished))); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${say} ` + (await page.screenshot()).toString('base64')); };
     await page.locator('textarea[aria-label="Message composer"]').first().waitFor({ timeout: 15000 });
@@ -360,7 +400,16 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await dialog.waitFor();
     const overview = dialog.locator('[data-pr-text="overview"]');
     const details = overview.locator('details').first();
+    const comments = dialog.locator('[data-pr-text="comments"]');
+    const crowdedLast = comments.and(dialog.locator('[data-pr-id="4"]'));
+    const elapsed = await crowdedLast.evaluate((el) => {
+      if (!el.textContent.includes('Formatting sample 2')) throw new Error('Last comment missing');
+      return Math.round(performance.now() - window.o800ViewAt);
+    });
+    assert.ok(elapsed < 1000, 'three 12,000-character comments opened in ' + elapsed + ' ms');
+    t.diagnostic(say + ' rendered all three 12,000-character comments in ' + elapsed + ' ms');
     await details.locator('summary').waitFor({ timeout: 3000 });
+    await details.locator('pre code span[class]').first().waitFor({ state: 'attached' });
     assert.equal(await details.getAttribute('open'), null);
     await shot('github-html-closed');
     await details.locator('summary').click();
@@ -369,15 +418,42 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     assert.equal(await overview.locator('details').nth(1).locator('li').count(), 1000);
     assert.equal(await overview.getByRole('link', { name: 'upgrade guide' }).getAttribute('href'), 'https://example.com/guide');
     assert.doesNotMatch(await overview.innerHTML(), /private release marker/);
+    assert.match(await details.locator('ul').last().textContent(), /☑\s*Update the lockfile[\s\S]*☐\s*Publish the release/);
+    assert.match(await details.textContent(), /<folder> before publishing/);
+    assert.equal(await details.locator('folder, input').count(), 0);
+    await details.getByRole('button', { name: 'Copy', exact: true }).click();
+    await details.getByRole('button', { name: 'Copied', exact: true }).waitFor();
+    assert.equal((await page.evaluate(() => window.copiedCode)).trim(), 'const retries = 3;');
+    await details.getByRole('button', { name: 'Copy', exact: true }).waitFor();
     await shot('github-html-open');
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await shot('github-html-open-light');
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    if (!phone) {
+      await page.evaluate(() => { window.p9.openLink = () => {}; });
+      await overview.getByRole('link', { name: 'upgrade guide' }).click();
+      const ask = page.getByRole('dialog', { name: 'Open this link in your browser?' });
+      await ask.getByText('The link came from GitHub. Check the address before you open it.').waitFor();
+      await ask.getByRole('button', { name: 'Cancel' }).click();
+    }
     await details.locator('summary').click();
     assert.equal(await details.getAttribute('open'), null);
 
     await dialog.getByRole('tab', { name: /^Comments/ }).click();
-    const comment = dialog.locator('[data-pr-text="comments"] [data-md]');
+    assert.equal(await page.evaluate(() => window.crowdedTemplateParses), 0, 'over-budget markup never reaches the inert parser');
+    for (const { id } of crowdedComments) {
+      const crowded = comments.and(dialog.locator('[data-pr-id="' + id + '"]'));
+      assert.match(await crowded.textContent(), /Formatting sample [0-2] </);
+      assert.ok(await crowded.locator('*').count() < 50, 'over-budget comments draw a bounded number of elements');
+    }
+    const comment = comments.first().locator('[data-md]');
     await comment.getByText('Unclosed formatting').waitFor();
     assert.match(await comment.textContent(), /Image label/);
-    assert.equal(await comment.locator('script, style, iframe, form, input, svg, math, img, unknown-widget, [id], [style], [onclick], [onerror], [data-slot], [data-copycode], [data-github-reference]').count(), 0);
+    assert.match(await comment.textContent(), /<unknown-widget>unknown with its text/);
+    assert.match(await comment.textContent(), /Enter and Array<string> after the placeholder/);
+    assert.match(await comment.textContent(), /Plain paragraph/);
+    assert.match(await comment.textContent(), /<chat-id>[\s\S]*First placeholder paragraph\.[\s\S]*Second placeholder paragraph\./);
+    assert.equal(await comment.locator('script, style, iframe, form, input, svg, math, img, unknown-widget, [is], [id], [style], [onclick], [onerror], [data-slot], [data-copycode], [data-github-reference]').count(), 0);
     assert.deepEqual(await comment.locator('a[href]').evaluateAll((links) => links.map((a) => [a.href, a.target, a.rel])), [['https://example.com/safe', '_blank', 'noopener noreferrer']]);
     assert.equal(await page.evaluate(() => window.o800Executed), undefined);
     assert.deepEqual(outside, []);

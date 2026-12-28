@@ -10,6 +10,7 @@ import { CodeqlNotes, useViewed, type FilesAnswer, type ViewedBox } from "./gith
 import { PersonalMarks } from "./github-marks"
 import { GithubReview, TAP, TAPS, type ReviewAnswer } from "./github-review"
 import { githubMarkdown } from "./github-markdown.mjs"
+import { codeColoursVersion, onCodeColours } from "../code-colours.mjs"
 import { holdPlace } from "./hold-place.mjs"
 import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
@@ -296,9 +297,12 @@ export function FileDiff({ file, target = null, bare, cut, viewed, folded = fals
 }
 
 function GithubMarkdown({ text, Markdown }: { text: string; Markdown: MarkdownView }) {
-  const html = React.useMemo(() => githubMarkdown(text), [text])
-  if (html === null) return <Markdown text={text} github />
-  return <div data-md className="wrap-anywhere [&_summary]:cursor-pointer" dangerouslySetInnerHTML={{ __html: html }} />
+  const colours = React.useSyncExternalStore(onCodeColours, codeColoursVersion)
+  const render = React.useMemo(() => githubMarkdown(text), [text])
+  const html = React.useMemo(() => render?.(), [render, colours])
+  const markup = React.useMemo(() => html === undefined ? null : { __html: html }, [html])
+  if (markup === null) return <Markdown text={text} github />
+  return <div data-md className="wrap-anywhere [&_summary]:cursor-pointer" dangerouslySetInnerHTML={markup} />
 }
 
 export type MarkdownView = React.ComponentType<{ text: string; github?: boolean }>
