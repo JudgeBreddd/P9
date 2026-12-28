@@ -2,6 +2,7 @@
 // time, answered at once and read again for its end (setup-routes.mjs /import-chats). Kept in prefs: import-asked ('yes', or
 // 'bringing' until an import is over, so one that P9's end cut short goes on when a window next asks) and import-last, what the
 // newest import did, for Settings.
+const LOOK_MS = 1000; // for a folder's real path: a network share that is off may not answer for minutes
 const WORK = ['find', 'bring', 'remove'];
 // Has the user put this chat in a project, or taken it out of one? P9's own moves are marked (projects.mjs chats.move).
 export const MOVED = `SELECT 1 FROM events WHERE conversation = ? AND type = 'project' AND data ->> '$.removed' IS NULL AND data ->> '$.imported' IS NULL LIMIT 1`;
@@ -15,10 +16,17 @@ export function createImportRun({ db, load, stopping, done, tell = () => {}, now
     WHERE p.key >= 'imported:' AND p.key < 'imported;' AND p.value ->> '$.shut' IS NOT NULL AND c.project IS NULL
     AND NOT EXISTS (${MOVED.replace('?', 'c.id')}) GROUP BY 1 ORDER BY 2 DESC, 1`);
   // Each folder by its real path, the one "Use this folder" opens: an old chat may name it through a link, or on Windows with a
-  // small drive letter. One that is not there now stays as it was written. Not the sync call: a share that is off can take long.
+  // small drive letter. One that is not there now, or does not answer in time, stays as it was written: the yes is still for the
+  // real folder its question shows. One look at a time for each, so reading again does not pile up on a share that is off.
+  const looks = new Map();
+  function realOf(folder) {
+    if (!looks.has(folder)) looks.set(folder, real(folder).catch(() => folder).finally(() => looks.delete(folder)));
+    let timer;
+    return Promise.race([looks.get(folder), new Promise((resolve) => { timer = setTimeout(resolve, LOOK_MS, folder); })]).finally(() => clearTimeout(timer));
+  }
   async function waiting() {
     const out = new Map();
-    for (const [folder, chats] of await Promise.all(shut.all().map(async (row) => [await real(row.folder).catch(() => row.folder), row.chats]))) out.set(folder, (out.get(folder) ?? 0) + chats);
+    for (const [folder, chats] of await Promise.all(shut.all().map(async (row) => [await realOf(row.folder), row.chats]))) out.set(folder, (out.get(folder) ?? 0) + chats);
     return [...out].map(([folder, chats]) => ({ folder, chats })).sort((a, b) => b.chats - a.chats);
   }
   let running = null, found = null, ended = null;

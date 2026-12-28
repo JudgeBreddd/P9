@@ -203,6 +203,27 @@ test('a waiting folder is listed as the real one, once under all its names, and 
   const shown = await call(s.instance, '/project-folder', 'POST', { path: outside[0].folder, check: true });
   assert.equal(shown.status, 200, shown.text);
   assert.equal((await call(s.instance, '/project-folder', 'POST', { path: outside[0].folder, token: shown.body.token })).status, 200);
+  // A row still named by its link (its share did not answer in time): a yes for the folder shown is for no other one it leads to since.
+  const other = s.folder(path.join(s.home, 'other'), '.git/');
+  fs.unlinkSync(link); fs.symlinkSync(other, link, 'junction');
+  assert.equal((await call(s.instance, ROUTE + '/use', 'POST', { folder: link })).status, 400);
+  assert.deepEqual((await s.state()).outside.map((row) => row.chats).sort(), [1, 2], 'nothing moved');
+  fs.unlinkSync(link); fs.symlinkSync(real, link, 'junction');
   const used = await call(s.instance, ROUTE + '/use', 'POST', { folder: outside[0].folder });
   assert.deepEqual([used.status, used.body.used?.chats, used.body.outside], [200, 3, []], used.text);
+});
+
+test('a waiting folder that does not answer is listed as written, and holds up neither the list nor the other folders', { timeout: 20_000 }, async (t) => {
+  const db = new DatabaseSync(':memory:'); t.after(() => db.close());
+  db.exec('CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE events (cursor INTEGER, conversation TEXT, type TEXT, data TEXT); CREATE TABLE conversations (id TEXT, project TEXT)');
+  ['/srv/off', '/srv/off', '/srv/link'].forEach((shut, n) => { db.prepare('INSERT INTO conversations (id) VALUES (?)').run('c' + n); db.prepare('INSERT INTO prefs VALUES (?, ?)').run('imported:c' + n, JSON.stringify({ shut })); });
+  const asked = []; let answer;
+  const run = createImportRun({ db, load: async () => ({}), stopping: () => false, done: () => {}, real: (folder) => { asked.push(folder); return folder === '/srv/off' ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve('/srv/real'); } });
+  const read = () => Promise.race([run.state().then((now) => now.outside), pause(5000).then(() => 'no answer')]);
+  const asWritten = [{ folder: '/srv/off', chats: 2 }, { folder: '/srv/real', chats: 1 }];
+  assert.deepEqual(await read(), asWritten); assert.deepEqual(await read(), asWritten);
+  assert.equal(asked.filter((folder) => folder === '/srv/off').length, 1, 'one look at a time: reading again does not pile up on a share that is off');
+  answer('/srv/back'); await pause(5);
+  const back = run.state(); await pause(5); answer('/srv/back');
+  assert.deepEqual((await back).outside, [{ folder: '/srv/back', chats: 2 }, { folder: '/srv/real', chats: 1 }], 'it answers again');
 });
