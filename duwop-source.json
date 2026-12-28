@@ -201,9 +201,9 @@
       "source": "_engine/registry/ui/popover.tsx",
       "target": "src/components/ui/popover.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "2e221b8f27d7967b4d29f71290f288e945ca3fc7cb53e2983ef178f90109ffd3",
+      "sha256": "4af05b4d5255341e878630940b9e77084c55ad2cff1db26a4a661a70419422f7",
       "origin": "shadcn/base-nova/popover",
-      "customizations": "No longer matches source at commit: PopoverContent takes sticky too, so a tall one stays on screen when its button does not. Not in DUWOP yet; carry over."
+      "customizations": "No longer matches source at commit: PopoverContent takes sticky too, so a tall one stays on screen when its button does not, and its positioner has a data-slot, which dialog reads. Not in DUWOP yet; carry over."
     },
     {
       "registry": "resizable",
@@ -291,9 +291,9 @@
       "source": "_engine/registry/ui/dialog.tsx",
       "target": "src/components/ui/dialog.tsx",
       "commit": "2b9a7af0fc0c3d57cd79c66f7b971d365ba3f87d",
-      "sha256": "17642b82925d14f4357519d56cd91e378f35e1c7e0164976eb23e8f9527da4fe",
+      "sha256": "0575460fe0cb0135eafc75d6e63536ea871813c5ff85ceaa6caf92bfdf77e6c3",
       "origin": "shadcn/base-nova/dialog",
-      "customizations": "No longer matches source at commit: windows fade with no zoom, keep their content, inert, while they close, and give the focus back when taken away while open. Not in DUWOP yet; carry over."
+      "customizations": "No longer matches source at commit: windows fade with no zoom, keep their content, inert, while they close, give the focus back when taken away while open, and leave an Escape pressed with the focus on nothing to a popover open over them. Not in DUWOP yet; carry over."
     },
     {
       "registry": "input-group",
