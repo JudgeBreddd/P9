@@ -2,7 +2,9 @@
 // sidebar's Archive and nothing more: nothing is deleted, and the Archived page brings it back. Run each hour and when the
 // setting is saved (server.mjs). "Used" is the chat list's own: its newest message or agent event, not an open, a read,
 // a rename or a move; a chat from before P9 counts as used when it was first opened, and one not opened yet stays on its project's page. A chat and its workers count as one: any of them used within the hours keeps them all, so a
-// sprint in use loses no idle worker. Also left alone: a chat never sent to; one that is working, waiting on an answer
+// sprint in use loses no idle worker. A chat never sent to counts from when it was made. Also left alone: one never sent to
+// that holds a Quick note, a file or a message not sent (words kept only in a browser's box are not seen here: they are still there when it is opened
+// from Archived); one that is working, waiting on an answer, with a background task or waiting for its usage to reset
 // or not settled (archive_chat's rule, delegate.mjs unsettled); one with a worker still listed (it goes at a later check,
 // once its workers have); one a scheduled prompt (not paused) is from or to; one brought back from Archived within the hours;
 // a chat the owner pinned, with its workers (O305);
@@ -45,8 +47,9 @@ export function autoArchive({ chat, db, now = Date.now() }) {
   const back = db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'archived' ORDER BY cursor DESC LIMIT 1");
   const done = [];
   for (const c of open) {
-    if (!c.sent || c.imported || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id) || far.has(c.id)) continue;
+    if (c.imported || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || c.tasks || c.limit?.waiting || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id) || far.has(c.id)) continue;
     if ((back.get(c.id)?.at ?? 0) > before) continue; // brought back from Archived: the hours start again
+    if (!c.sent && (c.said || chat.holdsUnsent(c.id))) continue;
     const info = chat.info(c.id);
     if (!info || unsettled(info)) continue;
     if (chat.projects.chats.archive(c.id, { archived: true }, { hours, at: now }).status === 200) done.push(c.id);

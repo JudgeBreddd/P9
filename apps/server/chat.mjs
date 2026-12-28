@@ -517,6 +517,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     (SELECT at FROM events WHERE conversation = ?1 AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) AND (type <> 'ask' OR (json_valid(data) AND data ->> '$.state' = 'open')) ORDER BY cursor DESC LIMIT 1) AS raised,
     EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'renamed') AS named,
     EXISTS (SELECT 1 FROM events a WHERE ${openAsk('?1')}) AS waiting`);
+  const archivedOnce = db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'archived' LIMIT 1"); // read only for a chat never sent to: it has few events
   const turnAtStmt = db.prepare(`SELECT COALESCE(
       (SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND cursor > e.n ORDER BY cursor LIMIT 1),
       (SELECT at FROM events WHERE conversation = ?1 AND type = 'update' AND json_valid(data)
@@ -3923,7 +3924,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         let meta = listMetaCache.get(c.id);
         if (!meta || meta.maxCur !== maxCur || meta.maxAt !== maxAt) {
           const m = listMetaStmt.get(c.id, c.created);
-          meta = { maxCur, maxAt, used: m.used, sent: m.sent === 1, said: m.said, raised: m.raised, named: m.named === 1, waiting: m.waiting === 1, preview: preview(c.id) };
+          meta = { maxCur, maxAt, used: m.used, sent: m.sent === 1, said: m.said, raised: m.raised, named: m.named === 1, waiting: m.waiting === 1, preview: preview(c.id), wasArchived: m.sent !== 1 && !!archivedOnce.get(c.id) };
           listMetaCache.set(c.id, meta);
         }
         const rawProfile = c.provider === 'claude' ? prefMap.get('profile:' + c.id) : undefined;
@@ -3945,6 +3946,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...c, ...s, ...(queue && { queue }), ...((up) => up && { far: { machine: up.machine, chat: up.parent } })(c.parent ? null : far?.childOf(c.id)),
           used: meta.used, sent: meta.sent, said: meta.said, raised: meta.raised,
           archived: c.archived === 1,
+          ...(meta.wasArchived && { wasArchived: true }), // never sent to, but it was in Archived: the page lists it there, and here once it is brought back
           named: meta.named || !!key || sprintFiles.exists(c.id),
           waiting: meta.waiting,
           turnAt,
@@ -5667,7 +5669,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const { n } = db.prepare(`SELECT COUNT(*) AS n FROM events WHERE conversation = ?1 AND type = 'warm' AND cursor > COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = ?1 AND type = 'user'), 0)`).get(id);
       emit(id, 'warm', { n: n + 1 });
     },
-    warmedAt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'warm' ORDER BY cursor DESC LIMIT 1").get(id)?.at,
+    // Not use of the chat, but the idle stop counts its minutes from here: a keep-warm message, or its agent started or taken back.
+    warmedAt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type IN ('warm', 'config', 'mode', 'resumed', 'connected') ORDER BY cursor DESC LIMIT 1").get(id)?.at,
+    // What a chat never sent to still holds that P9 knows of: a Quick note, or a file uploaded for a message not sent.
+    holdsUnsent: (id) => { const dir = ownFolder(attachDir, id); return !!ledger.quickNote(id).text.trim() || !!dir && readdirSync(dir).length > 0; },
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
     idleStuck: (id) => idleFailed.has(id) && row(id)?.state === 'cleanup-failed', // an idle stop that did not end: its next message ends it and starts the chat
     stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },
