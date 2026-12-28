@@ -18,7 +18,7 @@ async function kit(t, env) {
   fs.writeFileSync(path.join(instance.workspace, 'log-prompts'), '');
   const post = (route, body = {}) => call(instance, route, 'POST', body);
   // Every prompt an agent got, as one text each: only this test's own messages (a switch asks the old agent for a handover).
-  const prompts = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []).filter((b) => /(long quiet|long step|and now|and then)$/.test(b.at(-1) ?? '')).map((b) => b.join('\n'));
+  const prompts = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []).filter((b) => /(long quiet|long step|and now|and then|\/compact)$/.test(b.at(-1) ?? '')).map((b) => b.join('\n'));
   const last = async (id) => (await events(instance, id)).at(-1)?.cursor ?? 0;
   const ended = async (id, after) => (await until(instance, (e) => e.conversation === id && (e.type === 'turn-end' || e.type === 'error'), after)).hit;
   const say = async (id, text) => { const after = await last(id), sent = await post(`/chat/${id}/prompt`, { text }); assert.equal(sent.status, 202, JSON.stringify(sent.body)); assert.equal((await ended(id, after)).type, 'turn-end'); };
@@ -41,6 +41,14 @@ async function kit(t, env) {
   };
   return { instance, post, prompts, last, ended, say, open, stopped, carried };
 }
+// A worker whose turn another chat's agent cut.
+const cutChat = async (k, a) => {
+  const made = await a.tool('open_chat', { text: READ, title: 'Worker', mode: 'Accept edits' }); assert.ok(made.chat, JSON.stringify(made));
+  await until(k.instance, (e) => e.conversation === made.chat && e.data?.sessionUpdate === 'tool_call');
+  assert.equal((await a.tool('stop_chat', { chat: made.chat })).action, 'interrupted');
+  await until(k.instance, (e) => e.conversation === made.chat && e.type === 'turn-end');
+  return made.chat;
+};
 const ONCE_MORE = '1 1 0', NOT_AGAIN = '1 0 0';
 const both = async (what, run) => { for (const [text, want] of [[UNREAD, ONCE_MORE], [READ, NOT_AGAIN]]) for (const got of await run(text)) assert.equal(got, want, `${what}, ${text}`); };
 
@@ -52,12 +60,22 @@ test('Stopped unread: the temp folder and notes file of a chat whose agent takes
 test('Stopped unread: the line that another chat cut the last turn', { timeout: 120000 }, async (t) => {
   const k = await kit(t), a = await agent(t, k.instance, { mode: 'Auto' });
   await both('cut line', async (text) => {
-    const made = await a.tool('open_chat', { text: READ, title: 'Worker', mode: 'Accept edits' }); assert.ok(made.chat, JSON.stringify(made));
-    await until(k.instance, (e) => e.conversation === made.chat && e.data?.sessionUpdate === 'tool_call');
-    assert.equal((await a.tool('stop_chat', { chat: made.chat })).action, 'interrupted');
-    await until(k.instance, (e) => e.conversation === made.chat && e.type === 'turn-end');
-    return k.carried(made.chat, text, 'cut short by stop_chat');
+    return k.carried(await cutChat(k, a), text, 'cut short by stop_chat');
   });
+});
+
+test('Stopped unread: a slash command typed after the Stop goes alone, and the cut line waits for the message after it', { timeout: 120000 }, async (t) => {
+  const k = await kit(t), a = await agent(t, k.instance, { mode: 'Auto' }), id = await cutChat(k, a), from = k.prompts().length;
+  await k.stopped(id, UNREAD); await k.say(id, '/compact'); await k.say(id, 'and now'); await k.say(id, 'and then');
+  const got = k.prompts().slice(from);
+  assert.equal(got[1], '/compact', 'an agent reads a command only from the first text');
+  assert.deepEqual(got.map((p) => p.split('cut short by stop_chat').length - 1), [1, 0, 1, 0]);
+});
+
+test('Stopped unread: a cut line that goes again after a Stop is about an earlier turn, not the last one', { timeout: 120000 }, async (t) => {
+  const k = await kit(t), a = await agent(t, k.instance, { mode: 'Auto' }), id = await cutChat(k, a), from = k.prompts().length;
+  await k.stopped(id, UNREAD); await k.stopped(id, UNREAD); await k.say(id, 'and now');
+  assert.deepEqual(k.prompts().slice(from).map((p) => /\[P9: (.*?) was cut short by stop_chat/.exec(p)?.[1]), ['your last turn', 'an earlier turn', 'an earlier turn']);
 });
 
 test('Stopped unread: the handover of a switched chat', { timeout: 120000 }, async (t) => {
@@ -75,6 +93,17 @@ test('Stopped unread: the page and the instructions of the project', { timeout: 
   const file = fs.readdirSync(k.instance.directory, { recursive: true }).map(String).find((f) => f.endsWith(path.join('notes', other, 'notes.md')));
   fs.writeFileSync(path.join(k.instance.directory, file), '## Now\nDoing: the cart\n'); await k.say(other, 'go on');
   await both('page and instructions', async (text) => k.carried(await k.open({ project }), text, FRAMES.page, 'Be brief.'));
+});
+
+test('Stopped unread: changed instructions that go again still say that they replace the earlier ones', { timeout: 120000 }, async (t) => {
+  const k = await kit(t), id = await k.open(), NEW = 'this replaces the instructions sent for this chat earlier';
+  await k.post('/work-memory', { text: 'Write plainly.' });
+  const from = k.prompts().length, lines = () => k.prompts().slice(from).map((p) => [p.includes('Write plainly.'), p.includes('Write shortly.'), p.includes(NEW)].map(Number).join(''));
+  await k.stopped(id, UNREAD); await k.say(id, 'and now');
+  assert.deepEqual(lines(), ['100', '100'], 'the first instructions replace nothing');
+  await k.post('/work-memory', { text: 'Write shortly.' });
+  await k.stopped(id, UNREAD); await k.say(id, 'and now'); await k.say(id, 'and then');
+  assert.deepEqual(lines().slice(2), ['011', '011', '000']);
 });
 
 test('Stopped unread: a note from another chat, however often its message is stopped', { timeout: 120000 }, async (t) => {

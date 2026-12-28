@@ -168,7 +168,7 @@ const GOAL_LINE = /^\/goal(?:\s[\s\S]*)?$/, GOAL_ASK = /^\/goal\s+(?:status|show
 const GOAL_CONTEXT = '[P9: context for the user\'s next message, which follows at once. Reply only "ok".]';
 const STEERED = `[P9: this message was steered into your running turn. If a tool call of yours just ended with ${CUT_WORDS}, this message is what cut it short: that result is not a stop from the user. Act on this message.]\n\n`;
 const RESUMED = '[p9] P9 restarted while you were at work. Go on where you left off.';
-const CUT = (by) => `[P9: your last turn was cut short by ${by}, not by the user. A tool call that ended then with ${CUT_WORDS} came from that: it is not a stop from the user.]\n\n`;
+const CUT = ({ by, earlier }) => `[P9: ${earlier ? 'an earlier' : 'your last'} turn was cut short by ${by}, not by the user. A tool call that ended then with ${CUT_WORDS} came from that: it is not a stop from the user.]\n\n`;
 // What a reattached chat carries over (detach, connect): plain values of the session the agent still has open.
 export const KEPT_KEYS = Object.freeze(['sessionId', 'mode', 'models', 'pickers', 'listed', 'mcpToken', 'mcpUrl', 'account', 'keyHash', 'told', 'goalHeld', 'tmpNote', 'resumes']);
 // Whether a chat's MCP token is still accepted. An agent an update kept running calls the HTTP URL it was given;
@@ -1057,7 +1057,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // A typed /goal whose context already went as a P9 turn of its own (prompt()), and what makes one due.
   const contexted = new WeakSet();
   const goalContextDue = async (id, conversation) => waitingFor(id).length > 0 || Boolean(movedNote(db, id) || failedMoveNote(db, id))
-    || typeof keptPref('cut-by:' + id) === 'string' || handoverDue(id) || await projects.note(conversation).then((p) => Boolean(p?.text && (p.hash !== lastNoteOf(id) || pages.again(id))), () => false) || Boolean((await pages.due(id)).text);
+    || keptPref('cut-by:' + id) !== null || handoverDue(id) || await projects.note(conversation).then((p) => Boolean(p?.text && (p.hash !== lastNoteOf(id) || pages.again(id))), () => false) || Boolean((await pages.due(id)).text);
   // A sprint script's note or prompt (script, below): P9 as its sender and the script's first line. Both ride in every copy
   // of a message (a turn's queue, a pause, a restart's records, a parked note), so it needs no mark of its own.
   const SCRIPT = /^\[P9: from sprint script [^\n]*, not from the user\.\]\n\n/;
@@ -1743,6 +1743,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // as a block of P9's own. Its writer: the last write through P9 if the file still has that text, else unknown.
   // The project note hash the chat's last unsteered message carried (prompt() sends the note again when it changed).
   const lastNoteOf = (id) => db.prepare("SELECT data ->> '$.projectNote' AS hash FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL ORDER BY cursor DESC LIMIT 1").get(id)?.hash;
+  // Whether the chat was sent other instructions than these: said when they go again, as the message that said so may not have been read.
+  const hadOtherNote = (id, { hash, blank }) => !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'user' AND json_valid(data) AND data ->> '$.steered' IS NULL AND data ->> '$.projectNote' NOT IN (?, ?, 'gone') LIMIT 1").get(id, hash, blank ?? '');
   const keptPref = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM prefs WHERE key = ?').get(key)?.value ?? 'null'); } catch { return null; } };
   // O231: what cut a chat's last turn, if not the user (CUT above); taken by its next prompt.
   const cutBy = (id, by) => db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('cut-by:' + id, JSON.stringify(by));
@@ -1813,7 +1815,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     return text;
   };
   let sweeping = 0; // Stop All is running: a hidden writer that ends now was stopped
-  const takeCut = (id) => { const by = keptPref('cut-by:' + id); db.prepare('DELETE FROM prefs WHERE key = ?').run('cut-by:' + id); return typeof by === 'string' ? by : null; };
+  const takeCut = (id) => { const by = keptPref('cut-by:' + id); db.prepare('DELETE FROM prefs WHERE key = ?').run('cut-by:' + id); return typeof by === 'string' ? { by } : by; }; // { by, earlier }: put back after a Stop, so another turn came since
   const approved = (sprint, name, raw) => typeof raw === 'string' && typeof keptPref('sprint-start:' + sprint)?.files?.[name] === 'string' && keptPref('sprint-start:' + sprint).files[name] === hashOf(raw);
   const writerOf = (sprint, name, raw) => { const w = keptPref(writerKey(sprint, name)); return w && w.hash === hashOf(raw) && typeof w.by === 'string' ? w.by : 'unknown (changed outside P9\'s Setup tools)'; };
   const wrote = (sprint, name, text, by) => MARKED.test(name) && db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(writerKey(sprint, name), JSON.stringify({ by, hash: hashOf(text) }));
@@ -2358,7 +2360,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // Whether a chat got a message, a reply or a tool call after event `through`.
   const wentOn = (id, through) => !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND (type = 'user' OR (type = 'update' AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'tool_call'))) LIMIT 1").get(id, through ?? 0);
   // Whether the agent answered the message at event `through` with anything: a reply, a thought or a tool call of its own.
-  // Its adapter does not say whether a stopped prompt was read, so none means it may not have been.
+  // None means it may not have read it. Some agents say that they took a prompt; that does not count, as a repeat costs less
+  // than a loss. Late words of the turn before do count as an answer: nothing tells them apart.
   const heardBack = (id, through) => { flushChunks(id); return !!db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'update' AND (data ->> '$.sessionUpdate' = 'agent_thought_chunk'
     OR (data ->> '$.sessionUpdate' = 'agent_message_chunk' AND data ->> '$.content.text' NOT LIKE '${WARN}%') OR (data ->> '$.sessionUpdate' = 'tool_call' AND data ->> '$.toolCallId' NOT LIKE 'p9-shell-%')) LIMIT 1`).get(id, through ?? 0); };
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
@@ -4450,7 +4453,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const typedCommand = !fromFor(body, id) && TYPED_COMMAND.test(body.text.trimStart()); // nothing P9 owes again goes in front of one
       // A typed command has nothing in front of it, or no agent reads it as one: its event keeps what was sent last.
       const sentNote = typedCommand ? lastNote : project?.hash || (project && lastNote && 'gone'), changedNote = !!lastNote && !!project && project.hash !== lastNote;
-      let projectText = typedCommand || !project ? null : !project.text ? (changedNote ? NOTE_GONE : null) : changedNote ? NOTE_NEW + project.text : project.hash !== lastNote || pages.again(id) ? project.text : null;
+      let projectText = typedCommand || !project ? null : !project.text ? (changedNote ? NOTE_GONE : null) : changedNote || (pages.again(id) && hadOtherNote(id, project)) ? NOTE_NEW + project.text : project.hash !== lastNote || pages.again(id) ? project.text : null;
       const rules = bare ? null : rulesFor(conversation, body);
       const source = authority.getStore();
       const acceptedWorker = from === conversation.parent && Boolean(from) && source?.afterBriefAccepted;
@@ -4635,7 +4638,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       session.typedCompact = /^\/compact(\s|$)/.test(body.text.trimStart());
       let told = solo || bare || (!fromFor(body, id) && /^\/[\w-]+(\s|$)/.test(body.text.trimStart())) ? [] : waitingFor(id).splice(0);
       if (told.length) keepWaiting(id);
-      const cutLine = bare ? null : takeCut(id);
+      const cutLine = bare || typedCommand ? null : takeCut(id);
       // Not in front of a command (an adapter reads one only from the first text): the chat's next message carries it.
       const handedTo = agentKey(conversation.provider, profileOf(id));
       let handedOver = null;
@@ -4681,7 +4684,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // What P9 put in front of a message the agent may not have read (it failed, or was stopped before any answer): the next
       // prompt carries it. A failure puts a note back once; a stop is the user's and does not count.
       const putBack = (stopped) => {
-        if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine);
+        if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, stopped || cutLine.earlier ? { by: cutLine.by, earlier: true } : cutLine.by);
         if (handedOver && !handoverDue(id) && agentKey(row(id)?.provider, profileOf(id)) === handedTo) oweHandover(id); // unless the chat was switched again
         if (pageSent || projectText) pages.lost(id); // the message's event says the instructions went, even when it never left
         if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent;
