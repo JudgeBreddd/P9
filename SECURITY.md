@@ -3027,6 +3027,11 @@ answers whichever screen the window loaded (https or http only).
   linked repository. These wider fields are read
   when the page opens or shows and they are over 50 seconds old, and on Refresh (`&fresh=1`); it writes nothing to GitHub.
   `needsLabel` on a project (`POST /projects/:id`, at most 50 characters) is only compared with label names here.
+- **Pull request and issue descriptions and comments (threat model row 18).** P9 parses Markdown and embedded HTML
+  in an inert template, then keeps only HTML formatting, lists, tables, code, details, summaries and links. All
+  source attributes are removed except validated web link destinations, list starts and table alignment. HTML
+  comments are discarded and images become their alt text. Links use the same http(s) check and opening flow as
+  chat links. The HTML allowance applies only to GitHub descriptions and comments.
 - **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a
   pull request (screenshots, notes) from the linked repository: at most 30, the first 100,000 characters of each. Anyone
   who may write to the pull request can write one, so the text is untrusted: P9's Markdown draws it, an HTML artifact is

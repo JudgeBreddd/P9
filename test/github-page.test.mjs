@@ -155,6 +155,40 @@ test('the GitHub page: a front chat\'s row on a pull request waits on the user f
   assert.equal(chatOf({ id: F }, s.chats).state, 'waiting on you', 'its own Ask');
 });
 
+const releaseNotes = [
+  'Bumps **sample-package** from 1.2.0 to 1.3.0.',
+  '',
+  '<details><summary>Release notes</summary>',
+  '<blockquote><p>Includes fixes for <code>parse()</code>.<br />See the changes below.</p>',
+  '<ul><li><a href="https://github.com/example/sample/releases/tag/v1.3.0"><code>v1.3.0</code></a> improves parsing.</li></ul></blockquote>',
+  '',
+  '- **Markdown inside** the release notes',
+  '',
+  '</details>',
+  '',
+  '<!-- private release marker -->',
+  '',
+  'See the [upgrade guide](https://example.com/guide) for details.',
+  '',
+  '<details><summary>Full changelog</summary>',
+  '<ul>' + '<li>Additional dependency update with compatibility notes.</li>'.repeat(1000) + '</ul>',
+  '</details>',
+].join('\n');
+const hostileComment = [
+  '<script>window.o800Executed = true</script><style>body { display: none }</style>',
+  '<iframe src="https://outside.example/frame"></iframe><form><input autofocus></form>',
+  '<svg><foreignObject><p onclick="window.o800Executed = true">foreign</p></foreignObject></svg><math><mi>x</mi></math>',
+  '<unknown-widget data-copycode>unknown</unknown-widget>',
+  '<p id="forged" class="fixed" style="position: fixed" onclick="window.o800Executed = true" data-slot="button" data-github-reference="21">Safe text',
+  '<img src="https://outside.example/photo" onerror="window.o800Executed = true" alt="Image label">',
+  '<a href="JaVaScRiPt&#58;void(0)">bad mixed case</a>',
+  '<a href="java&#x09;script: void(0)">bad whitespace</a>',
+  '<a href=" data:text/plain,unsafe">bad data link</a>',
+  '<a href="data&#58;text/plain,unsafe">bad entity link</a>',
+  '<a href="https&#58;//example.com/safe" target="_self" ping="https://outside.example/ping">Safe link</a>',
+  '<strong>Unclosed formatting',
+].join('\n');
+
 test('the GitHub page: Needs me first over every linked repository, main\'s line, filters, the PR view and the row\'s chat, on a desktop and a phone', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
@@ -174,13 +208,14 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
   const tools = { repo: 'example/tools', me: 'ann', totals: { pulls: 140, issues: 0 }, main: { branch: 'trunk', state: 'green', running: false, failed: [], since: null, least: false },
     pulls: [pr(4, 'A tool for labels', { labels: [{ name: 'for ann', color: '5319e7' }], opened: ago(26) })], issues: [] };
   const wide = { [P1]: { status: 200, body: shop }, [P2]: { status: 200, body: tools } };
-  const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: 'Prices.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
+  const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: releaseNotes, checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [{ id: 1, author: 'sample', body: hostileComment }] };
   const projects = [{ id: P1, name: 'Card shop', github: { repo: 'example/shop', folder: 'shop' } }, { id: P2, name: 'Tools', github: { repo: 'example/tools', folder: 'tools' }, needsLabel: 'for ann' }, { id: 'p3', name: 'Garden' },
     { id: P4, name: 'More tools', github: { repo: 'example/tools', folder: 'more' } }];
   for (const phone of [false, true]) {
     const say = phone ? 'phone' : 'desktop';
     const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: phone ? 844 : 900 }, hasTouch: phone });
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    const outside = []; page.on('request', (r) => { if (r.url().startsWith('https://outside.example/')) outside.push(r.url()); });
     const given = { list, HISTORY, projects, wide, view };
     if (phone) {
       await page.route('**/next/', async (route) => {
@@ -323,6 +358,29 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.getByRole('button', { name: /^Card prices/ }).click();
     const dialog = page.getByRole('dialog', { name: '#21 Card prices' });
     await dialog.waitFor();
+    const overview = dialog.locator('[data-pr-text="overview"]');
+    const details = overview.locator('details').first();
+    await details.locator('summary').waitFor({ timeout: 3000 });
+    assert.equal(await details.getAttribute('open'), null);
+    await shot('github-html-closed');
+    await details.locator('summary').click();
+    await details.getByText('Markdown inside').waitFor();
+    assert.equal(await details.locator('blockquote ul li a code').textContent(), 'v1.3.0');
+    assert.equal(await overview.locator('details').nth(1).locator('li').count(), 1000);
+    assert.equal(await overview.getByRole('link', { name: 'upgrade guide' }).getAttribute('href'), 'https://example.com/guide');
+    assert.doesNotMatch(await overview.innerHTML(), /private release marker/);
+    await shot('github-html-open');
+    await details.locator('summary').click();
+    assert.equal(await details.getAttribute('open'), null);
+
+    await dialog.getByRole('tab', { name: /^Comments/ }).click();
+    const comment = dialog.locator('[data-pr-text="comments"] [data-md]');
+    await comment.getByText('Unclosed formatting').waitFor();
+    assert.match(await comment.textContent(), /Image label/);
+    assert.equal(await comment.locator('script, style, iframe, form, input, svg, math, img, unknown-widget, [id], [style], [onclick], [onerror], [data-slot], [data-copycode], [data-github-reference]').count(), 0);
+    assert.deepEqual(await comment.locator('a[href]').evaluateAll((links) => links.map((a) => [a.href, a.target, a.rel])), [['https://example.com/safe', '_blank', 'noopener noreferrer']]);
+    assert.equal(await page.evaluate(() => window.o800Executed), undefined);
+    assert.deepEqual(outside, []);
     assert.equal(await dialog.getByRole('button', { name: 'Explain' }).count(), 0, 'no chat is showing to send it to: ' + say);
     assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [['x', 'view'], [chat.id, 'view']], say);
     await page.keyboard.press('Escape');
