@@ -20,11 +20,13 @@ on:
     # `quick` says whether the change needs the heavy jobs; a job it skips counts as passed.
   push:
     branches: [main]
-    # A merge of only Markdown runs nothing, except the files tests read (the guide's editor pin, the licence notices).
+    # A merge of only Markdown runs nothing, except the files tests read (the guide's editor pin, the agents' pins, the licence
+    # notices); scripts/nightly.mjs's testedMarkdown is the same list.
     paths:
       - '**'
       - '!**.md'
       - 'LICENSES.md'
+      - 'contracts.md'
       - 'docs/guide.md'
       - 'third-party/**'
   # O293: every night the whole suite on main with the editor host, so the Dev Focus tests a push run skips (they need it) go

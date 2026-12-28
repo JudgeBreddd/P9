@@ -35,6 +35,8 @@ test('O230: a merge to main starts Tests, and quick merges each finish with thei
   // C3 (O288): pushes run on main only (a branch is tested by its PR), so main must be in the list.
   const push = block('push', 2);
   assert.ok(push.some((line) => line.trim() === 'branches: [main]'), `the push trigger runs on main: ${push.join('\n')}`);
+  // Markdown starts no run, except the files a test reads; nightly.mjs's testedMarkdown is the same list.
+  assert.deepEqual(push.map((line) => /^ +- '(.*)'$/.exec(line)?.[1]).filter(Boolean), ['**', '!**.md', 'LICENSES.md', 'contracts.md', 'docs/guide.md', 'third-party/**']);
 
   const [a, b, c] = [run('refs/heads/main', 101), run('refs/heads/main', 102), run('refs/heads/main', 103)];
   assert.equal(a.cancel, 'false', 'a run on main cancels nothing');

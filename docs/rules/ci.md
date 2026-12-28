@@ -55,4 +55,7 @@ The one place for these rules. Workflow and script comments say only what their 
   failed nightly leaves only its draft, which holds its number.
 - **A stable release's tag comes last too.** Make a draft release with a full commit as its target and no tag, run Installers by
   hand with the tag's name from a branch whose newest commit is that one, and publish the draft when that run is green: GitHub makes the tag then, and no build starts. Never
-  push a `v*` tag yourself on main's code. A branch cut before this change (`release/0.1`) still has its own older workflow, which a tag push starts.
+  push a `v*` tag yourself on main's code.
+- **`release/0.1` keeps the older order.** It was cut before this change, and its own workflow builds from the tag, so the order
+  above does not work there. Make the draft release, push its `v*` tag on the branch's newest commit (that starts Installers),
+  and publish the draft only when that run is green. Until then the tag is listed without files, so push it when you can stay to publish.

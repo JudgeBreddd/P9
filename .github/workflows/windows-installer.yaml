@@ -9,8 +9,8 @@
 #      gh release create v0.1.9 --draft --target <40-character commit> --title v0.1.9 --notes-file <file>
 #   2. Run this by hand (Actions -> Installers -> Run workflow) with that tag, from a branch whose newest commit is that one.
 #      It builds the commit it starts on, and stops at once when the draft targets another.
-#   3. When the run is green, publish the draft (gh release edit v0.1.9 --draft=false). GitHub makes the tag then, on that
-#      commit, and no build starts.
+#   3. When the run is green (its last step checks that the draft holds every file), publish the draft
+#      (gh release edit v0.1.9 --draft=false). GitHub makes the tag then, on that commit, and no build starts.
 # It attaches the installers, their .blockmap and SHA256SUMS-x64, -arm64 and -linux-x64, and only then the update feeds
 # (latest.yml, latest-linux.yml, latest-mac.yml), so an app is never offered a version whose files are not all there. One installer
 # failing attaches no feed, but a nightly goes out without a chip's Mac files when that Mac build fails (the feed job).
@@ -1318,6 +1318,10 @@ jobs:
     needs: [source, installer, appimage, mac]
     if: ${{ !cancelled() && inputs.tag != '' && needs.installer.result == 'success' && needs.appimage.result == 'success' }}
     runs-on: ubuntu-26.04
+    # One run at a time puts files on a release; a second waits. A nightly's own group is "nightly", so it never waits on itself.
+    concurrency:
+      group: release-feed-${{ inputs.tag || github.run_id }}
+      cancel-in-progress: false
     timeout-minutes: 40 # about 1.5 GB in and out: every installer passes through here
     permissions:
       contents: write
@@ -1392,3 +1396,18 @@ jobs:
           if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; fi
           cat out/*.yml
           gh release upload "$TAG" out/*.yml --clobber
+      # A stable release is published by hand, so a green run has to mean that every file is there (a nightly's publish job
+      # checks its own): the draft's names and sizes, and the feeds and sums against the files sent.
+      - name: The draft holds every file, and its feeds name them
+        if: inputs.ref == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir sent
+          cat out/installers out/macs | xargs cp -lt sent
+          cp out/*.yml sent
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | [.assets[] | {name, size}]")
+          cd sent
+          node ../scripts/nightly.mjs check-draft "${TAG#v}" "$assets" "$(sha256sum -- *.exe *.AppImage *.dmg *.zip)" "$(sha512sum -- *.exe *.AppImage *.dmg *.zip)" \
+            "$(cat latest.yml)" "$(cat latest-linux.yml)" "$(cat SHA256SUMS-x64)" "$(cat SHA256SUMS-arm64)" "$(cat SHA256SUMS-linux-x64)" \
+            "$(cat latest-mac.yml)" "$(cat SHA256SUMS-mac-x64)" "$(cat SHA256SUMS-mac-arm64)"

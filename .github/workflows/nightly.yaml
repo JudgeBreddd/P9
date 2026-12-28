@@ -173,7 +173,7 @@ jobs:
   installers:
     needs: [gate, release]
     uses: ./.github/workflows/windows-installer.yaml
-    permissions: # the most its jobs may ask for: only its feed job does, its builds read
+    permissions: # the most its jobs may ask for: only its source and feed jobs do, its builds read
       contents: write
     with:
       tag: ${{ needs.gate.outputs.tag }}
