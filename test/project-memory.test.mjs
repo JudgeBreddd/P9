@@ -460,6 +460,40 @@ test('An edited idea also typed by hand is one idea, and its old wording stays o
   }
 });
 
+test('An idea typed by hand that is already listed under another topic stays when that topic gets newer words or a decision', () => {
+  const newer = 'one that texts Sara', quoted = ideas(`Frost: "${newer}"`), both = ['a loud alarm|', newer + '|'];
+  for (const [label, to, early, notes, left] of [['edited', P, false, quoted, both], ['moved', Q, false, quoted, both], ['decided', P, false, decided(`Frost: "${newer}"`), ['a loud alarm|']], ['said before it was typed', P, true, quoted, both]]) {
+    const { memory, clock, say } = setup(), first = to === Q ? 'a loud alarm' : 'a frost alarm';
+    say(A, first); memory.take(A, P, ideas(`Frost (2026-01-05): "${first}"`)); clock.at += 1000; memory.setLine(memory.list(P, 'idea')[0].id, 'a loud alarm', ...(to === Q ? [Q] : []));
+    clock.at += 1000; if (early) say(B, newer); clock.at += 1000; memory.addIdea(to, 'a loud alarm'); clock.at += 1000; if (!early) say(B, newer);
+    clock.at += 1000; memory.take(B, to, notes); assert.deepEqual(held(memory, to), left, label);
+  }
+  // An agent's reading only moved there gives way to the user's words, also those from before it was typed.
+  for (const away of [false, true]) {
+    const { memory, clock, say } = setup();
+    memory.take(A, P, ideas('Frost: tell me when it freezes')); clock.at += 1000; memory.setLine(memory.list(P, 'idea')[0].id, 'tell me when it freezes', Q); clock.at += 1000; say(B, newer);
+    clock.at += 1000; memory.addIdea(Q, 'tell me when it freezes'); clock.at += 1000; memory.take(B, away ? P : Q, quoted); if (away) memory.move(B, Q); assert.deepEqual(held(memory, Q), [newer + '|', 'tell me when it freezes|'], String(away));
+  }
+  // Two listed ideas that came to say the same are one once typed.
+  const { memory, clock } = setup();
+  for (const words of ['one', 'two']) memory.addIdea(P, words);
+  clock.at += 1000; memory.setLine(memory.list(P, 'idea').find((l) => l.words === 'one').id, 'two'); assert.equal(memory.list(P, 'idea').length, 2);
+  clock.at += 1000; memory.addIdea(P, 'two'); assert.deepEqual(held(memory, P), ['two|']);
+});
+
+test('The earlier words of an idea are kept only as a hash; a line an earlier version stored with its words still keeps them out', () => {
+  for (const typed of [false, true]) for (const [label, ...steps] of [['edited', ['a loud alarm']], ['deleted', [null]], ['moved', ['a loud alarm', Q]], ['edited, then moved', ['a siren'], ['a loud alarm', Q]], ['typed again', ['a loud alarm'], 'a loud alarm']]) for (const stored of [false, true]) {
+    const { db, memory, clock, say } = setup(), topic = typed ? 'a frost alarm' : 'Frost', left = label === 'deleted' ? [[], []] : label.includes('moved') ? [[], ['a loud alarm|']] : [['a loud alarm|'], []];
+    say(A, 'a frost alarm'); if (typed) memory.addIdea(P, 'a frost alarm'); else memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"'));
+    clock.at += DAY; say(B, 'put a frost alarm on the list please'); memory.take(B, P, ideas(topic + ': tell me when it freezes'));
+    for (const step of steps) { clock.at += 1000; if (typeof step === 'string') memory.addIdea(P, step); else memory.setLine(memory.list(P, 'idea')[0].id, ...step); }
+    const hidden = db.prepare("SELECT id, words, raw FROM project_memory WHERE chat IS NULL AND state = 'replaced' ORDER BY said, rowid").all();
+    assert.ok(hidden.length && hidden.every((r) => r.words === '' && /^[0-9a-f]{16}$/.test(r.raw)), `${typed} ${label} ${JSON.stringify(hidden)}`);
+    if (stored) db.prepare("UPDATE project_memory SET words = 'a frost alarm', raw = NULL WHERE id = ?").run(hidden[0].id);
+    clock.at += 1000; memory.take(B, P, ideas(topic + ' (2026-01-06): "a frost alarm"')); assert.deepEqual([held(memory, P), held(memory, Q)], left, `${typed} ${label} ${stored}`);
+  }
+});
+
 test('Newer words a second chat first noted without quote marks are a new idea once it quotes them', () => {
   const newer = 'a frost alarm that also texts Sara';
   for (const [change, inP, inQ] of [[['a loud alarm'], [newer + '|', 'a loud alarm|'], []], [[null], [newer + '|'], []], [['a loud alarm', Q], [newer + '|'], ['a loud alarm|']]]) {

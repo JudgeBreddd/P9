@@ -9,6 +9,7 @@ import { NOT_COPIED } from '../apps/server/checkpoint.mjs';
 import { createImportChats } from '../apps/server/import-chats.mjs';
 import { openLedger } from '../apps/server/ledger.mjs';
 import { openOldChats } from '../apps/server/old-chats.mjs';
+import { createProjectMemory } from '../apps/server/project-memory.mjs';
 import { oldHome } from './old-chats-helpers.mjs';
 
 async function setup(t) {
@@ -106,6 +107,17 @@ test('a project of the user’s on that folder is joined, and Remove leaves it',
   assert.deepEqual(s.all('SELECT project FROM conversations'), [{ project: project.id }]);
   assert.deepEqual(await s.imports.remove(), { status: 200, chats: 1, kept: 0, projects: 0 });
   assert.equal((await s.chat.projects.list()).projects.length, 1);
+});
+
+test('Remove takes a project whose only idea the user edited and moved out, or deleted', { timeout: 120_000 }, async (t) => {
+  const s = await setup(t), memory = createProjectMemory({ db: s.db });
+  for (const n of [1, 2, 3]) s.work({ days: n });
+  for (const change of [['A big cart', null], [null]]) {
+    await s.imports.bring();
+    const [{ id }] = (await s.chat.projects.list()).projects;
+    memory.addIdea(id, 'A cart'); memory.setLine(memory.list(id, 'idea')[0].id, ...change);
+    assert.deepEqual([(await s.imports.remove()).projects, (await s.chat.projects.list()).projects.length], [1, 0], String(change[0]));
+  }
 });
 
 test('Remove leaves a chat with a schedule or moved by the user, and a project with macros, ideas or a schedule', { timeout: 120_000 }, async (t) => {

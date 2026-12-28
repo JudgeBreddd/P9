@@ -203,7 +203,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     || planned('chat = ? OR owner = ?', id, id));
   // What the user made in a project that is not part of what it is (FIELDS): macros, rules or ideas of their own, and a scheduled
   // prompt or script that runs in it.
-  const own = db.prepare('SELECT 1 FROM project_memory WHERE project = ? AND chat IS NULL LIMIT 1');
+  const own = db.prepare("SELECT 1 FROM project_memory WHERE project = ? AND chat IS NULL AND state = 'live' LIMIT 1");
   const holds = (id) => Boolean(own.get(id) || planned("start ->> '$.project' = ? OR script ->> '$.project' = ?", id, id)) || Boolean(projectHome) && existsSync(path.join(projectHome, id, 'macros.json'));
   async function remove() {
     const out = { chats: 0, kept: 0, projects: 0 };
