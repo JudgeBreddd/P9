@@ -6,8 +6,8 @@ import { linkReferences } from './github-reference.mjs';
 
 const options = { gfm: true, breaks: true, async: false };
 const markdown = new Marked(options);
-const TAGS = new Set('a b blockquote br code del details em h1 h2 h3 h4 h5 h6 hr i li ol p pre s strong summary table tbody td th thead tr ul'.split(' '));
-const UNWRAP = new Set('abbr big cite col colgroup font ins kbd mark nobr picture q samp small span strike sub sup time tt u var wbr'.split(' '));
+const TAGS = new Set('a b blockquote br code del details em h1 h2 h3 h4 h5 h6 hr i li ol p pre s strike strong sub summary sup table tbody td th thead tr ul'.split(' '));
+const UNWRAP = new Set('abbr big cite col colgroup font ins kbd mark nobr picture q samp small span time tt u var wbr'.split(' '));
 const BLOCK = new Set('address article aside caption center dd div dl dt figcaption figure footer header hgroup main nav section tfoot'.split(' '));
 const canParse = tag => TAGS.has(tag) || UNWRAP.has(tag) || BLOCK.has(tag) || tag === 'img' || tag === 'source';
 const HTML = 'http://www.w3.org/1999/xhtml';
@@ -53,9 +53,12 @@ function appendClean(parent, node, codeMarker, depth = 0) {
   const draw = TAGS.has(tag);
   if (!draw && !block && !UNWRAP.has(tag)) return;
   if (block) lineBreak(parent);
-  const fresh = draw ? parent.appendChild(doc.createElement(tag)) : parent;
+  const href = tag === 'a' ? attribute(node, 'href') : null;
+  const url = href === null ? null : webLink(href);
+  const fresh = draw ? parent.appendChild(doc.createElement(tag === 'a' && !url ? 'span' : tag)) : parent;
   for (const child of node.childNodes) appendClean(fresh, child, codeMarker, depth + 1);
   if (block) lineBreak(parent);
+  if (tag === 'details' && attribute(node, 'open') !== null) fresh.setAttribute('open', '');
   if (tag === 'ol') {
     const start = attribute(node, 'start');
     if (start && /^-?\d{1,9}$/.test(start)) fresh.setAttribute('start', start);
@@ -65,11 +68,12 @@ function appendClean(parent, node, codeMarker, depth = 0) {
     if (['left', 'center', 'right'].includes(align)) fresh.setAttribute('align', align);
   }
   if (tag !== 'a') return;
-  const href = attribute(node, 'href');
-  const url = webLink(href);
-  if (!url) return;
-  fresh.href = url.href;
   fresh.className = 'link';
+  if (!url) {
+    if (href !== null) fresh.title = href;
+    return;
+  }
+  fresh.href = url.href;
   fresh.target = '_blank';
   fresh.rel = 'noopener noreferrer';
   if (linkShowsHost(href, url, fresh.textContent)) {
@@ -99,8 +103,8 @@ export function githubMarkdown(text) {
   } });
   // Keep unsupported tag spellings visible, including raw-text tags that
   // would otherwise consume prose. Only appendClean decides what becomes live.
-  const rendered = renderer.parser(tokens).replace(/<\/?([a-z][^\s/><]*)(?=[\s/>]|$)/gi,
-    (tag, name) => canParse(name.toLowerCase()) ? tag : '&lt;' + tag.slice(1));
+  const rendered = renderer.parser(tokens).replace(/<\/?([a-z][^\t\n\f\r />]*)/gi,
+    (tag, name) => canParse(name.toLowerCase()) ? tag : tag.replaceAll('<', '&lt;'));
   if (rendered.length > MAX_HTML) return null;
 
   const clean = document.createElement('template');

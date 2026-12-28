@@ -17,7 +17,7 @@ const PULL = { repo: 'example/shop', number: 13, kind: 'pull', url: 'https://git
   head: 'a'.repeat(40), body: `Built in ${HOME}/shop. The placeholder /ho${'me'}/user/shop is fine.\n\n[Notes](https://files.example.com/kestrel)`, checks: [], commits: [], comments: [{ id: 1, body: `Call ${PHONE} first.`, author: 'ann', at: '2026-12-01T08:00:00Z' }], commentsIncomplete: false, canMerge: true };
 const still = (page) => page.evaluate(async () => { await new Promise(r => setTimeout(r, 400)); await Promise.race([Promise.allSettled(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished)), new Promise(r => setTimeout(r, 3000))]); });
 
-async function openPull(t, { server, browser }, { phone = false, pull = {}, talk = { status: 200, body: TALK }, hold = false, diff = { status: 200, body: { diff: DIFF, truncated: false } }, words = { status: 200, body: { words: 'Kestrel' } }, gone = [] } = {}) {
+async function openPull(t, { server, browser }, { phone = false, pull = {}, talk = { status: 200, body: TALK }, hold = false, diff = { status: 200, body: { diff: DIFF, truncated: false } }, words = { status: 200, body: { words: 'Kestrel' } }, gone = [], colours } = {}) {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
   t.after(() => context.close());
   const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -43,6 +43,11 @@ async function openPull(t, { server, browser }, { phone = false, pull = {}, talk
     } };
     if (hold) window.held = new Promise(r => { window.release = r; });
   }, { hold, list: LIST, history, pull: { ...PULL, ...pull }, talk, diff, words, gone, refuse: null });
+  if (colours) await page.route('**/_astro/*.js', async (route) => {
+    const response = await route.fetch();
+    if ((await response.text()).includes('FormatString')) await colours;
+    await route.fulfill({ response });
+  });
   const show = async () => {
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     for (let left = 6; ; left--) {
@@ -83,6 +88,48 @@ test('it counts what is there and steps through it across the tabs, each one mar
   await p.next.click(); await p.at('kestrel'); await p.next.click(); await p.at(`${HOME}/shop`); assert.match(await p.tab(), /^Overview/);
   await p.back.click(); await p.at('kestrel'); await p.strip.getByText('8 of 8.').waitFor();
   assert.deepEqual([await p.get('diffs'), await p.get('others'), p.errors], [1, [], []], 'read once; it sends nothing');
+});
+
+test('stepping to a mark opens its enclosing disclosures and keeps it visible when code colours arrive', { timeout: 90000 }, async (t) => {
+  const colours = Promise.withResolvers();
+  const body = [
+    '<details><summary>Build logs</summary>',
+    '<details><summary>Paths</summary>',
+    '<p>Built in ' + HOME + '/shop.</p>',
+    '',
+    '```py',
+    'def retry():',
+    '    return 3',
+    '```',
+    '',
+    '</details></details>',
+    '',
+    '<details><summary>Other logs</summary>',
+    '<p>Built in ' + HOME + '/other.</p>',
+    '</details>',
+  ].join('\n');
+  try {
+    const p = await openPull(t, await openDist(t), { pull: { body, comments: [] }, colours: colours.promise });
+    const overview = p.dialog.locator('[data-pr-text="overview"]');
+    const shown = async () => {
+      assert.deepEqual(await overview.locator('details[open] > summary').allTextContents(), ['Build logs', 'Paths']);
+      assert.ok((await overview.innerText()).includes(HOME + '/shop'), 'the marked path is visible');
+      assert.ok(!(await overview.innerText()).includes(HOME + '/other'), 'the other mark remains hidden');
+    };
+    await p.count.waitFor();
+    assert.equal(await overview.locator('details[open]').count(), 0);
+    await p.count.click();
+    await p.at(HOME + '/shop');
+    await shown();
+    assert.equal(await overview.locator('pre code span[class]').count(), 0);
+    colours.resolve();
+    await overview.locator('pre code span[class]').first().waitFor();
+    await p.at(HOME + '/shop');
+    await shown();
+    assert.deepEqual(p.errors, []);
+  } finally {
+    colours.resolve();
+  }
 });
 
 test('nothing found never says clean, and what was not read is named', { timeout: 90000 }, async (t) => {

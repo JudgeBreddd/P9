@@ -153,9 +153,12 @@ export function PersonalMarks({ repo, number, children, body, comments, waiting,
       if (one) setShown(here.length === twins ? "" : "maybe")
       if (!one || goTo.current !== hit.key) return
       goTo.current = ""
+      const target = one.startContainer.parentElement
+      const closed = "details:not([open])"
+      for (let section = target?.closest<HTMLDetailsElement>(closed); section && root.contains(section); section = section.closest<HTMLDetailsElement>(closed)) section.open = true
       const middle = (a: number, size: number, b: number, whole: number) => a + size / 2 - b - whole / 2
       const scroller = root.closest("[data-keep-scroll]") ?? root // in a tab and on a phone, the whole view
-      for (let e = one.startContainer.parentElement; e && scroller.contains(e); e = e.parentElement) {
+      for (let e = target; e && scroller.contains(e); e = e.parentElement) {
         const r = one.getBoundingClientRect(), b = e.getBoundingClientRect()
         e.scrollTop += middle(r.top, r.height, b.top, b.height)
         if (r.right > b.right || r.left < b.left) e.scrollLeft += middle(r.left, r.width, b.left, b.width)

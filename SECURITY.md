@@ -3031,9 +3031,11 @@ answers whichever screen the window loaded (https or http only).
   source and generated markup size, open HTML parser stack depth and counted tree adapter operations. It also
   limits the depth copied from the parsed tree. On a limit it falls back to the existing Markdown view.
   It escapes unsupported tag names before parsing, builds fresh allowlisted formatting, lists, tables, code,
-  details, summaries and links in an inert template, and unwraps supported containers. Comments and image
-  sources are dropped, images become alt text, and the only source attributes used are validated web link
-  destinations, ordered list starts and table alignment. The browser parses the serialized output again,
+  details, summaries and links in an inert template, and unwraps supported containers. Formatting includes
+  subscript, superscript and strikethrough. Comments and image
+  sources are dropped, and images become alt text. Source attributes used for behavior are validated web link
+  destinations, ordered list starts, table alignment and the boolean disclosure `open` attribute. Other link
+  destinations appear in a text label tooltip. The browser parses the serialized output again,
   including app-generated link and code controls. Links use the same http(s) check and opening flow as chat
   links. The shared Markdown view escapes raw HTML for GitHub comments, chat replies, artifacts, plans and previews.
 - **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a

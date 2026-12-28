@@ -169,6 +169,10 @@ const releaseNotes = [
   '',
   'Save the output to <Your Folder Name> before publishing.',
   '',
+  'Supports 10<sup>6</sup> rows and H<sub>2</sub>O. <strike>Old limit</strike> updated.',
+  '',
+  'See the [upgrade checklist](../docs/upgrade.md).',
+  '',
   '```py',
   'def retries():',
   '    return 3',
@@ -183,6 +187,20 @@ const releaseNotes = [
   '<details><summary>Full changelog</summary>',
   '<ul>' + '<li><a href="https://example.com/notes"><code>Update</code></a> with compatibility notes.</li>'.repeat(changelogEntries) + '</ul>',
   '</details>',
+].join('\n');
+const genericSample = [
+  '<details>',
+  '<summary>API types</summary>',
+  'Returns Vec<Option<u8>> from parse.',
+  '',
+  'Next paragraph.',
+  '',
+  '</details>',
+  '',
+  '<table><tbody><tr><td>Promise<Array<string>> of names</td></tr>',
+  '<tr><td>Keep <p\u00a0name> and the rest of this cell.</td></tr></tbody></table>',
+  '',
+  '<details open><summary>Compatibility</summary><p>Works on existing installations.</p></details>',
 ].join('\n');
 const markupSample = [
   '<script>window.o800Executed = true</script><style>body { display: none }</style>',
@@ -230,7 +248,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
   const tools = { repo: 'example/tools', me: 'ann', totals: { pulls: 140, issues: 0 }, main: { branch: 'trunk', state: 'green', running: false, failed: [], since: null, least: false },
     pulls: [pr(4, 'A tool for labels', { labels: [{ name: 'for ann', color: '5319e7' }], opened: ago(26) })], issues: [] };
   const wide = { [P1]: { status: 200, body: shop }, [P2]: { status: 200, body: tools } };
-  const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: releaseNotes + '\n\n' + markupSample, checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [{ id: 1, author: 'sample', body: '<details><summary>Comment markup</summary>Comment text.</details>' }] };
+  const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: [releaseNotes, genericSample, markupSample].join('\n\n'), checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [{ id: 1, author: 'sample', body: '<details><summary>Comment markup</summary>Comment text.</details>' }] };
   const projects = [{ id: P1, name: 'Card shop', github: { repo: 'example/shop', folder: 'shop' } }, { id: P2, name: 'Tools', github: { repo: 'example/tools', folder: 'tools' }, needsLabel: 'for ann' }, { id: 'p3', name: 'Garden' },
     { id: P4, name: 'More tools', github: { repo: 'example/tools', folder: 'more' } }];
   for (const phone of [false, true]) {
@@ -408,6 +426,20 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     assert.match(await details.locator('ul').last().textContent(), /☑\s*Update the lockfile[\s\S]*☐\s*Publish the release/);
     assert.match(await details.textContent(), /<Your Folder Name> before publishing/);
     assert.equal(await details.locator('folder, input').count(), 0);
+    const api = overview.locator('details').filter({ has: page.getByText('API types', { exact: true }) });
+    await api.locator('summary').click();
+    assert.deepEqual([(await api.innerText()).replace(/\s+/g, ' '), ...(await overview.locator('td').allTextContents())], [
+      'API types Returns Vec<Option<u8>> from parse. Next paragraph.',
+      'Promise<Array<string>> of names',
+      'Keep <p\u00a0name> and the rest of this cell.',
+    ]);
+    await api.locator('summary').click();
+    assert.deepEqual(await details.locator('sup, sub, strike').allTextContents(), ['6', '2', 'Old limit']);
+    const fallbackLink = details.locator('span[title="../docs/upgrade.md"]');
+    assert.equal(await fallbackLink.textContent(), 'upgrade checklist');
+    assert.equal(await details.getByRole('link', { name: 'upgrade checklist' }).count(), 0);
+    const compatibility = overview.locator('details[open]').filter({ has: page.getByText('Compatibility', { exact: true }) });
+    assert.match(await compatibility.innerText(), /Works on existing installations/);
     await details.getByRole('button', { name: 'Copy', exact: true }).click();
     await details.getByRole('button', { name: 'Copied', exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.copiedCode)).trim(), 'def retries():\n    return 3');
