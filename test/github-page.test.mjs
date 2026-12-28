@@ -155,6 +155,82 @@ test('the GitHub page: a front chat\'s row on a pull request waits on the user f
   assert.equal(chatOf({ id: F }, s.chats).state, 'waiting on you', 'its own Ask');
 });
 
+const changelogEntries = 700;
+const releaseNotes = [
+  'Bumps **sample-package** from 1.2.0 to 1.3.0.',
+  '',
+  '<details><summary>Release notes</summary>',
+  '<blockquote><p>Includes fixes for <code>parse()</code>.<br />See the changes below.</p>',
+  '<ul><li><a href="https://github.com/example/sample/releases/tag/v1.3.0"><code>v1.3.0</code></a> improves parsing.</li></ul></blockquote>',
+  '',
+  '- **Markdown inside** the release notes',
+  '- [x] Update the lockfile',
+  '- [ ] Publish the release',
+  '',
+  'Save the output to <Your Folder Name> before publishing.',
+  '',
+  'Supports 10<sup>6</sup> rows and H<sub>2</sub>O. <strike>Old limit</strike> updated.',
+  '',
+  'See the [upgrade checklist](../docs/upgrade.md).',
+  '',
+  '<p>See the <a href="../docs/&lt;overview&gt;.md">archived checklist</a>.</p>',
+  '',
+  '```py',
+  'def retries():',
+  '    return 3',
+  '```',
+  '',
+  '</details>',
+  '',
+  '<!-- private release marker -->',
+  '',
+  'See the [upgrade guide](https://example.com/guide) for details.',
+  '',
+  '<details><summary>Full changelog</summary>',
+  '<ul>' + '<li><a href="https://example.com/notes"><code>Update</code></a> with compatibility notes.</li>'.repeat(changelogEntries) + '</ul>',
+  '</details>',
+].join('\n');
+const genericSample = [
+  '<details>',
+  '<summary>API types</summary>',
+  'Returns Vec<Option<u8>> from parse.',
+  '',
+  'Next paragraph.',
+  '',
+  '</details>',
+  '',
+  '<table><tbody><tr><td>Promise<Array<string>> of names</td></tr>',
+  '<tr><td>Keep <p\u00a0name> and the rest of this cell.</td></tr></tbody></table>',
+  '',
+  '<details open><summary>Compatibility</summary><p>Works on existing installations.</p></details>',
+].join('\n');
+const markupSample = [
+  '<script>window.o800Executed = true</script><style>body { display: none }</style>',
+  '<iframe src="https://outside.example/frame"></iframe><form><input autofocus></form>',
+  '<svg><foreignObject><p onclick="window.o800Executed = true">foreign</p></foreignObject></svg><math><mi>x</mi></math>',
+  '<unknown-widget data-copycode>unknown</unknown-widget> with its text.',
+  '<div><kbd>Enter</kbd> and Array<string> after the placeholder.</div>',
+  '<b><p is="sample-element">Plain paragraph</p></b>',
+  '<p id="forged" class="fixed" style="position: fixed" onclick="window.o800Executed = true" data-slot="button" data-github-reference="21">Safe text',
+  '<img src="https://outside.example/photo" onerror="window.o800Executed = true" alt="Image label">',
+  '<a href="JaVaScRiPt&#58;void(0)">bad mixed case</a>',
+  '<a href="java&#x09;script: void(0)">bad whitespace</a>',
+  '<a href=" data:text/plain,unsafe">bad data link</a>',
+  '<a href="data&#58;text/plain,unsafe">bad entity link</a>',
+  '<a href="https&#58;//example.com/safe" target="_self" ping="https://outside.example/ping">Safe link</a>',
+  '<strong>Unclosed formatting',
+  '',
+  '<div>First block.</div><div>Second block.</div><dl><dt>Term.</dt><dd>Definition.</dd></dl>',
+  '<ins>Inserted.</ins> Save to <FolderName>.',
+  '<picture><source srcset="https://outside.example/photo"><img alt="Picture label"></picture>',
+  '',
+  'Set the <title>, <script>, <button>, <select>, <textarea>, <label>, <svg> and <input> before publishing.',
+  '',
+  'First placeholder paragraph.',
+  '',
+  'Second placeholder paragraph.',
+].join('\n');
+
 test('the GitHub page: Needs me first over every linked repository, main\'s line, filters, the PR view and the row\'s chat, on a desktop and a phone', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
   const { server, browser } = await openDist(t);
@@ -174,13 +250,14 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
   const tools = { repo: 'example/tools', me: 'ann', totals: { pulls: 140, issues: 0 }, main: { branch: 'trunk', state: 'green', running: false, failed: [], since: null, least: false },
     pulls: [pr(4, 'A tool for labels', { labels: [{ name: 'for ann', color: '5319e7' }], opened: ago(26) })], issues: [] };
   const wide = { [P1]: { status: 200, body: shop }, [P2]: { status: 200, body: tools } };
-  const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: 'Prices.', checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [] };
+  const view = { repo: 'example/shop', number: 21, kind: 'pull', url: 'https://github.com/example/shop/pull/21', title: 'Card prices', state: 'OPEN', body: [releaseNotes, genericSample, markupSample].join('\n\n'), checks: [{ name: 'Build', state: 'SUCCESS' }], comments: [{ id: 1, author: 'sample', body: '<details><summary>Comment markup</summary>Comment text.</details>' }] };
   const projects = [{ id: P1, name: 'Card shop', github: { repo: 'example/shop', folder: 'shop' } }, { id: P2, name: 'Tools', github: { repo: 'example/tools', folder: 'tools' }, needsLabel: 'for ann' }, { id: 'p3', name: 'Garden' },
     { id: P4, name: 'More tools', github: { repo: 'example/tools', folder: 'more' } }];
   for (const phone of [false, true]) {
     const say = phone ? 'phone' : 'desktop';
     const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: phone ? 844 : 900 }, hasTouch: phone });
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    const outside = []; page.on('request', (r) => { if (r.url().startsWith('https://outside.example/')) outside.push(r.url()); });
     const given = { list, HISTORY, projects, wide, view };
     if (phone) {
       await page.route('**/next/', async (route) => {
@@ -216,13 +293,30 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
         if (action === 'events' && body.only) return { status: 200, body: { events: HISTORY.filter((e) => body.only.includes(e.conversation)), cursor: 8 } };
         if (action === 'githubPulls') { window.reads.push([body.id, body.wide ? 'wide' : 'list']); if (body.fresh) window.fresh++; return window.hang === body.id ? new Promise(() => {}) : window.wide[body.id]; }
         if (action === 'githubReference' && body.kept) return { status: 404, body: { error: 'not-kept' } };
-        if (action === 'githubReference') { window.reads.push([body.id, body.diff ? 'diff' : 'view']); return { status: 200, body: window.owner ? { ...view, head: 'a'.repeat(40) } : view }; }
+        if (action === 'githubReference') { window.reads.push([body.id, body.diff ? 'diff' : 'view']); return { status: 200, body: { ...view, body: window.description ?? view.body, ...(window.owner ? { head: 'a'.repeat(40) } : {}) } }; }
         if (action === 'githubReview' && window.owner) return { status: 200, body: { repo: view.repo, number: 21, account: 'ann', author: 'ann', mine: true, state: 'OPEN', draft: false, head: 'a'.repeat(40), chat: { id: body.id, title: 'Its chat', archived: false }, how: 'branch', choices: [], reviewed: null, merge: 'me', auto: { on: false, stale: false, offered: false, why: null, ended: false } } };
         if (action === 'githubManage' && window.owner) return { status: 200, body: { repo: view.repo, number: 21, account: 'ann', state: 'OPEN', draft: false, head: 'a'.repeat(40), author: 'ann', base: 'main', behind: 0, conflicts: false,
           labels: [], assignees: [], reviewers: [], teams: [], choices: { labels: [], people: [] }, can: { triage: true, edit: true, close: true, reopen: true, branch: true }, chat: { id: body.id, title: 'Its chat', archived: false }, text: 'Carry on.' } };
         return new Promise(() => {});
       } };
     }, given);
+    await page.addInitScript(() => {
+      // Older template serializers left angle brackets in attribute values as written.
+      const html = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+      Object.defineProperty(HTMLTemplateElement.prototype, 'innerHTML', {
+        ...html,
+        get() {
+          return html.get.call(this).replace(/ title="[^"]*"/g, value => value.replaceAll('&lt;', '<').replaceAll('&gt;', '>'));
+        },
+      });
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.copiedCode = text; } } });
+    });
+    const colours = Promise.withResolvers();
+    if (!phone) await page.route('**/_astro/*.js', async (route) => {
+      const response = await route.fetch();
+      if ((await response.text()).includes('FormatString')) await colours.promise;
+      await route.fulfill({ response });
+    });
     await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
     const shot = async (name) => { await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished))); if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${say} ` + (await page.screenshot()).toString('base64')); };
     await page.locator('textarea[aria-label="Message composer"]').first().waitFor({ timeout: 15000 });
@@ -323,10 +417,95 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await hub.getByRole('button', { name: /^Card prices/ }).click();
     const dialog = page.getByRole('dialog', { name: '#21 Card prices' });
     await dialog.waitFor();
+    const overview = dialog.locator('[data-pr-text="overview"]');
+    const details = overview.locator('details').first();
+    const comments = dialog.locator('[data-pr-text="comments"]');
+    await details.locator('summary').waitFor();
+    if (!phone) assert.equal(await details.locator('pre code span[class]').count(), 0, 'code starts without colours');
+    assert.equal(await details.getAttribute('open'), null);
+    await shot('github-html-closed');
+    await details.locator('summary').click();
+    colours.resolve();
+    await details.locator('pre code span[class]').first().waitFor();
+    assert.notEqual(await details.getAttribute('open'), null, 'the opened section survives syntax colours');
+    await details.getByText('Markdown inside').waitFor();
+    assert.equal(await details.locator('blockquote ul li a code').textContent(), 'v1.3.0');
+    assert.equal(await overview.locator('details').nth(1).locator('li a code').count(), changelogEntries);
+    assert.equal(await overview.getByRole('link', { name: 'upgrade guide' }).getAttribute('href'), 'https://example.com/guide');
+    assert.doesNotMatch(await overview.innerHTML(), /private release marker/);
+    assert.match(await details.locator('ul').last().textContent(), /☑\s*Update the lockfile[\s\S]*☐\s*Publish the release/);
+    assert.match(await details.textContent(), /<Your Folder Name> before publishing/);
+    assert.equal(await details.locator('folder, input').count(), 0);
+    const api = overview.locator('details').filter({ has: page.getByText('API types', { exact: true }) });
+    await api.locator('summary').click();
+    assert.deepEqual([(await api.innerText()).replace(/\s+/g, ' '), ...(await overview.locator('td').allTextContents())], [
+      'API types Returns Vec<Option<u8>> from parse. Next paragraph.',
+      'Promise<Array<string>> of names',
+      'Keep <p\u00a0name> and the rest of this cell.',
+    ]);
+    await api.locator('summary').click();
+    assert.deepEqual(await details.locator('sup, sub, strike').allTextContents(), ['6', '2', 'Old limit']);
+    const refused = details.locator('span').filter({ hasText: /^(upgrade|archived) checklist$/ });
+    assert.deepEqual(await refused.evaluateAll(labels => labels.map(label => [label.textContent, label.getAttributeNames()])), [
+      ['upgrade checklist', []], ['archived checklist', []],
+    ]);
+    assert.equal(await details.getByRole('link', { name: /^(upgrade|archived) checklist$/ }).count(), 0);
+    assert.equal(await details.locator('b[style], [title*="overview"]').count(), 0);
+    const compatibility = overview.locator('details[open]').filter({ has: page.getByText('Compatibility', { exact: true }) });
+    assert.match(await compatibility.innerText(), /Works on existing installations/);
+    await details.getByRole('button', { name: 'Copy', exact: true }).click();
+    await details.getByRole('button', { name: 'Copied', exact: true }).waitFor();
+    assert.equal((await page.evaluate(() => window.copiedCode)).trim(), 'def retries():\n    return 3');
+    await details.getByRole('button', { name: 'Copy', exact: true }).waitFor();
+    await shot('github-html-open');
+    await page.evaluate(() => document.documentElement.classList.remove('dark'));
+    await shot('github-html-open-light');
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    if (!phone) {
+      await page.evaluate(() => { window.p9.openLink = () => {}; });
+      await overview.getByRole('link', { name: 'upgrade guide' }).click();
+      const ask = page.getByRole('dialog', { name: 'Open this link in your browser?' });
+      await ask.getByText('The link came from GitHub. Check the address before you open it.').waitFor();
+      await ask.getByRole('button', { name: 'Cancel' }).click();
+    }
+    await details.locator('summary').click();
+    assert.equal(await details.getAttribute('open'), null);
+
+    const rendered = overview.locator('[data-md]');
+    const prose = await rendered.textContent();
+    for (const text of ['Image label', 'Picture label', '<unknown-widget data-copycode>unknown</unknown-widget> with its text.',
+      'Enter and Array<string> after the placeholder', 'Plain paragraph', 'Inserted. Save to <FolderName>.',
+      '<title>, <script>, <button>, <select>, <textarea>, <label>, <svg> and <input> before publishing.',
+      'First placeholder paragraph.', 'Second placeholder paragraph.']) assert.ok(prose.includes(text), text);
+    assert.match(await rendered.innerText(), /First block\.\n+Second block\.\n+Term\.\n+Definition\./);
+    assert.doesNotMatch(prose, /<ins>|<source/);
+    assert.equal(await rendered.locator('script, style, iframe, form, input, svg, math, source, img, unknown-widget, [is], #forged, [style], [onclick], [onerror], [data-github-reference="21"]').count(), 0);
+    assert.deepEqual(await rendered.getByRole('link', { name: 'Safe link' }).evaluate(a => [a.href, a.target, a.rel]), ['https://example.com/safe', '_blank', 'noopener noreferrer']);
+    assert.equal(await rendered.locator('a[href]').filter({ hasText: /^bad / }).count(), 0);
+    assert.equal(await page.evaluate(() => window.o800Executed), undefined);
+    assert.deepEqual(outside, []);
+
+    await dialog.getByRole('tab', { name: /^Comments/ }).click();
+    const comment = comments.first().locator('[data-md]');
+    assert.match(await comment.textContent(), /<details><summary>Comment markup<\/summary>Comment text\.<\/details>/);
+    assert.equal(await comment.locator('details').count(), 0);
     assert.equal(await dialog.getByRole('button', { name: 'Explain' }).count(), 0, 'no chat is showing to send it to: ' + say);
     assert.deepEqual(await page.evaluate(() => window.reads.filter((r) => r[1] === 'view')), [['x', 'view'], [chat.id, 'view']], say);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
+    if (!phone) {
+      for (const end of ['</z>', '</i>', '</h1>']) {
+        const prefix = '<details><summary>Deep sample</summary>' + '<q>'.repeat(10_000);
+        const description = (prefix + end.repeat(10_000)).slice(0, 65_536);
+        await page.evaluate(text => { window.description = text; }, description);
+        await hub.getByRole('button', { name: /^Card prices/ }).click();
+        await overview.getByText(/^<details><summary>Deep sample/).waitFor();
+        assert.equal(await overview.locator('details').count(), 0);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+      }
+      await page.evaluate(() => { window.description = undefined; });
+    }
     // A failed Refresh keeps the rows and says why.
     await page.evaluate((id) => { window.wide[id] = { status: 502, body: { error: 'gh-signed-out' } }; }, P1);
     await hub.getByRole('button', { name: 'Refresh' }).click();

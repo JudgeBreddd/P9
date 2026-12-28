@@ -9,6 +9,8 @@ import { GithubManage, type ManageAnswer } from "./github-manage"
 import { CodeqlNotes, useViewed, type FilesAnswer, type ViewedBox } from "./github-files"
 import { PersonalMarks } from "./github-marks"
 import { GithubReview, TAP, TAPS, type ReviewAnswer } from "./github-review"
+import { githubMarkdown } from "./github-markdown.mjs"
+import { codeColoursVersion, onCodeColours } from "../code-colours.mjs"
 import { holdPlace } from "./hold-place.mjs"
 import { shownChat } from "./phone-chat.mjs"
 import { CHECKS, span } from "./github-rows.mjs"
@@ -292,6 +294,23 @@ export function FileDiff({ file, target = null, bare, cut, viewed, folded = fals
         <span data-pr-text={r.kind === "add" ? "diff" : undefined} className="min-w-0 pr-3">{r.kind === "hunk" ? r.text : lines[i] ?? r.text}</span>
       </div>)}</div></div>}
   </section>
+}
+
+function GithubMarkdown({ text, Markdown }: { text: string; Markdown: MarkdownView }) {
+  const colours = React.useSyncExternalStore(onCodeColours, codeColoursVersion)
+  const render = React.useMemo(() => githubMarkdown(text), [text])
+  const html = React.useMemo(() => render?.(), [render, colours])
+  const surface = React.useRef<HTMLDivElement>(null)
+  const previous = React.useRef<typeof render>(null)
+  React.useLayoutEffect(() => {
+    const root = surface.current
+    if (!root || html === undefined) return
+    const opened = previous.current === render ? Array.from(root.querySelectorAll("details"), section => section.open) : []
+    root.innerHTML = html
+    root.querySelectorAll("details").forEach((section, index) => { if (opened[index] !== undefined) section.open = opened[index] })
+    previous.current = render
+  }, [html, render])
+  return html === undefined ? <Markdown text={text} github /> : <div ref={surface} data-md className="wrap-anywhere [&_summary]:cursor-pointer" />
 }
 
 export type MarkdownView = React.ComponentType<{ text: string; github?: boolean }>
@@ -667,7 +686,7 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           {pull ? <PersonalMarks key={`${item.repo}#${number}`} repo={item.repo} number={number} body={item.body ?? ""} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || (item.body ?? "").length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
             retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { aim(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }}>{tabRow}</PersonalMarks> : tabRow}
           <div ref={panel} data-keep-scroll={flow ? undefined : tab} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className={cn("-mx-1 px-1 text-sm", flow ? "min-h-30" : "min-h-0 flex-1 overflow-y-auto group-has-[[data-all]]/pr:min-h-30")}>
-            {tab === "overview" && (item.body ? <div data-pr-text="overview"><Markdown text={item.body} github /></div> : <p className="text-muted-foreground">No description.</p>)}
+            {tab === "overview" && (item.body ? <div data-pr-text="overview"><GithubMarkdown Markdown={Markdown} text={item.body} /></div> : <p className="text-muted-foreground">No description.</p>)}
             {pull && ran && <div hidden={tab !== "checks"} className="group/checks"><CodeqlNotes call={viewed} head={item.head ?? ""} stamp={attempt} showing={tab === "checks"} jump={jump} openLink={openLink} /><GithubChecks head={item.head ?? ""} checks={item.checks} call={checks} stamp={attempt} showing={tab === "checks"} refresh={() => setAttempt((n) => n + 1)} openLink={openLink} /></div>}
             {(talk || pull) && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} pull={pull} call={comments} onRead={setSaid} stamp={attempt} jump={pull ? jump : undefined}
               refresh={() => void readRef.current().then((r) => { if (up.current && r.status === 200) setAnswer(r) })}

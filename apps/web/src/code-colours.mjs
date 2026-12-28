@@ -95,7 +95,7 @@ let version = 0;
 const listeners = new Set();
 // Bumped when a parser arrives: callers that keep rendered HTML redraw once.
 export const codeColoursVersion = () => version;
-export const onCodeColours = fn => listeners.add(fn);
+export const onCodeColours = fn => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 // A late parser arrived (a language here, or helpers.mjs's path marks): every keeper of rendered HTML draws again.
 export const codeColoursBump = () => { version++; for (const f of listeners) f(); };
 

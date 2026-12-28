@@ -3041,6 +3041,17 @@ answers whichever screen the window loaded (https or http only).
   linked repository. These wider fields are read
   when the page opens or shows and they are over 50 seconds old, and on Refresh (`&fresh=1`); it writes nothing to GitHub.
   `needsLabel` on a project (`POST /projects/:id`, at most 50 characters) is only compared with label names here.
+- **Pull request and issue descriptions (threat model row 18).** The dedicated `githubMarkdown` renderer limits
+  source and generated markup size, open HTML parser stack depth and counted tree adapter operations. It also
+  limits the depth copied from the parsed tree. On a limit it falls back to the existing Markdown view.
+  It escapes unsupported tag names before parsing, builds fresh allowlisted formatting, lists, tables, code,
+  details, summaries and links in an inert template, and unwraps supported containers. Formatting includes
+  subscript, superscript and strikethrough. Comments and image
+  sources are dropped, and images become alt text. Source attributes used for behavior are validated web link
+  destinations, ordered list starts, table alignment and the boolean disclosure `open` attribute. A link outside the web URL policy
+  shows only its text. The browser parses the serialized output again,
+  including app-generated link and code controls. Links use the same http(s) check and opening flow as chat
+  links. The shared Markdown view escapes raw HTML for GitHub comments, chat replies, artifacts, plans and previews.
 - **Pull request artifacts.** `GET /chat/:id/github/:number/artifacts` (desktop and phone) reads what GitHub holds beside a
   pull request (screenshots, notes) from the linked repository: at most 30, the first 100,000 characters of each. Anyone
   who may write to the pull request can write one, so the text is untrusted: P9's Markdown draws it, an HTML artifact is

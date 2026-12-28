@@ -1531,6 +1531,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // showing the whole address (an agent wrote it); "don't ask again" is the same p9-link-ok on this computer. A browser with
   // no preload follows it. A code block's Copy copies the block and says so on the button.
   const [linkAsk, setLinkAsk] = React.useState<string | null>(null)
+  const linkFromGithub = React.useRef(false)
   const openLink = (href: string) => Promise.resolve().then(() => ((window as any).p9?.openLink ?? openTab)(href)).catch(() => setAttachSay("Link not opened."))
   // What the side panel's web tab takes (pageUrl, web-page.tsx): https, no user or password in it; or a page on localhost.
   // The preview reaches the localhost of this window's own P9, so not one named in a chat on another linked machine.
@@ -1578,7 +1579,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       if (!a || !(window as any).p9?.openLink) return
       e.preventDefault()
       if (localStorage.getItem("p9-link-ok")) openLink(a.href)
-      else setLinkAsk(a.href)
+      else {
+        linkFromGithub.current = !!a.closest("[data-pr-text]")
+        setLinkAsk(a.href)
+      }
     }
     // An agent's offered page (web-page.tsx), opened by the user's click: taken where the side panel has room.
     const web = (e: Event) => { const url = (e as CustomEvent<string>).detail; if (!elsewhere(url) && openSideRef.current(webTab(url) as SideTab)) e.preventDefault() }
@@ -4584,7 +4588,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
           <DialogContent data-slot="link-ask" showCloseButton={false} className="sm:max-w-md">
             <DialogTitle>Open this link in your browser?</DialogTitle>
             <DialogDescription className="break-all font-mono text-[12.5px] text-foreground">{linkAsk}</DialogDescription>
-            <p className="text-[12px] text-muted-foreground">An agent wrote it. Check the address before you open it.</p>
+            <p className="text-xs text-muted-foreground">{linkFromGithub.current ? "The link came from GitHub." : "An agent wrote it."} Check the address before you open it.</p>
             <DialogFooter className="flex-wrap">
               <Button variant="outline" autoFocus onClick={() => answerLink("no")}>Cancel</Button>
               <Button variant="outline" onClick={() => answerLink("never")}>Open, don't ask again</Button>

@@ -168,13 +168,15 @@ export const touchScreen = () => !!globalThis.matchMedia?.('(pointer: coarse)').
 // after text that is not the address, so a reply cannot dress one site as another; anything else stays as in md.
 // Desktop and phone both use them; the desktop's click goes to main (p9:open-link), which checks the URL again.
 export { webLink };
+export const linkShowsHost = (href, url, label) =>
+  ![href, url.href, url.host, url.href.replace(/^https?:\/\//, '')].includes(label.trim());
 const textLink = function (t) { return `<span class="link" title="${esc(t.href)}">${this.parser.parseInline(t.tokens)}</span>`; };
 // O37 (row 18): a fenced block in a listed language is coloured once its closing fence has arrived, so a block still
 // streaming in is drawn plain and is parsed once, not on every update. Every piece of text goes through esc(); the classes
 // come from code-colours.mjs's fixed list. false = marked's own escaped block (unlisted language, not closed, not loaded).
 /** Whether a fenced code token's closing fence has arrived (a streaming reply's last block may still be open). */
 export const fenceClosed = t => { const nl = t.raw.indexOf('\n'); return nl > 0 && /\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/.test(t.raw.slice(nl)); };
-const colouredCode = t => {
+export const colouredCode = t => {
   const lang = (t.lang || '').match(/^\S*/)[0];
   const closed = fenceClosed(t);
   const pieces = lang && closed && codePieces(lang, t.text);
@@ -222,8 +224,8 @@ export const mdReply = new Marked({ gfm: true, breaks: true, async: false, rende
   codespan: pathHook('code'), text: pathHook('text'),
   link(t) {
     const u = webLink(t.href); if (!u) return textLink.call(this, t);
-    const same = [t.href, u.href, u.host, u.href.replace(/^https?:\/\//, '')].includes(t.text.trim());
-    return `<a class="link" href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">${this.parser.parseInline(t.tokens)}</a>` + (same ? '' : ` <span class="link-host">(${esc(u.host)})</span>`);
+    const showHost = linkShowsHost(t.href, u, t.text);
+    return `<a class="link" href="${esc(u.href)}" target="_blank" rel="noopener noreferrer">${this.parser.parseInline(t.tokens)}</a>` + (showHost ? ` <span class="link-host">(${esc(u.host)})</span>` : '');
   },
 } });
 // P19: a reply's code blocks get a Copy button (desktop and phone); copy() says Copied or why not on the button.
