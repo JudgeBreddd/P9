@@ -174,9 +174,10 @@ export function createProjectMemory({ db, now = Date.now }) {
   // chat: whose notes a line came from (null: the user's own). said: when the user said it, or when P9 read an agent's
   // reading. state: live; replaced (a newer line has its topic); dropped (the user let it go); removed (by the user, in P9);
   // gone (its project was deleted: its words went, and it is not read again from the notes that still hold it; or, with
-  // mark moved, the user put the idea in another project, and only what they said after that, at, shows here again). raw: a hash
-  // of the line as it was read. seeded: read from a chat from before P9 (seed-memory.mjs): its words were sent in that chat,
-  // but nobody knows whether they were typed or pasted.
+  // mark moved, the user put the idea in another project at at, and only what they said after the words they moved, said, shows
+  // here again; its words are the first and the latest ones, a line each). at, on a line of the user's own: how far they had
+  // seen the topic when they changed it. raw: a hash of the line as it was read. seeded: read from a chat from before P9
+  // (seed-memory.mjs): its words were sent in that chat, but nobody knows whether they were typed or pasted.
   db.exec(`CREATE TABLE IF NOT EXISTS project_memory (id TEXT PRIMARY KEY, kind TEXT NOT NULL, project TEXT, chat TEXT, topic TEXT NOT NULL, key TEXT NOT NULL,
       words TEXT NOT NULL, checked INTEGER NOT NULL, picked INTEGER NOT NULL DEFAULT 0, mark TEXT, date TEXT, said INTEGER NOT NULL, state TEXT NOT NULL, edited INTEGER NOT NULL DEFAULT 0, raw TEXT, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS project_memory_topic ON project_memory (project, kind, key);
@@ -240,14 +241,19 @@ export function createProjectMemory({ db, now = Date.now }) {
     db.prepare('INSERT INTO idea_chats (project, key, chat, title, at) SELECT ?, ?, chat, title, at FROM idea_chats WHERE project = ? AND key = ? ON CONFLICT DO UPDATE SET title = excluded.title, at = excluded.at WHERE excluded.at > idea_chats.at').run(to ?? '', now, project ?? '', key);
     unsent(project, key); newest(to ?? '', now);
   };
+  // When the newest words the user could see in a line were said, or read from the notes: what they change it to says nothing of later ones.
+  const seen = (r) => (r.chat && r.checked ? r.said : r.at);
   const hasIdea = (project, key, state = '') => db.prepare(`SELECT 1 FROM project_memory WHERE ${same(project)} AND kind = 'idea' AND key = ? ${state}`).get(...args(project, key));
 
   // The mark of an idea the user moved to another project, for a line of a chat's notes on its topic or with its words: the
   // chat's own, or one of a chat it was forked from, whose agent knows the idea too.
   const forkedFrom = (chat) => { const all = []; while ((chat = db.prepare("SELECT data ->> '$.from' AS id FROM events WHERE conversation = ? AND type = 'forked' ORDER BY cursor DESC LIMIT 1").get(chat)?.id) && !all.includes(chat)) all.push(chat); return all; };
-  const movedMark = (chat, line, old) => {
-    if (line.kind !== 'idea' || old) return old?.mark === 'moved' ? old : null;
-    const marks = db.prepare("SELECT * FROM project_memory WHERE kind = 'idea' AND mark = 'moved' ORDER BY at DESC").all().filter((r) => keyOf(r.words) === keyOf(line.words) || (r.key === line.key && r.chat !== chat));
+  // all: every mark, with the keys of its words.
+  const allMoved = () => db.prepare("SELECT id, chat, key, words, said, at FROM project_memory WHERE kind = 'idea' AND mark = 'moved' ORDER BY at DESC").all().map((r) => ({ ...r, keys: r.words.split('\n').map(keyOf) }));
+  const movedMark = (chat, line, old, all) => {
+    if (line.kind !== 'idea' || (old && old.mark !== 'moved')) return null;
+    if (old) return all().find((r) => r.id === old.id);
+    const words = keyOf(line.words), marks = all().filter((r) => r.keys.includes(words) || (r.key === line.key && r.chat !== chat));
     const before = marks.some((r) => r.chat !== chat) ? forkedFrom(chat) : [];
     return marks.find((r) => r.chat === chat) ?? marks.find((r) => before.includes(r.chat)) ?? null;
   };
@@ -278,7 +284,7 @@ export function createProjectMemory({ db, now = Date.now }) {
     take(chat, project, text, worker = false, learn = true) {
       const lines = readNotes(text).lines.filter((l) => learn || l.kind !== 'habit'), stale = [];
       const mine = new Map(db.prepare('SELECT * FROM project_memory WHERE chat = ?').all(chat).map((r) => [r.kind + ':' + r.key, r]));
-      let from = null, changed = false, count = [...mine.values()].filter((r) => r.state === 'live').length;
+      let from = null, marks = null, theirs = null, changed = false, count = [...mine.values()].filter((r) => r.state === 'live').length;
       whole('memory_take', () => {
         for (const line of lines) {
           const old = mine.get(line.kind + ':' + line.key), raw = createHash('sha256').update([line.words, line.date, line.mark, line.quote].join('|')).digest('hex').slice(0, 16);
@@ -290,11 +296,15 @@ export function createProjectMemory({ db, now = Date.now }) {
           const said = !line.quote || (bare(line.words) && !(line.mark === 'dropped' && old?.checked && old.state === 'live')) ? null : line.kind === 'habit' ? from.filter((s) => !s.copied) : from;
           const source = !said ? null : line.kind === 'habit' ? find(said.filter((s) => !s.picked), true) ?? find(said, true) : find(said);
           // The user moved this idea to another project: an agent's new wording of it, or a new topic over the same words, is no
-          // new idea here. What the user said after the move is.
-          const moved = movedMark(chat, line, old);
-          if (moved && !(source?.at > moved.at)) {
-            if (old) db.prepare('UPDATE project_memory SET words = ?, raw = ? WHERE id = ?').run(scrub(line.words), raw, old.id);
-            else put.run(randomUUID(), 'idea', project, chat, scrub(line.topic), line.key, scrub(line.words), 0, 0, 'moved', line.date, moved.at, 'gone', raw, moved.at);
+          // new idea here. What the user said after the words they moved is, unless it was said before the move and the idea has those words.
+          const moved = movedMark(chat, line, old, () => marks ??= allMoved()), alike = (words) => keyOf(words) === keyOf(line.words);
+          if (moved && !(source?.at > moved.said && (source.at > moved.at || !(moved.words.split('\n').some(alike) || (theirs ??= new Set(db.prepare("SELECT words FROM project_memory WHERE kind = 'idea' AND state != 'gone' AND chat IS NULL").all().map((r) => keyOf(r.words)))).has(keyOf(line.words)))))) {
+            const words = scrub(line.words);
+            if (old) { moved.words = moved.words.split('\n')[0] + '\n' + words; moved.keys = moved.words.split('\n').map(keyOf); db.prepare('UPDATE project_memory SET words = ?, raw = ? WHERE id = ?').run(moved.words, raw, old.id); }
+            else {
+              const mark = { id: randomUUID(), chat, key: line.key, words, said: moved.said, at: moved.at, keys: [keyOf(words)] };
+              put.run(mark.id, 'idea', project, chat, scrub(line.topic), mark.key, words, 0, 0, 'moved', line.date, mark.said, 'gone', raw, mark.at); marks.push(mark);
+            }
             continue;
           }
           if (!source && worker) continue;
@@ -304,7 +314,17 @@ export function createProjectMemory({ db, now = Date.now }) {
           // An idea the user decided on is no idea any more.
           const kinds = line.kind === 'decision' ? "('decision', 'idea')" : `('${line.kind}')`;
           const rivals = db.prepare(`SELECT * FROM project_memory WHERE ${scope} AND kind IN ${kinds} AND key = ? AND state NOT IN ('replaced', 'gone')`).all(...who, line.key);
-          const above = rivals.find((r) => r.kind === line.kind && !beats(row, r));
+          let above = rivals.find((r) => r.kind === line.kind && !beats(row, r));
+          // The user edited or deleted the idea after they said this, but before its notes had it: theirs stays as it is, under
+          // a key of its own, and this is a new idea, unless the idea had these words at any time.
+          if (above && line.kind === 'idea' && above.chat === null && line.mark !== 'dropped' && source?.at > above.at
+            && !db.prepare(`SELECT words FROM project_memory WHERE ${same(project)} AND kind = 'idea' AND key = ?`).all(...args(project, line.key)).some((r) => alike(r.words))) {
+            const key = above.key + ' ' + randomUUID();
+            db.prepare(`UPDATE project_memory SET key = ? WHERE ${same(project)} AND kind = 'idea' AND key = ? AND chat IS NULL`).run(key, ...args(project, above.key)); sentTo(project, above.key, project, key);
+            // Once this one goes, with its chat to another project, that change still ends the older lines.
+            put.run(randomUUID(), 'idea', project, null, topic, line.key, '', 1, 0, 'removed', null, source.at - 1, 'replaced', null, above.at);
+            rivals.splice(rivals.indexOf(above), 1); above = undefined;
+          }
           // Its own line said better before (a guess in place of the user's words): that one stays.
           if (above && above.id === old?.id) { db.prepare('UPDATE project_memory SET raw = ? WHERE id = ?').run(raw, old.id); continue; }
           const state = above ? 'replaced' : line.mark === 'dropped' ? 'dropped' : 'live';
@@ -371,18 +391,20 @@ export function createProjectMemory({ db, now = Date.now }) {
         const taken = db.prepare(`SELECT 1 FROM project_memory WHERE ${same(to)} AND kind IN ('decision', 'idea') AND key = ? AND state != 'gone'`).get(...args(to, old.key));
         const key = taken ? old.key + ' ' + randomUUID() : old.key, mine = randomUUID(), edited = text !== old.words;
         db.prepare(`DELETE FROM project_memory WHERE ${same(old.project)} AND kind = 'idea' AND key = ? AND chat IS NULL`).run(...args(old.project, old.key));
-        db.prepare(`UPDATE project_memory SET state = 'gone', mark = 'moved', at = ? WHERE ${same(old.project)} AND kind = 'idea' AND key = ? AND state != 'gone'`).run(at, ...args(old.project, old.key));
+        db.prepare(`UPDATE project_memory SET state = 'gone', mark = 'moved', at = ?, said = ? WHERE ${same(old.project)} AND kind = 'idea' AND key = ? AND state != 'gone'`).run(at, seen(old), ...args(old.project, old.key));
         // Only moved, its words stay whose they were, and keep their day.
-        put.run(mine, 'idea', to, null, old.topic, key, text, edited ? 1 : old.checked, edited ? 0 : old.picked, null, edited ? null : old.date, edited ? at : old.said, 'live', null, at);
+        put.run(mine, 'idea', to, null, old.topic, key, text, edited ? 1 : old.checked, edited ? 0 : old.picked, null, edited ? null : old.date, edited ? at : old.said, 'live', null, seen(old));
         db.prepare('UPDATE project_memory SET edited = ?, seeded = ? WHERE id = ?').run(edited ? 1 : old.edited, edited ? 0 : old.seeded, mine);
         sentTo(old.project, old.key, to, key);
         return { project: old.project, stale: [] };
       });
       return whole('memory_line', () => {
         if (words === null && old.kind === 'idea') unsent(old.project, old.key);
-        if (old.chat === null) db.prepare('DELETE FROM project_memory WHERE id = ?').run(id); else turn.run('replaced', at, id);
+        if (old.chat === null && old.kind !== 'idea') db.prepare('DELETE FROM project_memory WHERE id = ?').run(id); else turn.run('replaced', at, id);
+        // What an idea said stays as a replaced line of the user's, as the chat's own line may be worded anew: take() knows the old words by it.
+        if (old.chat !== null && old.kind === 'idea') put.run(randomUUID(), 'idea', old.project, null, old.topic, old.key, old.words, old.checked, old.picked, null, old.date, old.said, 'replaced', null, at);
         const mark = words === null ? 'removed' : null, mine = randomUUID();
-        put.run(mine, old.kind, old.project, null, old.topic, old.key, text, 1, 0, mark, null, at, mark ?? 'live', null, at);
+        put.run(mine, old.kind, old.project, null, old.topic, old.key, text, 1, 0, mark, null, at, mark ?? 'live', null, seen(old));
         db.prepare('UPDATE project_memory SET edited = 1 WHERE id = ?').run(mine);
         const holders = words !== null && keyOf(old.words) === keyOf(text) ? [] : db.prepare(`SELECT chat, words FROM project_memory WHERE ${same(old.project)} AND kind = ? AND key = ? AND chat IS NOT NULL AND seeded = 0 AND state = 'replaced'`).all(...args(old.project, old.kind, old.key));
         return { project: old.project, stale: holders.filter((r) => words === null || keyOf(r.words) !== keyOf(text)).map((r) => ({ chat: r.chat, topic: old.topic, words: words === null ? old.words : text, dropped: words === null, reading: words === null && old.checked === 0, said: at })) };
