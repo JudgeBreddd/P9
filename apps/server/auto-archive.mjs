@@ -49,7 +49,7 @@ export function autoArchive({ chat, db, now = Date.now() }) {
   for (const c of open) {
     if (c.imported || used.get(top(c)) > before || held.has(top(c)) || c.waiting || c.unprompted || c.tasks || c.limit?.waiting || parents.has(c.id) || scheduled.has(c.id) || asking.has(c.id) || far.has(c.id)) continue;
     if ((back.get(c.id)?.at ?? 0) > before) continue; // brought back from Archived: the hours start again
-    if (!c.sent && (c.said || chat.holdsUnsent(c.id))) continue;
+    if (!c.sent && (chat.projects.chats.sentTo(c.id) || chat.holdsUnsent(c.id))) continue;
     const info = chat.info(c.id);
     if (!info || unsettled(info)) continue;
     if (chat.projects.chats.archive(c.id, { archived: true }, { hours, at: now }).status === 200) done.push(c.id);

@@ -33,7 +33,7 @@ test('live store: during an agent change the old chat stays open and the new one
   assert.deepEqual(s.chats.map(c => [c.id, c.title]), [[N0, 'Its title']], 'the old chat is gone; the new has the daemon\'s title');
 });
 
-// The unused-chats check archives an empty chat too, and archiving stops it: Archived must list it, and the list once it is brought back.
+// The unused-chats check archives an empty chat too. One that was stopped is hidden from the list: Archived must list it, in an open window too, and the list once it is brought back.
 test('live store: a stopped chat never sent to is left out of the list, unless it was ever archived', async (t) => {
   const chat = (id, o) => ({ id, provider: 'codex', title: id, folder: '/w', created: T0, used: T0, said: T0, sent: false, state: 'stopped', archived: false, ...o });
   const b = swapBridge({ list: [chat('used', { sent: true, state: 'idle', said: T0 + 1 }), chat('empty'), chat('put-away', { archived: true, wasArchived: true }), chat('back', { wasArchived: true })] });
@@ -41,6 +41,8 @@ test('live store: a stopped chat never sent to is left out of the list, unless i
   t.after(() => { store.stop(); b.push(); });
   const s = await until(store, s => s.activeChatId === 'used' && s.chats.length > 1);
   assert.deepEqual(s.chats.map(c => [c.id, !!c.archived]).sort(), [['back', false], ['put-away', true], ['used', false]]);
+  b.push(ev(30, 'empty', 'archived', { archived: true, auto: { hours: 48, at: T0 } })); await b.polled(30);
+  assert.equal(store.getState().chats.find(c => c.id === 'empty')?.archived, true, 'archived while the window is open: not in Archived');
 });
 
 test('live store: deleting a chat ends its open queued-message edits, so an update no longer names them', async (t) => {

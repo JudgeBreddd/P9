@@ -903,6 +903,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     }
     if (ev.type === 'opened') s.past = false; // an earlier chat, opened in any window
     if (ev.type === 'user') s.quiet = s.past = false; // a message reached it (sent from elsewhere too): listed again, as the old panel's sent rule
+    if (ev.type === 'archived') s.quiet = false; // a hidden empty chat: in Archived, and in the list once brought back
     if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash) | reads.delete(i?.hash)) imgs.delete(i.hash);
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
     if (ev.type === 'unheld' || ev.type === 'user') { for (const h of ev.data?.held || [ev.data?.id]) ours.get(ev.conversation)?.delete(h); behind(ev.conversation); }

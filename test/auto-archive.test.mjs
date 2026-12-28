@@ -72,7 +72,7 @@ test('O810: an empty chat archives by its age unless it is newer, pinned or hold
   const age = (id, hours = 144) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, id); };
   const write = (id, type, data = {}, at = Date.now()) => db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(id, type, JSON.stringify(data), at);
 
-  const [empty, emptied, newer, pinned, noted, filed, unsent] = await Promise.all(Array.from({ length: 7 }, make));
+  const [empty, emptied, newer, pinned, noted, filed, unsent, unsentFrom] = await Promise.all(Array.from({ length: 8 }, make));
   const [restarted, messaged, worked, tasked, limited] = await Promise.all(Array.from({ length: 5 }, make));
   for (const id of [restarted, messaged, worked, limited]) await said(id, 'hello');
   await said(tasked, 'bg-hold');
@@ -84,7 +84,8 @@ test('O810: an empty chat archives by its age unless it is newer, pinned or hold
   assert.equal((await call(instance, `/chat/${filed}/upload`, 'POST', { upload, offset: 0, data: Buffer.from('x').toString('base64') })).status, 200);
   assert.equal((await call(instance, `/chat/${filed}/upload`, 'POST', { upload, name: 'a.txt', bytes: 1 })).status, 200);
   write(unsent, 'held', { id: randomUUID(), text: 'not sent yet' });
-  for (const id of [empty, emptied, pinned, noted, filed, unsent, restarted, messaged, worked, tasked, limited]) age(id);
+  write(unsentFrom, 'held', { id: randomUUID(), text: 'not sent yet', from: messaged }); // queued by another chat
+  for (const id of [empty, emptied, pinned, noted, filed, unsent, unsentFrom, restarted, messaged, worked, tasked, limited]) age(id);
   const last = (await row(restarted)).used;
   // What each start, resume and take-back since wrote.
   for (const type of ['config', 'mode', 'resumed', 'connected']) for (const id of [restarted, empty, tasked, limited]) write(id, type);
@@ -98,7 +99,7 @@ test('O810: an empty chat archives by its age unless it is newer, pinned or hold
   assert.ok((await row(limited)).limit?.waiting, 'no usage-reset wait');
   await call(instance, '/auto-archive', 'POST', { hours: 48 });
   const now = Object.fromEntries((await rows(instance)).map((c) => [c.id, c.archived]));
-  const names = { empty, emptied, restarted, newer, pinned, noted, filed, unsent, messaged, worked, tasked, limited };
+  const names = { empty, emptied, restarted, newer, pinned, noted, filed, unsent, unsentFrom, messaged, worked, tasked, limited };
   assert.deepEqual(Object.entries(names).filter(([, id]) => now[id]).map(([name]) => name), ['empty', 'emptied', 'restarted']);
   // Nothing is deleted: an archived empty chat comes back, its hours start again, and the list says it was archived, so the page shows it though it is stopped.
   assert.equal((await call(instance, `/chat/${empty}/archive`, 'POST', { archived: false })).status, 200);
