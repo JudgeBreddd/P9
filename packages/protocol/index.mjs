@@ -42,7 +42,8 @@ export const TAIL_MAX = 200;
 export const LINK_PREVIEW_ROUTE = '/chat/link-preview';
 
 // A chat's last used time (History, the panel, the phone) is its newest event but these: the stops a close, an exit or a
-// restart write, its created event, and the bookkeeping the user does to it (move to a project, rename, archive; Builder,
+// restart write, what P9 writes as it starts, resumes or takes back an agent (config, mode, resumed, connected; a pick of the
+// user's goes with a message or a switch, which count), its created event, and the bookkeeping the user does to it (move to a project, rename, archive; Builder,
 // nightly 3: "moving a chat to a project changes the edited last timer").
 // What moves a chat up the list once, beside the user's send (said): the agent ending its turn (a run it started on its
 // own included), an error that ended the turn (ends), or asking the user something: a question, an approval, or an Ask
@@ -52,7 +53,7 @@ export const LINK_PREVIEW_ROUTE = '/chat/link-preview';
 // The ledger's partial index events_raise2 is built from this list once per ledger: a change here needs a new index name there.
 export const RAISE = Object.freeze(['turn-end', 'question', 'approval', 'error', 'ask']);
 export const raises = (type, data) => type === 'error' ? data?.ends === true : type === 'ask' ? data?.state === 'open' : RAISE.includes(type);
-export const NOT_USE = Object.freeze('created stopped closed exited interrupted project renamed archived opened askable pinned repo folder ask tasks lane link warm woken pr-wake limited limit-wait'.split(' '));
+export const NOT_USE = Object.freeze('created stopped closed exited interrupted project renamed archived opened askable pinned repo folder ask tasks lane link warm woken pr-wake limited limit-wait config mode resumed connected'.split(' '));
 // CAT-2: Mission's built-in widgets, the one list the space check (mission-fields.mjs), both pages and the shipped guide read.
 // label: its name on the page and in the guide.
 export const WIDGETS = Object.freeze([

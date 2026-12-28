@@ -8,7 +8,7 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { start, call, pause, events, rows, agent } from './delegate-helpers.mjs';
-import { daemon, restart, root } from './helpers.mjs';
+import { daemon, ledgerPath, restart, root } from './helpers.mjs';
 import { scopeJob } from '../apps/server/process-tree.mjs';
 import { idleStop, scopeJobOf } from '../apps/server/idle-stop.mjs';
 
@@ -44,14 +44,20 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, w
   const sp = await agent(t, instance, { mode: 'Auto' }), sLead = sp.conversation, sWorker = (await sp.tool('open_chat', { text: 'hello', item: 'S1', done_means: 'x', checks: ['Tests pass'] })).chat;
   assert.ok(sWorker, 'no sprint worker');
   for (const id of [sLead, sWorker]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
-  for (const id of [old, waiting, bg, parent, child, kept, codex, sLead, sWorker]) age(id);
+  // Last used long ago, but its agent was started or taken back just now: that is no use of the chat, and it still gets the minutes from then.
+  const started = await make();
+  await said(started, 'hello');
+  for (const id of [old, waiting, bg, parent, child, kept, codex, sLead, sWorker, started]) age(id);
+  const used = (await rows(instance)).find((c) => c.id === started).used;
+  db.prepare("INSERT INTO events (conversation, type, data, at) VALUES (?, 'config', '{}', ?)").run(started, Date.now());
+  assert.equal((await rows(instance)).find((c) => c.id === started).used, used, 'a start counted as use');
 
   assert.equal((await call(instance, '/idle-stop', 'POST', { minutes: 0 })).body.stopped, 0);
   assert.equal(await state(old), 'live', 'Never stopped a chat');
 
   const saved = await call(instance, '/idle-stop', 'POST', { minutes: 61 });
   assert.deepEqual([saved.status, saved.body.minutes, saved.body.stopped], [200, 61, 5], JSON.stringify(saved.body));
-  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex, sLead, sWorker]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'stopped', 'stopped', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex, sprint lead, sprint worker');
+  assert.deepEqual(await settled([old, child, parent, fresh, waiting, bg, lead, kept, codex, sLead, sWorker, started]), ['stopped', 'stopped', 'stopped', 'live', 'live', 'live', 'live', 'stopped', 'stopped', 'live', 'live', 'live'], 'old, child, parent, fresh, waiting, bg, lead, kept, codex, sprint lead, sprint worker, started');
   // A stopped worker holds no process: its agent is gone, whatever its lead is doing.
   const running = async (pid) => { try { return !/\) Z /.test(await readFile('/proc/' + pid + '/stat', 'utf8')); } catch { return false; } };
   for (const id of [child, kept]) {
@@ -71,7 +77,7 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, w
   await said(old, 'again', 'resumed');
   for (let i = 0; i < 300 && !(await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'); i += 1) await pause(100);
   assert.ok((await events(instance, old)).slice(before).some((e) => e.type === 'turn-end'), 'the resumed chat did not answer');
-  console.log('PASS #646: 5 of 11 chats stopped (old, a Codex chat, a worker and its lead, and a worker under a lead in use); fresh, waiting, background-task chats, the lead in use and a sprint ran on; a message resumed one');
+  console.log('PASS #646: 5 of 12 chats stopped (old, a Codex chat, a worker and its lead, and a worker under a lead in use); fresh, waiting, background-task chats, the lead in use, a sprint and a chat just started ran on; a message resumed one');
 });
 
 test('#646: archiving a chat stops its agent once it is idle, at once or at its turn\'s end, never mid-turn, with the setting at Never too; a message resumes it', { timeout: 60000 }, async (t) => {
@@ -197,9 +203,14 @@ for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.m
     };
     const state = async (instance, id) => { for (let i = 0; i < 100; i += 1) { const s = (await rows(instance)).find((c) => c.id === id).state; if (s !== 'stopping') return ['idle', 'running', 'turn'].includes(s) ? 'live' : s; await pause(100); } return 'stopping'; };
     const make = async () => (await call(first, '/chat', 'POST', { provider })).body.conversation;
-    const task = await make(), idle = await make();
+    const task = await make(), idle = await make(), taken = await make();
     await said(first, task, hold);
+    await said(first, taken, 'hello echo');
     await said(first, idle, 'hello echo');
+    // Last used 3 hours ago when the update comes.
+    const db = new DatabaseSync(ledgerPath(first), { timeout: 5000 });
+    db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(3 * 3600_000, taken); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(3 * 3600_000, taken); db.close();
+    const used = (await rows(first)).find((c) => c.id === taken).used;
     // The update's pass (update.mjs grant), then the old daemon goes down and leaves the agents to the next one.
     for (const folder of fs.readdirSync(path.join(runtime, 'p9-holders'))) {
       const pass = path.join(runtime, 'p9-holders', folder, 'pass.json');
@@ -214,10 +225,12 @@ for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.m
     // A prompt waits for the restart's recovery, so its answer comes from the agent taken back: a new start would write a resume line.
     await said(second, idle, 'again echo');
     for (const folder of fs.readdirSync(path.join(runtime, 'p9-holders'))) fs.rmSync(path.join(runtime, 'p9-holders', folder, 'pass.json'), { force: true }); // what the swap does when it is done
-    // Both used just now: the idle check stops neither, before or after the task ends.
+    assert.equal((await rows(second)).find((c) => c.id === taken).used, used, 'the update counted as use of the chat');
+    // Two used just now and one just taken back: the idle check stops none, before or after the task ends.
     assert.equal((await call(second, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0, 'a kept chat was stopped at its first idle point');
     await said(second, task, release);
     assert.equal((await call(second, '/idle-stop', 'POST', { minutes: 61 })).body.stopped, 0, 'a kept chat was stopped once its task ended');
+    assert.equal(await state(second, taken), 'live', 'just taken back');
     for (const id of [task, idle]) {
       assert.equal(await state(second, id), 'live');
       const since = (await events(second, id)).slice(before[id]).map((e) => e.type);

@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { start, call, pause, events, rows, agent, connect, until } from './delegate-helpers.mjs';
 
@@ -10,7 +11,7 @@ import { start, call, pause, events, rows, agent, connect, until } from './deleg
 // lead. A lead made old before it lands would be in use again: wait for it first.
 const endLine = (instance, lead) => until(instance, (e) => e.conversation === lead && ['note', 'user'].includes(e.type) && e.data?.from === 'p9' && /ended its turn/.test(e.data.text ?? ''));
 
-test('O302: a save archives the chats unused for the set hours and leaves the ones in use, waiting, with a worker listed, under a chat in use, never sent to or just brought back', { timeout: 120000 }, async (t) => {
+test('O302: a save archives the chats unused for the set hours and leaves the ones in use, waiting, with a worker listed, under a chat in use or just brought back', { timeout: 120000 }, async (t) => {
   const instance = await start(t);
   const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
   const make = async (more = {}) => (await call(instance, '/chat', 'POST', { provider: 'claude', ...more })).body.conversation;
@@ -42,8 +43,8 @@ test('O302: a save archives the chats unused for the set hours and leaves the on
   assert.equal(await archived(old), false, 'Never archived a chat');
 
   const saved = await call(instance, '/auto-archive', 'POST', { hours: 72 });
-  assert.deepEqual([saved.status, saved.body.hours, saved.body.archived], [200, 72, 2], JSON.stringify(saved.body));
-  assert.deepEqual(await Promise.all([old, child, fresh, unsent, back, waiting, parent, lead, idle].map(archived)), [true, true, false, false, false, false, false, false, false], 'old, child, fresh, unsent, back, waiting, parent, lead, idle');
+  assert.deepEqual([saved.status, saved.body.hours, saved.body.archived], [200, 72, 3], JSON.stringify(saved.body));
+  assert.deepEqual(await Promise.all([old, child, fresh, unsent, back, waiting, parent, lead, idle].map(archived)), [true, true, false, true, false, false, false, false, false], 'old, child, fresh, unsent, back, waiting, parent, lead, idle');
   const mark = (await events(instance, old)).findLast((e) => e.type === 'archived').data;
   assert.deepEqual([mark.archived, mark.auto.hours, typeof mark.auto.at], [true, 72, 'number'], JSON.stringify(mark));
   // The user's own archive carries no such mark, and a request cannot add one.
@@ -59,7 +60,51 @@ test('O302: a save archives the chats unused for the set hours and leaves the on
   assert.deepEqual(await Promise.all([parent, child].map(archived)), [true, true], 'a refused message: parent, child');
   assert.ok([200, 202].includes((await call(instance, `/chat/${parent}/prompt`, 'POST', { text: 'again' })).status));
   assert.deepEqual(await Promise.all([parent, child].map(archived)), [false, false], 'writing in the lead: parent, child');
-  console.log('PASS O302: 3 of 9 chats archived over two checks; the 6 in use, unsent, waiting, under a chat in use or just back stayed');
+  console.log('PASS O302: 4 of 9 chats archived over two checks; the 5 in use, waiting, under a chat in use or just back stayed');
+});
+
+test('O810: an empty chat archives by its age unless it is newer, pinned or holds a Quick note, a file or an unsent message; what P9 writes at a restart is not use, while a message, the agent\'s own work, a background task and a usage-reset wait are', { timeout: 120000 }, async (t) => {
+  const instance = await start(t);
+  const db = new DatabaseSync(path.join(instance.directory, '.local', 'state', 'p9-foundation', 'p9.db'), { timeout: 5000 }); t.after(() => db.close());
+  const make = async () => (await call(instance, '/chat', 'POST', { provider: 'claude' })).body.conversation;
+  const row = async (id) => (await rows(instance)).find((c) => c.id === id);
+  const said = async (id, text) => { await call(instance, `/chat/${id}/prompt`, 'POST', { text }); await until(instance, (e) => e.conversation === id && e.type === 'turn-end'); };
+  const age = (id, hours = 144) => { db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(hours * 3600_000, id); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(hours * 3600_000, id); };
+  const write = (id, type, data = {}, at = Date.now()) => db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(id, type, JSON.stringify(data), at);
+
+  const [empty, emptied, newer, pinned, noted, filed, unsent, unsentFrom] = await Promise.all(Array.from({ length: 8 }, make));
+  const [restarted, messaged, worked, tasked, limited] = await Promise.all(Array.from({ length: 5 }, make));
+  for (const id of [restarted, messaged, worked, limited]) await said(id, 'hello');
+  await said(tasked, 'bg-hold');
+  assert.equal((await call(instance, `/chat/${pinned}/pin`, 'POST', { on: true })).status, 200);
+  const note = db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)');
+  note.run('quick-note:' + noted, JSON.stringify({ text: 'keep this', rev: 1 }));
+  note.run('quick-note:' + emptied, JSON.stringify({ text: '', rev: 2 }));
+  const upload = randomUUID();
+  assert.equal((await call(instance, `/chat/${filed}/upload`, 'POST', { upload, offset: 0, data: Buffer.from('x').toString('base64') })).status, 200);
+  assert.equal((await call(instance, `/chat/${filed}/upload`, 'POST', { upload, name: 'a.txt', bytes: 1 })).status, 200);
+  write(unsent, 'held', { id: randomUUID(), text: 'not sent yet' });
+  write(unsentFrom, 'held', { id: randomUUID(), text: 'not sent yet', from: messaged }); // queued by another chat
+  for (const id of [empty, emptied, pinned, noted, filed, unsent, unsentFrom, restarted, messaged, worked, tasked, limited]) age(id);
+  const last = (await row(restarted)).used;
+  // What each start, resume and take-back since wrote.
+  for (const type of ['config', 'mode', 'resumed', 'connected']) for (const id of [restarted, empty, tasked, limited]) write(id, type);
+  write(messaged, 'user', { text: 'again' });
+  write(worked, 'update', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } });
+  note.run('limit-wait:' + limited, JSON.stringify({ provider: 'claude', profile: null, window: null, armed: 'user', resetsAt: Date.now() + 3600_000, due: Date.now() + 3600_000, after: db.prepare('SELECT MAX(cursor) AS n FROM events').get().n }));
+
+  assert.equal((await row(restarted)).used, last, 'the list shows the last real use');
+  assert.ok(Date.now() - last > 143 * 3600_000, 'six days');
+  assert.ok((await row(tasked)).tasks, 'no background task');
+  assert.ok((await row(limited)).limit?.waiting, 'no usage-reset wait');
+  await call(instance, '/auto-archive', 'POST', { hours: 48 });
+  const now = Object.fromEntries((await rows(instance)).map((c) => [c.id, c.archived]));
+  const names = { empty, emptied, restarted, newer, pinned, noted, filed, unsent, unsentFrom, messaged, worked, tasked, limited };
+  assert.deepEqual(Object.entries(names).filter(([, id]) => now[id]).map(([name]) => name), ['empty', 'emptied', 'restarted']);
+  // Nothing is deleted: an archived empty chat comes back, its hours start again, and the list says it was archived, so the page shows it though it is stopped.
+  assert.equal((await call(instance, `/chat/${empty}/archive`, 'POST', { archived: false })).status, 200);
+  assert.equal((await call(instance, '/auto-archive', 'POST', { hours: 48 })).body.archived, 0, 'archived again at once');
+  assert.deepEqual([(await row(empty)).archived, (await row(empty)).wasArchived, (await row(newer)).wasArchived], [false, true, undefined]);
 });
 
 // Review round 1 (B2, B3, B4, B5): what the first test did not hold.

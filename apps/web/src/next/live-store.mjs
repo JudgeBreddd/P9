@@ -250,7 +250,7 @@ const NEW_WHY = { 'request-refused': 'This project is gone from P9. Pick a proje
 const sprintOf = c => c.parent ? { task: c.task ?? null, ready: c.ready ?? null, verdict: c.verdict ?? null, idleSince: c.idleSince ?? null, work: c.queue ?? null, paused: !!c.paused } : null;
 // quiet: stopped or moved before anything was sent (the daemon's sent: false; a row without it is shown), so the list leaves it out until it is opened (the old panel's rule).
 // past: a chat from before P9 that nobody opened yet (server import-run.mjs): on its project's page and in search, not in the list.
-const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && ['stopped', 'moved'].includes(c.state), past: !!c.imported, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
+const stubOf = c => ({ sprint: sprintOf(c), taken: null, id: c.id, quiet: c.sent === false && !c.wasArchived && ['stopped', 'moved'].includes(c.state), past: !!c.imported, agent: c.provider, title: c.title, named: !!c.named, project: c.project ?? null, folder: c.folder ?? '',
   created: c.created, state: c.state === 'turn' ? 'running' : c.state ?? 'idle', prompted: c.state === 'turn', used: c.used, said: Object.hasOwn(c, 'said') ? c.said : c.used, raised: c.raised ?? null, pinned: !!c.pinned, repo: c.repo ?? null, archived: !!c.archived, askable: !!c.askable, prWake: c.prWake, links: c.links ?? [], front: !!c.front, forks: c.forks ?? false, parent: c.parent ?? null, far: c.far?.chat ?? null, sprintClosed: !!c.sprintClosed, goal: c.goal ?? null, limit: c.limit ?? null, profile: c.profile ?? null, ...(c.profile?.model && { model: c.profile.model }),
   pending: c.waiting ? 'question' : null, working: c.state === 'turn' || !!c.unprompted, tasks: c.tasks ?? 0, taskList: c.taskList ?? [], turnAt: c.state === 'turn' || c.unprompted ? c.turnAt ?? null : null, events: [], loaded: false });
 // The daemon's page of live events (ledger.mjs after()): one this full means more were left for the next read.
@@ -903,6 +903,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     }
     if (ev.type === 'opened') s.past = false; // an earlier chat, opened in any window
     if (ev.type === 'user') s.quiet = s.past = false; // a message reached it (sent from elsewhere too): listed again, as the old panel's sent rule
+    if (ev.type === 'archived') s.quiet = false; // a hidden empty chat: in Archived, and in the list once brought back
     if (ev.type === 'user') for (const i of Array.isArray(ev.data?.images) ? ev.data.images : []) if (gone.delete(i?.hash) | reads.delete(i?.hash)) imgs.delete(i.hash);
     if (ev.type === 'unheld' || ev.type === 'user') for (const h of ev.data?.held || [ev.data?.id]) if (h && !carry.delete(h) && !taken.has(h)) taken.set(h, 0);
     if (ev.type === 'unheld' || ev.type === 'user') { for (const h of ev.data?.held || [ev.data?.id]) ours.get(ev.conversation)?.delete(h); behind(ev.conversation); }
