@@ -16,12 +16,16 @@ export const phoneAsked = () => ++asked;
 export function shutPhoneCache() { shutAt = asked; clearPhoneCache(); }
 export function openPhoneCache(request) { if (request > shutAt) shutAt = -1; }
 
+// What a row draws as words. A list changed by hand can hold anything there, and an object breaks the page: it is left out.
+const WORDS = ['title', 'projectName', 'projectIcon', 'projectColor'];
+
 export function readPhoneCache() {
   try {
     const raw = globalThis.localStorage?.getItem(KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (data?.v !== 1 || !Array.isArray(data.conversations)) return null;
+    for (const c of data.conversations) for (const k of WORDS) if (typeof c?.[k] !== 'string') delete c?.[k];
     return data;
   } catch { return null; }
 }

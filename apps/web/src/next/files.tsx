@@ -190,8 +190,8 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
   const q = query.trim().toLowerCase()
   // New file or folder, rename and delete: only where files can change them, never on a project's own files.
   const edit = !PROJECT.test(root) ? files.edit : undefined
-  const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | { kind: "scratch" } | { kind: "move"; path: string; to: string } | null>(null)
-  const [typed, setTyped] = React.useState(""), [note, setNote] = React.useState(""), [busy, setBusy] = React.useState(false)
+  const [asking, setAsking] = useKept<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | { kind: "scratch" } | { kind: "move"; path: string; to: string } | null>("tree-asking:" + root, null)
+  const [typed, setTyped] = useKept("tree-typed:" + root, ""), [note, setNote] = React.useState(""), [busy, setBusy] = React.useState(false)
   const going = React.useRef(false) // one request per click, a double click included
   const ask = (a: NonNullable<typeof asking>) => { setAsking(a); setNote(""); setTyped(a.kind === "rename" ? a.path.split("/").pop()! : "") }
   const parentOf = (p: string) => p.split("/").slice(0, -1).join("/")
@@ -859,7 +859,7 @@ export function LiveFiles({ at, host, send, last, onClose, className, openAt, fi
   const [did, setDid] = useKept<typeof shown>("tree-shown", null)
   const back = React.useRef(did) // the folder already shown when a tab comes back: the tree keeps it as it was left, closed too
   React.useEffect(() => { if (shown && shown !== did) { setDid(shown); setScope("workspace"); setQuery("") } }, [shown]) // a search would hide the folder's files
-  const [openName, setOpenName] = React.useState<string | null>(null)
+  const [openName, setOpenName] = useKept<string | null>("tree-file", null)
   const [sending, setSending] = React.useState(false), [reads, setReads] = React.useState(0)
   const root = scope === "workspace" ? "" : at.root, label = scope === "workspace" ? "Workspace" : at.label
   // A project's own files are not a folder on disk to send (the old screen's #xferBtn, the same).

@@ -485,3 +485,24 @@ test('a phone\'s /next opened again has each saved chat with its project\'s name
   assert.deepEqual(await rows(), before, 'no row, name, title or icon moves');
   assert.deepEqual(errors, []);
 });
+
+test('a phone\'s /next opens a saved list changed by hand, with a title that is an object and icons and colours named like an object\'s own parts', { timeout: 120000 }, async (t) => {
+  const { page, errors, chat } = await phoneWithChat(t, 'next-odd-list', PHONE);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('p9-phone-cache-v1') ?? '{}').conversations?.length === 1, null, { timeout: 20000 });
+  const restore = await cutOff(page);
+  // Written as the page opens: the page before it saves its own list as it goes.
+  await page.addInitScript((id) => {
+    if (sessionStorage.odd) return; sessionStorage.odd = '1';
+    const list = JSON.parse(localStorage.getItem('p9-phone-cache-v1')), [c] = list.conversations;
+    const odd = [{ title: { a: 1 } }, { title: 'Built', projectIcon: 'constructor', projectColor: 'constructor' }, { title: 'Proto', projectIcon: '__proto__', projectColor: '__proto__' }, { title: 'Named', projectName: { a: 1 } }];
+    list.conversations = odd.map((o, i) => ({ ...c, id: i ? '00000000-0000-4000-8000-00000000000' + i : id, project: 'project-' + i, projectName: 'Garden', projectIcon: 'rocket', projectColor: 'green', ...o }));
+    localStorage.setItem('p9-phone-cache-v1', JSON.stringify(list));
+  }, chat);
+  await page.reload();
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 20000 });
+  const row = (title) => page.getByRole('dialog', { name: 'Chats' }).locator('[data-slot="sidebar-thread"]').filter({ hasText: title });
+  for (const title of ['New chat', 'Built', 'Proto', 'Named']) await row(title).first().waitFor({ timeout: 10000 });
+  for (const title of ['Built', 'Proto']) assert.equal(await row(title).locator('[data-slot="thread-project"] svg.lucide-folder').count(), 1, title + ': the folder, as for any icon P9 does not know');
+  await restore();
+  assert.deepEqual(errors.filter((e) => !/ERR_FAILED|Failed to load/.test(e)), []);
+});
