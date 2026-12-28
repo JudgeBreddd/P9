@@ -517,6 +517,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     (SELECT at FROM events WHERE conversation = ?1 AND type IN (${RAISE.map((t) => `'${t}'`).join(', ')}) AND (type <> 'error' OR (json_valid(data) AND data ->> '$.ends' = 1)) AND (type <> 'ask' OR (json_valid(data) AND data ->> '$.state' = 'open')) ORDER BY cursor DESC LIMIT 1) AS raised,
     EXISTS (SELECT 1 FROM events WHERE conversation = ?1 AND type = 'renamed') AS named,
     EXISTS (SELECT 1 FROM events a WHERE ${openAsk('?1')}) AS waiting`);
+  const archivedOnce = db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'archived' LIMIT 1"); // read only for a chat never sent to: it has few events
   const turnAtStmt = db.prepare(`SELECT COALESCE(
       (SELECT at FROM events WHERE conversation = ?1 AND type = 'user' AND cursor > e.n ORDER BY cursor LIMIT 1),
       (SELECT at FROM events WHERE conversation = ?1 AND type = 'update' AND json_valid(data)
@@ -3704,6 +3705,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       pickers: { ...l?.def?.pickers, ...(value && { [effort.id]: value }) } };
   };
   const titled = (id) => { const c = row(id); return c ? { id, title: c.title } : null; };
+  const sentNow = (sent) => sent.map((c) => { const mine = titled(c.id); return { ...c, ...mine, here: !!mine }; }); // a chat here under its name now, any other as it was sent
   // The projects' pages, the router and what P9 learned of how the user works (project-pages.mjs).
   const projectMemory = createProjectMemory({ db });
   const pages = createProjectPages({
@@ -3923,7 +3925,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         let meta = listMetaCache.get(c.id);
         if (!meta || meta.maxCur !== maxCur || meta.maxAt !== maxAt) {
           const m = listMetaStmt.get(c.id, c.created);
-          meta = { maxCur, maxAt, used: m.used, sent: m.sent === 1, said: m.said, raised: m.raised, named: m.named === 1, waiting: m.waiting === 1, preview: preview(c.id) };
+          meta = { maxCur, maxAt, used: m.used, sent: m.sent === 1, said: m.said, raised: m.raised, named: m.named === 1, waiting: m.waiting === 1, preview: preview(c.id), wasArchived: m.sent !== 1 && !!archivedOnce.get(c.id) };
           listMetaCache.set(c.id, meta);
         }
         const rawProfile = c.provider === 'claude' ? prefMap.get('profile:' + c.id) : undefined;
@@ -3945,6 +3947,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           ...c, ...s, ...(queue && { queue }), ...((up) => up && { far: { machine: up.machine, chat: up.parent } })(c.parent ? null : far?.childOf(c.id)),
           used: meta.used, sent: meta.sent, said: meta.said, raised: meta.raised,
           archived: c.archived === 1,
+          ...(meta.wasArchived && { wasArchived: true }), // never sent to, but it was in Archived: the page lists it there, and here once it is brought back
           named: meta.named || !!key || sprintFiles.exists(c.id),
           waiting: meta.waiting,
           turnAt,
@@ -5400,15 +5403,23 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     // What a project's page holds that the user can change; and every idea, for the Library.
     async projectMemory(id) {
       if (!await projects.record(id)) return refused(404, 'unknown-project');
-      const lines = (kind) => projectMemory.list(id, kind).map(({ key, project, kind: _, date, ...line }) => ({ ...line, from: line.chat && titled(line.chat) }));
+      const lines = (kind) => projectMemory.list(id, kind).map(({ key, project, kind: _, date, ...line }) => ({ ...line, from: line.chat && titled(line.chat), ...(line.sent && { sent: sentNow(line.sent) }) }));
       return { status: 200, on: chatNotes.on(), decisions: lines('decision'), ideas: lines('idea') };
     },
-    ideas: () => ({ status: 200, on: chatNotes.on(), ideas: projectMemory.ideas().map((idea) => ({ ...idea, from: idea.chat && titled(idea.chat) })) }),
-    // { line, words }: a page's line changed, words null: removed. { idea, project }: one the user typed.
+    ideas: () => ({ status: 200, on: chatNotes.on(), ideas: projectMemory.ideas().map((idea) => ({ ...idea, from: idea.chat && titled(idea.chat), sent: sentNow(idea.sent) })) }),
+    // { line, words }: a page's line changed, words null: removed; with project, an idea goes to that one too (null: none).
+    // { idea, project }: one the user typed. { line, chat, title }: an idea was put in that chat's box; was: the empty chat
+    // it took the place of. A chat not found here may be another machine's, so it is kept under the title given.
     async setLines(body) {
       const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort().join() : '';
       let out = { error: 'request-refused' };
       if (keys === 'line,words' && typeof body.line === 'string' && (body.words === null || typeof body.words === 'string')) out = pages.setLine(body.line, body.words);
+      else if (keys === 'line,project,words' && typeof body.line === 'string' && typeof body.words === 'string') {
+        if (body.project !== null && !await projects.record(body.project)) return refused(404, 'unknown-project');
+        stillAuthorized();
+        out = pages.setLine(body.line, body.words, body.project);
+      } else if (/^chat,line,title(,was)?$/.test(keys) && typeof body.line === 'string' && [body.chat, body.was ?? body.chat].every((id) => typeof id === 'string' && ID.test(id)) && typeof body.title === 'string' && body.title.length <= 2000)
+        out = projectMemory.sendIdea(body.line, body.chat, titled(body.chat)?.title ?? body.title, body.was);
       else if (keys === 'idea,project' && typeof body.idea === 'string') {
         if (body.project !== null && !await projects.record(body.project)) return refused(404, 'unknown-project');
         stillAuthorized();
@@ -5667,7 +5678,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const { n } = db.prepare(`SELECT COUNT(*) AS n FROM events WHERE conversation = ?1 AND type = 'warm' AND cursor > COALESCE((SELECT MAX(cursor) FROM events WHERE conversation = ?1 AND type = 'user'), 0)`).get(id);
       emit(id, 'warm', { n: n + 1 });
     },
-    warmedAt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type = 'warm' ORDER BY cursor DESC LIMIT 1").get(id)?.at,
+    // Not use of the chat, but the idle stop counts its minutes from here: a keep-warm message, or its agent started or taken back.
+    warmedAt: (id) => db.prepare("SELECT at FROM events WHERE conversation = ? AND type IN ('warm', 'config', 'mode', 'resumed', 'connected') ORDER BY cursor DESC LIMIT 1").get(id)?.at,
+    // What a chat never sent to still holds that P9 knows of: a Quick note, or a file uploaded for a message not sent.
+    holdsUnsent: (id) => { const dir = ownFolder(attachDir, id); return !!ledger.quickNote(id).text.trim() || !!dir && readdirSync(dir).length > 0; },
     // Only a running chat still idle by row state too (a prompt sets 'turn' before its first await).
     idleStuck: (id) => idleFailed.has(id) && row(id)?.state === 'cleanup-failed', // an idle stop that did not end: its next message ends it and starts the chat
     stopIdle: (id, by) => { if (!['idle', 'running'].includes(row(id)?.state)) return null; idling.add(id); const p = stopConversation(id, { quiet: true, by }).finally(() => { idling.delete(id); const r = row(id); if (r?.state === 'cleanup-failed') idleFailed.add(id); else if (r?.archived) dropTmp(id); }); p.catch(() => {}); return p; },

@@ -586,8 +586,11 @@ test('Capcom screens: the Status bar with a line that needs the user and its PR,
   await shot('capcom-prompt-saved-reload');
   // An agent that does not show the commands it left running: said before the press.
   assert.equal(await pop.getByText('P9 cannot see those for this agent').count(), 0);
-  await pop.getByRole('button', { name: 'Close', exact: true }).click();
+  // Escape after Save, which took the focus with it as it turned off: only the popover closes.
+  await page.keyboard.press('Escape');
   await pop.waitFor({ state: 'hidden' });
+  await page.waitForTimeout(500); // a window closing with it would be gone by now
+  assert.equal(await win.isVisible(), true, 'Escape after Save closed the whole Settings window');
   await app.evaluate(() => { global.__unseen = true; });
   await btn.click();
   await pop.getByText('P9 cannot see those for this agent').waitFor();

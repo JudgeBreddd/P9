@@ -88,7 +88,7 @@ export function idleStop({ chat, db, now = Date.now(), only, oldest, list, job =
   const before = oldest ? now - RECENT : minutes ? now - minutes * 60_000 : -Infinity, all = list ?? chat.list(undefined, chat.liveFamily?.()), idle = new Set(ids);
   // A chat an update kept (chat.mjs reattach) is idle-stopped like any other: an update leaves it as it was.
   // ponytail: its agent stays on the old version until it stops by these rules, a Stop, or memory.
-  // a keep-warm message counts as use for this stop alone, never for the memory guard.
+  // a keep-warm message, or its agent's start or take-back, counts as use for this stop alone, never for the memory guard.
   const old = (c) => c.archived || (oldest ? c.used : Math.max(c.used, chat.warmedAt?.(c.id) ?? 0)) <= before;
   const byId = new Map(all.map((c) => [c.id, c]));
   const root = (c) => { for (let n = 0; c.parent && !c.archived && byId.has(c.parent) && n < 8; n += 1) c = byId.get(c.parent); return c.id; };

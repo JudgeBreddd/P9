@@ -10,6 +10,14 @@ import { inputKept } from '../apps/server/chat.mjs';
 const chat = () => ({ id: 'c1', agent: 'claude', state: 'running', events: [], held: [] });
 const up = (d, at = 1) => ({ conversation: 'c1', type: 'update', data: d, at });
 
+test('chat-events: what P9 writes at a start, a resume or a take-back does not move the time shown; a message does', () => {
+  const s = { events: [], used: 100 };
+  for (const type of ['config', 'mode', 'resumed', 'connected']) applyEvent(s, { type, data: {}, at: 500 });
+  assert.equal(s.used, 100);
+  applyEvent(s, { type: 'user', data: { text: 'hello' }, at: 600 });
+  assert.equal(s.used, 600);
+});
+
 test('chat-events: a tool call, its streamed pieces and its end make one row', () => {
   const s = chat();
   applyEvent(s, up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Run ls', kind: 'execute', status: 'in_progress' }));

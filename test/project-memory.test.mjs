@@ -283,6 +283,111 @@ test('Ideas that start the same are two, an edited one is not replaced by its ol
   memory.take(A, P, decided('Colour: blue')); assert.deepEqual(live(memory), ['Colour|blue|agent']);
 });
 
+const C = chatNo(5);
+const ideas = (...lines) => '## Ideas\n' + lines.map((l) => '- ' + l).join('\n') + '\n';
+const held = (memory, project) => memory.list(project, 'idea').map((l) => `${l.words}|${l.sent.map((c) => c.id[0]).join('')}`).sort();
+
+test('An idea keeps the chats it was sent to through an edit, a move and its notes read again; deleted, the topic starts at 0', () => {
+  const { db, memory, clock, say } = setup(), one = (project) => memory.list(project, 'idea')[0], send = (project, chat, title, was) => { clock.at += 1000; assert.deepEqual(memory.sendIdea(one(project).id, chat, title, was), {}); };
+  say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"'));
+  send(P, B, 'First'); send(P, C, 'Second'); send(P, B, 'First, renamed');
+  assert.deepEqual(one(P).sent.map((c) => [c.id, c.title, c.at]), [[B, 'First, renamed', clock.at], [C, 'Second', clock.at - 1000]], 'one chat counts once, with its newest day');
+  assert.deepEqual(memory.ideas()[0].sent, one(P).sent);
+  // An empty chat that was started again under another id is one chat.
+  send(P, Q, 'New chat'); send(P, A, 'New chat', Q); assert.deepEqual(one(P).sent.map((c) => c.id), [A, B, C]);
+  memory.setLine(one(P).id, 'a frost alarm by text'); assert.deepEqual(held(memory, P), ['a frost alarm by text|abe']);
+  memory.take(A, P, ideas('Frost: an alarm when it freezes')); assert.deepEqual(held(memory, P), ['a frost alarm by text|abe'], 'read again');
+  memory.setLine(one(P).id, 'a frost alarm by text', Q); memory.take(A, P, ideas('Frost: alarm, reworded')); assert.deepEqual([held(memory, P), held(memory, Q)], [[], ['a frost alarm by text|abe']]);
+  // Deleted, its chats go with it; the user says it again, and it is a new idea.
+  memory.setLine(one(Q).id, null); assert.equal(db.prepare('SELECT COUNT(*) AS n FROM idea_chats').get().n, 0);
+  clock.at += DAY; say(B, 'a frost alarm again'); memory.take(B, Q, ideas('Frost (2026-01-06): "a frost alarm again"')); assert.deepEqual(held(memory, Q), ['a frost alarm again|']);
+  assert.deepEqual(memory.sendIdea('none', A, 'x'), { error: 'unknown-line' });
+  for (let n = 0; n < 205; n += 1) { clock.at += 1; memory.sendIdea(one(Q).id, `f0000000-0000-4000-8000-${String(n).padStart(12, '0')}`, 'y'.repeat(900)); }
+  assert.deepEqual([one(Q).sent.length, one(Q).sent[0].id.slice(-3), one(Q).sent[0].title.length <= 200], [200, '204', true], 'the oldest go first, and a title is cut');
+});
+
+test('A moved idea stays out of its old project however its notes word it, and a really new one from that chat shows', () => {
+  const { memory, clock, say } = setup(), one = (project) => memory.list(project, 'idea')[0], both = () => [held(memory, P), held(memory, Q)];
+  say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); memory.sendIdea(one(P).id, B, 'First');
+  assert.deepEqual(memory.setLine(one(P).id, 'a frost alarm', Q), { project: P, stale: [] });
+  assert.deepEqual([one(Q).checked, one(Q).edited, one(Q).said], [true, false, T0], 'only moved, its words stay whose they were');
+  const there = [[], ['a frost alarm|b']];
+  for (const line of ['Frost (2026-01-05): "a frost alarm"', 'Frost: an alarm for frost', 'Cold nights: an alarm for frost', 'Cold nights: a text when it freezes']) { clock.at += DAY; memory.take(A, P, ideas(line)); assert.deepEqual(both(), there, line); }
+  memory.take(A, P, ideas('Cold nights: a text when it freezes', 'Compost: turn it every week')); assert.deepEqual(held(memory, P), ['turn it every week|']);
+  memory.setLine(one(P).id, null);
+  // Back again, to no project, and on: like any other move, and still one idea.
+  memory.setLine(one(Q).id, 'a frost alarm', P); assert.deepEqual(both(), [['a frost alarm|b'], []]);
+  memory.take(A, P, ideas('Frost: once more')); assert.deepEqual(both(), [['a frost alarm|b'], []]);
+  memory.setLine(one(P).id, 'a frost alarm', null); assert.deepEqual([...both(), held(memory, null)], [[], [], ['a frost alarm|b']]);
+  memory.take(A, P, ideas('Frost: and once more')); assert.deepEqual(both(), [[], []]);
+  memory.setLine(one(null).id, 'a louder alarm', Q); assert.deepEqual([...both(), held(memory, null)], [[], ['a louder alarm|b'], []]); assert.equal(one(Q).edited, true);
+  memory.dropProject(Q); memory.take(A, Q, ideas('Frost: and again')); assert.deepEqual(both(), [[], []]);
+});
+
+// An idea from A's notes in P, moved to Q a day later; the clock is a day on again.
+const moved = () => {
+  const s = setup(); s.say(A, 'a frost alarm'); s.memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"'));
+  s.clock.at += DAY; s.memory.setLine(s.memory.list(P, 'idea')[0].id, 'a frost alarm', Q); s.clock.at += DAY;
+  return { ...s, both: () => [held(s.memory, P), held(s.memory, Q)] };
+};
+
+test('What the user says of a moved idea later shows in the chat’s own project, once, and the old words stay out', () => {
+  const said = 'a siren that also texts Sara', newer = `Frost (2026-01-07): "${said}"`;
+  for (const deleted of [false, true]) {
+    const { memory, clock, say, both } = moved(), there = deleted ? [] : ['a frost alarm|'];
+    if (deleted) memory.setLine(memory.list(Q, 'idea')[0].id, null);
+    memory.take(A, P, ideas('Frost: an alarm for frost')); assert.deepEqual(both(), [[], there], 'an agent’s rewording');
+    memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); assert.deepEqual(both(), [[], there], 'the old quote');
+    say(A, said); memory.take(A, P, ideas(newer)); assert.deepEqual(both(), [[said + '|'], there]); assert.equal(memory.list(P, 'idea')[0].checked, true);
+    for (const lines of [[newer], [newer, 'Cold nights (2026-01-05): "a frost alarm"'], ['Frost (2026-01-05): "a frost alarm"'], ['Frost: an alarm']]) { clock.at += DAY; memory.take(A, P, ideas(...lines)); assert.deepEqual(both(), [[said + '|'], there], lines.join()); }
+  }
+  // Under a topic the notes gave the old words after the move, what the user said since the move counts too.
+  const { memory, clock, say, both } = moved();
+  say(A, said); clock.at += DAY; memory.take(A, P, ideas('Cold nights (2026-01-05): "a frost alarm"')); assert.deepEqual(both(), [[], ['a frost alarm|']]);
+  memory.take(A, P, ideas(`Cold nights (2026-01-07): "${said}"`)); assert.deepEqual(both(), [[said + '|'], ['a frost alarm|']]);
+});
+
+test('A fork, and a fork of it, do not put a moved idea back; what the user says there later shows', () => {
+  const { memory, clock, add, both, db } = moved(), there = ['a frost alarm|'], typed = { text: 'a frost alarm', typed: [[0, 13]], _meta: { 'p9/fork': true } };
+  for (const [fork, from] of [[B, A], [C, B]]) { db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(fork, 'user', JSON.stringify(typed), T0); add(fork, 'forked', { from }); }
+  for (const chat of [C, B]) for (const line of ['Frost (2026-01-05): "a frost alarm"', 'Frost: an alarm', 'Cold nights (2026-01-05): "a frost alarm"']) { memory.take(chat, P, ideas(line)); assert.deepEqual(both(), [[], there], line); }
+  add(C, 'user', { text: 'a siren', typed: [[0, 7]] }); memory.take(C, P, ideas('Frost (2026-01-07): "a siren"', 'Compost: turn it')); assert.deepEqual(both(), [['a siren|', 'turn it|'], there]);
+  // A chat that is no fork of it has an idea of its own.
+  memory.take(chatNo(7), P, ideas('Cold: a frost alarm')); assert.deepEqual(both()[0], ['a frost alarm|', 'a siren|', 'turn it|']);
+});
+
+test('The hidden lines of a moved idea have a limit', () => {
+  const { memory, db, both } = moved();
+  for (let n = 0; n < 1100; n += 1) memory.take(A, P, ideas(`T${n}: a frost alarm`));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM project_memory WHERE chat = ?').get(A).n, 1000); assert.deepEqual(both(), [[], ['a frost alarm|']]);
+});
+
+test('Two lists of chats made one: a chat in both keeps its newer day, and the 200 newest stay', () => {
+  const { memory, clock, say } = setup(), other = (n) => `f0000000-0000-4000-8000-${String(n).padStart(12, '0')}`, one = (project) => memory.list(project, 'idea')[0];
+  const send = (project, chat, title) => { clock.at += 1000; assert.deepEqual(memory.sendIdea(one(project).id, chat, title), {}); };
+  say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); say(B, 'wrap the pipes'); memory.take(B, Q, ideas('Frost (2026-01-05): "wrap the pipes"'));
+  send(Q, other(900), 'Older there'); send(P, C, 'Older'); send(P, other(900), 'Newer here'); send(Q, C, 'Newer');
+  memory.move(A, Q); assert.deepEqual(one(Q).sent.map((c) => c.title), ['Newer', 'Newer here']);
+  const many = setup(), idea = (project) => many.memory.list(project, 'idea')[0];
+  many.memory.take(A, P, ideas('Frost: an alarm')); many.memory.take(B, Q, ideas('Frost: pipes'));
+  for (let n = 0; n < 300; n += 1) { many.clock.at += 1000; many.memory.sendIdea(idea(n % 2 ? P : Q).id, other(n), 'x'); }
+  many.memory.move(A, Q); assert.deepEqual([idea(Q).sent.length, idea(Q).sent[0].id, idea(Q).sent.at(-1).id], [200, other(299), other(100)]);
+});
+
+test('An idea moved to a project with one of the same topic: both stay, each with its own chats, also once the notes are read again', () => {
+  const { memory, clock, say } = setup();
+  say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); say(B, 'wrap the pipes'); memory.take(B, Q, ideas('Frost (2026-01-05): "wrap the pipes"'));
+  memory.sendIdea(memory.list(P, 'idea')[0].id, C, 'One'); memory.sendIdea(memory.list(Q, 'idea')[0].id, B, 'Two');
+  memory.setLine(memory.list(P, 'idea')[0].id, 'a frost alarm', Q); const two = ['a frost alarm|e', 'wrap the pipes|b'];
+  assert.deepEqual([held(memory, P), held(memory, Q)], [[], two]);
+  clock.at += DAY; memory.take(A, P, ideas('Frost: the alarm')); memory.take(B, Q, ideas('Frost (2026-01-05): "wrap the pipes"')); assert.deepEqual([held(memory, P), held(memory, Q)], [[], two]);
+  // Typed ideas are found by their words, so a move and an edit keep them apart too. A decision is no idea, and can't move.
+  memory.addIdea(null, 'Sail'); memory.addIdea(Q, 'Sail'); const sail = memory.list(null, 'idea')[0]; memory.sendIdea(sail.id, A, 'Three'); memory.setLine(sail.id, 'Row', Q);
+  assert.deepEqual(held(memory, Q), ['Row|a', 'Sail|', ...two]);
+  memory.take(C, P, decided('Colour: blue')); const colour = memory.list(P, 'decision')[0].id;
+  assert.deepEqual([memory.setLine(colour, 'blue', Q), memory.setLine(memory.list(Q, 'idea')[0].id, null, P), memory.sendIdea(colour, A, 'x')].map((r) => r.error), ['request-refused', 'request-refused', 'unknown-line']);
+});
+
 test('A guess in place of the user’s own words does not lose them', () => {
   const { memory, say } = setup();
   say(A, 'Use Postgres'); memory.take(A, P, decided('Database (2026-01-05): "Use Postgres"'));
