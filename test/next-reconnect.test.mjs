@@ -4,7 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
-import { A, B, HISTORY, LIST, ev } from './next-live-shared.mjs';
+import { A, B, C, HISTORY, LIST, ev } from './next-live-shared.mjs';
+import { openPhoneCache, readPhoneCache } from '../apps/web/src/next/phone-cache.mjs';
+import { phoneChat, phoneRequest } from '../apps/web/src/next/phone-chat.mjs';
 import { both, phoneWithChat } from './next-phone-shared.mjs';
 
 const CANT = 'Cannot reach P9. Retrying…', DOWN = { status: 503, body: { error: 'daemon-unavailable' } };
@@ -12,7 +14,7 @@ const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => 
 
 // A store on a page that can be hidden, on mocked time, and a P9 whose mode is 'up', 'down' (every call fails at once),
 // 'hang' (no call is answered) or an answer every call gets. saved: the phone's saved list.
-async function page(t, { mode = 'up', saved = null, act = () => undefined } = {}) {
+async function page(t, { mode = 'up', saved = null, act = () => undefined, over = (answer) => answer } = {}) {
   const put = (k, value) => { const had = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value, configurable: true, writable: true }); t.after(() => had ? Object.defineProperty(globalThis, k, had) : delete globalThis[k]); };
   const doc = Object.assign(new EventTarget(), { hidden: false, querySelector: s => saved !== null && s.includes('p9-remote') ? {} : null });
   put('document', doc);
@@ -42,7 +44,7 @@ async function page(t, { mode = 'up', saved = null, act = () => undefined } = {}
     }
     return { status: 404, body: { error: 'not-found' } };
   };
-  const store = createLiveStore(createSeededFakeStore(), answer);
+  const store = createLiveStore(createSeededFakeStore(), over(answer));
   store.setNoticeFormatter(n => { p.notices.push(n.txt); return n; });
   t.after(() => store.stop());
   store.start();
@@ -172,8 +174,9 @@ test('reconnect: a cold open with nothing saved is still loading for 10 s, then 
   });
 });
 
-test('reconnect: signed out, not allowed and out of date show at once', async (t) => {
-  for (const [status, error, says] of [[401, 'signed-out', /refused this window \(signed-out\)/], [403, 'not-allowed', /refused this window \(not-allowed\)/], [404, 'daemon-outdated', /out of date/]]) await t.test(error, async (t) => {
+test('reconnect: signed out, not allowed, locked and out of date show at once', async (t) => {
+  const REFUSED = [[401, 'signed-out', /refused this window \(signed-out\)/], [403, 'not-allowed', /refused this window \(not-allowed\)/], [423, 'locked', /Cannot load chats \(locked\)/], [404, 'daemon-outdated', /out of date/]];
+  for (const [status, error, says] of REFUSED) await t.test(error, async (t) => {
     const p = await page(t); await p.pass(500);
     p.mode = { status, body: { error } }; await p.show(false); await p.show(true); await p.pass(100);
     assert.match(p.live().error ?? '', says); assert.equal(p.live().lost, true);
@@ -181,6 +184,10 @@ test('reconnect: signed out, not allowed and out of date show at once', async (t
     assert.equal(p.live().error, null, 'no answer after it is counted as any other');
     p.mode = 'up'; await p.pass(1200);
     assert.equal(p.live().offline, false);
+  });
+  for (const [status, error, says] of REFUSED) await t.test(error + ' at the first read', async (t) => {
+    const cold = await page(t, { mode: { status, body: { error } } }); await cold.pass(100);
+    assert.match(cold.live().error ?? '', says); assert.equal(cold.live().lost, true);
   });
 });
 
@@ -204,6 +211,113 @@ test('reconnect: an opened chat\'s own read that fails says so after 10 s, and i
   assert.equal(p.chat(B).loadError, CANT);
   refuse = false; await p.show(false); await p.show(true);
   assert.deepEqual([p.chat(B).loading, p.chat(B).loadError], [false, null]);
+});
+
+const NAMED = (list) => list.map((c) => [c.id, c.projectName]);
+const saved = () => readPhoneCache()?.conversations ?? null;
+const project = (id, name, more) => ({ id, name, folder: '/w', work: { kind: 'p9' }, ...more });
+const EMPTY = { v: 1, at: 1, active: null, conversations: [], tails: {} };
+
+test('reconnect: the saved list is this machine\'s own: a linked one neither writes it nor draws it', async (t) => {
+  const p = await page(t, { saved: SAVED }); await p.pass(500);
+  assert.deepEqual(saved().map((c) => c.id), LIST.map((c) => c.id));
+  p.store.stop(); // one store at a time on the mocked clock
+  let up = false;
+  const far = createLiveStore(createSeededFakeStore(), async (action, body) => !up ? DOWN : action === 'list' ? { status: 200, body: { cursor: 1, conversations: [{ ...LIST[1], id: '99999999-0000-4000-8000-000000000000' }] } }
+    : action === 'events' && !body.wait ? { status: 200, body: { cursor: 1, events: [] } } : action === 'events' ? new Promise(() => {}) : { status: 404, body: {} }, undefined, undefined, undefined, undefined, true);
+  t.after(() => far.stop());
+  far.start(); await settle();
+  assert.ok(!far.getState().chats.some((c) => LIST.some((l) => l.id === c.id)), 'it draws none of this machine\'s chats');
+  up = true; await p.pass(3000);
+  assert.deepEqual(far.getState().chats.map((c) => c.id), ['99999999-0000-4000-8000-000000000000'], 'its own list is in');
+  assert.deepEqual(saved().map((c) => c.id), LIST.map((c) => c.id), 'and is not saved over this one\'s');
+});
+
+test('reconnect: nothing is saved while P9 is locked, until it gives a good answer', async (t) => {
+  t.after(() => openPhoneCache(Infinity));
+  const table = await import('../apps/desktop/chat-routes.mjs');
+  const reply = (r) => new Response(JSON.stringify(r.body), { status: r.status });
+  // The phone's own calls, answered by the harness's P9.
+  const p = await page(t, { saved: EMPTY, over: (answer) => {
+    const ask = phoneChat({ fetch: async (url) => {
+      const u = new URL(url, 'http://p9'), only = u.searchParams.getAll('only').flatMap((v) => v.split(',')).filter(Boolean);
+      if (u.pathname === '/chat/events') return reply(await answer('events', { after: +u.searchParams.get('after'), wait: +u.searchParams.get('wait'), ...((u.searchParams.has('only') || !+u.searchParams.get('wait')) && { only }) }));
+      return reply(await answer(u.pathname === '/chat' ? 'list' : u.pathname.slice(1), {}));
+    } }, async () => ({ ...table, routes: table.chatRoutes([]) }));
+    return ask;
+  } });
+  await p.pass(1000);
+  assert.equal(saved()?.length, LIST.length, 'saved while P9 answers');
+  p.mode = { status: 423, body: { error: 'locked' } }; await p.show(false); await p.show(true); await p.pass(500);
+  assert.equal(saved(), null, 'gone with the lock');
+  p.store.selectChat(B); await p.pass(3000); p.store.selectChat(A); await p.pass(3000);
+  assert.equal(saved(), null, 'and nothing puts it back');
+  p.mode = 'up'; await p.pass(3000); p.store.selectChat(B); await p.pass(1000);
+  assert.equal(saved()?.length, LIST.length, 'saved again after a good answer');
+  // A good answer to a request sent before the lock says nothing about now.
+  let late; const old = phoneRequest('GET', '/chat', undefined, { fetch: () => new Promise((res) => { late = () => res(reply({ status: 200, body: {} })); }) });
+  await phoneRequest('GET', '/chat', undefined, { fetch: async () => reply({ status: 423, body: { error: 'locked' } }) });
+  late(); await old;
+  p.store.selectChat(A); p.mode = 'hang'; await p.pass(1000);
+  assert.equal(saved(), null, 'an answer from before the lock does not lift it');
+});
+
+for (const list of [null, SAVED]) test(`reconnect: a first list never answered is asked again after 60 s${list ? ', on a phone' : ''}, and its late answer changes nothing`, async (t) => {
+  let late = null, hold = true;
+  const first = list ? 'list' : 'events';
+  const p = await page(t, { saved: list, act: (a) => hold && a === first ? new Promise((res) => { late = res; }) : undefined });
+  const asked = () => p.calls.filter(([a]) => a === first).length;
+  await p.pass(59000);
+  assert.deepEqual([asked(), p.live().ready], [1, false], 'one request while it is still wanted');
+  hold = false; await p.pass(4000);
+  assert.equal(p.live().ready, true, 'asked again by itself');
+  const ids = p.store.getState().chats.map((c) => c.id).sort();
+  late({ status: 200, body: { cursor: 1, conversations: [], events: [] } }); await p.pass(500);
+  assert.deepEqual(p.store.getState().chats.map((c) => c.id).sort(), ids);
+});
+
+test('reconnect: a chat\'s first read never answered is asked again after 60 s, and its late answer changes nothing', async (t) => {
+  let late = null, hold = true;
+  const p = await page(t, { act: (a, b) => hold && a === 'events' && b.only?.[0] === B ? new Promise((res) => { late = res; }) : undefined });
+  const asked = () => p.calls.filter(([a, b]) => a === 'events' && b.only?.[0] === B).length;
+  await p.pass(500); p.store.selectChat(B); await p.pass(59000);
+  assert.deepEqual([asked(), p.chat(B).loading], [1, true], 'one request while it is still wanted');
+  hold = false; await p.pass(4000);
+  assert.deepEqual([asked(), p.chat(B).loading, p.chat(B).loadError], [2, false, null], 'asked again by itself');
+  const drawn = p.chat(B).messages;
+  late({ status: 200, body: { cursor: 1, events: [ev(1, B, 'user', { text: 'old words' })] } }); await p.pass(500);
+  assert.deepEqual(p.chat(B).messages, drawn);
+});
+
+test('reconnect: every saved chat keeps its project\'s name and its place, through the fresh list and until the projects are read', async (t) => {
+  let names = null;
+  const p = await page(t, { mode: 'down', act: (a) => a === 'projects' ? names ? { status: 200, body: { projects: names } } : DOWN : undefined,
+    saved: { ...SAVED, conversations: [{ ...LIST[0], projectName: 'Garden' }, LIST[1], { ...LIST[2], project: 'p2' }] } });
+  const drawn = () => NAMED(p.store.getState().chats), was = [[A, 'Garden'], [B, 'No project'], [C, '']];
+  p.list[2].project = 'p2';
+  assert.deepEqual(drawn().sort(), was.sort(), 'a name never saved is empty, not a made-up word');
+  const order = drawn();
+  p.mode = 'up'; await p.pass(2000);
+  assert.equal(p.live().ready, true);
+  assert.deepEqual(drawn(), order, 'the same rows in the same places, with the fresh list in and no projects yet');
+  assert.deepEqual(p.store.getState().projects, [], 'the saved name makes no project to pick');
+  assert.equal(saved().find((c) => c.id === A).projectName, 'Garden', 'the save made meanwhile keeps the name');
+  assert.ok(!('projectName' in saved().find((c) => c.id === C)), 'and writes no empty one');
+  names = [project('p1', 'Garden'), project('p2', 'Attic', { archived: true })]; await p.pass(3000);
+  assert.deepEqual(drawn().sort(), [[A, 'Garden'], [B, 'No project'], [C, 'Attic']].sort());
+  assert.equal(saved().find((c) => c.id === C).projectName, 'Attic', 'an archived chat and project too');
+});
+
+test('reconnect: the saved name follows a rename and a move, and goes with the project', async (t) => {
+  let names = [project('p1', 'Garden'), project('p2', 'Kitchen')];
+  const p = await page(t, { saved: EMPTY, act: (a) => a === 'projects' ? { status: 200, body: { projects: names } } : undefined });
+  const of = (id) => { const c = saved().find((x) => x.id === id); return [c.project, c.projectName]; };
+  await p.pass(1000); assert.deepEqual(of(A), ['p1', 'Garden']);
+  names = [project('p1', 'Orchard'), names[1]];
+  await p.push(ev(50, B, 'project', { project: 'p2' })); await p.pass(1000);
+  assert.deepEqual([of(A), of(B)], [['p1', 'Orchard'], ['p2', 'Kitchen']]);
+  await p.push(ev(51, A, 'project', { project: null })); await p.pass(1000);
+  assert.deepEqual(of(A), [null, undefined], 'taken out of its project: none');
 });
 
 // The page a phone draws, on a real daemon. P9 down: every call to it from the page fails.
@@ -257,5 +371,36 @@ test('a phone\'s /next opened again draws its saved list and chat with no Loadin
   release();
   await page.waitForFunction((b) => !b.disabled, await send.elementHandle(), { timeout: 20000 });
   assert.equal(await form.locator('input:visible, textarea:visible').first().inputValue(), 'Maple', 'what was typed stays');
+  assert.deepEqual(errors, []);
+});
+
+test('a phone\'s /next opened again has each saved chat with its project\'s name, and the same rows in the same places once the fresh list and the projects are in', { timeout: 120000 }, async (t) => {
+  const { server, page, errors, chat } = await phoneWithChat(t, 'next-names', PHONE);
+  const make = async (name) => (await server.desk('/projects', 'POST', { name, work: { kind: 'p9' } })).body.project.id;
+  const garden = await make('Garden'), kitchen = await make('Kitchen');
+  assert.equal((await server.desk('/projects/' + garden, 'POST', { icon: 'rocket', color: 'green' })).status, 200);
+  assert.equal((await server.desk(`/chat/${chat}/project`, 'POST', { project: garden })).status, 200);
+  for (const [title, project] of [['Shopping list', kitchen], ['Plant the beds', garden]]) {
+    const id = (await server.desk('/chat', 'POST', { provider: 'claude', project })).body.conversation;
+    assert.equal((await server.desk(`/chat/${id}/prompt`, 'POST', { text: title })).status, 202);
+    assert.equal((await server.desk(`/chat/${id}/rename`, 'POST', { title })).status, 200);
+  }
+  await page.reload();
+  await page.waitForFunction(() => { const l = JSON.parse(localStorage.getItem('p9-phone-cache-v1') ?? '{}').conversations ?? []; return l.length === 3 && l.every((c) => c.projectName); }, null, { timeout: 20000 });
+  let release; const held = new Promise((r) => { release = r; });
+  await page.route((u) => ['/chat', '/projects'].includes(u.pathname), async (r) => { if (r.request().method() === 'GET') await held; await r.continue().catch(() => {}); });
+  await page.reload();
+  const drawer = page.getByRole('dialog', { name: 'Chats' });
+  const rows = () => drawer.locator('[data-slot="sidebar-thread"]').evaluateAll((all) => all.map((r) => { const b = r.getBoundingClientRect(); return [r.querySelector('[data-slot="thread-title"]').textContent, r.querySelector('[data-slot="thread-project"]').textContent, Math.round(b.top), Math.round(b.height)]; }));
+  await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 });
+  await drawer.getByText('Kitchen').first().waitFor({ timeout: 20000 });
+  await both(page, 'names-saved');
+  const before = await rows();
+  assert.deepEqual(before.map((r) => r[1]).sort(), ['Garden', 'Garden', 'Kitchen']);
+  assert.equal(await drawer.locator('[data-slot="thread-project"] svg').count(), 0, 'only the name is saved, no icon');
+  release();
+  await drawer.locator('[data-slot="thread-project"] svg').first().waitFor({ timeout: 20000 });
+  await both(page, 'names-loaded');
+  assert.deepEqual(await rows(), before);
   assert.deepEqual(errors, []);
 });

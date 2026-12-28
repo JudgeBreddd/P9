@@ -2,7 +2,7 @@
 // bounded phone localStorage cache (read/write/clear on toLogin), and optimistic send deduplication.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readPhoneCache, writePhoneCache, clearPhoneCache } from '../apps/web/src/next/phone-cache.mjs';
+import { readPhoneCache, writePhoneCache, clearPhoneCache, openPhoneCache } from '../apps/web/src/next/phone-cache.mjs';
 import { apply, createLiveStore } from '../apps/web/src/next/live-store.mjs';
 import { createSeededFakeStore } from '../apps/web/src/next/demo-store.mjs';
 import { phoneRequest, toLogin } from '../apps/web/src/next/phone-chat.mjs';
@@ -44,6 +44,29 @@ test('phone-cache round-trips bounded conversations and tails and clears cleanly
   });
 });
 
+test('phone-cache keeps each chat\'s project name, cut to its cap, and never loses the list or a chat to the names', () => {
+  withStorage((store) => {
+    const chat = (i, more) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, provider: 'claude', title: 'A chat with a title of usual length', state: 'idle', created: 1, used: 1, project: 'p', projectName: 'Garden', ...more });
+    writePhoneCache({ conversations: [chat(1), chat(2, { archived: true }), chat(3, { projectName: 'x'.repeat(5000) }), chat(4, { projectName: '' })], tails: {} });
+    assert.deepEqual(readPhoneCache().conversations.map((c) => c.projectName), ['Garden', 'Garden', 'x'.repeat(120), undefined]);
+    clearPhoneCache(); assert.equal(store.size, 0, 'the names go with the titles');
+    // The longest list that fits without names: with names it would not, and it is saved all the same.
+    const bare = (n) => Array.from({ length: n }, (_, i) => chat(i, { projectName: undefined }));
+    const size = (n) => { writePhoneCache({ conversations: bare(n), tails: {} }); const v = [...store.values()][0]?.length ?? 0; store.clear(); return v; };
+    const one = size(101) - size(100), n = Math.floor((380_000 - 200) / one);
+    assert.ok(size(n) > 0 && size(n) + n * 30 > 380_000, `${n} chats of ${one} characters`);
+    writePhoneCache({ conversations: bare(n).map((c) => ({ ...c, projectName: 'Garden and orchard' })), tails: {} });
+    assert.equal(readPhoneCache()?.conversations.length, n);
+    assert.ok(readPhoneCache().conversations.every((c) => !('projectName' in c)));
+    console.log(`saved list: ${one} characters a chat, a name of 18 adds ${JSON.stringify({ projectName: 'Garden and orchard' }).length - 1}, ${n} chats fit without names`);
+    // A phone with no room for the names keeps the list without them.
+    const set = globalThis.localStorage.setItem;
+    globalThis.localStorage.setItem = (k, v) => { if (v.includes('projectName')) throw new Error('quota'); set(k, v); };
+    writePhoneCache({ conversations: [chat(1)], tails: {} });
+    assert.equal(readPhoneCache().conversations.length, 1);
+  });
+});
+
 test('toLogin clears the phone local cache on sign-out / 401', async () => {
   const store = new Map();
   const prevLocal = globalThis.localStorage;
@@ -63,7 +86,10 @@ test('toLogin clears the phone local cache on sign-out / 401', async () => {
     await toLogin();
     assert.equal(readPhoneCache(), null, 'phone cache must be cleared on toLogin');
     assert.equal(replaced, '/login');
+    writePhoneCache({ active: 'c1', conversations: [{ id: 'c1', provider: 'claude', title: 'A', state: 'idle', created: 1 }], tails: {} });
+    assert.equal(readPhoneCache(), null, 'and nothing is saved again as the page leaves');
   } finally {
+    openPhoneCache(Infinity);
     globalThis.localStorage = prevLocal;
     globalThis.sessionStorage = prevSession;
     globalThis.location = prevLoc;
@@ -88,6 +114,7 @@ test('phoneRequest clears phone cache on 423 locked and loginScript clears it on
     });
     assert.equal(res.status, 423);
     assert.equal(readPhoneCache(), null, '423 locked must clear phone cache');
+    openPhoneCache(Infinity);
     assert.match(loginScript, /p9-phone-cache-v1/, 'loginScript must clear p9-phone-cache-v1 on load');
   });
 });

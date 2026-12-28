@@ -2,7 +2,7 @@
 // socket. The same route table and /next's actions; the daemon checks each request again (session, CSRF, operation ID),
 // and refuses a phone the few desktop-only routes itself. Answers { status, body }, as the window's bridge does (liveCall).
 import { csrfToken } from '../csrf.mjs';
-import { clearPhoneCache } from './phone-cache.mjs';
+import { openPhoneCache, phoneAsked, shutPhoneCache } from './phone-cache.mjs';
 
 const refused = { status: 400, body: { error: 'request-refused' } };
 // Reads the live store makes on its own that the daemon refuses every phone (/setup is the desktop's, read by the phone's
@@ -33,7 +33,8 @@ export function toLogin() {
   const chat = shownChat.id;
   return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {
     // The login page says the sign-in ended (p9-ended), and the token and local phone cache go with the session.
-    try { sessionStorage.setItem('p9-ended', '1'); localStorage.removeItem('p9-csrf'); clearPhoneCache(); } catch {}
+    shutPhoneCache();
+    try { sessionStorage.setItem('p9-ended', '1'); localStorage.removeItem('p9-csrf'); } catch {}
     location.replace('/login' + (/^[0-9a-f-]{36}$/i.test(chat ?? '') ? '#chat=' + chat : ''));
   });
 }
@@ -46,6 +47,7 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   const write = method !== 'GET', token = write ? (csrf ? csrf() : baseUrl ? '' : csrfToken()) : '';
   // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
   if (write && !token) { if (!baseUrl) leave(); return { status: 401, body: { error: 'login-required' } }; }
+  const request = baseUrl ? 0 : phoneAsked();
   let response, answer;
   try {
     response = await fetch(baseUrl + path, { method, signal, cache: 'no-store', ...(baseUrl && { credentials: 'include' }), body: body === undefined ? undefined : JSON.stringify(body),
@@ -58,7 +60,8 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   }
   // Left on the next task: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept.
   if (!baseUrl && response.status === 401) setTimeout(leave);
-  if (!baseUrl && response.status === 423) clearPhoneCache();
+  if (!baseUrl && response.status === 423) shutPhoneCache();
+  if (!baseUrl && response.status === 200) openPhoneCache(request);
   return { status: response.status, body: answer };
 }
 

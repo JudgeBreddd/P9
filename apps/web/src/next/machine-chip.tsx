@@ -7,13 +7,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadio
 import { MachineIcon } from "./machine-icon"
 import type { MachineEntry } from "./machines.mjs"
 
-// Why a machine cannot take a new chat; "" when it can. One that does not answer is Offline, whether the list has noticed
-// yet (its "Cannot reach machine") or still says connected (down); the other reasons are Settings > Your machines' words.
+// Why a machine cannot take a new chat; "" when it can. One that does not answer, whether the list has noticed
+// yet (its "Cannot reach machine") or still says connected (down), is Connecting… until it is lost, then Offline; the other reasons are Settings > Your machines' words.
 export const machineWhyNot = (m: MachineEntry & { down?: boolean }) =>
   m.status === "outdated" ? m.error || "too old: update first, then connect"
     : m.status === "connecting" ? "Connecting…"
-    : m.status !== "connected" ? (m.error && m.error !== "Cannot reach machine" ? m.error : "Offline")
-    : m.down ? "Offline"
+    : m.status !== "connected" ? (m.error && m.error !== "Cannot reach machine" ? m.error : m.lost ? "Offline" : "Connecting…")
+    : m.down ? (m.lost ? "Offline" : "Connecting…")
     : m.hold ? "On hold" : ""
 
 // A linked machine with no name of its own is known by its address: the host alone, without the tailnet's suffix.

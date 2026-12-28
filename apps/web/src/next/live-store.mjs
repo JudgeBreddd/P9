@@ -265,9 +265,11 @@ const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Upda
   : r?.body?.error && r.body.error !== 'daemon-unavailable' ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
 
 // A refusal P9 (or its sign-in) gave, which waiting does not end: said at once, while no answer at all waits (GRACE).
-const refuses = r => r?.status === 401 || r?.status === 403 || r?.body?.error === 'daemon-outdated';
+const refuses = r => [401, 403, 423].includes(r?.status) || r?.body?.error === 'daemon-outdated';
 // Seconds with the page on screen and no good answer before "Cannot reach P9" shows: a phone coming back needs a few to get its network.
 const GRACE = 10;
+// The first list and a chat's first read with no answer after this long are asked again: far longer than a slow real one takes.
+const READ_CAP = 60000;
 
 // sendCap: how long a send keeps asking under its one ID (liveCall); a source checkout's test run can shorten it.
 // usage: the plan windows' read (window.p9.usage) for the card (live-card.mjs). pickFolder: the window's folder picker.
@@ -276,12 +278,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const chats = new Map(), listeners = new Set();
   const cachedTails = new Map();
   let cachedConvs = null, cacheTimer = null, prefetching = false, userPicked = false;
+  // The saved projects' names by ID: drawn (nameOf) until the projects are read, and never used to pick one.
+  const savedNames = new Map();
   const saveCache = () => {
-    if (!isRemotePhone() || stopped) return;
+    if (peer || !isRemotePhone() || stopped) return; // one saved list, this page's own P9's: not a linked machine's
     if (cacheTimer) return;
     cacheTimer = setTimeout(() => {
       cacheTimer = null;
-      if (!stopped && cachedConvs) writePhoneCache({ active, conversations: cachedConvs, tails: Object.fromEntries(cachedTails) });
+      if (!stopped && cachedConvs) writePhoneCache({ active, conversations: cachedConvs.map(c => { const project = (chats.get(c.id) ?? c).project; return { ...c, project, projectName: nameOf(project) }; }), tails: Object.fromEntries(cachedTails) });
     }, 250);
   };
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
@@ -448,7 +452,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const failed = r => { const moved = error !== why(r) || denied !== refuses(r); error = why(r); denied = refuses(r); reach.start(); if (moved) emit(); };
   const reached = () => { error = null; denied = false; reach.end(); };
   // Between tries: about a second while nothing is said yet, then two.
-  const retry = () => pause(reach.over || globalThis.document?.hidden ? 2000 : 1000);
+  const again = c => pause(c.over || globalThis.document?.hidden ? 2000 : 1000), retry = () => again(reach);
   // A retry's wait ends early when a remote first answers (p9:remote-up), so the chats load as the connecting layer closes,
   // and when the page is shown again or back online (onWake).
   const pause = ms => new Promise(res => {
@@ -599,8 +603,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The linked chats' names its messages may hold: as they are called now, and as they were when a link in what is loaded was made.
   const namesOf = s => [...new Map([...(s.linkNames ?? []), ...(s.links ?? []).flatMap(id => chats.get(id)?.title ? [[chats.get(id).title, id]] : [])])].map(([title, id]) => ({ title, agent: chats.get(id)?.agent }));
   // What a list, a search and a project's page draw of a chat: all an earlier one that nobody opened needs, however many there are.
+  // Empty while it is not known: never a made-up word.
+  const nameOf = id => [...projects, ...shelved].find(p => p.id === id)?.name ?? savedNames.get(id) ?? '';
   const head = s => ({ id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, projectId: s.project,
-    projectName: projects.find(p => p.id === s.project)?.name ?? (s.project ? 'Project' : 'No project'), updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), pinned: !!s.pinned, archived: !!s.archived });
+    projectName: s.project ? nameOf(s.project) : 'No project', updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), pinned: !!s.pinned, archived: !!s.archived });
   const thread = (s, held) => ({ ...head(s),
     lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', branch: s.branch ?? '',
     asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), repo: s.repo ?? null, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? s.far ?? null, ...(s.far && { far: true }), ...(s.sprint && { sprint: s.sprint }),
@@ -973,14 +979,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const pageTail = isRemotePhone() ? PHONE_TAIL : TAIL;
     let r;
     for (;;) {
-      r = await orWoke(call('events', { after: 0, only: [s.id], until, tail: pageTail }));
+      r = await orWoke(call('events', { after: 0, only: [s.id], until, tail: pageTail }), READ_CAP);
       if (chats.get(s.id) !== s || stopped) return;
       if (r === WOKE) continue;
       if (r?.status === 200 && Array.isArray(r.body?.events)) break;
       if (r?.status === 400) { r = null; break; } // the old screen's rule: a refused ID leaves the chat empty, not stuck
       if (bg) { s.reading = false; return; }
       if (s.loadError !== why(r)) { s.loadError = why(r); s.loadDenied = refuses(r); emit(); }
-      await pause(s.loadClock.over || globalThis.document?.hidden ? 2000 : 1000);
+      await again(s.loadClock);
       if (chats.get(s.id) !== s || stopped) return;
     }
     // A move that landed during this read brought its whole history through the buffer, past the page: read again through
@@ -1053,6 +1059,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           }).map(p => p.id));
           projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.needsLabel && { needsLabel: p.needsLabel }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name, ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
+          savedNames.clear(); saveCache(); // a renamed project, or a chat moved to another
           for (const chat of chats.values()) if (changed.has(chat.project)) card.gitMoved(chat);
           emit(); break;
         }
@@ -1148,14 +1155,15 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   };
   // Both reads' answers; null when the page was shown again meanwhile (or the store stopped): asked again from the start.
   const headAndList = async () => {
-    const list = () => orWoke(call('list', {})), top = () => orWoke(call('events', { after: 0, only: [], tail: isRemotePhone() ? PHONE_TAIL : TAIL }));
+    const list = () => orWoke(call('list', {}), READ_CAP), top = () => orWoke(call('events', { after: 0, only: [], tail: isRemotePhone() ? PHONE_TAIL : TAIL }), READ_CAP);
     let head, l;
     if (isRemotePhone()) {
       l = await list();
       if (l?.status === 200 && Number.isSafeInteger(l.body?.cursor)) return [{ status: 200, body: { cursor: l.body.cursor, memory: l.body.memory } }, l];
       if (l === WOKE || stopped) return null;
+      if (!l?.status) return [l, l]; // no answer in time: a failed read, not another wait
     }
-    head = await top(); if (head === WOKE || stopped) return null;
+    head = await top(); if (head === WOKE || stopped) return null; if (!head?.status) return [head, head];
     l = await list(); return l === WOKE || stopped ? null : [head, l];
   };
   // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
@@ -1211,10 +1219,10 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const run = async () => {
     // Hydrate phone cache immediately so reopening on a slow cellular link paints in milliseconds while fresh data syncs.
     if (isRemotePhone()) {
-      const cached = readPhoneCache();
+      const cached = peer ? null : readPhoneCache();
       if (cached?.conversations?.length) {
         for (const c of cached.conversations) {
-          const s = stubOf(c), t = cached.tails?.[c.id];
+          const s = stubOf(c), t = cached.tails?.[c.id]; if (c.projectName) savedNames.set(c.project, c.projectName);
           if (t?.events?.length) {
             replay(s, t.events);
             s.loaded = true; s.stale = true; s.more = t.more;

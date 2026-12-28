@@ -154,8 +154,8 @@ export function useItems(lib: Lib, tab: Tab, only: string | null) {
     const all = ref.current.flatMap((s) => got[s.key]?.items ?? [])
     return only ? all.filter((x) => x.project === only) : all
   }, [got, tab, only, shape, tab === "projects" && lib.projects, tab === "projects" && lib.chats]) // eslint-disable-line react-hooks/exhaustive-deps
-  const down = [...new Set((tab === "projects" ? lib.machines : from.map((s) => s.machine)).filter((m) => m.lost || !m.store))] // said once it is lost; what is down is not read
-  const say = [...down.map((m) => `${m.local ? "P9 on this computer" : m.name} can't be reached. ${items.some((x) => x.machine === m || x.machine.id === m.id) ? "What it had when last read is shown." : "What it keeps is not shown."}`),
+  const down = [...new Set((tab === "projects" ? lib.machines : from.map((s) => s.machine)).filter((m) => m.down || m.lost))] // not read now: said at once, in quiet words until it is lost
+  const say = [...down.map((m) => !m.lost ? `Connecting to ${m.local ? "P9 on this computer" : m.name}…` : `${m.local ? "P9 on this computer" : m.name} can't be reached. ${items.some((x) => x.machine === m || x.machine.id === m.id) ? "What it had when last read is shown." : "What it keeps is not shown."}`),
     ...from.flatMap((s) => (got[s.key]?.bad && !down.includes(s.machine) ? [(lib.machines.length > 1 && s.key.startsWith("m:") ? s.machine.name + ": " : "") + got[s.key].bad!] : []))]
   return { items, say, reading: from.filter((s) => !got[s.key] && !down.includes(s.machine)).map((s) => s.what) }
 }

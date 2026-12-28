@@ -7,7 +7,7 @@ const CONNECTED_PROBE_INTERVAL_MS = 30_000;
 // The machine picked in the box's chip, where this device's next New chat starts.
 export const MACHINE_PICK_KEY = 'p9-machine-pick';
 
-/** @typedef {{ id: string, local: boolean, address: string, name: string, hostname: string, kind: string, icon: string, hold: boolean, version: string | null, protocol: number | null, status: 'connecting' | 'connected' | 'outdated' | 'offline', error: string | null }} MachineEntry */
+/** @typedef {{ id: string, local: boolean, address: string, name: string, hostname: string, kind: string, icon: string, hold: boolean, version: string | null, protocol: number | null, status: 'connecting' | 'connected' | 'outdated' | 'offline', error: string | null, lost?: boolean }} MachineEntry */
 /** @typedef {ReturnType<typeof createMachineCatalog>} MachineCatalog */
 
 let activeCatalog = null;
@@ -143,6 +143,7 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
       entry.hold = !!r.body.hold;
       entry.status = 'connected';
       entry.error = null;
+      delete entry.lost;
       persist();
       emit();
       return { ...entry };
@@ -172,9 +173,12 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
     const failures = ++retry.failures;
     retry.timer = setTimeout(() => void probe(entry), Math.min(30_000, 500 * 2 ** Math.min(failures - 1, 6)));
     retry.timer.unref?.();
-    if (failures >= 3 && entry.error !== 'Cannot reach machine') {
+    // lost: said to the user only from its sixth try, over 10 s after the first (live-store.mjs GRACE); until then it is connecting.
+    const lost = failures >= 6;
+    if (failures >= 3 && (entry.error !== 'Cannot reach machine' || (lost && !entry.lost))) {
       entry.status = 'offline';
       entry.error = 'Cannot reach machine';
+      if (lost) entry.lost = true;
       emit();
     }
     return { ...entry };

@@ -189,6 +189,39 @@ test('a linked machine that stops answering stays listed as offline, takes no ne
   }
 });
 
+test('a linked machine that stops answering is down at once and lost only after its first 10 s, and stays lost until it answers', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const advance = async (ms) => { t.mock.timers.tick(ms); await new Promise((resolve) => setImmediate(resolve)); };
+  let online = true, live = { ready: true, offline: false, lost: false };
+  const store = (name) => { const st = { start: () => st, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true,
+    getState: () => ({ chats: [{ id: name + '-chat' }], activeChatId: name + '-chat', projects: [], archivedProjects: [], openAsks: [], live: name === 'peer' ? live : { ready: true, offline: false } }) }; return st; };
+  const catalog = createMachineCatalog({ primaryChat: async () => ({ status: 200, body: { id: 'desk', name: 'Desk', protocol: 1 } }),
+    transportFor: () => async () => online ? { status: 200, body: { id: 'peer', name: 'Peer', protocol: 1 } } : { status: 503 }, storage: memStorage() });
+  catalog.addMachine({ address: 'https://peer.tailnet.ts.net' });
+  const multi = createMultiStore(store('desk'), catalog, { createStore: () => store('peer') });
+  t.after(() => multi.stop());
+  // [status, down, lost] for the machine menu, and [down, lost] for Library.
+  const on = () => { const m = multi.getState().machines.find((x) => x.id === 'peer'), l = multi.machineStores().find((x) => x.id === 'peer'); return [m.status, !!m.down, !!m.lost, l.down, l.lost]; };
+  catalog.start(); await advance(0);
+  assert.deepEqual(on(), ['connected', false, false, false, false]);
+  live = { ready: true, offline: true, lost: false };
+  assert.deepEqual(on(), ['connected', true, false, true, false], 'no answer: not used, and not yet said');
+  online = false;
+  for (const ms of [30_000, 500, 1_000]) await advance(ms);
+  assert.deepEqual(on(), ['offline', false, false, true, false], 'its store has stopped, still within the wait');
+  for (const ms of [2_000, 4_000]) await advance(ms);
+  assert.equal(on()[2], false);
+  await advance(8_000);
+  assert.deepEqual(on(), ['offline', false, true, true, true]);
+  live = { ready: true, offline: false, lost: false }; online = true; await advance(16_000);
+  assert.deepEqual(on(), ['connected', false, false, false, false]);
+  // Said to be lost while the list still had it connected: it does not go back to connecting as its store stops.
+  live = { ready: true, offline: true, lost: true }; online = false;
+  assert.equal(on()[2], true);
+  for (const ms of [30_000, 500, 1_000]) await advance(ms);
+  assert.deepEqual(on(), ['offline', false, true, true, true]);
+});
+
 test('what an update would lose is asked of every machine, whichever one the open chat is on', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const edits = { desk: false, peer: false };

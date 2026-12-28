@@ -119,6 +119,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
 
   // Start a live store for each newly connected peer machine; stop stores for removed or outdated peers.
   const wereLinked = new Set();
+  // Machines already said to be offline when their store was stopped: they stay so until they answer.
+  const wereLost = new Set();
+  const lostNow = (m, live) => !!live?.lost || !!m.lost || wereLost.has(m.id);
   const syncMachines = () => {
     const machines = catalog.list();
     // Unlinked: its notices go. Looked at again once the bell is loaded: one whose address changed is removed and added back.
@@ -147,6 +150,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
                 if (off) hookUnsubs.get(name).set(fn, off);
               }
             }
+            wereLost.delete(m.id);
             secondaries.set(m.id, { store: st, unsub, hookUnsubs });
           }
         }
@@ -154,6 +158,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     }
     for (const [id, entry] of secondaries) {
       if (!activeIds.has(id)) {
+        if (entry.store.getState(false).live?.lost) wereLost.add(id);
         entry.unsub();
         clearEntryHooks(entry.hookUnsubs);
         entry.store.stop?.();
@@ -205,7 +210,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     askOwner.clear();
 
     const mergedChats = [];
-    const gone = new Set();
+    const gone = new Map();
     // chatsIn: every listed machine's chats are in the list (none connecting, offline, too old or not read yet), so a chat
     // that is not there is gone. Until then a kept box whose chat is missing may be another machine's, and is not dropped.
     // ponytail: a machine that stays offline keeps the boxes of chats deleted elsewhere until a later load.
@@ -218,7 +223,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     for (const [mId, st] of allStores()) {
       const m = catalog.get(mId);
       const s = st === activeSt ? activeState : st === primaryStore ? primaryState : st.getState(false);
-      if (s.live?.offline && !m?.local) gone.add(mId);
+      if (s.live?.offline && !m?.local) gone.set(mId, s.live);
       if (!s.live?.ready) chatsIn = false;
       for (const c of s.chats ?? []) {
         // A chat sent to another machine is on both under one id: one row, the copy that can still go on. While it moves that
@@ -294,8 +299,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       projects: mergedProjects,
       archivedProjects: mergedArchived,
       chatsIn,
-      // down: connected in the list, and not answering now (the chip says Offline and will not pick it).
-      machines: gone.size ? machines.map((m) => (gone.has(m.id) ? { ...m, down: true } : m)) : machines,
+      // down: connected in the list, and not answering now (the chip will not pick it); lost: for long enough to say Offline.
+      machines: machines.map((m) => (gone.has(m.id) || wereLost.has(m.id) ? { ...m, down: gone.has(m.id), lost: lostNow(m, gone.get(m.id)) } : m)),
     };
   }
 
@@ -455,7 +460,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     machineStores: () => catalog.list().sort((a, b) => Number(b.local) - Number(a.local)).map((m) => {
       const store = m.local ? primaryStore : storeFor(m.id);
       const live = store?.getState(false).live;
-      return { id: m.id, name: m.name, local: m.local, store, down: !store || !!live?.offline, lost: !!live?.lost };
+      // With no store it is still being tried, or it said why not (outdated, sign-in): that needs no wait.
+      const trying = !!store || m.status === 'connecting' || m.error === 'Cannot reach machine';
+      return { id: m.id, name: m.name, local: m.local, store, down: !store || !!live?.offline, lost: !trying || lostNow(m, live) };
     }),
     // Settings changes this page's own profiles, whichever machine the open chat is on.
     reloadProfiles: () => primaryStore.reloadProfiles?.(),
