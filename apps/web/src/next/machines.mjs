@@ -143,7 +143,6 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
       entry.hold = !!r.body.hold;
       entry.status = 'connected';
       entry.error = null;
-      delete entry.lost;
       persist();
       emit();
       return { ...entry };
@@ -173,12 +172,9 @@ export function createMachineCatalog({ primaryChat, transportFor = null, storage
     const failures = ++retry.failures;
     retry.timer = setTimeout(() => void probe(entry), Math.min(30_000, 500 * 2 ** Math.min(failures - 1, 6)));
     retry.timer.unref?.();
-    // lost: said to the user only from its sixth try, over 10 s after the first (live-store.mjs GRACE); until then it is connecting.
-    const lost = failures >= 6;
-    if (failures >= 3 && (entry.error !== 'Cannot reach machine' || (lost && !entry.lost))) {
+    if (failures >= 3 && entry.error !== 'Cannot reach machine') {
       entry.status = 'offline';
       entry.error = 'Cannot reach machine';
-      if (lost) entry.lost = true;
       emit();
     }
     return { ...entry };

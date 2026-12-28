@@ -1,6 +1,6 @@
 // Combines one createLiveStore per connected machine into the single store shape NextApp consumes.
 // Keeps single-machine behavior untouched until 2+ machines are present, and routes per-chat/project/Ask calls to their owner.
-import { createLiveStore } from './live-store.mjs';
+import { createLiveStore, GRACE, FRESH } from './live-store.mjs';
 import { createFakeStore } from './fake-store.mjs';
 import { createMachineCatalog, setActiveCatalog, clearActiveCatalog } from './machines.mjs';
 import { createPhonePeerTransport, syncLinkedPeers } from './peer-auth.mjs';
@@ -97,9 +97,8 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     if (!now && machine.local && (!named() || (machine.id === 'local' && machine.status === 'connecting'))) return null;
     const { count, name } = desktopMachine(machine);
     if (!name || Math.max(machines.length, count) < 2) return notice;
-    const txt = notice.txt.startsWith('This computer ')
-      ? name + notice.txt.slice('This computer'.length)
-      : `${name}: ${notice.txt}`;
+    const own = /^(This computer|P9)(?= (isn't answering|is answering again)\b| )/.exec(notice.txt);
+    const txt = own && (own[1] !== 'P9' || own[2]) ? name + notice.txt.slice(own[1].length) : `${name}: ${notice.txt}`;
     // The notice window's maintenance actions target the daemon this window connects to.
     return machine.local ? { ...notice, txt } :
       { ...notice, key: `${machine.id}:${notice.key}`, restart: false, command: undefined,
@@ -117,22 +116,56 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     }
   };
 
-  // Start a live store for each newly connected peer machine; stop stores for removed or outdated peers.
+  // Which side a silence is on: each store hears whether another P9 answers this page now. For a linked machine that is this
+  // page's own, so a phone with no network says nothing about any machine.
+  const answers = (st) => Date.now() - (st.heardAt?.() ?? 0) < FRESH;
+  const nameOf = (id) => { const m = catalog.get(id); return (m && desktopMachine(m).name) || ''; };
+  primaryStore.setOthers?.({ name: () => nameOf(primaryId()), answering: () => [...secondaries.values()].some((e) => answers(e.store)) });
+  // One that keeps dropping is said once in ten minutes: machineId -> when.
+  const saidAt = new Map(), SAY_AGAIN = 600_000;
+  const mayTell = (id) => { const ok = Date.now() - (saidAt.get(id) ?? -Infinity) >= SAY_AGAIN; if (ok) saidAt.set(id, Date.now()); return ok; };
+
+  // Still tried: no answer yet, or none now. Outdated, sign-in needed and removed are not waited for.
+  const tried = (m) => m.status === 'connecting' || m.error === 'Cannot reach machine';
   const wereLinked = new Set();
-  // Machines already said to be offline when their store was stopped: they stay so until they answer.
-  const wereLost = new Set();
-  const lostNow = (m, live) => !!live?.lost || !!m.lost || wereLost.has(m.id);
+  // Machines whose store was stopped once said to be offline (or that never answered for GRACE): they stay so until they
+  // answer. wereTold: the ones a notice said it of, so the next store says when it is back.
+  const wereLost = new Set(), wereTold = new Set();
+  const lostNow = (m, live) => !!live?.lost || wereLost.has(m.id);
+  // A linked machine with no store yet has no clock of its own: its seconds are counted here, by the same rule. The chip says it, no notice.
+  const waited = new Map();
+  let waitTimer = null;
+  const countWaits = () => {
+    const ids = catalog.list().filter((m) => !m.local && !secondaries.has(m.id) && !wereLost.has(m.id) && tried(m)).map((m) => m.id);
+    for (const id of waited.keys()) if (!ids.includes(id)) waited.delete(id);
+    if (!ids.length || stopped) { clearInterval(waitTimer); waitTimer = null; return; }
+    waitTimer ??= setInterval(() => {
+      const counts = !globalThis.document?.hidden && answers(primaryStore);
+      let lost = false;
+      for (const id of ids) {
+        waited.set(id, counts ? (waited.get(id) ?? 0) + 1 : 0);
+        if (waited.get(id) >= GRACE) { wereLost.add(id); lost = true; }
+      }
+      if (lost) { countWaits(); emit(); }
+    }, 1000);
+  };
+  // Start a live store for each newly connected peer machine; stop stores for removed or outdated peers, and for one that
+  // does not answer once that is said.
   const syncMachines = () => {
     const machines = catalog.list();
     // Unlinked: its notices go. Looked at again once the bell is loaded: one whose address changed is removed and added back.
     for (const id of wereLinked) if (!machines.some((m) => !m.local && m.id === id)) {
       wereLinked.delete(id);
+      wereLost.delete(id);
+      wereTold.delete(id);
       import('./say').then(({ notices }) => { if (catalog.get(id)?.local !== false) notices.clear(id); }, () => {});
     }
     for (const m of machines) if (!m.local) wereLinked.add(m.id);
     const activeIds = new Set();
     for (const m of machines) {
       if (m.local) continue;
+      const live = tried(m) && secondaries.get(m.id)?.store.getState(false).live;
+      if (live && !(live.lost && (live.told || !live.ready))) activeIds.add(m.id);
       if (m.status === 'connected') {
         activeIds.add(m.id);
         if (!secondaries.has(m.id)) {
@@ -140,9 +173,15 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
           if (transport) {
             const st = createStore(createFakeStore(), transport, sendCap, preload, usage, pickFolder, true);
             st.setNoticeFormatter?.(formatNotice(() => m.id), m.id);
+            st.setOthers?.({ name: () => nameOf(m.id), answering: () => answers(primaryStore), mayTell: () => mayTell(m.id) }, wereTold.delete(m.id));
             st.start();
             st.setDrawn?.(() => ownerStore() === st);
-            const unsub = st.subscribe(() => emit());
+            const unsub = st.subscribe((state) => {
+              if (catalog.get(m.id)?.status === 'connected') return emit();
+              // It answers again before the list has noticed: the list looks now.
+              if (state?.live?.ready && !state.live.offline) catalog.retryUnavailable?.();
+              syncMachines();
+            });
             const hookUnsubs = makeHookMap();
             for (const name of STORE_HOOKS) {
               for (const fn of hookFns[name]) {
@@ -158,7 +197,9 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     }
     for (const [id, entry] of secondaries) {
       if (!activeIds.has(id)) {
-        if (entry.store.getState(false).live?.lost) wereLost.add(id);
+        const live = entry.store.getState(false).live;
+        if (live?.lost) wereLost.add(id);
+        if (live?.lost && live.told) wereTold.add(id);
         entry.unsub();
         clearEntryHooks(entry.hookUnsubs);
         entry.store.stop?.();
@@ -166,6 +207,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
         if (activeOwner === id) activeOwner = primaryId();
       }
     }
+    countWaits();
     emit();
   };
 
@@ -461,7 +503,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
       const store = m.local ? primaryStore : storeFor(m.id);
       const live = store?.getState(false).live;
       // With no store it is still being tried, or it said why not (outdated, sign-in): that needs no wait.
-      const trying = !!store || m.status === 'connecting' || m.error === 'Cannot reach machine';
+      const trying = !!store || tried(m);
       return { id: m.id, name: m.name, local: m.local, store, down: !store || !!live?.offline, lost: !trying || lostNow(m, live) };
     }),
     // Settings changes this page's own profiles, whichever machine the open chat is on.
@@ -520,6 +562,7 @@ export function createMultiStore(primaryStore, catalog, { sendCap, preload, usag
     },
     stop() {
       stopped = true;
+      clearInterval(waitTimer);
       unsubPrimary();
       unsubCatalog();
       for (const [, entry] of secondaries) {

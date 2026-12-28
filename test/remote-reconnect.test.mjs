@@ -52,8 +52,8 @@ test('D20: after connecting, slow and failed requests show no layer and no code;
   const quiet = async (why) => {
     for (const end = Date.now() + 6000; Date.now() < end; await page.waitForTimeout(250)) {
       assert.equal(await layer.count(), 0, 'the full layer opened: ' + why);
-      // The sidebar's live line may say the remote is not reached, in words: never a code.
-      for (const said of await page.locator('[role="alert"]').allTextContents()) assert.match(said, /^Cannot reach (test-host|P9)\. Retrying…$/, 'an alert showed: ' + why);
+      // The line above the box may say the remote is asked again, in words: never a code.
+      for (const said of await page.locator('[role="alert"]').allTextContents()) assert.match(said, /^Reconnecting…$/, 'an alert showed: ' + why);
     }
   };
   // Slow: the remote daemon stops answering in time (stopped, not gone), so every health check times out.
@@ -71,13 +71,13 @@ test('D20: after connecting, slow and failed requests show no layer and no code;
   // A send to a remote that is gone waits in the box, in words, and the bottom bar still names the remote.
   await page.keyboard.press('Enter');
   const dock = page.locator('[data-slot="chat-dock"]');
-  await dock.getByText('Cannot reach test-host. Retrying…', { exact: true }).waitFor({ timeout: 20000 });
+  await dock.getByText('Reconnecting…', { exact: true }).waitFor({ timeout: 45000 });
   // The send is tried once more after a second before its text comes back.
   await page.waitForFunction(() => document.querySelector('[data-slot="chat-dock"] textarea')?.value === 'A long draft that must survive (slow)', null, { timeout: 20000 });
   await page.getByText('Connected to test-host', { exact: true }).waitFor({ timeout: 5000 });
   if (!process.env.GITHUB_ACTIONS) console.log('P9_SHOT d23-send-held ' + (await page.screenshot()).toString('base64'));
   await rename(link + '.away', link);
-  await dock.getByText('Cannot reach test-host. Retrying…', { exact: true }).waitFor({ state: 'detached', timeout: 30000 });
+  await dock.getByText('Reconnecting…', { exact: true }).waitFor({ state: 'detached', timeout: 30000 });
   // An action waits where it was taken: a send says Sending… under the box at once, even while the remote is slow, and no layer.
   remote.child.kill('SIGSTOP');
   await box.click(); await page.keyboard.press('Enter');

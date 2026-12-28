@@ -258,16 +258,22 @@ const PAGE = 500;
 const NOT_RESUMED = 'Not changed', LIMIT_WHY = { 'waiting-for-user': 'this chat waits for your answer first', 'turn-running': 'this chat is working already', 'sprint-paused': 'its sprint is paused', 'agent-lock-on': 'the agent lock is on',
   'no-limit': 'this chat no longer waits on a limit', 'not-waiting': 'this chat no longer waits on a limit', 'no-reset-time': 'P9 does not know when the limit resets', closed: 'its sprint is closed', 'sprint-closed': 'its sprint is closed',
   'too-many-chats': 'too many workers run at once now', cancelled: 'the resume was stopped' };
-// The old screen's words for a read P9 refused or never answered.
+// P9 itself said no, in its own words; no answer at all is daemon-unavailable (phone-chat.mjs, the desktop's failedReply).
+const ownWord = r => typeof r?.body?.error === 'string' && r.body.error !== 'daemon-unavailable';
+const isDown = name => `P9 isn't answering${name ? ' on ' + name : ''}. Retrying…`, RECONNECTING = 'Reconnecting…';
+// Why a read brought nothing. No answer is no word on P9: it may be this device's own network.
 const why = r => r?.body?.error === 'daemon-outdated' ? 'P9 is out of date. Update or restart it. Retrying…'
   : r?.status === 401 || r?.status === 403 ? `P9 refused this window (${r.body?.error || 'HTTP ' + r.status}). Retrying…`
-  : r?.body?.host ? `Cannot reach ${r.body.host}. Retrying…`
-  : r?.body?.error && r.body.error !== 'daemon-unavailable' ? `Cannot load chats (${r.body.error}). Retrying…` : 'Cannot reach P9. Retrying…';
+  : ownWord(r) ? `Cannot load chats (${r.body.error}). Retrying…` : r?.gateway ? isDown() : RECONNECTING;
 
 // A refusal P9 (or its sign-in) gave, which waiting does not end: said at once, while no answer at all waits (GRACE).
 const refuses = r => [401, 403, 423].includes(r?.status) || r?.body?.error === 'daemon-outdated';
-// Seconds with the page on screen and no good answer before "Cannot reach P9" shows: a phone coming back needs a few to get its network.
-const GRACE = 10;
+// Seconds with the page on screen and no good answer before anything is said: a phone on a slow network needs them.
+export const GRACE = 30;
+// Seconds of them tried about once a second, and seconds until the line also says what to check.
+const QUICK = 10, LONG = 120;
+// A sign that a machine answers holds this long, in ms: a live poll is answered every 8 s.
+export const FRESH = 12000;
 // The first list and a chat's first read with no answer after this long are asked again: far longer than a slow real one takes.
 const READ_CAP = 60000;
 
@@ -380,6 +386,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // up. boot: the daemon's start its feed last named; down: what was
   // said about it going away ('closing' or 'lost').
   let boot = null, down = null, memory = null;
+  // others: what the page knows beyond this store (multi-store.mjs): name(), this machine's; answering(), another P9 answers
+  // this page now (for a linked machine: this page's own does); mayTell(), it may be said now that this one does not.
+  let others = {}, heardAt = 0;
   // machine: the linked machine this store is for, on each of its notices. formatNotice(n, now) answers null while the
   // machine's name is not known: the notice then waits (held), 5 s at most and only once a page (late). One held gives way
   // to a newer one about the same thing, and a warning over before it was said goes with its end.
@@ -428,31 +437,50 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const readGuesses = () => call('nextMessage', {}).then(r => { if (!stopped && r?.status === 200) { guesses = r.body ?? {}; emit(); } }, () => {});
   const call = (action, body) => liveCall(chat, action, body).then(x => x.r, () => ({}));
   const sure = p => p.then(r => r?.status ? r : { status: 503, body: { error: 'daemon-unavailable' } });
-  // How long P9 has not answered, in seconds the page was on screen: over at GRACE. Hidden time does not count, and it starts
-  // again each time the page is shown. Counted by the second: a laptop's sleep runs one late timer, not all ten.
+  // How long P9 has not answered, in seconds the page was on screen: over at GRACE, long at LONG. Hidden time does not count,
+  // and it starts again each time the page is shown. Counted by the second: a laptop's sleep runs one late timer, not all.
   // start(after): counting from now, or once `after` seconds pass (a long poll P9 may hold); one already counting goes on.
+  // holds: a second it says no to starts the count again.
   const clocks = new Set();
-  const clock = onOver => {
+  const clock = (onOver, holds = () => true) => {
     let timer = null, n = 0, on = false;
     const c = {
-      over: false,
-      start(after = 0) { n = on ? Math.max(n, -after) : -after; on = true; if (!timer && !c.over && !globalThis.document?.hidden && !stopped) tick(); },
-      again() { const was = c.over; clearTimeout(timer); timer = null; n = 0; c.over = false; if (on) c.start(); return was; },
-      end() { clearTimeout(timer); timer = null; on = c.over = false; },
+      over: false, long: false, quick: () => n < QUICK,
+      start(after = 0) { n = on ? Math.max(n, -after) : -after; on = true; if (!timer && !c.long && !globalThis.document?.hidden && !stopped) tick(); },
+      again() { const was = c.over; clearTimeout(timer); timer = null; n = 0; c.over = c.long = false; if (on) c.start(); return was; },
+      end() { clearTimeout(timer); timer = null; on = c.over = c.long = false; },
     };
-    const tick = () => { timer = setTimeout(() => { timer = null; if (++n < GRACE) return tick(); c.over = true; onOver(); }, 1000); };
+    const tick = () => { timer = setTimeout(() => {
+      timer = null; n = c.over || holds() ? n + 1 : Math.min(n, 0);
+      if (n < LONG) tick();
+      if (n === GRACE) { c.over = true; onOver(); } else if (n === LONG) { c.long = true; onOver(); }
+    }, 1000); };
     clocks.add(c);
     return c;
   };
-  // P9 itself: error is why its last answer was no good, over that none came for GRACE. unreached() is the state the store and
-  // the other machines go by, at once; lost() is what the user is told. Only a full good answer ends it (reached).
-  const reach = clock(() => { emit(); sayLost(); });
-  const unreached = () => !!error || reach.over, lost = () => denied || reach.over;
-  const sayLost = () => { if (ready && !down) { down = 'lost'; tell({ key: 'up', kind: 'P9', level: 'bad', txt: 'P9 stopped answering. This window keeps trying and says when it is back.' }); } };
-  const failed = r => { const moved = error !== why(r) || denied !== refuses(r); error = why(r); denied = refuses(r); reach.start(); if (moved) emit(); };
-  const reached = () => { error = null; denied = false; reach.end(); };
-  // Between tries: about a second while nothing is said yet, then two.
-  const again = c => pause(c.over || globalThis.document?.hidden ? 2000 : 1000), retry = () => again(reach);
+  // P9 itself: error is why its last answer was no good, own that P9 said so itself. Two clocks run until a full good answer
+  // (reached). reach: no good answer. silent: no good answer while something shows it is P9 and not this device's network: the
+  // address answered without its P9 (a proxy's 502, until sign), another P9 answers this page, or P9 is on this same computer
+  // (here: the desktop's own, until a failure names an SSH host). A linked machine is only judged while this page's own answers.
+  // unreached() is what the store and the other machines go by, at once; lost() (P9 is down, or refuses) and slow() are said.
+  let own = false, sign = 0, here = !peer && !!chat && chat === globalThis.window?.p9?.chat;
+  const silent = clock(() => { sayLost(); emit(); }, () => !own && (!!others.answering?.() || !peer && (here || Date.now() < sign)));
+  const reach = clock(() => emit());
+  const unreached = () => !!error || reach.over, lost = () => denied || silent.over || own && reach.over, slow = () => reach.over && !lost();
+  const line = () => denied || own && reach.over ? error : silent.over ? isDown(others.name?.())
+    : reach.over ? RECONNECTING + (reach.long ? ` Check this ${isRemotePhone() ? 'phone' : 'computer'}'s connection. P9 may also be off.` : '') : null;
+  // Asked again at each failure: one held back (mayTell) is said later if P9 is still down.
+  const sayLost = () => { if (silent.over && ready && !down && others.mayTell?.() !== false) { down = 'lost'; tell({ key: 'up', kind: 'P9', level: 'bad', txt: "P9 isn't answering. This window keeps trying and says when it is back." }); return true; } };
+  const waiting = (after = 0) => { silent.start(after); reach.start(after); };
+  const failed = r => {
+    const moved = error !== why(r) || denied !== refuses(r);
+    error = why(r); denied = refuses(r); own = ownWord(r); sign = r?.gateway ? Date.now() + FRESH : 0;
+    if (r?.status && !own) here &&= !r.body?.host;
+    waiting(); if (sayLost() || moved) emit();
+  };
+  const reached = () => { error = null; denied = own = false; sign = 0; heardAt = Date.now(); silent.end(); reach.end(); };
+  // Between tries: about a second at first, then two.
+  const again = c => pause(!c.quick() || globalThis.document?.hidden ? 2000 : 1000), retry = () => again(reach);
   // A retry's wait ends early when a remote first answers (p9:remote-up), so the chats load as the connecting layer closes,
   // and when the page is shown again or back online (onWake).
   const pause = ms => new Promise(res => {
@@ -670,7 +698,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const taskRows = s => (s?.state === 'stopped' ? [] : s?.taskList ?? []).map(t => ({ id: t.id, title: t.title, kind: t.kind, status: 'running',
     elapsed: Number.isFinite(t.at) ? 'since ' + new Date(t.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'running' }));
   // openAsks: a front chat lists its workers' Asks too, each with the worker's title (from).
-  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: (lost() ? error ?? why() : null) ?? newSay, ready, saved: savedList && !ready, offline: unreached(), lost: lost(), away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
+  const getState = (cardToo = true) => ({ ...base.getState(), ...((cardToo ? card.view(chats.get(active)) : null) ?? noCard()), tasks: taskRows(chats.get(active)), chats: rows(), past: pastRows(), activeChatId: active, userName, noteStamp, openAsks: asksFor(chats.get(active)).map(a => ({ ...askOf(a), ...(a.chat !== active && { from: chats.get(a.chat)?.title ?? 'A worker' }) })), projects, archivedProjects: shelved, front: front && { on: front.on === true, name: String(front.name ?? ''), open: [...chats.values()].find(c => c.front && !c.archived)?.id ?? null }, fileRoot: fileRootOf(chats.get(active)), live: { error: line() ?? newSay, ready, saved: savedList && !ready, offline: unreached(), lost: lost(), slow: slow(), told: !!down, away: globalThis.navigator?.onLine === false, memory: memory && formatNotice({ key: 'health:working', txt: memory }, true).txt }, switchAsk: sw?.ask(active) ?? null, modeAsk: ask?.id === active ? { title: `Turn on ${ask.mode} for ${menu(chats.get(active)).agents.find(a => a.id === railOf(chats.get(active)))?.name}?`, text: LOOSE[ask.mode] } : null, ...menu(chats.get(active)) });
   // The model menu, for the open chat, as the old screen's Model and Effort pills read it: the chat's own lists (its 'config'
   // event), else its agent's last (model-lists.mjs); a pick waits on the chat (modelPick, pick) and goes with its next send.
   // ponytail: the first Fast-mode picker is the Speed toggle, and no row is marked Default yet.
@@ -1025,7 +1053,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     const r = await call('events', earlierAsk(s));
     s.fetching = false;
     if (chats.get(s.id) !== s || stopped || s.more !== from) return;
-    if (r?.status !== 200 || !Array.isArray(r.body?.events)) { s.earlierError = why(r).replace('Retrying…', 'Press Show earlier to try again.'); emit(); return; }
+    if (r?.status !== 200 || !Array.isArray(r.body?.events)) { s.earlierError = why(r).replace(RECONNECTING, 'Cannot reach P9. Retrying…').replace('Retrying…', 'Press Show earlier to try again.'); emit(); return; }
     const old = { ...stubOf({ id: s.id, provider: s.agent }), loaded: true };
     for (const ev of earlierEvents(s, r.body)) try { apply(old, ev, old, {}); } catch {}
     // An older page holds no open asks: one still open is in the newest events, and an answer below this page would
@@ -1169,7 +1197,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // The head cursor first, then the list: any event after the head applies on top of the list's chats (the old jump's order).
   // Every chat goes back to a stub; the shown one reads its newest events again (show). False (and why) when a read failed.
   const readNow = async () => {
-    reach.start();
+    waiting();
     let got; while (!(got = await headAndList()) && !stopped);
     if (stopped) return true;
     const [head, l] = got;
@@ -1211,7 +1239,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   // ponytail: a turn that ended in the gap leaves no unseen mark, and a message handed back in it does not go back in the box.
   let catching = null;
   const catchUp = () => catching ||= (async () => {
-    if (await readNow() && !stopped) { reached(); reach.start(8); card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : shownChat.typed ? null : pick()); }
+    if (await readNow() && !stopped) { reached(); waiting(8); card.refresh(); loadProjects(); readArchived(); show(chats.has(active) ? active : shownChat.typed ? null : pick()); }
   })().finally(() => { catching = null; });
   // The saved list's chat with its message box, or a field in its thread (a question's), in use is a chat you chose: the fresh
   // list opens no other. A tap counts too: on an iPhone a button takes no focus.
@@ -1253,7 +1281,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       // The daemon holds it up to 8 s: one with no answer after 20 (a link a phone's sleep cut) is dropped and asked again, and
       // the page shown again or back online asks again at once. One that answers after a catch-up (era) is from the old cursor.
       // After a failure, or shown again, P9 is asked to answer at once (wait: 1), so the next word on it does not take 8 s.
-      const was0 = era, quick = woke || unreached(); reach.start(quick ? 0 : 8);
+      const was0 = era, quick = woke || unreached(); waiting(quick ? 0 : 8);
       // look: the chats being looked at, so a phone gets no alert about one.
       const r = await orWoke(call('events', { after: cursor, wait: quick ? 1 : 8000, ...(!globalThis.document?.hidden && { github: githubSeen }), look: [active, ...panes.keys()].filter(onScreen) }), 20000);
       if (stopped) return;
@@ -1267,7 +1295,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       if (again || (first && machine)) clearStale(r.body.health ?? {});
       first = false;
       if (r.body.closing) { if (down !== 'closing') { down = 'closing'; tell({ key: 'up', kind: 'P9', level: 'warn', txt: 'P9 is restarting or shutting down. This window reconnects by itself and says when it is back.' }); } }
-      else if (down || again) { down = null; tell({ key: 'up', kind: 'P9', level: 'ok', txt: again ? 'P9 restarted and is back up.' : 'P9 is answering again.' }); }
+      else if (down || again && !peer) { down = null; tell({ key: 'up', kind: 'P9', level: 'ok', txt: again ? 'P9 restarted and is back up.' : 'P9 is answering again.' }); }
       if (r.body.events.length >= PAGE) { await catchUp(); if (error) await retry(); continue; }
       const was = unreached(); reached();
       for (const ev of r.body.events) take(ev);
@@ -1468,6 +1496,9 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     dismissUnseen(id) { mark(id); if (!clearing) { clearing = true; queueMicrotask(() => { clearing = false; emit(); }); } },
     setDrawn(fn) { isDrawn = fn; },
     setNoticeFormatter(fn, linked) { formatNotice = fn; machine = linked; },
+    // told: it was already said to be gone, by the store this one takes over from.
+    setOthers(o, told) { others = o; if (told) down = 'lost'; },
+    heardAt: () => error ? 0 : heardAt, // 0: not answering now
     // A chat in split view's right pane: the store as that pane sees it, its history read. A chat it opens (pick) replaces
     // the pane's, not the open chat. Its state leaves the Workspace card out: the card is the open chat's.
     view(id, pick) {

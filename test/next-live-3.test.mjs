@@ -2250,9 +2250,9 @@ test('/next: P9\'s own events are notices kept in the bell: a chat it stopped fo
   await toast('P9 is restarting or shutting down');
   await page.evaluate(() => { window.boot = 2; window.fail(3); window.push([]); });
   await toast('P9 restarted and is back up.');
-  // Not answering with no word first (a crash): said after 10 s of it, then back on the same daemon.
+  // Not answering with no word first (a crash): said after 30 s of it, then back on the same daemon.
   await page.evaluate(() => window.fail(1000));
-  await toast('P9 stopped answering');
+  await page.locator('[data-slot="toast"]', { hasText: "P9 isn't answering" }).first().waitFor({ timeout: 45000 });
   await page.evaluate(() => { window.fail(0); window.push([]); });
   await toast('P9 is answering again.');
   const center = page.locator('[data-slot="notification-center"]'), kept = center.locator('[data-slot="center-notice"]');

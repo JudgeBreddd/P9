@@ -41,7 +41,7 @@ export function toLogin() {
 
 // One request from a phone's /next to this origin (or a peer machine's baseUrl): a write carries the CSRF token and an
 // operation ID (op, else a new one), a 401 signs in again on the primary origin. Cross-origin writes never fall back to
-// the primary origin's CSRF token and require a peer-scoped csrf getter. Answers { status, body }; no answer at all is 503.
+// the primary origin's CSRF token and require a peer-scoped csrf getter. Answers { status, body, gateway? }; no answer at all is 503.
 /** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string, baseUrl?: string, signal?: AbortSignal }} [o] */
 export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf, toLogin: leave = toLogin, op, baseUrl = '', signal } = {}) {
   const write = method !== 'GET', token = write ? (csrf ? csrf() : baseUrl ? '' : csrfToken()) : '';
@@ -62,7 +62,9 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   if (!baseUrl && response.status === 401) setTimeout(leave);
   if (!baseUrl && response.status === 423) shutPhoneCache();
   if (!baseUrl && response.status === 200) openPhoneCache(request);
-  return { status: response.status, body: answer };
+  // gateway: the address answered and its P9 did not (Tailscale's proxy, with no words of P9's own), unlike the 503 above.
+  const gateway = [502, 503, 504].includes(response.status) && typeof answer?.error !== 'string';
+  return { status: response.status, body: answer, ...(gateway && { gateway }) };
 }
 
 // The plan windows for a phone's card: the read its Usage tab makes, in the place of the desktop bridge's usage().

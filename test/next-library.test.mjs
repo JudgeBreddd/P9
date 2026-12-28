@@ -264,7 +264,7 @@ test('/next Library: a machine that is away says so, and the others work', { tim
   peer.down = true;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is looked at again, so Rig is asked at once
   await lib.locator('[data-slot="library-say"]').getByText('Connecting to Rig…', { exact: true }).waitFor();
-  assert.equal(await lib.getByText(/can't be reached/).count(), 0, 'not said before its 10 s');
+  assert.equal(await lib.getByText(/can't be reached/).count(), 0, 'not said before its 30 s');
   await lib.locator('[data-slot="library-say"]').getByText(/Rig can't be reached/).waitFor({ timeout: 60000 }); await shot('away');
   assert.equal(await page.getByRole('button', { name: 'Edit: Water timer', exact: true }).isDisabled(), false);
   if (await row('Feed').count()) assert.equal(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).isDisabled(), true, 'a row of a machine that is away can be changed');
@@ -281,7 +281,7 @@ test('/next machine menu: a linked machine that does not answer is Connecting…
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await rig.filter({ hasText: 'Connecting…' }).waitFor();
   assert.equal(await rig.getAttribute('aria-disabled'), 'true');
-  await rig.filter({ hasText: 'Offline' }).waitFor({ timeout: 40000 });
+  await rig.filter({ hasText: 'Offline' }).waitFor({ timeout: 60000 });
   assert.equal(await rig.getAttribute('aria-disabled'), 'true');
   assert.deepEqual(errors, []);
 });

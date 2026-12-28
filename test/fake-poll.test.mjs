@@ -19,7 +19,7 @@ test('a stand-in bridge that leaves the live poll open does not say P9 is gone, 
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 });
   await page.waitForFunction(() => window.polls === 1);
-  for (let i = 0; i < 9; i++) { await page.clock.runFor(5000); assert.equal(await page.getByText('Cannot reach P9').count(), 0, `${(i + 1) * 5} s in`); }
+  for (let i = 0; i < 9; i++) { await page.clock.runFor(5000); assert.equal(await page.getByText(/Reconnecting|isn't answering/).count(), 0, `${(i + 1) * 5} s in`); }
   assert.equal(await page.evaluate(() => window.polls), 1, 'the open poll was taken up again, not asked anew');
   await page.evaluate(e => window.push([e]), ev(9, A, 'update', { ...HISTORY.find(e => e.cursor === 7).data, content: { type: 'text', text: ' Late words.' } }));
   await page.clock.runFor(2000);
@@ -50,7 +50,7 @@ test('the same for a stand-in that replaces fetch, as a phone\'s page is tested'
   await page.goto(`http://127.0.0.1:${server.address().port}/next/#chat=${A}`);
   await page.getByText('Live commit is 4b33af2a.').waitFor({ timeout: 15000 });
   await page.waitForFunction(() => window.polls === 1);
-  for (let i = 0; i < 9; i++) { await page.clock.runFor(5000); assert.equal(await page.getByText('Cannot reach P9').count(), 0, `${(i + 1) * 5} s in`); }
+  for (let i = 0; i < 9; i++) { await page.clock.runFor(5000); assert.equal(await page.getByText(/Reconnecting|isn't answering/).count(), 0, `${(i + 1) * 5} s in`); }
   assert.equal(await page.evaluate(() => window.polls), 1, 'the open poll was taken up again, not asked anew');
   await page.evaluate(e => window.push([e]), ev(9, A, 'update', { ...HISTORY.find(e => e.cursor === 7).data, content: { type: 'text', text: ' Late words.' } }));
   await page.clock.runFor(2000);

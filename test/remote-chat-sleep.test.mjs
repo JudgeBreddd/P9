@@ -28,7 +28,7 @@ async function waitTurn(instance, chatId, expectedText) {
   throw new Error('timed out waiting for daemon reply: ' + expectedText);
 }
 
-test('remote chat survives a dropped-then-restored tunnel without switching modes', { skip, timeout: 120000 }, async (t) => {
+test('remote chat survives a dropped-then-restored tunnel without switching modes', { skip, timeout: 180000 }, async (t) => {
   const fake = path.join(root, 'test/fake-acp-agent.mjs');
   const local = await daemon(t);
   const remote = await daemon(t, undefined, false, async () => ({ args: ['--acp-override', fake] }));
@@ -103,18 +103,20 @@ test('remote chat survives a dropped-then-restored tunnel without switching mode
   assert.ok(tunnelEntry?.pid, 'found active fake-ssh tunnel pid');
   try { process.kill(tunnelEntry.pid, 'SIGTERM'); } catch {}
 
-  // Open the stopped chat while the tunnel is down: the window says it cannot reach the remote instead of loading forever
+  // Open the stopped chat while the tunnel is down: the window says it is reconnecting instead of loading forever
   // (the live poll and the chat's read both fail; which one's words show is the dock's choice, each read's own words are
   // next-live's "a chat's read that fails says why").
   await row('Stopped chat').click({ timeout: 10000 });
-  await dock.getByText('Cannot reach test-host. Retrying…', { exact: true }).waitFor({ timeout: 15000 });
+  await dock.getByText('Reconnecting…', { exact: true }).waitFor({ timeout: 45000 });
 
   // Deliver a new reply to the open chat on the remote while the tunnel is still down.
   assert.equal((await call(remote, `/chat/${chatOpen}/prompt`, 'POST', { text: 'after sleep' })).status, 202);
   await waitTurn(remote, chatOpen, 'after sleep');
 
   // Restore the tunnel: both chats recover on their retry timers without switching modes or reloading.
+  // The desktop tries a dropped tunnel again after 1 s, then twice as long each time, up to 30 s: a message sent before that try is refused.
   await unlink(downMarker);
+  await dock.getByText('Reconnecting…', { exact: true }).waitFor({ state: 'hidden', timeout: 45000 });
   await page.locator('[data-msg]').getByText('echo:stub message', { exact: true }).waitFor({ timeout: 30000 });
   await answered('stopped chat back');
   await row('Open chat').click({ timeout: 10000 });

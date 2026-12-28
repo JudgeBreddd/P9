@@ -1,5 +1,6 @@
-// Coming back to /next (live-store.mjs): the last screen stays with no message while P9 is asked again, and "Cannot reach
-// P9" shows only once it has not answered for 10 s with the page on screen. A refusal shows at once.
+// Coming back to /next (live-store.mjs): the last screen stays with no message while P9 is asked again. After 30 s with the
+// page on screen and no answer it says "Reconnecting…", or "P9 isn't answering" (with a notice) when something shows that it
+// is P9 and not this device's network. A refusal shows at once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
@@ -9,8 +10,25 @@ import { openPhoneCache, readPhoneCache } from '../apps/web/src/next/phone-cache
 import { phoneChat, phoneRequest } from '../apps/web/src/next/phone-chat.mjs';
 import { both, phoneWithChat } from './next-phone-shared.mjs';
 
-const CANT = 'Cannot reach P9. Retrying…', DOWN = { status: 503, body: { error: 'daemon-unavailable' } };
+const AGAIN = 'Reconnecting…', GONE = "P9 isn't answering. Retrying…", DOWN = { status: 503, body: { error: 'daemon-unavailable' } };
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
+
+// Mocked time, moved on by the function it returns. Not node's own mock: there the store's save timer stopped firing once
+// two of its timers were due at the same moment.
+function clock(put) {
+  let now = Date.now(), n = 0; const due = new Map(), Real = Date;
+  const set = (every) => (fn, ms = 0, ...args) => { const id = { n: ++n, unref: () => id, ref: () => id }; due.set(id, { at: now + Math.max(ms, 1), ms: Math.max(ms, 1), every, fn: () => fn(...args) }); return id; }, clear = (id) => { due.delete(id); };
+  put('setTimeout', set(false)); put('setInterval', set(true)); put('clearTimeout', clear); put('clearInterval', clear);
+  put('Date', class extends Real { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } });
+  return (ms) => {
+    for (const end = now + ms; ;) {
+      const [id, d] = [...due].filter(([, d]) => d.at <= end).sort((a, b) => a[1].at - b[1].at || a[0].n - b[0].n)[0] ?? [];
+      if (!d) { now = end; return; }
+      now = d.at; if (d.every) d.at += d.ms; else due.delete(id);
+      d.fn();
+    }
+  };
+}
 
 // A store on a page that can be hidden, on mocked time, and a P9 whose mode is 'up', 'down' (every call fails at once),
 // 'hang' (no call is answered) or an answer every call gets. saved: the phone's saved list.
@@ -21,7 +39,7 @@ async function page(t, { mode = 'up', saved = null, act = () => undefined, over 
   const win = new EventTarget(); for (const k of ['addEventListener', 'removeEventListener', 'dispatchEvent']) put(k, win[k].bind(win));
   const kept = new Map(saved ? [['p9-phone-cache-v1', JSON.stringify(saved)]] : []);
   put('localStorage', { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: k => kept.delete(k) });
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const time = clock(put);
   const p = { mode, doc, calls: [], notices: [], list: LIST.map(c => ({ ...c })), history: [...HISTORY], queued: [] };
   const waiting = new Set();
   const answer = async (action, body) => {
@@ -51,11 +69,11 @@ async function page(t, { mode = 'up', saved = null, act = () => undefined, over 
   Object.assign(p, {
     store, live: () => store.getState().live, chat: (id = A) => store.getState().chats.find(c => c.id === id),
     // Time goes by in steps, so each answer is in before the next timer.
-    pass: async ms => { for (let at = 0; at < ms; at += 100) { t.mock.timers.tick(100); await settle(); } },
+    tick: time, pass: async ms => { for (let at = 0; at < ms; at += 100) { time(100); await settle(); } },
     cut: async () => { for (const done of [...waiting]) done(); await settle(); }, // every open poll ends
     show: async on => { doc.hidden = !on; doc.dispatchEvent(new Event('visibilitychange')); await settle(); },
     polls: () => p.calls.filter(([a, b]) => a === 'events' && !b.only).length,
-    lost: () => p.notices.filter(n => n.startsWith('P9 stopped answering')).length,
+    lost: () => p.notices.filter(n => n.startsWith("P9 isn't answering")).length,
     push: async (...e) => { p.history.push(...e); p.queued.push(...e); await p.cut(); },
   });
   await settle();
@@ -82,50 +100,105 @@ test('reconnect: a poll that fails as the page comes back, then answers, shows n
   assert.deepEqual(p.chat().messages.map(m => m.text), drawn.map(m => m.text), 'the chat stays drawn');
 });
 
-for (const [how, mode] of [['fails', 'down'], ['hangs', 'hang']]) test(`reconnect: with P9 down (a call ${how}) the line, Chat offline and one notice come after 10 s on screen, and go on the first good answer`, async (t) => {
+for (const [how, mode] of [['fails', 'down'], ['hangs', 'hang']]) test(`reconnect: with no answer (a call ${how}) the line says Reconnecting… after 30 s on screen and what to check after 2 minutes, goes on the first good answer, and no notice is given`, async (t) => {
   const p = await page(t);
   await p.pass(500);
   p.mode = mode; await p.cut(); await p.show(false); await p.show(true);
   await p.pass(9500);
-  assert.deepEqual([p.live().error, p.live().lost, p.live().offline, p.lost()], [null, false, how === 'fails', 0], 'nothing said before 10 s');
   if (how === 'fails') assert.ok(p.polls() >= 9, 'asked about every second: ' + p.polls());
+  const polls = p.polls(); await p.pass(20000);
+  assert.ok(p.polls() - polls <= 12, 'then every 2 s: ' + (p.polls() - polls));
+  assert.deepEqual([p.live().error, p.live().slow, p.live().offline], [null, false, true], 'nothing said before 30 s');
   await p.pass(1000);
-  assert.deepEqual([p.live().error, p.live().lost, p.live().offline, p.lost()], [CANT, true, true, 1], 'said after 10 s');
-  const polls = p.polls(); await p.pass(10000);
-  assert.ok(p.polls() - polls <= 6, 'then every 2 s: ' + (p.polls() - polls));
-  assert.equal(p.lost(), 1, 'one notice');
+  assert.deepEqual([p.live().error, p.live().slow, p.live().lost, p.live().offline], [AGAIN, true, false, true], 'said after 30 s');
+  await p.pass(89000);
+  assert.equal(p.live().error, AGAIN);
+  await p.pass(1000);
+  assert.equal(p.live().error, "Reconnecting… Check this computer's connection. P9 may also be off.");
   p.mode = 'up'; await p.pass(21000);
-  assert.deepEqual([p.live().error, p.live().lost, p.live().offline], [null, false, false], 'back');
-  assert.equal(p.notices.at(-1), 'P9 is answering again.');
+  assert.deepEqual([p.live().error, p.live().slow, p.live().offline], [null, false, false], 'back');
+  assert.deepEqual(p.notices, [], 'no notice, going or coming back');
 });
 
-test('reconnect: a long poll P9 holds for its 8 s is no silence, one never answered shows the line 10 s after that', async (t) => {
+test('reconnect: the address answering 502, 503 or 504 without P9 is P9 down: said after 30 s, one notice, one when back', async (t) => {
+  for (const status of [502, 503, 504]) await t.test(String(status), async (t) => {
+    const p = await page(t); await p.pass(500);
+    p.mode = await phoneRequest('GET', '/chat', undefined, { fetch: async () => new Response('<html>Bad Gateway</html>', { status }) });
+    assert.deepEqual([p.mode.status, p.mode.gateway], [status, true]);
+    await p.show(false); await p.show(true); await p.pass(29000);
+    assert.deepEqual([p.live().error, p.live().lost, p.notices], [null, false, []], 'nothing before 30 s');
+    await p.pass(1500);
+    assert.deepEqual([p.live().error, p.live().lost, p.live().slow, p.lost()], [GONE, true, false, 1]);
+    await p.pass(180000);
+    assert.deepEqual([p.live().error, p.lost()], [GONE, 1], 'one notice, however long');
+    p.mode = 'up'; await p.pass(3000);
+    assert.deepEqual([p.live().error, p.live().lost, p.notices.length, p.notices.at(-1)], [null, false, 2, 'P9 is answering again.']);
+  });
+});
+
+test('reconnect: P9\'s own 503 and a request that failed are not taken for a proxy\'s answer', async (t) => {
+  const asked = (fetch) => phoneRequest('GET', '/chat', undefined, { fetch });
+  const own = await asked(async () => Response.json({ error: 'shutting-down' }, { status: 503 }));
+  assert.deepEqual(own, { status: 503, body: { error: 'shutting-down' } });
+  assert.deepEqual(await asked(async () => { throw new TypeError('Failed to fetch'); }), DOWN);
+  assert.equal((await asked(async () => new Response('', { status: 500 }))).gateway, undefined);
+  const p = await page(t); await p.pass(500);
+  p.mode = own; await p.show(false); await p.show(true); await p.pass(29000);
+  assert.equal(p.live().error, null);
+  await p.pass(1500);
+  assert.deepEqual([p.live().error, p.live().lost, p.notices], ['Cannot load chats (shutting-down). Retrying…', true, []], 'P9\'s own words, and it is not said to be gone');
+});
+
+test('reconnect: a proxy\'s answer from before the network went is no sign that P9 is down', async (t) => {
+  const p = await page(t); await p.pass(500);
+  p.mode = { status: 502, body: {}, gateway: true }; await p.show(false); await p.show(true); await p.pass(15000);
+  p.mode = 'down'; await p.pass(60000);
+  assert.deepEqual([p.live().error, p.live().lost, p.notices], [AGAIN, false, []]);
+});
+
+test('reconnect: on the desktop its own computer\'s P9 not answering is said to be down after 30 s; one over SSH is Reconnecting…', async (t) => {
+  for (const host of [undefined, 'cedar']) await t.test(host ? 'over SSH' : 'this computer', async (t) => {
+    const p = await page(t, { over: (answer) => { globalThis.window = { p9: { chat: answer } }; t.after(() => { delete globalThis.window; }); return answer; } });
+    await p.pass(500);
+    p.mode = { status: 503, body: { error: 'daemon-unavailable', ...(host && { host }) } }; await p.show(false); await p.show(true);
+    await p.pass(29000);
+    assert.deepEqual([p.live().error, p.notices], [null, []]);
+    await p.pass(1500);
+    assert.deepEqual([p.live().error, p.live().lost, p.lost()], host ? [AGAIN, false, 0] : [GONE, true, 1]);
+    p.mode = 'up'; await p.pass(3000);
+    assert.deepEqual([p.live().error, p.notices.length], [null, host ? 0 : 2]);
+  });
+});
+
+test('reconnect: a long poll P9 holds for its 8 s is no silence, one never answered shows the line 30 s after that', async (t) => {
   const p = await page(t);
   await p.pass(30000);
   assert.deepEqual([p.live().error, p.live().offline, p.lost()], [null, false, 0]);
   await p.cut(); p.mode = 'hang'; await p.cut(); // the next poll is out, and nothing comes
-  await p.pass(17000);
+  await p.pass(37000);
   assert.equal(p.live().error, null, 'its 8 s do not count');
   await p.pass(1500);
-  assert.equal(p.live().error, CANT);
+  assert.equal(p.live().error, AGAIN);
 });
 
-test('reconnect: an hour hidden with P9 down says nothing, and the 10 s start at the return', async (t) => {
+test('reconnect: an hour hidden with P9 down says nothing, and the 30 s start at the return', async (t) => {
   const p = await page(t);
   await p.pass(500);
   await p.show(false); p.mode = 'down'; await p.cut();
-  for (let i = 0; i < 360; i++) { t.mock.timers.tick(10000); await settle(); }
+  for (let i = 0; i < 360; i++) { p.tick(10000); await settle(); }
   assert.deepEqual([p.live().error, p.lost()], [null, 0], 'hidden time does not count');
   await p.show(true);
-  await p.pass(9500);
+  await p.pass(29500);
   assert.deepEqual([p.live().error, p.lost()], [null, 0]);
   await p.pass(1000);
-  assert.deepEqual([p.live().error, p.lost()], [CANT, 1]);
-  // Hidden and shown again: ten more seconds, and no second notice.
+  assert.deepEqual([p.live().error, p.lost()], [AGAIN, 0]);
+  // Hidden and shown again: thirty more seconds.
   await p.show(false); await p.show(true);
   assert.equal(p.live().error, null, 'the count starts again');
-  await p.pass(10500);
-  assert.deepEqual([p.live().error, p.lost()], [CANT, 1]);
+  await p.pass(29000);
+  assert.equal(p.live().error, null);
+  await p.pass(1500);
+  assert.deepEqual([p.live().error, p.lost()], [AGAIN, 0]);
 });
 
 test('reconnect: a return in the wait after a failure, and back online, ask P9 at once', async (t) => {
@@ -162,13 +235,13 @@ test('reconnect: a cold reopen shows the saved list and chat, answers nothing sa
   assert.ok(!p.chat().messages.some(m => m.ask), 'the saved approval is gone');
 });
 
-test('reconnect: a cold open with nothing saved is still loading for 10 s, then says so; a first read that hangs too', async (t) => {
+test('reconnect: a cold open with nothing saved is still loading for 30 s, then says so; a first read that hangs too', async (t) => {
   for (const mode of ['down', 'hang']) await t.test(mode, async (t) => {
     const p = await page(t, { mode, saved: undefined });
-    await p.pass(9500);
+    await p.pass(29500);
     assert.deepEqual([p.live().ready, p.live().saved, p.live().error], [false, false, null]);
     await p.pass(1000);
-    assert.equal(p.live().error, CANT);
+    assert.equal(p.live().error, AGAIN);
     p.mode = 'up'; await p.show(false); await p.show(true); await p.pass(200);
     assert.deepEqual([p.live().ready, p.live().error], [true, null], 'the return asks again, also past a read never answered');
   });
@@ -191,7 +264,7 @@ test('reconnect: signed out, not allowed, locked and out of date show at once', 
   });
 });
 
-test('reconnect: a send that fails in the 10 s says so at once, and its words go back', async (t) => {
+test('reconnect: a send that fails in the 30 s says so at once, and its words go back', async (t) => {
   const p = await page(t), back = []; await p.pass(500);
   p.store.setComposer?.({ restore: (...a) => back.push(a) });
   p.mode = 'down'; await p.show(false); await p.show(true); await p.pass(200);
@@ -201,14 +274,14 @@ test('reconnect: a send that fails in the 10 s says so at once, and its words go
   assert.ok(p.chat().sendError, 'the send says it failed: ' + p.chat().sendError);
 });
 
-test('reconnect: an opened chat\'s own read that fails says so after 10 s, and is asked at once on a return', async (t) => {
+test('reconnect: an opened chat\'s own read that fails says so after 30 s, and is asked at once on a return', async (t) => {
   let refuse = true;
   const p = await page(t, { act: (a, b) => refuse && a === 'events' && b.only?.[0] === B ? DOWN : undefined });
   await p.pass(500);
-  p.store.selectChat(B); await p.pass(9000);
+  p.store.selectChat(B); await p.pass(29000);
   assert.deepEqual([p.chat(B).loading, p.chat(B).loadError], [true, null]);
   await p.pass(1500);
-  assert.equal(p.chat(B).loadError, CANT);
+  assert.equal(p.chat(B).loadError, AGAIN);
   refuse = false; await p.show(false); await p.show(true);
   assert.deepEqual([p.chat(B).loading, p.chat(B).loadError], [false, null]);
 });
@@ -322,27 +395,32 @@ test('reconnect: the saved name follows a rename and a move, and goes with the p
 
 // The page a phone draws, on a real daemon. P9 down: every call to it from the page fails.
 const PHONE = { colorScheme: 'dark' };
-const cutOff = async (page) => { const on = (u) => /^\/(chat|asks|projects|machine)/.test(u.pathname), end = (r) => r.abort().catch(() => {}); await page.route(on, end); return () => page.unroute(on, end); };
+const cutOff = async (page, how = (r) => r.abort()) => { const on = (u) => /^\/(chat|asks|projects|machine)/.test(u.pathname), end = (r) => how(r).catch(() => {}); await page.route(on, end); return () => page.unroute(on, end); };
 const turn = (page, hidden) => page.evaluate((hidden) => { Object.defineProperty(document, 'hidden', { value: hidden, configurable: true }); Object.defineProperty(document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
 
-test('a phone\'s /next back from another app keeps its screen: nothing said at 1 s with P9 down, the line at 12 s, and gone when P9 answers', { timeout: 120000 }, async (t) => {
-  const { page, errors } = await phoneWithChat(t, 'next-back', PHONE);
-  const line = page.locator('[data-slot="live-status"]'), last = page.getByText('echo:hello from the desk', { exact: true });
-  await line.waitFor({ state: 'detached', timeout: 20000 });
+// Time on the page's own clock, a second at a time, so each answer is in before the next timer.
+const go = async (page, seconds) => { for (let i = 0; i < seconds; i++) { await page.clock.runFor(1000); await page.waitForTimeout(40); } };
+
+for (const down of [false, true]) test(`a phone's /next back from another app keeps its screen for 30 s, then says ${down ? "P9 isn't answering, with one notice, when its address answers without it" : 'Reconnecting…, with no notice, when nothing answers'}`, { timeout: 120000 }, async (t) => {
+  const { page, errors } = await phoneWithChat(t, down ? 'next-down' : 'next-back', PHONE);
+  await page.clock.install(); await page.reload();
+  const line = page.locator('[data-slot="live-status"]'), last = page.getByText('echo:hello from the desk', { exact: true }), toast = page.locator('[data-slot="toast"]');
+  await last.waitFor({ timeout: 30000 }); await line.waitFor({ state: 'detached', timeout: 20000 });
   await turn(page, true);
-  const up = await cutOff(page);
+  const up = await cutOff(page, down ? (r) => r.fulfill({ status: 502, contentType: 'text/html', body: 'Bad Gateway' }) : undefined);
   await turn(page, false);
-  const back = Date.now();
-  await page.waitForTimeout(1000);
-  await both(page, 'reconnect-1s');
-  assert.equal(await line.count(), 0, 'nothing is said a second after coming back');
-  await line.getByText('Cannot reach P9. Retrying…').waitFor({ timeout: 20000 });
-  assert.ok(Date.now() - back >= 9000, 'not before its 10 s: ' + (Date.now() - back));
-  await page.waitForTimeout(Math.max(0, back + 12000 - Date.now()));
-  await both(page, 'reconnect-12s');
+  await go(page, 20);
+  if (!down) await both(page, 'reconnect-20s');
+  assert.deepEqual([await line.count(), await toast.count()], [0, 0], 'nothing is said 20 s after coming back');
+  await go(page, 12);
+  await line.getByText(down ? /^P9 isn't answering on \S+\. Retrying…$/ : /^Reconnecting…$/).waitFor({ timeout: 5000 });
+  if (down) await toast.getByText(/isn't answering\. This window keeps trying/).waitFor({ timeout: 5000 });
+  await both(page, down ? 'p9-down-32s' : 'no-network-32s');
+  assert.equal(await toast.count(), down ? 1 : 0);
   assert.ok(await last.isVisible(), 'the chat stays drawn');
-  await up();
+  await up(); await go(page, 3);
   await line.waitFor({ state: 'detached', timeout: 10000 });
+  if (down) await toast.getByText(/is answering again\.$/).waitFor({ timeout: 5000 }); else assert.equal(await toast.count(), 0);
   assert.deepEqual(errors, []);
 });
 

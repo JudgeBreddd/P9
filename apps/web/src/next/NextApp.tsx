@@ -1189,8 +1189,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // Live: false until the daemon's first chat list is in, so an empty list is not drawn as "no chats".
   const liveReady = (snap as { live?: { ready?: boolean } }).live?.ready ?? true
   // Live: the daemon itself not reached (a refused New chat also fills liveError, and is not offline): offline at once, lost
-  // once the user is told so. saved: the phone's saved list and chat are drawn, the first list is not in yet.
-  const { offline: liveOffline = false, lost: liveLost = false, saved: liveSaved = false } = (snap as { live?: { offline?: boolean; lost?: boolean; saved?: boolean } }).live ?? {}
+  // once the user is told P9 is down or refuses, slow once told it is being reached again. saved: the phone's saved list and chat are drawn, the first list is not in yet.
+  const { offline: liveOffline = false, lost: liveLost = false, slow: liveSlow = false, saved: liveSaved = false } = (snap as { live?: { offline?: boolean; lost?: boolean; slow?: boolean; saved?: boolean } }).live ?? {}
   const listShown = liveReady || liveSaved
   // The phone's own connection gone (navigator.onLine), and P9 near its memory cap: each a banner under the top bar while it
   // lasts, as on the old phone page (#stale, #memory). Offline, New chat waits too.
@@ -2845,7 +2845,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The status bar's line: under the window on a desktop, at the foot of the Chats drawer on a phone.
   const statusLine = (
     <>
-      <span data-slot="chat-feed">{!isLive ? "Sample data" : liveLost ? "Chat offline" : liveReady ? "Chat live" : "Connecting…"}</span>
+      <span data-slot="chat-feed">{!isLive ? "Sample data" : liveLost ? "Chat offline" : liveSlow ? "Reconnecting…" : liveReady ? "Chat live" : "Connecting…"}</span>
       <span data-slot="run-count">{chats.filter((c) => c.running ?? c.state === "running").length} running</span>
       <span className="flex-1" />
       {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
