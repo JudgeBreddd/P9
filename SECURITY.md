@@ -1986,7 +1986,8 @@ before P9 (§ Earlier chats, "Learning from them"). It needs the notes
   loses the link to the chat it came from. The notes it was read from stay as they are; P9 marks the idea as moved, so
   neither they nor a fork's notes bring it back. Words of yours newer than the ones you moved, edited or deleted are a new idea in that
   chat's own project, also when its notes got them only afterwards, unless they only repeat what the idea says or said before. For that P9
-  keeps the earlier words of an idea you edited or deleted, never shown, until the idea moves or its project is deleted. After such an edit both ideas are listed, and a decision on
+  keeps the earlier words of an idea you edited or deleted in its database, hidden, also of one you typed by hand. Those of an edited idea go when it
+  moves. Those of a deleted idea stay until its project is deleted; outside a project they have no end. After such an edit both ideas are listed, and a decision on
   the topic takes only the newer one off the list. The mark knows a moved idea by its topic, and by its first and its latest words in the notes. Three
   limits: a fork of a fork can bring the idea back once the chat in the middle is deleted; so can a chat whose old project was
   deleted, under another topic, as the words went with the project; and what an agent writes in a fork under the moved idea's topic stays hidden, even in quite other words.
