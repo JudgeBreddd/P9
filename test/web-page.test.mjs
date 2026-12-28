@@ -45,7 +45,7 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
   t.after(async () => { await Promise.race([app.close(), new Promise((r) => setTimeout(r, 15000))]); proc.kill(); await rm(dir, { recursive: true, force: true }); });
   const page = await app.firstWindow(), ready = () => page.getByRole('button', { name: 'Settings', exact: true }).first().waitFor({ timeout: 30000 });
   // Every connection to anything but the stand-in address is named in the failure.
-  const onlyPublic = async () => { const { went, strays, own } = await app.evaluate(() => webTest); assert.ok(went.length); assert.deepEqual(strays, [], `connected to more than the public address: ${strays.join(', ')}; names of Chromium's own looked up: ${own.join(', ')}`); };
+  const onlyPublic = async () => { const { went, strays, own } = await app.evaluate(() => webTest); assert.ok(went.length); assert.deepEqual(own.filter((h) => !net.isIP(h)), [], 'names looked up that no page asked for'); assert.deepEqual(strays, [], `connected to more than the public address: ${strays.join(', ')}; names of Chromium's own looked up: ${own.join(', ')}`); };
   await ready();
   await app.evaluate(({ app }, port) => {
     const dns = process.getBuiltinModule('node:dns'), net = process.getBuiltinModule('node:net'), { lookup } = dns, { connect } = net, PUBLIC = '93.184.216.34';
@@ -53,8 +53,6 @@ test('a hostile web page stays in its box: no P9, no home network, no permission
     globalThis.webTest = { names, looked: [], own: [], went: [], strays: [], perms: [] }; const from = {}; // from: the names each address was looked up by
     dns.lookup = (host, options, done) => {
       if (!/\.(example\.com|test)$/.test(host)) { webTest.own.push(host);
-        // Chromium's own download of a spelling list, or so it seems: this one name is never found here.
-        if (host === 'redirector.gvt1.com') return done(new Error('ENOTFOUND'), []);
         return lookup(host, options, (error, found, ...more) => { for (const a of [found].flat()) if (a) (from[a.address ?? a] ??= new Set()).add(host); done(error, found, ...more); }); }
       webTest.looked.push(host);
       const list = (names[host] ?? []).map((address) => { (from[address] ??= new Set()).add(host); return { address, family: 4 }; }); if (host === 'flip.example.com') names[host] = ['127.0.0.1'];
