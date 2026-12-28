@@ -373,6 +373,57 @@ test('Words said just before a move, an edit or a delete, and noted after it, ar
   memory.take(A, P, ideas(noted)); assert.deepEqual([held(memory, P), held(memory, Q)], [[newer + '|'], ['a loud alarm|']]);
 });
 
+test('The same words said again before a delete or an edit bring nothing back, in the same chat or another; said again after it they do', () => {
+  const again = 'put a frost alarm on the list please', day2 = 'Frost (2026-01-06): "a frost alarm"', first = 'Frost (2026-01-05): "a frost alarm"';
+  for (const chat of [A, B]) for (const [words, left] of [[null, []], ['a loud alarm', ['a loud alarm|']]]) {
+    const { memory, clock, say } = setup(), label = `${chat[0]} ${words}`;
+    say(A, 'a frost alarm'); memory.take(A, P, ideas(first)); clock.at += DAY; say(chat, again); clock.at += 1000;
+    memory.setLine(memory.list(P, 'idea')[0].id, words); clock.at += 1000;
+    // Also when the chat's own line was worded anew in between, which leaves its old words nowhere else.
+    for (const line of [day2, 'Frost: tell me when it freezes', day2]) { memory.take(A, P, ideas(chat === A ? line : line.replace(day2, first))); memory.take(chat, P, ideas(line)); assert.deepEqual(held(memory, P), left, label + line); clock.at += 1000; }
+    clock.at += DAY; say(chat, 'a frost alarm'); memory.take(chat, P, ideas('Frost (2026-01-07): "a frost alarm"')); assert.deepEqual(held(memory, P), ['a frost alarm|'], label);
+  }
+  // Their own edited words, said and then deleted before the notes had them; and in the old project, once moved and deleted.
+  for (const to of [undefined, Q]) {
+    const { memory, clock, say } = setup(), idea = () => [...memory.list(P, 'idea'), ...memory.list(Q, 'idea')][0].id;
+    say(A, 'a frost alarm'); memory.take(A, P, ideas(first)); clock.at += DAY; memory.setLine(idea(), 'a loud alarm'); clock.at += 1000; say(A, 'a loud alarm'); clock.at += 1000;
+    if (to) { memory.setLine(idea(), 'a loud alarm', to); clock.at += 1000; }
+    memory.setLine(idea(), null); clock.at += 1000;
+    memory.take(A, P, ideas('Frost: "a loud alarm"')); assert.deepEqual([held(memory, P), held(memory, Q)], [[], []], String(to));
+  }
+});
+
+test('When the chat with the newer words goes to another project, the idea deleted or edited before stays as the user left it', () => {
+  const newer = 'a frost alarm that also texts Sara';
+  for (const chat of [A, B]) for (const [changes, left] of [[[null], []], [['a loud alarm'], ['a loud alarm|']], [['a loud alarm', null], []]]) {
+    const { memory, clock, say } = setup(), label = `${chat[0]} ${changes}`;
+    say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); clock.at += DAY; say(chat, newer);
+    for (const words of changes) { clock.at += 1000; memory.setLine(memory.list(P, 'idea')[0].id, words); }
+    clock.at += 1000; memory.take(chat, P, ideas(`Frost: "${newer}"`)); assert.deepEqual(held(memory, P), [...left, newer + '|'].sort((a, b) => (a < b ? -1 : 1)), label);
+    clock.at += 1000; memory.move(chat, Q); assert.deepEqual([held(memory, P), held(memory, Q)], [left, [newer + '|']], label);
+  }
+});
+
+test('Newer words count from when the changed ones were said, not from when a chat noted them', () => {
+  const newer = 'a frost alarm that also texts Sara', noted = `Frost (2026-01-06): "${newer}"`;
+  // Noted late: the newer words were said before the notes had the first ones.
+  for (const change of [[null], ['a frost alarm', Q]]) {
+    const { memory, clock, say } = setup();
+    say(A, 'a frost alarm'); clock.at += DAY; say(A, newer); clock.at += 1000; memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); clock.at += 1000;
+    memory.setLine(memory.list(P, 'idea')[0].id, ...change); clock.at += 1000; memory.take(A, P, ideas(noted)); assert.deepEqual(held(memory, P), [newer + '|'], JSON.stringify(change));
+  }
+  // A second chat that held only a reading of the idea, noted after the newer words were said there.
+  const { memory, clock, say } = setup();
+  say(A, 'a frost alarm'); memory.take(A, P, ideas('Frost (2026-01-05): "a frost alarm"')); clock.at += DAY; say(B, newer); clock.at += 1000; memory.take(B, P, ideas('Frost: tell me when it freezes'));
+  clock.at += 1000; memory.setLine(memory.list(P, 'idea')[0].id, 'a frost alarm', Q); clock.at += 1000;
+  memory.take(B, P, ideas(noted)); assert.deepEqual([held(memory, P), held(memory, Q)], [[newer + '|'], ['a frost alarm|']]);
+});
+
+test('The words of a moved idea said again after the move are a new idea in the chat’s own project', () => {
+  const { memory, clock, say, both } = moved();
+  clock.at += 2 * DAY; say(A, 'a frost alarm'); clock.at += 1000; memory.take(A, P, ideas('Frost: "a frost alarm"')); assert.deepEqual(both(), [['a frost alarm|'], ['a frost alarm|']]);
+});
+
 test('A moved idea reworded in the notes stays out when its first or its latest words come under another topic', () => {
   const { memory, both } = moved(), there = [[], ['a frost alarm|']];
   for (const line of ['Frost: tell me when it freezes', 'Frost: a text when it freezes', 'Cold nights (2026-01-05): "a frost alarm"', 'Winter: a text when it freezes']) { memory.take(A, P, ideas(line)); assert.deepEqual(both(), there, line); }
