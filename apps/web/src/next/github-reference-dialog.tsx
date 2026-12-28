@@ -228,8 +228,8 @@ function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Com
       {c.path && <span className="truncate font-mono">{c.path}</span>}
       <span className="ml-auto flex items-center gap-1">{findings && <Button type="button" variant="ghost" size="xs" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}{end}</span>
     </p>
-    <div data-pr-text="comments" data-pr-id={c.id} className="contents">{raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <GithubMarkdown Markdown={Markdown} text={c.body} />) : <>
-      <GithubMarkdown Markdown={Markdown} text={c.body.split(/\n\s*\n/)[0]} />
+    <div data-pr-text="comments" data-pr-id={c.id} className="contents">{raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <Markdown text={c.body} github />) : <>
+      <Markdown text={c.body.split(/\n\s*\n/)[0]} github />
       <ul aria-label="Review findings" className="@container flex flex-col">{findings.map((f) => {
         const done = settled(f, said) ?? "open"
         return <li key={f.n} className="flex items-baseline gap-2 border-t border-border/60 py-1.5 @max-2xl:grid @max-2xl:grid-cols-[1.25rem_minmax(0,1fr)_auto] @max-2xl:gap-y-0.5">
@@ -300,9 +300,17 @@ function GithubMarkdown({ text, Markdown }: { text: string; Markdown: MarkdownVi
   const colours = React.useSyncExternalStore(onCodeColours, codeColoursVersion)
   const render = React.useMemo(() => githubMarkdown(text), [text])
   const html = React.useMemo(() => render?.(), [render, colours])
-  const markup = React.useMemo(() => html === undefined ? null : { __html: html }, [html])
-  if (markup === null) return <Markdown text={text} github />
-  return <div data-md className="wrap-anywhere [&_summary]:cursor-pointer" dangerouslySetInnerHTML={markup} />
+  const surface = React.useRef<HTMLDivElement>(null)
+  const previous = React.useRef<typeof render>(null)
+  React.useLayoutEffect(() => {
+    const root = surface.current
+    if (!root || html === undefined) return
+    const opened = previous.current === render ? Array.from(root.querySelectorAll("details"), section => section.open) : []
+    root.innerHTML = html
+    root.querySelectorAll("details").forEach((section, index) => { if (opened[index] !== undefined) section.open = opened[index] })
+    previous.current = render
+  }, [html, render])
+  return html === undefined ? <Markdown text={text} github /> : <div ref={surface} data-md className="wrap-anywhere [&_summary]:cursor-pointer" />
 }
 
 export type MarkdownView = React.ComponentType<{ text: string; github?: boolean }>
