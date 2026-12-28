@@ -44,7 +44,7 @@ test('#646: a save stops the running chats idle past the set minutes, quietly, w
   const sp = await agent(t, instance, { mode: 'Auto' }), sLead = sp.conversation, sWorker = (await sp.tool('open_chat', { text: 'hello', item: 'S1', done_means: 'x', checks: ['Tests pass'] })).chat;
   assert.ok(sWorker, 'no sprint worker');
   for (const id of [sLead, sWorker]) { for (let i = 0; i < 300 && !(await has(id, 'turn-end')); i += 1) await pause(100); assert.ok(await has(id, 'turn-end'), 'no turn-end'); }
-  // O810: last used long ago, but its agent was started or taken back just now: that is no use of the chat, and it still gets the minutes from then.
+  // Last used long ago, but its agent was started or taken back just now: that is no use of the chat, and it still gets the minutes from then.
   const started = await make();
   await said(started, 'hello');
   for (const id of [old, waiting, bg, parent, child, kept, codex, sLead, sWorker, started]) age(id);
@@ -207,7 +207,7 @@ for (const [provider, agentFile, hold, release] of [['claude', 'fake-acp-agent.m
     await said(first, task, hold);
     await said(first, taken, 'hello echo');
     await said(first, idle, 'hello echo');
-    // O810: last used 3 hours ago when the update comes.
+    // Last used 3 hours ago when the update comes.
     const db = new DatabaseSync(ledgerPath(first), { timeout: 5000 });
     db.prepare('UPDATE events SET at = at - ? WHERE conversation = ?').run(3 * 3600_000, taken); db.prepare('UPDATE conversations SET created = created - ? WHERE id = ?').run(3 * 3600_000, taken); db.close();
     const used = (await rows(first)).find((c) => c.id === taken).used;
