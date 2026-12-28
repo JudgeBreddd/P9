@@ -51,7 +51,7 @@ export const NEXT_ACTIONS = [
   'notes',
   'projects',
   'project',
-  'updateProject', 'locateProject', 'projectGithub',
+  'updateProject', 'locateProject', 'projectFolder', 'projectGithub',
   'deleteProject',
   'addProjectFile',
   'removeProjectFile',
@@ -334,7 +334,7 @@ export const chatRoutes = (AGENT_IDS) => {
     // Settings > Chats: {} reads the hours, anything else saves them (the daemon checks the shape).
     autoArchive: body => !Object.keys(body).length ? ['GET', '/auto-archive'] : ['POST', '/auto-archive', body],
     // The chats from before P9: {} reads where the import stands, anything else acts (the daemon checks the shape).
-    importChats: body => !Object.keys(body).length ? ['GET', '/import-chats'] : ['POST', '/import-chats', body],
+    importChats: body => !Object.keys(body).length ? ['GET', '/import-chats'] : ['POST', '/import-chats' + ('folder' in body ? '/use' : ''), body],
     // Asks (asks.mjs): the open ones (one chat's with chat; answered and withdrawn too with all), an answer, a dismiss, the switch.
     asks: ({ chat: item, all }) => (item === undefined || uuid(item)) && ['GET', '/asks' + (item || all ? '?' + [item && 'chat=' + item, all && 'state=all'].filter(Boolean).join('&') : '')],
     answerAsk: ({ id: item, text, via }) => uuid(item) && ['POST', `/asks/${item}/answer`, { text, via }],

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { chatRoutes } from '../apps/desktop/chat-routes.mjs';
 import { createFakeStore } from '../apps/web/src/next/fake-store.mjs';
 import { createLiveStore } from '../apps/web/src/next/live-store.mjs';
-import { bringIn, broughtText, foundText, leftText, outsideText } from '../apps/web/src/next/import-words.mjs';
+import { bringIn, broughtText, foundText, leftText, outsideText, usedText } from '../apps/web/src/next/import-words.mjs';
 import { passkeyDevice, enrollDevice } from './helpers.mjs';
 import { startPeer } from './link-peers.mjs';
 import { bridge, openDist, until as state, waitFor } from './next-live-shared.mjs';
@@ -18,6 +18,8 @@ const until = async (what, fn) => { for (const end = Date.now() + 30000; !await 
 const shot = async (page, name) => {
   // The test's own folder is not a path for a picture.
   await page.evaluate(() => { for (const el of document.querySelectorAll('[data-slot="import-outside"] li span:first-child')) el.textContent = 'garden'; });
+  await page.evaluate(() => { const dialog = document.querySelector('[data-slot="remote-folders"]'); if (!dialog) return;
+    const tidy = (el) => { for (const node of el.childNodes) node.nodeType === 3 ? node.data = node.data.replace(/(?:\/[^\s?/]+)+\/(?=garden)/g, '/srv/').replace(/ on \S+\?$/, ' on this computer?') : tidy(node); }; tidy(dialog); });
   for (const mode of ['light', 'dark']) {
     await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), mode === 'dark'); await page.waitForTimeout(400);
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${mode} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
@@ -58,6 +60,7 @@ test('the words', () => {
   assert.equal(broughtText({ chats: 0, failed: 0, projects: 0 }), 'Nothing new.');
   assert.equal(broughtText({ chats: 0, failed: 3 }), '3 chats could not be copied; try again in Settings > General.');
   assert.equal(outsideText([{ chats: 40 }, { chats: 1 }, { chats: 1 }]), "42 chats are from 3 folders P9 can't open yet.");
+  assert.equal(usedText(1, 'garden'), '1 chat moved to the project garden.'); assert.equal(usedText(0), 'No chats were waiting for that folder.');
   assert.equal(leftText({ automated: 1187, here: 4, short: 1 }), 'Left out: 1,187 automated runs, 1 chat with one message.'); assert.equal(leftText({ here: 4 }), '');
 });
 
@@ -69,6 +72,7 @@ test('a yes asks for the import again only when a look was in its way, so chats 
   assert.deepEqual(await run([409], [bring]), [1, '2 chats brought in. Find them in search.'], 'another window brought them in');
   assert.match((await run([409], [remove]))[1], /were not brought in/); assert.match((await run([503], [find]))[1], /were not brought in/);
   assert.match((await run([202], [null]))[1], /stopped answering/);
+  assert.equal((await run([202], [{ ...bring, outside: [{ folder: '/a', chats: 3 }] }]))[1], "2 chats brought in. Find them in search. 3 chats are from 1 folder P9 can't open yet. Settings > General has the button to use it.");
 });
 
 test('earlier chats in the window: light rows, listed once opened in any window, and the daemon is told again when it did not hear', { timeout: 30000 }, async (t) => {
@@ -97,7 +101,7 @@ test('a yes brings them in: on the project page and in search, in the sidebar on
   await shot(page, 'import-ask');
   await question(page).getByRole('button', { name: 'Bring them in' }).click();
   await question(page).waitFor({ state: 'detached' });
-  await page.getByText("6 chats brought in. Find them in search or on their project's page.").first().waitFor({ timeout: 30000 });
+  await page.getByText("6 chats brought in. Find them in search or on their project's page. 3 chats are from 1 folder P9 can't open yet. Settings > General has the button to use it.").first().waitFor({ timeout: 30000 });
   await until('all in', async () => { const s = await m.state(); return !s.running && s.imported === 6; });
 
   const side = page.locator('[data-slot="sidebar-thread"]').filter({ hasText: 'Fix the zebra cart' });
@@ -180,6 +184,9 @@ test('Not now, on a phone too, is asked once; nothing to bring in and the open s
   assert.equal(await phone.page.locator('[data-slot="remote-folders"]').count(), 0);
   await part(phone.page).getByRole('button', { name: 'Show folders' }).click();
   await part(phone.page).scrollIntoViewIfNeeded(); await shot(phone.page, 'import-settings-phone');
+  await part(phone.page).getByRole('button', { name: 'Use this folder' }).click(); await dialog(phone.page).getByRole('button', { name: 'Use this folder' }).waitFor(); await shot(phone.page, 'use-folder-ask-phone');
+  await dialog(phone.page).getByRole('button', { name: 'Use this folder' }).click();
+  await part(phone.page).getByText("3 chats moved to the project garden.").waitFor({ timeout: 15000 });
 });
 
 test('Settings checks for newer chats and reuses an approved outside project', { timeout: 180000 }, async (t) => {
@@ -198,5 +205,96 @@ test('Settings checks for newer chats and reuses an approved outside project', {
   assert.equal(garden.length, 4);
   assert.ok(garden.every((chat) => chat.project === made.body.project.id));
   assert.equal(await page.locator('[data-slot="remote-folders"]').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+const dialog = (page) => page.locator('[data-slot="remote-folders"]');
+test('Use this folder makes the project and moves the waiting chats in; its page takes the yes back and gives it again, a chat of it too', { timeout: 180000 }, async (t) => {
+  const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home')]), { page, errors, calls } = await desktop(browser, server, m.peer);
+  await question(page).getByRole('button', { name: 'Bring them in' }).click({ timeout: 30000 });
+  await until('all in', async () => { const s = await m.state(); return !s.running && s.imported === 6; });
+  const garden = async () => (await m.peer.desk('/projects')).body.projects.find((p) => p.name === 'garden');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await part(page).getByRole('button', { name: 'Show folders' }).click();
+  const press = part(page).getByRole('button', { name: 'Use this folder' });
+  await press.scrollIntoViewIfNeeded(); await shot(page, 'use-folder-settings');
+  await press.click();
+  await dialog(page).getByText('Puts the 3 waiting chats in a project for this folder. Every chat in that project can work in it until you take it back on the project\'s page.').waitFor();
+  assert.match(await dialog(page).innerText(), new RegExp(m.away.replace(/[\\/.]/g, '\\$&')), 'the folder by its whole path');
+  assert.equal(await dialog(page).getByRole('button', { name: 'Cancel' }).evaluate((b) => b === document.activeElement), true, 'Enter as it comes up says no');
+  await shot(page, 'use-folder-ask');
+  await dialog(page).getByRole('button', { name: 'Cancel' }).click(); await dialog(page).waitFor({ state: 'detached' });
+  assert.equal(await garden(), undefined); assert.equal((await m.state()).outside.length, 1, 'Cancel saves nothing'); assert.equal(calls.includes('allowProjectFolder'), false);
+  await press.click(); await dialog(page).getByRole('button', { name: 'Use this folder' }).click();
+  await part(page).getByText("3 chats moved to the project garden.").waitFor({ timeout: 15000 });
+  assert.equal(await part(page).locator('[data-slot="import-outside"]').count(), 0, 'nothing waits');
+  const made = await garden(); assert.deepEqual([made.outside, made.chats, (await m.state()).imported], ['allowed', 3, 6]);
+  
+  assert.equal(await page.locator('[data-slot="toast"]:not([data-ending-style])').filter({ hasText: "P9 can't open yet" }).count(), 0, 'the notice that they wait is gone');
+  await shot(page, 'use-folder-done'); await page.keyboard.press('Escape');
+  await page.locator('[data-slot="bell"]').click(); await page.locator('[data-slot="notification-center"]').waitFor();
+  assert.equal(await page.locator('[data-slot="center-notice"]').filter({ hasText: "P9 can't open yet" }).count(), 0, 'nor kept'); await page.keyboard.press('Escape');
+
+  const box = page.getByPlaceholder('Search chats and projects...'), chat = page.getByRole('option').filter({ hasText: 'Plan bed 1' }).first();
+  await until('search knows it', async () => { await box.fill(''); await box.fill('Plan bed'); await page.waitForTimeout(700); return await chat.count() > 0; });
+  await chat.click();
+  const crumb = page.locator('[data-slot="breadcrumb-column"]').getByRole('button', { name: 'garden' }), line = page.locator('[data-slot="project-folder-yes"]'), card = page.locator('[data-slot="project-folder"]');
+  await crumb.click();
+  await line.getByText('Outside the workspace. Every chat in this project can work in it until you take it back.').waitFor(); await shot(page, 'folder-allowed');
+  await line.getByRole('button', { name: 'Take it back…' }).click(); await shot(page, 'folder-take-back');
+  assert.equal((await garden()).outside, 'allowed', 'one press takes nothing back');
+  await line.getByRole('button', { name: 'Cancel' }).click(); await line.getByRole('button', { name: 'Take it back…' }).click();
+  await line.getByRole('button', { name: 'Take it back', exact: true }).click();
+  await card.getByText('Folder not allowed').waitFor(); assert.equal((await garden()).outside, 'taken'); await shot(page, 'folder-taken');
+  await page.locator('[data-slot="project-page"]').getByRole('button', { name: 'New chat' }).click();
+  await page.getByText("This project's folder is not allowed: it was taken back. Allow it again on the project's page to start a chat.").first().waitFor(); await shot(page, 'folder-new-chat');
+  assert.equal((await garden()).chats, 3, 'no chat was made'); await crumb.click(); await card.getByText('Folder not allowed').waitFor();
+  await card.getByRole('button', { name: 'Allow again' }).click(); await dialog(page).getByRole('button', { name: 'Cancel' }).click(); await dialog(page).waitFor({ state: 'detached' });
+  assert.equal((await garden()).outside, 'taken', 'Cancel gives nothing');
+  await card.getByRole('button', { name: 'Allow again' }).click(); await shot(page, 'folder-allow-again'); await dialog(page).getByRole('button', { name: 'Use this folder' }).click();
+  await line.getByRole('button', { name: 'Take it back…' }).waitFor(); assert.equal((await garden()).outside, 'allowed');
+
+  // Taken back elsewhere, one of its chats asks for the project's yes, not one of its own.
+  await m.peer.desk(`/projects/${made.id}/folder`, 'POST', { allow: false });
+  await page.reload(); await box.waitFor({ timeout: 30000 });
+  await until('found again', async () => { await box.fill(''); await box.fill('Plan bed'); await page.waitForTimeout(700); return await chat.count() > 0; });
+  await chat.click(); await page.getByRole('button', { name: 'Confirm working folder' }).click({ timeout: 15000 });
+  await dialog(page).getByText('Every chat in this project can work in this one folder', { exact: false }).waitFor();
+  await dialog(page).getByRole('button', { name: 'Use this folder' }).click();
+  await until('allowed from the chat', async () => (await garden()).outside === 'allowed'); assert.equal(calls.includes('allowFolder'), false);
+  await page.getByRole('button', { name: 'Confirm working folder' }).waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+});
+
+test('a folder that holds the workspace asks in red; on a phone, Use this folder and Locate say what they open', { timeout: 180000 }, async (t) => {
+  const [{ server, browser }, m] = await Promise.all([openDist(t), machine(t, 'home')]), top = m.old.home;
+  const say = async () => { const shown = await m.peer.desk('/project-folder', 'POST', { path: top, check: true }); assert.equal(shown.body.wide, true); await m.peer.desk('/project-folder', 'POST', { path: top, token: shown.body.token }); };
+  await say(); const made = await m.peer.desk('/projects', 'POST', { name: 'Everything', work: { kind: 'linked', folder: top } }); assert.equal(made.status, 201, made.text);
+  const id = made.body.project.id, outside = async () => (await m.peer.desk('/projects/' + id)).body.project.outside;
+  assert.equal((await m.peer.desk(`/projects/${id}/folder`, 'POST', { allow: false })).body.project.outside, 'taken');
+  await m.peer.desk('/chat', 'POST', { provider: 'claude', folder: '' }).then((r) => m.peer.desk(`/chat/${r.body.conversation}/project`, 'POST', { project: id }));
+  const phone = await passkeyDevice(browser, m.peer, 'pocket', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), session = await enrollDevice(m.peer, phone);
+  await phone.context.addCookies([{ name: 'p9s', value: session.token, url: m.peer.origin, httpOnly: true, secure: true, sameSite: 'Strict' }]);
+  await phone.context.addInitScript(() => { Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+  phone.page.setDefaultTimeout(10000);
+  await phone.page.goto(m.peer.origin + '/next/'); await phone.page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf); await phone.page.reload();
+  await question(phone.page).getByRole('button', { name: 'Not now' }).click({ timeout: 30000 });
+  const { page, errors } = await desktop(browser, server, m.peer);
+  for (const [at, name] of [[page, ''], [phone.page, '-phone']]) {
+    await at.getByTitle("Open this project's page").first().click({ timeout: 30000 });
+    const card = at.locator('[data-slot="project-folder"]');
+    await card.getByText('If you locate a folder outside the workspace, every chat in this project can work in it until you take it back.').waitFor();
+    await at.evaluate((top) => { for (const el of document.querySelectorAll('[data-slot="project-folder"] div')) if (!el.children.length) el.textContent = el.textContent.replace(top, '/srv'); }, top);
+    await shot(at, 'folder-locate' + name);
+    await card.getByRole('button', { name: 'Allow again' }).click();
+    await dialog(at).getByRole('button', { name: 'Use this folder' }).click();
+    await dialog(at).getByText("Every chat in this project can work in this one folder until you take it back on the project's page.", { exact: false }).waitFor();
+    await dialog(at).getByText('Open all of ', { exact: false }).first().waitFor(); assert.match(await dialog(at).innerText(), /Every chat in this project can work in this one folder/);
+    assert.match(await dialog(at).getAttribute('class'), /border-destructive/); assert.equal(await outside(), 'taken', 'shown, not answered');
+    await shot(at, 'folder-wide' + name);
+    if (!name) { await dialog(at).getByRole('button', { name: 'Cancel' }).click(); await dialog(at).waitFor({ state: 'detached' }); assert.equal(await outside(), 'taken'); }
+    else { await dialog(at).locator('button').last().click(); await until('allowed from the phone', async () => await outside() === 'allowed'); }
+  }
+  await phone.page.locator('[data-slot="project-folder-yes"]').getByRole('button', { name: 'Take it back…' }).click(); await shot(phone.page, 'folder-take-back-phone');
   assert.deepEqual(errors, []);
 });

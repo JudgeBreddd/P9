@@ -35,6 +35,7 @@ type Project = {
   color?: string
   work: { kind: string; folder: string | null }
   found: boolean
+  outside?: "allowed" | "taken" | "unconfirmed" // a folder outside the workspace: the project's one yes for it
   github?: { repo: string; folder: string }
   needsLabel?: string
   prMerge?: string // what Approve on a pull request does about merging; none is "me"
@@ -165,7 +166,7 @@ function Field({ label, value, draft, onDraft, placeholder, max = 400, wrap, onS
   )
 }
 
-export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, lib, onSprint, onScripts, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, onOpenFolder }: {
+export function ProjectPage({ id, read, update, remove, addFile, removeFile, skills, lib, onSprint, onScripts, newSprint, sprintSettings, projectGithub, chats, onOpenChat, onNewChat, onClose, onArchive, locate, folderYes, onOpenFolder }: {
   id: string
   read: (id: string) => Promise<Read>
   update: (id: string, body: Record<string, string>) => Promise<Read>
@@ -189,6 +190,8 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   // Locate… on a missing folder: the folder picker, then POST /projects/:id/locate. undefined: Cancel; null: the picker's
   // folder rules refused the pick.
   locate?: (id: string) => Promise<Read | null | undefined>
+  // The yes for a folder outside the workspace: a folder asks for it, null takes it back. undefined: Cancel.
+  folderYes?: (id: string, folder: string | null) => Promise<Read | null | undefined>
   // Open: the work folder in the Files pane, for a folder inside the workspace (the pane walks the workspace only).
   onOpenFolder?: (dir: string) => void
 }) {
@@ -332,6 +335,16 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
   // A refusal shows beside the button that was pressed (the dialog, the settings), not in the header scrolled away.
   const [mkErr, setMkErr] = React.useState(""), [spErr, setSpErr] = React.useState("")
   const refused = (r: Read) => (ERR as Record<string, string>)[r?.body?.error ?? ""] ?? `That did not work (${r?.body?.error ?? r?.status ?? "no answer from P9"}).`
+  const [taking, setTaking] = React.useState(false)
+  const allow = async (folder: string | null) => {
+    setTaking(false); setBusy(true)
+    const r = await folderYes!(id, folder).catch(() => null)
+    setBusy(false)
+    if (r === undefined) return
+    if (r?.status !== 200 || !r.body?.project) return setNote(refused(r ?? {}))
+    const left = (r.body as { left?: number }).left
+    setFound(""); setNote(left ? `${left === 1 ? "1 chat" : left + " chats"} in it may still be running. Stop ${left === 1 ? "it" : "them"} yourself.` : ""); adopt(r.body.project)
+  }
   const changeGithub = async (unlink: boolean) => {
     if (!projectGithub) return
     setGithubError("")
@@ -466,6 +479,17 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
                 <Button type="button" variant="ghost" size="xs" title="Show it in the Files pane" onClick={() => onOpenFolder(p.work.folder!)}>Open</Button>
               )}
             </div>
+              {p.outside && folderYes && (
+                <div data-slot="project-folder-yes" className="-mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span className="min-w-0 basis-64 grow">{taking ? "Chats open in this folder stop, and this project's chats can't start until you allow it again."
+                    : p.outside === "allowed" ? "Outside the workspace. Every chat in this project can work in it until you take it back."
+                      : "Outside the workspace. You have not allowed it for this project's chats yet."}</span>
+                  {p.outside !== "allowed" ? <Button type="button" variant="outline" size="xs" disabled={busy} className="pointer-coarse:h-11" onClick={() => void allow(p.work.folder!)}>Use this folder</Button>
+                    : taking ? <div className="flex gap-2"><Button type="button" variant="ghost" size="xs" className="pointer-coarse:h-11" onClick={() => setTaking(false)}>Cancel</Button>
+                      <Button type="button" variant="destructive" size="xs" className="pointer-coarse:h-11" onClick={() => void allow(null)}>Take it back</Button></div>
+                      : <Button type="button" variant="outline" size="xs" disabled={busy} className="pointer-coarse:h-11" onClick={() => setTaking(true)}>Take it back…</Button>}
+                </div>
+              )}
               {found && <p role="status" className="-mt-2 text-xs text-muted-foreground">{found}</p>}
               {p.work.kind !== "p9" && !!p.agentFiles?.length && (
                 <p data-slot="project-own-instructions" className="-mt-2 text-xs text-muted-foreground">
@@ -474,17 +498,20 @@ export function ProjectPage({ id, read, update, remove, addFile, removeFile, ski
               )}
             </>
           ) : (
-            <div data-slot="project-folder" role="status" className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm">
+            <div data-slot="project-folder" role="status" className="flex flex-wrap items-start gap-2 rounded-lg border border-border p-3 text-sm">
               <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-              <div>
-                <div className="font-medium text-foreground">Folder not found</div>
-                <div className="text-muted-foreground">{p.work.folder === "" ? "Workspace" : p.work.folder ?? "Its folder"} was moved or deleted. New chats in this project can't start until P9 knows where it is.</div>
+              <div className="min-w-0 flex-1 basis-64">
+                <div className="font-medium text-foreground">{p.outside === "taken" ? "Folder not allowed" : "Folder not found"}</div>
+                <div className="wrap-anywhere text-muted-foreground">{p.outside === "taken" ? `You took back ${p.work.folder}. This project's chats can't start until you allow it again or choose another folder.`
+                  : `${p.work.folder === "" ? "Workspace" : p.work.folder ?? "Its folder"} was moved${p.outside ? ", replaced" : ""} or deleted. New chats in this project can't start until P9 knows where it is.`}</div>
+                {locate && p.work.kind !== "p9" && <div className="mt-1 text-xs text-muted-foreground">If you locate a folder outside the workspace, every chat in this project can work in it until you take it back.</div>}
               </div>
+              {p.outside === "taken" && folderYes && <Button type="button" size="sm" disabled={busy} className="shrink-0 pointer-coarse:h-11" onClick={() => void allow(p.work.folder!)}>Allow again</Button>}
               {locate && p.work.kind !== "p9" && (
-                <Button type="button" variant="outline" size="sm" className="ml-auto shrink-0" onClick={async () => {
+                <Button type="button" variant="outline" size="sm" className="shrink-0 pointer-coarse:h-11" onClick={async () => {
                   const r = await locate(id)
                   if (r === undefined) return
-                  if (r === null) return setNote("Choose a folder inside the workspace, or turn off both restrictions to choose another folder.")
+                  if (r === null) return setNote("P9 can't use that folder. Choose another.")
                   if (r.status !== 200 || !r.body?.project) return setNote(refused(r))
                   setNote(""); adopt(r.body.project); setFound("Found it: " + (r.body.project.work.folder || "Workspace"))
                 }}>Locate…</Button>

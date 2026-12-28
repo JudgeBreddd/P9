@@ -548,16 +548,17 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   }
   const projectPicks = new Map();
   const projectSurface = (c) => 'project:' + (c.get('device') ?? 'desktop');
-  const projectPick = (c) => async (folder) => {
+  // strict: the yes was asked for by name, so it is needed for any folder, wide or not. A yes is used once.
+  const projectPick = (c, strict = false) => async (folder) => {
     if (!path.isAbsolute(folder)) {
       await listDirectory(workspace, folder);
       return null;
     }
     const target = await chat.outsideFolder(folder);
     const surface = projectSurface(c), confirmed = projectPicks.get(surface);
-    if (!target || (target.wide && !(confirmed?.root === target.folder && confirmed.identity === target.identity && confirmed.until >= Date.now())))
+    if (!target || ((strict || target.wide) && !(confirmed?.root === target.folder && confirmed.identity === target.identity && confirmed.until >= Date.now())))
       throw new Error('unsafe-path');
-    if (target.wide) projectPicks.delete(surface);
+    projectPicks.delete(surface);
     return target;
   };
   api.post('/project-folder', async (c) => {
@@ -573,7 +574,7 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
     }
     if (!confirmRoot(surface, { grant: body.token }, target)) return c.json({ error: 'folder-changed' }, 409);
     for (const [key, receipt] of projectPicks) if (receipt.until < Date.now()) projectPicks.delete(key);
-    if (target.wide) projectPicks.set(surface, { ...target, until: Date.now() + 120000 });
+    projectPicks.set(surface, { ...target, until: Date.now() + 120000 });
     return c.json({ folder: found.folder });
   });
   // A file a chat's reply links outside the workspace is read and saved by its absolute path,
@@ -1093,6 +1094,21 @@ export function createListener({ workspace, savedWorkspace, recovery, state, own
   api.get('/projects/:id', async (c) => reply(c, await chat.projects.get(c.req.param('id'))));
   api.post('/projects/:id', async (c) => reply(c, await chat.projects.update(c.req.param('id'), await json(c))));
   api.post('/projects/:id/locate', async (c) => reply(c, await chat.projects.relocate(c.req.param('id'), await json(c), projectPick(c))));
+  // "Use this folder" beside the chats an import brought in from it (import-chats.mjs use), after the same /project-folder yes.
+  api.post('/import-chats/use', async (c) => {
+    const body = await json(c);
+    if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'folder' || typeof body.folder !== 'string' || !path.isAbsolute(body.folder)) return c.json({ error: 'request-refused' }, 400);
+    let target;
+    try { target = await projectPick(c, true)(body.folder); } catch { return c.json({ error: 'folder-refused' }, 400); }
+    const done = await chat.importRun.use(target);
+    return c.json(done.body, done.status);
+  });
+  // The one yes for a project's folder outside the workspace: { allow: true } after /project-folder, { allow: false } takes it back.
+  api.post('/projects/:id/folder', async (c) => {
+    const body = await json(c), id = c.req.param('id');
+    if (!body || typeof body !== 'object' || Object.keys(body).join() !== 'allow' || typeof body.allow !== 'boolean') return c.json({ error: 'request-refused' }, 400);
+    return reply(c, body.allow ? await chat.projects.allowFolder(id, projectPick(c, true)) : await chat.projects.takeFolder(id));
+  });
   api.post('/projects/:id/delete', async (c) => reply(c, await chat.projects.remove(c.req.param('id'), await json(c))));
   api.post('/projects/:id/sprint-file', async (c) => reply(c, await chat.projects.sprintFile(c.req.param('id'), await json(c))));
   api.post('/projects/:id/files', async (c) => reply(c, await chat.projects.addFile(c.req.param('id'), await json(c))));

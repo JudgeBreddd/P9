@@ -9,7 +9,7 @@ import { say } from "./say"
 import { setupStore } from "./setup-open"
 
 export type Found = { chats: number; from: string[]; projects: number }
-export type Import = { asked: boolean; running: "find" | "bring" | "remove" | null; found: Found | null; imported: number; outside: { folder: string; chats: number }[]
+export type Import = { asked: boolean; running: "find" | "bring" | "remove" | "use" | null; found: Found | null; imported: number; outside: { folder: string; chats: number }[]
   ended: { do: string; error?: string; failed?: number; chats?: number; kept?: number; projects?: number } | null; last: { chats: number; failed: number; left: Record<string, number> } | null }
 const ask = (body = {}): Promise<Import | null> => ownCall("importChats", body).then((r: any) => (r?.status === 200 || r?.status === 202 ? r.body : null), () => null)
 // Reads until nothing runs; null when P9 stops answering.
@@ -43,7 +43,7 @@ export default function ImportAsk() {
   const bring = async () => {
     setFound(null)
     const said = await bringIn(() => ownCall("importChats", { do: "bring" }).catch(() => null), () => settle(() => false))
-    if (said) say({ kind: "Earlier chats", txt: said[0], level: said[1] })
+    if (said) say({ kind: "Earlier chats", txt: said[0], level: said[1], key: said[2] || undefined })
   }
   if (!found || setup) return null
   return (

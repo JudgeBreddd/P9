@@ -305,7 +305,7 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'error': if (d.ends) untake(); s.events.push({ t: 'error', text: d.message, ...(d.ends && { ends: true }) }); s.working = false; if (d.ends) { s.turnAt = null; if (s.prompted && !into) { settle(); return s; } } break;
     // The daemon's word on a chat's project, title, archive and removal, for every window (apps/server/projects.mjs).
     case 'project': s.project = d.project ?? null; s.folderAsked = false; break;
-    case 'folder': if (folderTakes(ev.cursor, s.folderAt)) { s.folderAt = ev.cursor; s.cwd = d.folder ?? 'Folder unavailable'; s.branch = d.branch ?? null; s.folderToConfirm = d.folderToConfirm ?? null; } break;
+    case 'folder': if (folderTakes(ev.cursor, s.folderAt)) { s.folderAt = ev.cursor; s.cwd = d.folder ?? 'Folder unavailable'; s.branch = d.branch ?? null; s.folderToConfirm = d.folderToConfirm ?? null; s.folderProject = d.folderProject ?? null; } break;
     case 'renamed': s.title = d.title; s.named = true; break;
     case 'archived': s.archived = !!d.archived; break;
     case 'askable': s.askable = !!d.on; break;
@@ -321,7 +321,7 @@ export function applyEvent(s, ev, into, on = {}) {
     case 'exited': untake(); settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice('The agent process exited' + (d.code != null ? ' (code ' + d.code + ')' : '') + '. Send again to resume.'); break;
     // ended: what was still running when the Stop came, so the chat says what it ended.
     case 'stopped': untake(); settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; if (d.by === 'prompt' && d.result === 'stopped') break; /* a reload: the resumed line says it */ notice(d.result !== 'stopped' ? 'Stop could not confirm that everything ended.'
-      : 'Stopped' + (d.ended ? ' ' + [d.ended.turn && 'the turn', d.ended.tasks && `${d.ended.tasks} background task${d.ended.tasks === 1 ? '' : 's'}`].filter(Boolean).join(' and ') : '') + '. Everything this session started has ended.'); break;
+      : 'Stopped' + (d.ended ? ' ' + [d.ended.turn && 'the turn', d.ended.tasks && `${d.ended.tasks} background task${d.ended.tasks === 1 ? '' : 's'}`].filter(Boolean).join(' and ') : '') + '. Everything this session started has ended.' + (d.by === 'folder' ? ' You took back its project\'s folder.' : '')); break;
     case 'interrupted': settle(); s.state = 'stopped'; s.tasks = 0; s.taskList = []; notice('Interrupted: the P9 daemon restarted mid-turn. Send again to resume.');
       for (const h of s.held?.splice(0) ?? []) notice('Not sent (the daemon restarted): ' + h.text); break; // held only in the daemon's memory
   }

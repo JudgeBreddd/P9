@@ -12,6 +12,9 @@ const MACRO_WHY = { 'goal-refused': 'it has a character P9 does not keep, such a
   'output-at-end': 'Its output shows here once it ends.' };
 const code = (r, none = 'no answer') => r?.body?.error || (r?.status ? 'HTTP ' + r.status : none);
 
+// The yes a project's folder outside the workspace needs (projectFolder).
+const PROJECT_ASK = { title: 'Use this folder for the project?', verb: 'Use this folder', note: "It is outside the workspace. Every chat in this project can work in this one folder until you take it back on the project's page." };
+
 // draw: emit, unless the store stopped; gone: a chat the daemon deleted; askInputs and preview: the page's own dialogs.
 export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, edits, keepEdit, closeEdit, editGone, editNote, emit, EDIT, GOAL_FAIL, draw, gone, askInputs, preview }) => ({
   async chatAction(chatId, what, v) {
@@ -80,6 +83,13 @@ export const storeClicks = ({ call, chats, card, refused, macroSaid, clicked, ed
     else if (err !== 'not-held') editNote(e.chat, EDIT + (unsure ? ' got no sure answer, so it may or may not be saved.' : ' was not saved (' + (err || 'HTTP ' + r.status) + ').') + ' It is still open.');
     if (edits.get(held) === e) keepEdit(e);
     emit();
+  },
+  async projectFolder(id, folder, ask) {
+    if (folder !== null) {
+      const picked = await ask?.(PROJECT_ASK.title, PROJECT_ASK.verb, (path, token) => call('allowProjectFolder', { path, ...(token ? { token } : { check: true }) }), folder, PROJECT_ASK.note).catch(() => undefined);
+      if (picked === undefined) return undefined; // Cancel
+    }
+    return call('projectFolder', { id, allow: folder !== null });
   },
   async pickRepo(store, id, clear) {
     const s = chats.get(id); if (!s) return;

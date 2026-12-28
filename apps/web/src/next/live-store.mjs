@@ -877,6 +877,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
     // A chat P9 stopped by itself (server idle-stop.mjs, for idle time or memory) says which one and why; an archived one is done with.
     const by = ev.type === 'stopped' && !s.archived && ev.data?.by, name = `${NAMES[s.agent] ?? s.agent} chat “${s.title || 'New chat'}”`;
     if (by === 'idle') tell({ kind: 'chat stopped', txt: `${name} stopped after ${ev.data.minutes} minutes unused, to free its agent. A message resumes it.` });
+    if (by === 'folder') tell({ kind: 'chat stopped', txt: `${name} stopped: you took back its project's folder.` });
     if (by === 'memory') tell({ kind: 'chat stopped', level: 'warn', txt: `${name} stopped to free memory. A message resumes it.` });
     if (ev.type === 'macro' && ev.data?.run?.id && ev.data.run.state !== 'running') card.turnEnded(s); // a finished run may have changed files too
     // A macro's end, once, as it happens (the old screen's carry): finished is a quiet toast, failed a red one, lost a warning;
@@ -1367,7 +1368,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
         const id = r?.status === 201 && r.body?.conversation;
         if (stopped || !id) making = null;
         if (stopped) return null;
-        if (!id) { newWhy = NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9').replace(/\.?$/, '.'); if (!quiet) newSay = newWhy; emit(); return null; }
+        if (!id) { newWhy = r?.body?.taken && r.body.detail || (NEW_WHY[r?.body?.error] ?? chatFailed('create', r?.body, 0) ?? 'Could not start the chat: ' + String(r?.body?.detail ?? r?.body?.error ?? r?.status ?? 'no answer from P9').replace(/\.?$/, '.')); if (!quiet) newSay = newWhy; emit(); return null; }
         // Claimed by its 'created' first: the row is the daemon's, and gone if something removed it since (an agent change's
         // delete); the answer never draws it again.
         if (m.id) { if (!chats.has(id)) return null; } else {
@@ -1509,6 +1510,8 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       return r;
     },
     locateProject: (id, folder) => call('locateProject', { id, folder }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
+    // The one yes for a project's folder outside the workspace (projects.mjs folderYes): folder asks and gives it, null takes it back.
+    projectFolder: (id, folder) => clicks().then(c => c.projectFolder(id, folder, remotePick)).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     deleteProject: id => call('deleteProject', { id }).then(r => { if (r?.status === 200) loadProjects(); return r; }),
     // New project (next/new-project.tsx, the old screen's dialog): the list is read again once one is made.
     createProject: body => call('createProject', body).then(r => { if (r?.status === 201) loadProjects(); return r; }),
@@ -1812,6 +1815,13 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const s = chats.get(id);
       const folder = s?.folderToConfirm;
       if (!folder || !remotePick) return;
+      if (s.folderProject) { // the project's to give, for all its chats
+        const r = await this.projectFolder(s.folderProject, folder).catch(() => null);
+        if (r === undefined) return;
+        if (r?.status === 200) { s.folderToConfirm = s.folderProject = null; s.folderAsked = false; refused.delete(id); }
+        s.swapNote = r?.status === 200 ? null : 'P9 could not open that folder. Try again.';
+        return emit();
+      }
       const authorize = (path, token) => call('allowFolder', { chat: id, use: 'work', path, ...(token ? { token } : { check: true }) });
       const picked = await remotePick('Confirm this chat’s folder', 'Use this folder', authorize, folder).catch(() => undefined);
       if (picked === undefined) return;

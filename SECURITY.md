@@ -825,12 +825,25 @@ draws the chat neither asks the question nor sees how it was answered; it gets t
 - **What takes it over.** A fork of the chat, P9's own hidden copy and back lane of it, and the new chat P9 makes when
   you change the agent of a chat you have not written in yet.
   P9 does not check that the empty chat is then deleted, so an allowed empty chat can be copied this way.
-  An allowed chat you move into a project later keeps its folder and its yes.
-- **What never gets it.** Workers, a new chat in a project, git folders, moves and linked machines. In such a chat, an agent's
+  An allowed chat you move into a project later keeps its folder and its yes. If that project works in the same folder, the chat
+  goes by the project's yes there, and its own is gone when it leaves.
+- **One yes per project.** A project's work folder can be outside the workspace too. You give that yes when you make the project on the folder,
+  with Locate…, or with "Use this folder" on the project's page, in one of its chats, or beside earlier chats in Settings > General.
+  - *What it covers:* that one folder, not one inside or above it, for every chat in the project, new, moved in or imported. It opens nothing for
+    another project or for a chat in none. It is kept in the project's own record, with the folder's identity, and holds across restarts.
+  - *When it stops counting:* a folder replaced or turned into a link is refused at the next start, until you say yes to it again. A chat moved out
+    of the project loses it. Deleting the project deletes it, and Locate… to another folder replaces it.
+  - *Taking it back:* "Take it back…" on the project's page. The refusal is saved first, so no chat of the project starts there from then on. Then every open chat in that folder that
+    may no longer be there is stopped, one that has left the project too; the page says how many could not be confirmed stopped. A chat with
+    a yes of its own, outside the project, stays open. Nothing in the folder is changed.
+  - *Who can give it:* you, at the window or a signed-in phone. When you make the project or use Locate…, picking the folder is the yes; a wide folder
+    asks in red. "Use this folder" always needs its own confirmation: good for 2 minutes, once, for the folder as it was shown, on the device that asked. No MCP tool gives, takes back or asks for it, and there is no "allow all".
+  - *An older project* with no identity saved shows "Use this folder": nothing is saved for it without your press. Until then its folder is checked as before.
+- **What never gets a chat's own yes.** Workers, a new chat in a project, git folders, moves and linked machines. In such a chat, an agent's
   `open_chat` without a folder is refused, since a worker takes its parent's folder.
-- **What is refused before the question.** Your home folder, a whole drive or share, a folder that holds the workspace, and P9's
-  own folders. The folder is checked again at every start: one replaced by a link since is refused.
-- **Who can give it.** Only P9's window on the computer. A paired phone cannot (404).
+- **What is refused before the question.** P9's own folders. Your home folder, a whole drive or share and a folder that holds the workspace
+  are asked in red, as they open far more. The folder is checked again at every start: one replaced by a link since is refused.
+- **Who can give it.** P9's window on the computer, or a signed-in phone for its own chat; neither can use the other's confirmation.
 - **What it does not stop.** It decides where P9 starts a chat. P9's own file links still open workspace files only. An agent runs as you, so a command it runs can already
   reach any folder you can, and a program running as you can reach the daemon as the window does (the same limit as
   Open Folder, below).
@@ -1986,7 +1999,9 @@ short goes on after the next start, on the yes already given.
   listing names there does reach that machine; a link inside a work folder is followed the same way.
 - **Folders outside the workspace.** An earlier chat joins an existing project only when its saved folder identity still matches.
   A chat from an unapproved folder comes in as text with no project. Its original folder stays recorded so Settings can list it.
-  Bringing in chats gives P9 no additional access to folders.
+  Bringing in chats gives P9 no additional access to folders. "Use this folder" beside a listed folder does, for that one folder, after its own
+  question (§ A chat's folder outside the workspace, "One yes per project"). It makes the project, or takes the one already on that folder, and puts the waiting chats in it; nothing
+  is read or brought in again. A chat you moved or deleted stays as you left it.
 - **A file made to be slow or odd.** The worker gets 10 minutes to find the chats and 1 minute to read one. Past that, or when it
   stops, that request fails and the next one gets a new worker. Only the first 20,000 characters of a command are looked at for folders.
 - **What is copied.** Your words and the agent's, the title, the dates and the start folder. No tool output, no pictures, and not what the apps
@@ -2022,10 +2037,9 @@ short goes on after the next start, on the yes already given.
   - *How often:* a chat is read once, and what did not fit in the 60,000 characters is not read later: nothing is learned from it. The agent lock, Stop All
     or P9 closing is no failed read. A read that fails is tried again with a message of yours a day later at the earliest, 5 times in all, and anew after a later import.
     Logged by error code (`P9_SEED_FAILED`).
-- **Folders.** Settings can confirm an exact outside folder found by the scan. The confirmation is tied to the directory's identity and is used once,
-  for this import's chats and their linked project. A saved project folder counts when its identity still matches. A declined, unavailable or replaced
-  folder leaves the chat in search without a project, with its start folder kept as text. If the approval is missing or the folder has changed by
-  the first message, P9 starts the chat in the workspace from its copied text.
+- **Folders.** An import asks for no folder. A saved project folder counts when its identity still matches. An unapproved, unavailable or replaced
+  folder leaves the chat in search without a project, with its start folder kept as text. Such a chat starts in the workspace from its copied text when you write in it first.
+  Once it is in the folder's project, it starts there; with the yes taken back it does not start.
 - **Where they show.** On their project's page and in search. The list on the left has one only after you open it or write in it, in any window.
 - **Going on in one.** The first message asks the agent to fork the original's session, so the original is not written to. The fork is of the whole
   session as it stands then, not of P9's copy: the agent gets its tool output, text the secret scan never saw and anything said in it since the import. When the

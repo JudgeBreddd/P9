@@ -18,6 +18,7 @@ export type Notice = { kind: string; txt: string; level?: string; at?: number; k
 const TYPE: Record<string, string> = { ok: "success", warn: "warning", bad: "error" }
 
 let kept: Notice[] = []
+const up = new Map<string, string>() // the last toast of a key
 const listeners = new Set<() => void>()
 const changed = () => listeners.forEach((fn) => fn())
 export const notices = {
@@ -28,7 +29,7 @@ export const notices = {
   keep: (a: Notice) => { kept = [...kept.filter((x) => !a.key || x.key !== a.key), { ...a, at: a.at ?? Date.now() }]; changed() },
   // A linked machine's notices, or with none this page's own P9's: all, or those gone() picks.
   clear: (machine: string | undefined, gone: (a: Notice) => boolean = () => true) => { kept = kept.filter((x) => x.machine !== machine || !gone(x)); changed() },
-  forget: (key: string) => { kept = kept.filter((x) => x.key !== key); changed() },
+  forget: (key: string) => { const id = up.get(key); if (id) { up.delete(key); toast.close(id) } kept = kept.filter((x) => x.key !== key); changed() },
 }
 // back: opened from the Notification Center, which its Back and Dismiss return to (the old window's m.back).
 export type Shown = { a: Notice; back: boolean } | null
@@ -41,7 +42,8 @@ export const alertWindow = {
 
 export function say(said: Notice, done = false) {
   const a = { ...said, at: said.at ?? Date.now() }
-  toast.add({ title: a.txt, description: a.kind, type: a.level && TYPE[a.level], timeout: 6000, data: { ...a, done },
+  const id = toast.add({ title: a.txt, description: a.kind, type: a.level && TYPE[a.level], timeout: 6000, data: { ...a, done },
     actionProps: { children: "Open", onClick: () => alertWindow.show(a) } })
+  if (a.key) up.set(a.key, id)
   if (!done) { kept = [...kept.filter((x) => !a.key || x.key !== a.key), a]; changed() }
 }
