@@ -2,7 +2,7 @@
 // skills, each read from the machine that keeps it and changed through P9's own forms (macro-form.tsx, schedule.tsx,
 // jobs.tsx, project-skills.tsx). Nothing is kept here: every change goes to the daemon, and the lists are read again.
 import * as React from "react"
-import { ChevronRightIcon } from "lucide-react"
+import { ChevronRightIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -189,7 +189,7 @@ export function useWindows(lib: Lib) {
         <DialogContent data-slot="run-macro" className="flex max-h-[calc(100%-2rem)] flex-col sm:max-w-md">
           <DialogTitle className="wrap-anywhere">{"run" in at ? `Run ${at.run.name}` : "Send to chat"}</DialogTitle>
           <DialogDescription>{"run" in at ? "In which chat? It runs in that chat's folder, and the chat opens." : "In which chat? It goes in that chat's message box, and nothing is sent until you send it."}</DialogDescription>
-          <Button type="button" variant="outline" size="sm" className="shrink-0 justify-start" onClick={() => pick(null)}><span className="truncate">New chat{"idea" in at && at.project && ` in ${projectOf(lib, at.project)?.name ?? "its project"}`}</span></Button>
+          <Button type="button" variant="outline" size="sm" className="shrink-0 justify-start" onClick={() => pick(null)}>{"idea" in at && <PlusIcon />}<span className="truncate">New chat{"idea" in at && at.project && ` in ${projectOf(lib, at.project)?.name ?? "its project"}`}</span></Button>
           {"idea" in at && <Input type="search" aria-label="Search chats" placeholder="Search chats" value={q} onChange={(e) => setQ(e.currentTarget.value)} className="shrink-0 text-sm" />}
           <div className="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
             {chats.map((c) => (

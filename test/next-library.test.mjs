@@ -56,6 +56,8 @@ async function answer(w, method, url, body) {
     else if (rule) { if (body.mine) { const p = w.projects.find((x) => x.id === rule.project); if (p) p.instructions = rule.words; else memory.text = [memory.text, rule.words].filter(Boolean).join('\n'); } memory.rules = memory.rules.filter((x) => x !== rule); }
     return ok(structuredClone(memory));
   }
+  if ((m = /^\/chat\/([^/]+)\/delete$/.exec(at))) { w.chats = w.chats.filter((c) => c.id !== m[1]); return ok({}); }
+  if (/^\/chat\/[^/]+\/quick-note$/.test(at)) return ok({ text: '', rev: 0 });
   if (at === '/chat-notes') { if (body) w.memory.notes = body.on; return ok({ on: w.memory.notes, text: 'Keep {file}', shipped: 'Keep {file}', changed: false, lines: ['[P9: notes]'], max: 8000 }); }
   if (at === '/work-memory/ideas') return ok({ on: true, ideas: w.lines.filter((x) => x.kind === 'idea') });
   if (at === '/work-memory/lines') {
@@ -362,6 +364,7 @@ for (const phone of [false, true]) test(`/next Library: an idea goes in the box 
   // The same window as a macro's Run: its own project's chats first, no archived one and no worker.
   await ideas(); await send(frost); await pick.waitFor(); const [fresh, own, other] = await names();
   assert.equal(fresh, 'New chat in Garden'); assert.match(own, /^Plant the beds/); assert.equal(other, 'Stock the pantry|Kitchen'); assert.equal((await names()).filter((x) => /fence|jars/.test(x)).length, 0);
+  assert.equal(await pick.getByRole('button', { name: 'New chat in Garden', exact: true }).locator('svg').count(), 1, 'the plus that tells it from the search field');
   assert.ok(await pick.evaluate((el) => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1; }), 'the window is wider than the screen'); await o.shot('idea-chats');
   const find = pick.getByRole('searchbox', { name: 'Search chats' }); await find.fill('nothing like it'); await pick.getByText('No open chat matches.').waitFor();
   await find.fill('kitchen'); await pick.getByRole('button', { name: /Plant the beds/ }).waitFor({ state: 'detached' }); await press(pick.getByRole('button', { name: /Stock the pantry/ })); await lib.waitFor({ state: 'detached' });
@@ -373,13 +376,22 @@ for (const phone of [false, true]) test(`/next Library: an idea goes in the box 
   await waitFor(() => w.lines[0].sent.length === 2, 'the second chat');
   await ideas(); await press(row(frost).getByRole('button').first()); const said = row(frost).locator('[data-slot="idea-sent"]'); await said.getByText('Sent to 2 chats', { exact: true }).waitFor();
   assert.deepEqual(await said.getByRole('button').allInnerTexts(), ['Plant the beds', 'Stock the pantry']); await o.fits(); await o.shot('idea-sent');
+  // The row says the topic and the day; under it is only the chat it came from. The names start where their heading does.
+  const under = (r) => r.locator('[data-slot="library-open"]'), left = (l) => l.evaluate((el) => { const g = document.createRange(); g.selectNodeContents(el); return g.getBoundingClientRect().left; });
+  assert.match((await under(row(frost)).innerText()).replace(/\s+/g, ' '), /^A frost alarm on the phone From Plant the beds Sent to 2 chats/);
+  const edge = await left(said.getByText('Sent to 2 chats', { exact: true })); for (const b of await said.getByRole('button').all()) assert.ok(Math.abs(await left(b.locator('span')) - edge) < 1, 'a chat name is not under its heading');
   await press(said.getByRole('button', { name: 'Stock the pantry' })); await lib.waitFor({ state: 'detached' }); await holds(`Half a thought\n${frost}`);
   await ideas(); await send(frost); await press(pick.getByRole('button', { name: 'New chat in Garden', exact: true }));
   await holds(`${frost}\nI've tried this before, in 2 chats: Plant the beds, Stock the pantry.`); await o.shot('idea-before');
   assert.equal(w.asked.find(([, at]) => at === '/chat')[2].project, GARDEN); await waitFor(() => w.lines[0].sent.length === 3, 'the new chat');
+  // Put in another project while empty, that chat is made again under a new id: it keeps its place on the list.
+  const first = w.lines[0].sent[0].id; await press(page.locator('[data-slot="chat-project"] button')); await press(page.getByRole('menuitem', { name: 'Kitchen', exact: true }));
+  await waitFor(() => lines().at(-1).was === first, 'the new id'); const again = w.chats.at(-1).id; assert.notEqual(again, first); assert.deepEqual(lines().at(-1), { line: 'i1', chat: again, title: 'New chat', was: first });
+  assert.equal(w.lines[0].sent.length, 3); await waitFor(async () => (await composer.inputValue()).startsWith(frost), 'the idea in the new box');
 
   // A deleted chat still counts, and an archived one opens. An idea in no project offers New chat alone.
-  await ideas(); const spare = row('Sell spare seedlings'); await press(spare.getByRole('button').first()); await spare.getByText('Sent to 2 chats', { exact: true }).waitFor(); await spare.getByText('a deleted chat', { exact: true }).waitFor();
+  await ideas(); const spare = row('Sell spare seedlings'); await press(spare.getByRole('button').first()); await spare.getByText('Sent to 2 chats', { exact: true }).waitFor(); await spare.getByText('A deleted chat', { exact: true }).waitFor(); await o.shot('idea-deleted');
+  assert.doesNotMatch(await under(spare).innerText(), /From/);
   assert.deepEqual(await spare.locator('[data-slot="idea-sent"]').getByRole('button').allInnerTexts(), ['Paint the fence']);
   await send('Sell spare seedlings'); await pick.getByRole('button', { name: 'New chat', exact: true }).waitFor(); await o.settled(); await page.keyboard.press('Escape'); await pick.waitFor({ state: 'detached' });
 
@@ -388,7 +400,7 @@ for (const phone of [false, true]) test(`/next Library: an idea goes in the box 
   await press((phone ? act.locator('[data-slot="library-open"]') : act).getByRole('button', { name: /^Edit/ })); const save = win.getByRole('button', { name: 'Save', exact: true }); await win.waitFor(); assert.equal(await save.isDisabled(), true);
   await press(win.getByRole('button', { name: 'Project of this idea' })); await press(page.getByRole('menuitemradio', { name: 'Kitchen' })); await o.shot('idea-edit'); await press(save); await win.waitFor({ state: 'detached' });
   await waitFor(() => w.lines[0].project === KITCHEN, 'the move'); assert.deepEqual(lines().at(-1), { line: 'i1', words: frost, project: KITCHEN });
-  await send(frost); await pick.getByRole('button', { name: 'New chat in Kitchen', exact: true }).waitFor(); assert.match((await names())[1], /^Stock the pantry/);
+  await send(frost); await pick.getByRole('button', { name: 'New chat in Kitchen', exact: true }).waitFor(); const [, made, pantry] = await names(); assert.match(made, /^New chat/); assert.match(pantry, /^Stock the pantry/);
   assert.equal(w.asked.some(([, at]) => /prompt/.test(at)), false, 'it was sent');
   assert.deepEqual(errors, []);
 });

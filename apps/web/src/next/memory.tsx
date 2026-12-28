@@ -79,14 +79,15 @@ export const ideaText = (m: Memo, chat: string | null, lib: Lib) => {
 }
 const ChatLink = ({ c, lib }: { c: Chat; lib: Lib }) => <Button type="button" variant="link" size="xs" className="h-auto max-w-full min-w-0 px-1 py-0 max-sm:min-h-9" onClick={() => lib.openChat(c.id)}><span className="truncate">{c.title}</span></Button>
 // Under an opened row: where it was said, and the chats an idea was sent to.
-export const Said = ({ m, lib }: { m: Memo; lib: Lib }) => m.what === "own" ? null : (
-  <span className="flex flex-wrap items-center gap-x-1 text-muted-foreground">
-    {[m.topic, day(m.said)].filter(Boolean).join(" · ")}
+export const Said = ({ m, lib }: { m: Memo; lib: Lib }) => m.what === "own" || (m.what === "idea" && !m.from.length && !m.sent?.length) ? null : (
+  // An idea's row has its topic and day already. Its links start where the words beside and above them do: -5px is their own edge.
+  <span className={"flex flex-wrap items-center gap-x-1 text-muted-foreground" + (m.what === "idea" ? " [&_button]:-ml-[5px]" : "")}>
+    {m.what === "idea" ? !!m.from.length && "From" : [m.topic, day(m.said)].filter(Boolean).join(" · ")}
     {m.from.map((c) => <ChatLink key={c.id} c={c} lib={lib} />)}
     {!!m.sent?.length && (
       <span data-slot="idea-sent" className="flex w-full flex-col pt-1">
         <span className="text-foreground">Sent to {chats(m.sent.length)}</span>
-        {m.sent.map((c) => <span key={c.id} className="flex min-w-0 items-center gap-x-1">{listed(c, lib) ? <ChatLink c={listed(c, lib)!} lib={lib} /> : <span className="truncate">{nameOf(c, lib)}</span>}<span className="shrink-0">· {day(c.at)}</span></span>)}
+        {m.sent.map((c) => <span key={c.id} className="flex min-w-0 items-center gap-x-1">{listed(c, lib) ? <ChatLink c={listed(c, lib)!} lib={lib} /> : <span className="truncate">{gone(c, lib) ? "A deleted chat" : c.title}</span>}<span className="shrink-0">· {day(c.at)}</span></span>)}
       </span>
     )}
   </span>
