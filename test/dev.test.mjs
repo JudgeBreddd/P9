@@ -586,7 +586,7 @@ test('Phase 8: Dev Focus edits real files through the guarded save', { skip, tim
 });
 
 // Open Folder (threat model row 41): inside the workspace opens at once; outside asks once, then saves go to that folder through
-// the daemon's guarded save; a folder that holds the workspace is refused; p9 edit goes back to the workspace.
+// the daemon's guarded save; a folder that holds the workspace asks in red, and Cancel opens nothing; p9 edit goes back to the workspace.
 test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && skip, timeout: 180000 }, async t => {
   const editor = win ? { host, path: process.env.PATH } : await editorFor(); // on Linux the fixtures' pinned release serves too
   if (!editor) return t.skip('needs the editor server (P9_EDITOR_HOST, or the fixtures reh.tar.gz)');
@@ -600,14 +600,15 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
   const app = await _electron.launch({ args: [path.join(root, 'apps/desktop/start.cjs'), '--state', instance.state, '--user-data-dir=' + path.join(home, 'profile')], env, chromiumSandbox: true, timeout: 20000 });
   const proc = app.process();
   t.after(async () => { await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 15000))]); proc.kill(); });
-  // The native picker answers with the next folder in line; the confirm says yes and is counted.
+  // The native picker answers with the next folder in line; the confirm says yes, or answer's button, and is counted.
   await app.evaluate(({ dialog }) => {
-    globalThis.picks = []; globalThis.asked = [];
+    globalThis.picks = []; globalThis.asked = []; globalThis.answer = 1;
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [globalThis.picks.shift()] });
-    dialog.showMessageBox = async (_window, options) => { globalThis.asked.push(options.message); return { response: 1 }; };
+    dialog.showMessageBox = async (_window, options) => { globalThis.asked.push(options.message); return { response: globalThis.answer }; };
   });
   const pick = folder => app.evaluate((_electron, folder) => { globalThis.picks.push(folder); }, folder);
-  const asked = () => app.evaluate(() => globalThis.asked), question = 'Open ' + outside + ' on ' + os.hostname() + '?';
+  const asked = () => app.evaluate(() => globalThis.asked);
+  const question = 'Open ' + outside + ' on ' + os.hostname() + '?', wideQuestion = 'Open all of ' + instance.directory + ' on ' + os.hostname() + '?';
   const nextPage = () => app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: 60000 });
   const ready = async page => { await page.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
     assert.equal(await page.locator('#status').textContent(), ''); return page; };
@@ -675,11 +676,13 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
     await editor.edit(edit => edit.insert(new v.Position(0, 0), 'mine ')); return editor.document.save().then(ok => (ok ? 'saved' : 'refused'), error => error.message); }) !== 'saved', true, 'a stale save is refused');
   assert.equal(await readFile(path.join(outside, 'a.txt'), 'utf8'), 'changed on disk\n');
 
-  // A folder that holds the workspace is refused, and the open folder stays.
+  // A folder that holds the workspace asks its own, wider question; Cancel opens nothing, and the open folder stays.
   await pick(instance.directory);
-  assert.deepEqual(await dev.evaluate(() => window.p9dev.openFolder()), { error: 'root-refused', server: false }); // server: the refusal says whose rules refused (#468)
+  await app.evaluate(() => { globalThis.answer = 0; });
+  assert.deepEqual(await dev.evaluate(() => window.p9dev.openFolder()), { ok: false });
+  await app.evaluate(() => { globalThis.answer = 1; });
   assert.equal((await dev.evaluate(() => window.p9dev.config())).folder, outside);
-  assert.deepEqual(await asked(), [question], 'refused before any question');
+  assert.deepEqual(await asked(), [question, wideQuestion]);
 
   // p9 edit names a workspace file: Dev Focus goes back to the workspace and opens it there.
   page = nextPage();
@@ -700,7 +703,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
   dev = await ready(await page);
   config = await dev.evaluate(() => window.p9dev.config());
   assert.deepEqual([config.workspace, config.folder], [instance.workspace, path.join(instance.workspace, 'src')]);
-  assert.deepEqual(await asked(), [question], 'inside: no question');
+  assert.deepEqual(await asked(), [question, wideQuestion], 'inside: no question');
   assert.equal(await app.evaluate(() => globalThis.picks.length), picksBefore, 'no picker');
   assert.deepEqual(await shell.evaluate(id => window.p9.devOpenChat(id), chat), { ok: true });
   assert.equal(await dev.evaluate(() => window.p9dev.config().then(c => c.folder)), path.join(instance.workspace, 'src'), 'the same page, still open');
@@ -719,7 +722,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
   assert.equal(await dev.evaluate(() => window.p9dev.config().then(c => c.folder)), files, 'an In P9 chat opens its project\'s files/');
   await pick(path.dirname(files));
   assert.deepEqual(await dev.evaluate(() => window.p9dev.openFolder()), { error: 'root-refused', server: false }, 'the project folder above files/ opened');
-  console.log('PASS Open Folder: inside at once, outside after one question, saves there guarded, a folder holding the workspace refused, p9 edit back to the workspace, a chat\'s folder from the project menu, an In P9 project\'s own files/ only');
+  console.log('PASS Open Folder: inside at once, outside after one question, saves there guarded, a folder holding the workspace asked in red and cancelled, p9 edit back to the workspace, a chat\'s folder from the project menu, an In P9 project\'s own files/ only');
 });
 
 // ---- Chunk 5: D11 (save only on Ctrl+S / Save, white dot while unsaved) ----
