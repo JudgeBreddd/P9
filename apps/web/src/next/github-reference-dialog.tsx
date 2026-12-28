@@ -217,7 +217,7 @@ function Conflicts({ files, cut, github }: { files: string[]; cut: boolean; gith
   </div>
 }
 
-function CommentCard({ c, later, jump, end }: { c: Comment; later: Comment[]; jump?: (file: string) => void; end?: React.ReactNode }) {
+function CommentCard({ c, later, jump, Markdown, end }: { c: Comment; later: Comment[]; jump?: (file: string) => void; Markdown: MarkdownView; end?: React.ReactNode }) {
   const [raw, setRaw] = React.useState(false)
   const findings = React.useMemo(() => findingsOf(c.body), [c.body])
   const said = React.useMemo(() => findings ? outcomes(later) : null, [findings, later])
@@ -227,8 +227,8 @@ function CommentCard({ c, later, jump, end }: { c: Comment; later: Comment[]; ju
       {c.path && <span className="truncate font-mono">{c.path}</span>}
       <span className="ml-auto flex items-center gap-1">{findings && <Button type="button" variant="ghost" size="xs" onClick={() => setRaw(!raw)}>{raw ? "Hide raw" : "Show raw"}</Button>}{end}</span>
     </p>
-    <div data-pr-text="comments" data-pr-id={c.id} className="contents">{raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <GithubMarkdown text={c.body} />) : <>
-      <GithubMarkdown text={c.body.split(/\n\s*\n/)[0]} />
+    <div data-pr-text="comments" data-pr-id={c.id} className="contents">{raw || !findings ? (raw ? <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">{c.body}</pre> : <GithubMarkdown Markdown={Markdown} text={c.body} />) : <>
+      <GithubMarkdown Markdown={Markdown} text={c.body.split(/\n\s*\n/)[0]} />
       <ul aria-label="Review findings" className="@container flex flex-col">{findings.map((f) => {
         const done = settled(f, said) ?? "open"
         return <li key={f.n} className="flex items-baseline gap-2 border-t border-border/60 py-1.5 @max-2xl:grid @max-2xl:grid-cols-[1.25rem_minmax(0,1fr)_auto] @max-2xl:gap-y-0.5">
@@ -295,8 +295,9 @@ export function FileDiff({ file, target = null, bare, cut, viewed, folded = fals
   </section>
 }
 
-function GithubMarkdown({ text }: { text: string }) {
+function GithubMarkdown({ text, Markdown }: { text: string; Markdown: MarkdownView }) {
   const html = React.useMemo(() => githubMarkdown(text), [text])
+  if (html === null) return <Markdown text={text} github />
   return <div data-md className="wrap-anywhere [&_summary]:cursor-pointer" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
@@ -673,14 +674,14 @@ function GithubReferenceDialog({ number, chat, review, manage, carryOn, issue, s
           {pull ? <PersonalMarks key={`${item.repo}#${number}`} repo={item.repo} number={number} body={item.body ?? ""} comments={said?.comments ?? item.comments} waiting={said === undefined} old={!!said?.old} textCut={said === null || !!said?.cut || (item.body ?? "").length >= 60000 || (said?.comments ?? item.comments).some((c) => [12000, 65536].includes(c.body.length))} files={files} diffCut={!!patch?.body?.truncated} diffFailed={!!patch && patch.status !== 200 && !loadingDiff}
             retry={() => void loadDiff()} panel={panel} tab={tab} show={(at) => { aim(at.file ? { file: at.file, line: at.line ?? 0 } : null); setTab(at.tab) }}>{tabRow}</PersonalMarks> : tabRow}
           <div ref={panel} data-keep-scroll={flow ? undefined : tab} role="tabpanel" aria-label={tabs.find(([k]) => k === tab)?.[1]} className={cn("-mx-1 px-1 text-sm", flow ? "min-h-30" : "min-h-0 flex-1 overflow-y-auto group-has-[[data-all]]/pr:min-h-30")}>
-            {tab === "overview" && (item.body ? <div data-pr-text="overview"><GithubMarkdown text={item.body} /></div> : <p className="text-muted-foreground">No description.</p>)}
+            {tab === "overview" && (item.body ? <div data-pr-text="overview"><GithubMarkdown Markdown={Markdown} text={item.body} /></div> : <p className="text-muted-foreground">No description.</p>)}
             {pull && ran && <div hidden={tab !== "checks"} className="group/checks"><CodeqlNotes call={viewed} head={item.head ?? ""} stamp={attempt} showing={tab === "checks"} jump={jump} openLink={openLink} /><GithubChecks head={item.head ?? ""} checks={item.checks} call={checks} stamp={attempt} showing={tab === "checks"} refresh={() => setAttempt((n) => n + 1)} openLink={openLink} /></div>}
             {(talk || pull) && <div hidden={tab !== "comments"}><GithubComments where={`${item.repo}#${number}`} pull={pull} call={comments} onRead={setSaid} stamp={attempt} jump={pull ? jump : undefined}
               refresh={() => void readRef.current().then((r) => { if (up.current && r.status === 200) setAnswer(r) })}
-              card={(c, later, end) => <CommentCard c={c} later={later} jump={pull ? jump : undefined} end={end} />} flat={<div className="flex flex-col gap-2">
+              card={(c, later, end) => <CommentCard c={c} later={later} jump={pull ? jump : undefined} Markdown={Markdown} end={end} />} flat={<div className="flex flex-col gap-2">
               {item.commentsIncomplete && <p className="text-xs text-muted-foreground">Some comments may be missing.</p>}
               {item.comments.length === 0 && !item.commentsIncomplete && <p className="text-muted-foreground">No comments.</p>}
-              {item.comments.map((c, i) => <CommentCard key={`${c.path ? "inline" : "thread"}-${c.id}`} c={c} later={item.comments.slice(i + 1)} jump={pull ? jump : undefined} />)}
+              {item.comments.map((c, i) => <CommentCard key={`${c.path ? "inline" : "thread"}-${c.id}`} c={c} later={item.comments.slice(i + 1)} jump={pull ? jump : undefined} Markdown={Markdown} />)}
             </div>} /></div>}
             {tab === "diff" && pull && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 empty:hidden pointer-coarse:pt-1">
               {files && ticks.line(files.map((f) => f.path), () => { setReadFrom(true); setAttempt((n) => n + 1) })}

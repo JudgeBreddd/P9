@@ -8,9 +8,16 @@ const TAGS = new Set('a b blockquote br code del details em h1 h2 h3 h4 h5 h6 hr
 const HTML = 'http://www.w3.org/1999/xhtml';
 
 export function githubMarkdown(text) {
+  // Plain Markdown keeps the existing code views, colours and copy controls.
+  if (!text.includes('<')) return null;
+  const tokens = markdown.lexer(text);
+  let hasHtml = false;
+  markdown.walkTokens(tokens, token => { if (token.type === 'html') hasHtml = true; });
+  if (!hasHtml) return null;
+
   // A template's document is inert, including resource loads and custom elements.
   const template = document.createElement('template');
-  template.innerHTML = markdown.parse(text);
+  template.innerHTML = markdown.parser(tokens);
   const content = template.content;
   const comments = document.createTreeWalker(content, NodeFilter.SHOW_COMMENT);
   const hidden = [];
