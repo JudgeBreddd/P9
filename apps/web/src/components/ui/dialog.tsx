@@ -7,16 +7,22 @@ import { XIcon } from "lucide-react"
 
 const Closing = React.createContext(false)
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
+function Dialog({ onOpenChange, ...props }: DialogPrimitive.Root.Props) {
   // A window drawn as `{at && <Dialog open>}` is taken away while it is open and never closes, so its own return of the
   // focus does not run: the keyboard goes back to where it was, unless something else has it by then.
   const [from] = React.useState(() => (props.open ? (document.activeElement as HTMLElement | null) : null))
   React.useEffect(() => () => {
     if (from) requestAnimationFrame(() => { if (from.isConnected && document.activeElement === document.body) from.focus() })
   }, [from])
+  // Escape with the focus on nothing (a button that turned off as it was pressed) reaches the window and a popover open
+  // over it at once: it is the popover's.
+  const change: typeof onOpenChange = (open, details) => {
+    if (details.reason === "escape-key" && details.event.target === document.body && document.querySelector('[data-slot="popover-positioner"][data-open]')) return details.cancel()
+    onOpenChange?.(open, details)
+  }
   return (
     <Closing.Provider value={props.open === false}>
-      <DialogPrimitive.Root data-slot="dialog" {...props} />
+      <DialogPrimitive.Root data-slot="dialog" onOpenChange={change} {...props} />
     </Closing.Provider>
   )
 }
