@@ -695,7 +695,7 @@ const connection = acp.connectAgent(stream, {
     }
     if (text === 'config') { await say('config:' + Object.entries({ model, ...picked }).map(([k, v]) => k + '=' + v).join(',')); return { stopReason: 'end_turn' }; }
     // The temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
-    if (text === 'tmp') { const note = params.prompt.find((b) => b.type === 'text' && (b.text.startsWith(TMP_NOTE) || b.text.startsWith(REPO_NOTE)))?.text ?? 'none'; await say('tmp:' + JSON.stringify({ tmpdir: process.env.TMPDIR ?? null, temp: process.env.TEMP ?? null, system: systemText, note })); return { stopReason: 'end_turn' }; }
+    if (text === 'tmp') { const note = params.prompt.find((b) => b.type === 'text' && (b.text.startsWith(TMP_NOTE) || ('\n' + b.text).includes('\n' + REPO_NOTE)))?.text ?? 'none'; await say('tmp:' + JSON.stringify({ tmpdir: process.env.TMPDIR ?? null, temp: process.env.TEMP ?? null, system: systemText, note })); return { stopReason: 'end_turn' }; }
     if (text === 'env') { await say('env:' + Object.keys(process.env).sort().join(',')); return { stopReason: 'end_turn' }; }
     if (text === 'detach') {
       const child = process.platform === 'win32'

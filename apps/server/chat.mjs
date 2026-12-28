@@ -1945,7 +1945,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // agent should use is not the chat's own folder. Checked like the chat folder at every use: null when unset or gone, undefined
   // when it has not answered in time (a start waits longer: only there is the agent given the folder). Callers share one check,
   // and its time runs from its start, so a silent folder holds one message, not each. A check that never settles holds one of
-  // Node's 4 file threads for good, so a new one starts only after REPO_AGAIN_MS, and at most REPO_OPEN are open per folder.
+  // Node's 4 file threads for good, so a new one starts only after REPO_AGAIN_MS, and at most REPO_OPEN are open
+  // per folder: two folders on one dead share can still hold all 4.
   const REPO_CHECK_MS = 2000, REPO_START_MS = 10_000, REPO_OPEN = 2, repoChecks = new Map();
   const REPO_AGAIN_MS = process.env.P9_TEST_HOME && Number(process.env.P9_REPO_AGAIN_MS) > 0 ? Number(process.env.P9_REPO_AGAIN_MS) : 60_000;
   const repoOf = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('repo:' + id)?.value ?? null;
@@ -1977,7 +1978,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   // What an agent session was last told (prefs repo-told:<chat>): { session, dir }, dir null when no repository was ever set.
   // One rule: it counts only with the session it names. A record of another session (a switch), of none, or no record means not
   // known: what holds now is told, if the chat ever had a repository set. said: the turn whose message told it. It is written
-  // without the session just before that prompt, and with it once the prompt succeeded, so a failed turn, a dead agent, P9
+  // without the session just before that prompt, and with it once the prompt succeeded, so a failed or cancelled turn, a dead agent, P9
   // killed meanwhile and a compaction all leave it not known. A compaction cannot take what the system prompt said (no said).
   const repoTold = (id, told) => { if (row(id)) setPref('repo-told:' + id, told); };
   const hadRepo = (id) => repoOf(id) !== null || typeof keptPref('repo-told:' + id)?.dir === 'string' || Boolean(db.prepare("SELECT 1 FROM events WHERE conversation = ? AND type = 'repo' LIMIT 1").get(id));
@@ -4701,11 +4702,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         if (page) { pages.sent(id, page.keep); pageSent = !!(page.text || projectText); }
         // A steer during the parent check must still wait behind the prompt carrying the handover.
         endHandover();
-        const notes = command ? [] : [repo?.text, tmpNote].filter(Boolean);
+        const notes = command ? [] : [tmpNote, repo?.text].filter(Boolean); // what holds now last: a note kept through an update may name an older folder
         const onWay = repo && !command && { dir: repo.dir, said: turn }, sentTo = session.sessionId;
-        if (onWay) repoTold(id, onWay); // on its way: not known until the prompt succeeded
+        if (onWay) repoTold(id, onWay); // on its way: not known until the prompt succeeded; one the user cancelled may never have been read
         const prompted = session.agent.prompt({ sessionId: session.sessionId, prompt: notes.length ? [{ type: 'text', text: notes.join('\n') + '\n\n' }, ...prompt] : prompt });
-        if (onWay) prompted.then(() => { if (keptPref('repo-told:' + id)?.said === turn) repoTold(id, { ...onWay, session: sentTo }); }).catch(() => {});
+        if (onWay) prompted.then((r) => { if (r?.stopReason !== 'cancelled' && keptPref('repo-told:' + id)?.said === turn) repoTold(id, { ...onWay, session: sentTo }); }).catch(() => {});
         steeringReady.resolve();
         return prompted;
       };

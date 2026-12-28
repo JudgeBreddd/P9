@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { once } from 'node:events';
@@ -74,8 +75,8 @@ test('git repository folder: set before the first message, the agent is given it
 });
 
 // Chats in main/ with the folders one, two and three beside it, and what each message told the agent about the repository.
-async function repoKit(t) {
-  const instance = await start(t), kit = { instance }, at = {};
+async function repoKit(t, env) {
+  const instance = await start(t, env), kit = { instance }, at = {};
   for (const name of ['main', 'one', 'two', 'three', 'forks', 'main/forks']) await mkdir(path.join(instance.workspace, name)); // forks: the stand-in can fork a session
   const post = (id, route, body = {}) => call(kit.instance, `/chat/${id}/${route}`, 'POST', body);
   const dir = (name) => path.join(instance.workspace, name), stop = (id) => post(id, 'stop');
@@ -317,6 +318,43 @@ test('git repository folder: back after a turn that failed with the agent told i
   assert.equal(await told(chat), null);
   await rename(dir('one'), dir('moved')); await send(chat, 'slow fail'); await rename(dir('moved'), dir('one'));
   assert.equal(await told(chat), dir('one'));
+});
+
+test('git repository folder: a cancelled turn may never have read the note, so the next message tells it', { timeout: 120000 }, async (t) => {
+  const { instance, dir, open, set, told, stop, post, ended } = await repoKit(t);
+  for (const provider of ['claude', 'codex']) {
+    const chat = await open(provider);
+    await set(chat, 'one'); await told(chat);
+    await stop(chat); await set(chat, 'two');
+    assert.equal((await post(chat, 'prompt', { text: 'slow' })).status, 202);
+    await soon(async () => (await events(instance, chat)).some(said(chat, 'working')));
+    assert.equal((await post(chat, 'cancel')).status, 200);
+    assert.equal((await ended(chat)).data.stopReason, 'cancelled');
+    assert.equal(await told(chat), dir('two'), provider);
+    assert.equal(await told(chat), null, provider + ': once');
+  }
+});
+
+// A real update hand-over (holders.mjs) with a stand-in systemd, as in idle-stop.test.mjs.
+test('git repository folder: an older note kept through an update goes before the one that holds now', { timeout: 120000, skip: process.platform !== 'linux' }, async (t) => {
+  const runtime = await mkdtemp(path.join(os.tmpdir(), 'p9-run-')), bin = path.join(runtime, 'bin'), at = path.join(runtime, 'p9-holders');
+  for (const d of ['systemd', 'bin']) await mkdir(path.join(runtime, d));
+  await writeFile(path.join(runtime, 'systemd', 'private'), '');
+  for (const [name, text] of [['systemd-run', 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"\n'], ['systemctl', 'case " $* " in *" is-active "*) echo inactive; exit 3;; esac\n']]) await writeFile(path.join(bin, name), '#!/bin/sh\n' + text, { mode: 0o755 });
+  t.after(() => rm(runtime, { recursive: true, force: true })); // the pass too, so each holder stops once no P9 holds it
+  const kit = await repoKit(t, { INVOCATION_ID: 'test', XDG_RUNTIME_DIR: runtime, PATH: bin + path.delimiter + process.env.PATH }), { dir, open, set, send, got } = kit;
+  for (const d of ['', 'main']) await writeFile(path.join(kit.instance.workspace, d, 'no-system-prompt'), '');
+  const chat = await open('codex');
+  await send(chat, '/tmp'); // a slash command carries no note, so its temp-folder note still waits
+  const [folder] = await readdir(at), held = path.join(at, folder, 'held.json');
+  await writeFile(path.join(at, folder, 'pass.json'), JSON.stringify({ deadline: Date.now() + 120_000 }));
+  kit.instance.child.kill('SIGTERM'); await once(kit.instance.child, 'exit');
+  const [entry] = JSON.parse(await readFile(held, 'utf8'));
+  assert.ok(entry.tmpNote, 'kept with its note');
+  await writeFile(held, JSON.stringify([{ ...entry, tmpNote: entry.tmpNote + `\nThis chat's git repository is ${dir('one')}, not its working folder: run git there.` }])); // as the version before wrote it
+  kit.instance = await restart(t, kit.instance, 'state-kept');
+  await set(chat, 'two');
+  assert.deepEqual([...(await got(chat)).note.matchAll(/git repository is (.+?), not its working folder/g)].map((m) => m[1]), [dir('one'), dir('two')]);
 });
 
 test('git repository folder: a fork of a fork, cut before the change, is told it too', { timeout: 120000 }, async (t) => {
