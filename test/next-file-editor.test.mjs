@@ -706,7 +706,7 @@ test('/next Files: one Files panel at every width as the window is resized both 
   // The most Files panels in the page at once, read at every change of it.
   await page.evaluate(() => { window.most = 0; new MutationObserver(() => { window.most = Math.max(window.most, document.querySelectorAll('[data-slot="files-panel"]').length); }).observe(document.body, { childList: true, subtree: true }); });
   const wide = async () => { await page.setViewportSize({ width: 1440, height: 900 }); await page.locator('[data-slot="right-panel-column"]').waitFor(); await settled(); };
-  // Narrower, the cards close (review #683 r2 #18) and their button opens them as a drawer.
+  // Narrower, the cards close on purpose, and their button opens them as a drawer.
   const narrow = async () => { await page.setViewportSize({ width: 800, height: 900 }); await page.locator('[data-slot="right-panel-column"]').waitFor({ state: 'detached' }); await settled(); };
   const drawer = async () => { await page.click('button[aria-label="Toggle side cards"]'); await files.waitFor(); await settled(); };
   const one = async (when) => { assert.equal(await files.count(), 1, when); assert.equal(await page.evaluate(() => window.most), 1, when + ': never two at once'); };
