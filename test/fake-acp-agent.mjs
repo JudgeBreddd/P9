@@ -4,7 +4,7 @@
 // into it come back as "got:<text>" at its next step, "ask-strict" one with required, integer,
 // multi-select, pattern and format fields (some limits null) and optional choices, "ask-object" one with a nested
 // object P9 cannot render, "slow" waits for cancel, "crash" exits, "auth-required" fails the turn signed out, "detach" starts a setsid sleeper and replies with its
-// pid, "env" replies with its environment's names (never values), "mcp" with the MCP servers P9 handed it, "config" with its model and settings, "probe <port> <host> <script>" runs the phase 10 credential probe, anything else is echoed. A file named slow-init in
+// pid, "leave-job" leaves a nohup sleeper whose shell exited, "env" replies with its environment's names (never values), "mcp" with the MCP servers P9 handed it, "config" with its model and settings, "probe <port> <host> <script>" runs the phase 10 credential probe, anything else is echoed. A file named slow-init in
 // the working directory stalls initialize for 10 s, hang-init never answers it; slow-close stalls session/close for 2 s.
 // "tools <n>" runs n tool calls of 3 s each (10 s with a slow-tools file, 40 s with slower-tools too; a cancel ends them), "tool-open" one that never completes before the turn ends, "tool-last" one
 // that completes as the turn ends, "mem-runaway <cap>" one that grows past a memory cap of <cap> bytes. Each steer is appended to steers.log; as Codex, one past the turn starts a turn of its
@@ -697,6 +697,7 @@ const connection = acp.connectAgent(stream, {
     // The temp folder as this agent sees it: its TMPDIR, the system prompt it was given, and the note its first prompt carried.
     if (text === 'tmp') { const note = params.prompt.find((b) => b.type === 'text' && (b.text.startsWith(TMP_NOTE) || ('\n' + b.text).includes('\n' + REPO_NOTE)))?.text ?? 'none'; await say('tmp:' + JSON.stringify({ tmpdir: process.env.TMPDIR ?? null, temp: process.env.TEMP ?? null, system: systemText, note })); return { stopReason: 'end_turn' }; }
     if (text === 'env') { await say('env:' + Object.keys(process.env).sort().join(',')); return { stopReason: 'end_turn' }; }
+    if (text === 'leave-job') { execFileSync('sh', ['-c', 'nohup sleep 300 >/dev/null 2>&1 &']); await say('left'); return { stopReason: 'end_turn' }; } // its shell has exited
     if (text === 'detach') {
       const child = process.platform === 'win32'
         ? spawn(process.execPath, ['-e', 'setInterval(() => {}, 300000)'], { detached: true, stdio: 'ignore' })
