@@ -120,7 +120,7 @@ test('chat folder: the yes outlives a restart, and a folder swapped for a link s
   assert.equal((await turn(again, id)).end.type, 'turn-end', 'the real folder back: it starts');
 });
 
-// One yes per project (O794): the project's folder, for every chat in it, until the user takes it back.
+// One yes per project: the project's folder, for every chat in it, until the user takes it back.
 const projectAsk = (instance, folder) => call(instance, '/project-folder', 'POST', { path: folder, check: true });
 const projectSay = (instance, folder, token) => call(instance, '/project-folder', 'POST', { path: folder, token });
 const projectYes = async (instance, folder) => assert.equal((await projectSay(instance, folder, (await projectAsk(instance, folder)).body.token)).status, 200);
