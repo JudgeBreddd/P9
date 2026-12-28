@@ -514,14 +514,22 @@ test('a second mode drop reaches a linked worker below a local worker the first 
   await eventually('the linked one is stopped', async () => await stateOf(b, far.chat) === 'stopped');
 });
 
-test('a mode drop is not delivered while the wider worker could not be stopped', { timeout: 90_000, skip: process.platform !== 'linux' }, async (t) => {
-  // As chat.test.mjs's failed scope query: systemctl says nothing while the file is there, and "inactive" once it is gone.
-  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'p9-unit-')), broken = path.join(dir, 'broken');
+// As chat.test.mjs's failed scope query: systemctl says nothing about a unit named by the text in broken, "inactive" about any other.
+function stuckScopes() {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'p9-unit-')), broken = path.join(dir, 'broken'), units = path.join(dir, 'units');
   fs.chmodSync(dir, 0o700); fs.mkdirSync(path.join(dir, 'systemd'));
-  for (const file of ['bus', 'systemd/private', 'broken']) fs.writeFileSync(path.join(dir, file), '');
-  fs.writeFileSync(path.join(dir, 'systemd-run'), '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(dir, 'systemctl'), `#!/bin/sh\n[ -e '${broken}' ] && exit 1\n[ "$2" = is-active ] && echo inactive && exit 3\nexit 0\n`, { mode: 0o755 });
-  const { a, b } = await pair(t, { ...FAST, path: `${dir}:${process.env.PATH}`, env: { XDG_RUNTIME_DIR: dir } });
+  for (const file of ['bus', 'systemd/private', 'units']) fs.writeFileSync(path.join(dir, file), '');
+  fs.writeFileSync(path.join(dir, 'systemd-run'), `#!/bin/sh\nwhile [ "$1" != "--" ]; do [ "$1" = --unit ] && echo "$2" >> '${units}'; shift; done\nshift\nexec "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'systemctl'), `#!/bin/sh\nif [ -e '${broken}' ]; then case "$*" in *"$(cat '${broken}')"*) exit 1;; esac; fi\n[ "$2" = is-active ] && echo inactive && exit 3\nexit 0\n`, { mode: 0o755 });
+  return { options: { ...FAST, path: `${dir}:${process.env.PATH}`, env: { XDG_RUNTIME_DIR: dir } },
+    stick: (unit) => fs.writeFileSync(broken, unit), free: () => fs.unlinkSync(broken),
+    chats: () => fs.readFileSync(units, 'utf8').split('\n').filter((unit) => unit.startsWith('p9-chat-')) };
+}
+
+test('a mode drop is not delivered while the wider worker could not be stopped', { timeout: 90_000, skip: process.platform !== 'linux' }, async (t) => {
+  const scopes = stuckScopes();
+  scopes.stick('.scope');
+  const { a, b } = await pair(t, scopes.options);
   const p = await agent(t, a), made = await p.tool('open_chat', { machine: 'Bravo', text: 'slow', mode: 'Bypass permissions' });
   assert.ok(made.chat && !made.error, JSON.stringify(made));
   await eventually('it works', async () => await stateOf(b, made.chat) === 'turn');
@@ -529,8 +537,35 @@ test('a mode drop is not delivered while the wider worker could not be stopped',
   const failed = async () => (await events(b, made.chat)).filter((e) => e.type === 'stopped' && e.data.result === 'cleanup-failed').length;
   await eventually('its stop fails more than once', async () => await failed() > 1);
   assert.deepEqual(marksOf(a), [5], 'the drop is still owed');
-  fs.unlinkSync(broken);
+  scopes.free();
   await eventually('it is stopped', async () => await stateOf(b, made.chat) === 'stopped' && !marksOf(a).length);
+});
+
+// The deepest one goes first: when its stop fails, the one above it is still tried, and the failure is what the parent hears.
+for (const by of ['a mode drop', 'a stop', 'stop_chat with close']) test(`${by} stops a linked worker above one that cannot be stopped`, { timeout: 120_000, skip: process.platform !== 'linux' }, async (t) => {
+  const scopes = stuckScopes();
+  const { a, b } = await pair(t, scopes.options);
+  const p = await agent(t, a), made = await p.tool('open_chat', { machine: 'Bravo', text: 'mcp', mode: 'Bypass permissions' });
+  assert.ok(made.chat && !made.error, JSON.stringify(made));
+  const w = await connect(t, b, made.chat);
+  await p.done(made.chat);
+  const before = scopes.chats(), deep = await w.tool('open_chat', { text: 'slow', mode: 'Bypass permissions' });
+  assert.ok(deep.chat && !deep.error, JSON.stringify(deep));
+  await eventually('it works', async () => await stateOf(b, deep.chat) === 'turn');
+  const own = scopes.chats().slice(before.length);
+  assert.equal(own.length, 1, 'one scope started: ' + own);
+  scopes.stick(own[0]);
+  const close = () => p.tool('stop_chat', { chat: made.chat, machine: 'Bravo', close: true });
+  if (by === 'a mode drop') assert.equal((await lower(a, p, 'Auto')).status, 202);
+  else if (by === 'a stop') assert.equal((await call(a, `/chat/${p.conversation}/stop`, 'POST', { close: true })).status, 200);
+  else { const no = await close(); assert.equal(no.error, 'stop-failed', JSON.stringify(no)); assert.equal(no.chat, deep.chat); }
+  await eventually('the linked worker is stopped', async () => await stateOf(b, made.chat) === 'stopped', 15_000);
+  assert.notEqual(await stateOf(b, deep.chat), 'stopped');
+  assert.ok(!(await rows(b)).some((c) => [made.chat, deep.chat].includes(c.id) && c.archived), 'nothing is archived');
+  if (by !== 'stop_chat with close') assert.deepEqual(marksOf(a), [by === 'a stop' ? 1 : 5], 'it is still owed');
+  scopes.free();
+  if (by === 'stop_chat with close') assert.equal((await close()).action, 'stopped');
+  await eventually('both are stopped', async () => await stateOf(b, deep.chat) === 'stopped' && !marksOf(a).length);
 });
 
 test('a message refused by a linked worker leaves the Stop that waits for its machine', { timeout: 120_000 }, async (t) => {

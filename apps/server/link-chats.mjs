@@ -256,13 +256,16 @@ export function createLinkChats({ db, chat, links, d }) {
     const by = `stop_chat from another chat's agent, "${clean(body.parentTitle)}" on ${clean(peer.name)}`;
     // A parent's Stop, as chat.stop does it for the chats below: one already stopped is left alone (one being started is
     // not), and the workers each has on another machine are stopped too.
+    // One that does not stop never keeps those above it running: every one is tried, then the first failure is the answer.
     if (body.close && body.keep) stopped(ids);
+    let failed;
     for (const id of ids) {
       if (body.close && body.keep && !seats.has(id) && ['stopped', 'moving', 'moved'].includes(chat.info(id)?.state)) continue;
       const result = body.close ? await chat.stop(id) : await chat.cancel(id, by, undefined, 'stop-chat');
       if (result.status === 200) ended.push(id);
-      else if (body.close) return { error: 'stop-failed', chat: id, stopped: ended };
+      else if (body.close) failed ??= id;
     }
+    if (failed) return { error: 'stop-failed', chat: failed, stopped: ended };
     if (!body.close) return { chat: body.chat, action: 'interrupted', chats: ended };
     if (body.keep) return { chat: body.chat, action: 'stopped', chats: ended };
     return { chat: body.chat, action: 'stopped', chats: ended, ...(chat.lock().on ? { archived: [], note: 'The agent lock is on: stopped, not archived.' } : d.shelve(ended)) };

@@ -1639,6 +1639,7 @@ An agent can start a worker on a linked machine by the machine's name, and read,
   mode than its new one, as it does with workers here. The worker's machine compares each; a mode it does not know counts as wider, and an
   older P9 there stops them all. The drop is kept for a machine that is off, the lowest of two counts, and a stop always wins over it.
   Both also reach the workers below one that already stopped, and a worker whose stop failed is tried again.
+  One that cannot be stopped does not keep the others running: each is tried, and the stop or drop stays owed until all have stopped.
 - **Their words are data.** A message from there is quoted as any other agent's is and headed as one from an agent on a linked
   machine. So are the names, end lines and refusals it sends. Its ids and error codes are checked, a note over 20,000 characters is
   refused, and the words P9 puts around them are written on this machine, so the other cannot write one of P9's lines.

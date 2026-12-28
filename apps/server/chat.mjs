@@ -3759,19 +3759,21 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       return provider && value ? modeName(provider, value) : null;
     },
     // The mode of a parent on a linked machine dropped to tier: of ids (its worker here and those below it) only the ones in a
-    // wider mode stop, as in reconcileWorkers, and one whose stop has not worked yet is stopped again. The IDs stopped, or the one that did not.
+    // wider mode stop, as in reconcileWorkers, and one whose stop has not worked yet is stopped again. One that does
+    // not stop never keeps the others running: every one is tried. The IDs stopped, and the first that did not.
     async narrow(ids, tier) {
       await recovered;
       withdrawUserOnly(ids);
       far?.stopped(ids, tier);
       const stopped = [];
+      let failed;
       for (const id of ids) {
         const s = live.get(id);
         if (!['stopping', 'cleanup-failed'].includes(row(id)?.state) && !(s && requestedTier(s) > tier)) continue;
-        if (await stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }) !== 'stopped') return { failed: id, stopped };
-        stopped.push(id);
+        if (await stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }) !== 'stopped') failed ??= id;
+        else stopped.push(id);
       }
-      return { stopped };
+      return { failed, stopped };
     },
     async sendCeiling(id) { return providerCeiling(id, await api.actionParent(id)); },
     outsideFolder: async (folder, expected) => {

@@ -1864,6 +1864,7 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
     // The chats it started first, deepest last in the list, so they end before the one that would restart them.
     const all = [...below(found.family, args.chat).reverse(), args.chat], stopped = [];
     const stopOnly = chat.lock(caller).on;
+    let failed; // one that does not stop never keeps those above it running (an archive takes only settled chats, and ends there)
     for (const id of all) {
       stillAuthorized();
       const no = settled && all.map(blocks).find(Boolean);
@@ -1872,8 +1873,9 @@ export function createDelegate({ chat, allowed, tier = () => 1, usage, macros = 
       const result = args.close ? await chat.stop(id, {}, null, settled ? () => all.map(blocks).find(Boolean) : null) : await chat.cancel(id, `stop_chat from another chat's agent, "${String(chat.info(caller)?.title ?? 'a chat').replace(/[\[\]"\n\r]/g, ' ').slice(0, 80)}" (chat ${caller})`, undefined, 'stop-chat');
       if (result.refused) return { ...result.refused, stopped };
       if (result.status === 200) stopped.push(id);
-      else if (args.close) return { error: 'stop-failed', chat: id, stopped };
+      else if (args.close) { failed ??= id; if (settled) break; }
     }
+    if (failed) return { error: 'stop-failed', chat: failed, stopped };
     if (!args.close) return { chat: args.chat, action: 'interrupted', chats: stopped };
     // O132 / row 721: a close also archives what it stopped, so it leaves the card, the sidebar and the pinned report and
     // stays gone after a reload. archive_chat with archived: false brings one back. A locked agent may still stop, not archive.
