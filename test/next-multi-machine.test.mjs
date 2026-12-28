@@ -70,6 +70,8 @@ const waitFor = async (check, what, ms = 15000) => {
   for (const end = Date.now() + ms; !await check();) { assert.ok(Date.now() < end, 'timeout: ' + what); await new Promise((r) => setTimeout(r, 50)); }
 };
 
+// The page's clock moved on, a second at a time, until this is so: P9 waits 30 s before it says a machine is offline.
+const clockUntil = async (pg, what, so) => { for (let i = 0; i < 90; i++) { if (await so()) return; await pg.clock.runFor(1000); await pg.waitForTimeout(40); } assert.fail('not in 90 s: ' + what); };
 const untilCatalog = (cat, pred, ms = 10000) => new Promise((resolve, reject) => {
   const hit = () => { const l = cat.list(); if (pred(l)) { off(); clearTimeout(timer); resolve(l); return true; } return false; };
   const off = cat.subscribe(() => hit());
@@ -511,7 +513,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const tooOld = (r) => ({ ...r, body: { ...r.body, ...(Array.isArray(r.body?.events) && { events: r.body.events.map((e) => e.type === 'user' && e.data?.text === TOO_OLD ? { ...e, type: 'error', data: { message: TOO_OLD } } : e) }) } });
   const wire = async (page) => {
   await page.clock.install();
-  // The live poll is held 100 ms, not 8 s: `until` moves the page's clock on faster than the daemons'.
+  // The live poll is held 100 ms, not 8 s: `clockUntil` moves the page's clock on faster than the daemons'.
   const brief = (payload) => payload?.wait ? { ...payload, wait: Math.min(payload.wait, 100) } : payload;
   await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, brief(payload)); });
   await page.exposeFunction('__p9Peer', (address, action, payload) => {
@@ -683,10 +685,8 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const emptyOn = async (call, before) => { let made = []; for (let i = 0; i < 50 && made.length !== 1; i++) { made = (await listed(call)).filter((id) => !before.includes(id)); if (made.length !== 1) await page.waitForTimeout(200); } return made; };
   const dock = page.locator('[data-slot="chat-dock"]'), chip = dock.locator('[data-slot="machine-chip"]'), box = dock.locator('textarea').first();
   const choice = (pg, name) => pg.getByRole('menuitemradio', { name });
-  // The page's clock moved on, a second at a time, until this is so: P9 waits 30 s before it says a machine is offline.
-  const until = async (pg, what, so) => { for (let i = 0; i < 90; i++) { if (await so()) return; await pg.clock.runFor(1000); await pg.waitForTimeout(40); } assert.fail('not in 90 s: ' + what); };
   // A machine that does not answer reads "Connecting…" until its tries run out; the rows are read only after that.
-  const unreachable = (pg) => until(pg, 'Attic Box Offline', () => choice(pg, 'Attic Box').filter({ hasText: 'Offline' }).isVisible());
+  const unreachable = (pg) => clockUntil(pg, 'Attic Box Offline', () => choice(pg, 'Attic Box').filter({ hasText: 'Offline' }).isVisible());
   await showChat();
   await chip.waitFor({ timeout: 15000 });
   assert.deepEqual([await chip.evaluate((el) => el.tagName), (await chip.innerText()).trim()], ['SPAN', 'Home Server'], 'a started chat only says where it runs');
@@ -783,9 +783,9 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   // starts on this page's own machine. Once it answers again it can be picked.
   wire.laptopGone = true;
   const laptopSays = async (words, off) => { const row = choice(page, 'Work Laptop'); return await row.isVisible() && await row.evaluate((el, [words, off]) => el.innerText.replace(/\s+/g, ' ').trim() === words && el.hasAttribute('data-disabled') === off, [words, off]); };
-  await until(page, 'Work Laptop Offline', () => laptopSays('Work Laptop Offline', true));
+  await clockUntil(page, 'Work Laptop Offline', () => laptopSays('Work Laptop Offline', true));
   // Past its failed checks P9 gives the laptop up and its chats leave the list: the chip and its menu stay, and say the same.
-  await until(page, 'its chats gone', async () => !await rowLaptop.count());
+  await clockUntil(page, 'its chats gone', async () => !await rowLaptop.count());
   assert.ok(await laptopSays('Work Laptop Offline', true));
   assert.equal((await chip.innerText()).trim(), 'Home Server');
   await shots(page, 'machine-chip-menu-offline');
@@ -796,7 +796,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   wire.laptopGone = false;
   assert.deepEqual(await listed(tB), goneB);
   await chip.click();
-  await until(page, 'Work Laptop back', () => laptopSays('Work Laptop', false));
+  await clockUntil(page, 'Work Laptop back', () => laptopSays('Work Laptop', false));
   await page.keyboard.press('Escape');
 
   // The same chip on a phone: on the new-chat screen, inside the box's row, with a menu that fits the screen.
@@ -1419,13 +1419,15 @@ test('/next: P9 notices name the linked machine even when its poll fails', { tim
     const page = await browser.newPage(phone
       ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' }
       : { viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+    await page.clock.install();
     let health = {}, ownHealth = {}, closing = false, available = true, boot = 1;
     const reply = async (remote, action, live) => {
       if (action === 'machine') return remote && !available ? { status: 503, body: {} } : { status: 200, body: remote ? { ...peer, ...(ssh && { name: 'Maple daemon' }) } : own };
       if (action === 'list') return { status: 200, body: { conversations: [], lists: {}, cursor: 0 } };
       if (action === 'events') {
-        if (live) await new Promise(resolve => setTimeout(resolve, 100));
+        // A machine that is gone answers at once: later than the moved clock, openDist's fetch ends the poll with the last good answer.
         if (remote && live && !available) return { status: 503, body: { error: 'daemon-unavailable' } };
+        if (live) await new Promise(resolve => setTimeout(resolve, 100));
         return { status: 200, body: { events: [], cursor: 0, ...(live && (remote ? { health, closing, boot } : { health: ownHealth })) } };
       }
       return { status: 404, body: {} };
@@ -1505,7 +1507,7 @@ test('/next: P9 notices name the linked machine even when its poll fails', { tim
     boot++;
     await toast(page, 'Maple Server: P9 restarted and is back up.').waitFor();
     available = false;
-    await toast(page, "Maple Server isn't answering. This window keeps trying and says when it is back.").waitFor({ timeout: 45000 });
+    await clockUntil(page, 'Maple Server lost', () => toast(page, "Maple Server isn't answering. This window keeps trying and says when it is back.").isVisible());
     if (!process.env.GITHUB_ACTIONS) {
       const stopped = page.locator('[data-slot="toast"]', { hasText: "Maple Server isn't answering." });
       console.log(`P9_SHOT linked-off-${mode} ` + (await page.screenshot()).toString('base64'));
@@ -1620,7 +1622,7 @@ test('/next: a linked machine back after a long outage loses its own stale notic
   const asked = desk.maple.asked;
   desk.maple.up = false;
   const lost = "Maple Server isn't answering. This window keeps trying and says when it is back.";
-  await desk.toast(lost);
+  await clockUntil(desk.page, 'Maple Server lost', async () => (await desk.said()).includes(lost));
   await desk.page.clock.fastForward(31000); // the next look at each machine, which finds this one offline
   await waitFor(() => desk.maple.asked >= asked + 3, 'Maple Server called offline');
   await desk.openCenter();
