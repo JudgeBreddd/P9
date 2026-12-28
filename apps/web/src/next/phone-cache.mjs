@@ -26,9 +26,10 @@ export function readPhoneCache() {
   } catch { return null; }
 }
 
-const slimConv = (c, projectName) => c.archived
-  ? { id: c.id, archived: true, provider: c.provider, title: c.title, created: c.created, used: c.used, said: c.said, project: c.project, projectName }
-  : { id: c.id, provider: c.provider, title: c.title, named: c.named, state: c.state, created: c.created, used: c.used, said: c.said, raised: c.raised, pinned: c.pinned, project: c.project, folder: c.folder, archived: false, parent: c.parent, preview: c.preview, waiting: c.waiting, askable: c.askable, prWake: c.prWake, front: c.front, goal: c.goal, profile: c.profile, projectName };
+// project: its name, and its icon's and colour's names, as a chat's row draws them.
+const slimConv = (c, project) => c.archived
+  ? { id: c.id, archived: true, provider: c.provider, title: c.title, created: c.created, used: c.used, said: c.said, project: c.project, ...project }
+  : { id: c.id, provider: c.provider, title: c.title, named: c.named, state: c.state, created: c.created, used: c.used, said: c.said, raised: c.raised, pinned: c.pinned, project: c.project, folder: c.folder, archived: false, parent: c.parent, preview: c.preview, waiting: c.waiting, askable: c.askable, prWake: c.prWake, front: c.front, goal: c.goal, profile: c.profile, ...project };
 
 export function writePhoneCache({ active, conversations, tails }) {
   try {
@@ -42,9 +43,9 @@ export function writePhoneCache({ active, conversations, tails }) {
       const size = JSON.stringify(trimmed).length;
       if (size <= budget) { keepTails[id] = trimmed; budget -= size; }
     }
-    // With the projects' names, else without them: a name never costs the list its place.
+    // With the projects' names, icons and colours, else without them: they never cost the list its place.
     for (const names of [true, false]) {
-      const payload = JSON.stringify({ v: 1, at: Date.now(), active: active ?? null, conversations: (conversations ?? []).map((c) => slimConv(c, names && c.projectName?.slice(0, MAX_NAME) || undefined)), tails: keepTails });
+      const payload = JSON.stringify({ v: 1, at: Date.now(), active: active ?? null, conversations: (conversations ?? []).map((c) => slimConv(c, names && { projectName: c.projectName?.slice(0, MAX_NAME) || undefined, projectIcon: c.projectIcon, projectColor: c.projectColor })), tails: keepTails });
       if (payload.length <= MAX_CHARS + 80_000) try { return globalThis.localStorage.setItem(KEY, payload); } catch {}
     }
   } catch {}

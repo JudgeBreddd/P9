@@ -284,14 +284,14 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const chats = new Map(), listeners = new Set();
   const cachedTails = new Map();
   let cachedConvs = null, cacheTimer = null, prefetching = false, userPicked = false;
-  // The saved projects' names by ID: drawn (nameOf) until the projects are read, and never used to pick one.
-  const savedNames = new Map();
+  // The saved projects by ID, { name, icon, color }: drawn (nameOf, markOf) until the projects are read, and never used to pick one.
+  const savedProjects = new Map();
   const saveCache = () => {
     if (peer || !isRemotePhone() || stopped) return; // one saved list, this page's own P9's: not a linked machine's
     if (cacheTimer) return;
     cacheTimer = setTimeout(() => {
       cacheTimer = null;
-      if (!stopped && cachedConvs) writePhoneCache({ active, conversations: cachedConvs.map(c => { const project = (chats.get(c.id) ?? c).project; return { ...c, project, projectName: nameOf(project) }; }), tails: Object.fromEntries(cachedTails) });
+      if (!stopped && cachedConvs) writePhoneCache({ active, conversations: cachedConvs.map(c => { const project = (chats.get(c.id) ?? c).project; return { ...c, project, projectName: nameOf(project), ...markOf(project) }; }), tails: Object.fromEntries(cachedTails) });
     }, 250);
   };
   // Kept by chat ID, not on the chat, since a read replaces the chat's object: sends on their way (Sending…), the last
@@ -632,10 +632,12 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
   const namesOf = s => [...new Map([...(s.linkNames ?? []), ...(s.links ?? []).flatMap(id => chats.get(id)?.title ? [[chats.get(id).title, id]] : [])])].map(([title, id]) => ({ title, agent: chats.get(id)?.agent }));
   // What a list, a search and a project's page draw of a chat: all an earlier one that nobody opened needs, however many there are.
   // Empty while it is not known: never a made-up word.
-  const nameOf = id => [...projects, ...shelved].find(p => p.id === id)?.name ?? savedNames.get(id) ?? '';
+  const nameOf = id => [...projects, ...shelved].find(p => p.id === id)?.name ?? savedProjects.get(id)?.name ?? '';
+  // Its icon and colour for the phone's saved list. None for an archived project: the page draws none there either.
+  const markOf = id => { const { icon, color } = projects.find(p => p.id === id) ?? savedProjects.get(id) ?? {}; return { ...(icon && { projectIcon: icon }), ...(color && { projectColor: color }) }; };
   const head = s => ({ id: s.id, title: s.title || 'New chat', agent: NAMES[s.agent] ?? s.agent, agentId: s.agent, projectId: s.project,
     projectName: s.project ? nameOf(s.project) : 'No project', updated: ago(s.used ?? s.created), usedAt: s.used ?? s.created ?? 0, saidAt: saidAt(s), pinned: !!s.pinned, archived: !!s.archived });
-  const thread = (s, held) => ({ ...head(s),
+  const thread = (s, held) => ({ ...head(s), ...(savedProjects.has(s.project) && markOf(s.project)),
     lastEvent: s.events?.findLast(e => e.t !== 'lane')?.t ?? null, model: s.model ?? '', branch: s.branch ?? '',
     asks: asksFor(s).filter(a => a.state === 'open').length, ...(s.front && { ownAsks: openAsks(s.id).filter(a => a.state === 'open').length }), state: state(s), ...(state(s) === 'running' && s.turnAt && { since: s.turnAt }), unseen: unseen[s.id] ?? null, pr: card.prMark(s.id), repo: s.repo ?? null, askable: !!s.askable, prWake: s.prWake, links: s.links ?? [], ...(s.id === active && { names: namesOf(s) }), ...(s.front && { front: true }), ...(s.limit && { limit: s.limit }), worker: !!s.parent, parentId: s.parent ?? s.far ?? null, ...(s.far && { far: true }), ...(s.sprint && { sprint: s.sprint }),
     // The cards its agent pinned (pin_card), in the order they came; a worker report is not one of them (it is drawn apart).
@@ -1087,7 +1089,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
           }).map(p => p.id));
           projects = r.body.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, folder: p.folder, work: p.work, ...(p.github && { github: p.github }), ...(p.needsLabel && { needsLabel: p.needsLabel }), ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
           shelved = r.body.projects.filter(p => p.archived).map(p => ({ id: p.id, name: p.name, ...(p.icon && { icon: p.icon }), ...(p.color && { color: p.color }) }));
-          savedNames.clear(); saveCache(); // a renamed project, or a chat moved to another
+          savedProjects.clear(); saveCache(); // a renamed project, or a chat moved to another
           for (const chat of chats.values()) if (changed.has(chat.project)) card.gitMoved(chat);
           emit(); break;
         }
@@ -1250,7 +1252,7 @@ export function createLiveStore(base, chat = globalThis.window?.p9?.chat, sendCa
       const cached = peer ? null : readPhoneCache();
       if (cached?.conversations?.length) {
         for (const c of cached.conversations) {
-          const s = stubOf(c), t = cached.tails?.[c.id]; if (c.projectName) savedNames.set(c.project, c.projectName);
+          const s = stubOf(c), t = cached.tails?.[c.id]; if (c.projectName) savedProjects.set(c.project, { name: c.projectName, icon: c.projectIcon, color: c.projectColor });
           if (t?.events?.length) {
             replay(s, t.events);
             s.loaded = true; s.stale = true; s.more = t.more;

@@ -365,20 +365,23 @@ test('reconnect: a chat\'s first read never answered is asked again after 60 s, 
 test('reconnect: every saved chat keeps its project\'s name and its place, through the fresh list and until the projects are read', async (t) => {
   let names = null;
   const p = await page(t, { mode: 'down', act: (a) => a === 'projects' ? names ? { status: 200, body: { projects: names } } : DOWN : undefined,
-    saved: { ...SAVED, conversations: [{ ...LIST[0], projectName: 'Garden' }, LIST[1], { ...LIST[2], project: 'p2' }] } });
+    saved: { ...SAVED, conversations: [{ ...LIST[0], projectName: 'Garden', projectIcon: 'rocket', projectColor: 'green' }, LIST[1], { ...LIST[2], project: 'p2' }] } });
   const drawn = () => NAMED(p.store.getState().chats), was = [[A, 'Garden'], [B, 'No project'], [C, '']];
   p.list[2].project = 'p2';
   assert.deepEqual(drawn().sort(), was.sort(), 'a name never saved is empty, not a made-up word');
   const order = drawn();
   p.mode = 'up'; await p.pass(2000);
   assert.equal(p.live().ready, true);
+  const mark = (c) => [c.projectIcon, c.projectColor];
+  assert.deepEqual([mark(p.chat(A)), mark(p.chat(C)), mark(saved().find((c) => c.id === A))], [['rocket', 'green'], [undefined, undefined], ['rocket', 'green']], 'and its icon and colour, drawn and saved again');
   assert.deepEqual(drawn(), order, 'the same rows in the same places, with the fresh list in and no projects yet');
   assert.deepEqual(p.store.getState().projects, [], 'the saved name makes no project to pick');
   assert.equal(saved().find((c) => c.id === A).projectName, 'Garden', 'the save made meanwhile keeps the name');
   assert.ok(!('projectName' in saved().find((c) => c.id === C)), 'and writes no empty one');
-  names = [project('p1', 'Garden'), project('p2', 'Attic', { archived: true })]; await p.pass(3000);
+  names = [project('p1', 'Garden'), project('p2', 'Attic', { archived: true, icon: 'leaf' })]; await p.pass(3000);
   assert.deepEqual(drawn().sort(), [[A, 'Garden'], [B, 'No project'], [C, 'Attic']].sort());
   assert.equal(saved().find((c) => c.id === C).projectName, 'Attic', 'an archived chat and project too');
+  assert.deepEqual([mark(p.chat(A)), mark(saved().find((c) => c.id === A)), mark(saved().find((c) => c.id === C))], Array(3).fill([undefined, undefined]), 'an icon taken away goes, and an archived project, drawn with none, saves none');
 });
 
 test('reconnect: the saved name follows a rename and a move, and goes with the project', async (t) => {
@@ -452,7 +455,7 @@ test('a phone\'s /next opened again draws its saved list and chat with no Loadin
   assert.deepEqual(errors, []);
 });
 
-test('a phone\'s /next opened again has each saved chat with its project\'s name, and the same rows in the same places once the fresh list and the projects are in', { timeout: 120000 }, async (t) => {
+test('a phone\'s /next opened again has each saved chat with its project\'s name and icon, and the same rows in the same places once the fresh list and the projects are in', { timeout: 120000 }, async (t) => {
   const { server, page, errors, chat } = await phoneWithChat(t, 'next-names', PHONE);
   const make = async (name) => (await server.desk('/projects', 'POST', { name, work: { kind: 'p9' } })).body.project.id;
   const garden = await make('Garden'), kitchen = await make('Kitchen');
@@ -469,16 +472,16 @@ test('a phone\'s /next opened again has each saved chat with its project\'s name
   await page.route((u) => ['/chat', '/projects'].includes(u.pathname), async (r) => { if (r.request().method() === 'GET') await held; await r.continue().catch(() => {}); });
   await page.reload();
   const drawer = page.getByRole('dialog', { name: 'Chats' });
-  const rows = () => drawer.locator('[data-slot="sidebar-thread"]').evaluateAll((all) => all.map((r) => { const b = r.getBoundingClientRect(); return [r.querySelector('[data-slot="thread-title"]').textContent, r.querySelector('[data-slot="thread-project"]').textContent, Math.round(b.top), Math.round(b.height)]; }));
+  const rows = () => drawer.locator('[data-slot="sidebar-thread"]').evaluateAll((all) => all.map((r) => { const b = r.getBoundingClientRect(); return [r.querySelector('[data-slot="thread-title"]').textContent, r.querySelector('[data-slot="thread-project"]').textContent, ...[b.top, b.height, ...['thread-title', 'thread-project'].flatMap((s) => { const e = r.querySelector(`[data-slot="${s}"]`), text = document.createRange(); text.selectNodeContents(e.lastChild); const x = text.getBoundingClientRect(); return [x.left, x.top]; })].map((n) => Math.round(n * 10) / 10), r.querySelector('[data-slot="thread-project"] svg')?.outerHTML ?? null]; }));
   await page.getByRole('button', { name: 'Open threads sidebar' }).click({ timeout: 30000 });
   await drawer.getByText('Kitchen').first().waitFor({ timeout: 20000 });
   await both(page, 'names-saved');
   const before = await rows();
   assert.deepEqual(before.map((r) => r[1]).sort(), ['Garden', 'Garden', 'Kitchen']);
-  assert.equal(await drawer.locator('[data-slot="thread-project"] svg').count(), 0, 'only the name is saved, no icon');
-  release();
-  await drawer.locator('[data-slot="thread-project"] svg').first().waitFor({ timeout: 20000 });
+  assert.equal(await drawer.locator('[data-slot="thread-project"] svg[data-icon="rocket"]').count(), 2, 'the saved icon is drawn before the projects are read');
+  const read = page.waitForResponse((r) => new URL(r.url()).pathname === '/projects');
+  release(); await read; await drawer.getByText('Chat live').waitFor({ timeout: 20000 });
   await both(page, 'names-loaded');
-  assert.deepEqual(await rows(), before);
+  assert.deepEqual(await rows(), before, 'no row, name, title or icon moves');
   assert.deepEqual(errors, []);
 });

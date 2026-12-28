@@ -584,6 +584,8 @@ type ChatThread = {
   model: string
   projectId: string | null
   projectName: string
+  projectIcon?: string // a phone's saved chat, until the projects are read: its project's icon and colour
+  projectColor?: string
   branch: string
   updated: string
   elapsed?: string
@@ -2271,9 +2273,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     .filter((c) => !c.parentId || c.parentId === c.id || !listed.has(c.parentId))
     .map((c) => [{ ...c, depth: 0 }, ...under(c, 1)])
   // A project's picked icon before its name on a chat row and in the title, at the text's own size; none picked, none drawn.
+  // Until the projects are read, a phone's saved chat brings its own (projectIcon, projectColor).
+  const projectMark = (icon?: string, color?: string) => <ProjectIcon icon={icon} color={color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" />
   const projectIcons = React.useMemo(() => new Map((snap.projects as { id: string; icon?: string; color?: string }[]).filter((p) => p.icon || p.color)
-    .map((p) => [p.id, <ProjectIcon key={p.id} icon={p.icon} color={p.color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" />])), [snap.projects])
-  const rowProjectIcon = (id?: string | null) => (id ? projectIcons.get(id) : undefined)
+    .map((p) => [p.id, projectMark(p.icon, p.color)])), [snap.projects])
+  const rowProjectIcon = (id?: string | null, c?: ChatThread) => (id ? projectIcons.get(id) ?? (c?.projectIcon || c?.projectColor ? projectMark(c.projectIcon, c.projectColor) : undefined) : undefined)
   // A sidebar row says its machine's name only once 2+ machines are paired: the chosen name or the hostname, never "This
   // computer" (what the list calls this P9 until it answers) and never a whole tailnet address.
   const rowMachines = (snap as { machines?: { id: string; local?: boolean; name: string }[] }).machines ?? []
@@ -2289,8 +2293,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...((c.front || resting(c) || (c.far && c.depth)) && { titleIcon: <>{!!c.far && !!c.depth && <React.Suspense fallback={null}><FarIcon c={c as OnMachine} /></React.Suspense>}{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
-  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+    .map((c) => ({ ...c, ...((c.front || resting(c) || (c.far && c.depth)) && { titleIcon: <>{!!c.far && !!c.depth && <React.Suspense fallback={null}><FarIcon c={c as OnMachine} /></React.Suspense>}{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId, c), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId, c), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
@@ -3472,7 +3476,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 {pageOnly ? <span data-slot="project-crumb">{rowProjectIcon(pageOnly.id)}{pageOnly.name}</span> : <>
                 {isLive && activeChat?.projectId ? (
                   <Button type="button" variant="link" size="xs" title="Open this project's page" onClick={() => { setPage(null); setProjectPage(activeChat.projectId) }} className="h-auto gap-0 p-0 text-sm font-medium text-muted-foreground hover:text-foreground">
-                    {rowProjectIcon(activeChat.projectId)}{activeChat.projectName}
+                    {rowProjectIcon(activeChat.projectId, activeChat)}{activeChat.projectName}
                   </Button>
                 ) : (
                   <span className="text-muted-foreground">{activeChat?.projectName ?? "P9 · Event Horizon"}</span>

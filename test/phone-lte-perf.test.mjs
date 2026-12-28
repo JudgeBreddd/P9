@@ -46,19 +46,20 @@ test('phone-cache round-trips bounded conversations and tails and clears cleanly
 
 test('phone-cache keeps each chat\'s project name, cut to its cap, and never loses the list or a chat to the names', () => {
   withStorage((store) => {
-    const chat = (i, more) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, provider: 'claude', title: 'A chat with a title of usual length', state: 'idle', created: 1, used: 1, project: 'p', projectName: 'Garden', ...more });
+    const chat = (i, more) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, provider: 'claude', title: 'A chat with a title of usual length', state: 'idle', created: 1, used: 1, project: 'p', projectName: 'Garden', projectIcon: 'rocket', projectColor: 'green', ...more });
     writePhoneCache({ conversations: [chat(1), chat(2, { archived: true }), chat(3, { projectName: 'x'.repeat(5000) }), chat(4, { projectName: '' })], tails: {} });
     assert.deepEqual(readPhoneCache().conversations.map((c) => c.projectName), ['Garden', 'Garden', 'x'.repeat(120), undefined]);
+    assert.deepEqual(readPhoneCache().conversations.map((c) => [c.projectIcon, c.projectColor]), Array(4).fill(['rocket', 'green']), 'an archived chat too');
     clearPhoneCache(); assert.equal(store.size, 0, 'the names go with the titles');
     // The longest list that fits without names: with names it would not, and it is saved all the same.
-    const bare = (n) => Array.from({ length: n }, (_, i) => chat(i, { projectName: undefined }));
+    const bare = (n) => Array.from({ length: n }, (_, i) => chat(i, { projectName: undefined, projectIcon: undefined, projectColor: undefined }));
     const size = (n) => { writePhoneCache({ conversations: bare(n), tails: {} }); const v = [...store.values()][0]?.length ?? 0; store.clear(); return v; };
     const one = size(101) - size(100), n = Math.floor((380_000 - 200) / one);
     assert.ok(size(n) > 0 && size(n) + n * 30 > 380_000, `${n} chats of ${one} characters`);
-    writePhoneCache({ conversations: bare(n).map((c) => ({ ...c, projectName: 'Garden and orchard' })), tails: {} });
+    writePhoneCache({ conversations: bare(n).map((c) => ({ ...c, projectName: 'Garden and orchard', projectIcon: 'rocket', projectColor: 'green' })), tails: {} });
     assert.equal(readPhoneCache()?.conversations.length, n);
-    assert.ok(readPhoneCache().conversations.every((c) => !('projectName' in c)));
-    console.log(`saved list: ${one} characters a chat, a name of 18 adds ${JSON.stringify({ projectName: 'Garden and orchard' }).length - 1}, ${n} chats fit without names`);
+    assert.ok(readPhoneCache().conversations.every((c) => !['projectName', 'projectIcon', 'projectColor'].some((k) => k in c)));
+    console.log(`saved list: ${one} characters a chat, a name of 18 with its icon and colour adds ${JSON.stringify({ projectName: 'Garden and orchard', projectIcon: 'rocket', projectColor: 'green' }).length - 1}, ${n} chats fit without names`);
     // A phone with no room for the names keeps the list without them.
     const set = globalThis.localStorage.setItem;
     globalThis.localStorage.setItem = (k, v) => { if (v.includes('projectName')) throw new Error('quota'); set(k, v); };
