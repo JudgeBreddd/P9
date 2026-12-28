@@ -2112,6 +2112,11 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const tier = tierOf(session.provider, session.mode) ?? 0;
     return UNPROVEN[session.provider] && !session.confirmedMode ? Math.min(tier, 1) : tier;
   };
+  const withdrawUserOnly = (ids) => {
+    for (const id of ids) for (const ask of live.get(id)?.pending.values() ?? []) {
+      if (ask.kind === 'approval' && ask.request.userOnly) ask.withdraw();
+    }
+  };
   const reconcileWorkers = (session, dropped = false) => {
     if (!session.ready || session.stopping || locked || session.preLockMode !== undefined || session.back !== undefined) return;
     const now = ownMode(session.id).tier, below = [session.id];
@@ -2124,12 +2129,8 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       }
     }
     if (!dropped) return;
-    for (const id of below) {
-      for (const ask of live.get(id)?.pending.values() ?? []) {
-        if (ask.kind === 'approval' && ask.request.userOnly) ask.withdraw();
-      }
-    }
-    far?.stopped(below);
+    withdrawUserOnly(below);
+    far?.stopped(below, now);
   };
   const setActionMode = (session, value, confirmed) => {
     const was = ownMode(session.id).tier;
@@ -3758,6 +3759,21 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     ownModeName(id) {
       const { provider, value } = ownMode(id);
       return provider && value ? modeName(provider, value) : null;
+    },
+    // The mode of a parent on a linked machine dropped to tier: of ids (its worker here and those below it) only the ones in a
+    // wider mode stop, as in reconcileWorkers. A mode that is not known counts as wider. The IDs stopped, or the one that did not.
+    async narrow(ids, tier) {
+      await recovered;
+      withdrawUserOnly(ids);
+      far?.stopped(ids, tier);
+      const stopped = [];
+      for (const id of ids) {
+        const s = live.get(id);
+        if (!s || tierOf(s.provider, s.preLockMode ?? s.back ?? s.mode) <= tier) continue;
+        if (await stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }) !== 'stopped') return { failed: id, stopped };
+        stopped.push(id);
+      }
+      return { stopped };
     },
     async sendCeiling(id) { return providerCeiling(id, await api.actionParent(id)); },
     outsideFolder: async (folder, expected) => {

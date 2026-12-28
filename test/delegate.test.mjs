@@ -2389,6 +2389,23 @@ test('chat safety: a parent lowering its mode stops a worker whose provider did 
   assert.deepEqual([gone.status, gone.body.error], [409, 'mode-escalation']);
 });
 
+test('chat safety: a message from an Auto worker to its Bypass parent stops nobody in Auto', { timeout: 35000 }, async (t) => {
+  const box = await start(t);
+  const project = (await call(box, '/projects', 'POST', { name: 'Up', work: { kind: 'new', parent: '', name: 'up' } })).body.project.id;
+  const lead = await agent(t, box, { project, mode: 'Bypass permissions' });
+  const child = await lead.tool('open_chat', { mode: 'Auto', text: 'mcp' });
+  assert.ok(child.chat, JSON.stringify(child));
+  const worker = await connect(t, box, child.chat);
+  await lead.done(child.chat);
+  assert.ok(!(await lead.tool('send_chat', { chat: child.chat, text: 'slow' })).error);
+  await until(box, (e) => e.conversation === child.chat && e.data?.content?.text === 'working');
+  const sent = await worker.tool('send_chat', { chat: lead.conversation, text: 'mode' });
+  assert.ok(!sent.error, JSON.stringify(sent));
+  await until(box, (e) => e.conversation === lead.conversation && e.data?.content?.text === 'mode:auto', lead.cursor);
+  await pause(300);
+  assert.equal((await rows(box)).find(({ id }) => id === child.chat).state, 'turn');
+});
+
 test('chat safety: after a parent exits, it reconciles a live worker when its restored mode settles', { timeout: 35000 }, async (t) => {
   const box = await start(t);
   const lead = await agent(t, box, { mode: 'Auto' });

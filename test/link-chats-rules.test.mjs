@@ -14,6 +14,7 @@ function setup({ answer = () => ({}), front = false, name = 'Bravo', max = 20 } 
   const ledger = { workers: {} };
   const it = { machine, self, parent, said, calls, chats, ledger, level: 'tasks', db: new DatabaseSync(':memory:') };
   const chat = {
+    actionParent: async () => null, providerCeiling: () => 4,
     info: (id) => chats.get(id) ?? null, quoted: (text) => text.replace(/\[\s*P9\s*:/gi, '[P9 (quoted):'), lock: () => ({ on: false }), delegation: () => ({ start: 'allow' }), family: () => [],
     ownModeName: (id) => chats.get(id)?.mode ?? null, sendCeiling: async (id) => tier('claude', chats.get(id)?.mode) ?? 0,
     settled: (hook) => { it.settle = hook; }, asked: () => {}, startNote: () => {}, startFolder: () => '/x', lists: () => ({}),
@@ -35,7 +36,8 @@ function setup({ answer = () => ({}), front = false, name = 'Bravo', max = 20 } 
     take: () => ({ release: () => {} }), stillFar: () => ({ ceiling: 3 }), startFar: (caller, args, signal, go) => go.start({ me: { provider: 'claude' }, provider: 'claude', mode: args.mode ?? 'Auto', ceiling: 3, depth: 0, title: 'W', text: args.text }),
     wake: (to, key, text) => said.push({ how: 'wake', to: to.id, key, text }), notify: (to, kind, text, key) => said.push({ how: 'notify', to, kind, key, text }),
     toLane: async (to, kind, text) => { said.push({ how: 'lane', to, kind, text }); }, laneFor: async () => 'lane' };
-  it.far = createLinkChats({ db: it.db, chat, links, d });
+  it.restart = () => { it.far = createLinkChats({ db: it.db, chat, links, d }); };
+  it.restart();
   it.worker = (id = randomUUID(), extra = {}) => { const row = { req: randomUUID(), key: null, state: 'idle', ...extra };
     it.db.prepare("INSERT INTO link_workers (machine, req, chat, parent, key, title, provider, state, created) VALUES (?, ?, ?, ?, ?, 'W', 'claude', ?, 1)").run(machine, row.req, id, parent, row.key, row.state); return id; };
   it.deliver = async (...news) => { it.news = news.map((n, i) => ({ id: (it.sent = (it.sent ?? 0) + 1), parent, ...n })); for (let n = 0; n < 6; n += 1) it.far.tick(); await pause(20); };
@@ -165,6 +167,36 @@ test('a stop whose outcome is not known is kept and tried again', async () => {
   it.worker();
   for (it.no of ['outcome-unknown', 'failed-there']) { it.far.stopped([it.parent]); await pause(20); assert.equal(mark(), 1, it.no); }
   it.no = undefined; await it.deliver(); assert.equal(mark(), 0);
+});
+
+test('a mode drop is kept for a machine that is off: the lowest counts, a stop wins, and an older P9 stops', async () => {
+  let reply = () => ({ error: 'machine-offline' });
+  const it = setup({ answer: (body, at) => (body.op === 'stop' ? reply(body) : body.op === 'poll' && at.off ? { error: 'machine-offline' } : polled(body, at)) });
+  const id = it.worker(), row = () => it.db.prepare('SELECT stopping, state, req FROM link_workers').get(), sent = () => it.calls.filter((c) => c.op === 'stop').at(-1);
+  const tier = async () => it.far.serve({ machine_id: it.machine }, { op: 'parent-tier', req: row().req, parent: it.parent, chat: id });
+  it.off = true;
+  it.far.stopped([it.parent], 3); await pause(20); assert.equal(sent().above, 3);
+  assert.equal((await tier()).tier, 3, 'a worker that may stay keeps its parent, at the new limit');
+  it.far.stopped([it.parent], 1); it.far.stopped([it.parent], 2); await pause(20); assert.equal(sent().above, 1);
+  assert.equal((await tier()).tier, 1);
+  it.restart(); assert.equal((await tier()).tier, 1, 'kept over a restart');
+  await it.deliver(); assert.equal(sent().above, 1, 'and sent again'); assert.equal(row().stopping, 3);
+  it.far.stopped([it.parent]); it.far.stopped([it.parent], 0); await pause(20); assert.equal(sent().above, undefined, 'a stop wins');
+  assert.equal((await tier()).error, 'link-not-yours');
+  reply = (body) => ({ chat: body.chat, action: 'stopped', chats: [body.chat] });
+  it.off = false; await it.deliver(); assert.deepEqual([row().stopping, row().state], [0, 'stopped']);
+
+  it.db.prepare("UPDATE link_workers SET state = 'working'").run();
+  reply = (body) => ({ chat: body.chat, action: 'narrowed', chats: [] });
+  it.far.stopped([it.parent], 3); await pause(20); assert.deepEqual([row().stopping, row().state], [0, 'working'], 'left alone');
+  reply = (body) => ({ chat: body.chat, action: 'stopped', chats: [body.chat] });
+  it.far.stopped([it.parent], 3); await pause(20); assert.deepEqual([row().stopping, row().state], [0, 'stopped'], 'an older P9 stops it');
+
+  // A stop pressed while a drop is on its way goes right after it.
+  it.db.prepare("UPDATE link_workers SET state = 'working'").run();
+  reply = async (body) => { await pause(30); return { chat: body.chat, action: body.above === undefined ? 'stopped' : 'narrowed', chats: body.above === undefined ? [body.chat] : [] }; };
+  it.far.stopped([it.parent], 3); await pause(5); it.far.stopped([it.parent]); await pause(120);
+  assert.equal(sent().above, undefined); assert.deepEqual([row().stopping, row().state], [0, 'stopped']);
 });
 
 test('a front chat stopped with a worker at its limit is not started again by that', async () => {
