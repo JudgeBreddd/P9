@@ -32,6 +32,7 @@ export function webPages(outer) {
     const home = new Set(), proxy = await webProxy((host) => home.add(host));
     if (n !== count) { proxy.close(); return null; }
     const s = session.fromPartition('p9-web-' + n); // not persist, and never another open's
+    s.setSpellCheckerLanguages([]); // else Chromium fetches a spelling list through the page's proxy, though spellcheck is off
     s.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
     s.setPermissionCheckHandler(() => false);
     s.setDevicePermissionHandler(() => false);
