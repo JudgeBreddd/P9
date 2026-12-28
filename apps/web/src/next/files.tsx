@@ -190,8 +190,8 @@ export function FileTree({ files, root, query, current, onOpen, opened, reread, 
   const q = query.trim().toLowerCase()
   // New file or folder, rename and delete: only where files can change them, never on a project's own files.
   const edit = !PROJECT.test(root) ? files.edit : undefined
-  const [asking, setAsking] = useKept<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | { kind: "scratch" } | { kind: "move"; path: string; to: string } | null>("tree-asking:" + root, null)
-  const [typed, setTyped] = useKept("tree-typed:" + root, ""), [note, setNote] = React.useState(""), [busy, setBusy] = React.useState(false)
+  const [asking, setAsking] = React.useState<{ kind: "make"; dir: string; folder: boolean } | { kind: "rename" | "remove"; path: string; dir?: boolean } | { kind: "scratch" } | { kind: "move"; path: string; to: string } | null>(null)
+  const [typed, setTyped] = React.useState(""), [note, setNote] = React.useState(""), [busy, setBusy] = React.useState(false)
   const going = React.useRef(false) // one request per click, a double click included
   const ask = (a: NonNullable<typeof asking>) => { setAsking(a); setNote(""); setTyped(a.kind === "rename" ? a.path.split("/").pop()! : "") }
   const parentOf = (p: string) => p.split("/").slice(0, -1).join("/")

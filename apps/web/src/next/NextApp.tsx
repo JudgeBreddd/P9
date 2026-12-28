@@ -1117,8 +1117,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
   // Right-side floating overlay panels: Macros anchored in top slot; Workspace, Files, Artifacts, Tasks stack below it.
   const [showFiles, setShowFiles] = React.useState(false)
-  // What is open and typed in the Files card, for when a resize draws it in its other place (drawer or beside the chat);
-  // dropped once the card or the cards are closed by hand.
+  // What is open and searched in the Files card, for when a resize draws it in its other place (drawer or beside the chat);
+  // dropped once the card or the cards are closed by hand, or the mode (Chat, Dev, Bento) changes. Another chat keeps it.
   const filesKept = React.useMemo(() => new Map<string, unknown>(), [showFiles, snap.focus, cardsPref === false]) // eslint-disable-line react-hooks/exhaustive-deps
   filesShown.current = panelShown ? side.front === "tree" && "tab" : showFiles && cardsOpen
   const [showArtifacts, setShowArtifacts] = React.useState(false)
