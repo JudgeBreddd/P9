@@ -23,7 +23,7 @@ export async function bringIn(ask, settle) {
   for (let tries = 0; tries < 5; tries++) {
     const status = (await ask())?.status, end = await settle(), did = end?.ended, waits = !!end?.outside?.length;
     if (!end) return [STOPPED, 'warn'];
-    if (did?.do === 'bring') return did.error ? [FAILED, 'warn'] : [broughtText(did) + (waits ? ` ${outsideText(end.outside)} Settings > General has the button to use ${end.outside.length === 1 ? 'it' : 'them'}.` : ''), did.failed ? 'warn' : 'ok', waits ? WAITS : undefined];
+    if (did?.do === 'bring') return did.error ? [FAILED, 'warn'] : [broughtText(did) + (waits ? ` ${outsideText(end.outside)} Settings > General has the button to use ${end.outside.length === 1 ? 'it' : 'them'}.` : ''), did.failed ? 'warn' : 'ok', waits ? WAITS : ''];
     if (status === 202) return null;
     if (status !== 409 || did?.do !== 'find') break;
   }

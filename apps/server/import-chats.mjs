@@ -32,7 +32,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
     return inside(workspace, real) ? path.relative(workspace, real).split(path.sep).join('/') : real;
   };
   const parsed = (value) => { try { return JSON.parse(value ?? 'null'); } catch { return null; } };
-  const row = db.prepare('SELECT value FROM prefs WHERE key = ?'), place = db.prepare('SELECT project, session FROM conversations WHERE id = ?');
+  const row = db.prepare('SELECT value FROM prefs WHERE key = ?'), place = db.prepare('SELECT project, session, folder FROM conversations WHERE id = ?');
   const moved = db.prepare(MOVED);
   const allowed = (folder) => folderCheck(folder).then(() => true, () => false);
 
@@ -48,11 +48,20 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   // The same for one session, as of now.
   const has = db.prepare(`SELECT EXISTS (SELECT 1 FROM conversations WHERE session = ?1) OR EXISTS (SELECT 1 FROM prefs WHERE key = 'import-gone:' || ?1)
     OR EXISTS (SELECT 1 FROM prefs WHERE (key >= 'sessions:' AND key < 'sessions;' OR key >= 'imported:' AND key < 'imported;') AND instr(value, ?1)) AS n`);
+  // The project on a folder, by its full path. With several on one: one not archived first, then one P9 may open, so an import
+  // and "Use this folder" always mean the same project.
+  const byFolder = async () => {
+    const on = new Map(), rank = (p) => (p.archived ? 0 : 2) + (p.work.identity && !p.work.taken ? 1 : 0);
+    for (const p of await projects.records()) if (typeof p.work?.folder === 'string') {
+      const at = path.resolve(workspace, p.work.folder);
+      if (!on.has(at) || rank(p) > rank(on.get(at))) on.set(at, p);
+    }
+    return on;
+  };
   // Each chat with its place: on the folder as P9 keeps it, project the one already on it, shut when P9 may not open it.
   // One folder under two names (a link, a short name) is one place.
   async function look(reader) {
-    const on = new Map();
-    for (const p of await projects.records()) if (typeof p.work?.folder === 'string') on.set(path.resolve(workspace, p.work.folder), p);
+    const on = await byFolder();
     const { chats, left } = await reader.scan({ known: known(), projects: [...on.keys()], apart, now: now() });
     const places = new Map();
     for (const { folder } of chats) if (folder && !places.has(folder)) {
@@ -62,7 +71,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
       const outside = path.isAbsolute(at), expected = saved?.work.identity;
       const grant = outside && expected && !saved.work.taken ? await outsideFolder?.(at, expected) : null;
       const shut = outside ? !grant : !saved && !await allowed(at);
-      places.set(folder, { at, folder, project: shut ? null : saved?.id ?? null, shut, grant, chats: 0 });
+      places.set(folder, { at, project: shut ? null : saved?.id ?? null, shut, grant, chats: 0 });
     }
     for (const chat of chats) if (chat.folder) places.get(chat.folder).chats += 1;
     return { chats, left, places };
@@ -70,7 +79,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   // What can be brought in: chats, the projects they go to, left out by reason, and the folders P9 may not open.
   const told = ({ chats, left, places }) => {
     const each = [...new Set(places.values())];
-    return { chats: chats.length, from: [...new Set(chats.map((c) => c.provider))].sort().map((id) => NAME[id] ?? id), projects: each.filter((p) => !p.shut).length, left, outside: each.filter((p) => p.shut).map(({ folder, chats }) => ({ folder, chats })) };
+    return { chats: chats.length, from: [...new Set(chats.map((c) => c.provider))].sort().map((id) => NAME[id] ?? id), projects: each.filter((p) => !p.shut).length, left, outside: each.filter((p) => p.shut).map(({ at, chats }) => ({ folder: path.resolve(workspace, at), chats })) };
   };
 
   // What a project is, as far as the user can change it: the same later means they have not used it.
@@ -133,7 +142,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
         if (!starts.has(start) && !path.isAbsolute(start)) starts.set(start, await allowed(start));
         const home = Boolean(grant || starts.get(start));
         if (has.get(chat.session).n) continue; // it came in another way meanwhile
-        copy(chat, turns, project, home ? start : '', home, place?.shut && place.folder, grant);
+        copy(chat, turns, project, home ? start : '', home, place?.shut && path.resolve(workspace, place.at), grant);
         made.chats += 1;
         if (project) joined.add(project);
       } catch (error) { made.failed += 1; console.error('P9_IMPORT_FAILED', error?.code ?? error?.message); }
@@ -145,7 +154,7 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
   // brought in again. A chat the user has moved stays where it is. Pressed twice, nothing is left to do the second time.
   async function use(target) {
     const at = target.folder, waits = () => kept('imported:').filter(({ value }) => value?.shut && stored(value.shut) === at);
-    const on = (await projects.records()).find((p) => p.work.folder && path.resolve(workspace, p.work.folder) === at);
+    const on = (await byFolder()).get(at);
     if (!on && !waits().length) return { status: 409, error: 'nothing-waiting' };
     const pick = async () => { if (!await outsideFolder(at, target.identity)) throw new Error('unsafe-path'); return target; };
     const made = on ? await projects.allowFolder(on.id, pick) : await projects.create({ name: cutAt(path.basename(at) || at, 120), work: { kind: 'linked', folder: at } }, pick);
@@ -164,13 +173,19 @@ export function createImportChats({ db, ledger, projects, workspace, home, apart
         db.exec('BEGIN');
         try {
           db.prepare('UPDATE conversations SET folder = ? WHERE id = ?').run(at, id);
-          put.run('outside:' + id, JSON.stringify({ folder: at, identity: target.identity }));
           put.run('fork:' + id, JSON.stringify({ ...from, start: at }));
           db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }
       }
-      // It waits until it is in: a move that did not go through is there for the next press.
-      if ((await projects.chats.move(id, { project }, { imported: true })).status !== 200) continue;
+      // It waits until it is in: a move that did not go through leaves it as it was, for the next press.
+      const went = await projects.chats.move(id, { project }, { imported: true }).catch(() => null);
+      if (went?.status !== 200) {
+        if (home && place.get(id)) {
+          db.prepare('UPDATE conversations SET folder = ? WHERE id = ?').run(chat.folder, id);
+          put.run('fork:' + id, JSON.stringify(fork));
+        }
+        continue;
+      }
       put.run('imported:' + id, JSON.stringify(rest));
       chats += 1;
     }

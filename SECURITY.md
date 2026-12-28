@@ -825,7 +825,8 @@ draws the chat neither asks the question nor sees how it was answered; it gets t
 - **What takes it over.** A fork of the chat, P9's own hidden copy and back lane of it, and the new chat P9 makes when
   you change the agent of a chat you have not written in yet.
   P9 does not check that the empty chat is then deleted, so an allowed empty chat can be copied this way.
-  An allowed chat you move into a project later keeps its folder and its yes.
+  An allowed chat you move into a project later keeps its folder and its yes. If that project works in the same folder, the chat
+  goes by the project's yes there, and its own is gone when it leaves.
 - **One yes per project.** A project's work folder can be outside the workspace too. You give that yes when you make the project on the folder,
   with Locate…, or with "Use this folder" on the project's page, in one of its chats, or beside earlier chats in Settings > General.
   - *What it covers:* that one folder, not one inside or above it, for every chat in the project, new, moved in or imported. It opens nothing for
@@ -835,8 +836,8 @@ draws the chat neither asks the question nor sees how it was answered; it gets t
   - *Taking it back:* "Take it back…" on the project's page. The refusal is saved first, so no chat of the project starts there from then on. Then every open chat in that folder that
     may no longer be there is stopped, one that has left the project too; the page says how many could not be confirmed stopped. A chat with
     a yes of its own, outside the project, stays open. Nothing in the folder is changed.
-  - *Who can give it:* you, at the window or a signed-in phone, each only by its own question. For "Use this folder" a yes is good for 2 minutes, once,
-    for the folder as it was shown; a wide folder asks in red. No MCP tool gives, takes back or asks for it, and there is no "allow all".
+  - *Who can give it:* you, at the window or a signed-in phone. When you make the project or use Locate…, picking the folder is the yes; a wide folder
+    asks in red. "Use this folder" always needs its own confirmation: good for 2 minutes, once, for the folder as it was shown, on the device that asked. No MCP tool gives, takes back or asks for it, and there is no "allow all".
   - *An older project* with no identity saved shows "Use this folder": nothing is saved for it without your press. Until then its folder is checked as before.
 - **What never gets a chat's own yes.** Workers, a new chat in a project, git folders, moves and linked machines. In such a chat, an agent's
   `open_chat` without a folder is refused, since a worker takes its parent's folder.

@@ -2009,7 +2009,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       const grant = yes ?? outsideOf(conversation.id);
       const target = grant?.folder === conversation.folder && await outsideCheck(conversation.folder, grant.identity).catch(() => null);
       if (target) return { root: target.folder, workspace, wide: target.wide };
-      const fork = importFallback && !conversation.session && forkOf(conversation.id);
+      // An imported chat not yet begun starts from its text when the folder it has a yes for is gone or replaced. With no yes
+      // it is asked for like any chat's, never the workspace instead.
+      const fork = importFallback && grant?.folder === conversation.folder && !conversation.session && forkOf(conversation.id);
       if (!fork?.imported || fork.start !== conversation.folder) throw new Error('unsafe-path');
       await folderCheck('');
       return { root: workspace, workspace };
@@ -3149,7 +3151,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // Its folder may have been moved, linked elsewhere or shut since the import: then its session is not asked for.
           const importedOutside = fork?.imported && path.isAbsolute(fork.start ?? '');
           const canForkOutside = importedOutside && conversation.folder === cwd && cwd === fork.start
-            && outsideOf(conversation.id)?.identity && await startOf(conversation).catch(() => null) === cwd;
+            && (await projects.folderYes(conversation) ?? outsideOf(conversation.id))?.identity && await startOf(conversation).catch(() => null) === cwd;
           const shut = fork?.imported && !fork.history && !(importedOutside ? canForkOutside : await folderThere(fork.start));
           let created = null;
           if (fork && !fork.history && !shut && init.agentCapabilities?.sessionCapabilities?.fork && (fork.imported || (!min || atRest(fork.from)) && (fork.cursorId || step || !wentOn(fork.from, fork.through)))) {
@@ -3711,7 +3713,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     skip: (id) => !row(id) || Boolean(api.hidden(id)), tell: (id, text) => tellNotes(id, text, true),
   });
   let imports = null; // import-chats.mjs, loaded on first use
-  const importRun = createImportRun({ db, load: () => api.importChats(), stopping: () => closing, done: () => { indexLater(); wakeAll('imported'); }, tell: (id) => emit(id, 'opened') });
+  const importRun = createImportRun({ db, real: realpath, load: () => api.importChats(), stopping: () => closing, done: () => { indexLater(); wakeAll('imported'); }, tell: (id) => emit(id, 'opened') });
   // The memory's first lines, read from the chats from before P9 as the user writes in a chat beside them (seed-memory.mjs).
   // unreadBy: a message the user sent in a chat of their own, while its project has chats from before P9 that no read had.
   let seeding = null;

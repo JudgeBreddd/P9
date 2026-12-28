@@ -279,7 +279,7 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
       let folder = null, picked = null;
       if (work.kind === 'linked' && only(work, ['kind', 'folder']) && typeof work.folder === 'string') {
         try { picked = await checkPick(work.folder); } catch { return refused(400, 'folder-refused'); }
-        folder = work.folder;
+        folder = picked?.identity ? picked.folder : work.folder; // outside: as it was checked, so every comparison finds it
       } else if (work.kind === 'new' && only(work, ['kind', 'parent', 'name']) && typeof work.parent === 'string' && partOk(work.name)) {
         try { picked = await checkPick(work.parent); } catch { return refused(400, 'folder-refused'); }
         folder = path.isAbsolute(work.parent) ? path.join(path.resolve(work.parent), work.name) : (work.parent ? work.parent + '/' + work.name : work.name);
@@ -346,11 +346,12 @@ export function createProjects({ home, workspace, folderCheck, outsideCheck, db,
       let picked;
       try { picked = await checkPick(body.folder); } catch { return refused(400, 'folder-refused'); }
       stillAuthorized();
-      const next = { ...value, work: { kind: value.work.kind, folder: body.folder, ...(picked?.identity && { identity: picked.identity }) } };
+      const folder = picked?.identity ? picked.folder : body.folder;
+      const next = { ...value, work: { kind: value.work.kind, folder, ...(picked?.identity && { identity: picked.identity }) } };
       await save(next);
-      const moved = db.prepare('UPDATE conversations SET folder = ? WHERE project = ? AND folder = ? RETURNING id').all(body.folder, id, value.work.folder);
+      const moved = db.prepare('UPDATE conversations SET folder = ? WHERE project = ? AND folder = ? RETURNING id').all(folder, id, value.work.folder);
       for (const chat of moved) {
-        if (picked?.identity) put('outside:' + chat.id, { folder: body.folder, identity: picked.identity });
+        if (picked?.identity) put('outside:' + chat.id, { folder, identity: picked.identity });
         else db.prepare('DELETE FROM prefs WHERE key = ?').run('outside:' + chat.id);
       }
       return { status: 200, project: await view(next) };
