@@ -584,6 +584,8 @@ type ChatThread = {
   model: string
   projectId: string | null
   projectName: string
+  projectIcon?: string // a phone's saved chat, until the projects are read: its project's icon and colour
+  projectColor?: string
   branch: string
   updated: string
   elapsed?: string
@@ -1188,8 +1190,10 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const liveError = (snap as { live?: { error: string | null } }).live?.error ?? null
   // Live: false until the daemon's first chat list is in, so an empty list is not drawn as "no chats".
   const liveReady = (snap as { live?: { ready?: boolean } }).live?.ready ?? true
-  // Live: the daemon itself not reached (a refused New chat also fills liveError, and is not offline).
-  const liveOffline = !!(snap as { live?: { offline?: boolean } }).live?.offline
+  // Live: the daemon itself not reached (a refused New chat also fills liveError, and is not offline): offline at once, lost
+  // once the user is told P9 is down or refuses, slow once told it is being reached again. saved: the phone's saved list and chat are drawn, the first list is not in yet.
+  const { offline: liveOffline = false, lost: liveLost = false, slow: liveSlow = false, saved: liveSaved = false } = (snap as { live?: { offline?: boolean; lost?: boolean; slow?: boolean; saved?: boolean } }).live ?? {}
+  const listShown = liveReady || liveSaved
   // The phone's own connection gone (navigator.onLine), and P9 near its memory cap: each a banner under the top bar while it
   // lasts, as on the old phone page (#stale, #memory). Offline, New chat waits too.
   const liveAway = isPhone && !!(snap as { live?: { away?: boolean } }).live?.away
@@ -1462,11 +1466,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   const showsUnopened = !pane && isLive && liveReady && !snap.activeChatId && !projectPage && activeChat?.id
   React.useEffect(() => { if (showsUnopened) store.selectChat(showsUnopened) }, [showsUnopened, store])
   React.useEffect(() => {
-    if (!keptIds || !liveReady || liveError || chatsIn === false) return
+    if (!keptIds || !liveReady || liveOffline || liveError || chatsIn === false) return
     setKeptIds(null)
     const have = new Set(chats.map((c) => c.id)), gone = keptIds.filter((id) => id && !have.has(id))
     if (gone.length) setDrafts((all) => { const next = { ...all }; for (const id of gone) delete next[id]; return next })
-  }, [keptIds, liveReady, liveError, chatsIn, chats])
+  }, [keptIds, liveReady, liveOffline, liveError, chatsIn, chats])
   const keptWas = React.useRef<Record<string, Draft>>({})
   React.useEffect(() => {
     if (!keepDrafts) return
@@ -2273,9 +2277,11 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
     .filter((c) => !c.parentId || c.parentId === c.id || !listed.has(c.parentId))
     .map((c) => [{ ...c, depth: 0 }, ...under(c, 1)])
   // A project's picked icon before its name on a chat row and in the title, at the text's own size; none picked, none drawn.
+  // Until the projects are read, a phone's saved chat brings its own (projectIcon, projectColor).
+  const projectMark = (icon?: string, color?: string) => <ProjectIcon icon={icon} color={color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" />
   const projectIcons = React.useMemo(() => new Map((snap.projects as { id: string; icon?: string; color?: string }[]).filter((p) => p.icon || p.color)
-    .map((p) => [p.id, <ProjectIcon key={p.id} icon={p.icon} color={p.color} className="mr-1 inline size-[1em] align-[-0.125em] text-muted-foreground" />])), [snap.projects])
-  const rowProjectIcon = (id?: string | null) => (id ? projectIcons.get(id) : undefined)
+    .map((p) => [p.id, projectMark(p.icon, p.color)])), [snap.projects])
+  const rowProjectIcon = (id?: string | null, c?: ChatThread) => (id ? projectIcons.get(id) ?? (c?.projectIcon || c?.projectColor ? projectMark(c.projectIcon, c.projectColor) : undefined) : undefined)
   // A sidebar row says its machine's name only once 2+ machines are paired: the chosen name or the hostname, never "This
   // computer" (what the list calls this P9 until it answers) and never a whole tailnet address.
   const rowMachines = (snap as { machines?: { id: string; local?: boolean; name: string }[] }).machines ?? []
@@ -2291,8 +2297,8 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The front chat's row wears the headset (sidebar-nav's titleIcon), labelled with its name.
   const headset = <HeadsetIcon data-slot="thread-front" role="img" aria-label={front?.name || undefined} />
   const threads = families.sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned)).flat() // pinned first in either store
-    .map((c) => ({ ...c, ...((c.front || resting(c) || (c.far && c.depth)) && { titleIcon: <>{!!c.far && !!c.depth && <React.Suspense fallback={null}><FarIcon c={c as OnMachine} /></React.Suspense>}{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
-  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+    .map((c) => ({ ...c, ...((c.front || resting(c) || (c.far && c.depth)) && { titleIcon: <>{!!c.far && !!c.depth && <React.Suspense fallback={null}><FarIcon c={c as OnMachine} /></React.Suspense>}{resting(c) && <React.Suspense fallback={null}><LimitClock at={c.limit!.at} name={nameOf(c.limit!.provider)} /></React.Suspense>}{c.front && headset}</> }), projectIcon: rowProjectIcon(c.projectId, c), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
+  const archivedThreads = visibleChats.filter((c) => c.archived).map((c) => ({ ...c, projectIcon: rowProjectIcon(c.projectId, c), machineIcon: rowMachineIcon(c as OnMachine), peek: () => <React.Suspense fallback={null}><ThreadPeek c={c} /></React.Suspense> }))
 
   // The chat row's ⋯ menu (live): the old screen's items and words. Move and Archive say so with an Undo for 6 s.
   const [rowNote, setRowNote] = React.useState<{ text: string; undo?: () => void } | null>(null)
@@ -2836,7 +2842,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   }
   // What the Library, a project's page and Settings read and open. Undefined in sample data, which keeps none of it.
   const lib: import("./library-rows").Lib | undefined = !isLive || pane || !(page === "library" || projectPage || settingsUp) ? undefined : {
-    machines: (store as any).machineStores?.() ?? [{ id: null, name: "This computer", local: true, store, down: liveOffline }],
+    machines: (store as any).machineStores?.() ?? [{ id: null, name: "This computer", local: true, store, down: liveOffline, lost: liveLost }],
     projects: (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived), archived: archivedProjects,
     chats: chats as any, chatsIn: liveReady && chatsIn !== false, skills: skillsApi, stamp: schedStamp, bump: () => setSchedStamp((n) => n + 1),
     openProject: openProjectPage, openChat: (id) => { setSettingsOpen(false); setSettingsAt(null); store.setFocus("chat"); handleSelectThread(id) },
@@ -2861,7 +2867,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
   // The status bar's line: under the window on a desktop, at the foot of the Chats drawer on a phone.
   const statusLine = (
     <>
-      <span data-slot="chat-feed">{!isLive ? "Sample data" : liveOffline ? "Chat offline" : liveReady ? "Chat live" : "Connecting…"}</span>
+      <span data-slot="chat-feed">{!isLive ? "Sample data" : liveLost ? "Chat offline" : liveSlow ? "Reconnecting…" : liveReady ? "Chat live" : "Connecting…"}</span>
       <span data-slot="run-count">{chats.filter((c) => c.running ?? c.state === "running").length} running</span>
       <span className="flex-1" />
       {daemon && <span data-slot="daemon-status" title={daemon.title} className="truncate">{daemon.text}</span>}
@@ -2877,7 +2883,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
       data-slot="next-sidebar-surface"
       className="flex h-full min-h-0 flex-col gap-3 rounded-[20px] border border-border bg-panel p-3 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
     >
-      {liveReady && <SpaceArt />}
+      {listShown && <SpaceArt />}
       <div className="flex items-center gap-1.5">
       <div className="min-w-0 flex-1">
       <Button
@@ -2946,7 +2952,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
 
       {/* Live: P9 not reached says so here too, where a phone with the list open looks; before the first list, a loader. */}
       {liveError && <div data-slot="sidebar-live-status" role="alert" className="px-1 text-xs text-muted-foreground">{liveError}</div>}
-      {!liveReady ? !liveError && (
+      {!listShown ? !liveError && (
         <div data-slot="sidebar-loading" role="status" className="mb-auto flex items-center gap-2 px-1 text-xs text-muted-foreground">
           <Loader2Icon className="size-4 animate-spin" aria-hidden="true" />Loading chats…
         </div>
@@ -3324,7 +3330,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                     {ask.from && <p data-slot="ask-from" className="truncate text-xs text-muted-foreground">From {ask.from}</p>}
                     <React.Suspense fallback={null}>
                     <div ref={i ? undefined : asksIn} data-asks-first={i ? undefined : ""}>
-                    <AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "list")}
+                    <AskBlock ask={ask} prose={askProse(ask)} early={liveSaved} onAnswer={(text) => answerAsk(ask.id, text, "list")}
                       onJump={inChat ? () => {
                         if (!floatStack) closeCards()
                         document.querySelector(`[data-ask-block="${CSS.escape(ask.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })
@@ -3488,7 +3494,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                 {pageOnly ? <span data-slot="project-crumb">{rowProjectIcon(pageOnly.id)}{pageOnly.name}</span> : <>
                 {isLive && activeChat?.projectId ? (
                   <Button type="button" variant="link" size="xs" title="Open this project's page" onClick={() => { setPage(null); setProjectPage(activeChat.projectId) }} className="h-auto gap-0 p-0 text-sm font-medium text-muted-foreground hover:text-foreground">
-                    {rowProjectIcon(activeChat.projectId)}{activeChat.projectName}
+                    {rowProjectIcon(activeChat.projectId, activeChat)}{activeChat.projectName}
                   </Button>
                 ) : (
                   <span className="text-muted-foreground">{activeChat?.projectName ?? "P9 · Event Horizon"}</span>
@@ -3776,7 +3782,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                   const ask = msg.userAsk
                   return (
                     <div key={msg.id} data-ask-block={ask.id} className="min-w-0">
-                      <React.Suspense fallback={null}><AskBlock ask={ask} prose={askProse(ask)} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
+                      <React.Suspense fallback={null}><AskBlock ask={ask} prose={askProse(ask)} early={liveSaved} onAnswer={(text) => answerAsk(ask.id, text, "chat")} /></React.Suspense>
                     </div>
                   )
                 }
@@ -3922,6 +3928,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                                 key={msg.id}
                                 draft={[msg.id, msg.ask.question, ...msg.ask.fields.map((f) => f.key)].join("\n")}
                                 sending={msg.ask.sending}
+                                early={liveSaved}
                                 queued={queuedHere && !msg.ask.from}
                                 fields={msg.ask.fields}
                                 unsupported={msg.ask.unsupported}
@@ -3936,7 +3943,7 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
                               question={msg.ask.question}
                               options={msg.ask.options}
                               onAnswer={
-                                msg.ask.sending
+                                msg.ask.sending || liveSaved
                                   ? undefined
                                   : (choice: string) => activeChat && store.answerApproval(activeChat.id, msg.id, choice)
                               }
@@ -4069,9 +4076,9 @@ export default function NextApp({ pane, demo }: { pane?: { store: Store; clear: 
               {/* The live store's word, above the composer so it stays in view at any scroll: P9 not reached (what is
                   drawn stays), this chat still loading, Show earlier's read failed, a send, Stop or answer refused, or Sending….
                   A chat known to be empty has nothing to load, so its box in the middle stays put. */}
-              {(liveError || !liveReady || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || attachSay || firstSend || activeChat?.sending || activeChat?.stopping) && (
+              {(liveError || !listShown || activeChat?.loadError || (activeChat?.loading && !emptyChat) || activeChat?.earlierError || activeChat?.sendError || attachSay || firstSend || activeChat?.sending || activeChat?.stopping) && (
                 <div data-slot="live-status" role="status" className="text-center text-[12.5px] text-muted-foreground">
-                  {liveError ?? (!liveReady ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? (firstSend ? STARTING : null) ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
+                  {liveError ?? (!listShown ? "Loading chats…" : null) ?? activeChat?.loadError ?? attachSay ?? (firstSend ? STARTING : null) ?? activeChat?.sendError ?? activeChat?.earlierError ?? (activeChat?.loading ? "Loading this chat…" : activeChat?.stopping ? "Stopping…" : `Sending…${activeChat?.sendShare != null ? ` ${activeChat.sendShare}%` : ""}`)}
                 </div>
               )}
               {/* A send refused because the chat was handed off to Remote Control. Taking it back is a choice made on

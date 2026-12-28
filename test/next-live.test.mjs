@@ -614,7 +614,7 @@ test('live store: ready waits for the first list, offline follows the daemon bef
   t.after(() => { store.stop(); b.push(); });
   let s = await until(store, s => s.live.offline);
   assert.equal(s.live.ready, false, 'no list yet: still loading');
-  assert.equal(s.live.error, 'Cannot reach P9. Retrying…');
+  assert.deepEqual([s.live.error, s.live.lost], [null, false], 'not said yet (next-reconnect.test.mjs has when)');
   b.fail.delete('list');
   s = await until(store, s => s.live.ready);
   assert.equal(s.live.offline, false, 'the list came: online');
@@ -712,7 +712,8 @@ test('live store: an event that lands while a chat loads applies once, on top of
   assert.deepEqual(users, ['Read the deploy log', 'And the tag?']);
 });
 
-// A chat's read P9 refuses or never answers says why in its own words, and asks again up to the same cursor until it loads.
+// A chat's read P9 refuses says why in its own words; one it does not answer says nothing yet. Both ask again up to the same
+// cursor until it loads.
 test('live store: a chat\'s read that fails says why and reads again to the same cursor until it loads', { timeout: 30000 }, async (t) => {
   const answers = [{ status: 503, body: { error: 'daemon-unavailable', host: 'test-host' } }, { status: 404, body: { error: 'daemon-outdated' } },
     { status: 401, body: { error: 'signed-out' } }, 'throw'];
@@ -729,16 +730,15 @@ test('live store: a chat\'s read that fails says why and reads again to the same
   const store = createLiveStore(createSeededFakeStore(), refusing).start();
   t.after(() => { store.stop(); b.push(); });
   const chat = () => store.getState().chats.find(c => c.id === A);
-  const texts = ['Cannot reach test-host. Retrying…', 'P9 is out of date. Update or restart it. Retrying…',
-    'P9 refused this window (signed-out). Retrying…', 'Cannot reach P9. Retrying…'];
-  await until(store, () => chat()?.loadError === texts[0]);
+  const said = new Set(); store.subscribe(() => { if (chat()?.loadError) said.add(chat().loadError); });
+  await waitFor(() => reads.length === 1, 'the first read');
   // A live event lands between the refused reads: the daemon has it after the first read's cursor, so a read that asked up
   // to the newest cursor would bring it twice (from the history and from the buffer).
   const live = ev(9, A, 'user', { text: 'Sent while it failed' });
   history.push(live); b.push(live);
   await b.polled(9);
-  for (const text of texts.slice(1)) await until(store, () => chat()?.loadError === text);
   await until(store, () => chat()?.messages.length);
+  assert.deepEqual([...said], ['P9 is out of date. Update or restart it. Retrying…', 'P9 refused this window (signed-out). Retrying…'], 'a refusal at once, no answer not yet');
   assert.equal(chat().loadError, null, 'the loaded chat says nothing more');
   assert.deepEqual(chat().messages.filter(m => m.role === 'user').map(m => m.text), ['Read the deploy log', 'Sent while it failed'],
     'its history, then the live event once');
@@ -906,9 +906,9 @@ test('live store: deleting the open chat opens the next one not archived; projec
   let s = await until(store, s => s.activeChatId === B && s.chats.find(c => c.id === B).loading === false);
   assert.ok(!s.chats.some(c => c.id === A));
   b.fail.add('poll'); b.push();
-  s = await until(store, s => s.live.error === 'Cannot reach P9. Retrying…');
+  s = await until(store, s => s.live.offline);
   b.fail.delete('poll'); b.push(ev(11, B, 'renamed', { title: 'Back' }));
-  await until(store, s => s.live.error === null);
+  await until(store, s => !s.live.offline);
 });
 
 test('live store: Show earlier puts the TAIL events before the oldest drawn in front; a failed read keeps the transcript', async (t) => {

@@ -17,7 +17,7 @@ const STATE = { running: "Working", "needs-review": "Needs you", stopped: "Stopp
 export function ThreadPeek({ c }: { c: Peek }) {
   const done = c.goal?.steps.filter((s) => s.done).length ?? 0
   const rows: [string, string][] = [
-    ["Project", c.projectName],
+    ...(c.projectName ? [["Project", c.projectName] as [string, string]] : []),
     ...(c.branch ? [["Branch", c.branch] as [string, string]] : []),
     ["Agent", c.model ? `${c.agent} · ${c.model}` : c.agent],
     ["Status", `${STATE[c.state]}${c.asks ? ` · ${c.asks === 1 ? "1 Ask" : `${c.asks} Asks`} open` : ""}${c.updated ? ` · ${c.updated === "now" ? "active now" : /^\d+[mhd]$/.test(c.updated) ? `last active ${c.updated} ago` : `last active ${c.updated}`}` : ""}`],

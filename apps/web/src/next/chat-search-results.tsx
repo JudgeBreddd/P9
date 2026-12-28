@@ -27,15 +27,15 @@ export default function SearchResults({ entries, byId, each, note, choose }: {
     <CommandList aria-label="Search results"
       className="absolute inset-x-1 top-full z-50 mt-1 max-h-[70vh] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
       {entries.map((h) => {
-        const c = byId.get(h.chat)!, title = c.title || "New chat", project = c.projectName || "No project"
+        const c = byId.get(h.chat)!, title = c.title || "New chat", project = c.projectName
         const key = keyOf(h)
         return (
           <CommandItem key={key} value={key} data-search-hit={h.cursor ?? ""} onSelect={() => choose(h)} className="cursor-pointer items-start">
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                 <span className="truncate font-medium text-foreground">{h.text === undefined ? marked(title, each) : title}</span>
-                <span className="shrink-0">·</span>
-                <span className="truncate">{h.text === undefined ? marked(project, each) : project}</span>
+                {project && <><span className="shrink-0">·</span>
+                <span className="truncate">{h.text === undefined ? marked(project, each) : project}</span></>}
                 <span className="shrink-0">· {c.agent}</span>
                 {c.archived && <Badge variant="ghost" className="ml-auto h-4.5 rounded px-1.25 py-0 font-normal text-muted-foreground ring-1 ring-border ring-inset hover:bg-transparent dark:hover:bg-transparent">Archived</Badge>}
               </div>

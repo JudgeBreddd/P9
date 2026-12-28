@@ -7,7 +7,7 @@ const CONNECTED_PROBE_INTERVAL_MS = 30_000;
 // The machine picked in the box's chip, where this device's next New chat starts.
 export const MACHINE_PICK_KEY = 'p9-machine-pick';
 
-/** @typedef {{ id: string, local: boolean, address: string, name: string, hostname: string, kind: string, icon: string, hold: boolean, version: string | null, protocol: number | null, status: 'connecting' | 'connected' | 'outdated' | 'offline', error: string | null }} MachineEntry */
+/** @typedef {{ id: string, local: boolean, address: string, name: string, hostname: string, kind: string, icon: string, hold: boolean, version: string | null, protocol: number | null, status: 'connecting' | 'connected' | 'outdated' | 'offline', error: string | null, lost?: boolean }} MachineEntry */
 /** @typedef {ReturnType<typeof createMachineCatalog>} MachineCatalog */
 
 let activeCatalog = null;

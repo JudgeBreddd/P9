@@ -2,7 +2,7 @@
 // socket. The same route table and /next's actions; the daemon checks each request again (session, CSRF, operation ID),
 // and refuses a phone the few desktop-only routes itself. Answers { status, body }, as the window's bridge does (liveCall).
 import { csrfToken } from '../csrf.mjs';
-import { clearPhoneCache } from './phone-cache.mjs';
+import { openPhoneCache, phoneAsked, shutPhoneCache } from './phone-cache.mjs';
 
 const refused = { status: 400, body: { error: 'request-refused' } };
 // Reads the live store makes on its own that the daemon refuses every phone (/setup is the desktop's, read by the phone's
@@ -33,19 +33,21 @@ export function toLogin() {
   const chat = shownChat.id;
   return Promise.allSettled([...beforeLogin].map((keep) => { try { return keep(); } catch {} })).then(() => {
     // The login page says the sign-in ended (p9-ended), and the token and local phone cache go with the session.
-    try { sessionStorage.setItem('p9-ended', '1'); localStorage.removeItem('p9-csrf'); clearPhoneCache(); } catch {}
+    shutPhoneCache();
+    try { sessionStorage.setItem('p9-ended', '1'); localStorage.removeItem('p9-csrf'); } catch {}
     location.replace('/login' + (/^[0-9a-f-]{36}$/i.test(chat ?? '') ? '#chat=' + chat : ''));
   });
 }
 
 // One request from a phone's /next to this origin (or a peer machine's baseUrl): a write carries the CSRF token and an
 // operation ID (op, else a new one), a 401 signs in again on the primary origin. Cross-origin writes never fall back to
-// the primary origin's CSRF token and require a peer-scoped csrf getter. Answers { status, body }; no answer at all is 503.
+// the primary origin's CSRF token and require a peer-scoped csrf getter. Answers { status, body, gateway? }; no answer at all is 503.
 /** @param {string} method @param {string} path @param {unknown} [body] @param {{ fetch?: typeof globalThis.fetch, csrf?: typeof csrfToken, toLogin?: typeof toLogin, op?: string, baseUrl?: string, signal?: AbortSignal }} [o] */
 export async function phoneRequest(method, path, body, { fetch = globalThis.fetch, csrf, toLogin: leave = toLogin, op, baseUrl = '', signal } = {}) {
   const write = method !== 'GET', token = write ? (csrf ? csrf() : baseUrl ? '' : csrfToken()) : '';
   // A reopened phone with no token left signs in again for a fresh one, as the phone page does.
   if (write && !token) { if (!baseUrl) leave(); return { status: 401, body: { error: 'login-required' } }; }
+  const request = baseUrl ? 0 : phoneAsked();
   let response, answer;
   try {
     response = await fetch(baseUrl + path, { method, signal, cache: 'no-store', ...(baseUrl && { credentials: 'include' }), body: body === undefined ? undefined : JSON.stringify(body),
@@ -58,8 +60,11 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   }
   // Left on the next task: the caller gets the 401 first, so a refused send is back in its box before the boxes are kept.
   if (!baseUrl && response.status === 401) setTimeout(leave);
-  if (!baseUrl && response.status === 423) clearPhoneCache();
-  return { status: response.status, body: answer };
+  if (!baseUrl && response.status === 423) shutPhoneCache();
+  if (!baseUrl && response.status === 200) openPhoneCache(request);
+  // gateway: the address answered and its P9 did not (Tailscale's proxy, with no words of P9's own), unlike the 503 above.
+  const gateway = [502, 503, 504].includes(response.status) && typeof answer?.error !== 'string';
+  return { status: response.status, body: answer, ...(gateway && { gateway }) };
 }
 
 // The plan windows for a phone's card: the read its Usage tab makes, in the place of the desktop bridge's usage().

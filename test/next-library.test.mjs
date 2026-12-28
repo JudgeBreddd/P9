@@ -44,7 +44,7 @@ async function answer(w, method, url, body) {
   if (at === '/start-defaults') return ok({});
   if (at === '/chat' && method === 'GET') return ok({ conversations: w.chats, lists: {} });
   // A live poll is held open; with health to tell, the first one a page makes is answered (cursor 9), as the daemon does.
-  if (at === '/chat/events') return q.has('only') || !Number(q.get('wait')) || (w.health && q.get('after') !== '9') ? ok({ events: [], cursor: w.health && Number(q.get('wait')) ? 9 : 8, ...(w.health && { health: w.health }) }) : new Promise(() => {});
+  if (at === '/chat/events') return q.has('only') || Number(q.get('wait')) < 2 || (w.health && q.get('after') !== '9') ? ok({ events: [], cursor: w.health && Number(q.get('wait')) ? 9 : 8, ...(w.health && { health: w.health }) }) : new Promise(() => {});
   if (at === '/agents') return ok({ agents: [{ id: 'claude', name: 'Claude', modes: [{ name: 'Ask', tier: 1 }, { name: 'Free', tier: 4 }] }, ...(w.agents ?? [])] });
   if (at === '/projects') return ok({ projects: w.projects });
   if (at === '/work-memory') {
@@ -265,9 +265,27 @@ test('/next Library: a machine that is away says so, and the others work', { tim
   const { page, lib, tab, row, opener, errors, shot } = await open(t, { peer });
   await opener.click(); await tab('macros').click(); await row('Feed').waitFor(); await row('Water timer').waitFor();
   peer.down = true;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is looked at again, so Rig is asked at once
+  await lib.locator('[data-slot="library-say"]').getByText('Connecting to Rig…', { exact: true }).waitFor();
+  assert.equal(await lib.getByText(/can't be reached/).count(), 0, 'not said before its 30 s');
   await lib.locator('[data-slot="library-say"]').getByText(/Rig can't be reached/).waitFor({ timeout: 60000 }); await shot('away');
   assert.equal(await page.getByRole('button', { name: 'Edit: Water timer', exact: true }).isDisabled(), false);
   if (await row('Feed').count()) assert.equal(await page.getByRole('button', { name: 'Edit: Feed', exact: true }).isDisabled(), true, 'a row of a machine that is away can be changed');
+  assert.deepEqual(errors, []);
+});
+
+test('/next machine menu: a linked machine that does not answer is Connecting… first, then Offline, and cannot be picked', { timeout: 90000 }, async (t) => {
+  const peer = { ...world(), id: 'rig', name: 'Rig', projects: [], chats: [], jobs: [], prompts: [], macros: {}, skills: {} };
+  const { page, errors } = await open(t, { peer });
+  await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+  const chip = page.locator('button[data-slot="machine-chip"]'), rig = page.getByRole('menuitemradio', { name: 'Rig' });
+  await chip.click(); await rig.waitFor(); assert.equal(await rig.getAttribute('aria-disabled') === 'true', false);
+  peer.down = true;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await rig.filter({ hasText: 'Connecting…' }).waitFor();
+  assert.equal(await rig.getAttribute('aria-disabled'), 'true');
+  await rig.filter({ hasText: 'Offline' }).waitFor({ timeout: 60000 });
+  assert.equal(await rig.getAttribute('aria-disabled'), 'true');
   assert.deepEqual(errors, []);
 });
 
@@ -283,7 +301,7 @@ test("/next Library: a linked machine's archived project keeps its own macros an
   await page.getByRole('button', { name: 'Edit: Close the coop', exact: true }).click();
   await page.getByRole('dialog').getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'Codex' }).waitFor(); await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Open chat: Close the coop', exact: true }).click();
-  await page.locator('button[title="Open this project\'s page"]', { hasText: /^Project$/ }).click(); // the header's word for an archived one
+  await page.locator('button[title="Open this project\'s page"]', { hasText: /^Barn$/ }).click(); // an archived one keeps its name
   const there = page.locator('[data-slot="project-page"] [data-slot="library-row"]');
   await there.filter({ hasText: 'Feed' }).first().waitFor(); await there.filter({ hasText: 'Count the eggs' }).waitFor();
   await page.locator('[data-slot="project-schedules"]').getByRole('button', { name: 'New job', exact: true }).click();

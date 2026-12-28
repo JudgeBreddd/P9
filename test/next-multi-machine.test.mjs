@@ -70,6 +70,8 @@ const waitFor = async (check, what, ms = 15000) => {
   for (const end = Date.now() + ms; !await check();) { assert.ok(Date.now() < end, 'timeout: ' + what); await new Promise((r) => setTimeout(r, 50)); }
 };
 
+// The page's clock moved on, a second at a time, until this is so: P9 waits 30 s before it says a machine is offline.
+const clockUntil = async (pg, what, so) => { for (let i = 0; i < 90; i++) { if (await so()) return; await pg.clock.runFor(1000); await pg.waitForTimeout(40); } assert.fail('not in 90 s: ' + what); };
 const untilCatalog = (cat, pred, ms = 10000) => new Promise((resolve, reject) => {
   const hit = () => { const l = cat.list(); if (pred(l)) { off(); clearTimeout(timer); resolve(l); return true; } return false; };
   const off = cat.subscribe(() => hit());
@@ -146,14 +148,14 @@ test('a connected machine going offline updates without Recheck', async (t) => {
   }
 });
 
-// Past its failed checks the machine's own store is dropped. The chats must still say their machine, or the chip goes.
+// Past its failed checks, and said to be gone, the machine's own store is dropped. The chats must still say their machine, or the chip goes.
 test('a linked machine that stops answering stays listed as offline, takes no new chat, keeps the kept boxes, and comes back by itself', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const advance = async (ms) => { t.mock.timers.tick(ms); await new Promise((resolve) => setImmediate(resolve)); };
   let online = true;
   const made = [];
   const store = (name) => { const chats = [{ id: name + '-chat', fresh: true, saidAt: name === 'desk' ? 3 : 2, usedAt: 1 }, { id: name + '-busy', saidAt: 1, usedAt: 9 }]; let active = chats[0].id; const st = { start: () => st, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [],
-    getState: () => ({ chats, activeChatId: active, projects: [{ id: name + '-project' }], archivedProjects: [], openAsks: [], live: { error: null, offline: false, ready: true } }),
+    getState: () => ({ chats, activeChatId: active, projects: [{ id: name + '-project' }], archivedProjects: [], openAsks: [], live: name === 'desk' || online ? { error: null, offline: false, ready: true } : { offline: true, lost: true, told: true, ready: true } }),
     selectChat: (id) => { active = id; return true; }, addChat: async () => { made.push(name); return chats[0].id; } }; return st; };
   const catalog = createMachineCatalog({
     primaryChat: async () => ({ status: 200, body: { id: 'desk', name: 'Desk', protocol: 1 } }),
@@ -187,6 +189,77 @@ test('a linked machine that stops answering stays listed as offline, takes no ne
   } finally {
     multi.stop();
   }
+});
+
+test('a linked machine that stops answering is down at once, keeps its store until that is said, and stays lost until it answers; one with no answer yet is lost after 30 s', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+  const advance = async (s) => { for (let i = 0; i < s * 2; i++) { t.mock.timers.tick(500); await new Promise((resolve) => setImmediate(resolve)); } };
+  let online = true, far = 200, own = true, live = { ready: true, offline: false }, say = () => {}, made = [];
+  const store = (name) => { const st = { start: () => st, stop() { st.stopped = true; }, subscribe: (fn) => { if (name === 'peer') say = () => fn(st.getState()); return () => {}; }, allOpenAsks: () => [], selectChat: () => true, setOthers: (o, told) => { st.told = told; },
+    heardAt: () => name === 'desk' && own ? Date.now() : 0,
+    getState: () => ({ chats: [{ id: name + '-chat' }], activeChatId: name + '-chat', projects: [], archivedProjects: [], openAsks: [], live: name === 'peer' ? live : { ready: true, offline: false } }) }; return st; };
+  const catalog = createMachineCatalog({ primaryChat: async () => ({ status: 200, body: { id: 'desk', name: 'Desk', protocol: 1 } }),
+    transportFor: () => async () => online ? { status: far, body: { id: 'peer', name: 'Peer', protocol: 1 } } : { status: 503 }, storage: memStorage() });
+  catalog.addMachine({ address: 'https://peer.tailnet.ts.net' });
+  const multi = createMultiStore(store('desk'), catalog, { createStore: () => { const st = store('peer'); made.push(st); return st; } });
+  t.after(() => multi.stop());
+  // [status, down, lost] for the machine menu, and [down, lost] for Library.
+  const on = () => { const m = multi.getState().machines.find((x) => x.id === 'peer' || !x.local), l = multi.machineStores().find((x) => !x.local); return [m.status, !!m.down, !!m.lost, l.down, l.lost]; };
+  // No answer since the page opened: no store, counted only while this page's own P9 answers.
+  online = false; own = false; catalog.start(); await advance(60);
+  assert.deepEqual(on(), ['offline', false, false, true, false], 'this page\'s own P9 does not answer either');
+  own = true; await advance(28);
+  assert.equal(on()[2], false, 'not before its 30 s');
+  await advance(4);
+  assert.deepEqual([on(), made.length], [['offline', false, true, true, true], 0]);
+  online = true; await advance(32);
+  assert.deepEqual([on(), made.length, made[0].told], [['connected', false, false, false, false], 1, false]);
+  live = { ready: true, offline: true };
+  assert.deepEqual(on(), ['connected', true, false, true, false], 'no answer: not used, and not yet said');
+  online = false; await advance(33);
+  assert.deepEqual([on(), !!made[0].stopped], [['offline', true, false, true, false], false], 'the list has noticed, and its store goes on until something is said');
+  live = { ready: true, offline: true, lost: true, told: false }; say();
+  assert.deepEqual([on()[2], !!made[0].stopped], [true, false], 'the notice is held back: the store says it later');
+  live = { ...live, told: true }; say();
+  assert.deepEqual([on(), !!made[0].stopped], [['offline', false, true, true, true], true]);
+  live = { ready: true, offline: false }; online = true; await advance(32);
+  assert.deepEqual([on(), made.length, made[1].told], [['connected', false, false, false, false], 2, true], 'the next store knows what was said, so it says when the machine is back');
+  // One that says why not (sign-in needed) is not waited for.
+  far = 401; await advance(31);
+  assert.deepEqual([on(), !!made[1].stopped], [['offline', false, false, true, true], true]);
+});
+
+test('linked machines with no answer yet are each counted on their own: one that answers is not lost, one that begins to wait later is', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+  const advance = async (s) => { for (let i = 0; i < s * 2; i++) { t.mock.timers.tick(500); await new Promise((resolve) => setImmediate(resolve)); } };
+  const store = (name) => { const st = { start: () => st, stop() {}, subscribe: () => () => {}, allOpenAsks: () => [], selectChat: () => true, setOthers() {}, heardAt: () => Date.now(),
+    getState: () => ({ chats: [], activeChatId: null, projects: [], archivedProjects: [], openAsks: [], live: { ready: true, offline: false } }) }; return st; };
+  const first = 'https://first.tailnet.ts.net', second = 'https://second.tailnet.ts.net';
+  // One that is off does not refuse: each call to it hangs for 20 s, then fails.
+  const open = (addresses, on) => {
+    const catalog = createMachineCatalog({ primaryChat: async () => ({ status: 200, body: { id: 'desk', name: 'Desk', protocol: 1 } }), storage: memStorage(),
+      transportFor: ({ address }) => async () => on.has(address) ? { status: 200, body: { id: address, name: address, protocol: 1 } } : new Promise((resolve) => setTimeout(resolve, 20_000, { status: 503 })) });
+    for (const address of addresses) catalog.addMachine({ address });
+    const multi = createMultiStore(store('desk'), catalog, { createStore: () => store('peer') });
+    catalog.start();
+    // [lost in Library, lost in the machine menu], for each linked machine in turn.
+    // Read once, at the end: then this page is closed.
+    return { catalog, lost: () => { const menu = multi.getState().machines.filter((m) => !m.local); const said = multi.machineStores().filter((m) => !m.local).map((m, i) => [!!m.lost, !!menu[i].lost]); multi.stop(); return said; } };
+  };
+  const yes = [true, true], no = [false, false], said = {};
+  const a = open([first, second], new Set([first]));
+  await advance(60);
+  said['the first answers, the second never does'] = a.lost();
+  const b = open([first], new Set());
+  await advance(5); b.catalog.addMachine({ address: second });
+  await advance(40);
+  said['both are off, the second added 5 s later'] = b.lost();
+  const on = new Set(), c = open([first], on);
+  await advance(5); c.catalog.addMachine({ address: second });
+  await advance(5); on.add(first);
+  await advance(40);
+  said['the same, and the first answers after all'] = c.lost();
+  assert.deepEqual(said, { 'the first answers, the second never does': [no, yes], 'both are off, the second added 5 s later': [yes, yes], 'the same, and the first answers after all': [no, yes] });
 });
 
 test('what an update would lose is asked of every machine, whichever one the open chat is on', async (t) => {
@@ -439,9 +512,13 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const TOO_OLD = 'Codex 0.150.0 is too old for P9, which needs 0.180.0 or newer.';
   const tooOld = (r) => ({ ...r, body: { ...r.body, ...(Array.isArray(r.body?.events) && { events: r.body.events.map((e) => e.type === 'user' && e.data?.text === TOO_OLD ? { ...e, type: 'error', data: { message: TOO_OLD } } : e) }) } });
   const wire = async (page) => {
-  await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, payload); });
+  await page.clock.install();
+  // The live poll is held 100 ms, not 8 s: `clockUntil` moves the page's clock on faster than the daemons'.
+  const brief = (payload) => payload?.wait ? { ...payload, wait: Math.min(payload.wait, 100) } : payload;
+  await page.exposeFunction('__p9Primary', (action, payload) => { record(action, payload); return tA(action, brief(payload)); });
   await page.exposeFunction('__p9Peer', (address, action, payload) => {
     record(action, payload);
+    payload = brief(payload);
     if (address === 'https://laptop.tailnet.ts.net') return wire.laptopGone ? { status: 503, body: { error: 'daemon-unavailable' } } : tB(action, payload).then(tooOld);
     if (address === 'https://old.tailnet.ts.net' && action === 'machine') return { status: 404, body: { error: 'not-found' } };
     return { status: 503, body: { error: 'daemon-unavailable' } };
@@ -609,7 +686,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   const dock = page.locator('[data-slot="chat-dock"]'), chip = dock.locator('[data-slot="machine-chip"]'), box = dock.locator('textarea').first();
   const choice = (pg, name) => pg.getByRole('menuitemradio', { name });
   // A machine that does not answer reads "Connecting…" until its tries run out; the rows are read only after that.
-  const unreachable = (pg) => choice(pg, 'Attic Box').filter({ hasText: 'Offline' }).waitFor({ timeout: 30000 });
+  const unreachable = (pg) => clockUntil(pg, 'Attic Box Offline', () => choice(pg, 'Attic Box').filter({ hasText: 'Offline' }).isVisible());
   await showChat();
   await chip.waitFor({ timeout: 15000 });
   assert.deepEqual([await chip.evaluate((el) => el.tagName), (await chip.innerText()).trim()], ['SPAN', 'Home Server'], 'a started chat only says where it runs');
@@ -705,12 +782,11 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   // The laptop stops answering after the list said it was connected: the chip says so, it cannot be picked, and New chat
   // starts on this page's own machine. Once it answers again it can be picked.
   wire.laptopGone = true;
-  const laptopSays = (words, off) => page.waitForFunction(([words, off]) => { const el = [...document.querySelectorAll('[role="menuitemradio"]')].find((x) => x.textContent.includes('Work Laptop'));
-    return el && el.innerText.replace(/\s+/g, ' ').trim() === words && el.hasAttribute('data-disabled') === off; }, [words, off], { timeout: 30000 });
-  await laptopSays('Work Laptop Offline', true);
+  const laptopSays = async (words, off) => { const row = choice(page, 'Work Laptop'); return await row.isVisible() && await row.evaluate((el, [words, off]) => el.innerText.replace(/\s+/g, ' ').trim() === words && el.hasAttribute('data-disabled') === off, [words, off]); };
+  await clockUntil(page, 'Work Laptop Offline', () => laptopSays('Work Laptop Offline', true));
   // Past its failed checks P9 gives the laptop up and its chats leave the list: the chip and its menu stay, and say the same.
-  await rowLaptop.waitFor({ state: 'detached', timeout: 45000 });
-  await laptopSays('Work Laptop Offline', true);
+  await clockUntil(page, 'its chats gone', async () => !await rowLaptop.count());
+  assert.ok(await laptopSays('Work Laptop Offline', true));
   assert.equal((await chip.innerText()).trim(), 'Home Server');
   await shots(page, 'machine-chip-menu-offline');
   await page.keyboard.press('Escape');
@@ -720,7 +796,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
   wire.laptopGone = false;
   assert.deepEqual(await listed(tB), goneB);
   await chip.click();
-  await laptopSays('Work Laptop', false);
+  await clockUntil(page, 'Work Laptop back', () => laptopSays('Work Laptop', false));
   await page.keyboard.press('Escape');
 
   // The same chip on a phone: on the new-chat screen, inside the box's row, with a menu that fits the screen.
@@ -1328,7 +1404,7 @@ test('/next UI: Your machines expands a bare name, says so before linking, and i
   }
 });
 
-test('/next: P9 notices name the linked machine even when its poll fails', { timeout: 60000 }, async (t) => {
+test('/next: P9 notices name the linked machine even when its poll fails', { timeout: 120000 }, async (t) => {
   const { server, browser } = await openDist(t);
   const origin = `http://127.0.0.1:${server.address().port}`;
   const peer = { id: randomUUID(), name: 'Maple Server', address: 'https://maple.example.test', protocol: 1 };
@@ -1343,13 +1419,15 @@ test('/next: P9 notices name the linked machine even when its poll fails', { tim
     const page = await browser.newPage(phone
       ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' }
       : { viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
+    await page.clock.install();
     let health = {}, ownHealth = {}, closing = false, available = true, boot = 1;
     const reply = async (remote, action, live) => {
       if (action === 'machine') return remote && !available ? { status: 503, body: {} } : { status: 200, body: remote ? { ...peer, ...(ssh && { name: 'Maple daemon' }) } : own };
       if (action === 'list') return { status: 200, body: { conversations: [], lists: {}, cursor: 0 } };
       if (action === 'events') {
-        if (live) await new Promise(resolve => setTimeout(resolve, 100));
+        // A machine that is gone answers at once: later than the moved clock, openDist's fetch ends the poll with the last good answer.
         if (remote && live && !available) return { status: 503, body: { error: 'daemon-unavailable' } };
+        if (live) await new Promise(resolve => setTimeout(resolve, 100));
         return { status: 200, body: { events: [], cursor: 0, ...(live && (remote ? { health, closing, boot } : { health: ownHealth })) } };
       }
       return { status: 404, body: {} };
@@ -1429,9 +1507,10 @@ test('/next: P9 notices name the linked machine even when its poll fails', { tim
     boot++;
     await toast(page, 'Maple Server: P9 restarted and is back up.').waitFor();
     available = false;
-    await toast(page, 'Maple Server: P9 stopped answering. This window keeps trying and says when it is back.').waitFor();
+    await clockUntil(page, 'Maple Server lost', () => toast(page, "Maple Server isn't answering. This window keeps trying and says when it is back.").isVisible());
     if (!process.env.GITHUB_ACTIONS) {
-      const stopped = page.locator('[data-slot="toast"]', { hasText: 'Maple Server: P9 stopped answering.' });
+      const stopped = page.locator('[data-slot="toast"]', { hasText: "Maple Server isn't answering." });
+      console.log(`P9_SHOT linked-off-${mode} ` + (await page.screenshot()).toString('base64'));
       await stopped.getByRole('button', { name: 'Open' }).click();
       await page.locator('[data-slot="alert-window"]').waitFor();
       for (const theme of ['dark', 'light']) {
@@ -1442,7 +1521,7 @@ test('/next: P9 notices name the linked machine even when its poll fails', { tim
       await page.keyboard.press('Escape');
     }
     available = true;
-    await toast(page, 'Maple Server: P9 is answering again.').waitFor();
+    await toast(page, 'Maple Server is answering again.').waitFor();
     await page.close();
   }
 });
@@ -1457,13 +1536,13 @@ async function noticeDesk(t, { server: serverAnswer = null, own = {} } = {}) {
   let links = [desk.maple, desk.birch], cursor = 0;
   const reply = async (m, action, body) => {
     if (action === 'machine') m.asked++;
-    if (!m.up) return { status: 503, body: { error: 'daemon-unavailable' } };
+    if (!m.up) return { status: 503, body: { error: 'daemon-unavailable', ...(m === desk.own && desk.host && { host: desk.host }) } };
     if (action === 'machine') { await m.ready; return { status: 200, body: { id: m.id, name: m.name, protocol: 1 } }; }
     if (action === 'machineLink' && m === desk.own) {
       if (body?.unlink) links = links.filter((l) => l.id !== body.unlink);
       return { status: 200, body: { links: links.map((l) => ({ machineId: l.id, name: l.name, origin: l.address })), requests: [], outbound: [] } };
     }
-    if (action === 'list') return { status: 200, body: { conversations: m === desk.own ? [] : [m.chat], lists: {}, cursor } };
+    if (action === 'list') return { status: 200, body: { conversations: m === desk.own && !m.listed ? [] : [m.chat], lists: {}, cursor } };
     if (action === 'events') {
       if (body?.wait) await new Promise((resolve) => setTimeout(resolve, 100));
       const events = body?.wait ? m.events.splice(0).map((e) => ({ ...e, seq: ++cursor, at: Date.now() })) : [];
@@ -1489,13 +1568,15 @@ async function noticeDesk(t, { server: serverAnswer = null, own = {} } = {}) {
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/next/`);
   const center = page.locator('[data-slot="notification-center"]');
-  return { ...desk, page, center,
-    toast: (text) => page.locator('[data-slot="toast"]').getByText(text, { exact: true }).first().waitFor({ timeout: 10000 }),
+  return Object.assign(desk, { page, center,
+    toast: (text) => page.locator('[data-slot="toast"]').getByText(text, { exact: true }).first().waitFor({ timeout: 45000 }), // "isn't answering" is said after 30 s
     said: () => page.evaluate(() => window.said.join('\n')),
     openCenter: async () => { await page.getByRole('button', { name: /^Notification Center/ }).click(); await center.waitFor(); },
     has: (text) => center.getByText(text, { exact: true }).waitFor({ timeout: 5000 }),
     gone: (text) => center.getByText(text, { exact: true }).waitFor({ state: 'detached', timeout: 5000 }),
-    shot: async (name) => { if (process.env.GITHUB_ACTIONS) return; await page.waitForTimeout(300); console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); } };
+    shot: async (name) => { if (process.env.GITHUB_ACTIONS) return; await page.waitForTimeout(300); console.log(`P9_SHOT ${name} ` + (await page.screenshot()).toString('base64')); },
+    // Time on the page's clock, a second at a time, so each answer is in before the next timer.
+    go: async (seconds) => { for (let i = 0; i < seconds; i++) { await page.clock.runFor(1000); await page.waitForTimeout(40); } } });
 }
 const standing = (txt, over) => ({ at: Date.now(), kind: 'P9', level: 'warn', txt, ...over });
 const SLOW = 'P9 is answering slowly.', LOW = 'This computer is low on memory: 1 GB left.';
@@ -1538,22 +1619,83 @@ test('/next: a linked machine back after a long outage loses its own stale notic
   const desk = await noticeDesk(t, { server: { host: null, self: 'cedar', names: {} } });
   for (const m of [desk.maple, desk.birch]) m.health = { loop: standing(SLOW), machine: standing(LOW), 'job:1': standing('"Backup": it failed.', { kind: 'Scheduled job', level: 'bad' }) };
   for (const m of [desk.maple, desk.birch]) await desk.toast(`${m.name}: ${SLOW}`);
-  desk.maple.up = false;
-  const lost = 'Maple Server: P9 stopped answering. This window keeps trying and says when it is back.';
-  await desk.toast(lost);
   const asked = desk.maple.asked;
-  await desk.page.clock.fastForward(31000); // the next look at each machine, which finds this one offline and ends its store
+  desk.maple.up = false;
+  const lost = "Maple Server isn't answering. This window keeps trying and says when it is back.";
+  await clockUntil(desk.page, 'Maple Server lost', async () => (await desk.said()).includes(lost));
+  await desk.page.clock.fastForward(31000); // the next look at each machine, which finds this one offline
   await waitFor(() => desk.maple.asked >= asked + 3, 'Maple Server called offline');
   await desk.openCenter();
   await desk.has(lost);
   desk.maple.health = { machine: desk.maple.health.machine };
   desk.maple.up = true;
+  await desk.page.clock.fastForward(31000);
   await desk.gone(lost);
   await desk.gone(`Maple Server: ${SLOW}`);
   await desk.has('Maple Server is low on memory: 1 GB left.');
   await desk.has('Maple Server: "Backup": it failed.');
   for (const text of [`Birch Server: ${SLOW}`, 'Birch Server is low on memory: 1 GB left.', 'Birch Server: "Backup": it failed.']) await desk.has(text);
   await desk.shot('back-after-outage');
+  await desk.page.close();
+});
+
+// This page's own P9 reached over a network (its 503 names the host, as main's does for a remote over SSH), and two linked ones.
+const overNetwork = async (t, more) => {
+  const desk = await noticeDesk(t, { server: { host: 'cedar', self: 'laptop', names: { cedar: 'Cedar Desk' } }, ...more });
+  desk.host = 'cedar';
+  await waitFor(() => desk.maple.asked && desk.birch.asked, 'the linked machines asked');
+  await desk.go(3);
+  return Object.assign(desk, { line: desk.page.locator('[data-slot="chat-feed"]'), all: (up) => { for (const m of [desk.own, desk.maple, desk.birch]) m.up = up; } });
+};
+const GONE = (name) => `${name} isn't answering. This window keeps trying and says when it is back.`;
+
+test('/next: a network that drops five times, for 20 s and for 40 s, gives no notice of any machine', { timeout: 120000 }, async (t) => {
+  const desk = await overNetwork(t);
+  for (let n = 0; n < 5; n++) for (const seconds of [20, 40]) {
+    desk.all(false); await desk.go(seconds);
+    assert.equal(await desk.line.textContent(), seconds === 40 ? 'Reconnecting…' : 'Chat live', `${seconds} s, time ${n + 1}`);
+    desk.all(true); await desk.go(6);
+    assert.equal(await desk.line.textContent(), 'Chat live');
+  }
+  assert.equal(await desk.said(), '');
+  await desk.openCenter();
+  assert.equal(await desk.center.getByText(/answering/).count(), 0);
+  await desk.page.close();
+});
+
+test('/next: a linked machine that is off while this page\'s own P9 answers is said once after 30 s and once when back, and at most once in ten minutes', { timeout: 120000 }, async (t) => {
+  const desk = await overNetwork(t);
+  const clear = () => desk.page.evaluate(() => { window.said = []; });
+  desk.maple.up = false; await desk.go(26);
+  assert.equal(await desk.said(), '', 'not before its 30 s');
+  await desk.go(8);
+  assert.match(await desk.said(), /^Maple Server isn't answering\. This window keeps trying/);
+  await clear(); await desk.go(60);
+  assert.doesNotMatch(await desk.said(), /answering/, 'once');
+  desk.maple.up = true; await desk.go(33);
+  assert.match(await desk.said(), /Maple Server is answering again\./);
+  // Again within the ten minutes: nothing, going or coming back.
+  await desk.page.waitForFunction(() => !document.querySelector('[data-slot="toast"]'), null, { timeout: 20000 });
+  await clear(); desk.maple.up = false; await desk.go(45); desk.maple.up = true; await desk.go(33);
+  assert.equal(await desk.said(), '', 'at most one pair in ten minutes');
+  await desk.page.clock.fastForward(600000); await desk.go(3);
+  desk.maple.up = false; await desk.go(35);
+  assert.match(await desk.said(), /Maple Server isn't answering/, 'and said again later');
+  await desk.page.close();
+});
+
+test('/next: this page\'s own P9 not answering while a linked one does is that P9 down, not the network', { timeout: 60000 }, async (t) => {
+  const desk = await overNetwork(t, { own: { listed: true } }); // its own chat is the open one
+  desk.own.up = false; await desk.go(26);
+  assert.deepEqual([await desk.said(), await desk.line.textContent()], ['', 'Chat live']);
+  await desk.go(11);
+  assert.equal(await desk.line.textContent(), 'Chat offline');
+  await desk.page.getByText("P9 isn't answering on Cedar Desk. Retrying…", { exact: true }).first().waitFor({ timeout: 5000 });
+  await desk.toast(GONE('Cedar Desk'));
+  assert.doesNotMatch(await desk.said(), /Maple|Birch/);
+  desk.own.up = true; await desk.go(6);
+  await desk.toast('Cedar Desk is answering again.');
+  assert.equal(await desk.line.textContent(), 'Chat live');
   await desk.page.close();
 });
 
@@ -1596,7 +1738,6 @@ test('/next: a machine whose P9 restarts quickly loses the warnings its new P9 d
   desk.maple.health = { machine: desk.maple.health.machine };
   desk.maple.boot = 2;
   await desk.openCenter();
-  await desk.has('Maple Server: P9 restarted and is back up.');
   await desk.gone(`Maple Server: ${SLOW}`);
   await desk.has('Maple Server is low on memory: 1 GB left.');
   for (const text of [`Cedar Desk: ${SLOW}`, `Birch Server: ${SLOW}`, 'Birch Server is low on memory: 1 GB left.']) await desk.has(text);
@@ -1606,6 +1747,7 @@ test('/next: a machine whose P9 restarts quickly loses the warnings its new P9 d
   await desk.has('Cedar Desk: P9 restarted and is back up.');
   await desk.gone(`Cedar Desk: ${SLOW}`);
   for (const text of [`Birch Server: ${SLOW}`, ...['Cedar Desk', 'Maple Server', 'Birch Server'].map((name) => `${name}: ${FAILED}`)]) await desk.has(text);
+  assert.equal(await desk.center.getByText(/^Maple Server: P9 restarted/).count(), 0, 'a linked machine is only said to be back when it was said to be gone');
   await desk.shot('quick-restart');
   await desk.page.close();
 });

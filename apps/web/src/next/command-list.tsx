@@ -25,7 +25,7 @@ function rows(q: string, extra: Row[], { cmds, snap, store, project, chats, all,
   // With something typed, the projects whose name matches, to their page.
   const projects = q ? (snap.projects as { id: string; name: string; archived?: boolean }[]).filter((p) => !p.archived && named(p.name))
     .map((p): Row => [p.name, () => openProject(p.id), undefined, "Project"]) : []
-  return [...cmds.rows(q) as Row[], ...extra, ...starts, ...macros, ...projects, ...open.map((c): Row => [c.title, () => openChat(c.id), undefined, `${c.projectName} · ${c.updated}`])]
+  return [...cmds.rows(q) as Row[], ...extra, ...starts, ...macros, ...projects, ...open.map((c): Row => [c.title, () => openChat(c.id), undefined, [c.projectName, c.updated].filter(Boolean).join(" · ")])]
 }
 
 export default function CommandListDialog({ open, setOpen, from }: { open: boolean; setOpen: (v: boolean) => void; from: From }) {
