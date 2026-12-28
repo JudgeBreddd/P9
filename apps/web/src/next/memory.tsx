@@ -80,8 +80,8 @@ export const ideaText = (m: Memo, chat: string | null, lib: Lib) => {
 const ChatLink = ({ c, lib }: { c: Chat; lib: Lib }) => <Button type="button" variant="link" size="xs" className="h-auto max-w-full min-w-0 px-1 py-0 max-sm:min-h-9" onClick={() => lib.openChat(c.id)}><span className="truncate">{c.title}</span></Button>
 // Under an opened row: where it was said, and the chats an idea was sent to.
 export const Said = ({ m, lib }: { m: Memo; lib: Lib }) => m.what === "own" || (m.what === "idea" && !m.from.length && !m.sent?.length) ? null : (
-  // An idea's row has its topic and day already. Its links start where the words beside and above them do: -5px is their own edge.
-  <span className={"flex flex-wrap items-center gap-x-1 text-muted-foreground" + (m.what === "idea" ? " [&_button]:-ml-[5px]" : "")}>
+  // An idea's row has its topic and day already. Its links start where the words beside and above them do: -ml-1.25 (5px) is their own edge.
+  <span className={"flex flex-wrap items-center gap-x-1 text-muted-foreground" + (m.what === "idea" ? " [&_button]:-ml-1.25" : "")}>
     {m.what === "idea" ? !!m.from.length && "From" : [m.topic, day(m.said)].filter(Boolean).join(" · ")}
     {m.from.map((c) => <ChatLink key={c.id} c={c} lib={lib} />)}
     {!!m.sent?.length && (
