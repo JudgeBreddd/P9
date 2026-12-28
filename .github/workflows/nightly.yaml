@@ -1,6 +1,6 @@
 # The nightly cuts itself with no version PR when a maintainers' timer dispatches it (its times: AGENTS.md section 9), and by hand
-# (Actions -> Nightly -> Run workflow, from main only). It builds main's head as it is when the run starts, and cuts only when that commit's Tests push
-# run is green (waited on up to an hour), main's last full Tests run is green, and it is ahead of the last published nightly.
+# (Actions -> Nightly -> Run workflow, from main only). It builds main's head as it is when the run starts, and cuts only when the Tests push run
+# of the newest commit that changed more than Markdown is green (waited on up to an hour; a Markdown-only merge gets no run), main's last full Tests run is green, and it is ahead of the last published nightly.
 # When those Tests, or a version that must be raised first, keep new code back, the run fails; with nothing new to build it ends green. Order: the draft pre-release, then every installer built with that version and attached, the merged feeds, a check that every
 # file is on the draft, publish (asked again live first, so a rerun never puts an older build out after a newer nightly), which pushes its tag first,
 # and a check that the update feeds answer with the new version. A failure before
@@ -59,7 +59,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ steps.head.outputs.sha }}
-          fetch-depth: 2
+          # ponytail: 100 commits to walk back over Markdown-only merges; past that, git fails the gate.
+          fetch-depth: 100
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
@@ -70,32 +71,42 @@ jobs:
         env:
           HEAD_SHA: ${{ steps.head.outputs.sha }}
         run: |
-          # ponytail: the head commit's files stand for its push's (merges to main are squashed, one commit a push).
-          files=$(git diff --name-only HEAD^ HEAD)
-          docs=$(node scripts/nightly.mjs docs-only "$files")
-          # Head's own Tests push run, waited on for up to an hour (one takes about 25 minutes, and can take a while to be
-          # listed); a Markdown-only head never gets one. Each wait is followed by a look, so the last look is at the deadline.
-          for i in $(seq 0 60); do
-            if [ "$i" -gt 0 ]; then sleep 60; fi
-            tests=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e push -c "$HEAD_SHA" -L 1 --json headSha,status,conclusion)
-            test "$(node scripts/nightly.mjs poll "$tests" "$docs")" = done && break
-          done
-          tags=$(git ls-remote --tags origin)
-          releases=$(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft)
+          releases() { gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName,isDraft; }
+          releases=$(releases)
           last=$(node scripts/nightly.mjs last "$releases")
-          compare=''
+          base='' compare=''
           # A nightly's tag is a version commit on top of main's (the publish job): compare from that main commit.
           if [ -n "$last" ]; then
             base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q "$ON_MAIN")
             compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/$base...$HEAD_SHA" -q .status)
           fi
+          # The newest commit that changed more than Markdown: a Markdown-only merge starts no Tests, so the code under it is
+          # what to ask about. Back at the last nightly's commit there is no new code (docs).
+          # ponytail: a commit's files stand for its push's (merges to main are squashed, one commit a push).
+          code=$HEAD_SHA docs=false
+          while true; do
+            if [ "$code" = "$base" ]; then docs=true; break; fi
+            files=$(git diff --no-renames --name-only "$code^" "$code") # a renamed code file counts as code
+            only=$(node scripts/nightly.mjs docs-only "$files")
+            if [ "$only" != true ]; then break; fi
+            code=$(git rev-parse "$code^")
+          done
+          # That commit's Tests push run, waited on for up to an hour (one takes about 25 minutes, and can take a while to be
+          # listed). Each wait is followed by a look, so the last look is at the deadline.
+          for i in $(seq 0 60); do
+            if [ "$i" -gt 0 ]; then sleep 60; fi
+            tests=$(gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -e push -c "$code" -L 1 --json headSha,status,conclusion)
+            test "$(node scripts/nightly.mjs poll "$tests" "$docs")" = done && break
+          done
+          tags=$(git ls-remote --tags origin)
+          releases=$(releases) # read again: the wait can be an hour
           # main's last finished scheduled Tests run and its runs by hand, newest first; nightly.mjs takes the newest full one (fullRun):
           # the only kind with the editor host, so the only one that runs the Dev Focus tests. Two lists, so push runs never crowd one out.
           runs() { gh run list -R "$GITHUB_REPOSITORY" -w test.yaml -b main -s completed "$@" --json headSha,conclusion,event,displayTitle,createdAt; }
           # Each list on its own line, so a failed gh stops the step (-e) instead of leaving one list out.
           scheduled=$(runs -e schedule -L 1); by_hand=$(runs -e workflow_dispatch -L 50)
           full=$(printf '%s\n%s' "$scheduled" "$by_hand" | jq -cs 'add | sort_by(.createdAt) | reverse')
-          node scripts/nightly.mjs next "$HEAD_SHA" "$tests" "$docs" "$tags" "$releases" "$compare" "$full" > out.txt
+          node scripts/nightly.mjs next "$HEAD_SHA" "$code" "$tests" "$docs" "$tags" "$releases" "$compare" "$full" > out.txt
           cat out.txt
           cat out.txt >> "$GITHUB_OUTPUT"
           # main has new code and its Tests or its version kept it back: the run fails, so a missed nightly does not look like a good one.

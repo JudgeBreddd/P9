@@ -46,10 +46,13 @@ The one place for these rules. Workflow and script comments say only what their 
   merge themselves once `tests` and `review` are green. Majors, the agent engines and Node need a review like any PR.
   The details are `.github/renovate.json`.
 - **Nightly.** Twice a day, at 04:00 and 15:00 US Central. A maintainers' timer dispatches it on time (the workflow has no
-  `schedule`: GitHub's ran late and cut extra builds), and it can be run by hand from main. It cuts main's head only when that commit's Tests push run
-  is green, main's last full Tests run is green, and it is ahead of the last published nightly. A full run is the scheduled one
+  `schedule`: GitHub's ran late and cut extra builds), and it can be run by hand from main. It cuts main's head only when the Tests push run
+  of the newest commit that changed more than Markdown is green (a Markdown-only merge gets no run, and never holds back the code under it), main's last full Tests run is green, and it is ahead of the last published nightly. A full run is the scheduled one
   or one run by hand from main with evidence on and no files, bare or windows (both have the editor host); a red one pauses
   nightlies until a full run is green, so after a fix on main, run Tests by hand that way, then the nightly. Deploying stays by hand.
 - **A nightly's tag comes last.** GitHub's releases feed lists a tag that has no published release, and an installed nightly
   then asks it for an update file that is not there. The publish step pushes the tag right before the release goes public; a
   failed nightly leaves only its draft, which holds its number.
+- **A stable release's tag comes last too.** Make a draft release with a full commit as its target and no tag, run Installers by
+  hand with the tag's name, and publish the draft when that run is green: GitHub makes the tag then, and no build starts. Never
+  push a `v*` tag yourself on main's code. A branch cut before this change (`release/0.1`) still has its own older workflow, which a tag push starts.

@@ -3,7 +3,7 @@
 # break main together show within minutes), or by hand
 # from Actions -> Tests -> Run workflow (optionally naming test files; bare runs the bare-machine install instead).
 # The repo is public, so the runs cost nothing. 0.1.8 F1: the Linux tests run as 7 shards at once (test/shard.mjs) and the
-# Windows-only tests in their own job here, so a push answers in under 10 minutes; the installers build on tags only
+# Windows-only tests in their own job here, so a push answers in under 10 minutes; the installers build for a release only
 # (windows-installer.yaml). Every run keeps each shard's test output as an artifact, pass or fail (0.1.8 O2).
 # The machine gets what the tests need and a laptop has: Chromium's sandbox and unshare (user namespaces),
 # a systemd user manager, tmux, ss, GTK 3, a display (Xvfb) and gitleaks 8.19 or newer.

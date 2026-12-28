@@ -1,12 +1,16 @@
 # Builds the installers: Windows x64 and ARM64, each on a GitHub Windows machine of that architecture (B9), and the Linux
-# AppImage (x64) on Ubuntu. It runs on a v* tag and by hand only (AU7, changed in 0.1.8 F1, Builder, 2026-11-07: installers on
-# tags only; a branch push ran it for 30-35 minutes). The check (Actions -> Installers -> Run workflow on a branch, no tag)
+# AppImage (x64) on Ubuntu. It runs by hand and for the nightly only, never on a push or a tag (AU7, changed in 0.1.8 F1,
+# Builder, 2026-11-07: a branch push ran it for 30-35 minutes). The check (Actions -> Installers -> Run workflow on a branch, no tag)
 # builds each installer as a run artifact, attached nowhere, then runs the install, update and uninstall steps below; run
-# it on a release branch before its tag. The Windows unit tests run on every push in test.yaml's windows job. The repo is
+# it on a release branch before its release. The Windows unit tests run on every push in test.yaml's windows job. The repo is
 # public, so the runs cost nothing.
-# A release (AU3): create the GitHub release first (a draft is fine, and keeps it from apps until every file is there),
-# then push its v* tag, or run this by hand (Actions -> Installers -> Run workflow) with the tag. It builds that tag,
-# attaches the installers, their .blockmap and SHA256SUMS-x64, -arm64 and -linux-x64, and only then the update feeds
+# A release (AU3): its tag comes last, as a nightly's does, since GitHub's releases feed lists a bare tag too.
+#   1. Make a draft release with the tag's name and a full commit as its target, and no tag:
+#      gh release create v0.1.9 --draft --target <40-character commit> --title v0.1.9 --notes-file <file>
+#   2. Run this by hand (Actions -> Installers -> Run workflow) with that tag. It builds the draft's commit.
+#   3. When the run is green, publish the draft (gh release edit v0.1.9 --draft=false). GitHub makes the tag then, on that
+#      commit, and no build starts.
+# It attaches the installers, their .blockmap and SHA256SUMS-x64, -arm64 and -linux-x64, and only then the update feeds
 # (latest.yml, latest-linux.yml, latest-mac.yml), so an app is never offered a version whose files are not all there. One installer
 # failing attaches no feed, but a nightly goes out without a chip's Mac files when that Mac build fails (the feed job).
 # Installed apps take only a published release that is not a pre-release (Stable channel),
@@ -14,19 +18,18 @@
 # Tags before v0.1.2 lack the packaging fix and fail on this machine (the NSIS 260-character path).
 # A candidate (Run workflow with a version, e.g. 0.1.5-rc.1, and no tag): the check build with that version, set here for
 # this run only and never committed; it attaches nothing. Installed, it is offered the release it leads to.
-# A nightly (nightly.yaml calls this): its tag's name (made only when it is published), main's commit as ref, its <x.y.z>-beta.<n> version and the update list for its what's-new. A tag
-# built by hand or by a tag push must be the source's own version (scripts/candidate-version.mjs), so a nightly's tag is
-# never rebuilt with other feeds. A nightly uploads only to its draft: each upload first checks it is still one, for the same commit.
+# A nightly (nightly.yaml calls this): its tag's name (made only when it is published), main's commit as ref, its <x.y.z>-beta.<n> version and the update list for its what's-new. A release
+# built by hand must be the source's own version (scripts/candidate-version.mjs), so a nightly's is
+# never rebuilt with other feeds. Files go only on a draft: each upload first checks it is still one, for the same commit.
 # only=rollback (Run workflow, no tag): the x64 build, the local-feed update and the rollback check, nothing else.
 name: Installers
 
 on:
-  push:
-    tags: ['v*']
+  # No tag trigger: publishing a draft makes its tag, and a second build would replace files that are already public.
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build and attach the installers to (the release must exist). Empty runs the check on the chosen branch
+        description: Tag name of the draft release to build and attach the installers to (its target a full commit, its tag not made yet). Empty runs the check on the chosen branch
         required: false
         default: ''
       version:
@@ -60,12 +63,43 @@ on:
       P9_PING_URL:
         required: false
 
-# The build jobs run packages from the internet, so they can only read; the feed job alone writes to the release.
+# The build jobs run packages from the internet, so they can only read; the feed job alone writes to the release
+# (the source job may too, since GitHub shows a draft only to a token that can write; it only reads).
 permissions:
   contents: read
 
 jobs:
+  # The commit every job below builds: the nightly's, a release's (its draft's target, as its tag does not exist yet), or the
+  # chosen branch's for a check run.
+  source:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      ref: ${{ steps.source.outputs.ref }}
+    steps:
+      - name: The commit to build
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REF: ${{ inputs.ref }}
+        run: |
+          ref=${REF:-$GITHUB_SHA}
+          if [ -n "$TAG" ] && [ -z "$REF" ]; then
+            state=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"') || { echo "::error::Make a draft release for $TAG first, with a full commit as its target, then run this again"; exit 1; }
+            ref=${state#* }
+            if [ "${state%% *}" != true ]; then echo "::error::$TAG is already public, and its files are never replaced: release a new version"; exit 1; fi
+            if ! [[ $ref =~ ^[0-9a-f]{40}$ ]]; then echo "::error::Draft $TAG targets $ref, which can move: gh release edit $TAG --target <40-character commit>, then run this again"; exit 1; fi
+            tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" -q ".[] | select(.ref == \"refs/tags/$TAG\") | .ref")
+            if [ -n "$tagged" ]; then echo "::error::The tag $TAG already exists, and apps see it before its files: delete the tag (publishing the draft makes it), then run this again"; exit 1; fi
+          fi
+          echo "Building $ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
   installer:
+    needs: source
     if: inputs.only != 'appimage'
     strategy:
       # One architecture failing still finishes the other's installer.
@@ -73,20 +107,20 @@ jobs:
       matrix:
         arch: ${{ fromJSON(inputs.only == 'rollback' && '["x64"]' || '["x64", "arm64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
-    # One run per branch and architecture at a time; a newer push waits and replaces any run still waiting. Not
+    # One run per release or branch and architecture at a time; a newer one waits and replaces any run still waiting. Not
     # cancel-in-progress: four chunks pushing release/v0.1.3 cancelled the 35-minute job before it ever finished
     # (2026-10-22, run 39724311084).
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.arch }}
+      group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}-${{ matrix.arch }}
       cancel-in-progress: false
     timeout-minutes: 90
     env:
-      TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
+      TAG: ${{ inputs.tag }}
       P9_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref || inputs.tag || github.sha }}
+          ref: ${{ needs.source.outputs.ref }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -1105,18 +1139,19 @@ jobs:
   # AU2: the Linux AppImage, x64 only (no arm64 Linux build yet). Its daemon cannot run from the AppImage's mount, which
   # goes away when the app quits: AU4 copies it to ~/.local/share/p9/daemon first.
   appimage:
+    needs: source
     if: inputs.only != 'rollback'
     runs-on: ubuntu-26.04
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-appimage
+      group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}-appimage
       cancel-in-progress: false
     timeout-minutes: 45
     env:
-      TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
+      TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref || inputs.tag || github.sha }}
+          ref: ${{ needs.source.outputs.ref }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -1219,7 +1254,8 @@ jobs:
   # O600: the Mac's two files for each chip, each built and used on a Mac of its own (mac-app.yaml runs the same check on a
   # change). A release only: a check run has mac-app.yaml's.
   mac:
-    if: inputs.tag != '' || github.ref_type == 'tag'
+    needs: source
+    if: inputs.tag != ''
     strategy:
       fail-fast: false
       matrix:
@@ -1228,16 +1264,16 @@ jobs:
           - { os: macos-15, arch: arm64 }
     runs-on: ${{ matrix.os }}
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-mac-${{ matrix.arch }}
+      group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}-mac-${{ matrix.arch }}
       cancel-in-progress: false
     timeout-minutes: 60
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ inputs.tag }}
       P9_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref || inputs.tag || github.sha }}
+          ref: ${{ needs.source.outputs.ref }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -1287,27 +1323,23 @@ jobs:
   # skips this one). A nightly goes on without a chip whose Mac build failed or got no machine from GitHub; a stable
   # release stops here until the Mac jobs are rerun.
   feed:
-    needs: [installer, appimage, mac]
-    if: ${{ !cancelled() && (inputs.tag != '' || github.ref_type == 'tag') && needs.installer.result == 'success' && needs.appimage.result == 'success' }}
+    needs: [source, installer, appimage, mac]
+    if: ${{ !cancelled() && inputs.tag != '' && needs.installer.result == 'success' && needs.appimage.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 40 # about 1.5 GB in and out: every installer passes through here
     permissions:
       contents: write
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref || inputs.tag || github.sha }}
+          ref: ${{ needs.source.outputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 26.15.1
           package-manager-cache: false
-      - name: The release exists
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName > /dev/null || { echo "::error::Create the GitHub release for $TAG first (a draft is fine), then rerun this job"; exit 1; }
       - uses: actions/download-artifact@v8
         with:
           pattern: feed-*
@@ -1346,11 +1378,11 @@ jobs:
       - name: Attach the Windows and Linux files
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ inputs.ref }}
+          REF: ${{ needs.source.outputs.ref }}
         run: |
-          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
+          if [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: files go on this build's own draft only, never onto a public release or another build's draft"; exit 1; fi
           # --clobber deletes before it uploads: a file already there with the same checksum is left alone, so a rerun for a
-          # Mac build never takes a Windows or Linux installer off a public release.
+          # Mac build uploads only what changed.
           have=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q ".[] | select(.tag_name == \"$TAG\") | .assets[] | \"\(.digest) \(.name)\"")
           files=()
           while read -r file; do
@@ -1361,9 +1393,9 @@ jobs:
       - name: Attach the Mac files and the update feeds
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ inputs.ref }}
+          REF: ${{ needs.source.outputs.ref }}
         run: |
-          if [ -n "$REF" ] && [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: a nightly's files go on its own draft only, never onto a public release or another run's draft"; exit 1; fi
+          if [ "$(gh release view "$TAG" --json isDraft,targetCommitish -q '"\(.isDraft) \(.targetCommitish)"')" != "true $REF" ]; then echo "::error::$TAG is not a draft of $REF: files go on this build's own draft only, never onto a public release or another build's draft"; exit 1; fi
           mapfile -t files < out/macs
           if [ ${#files[@]} -gt 0 ]; then gh release upload "$TAG" "${files[@]}" --clobber; fi
           cat out/*.yml
