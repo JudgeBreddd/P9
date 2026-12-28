@@ -2113,29 +2113,28 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     const value = session?.ready ? session.preLockMode ?? session.back ?? session.mode : MODES[provider]?.[lastMode(id)];
     return { provider, value, tier: tierOf(provider, value) ?? 0 };
   };
-  const requestedTier = (session) => tierOf(session.provider, session.back ?? session.mode) ?? 4;
+  // How wide a chat is against a parent whose mode dropped, here or on a linked machine: a mode that is not known counts as the widest.
+  const requestedTier = (session) => tierOf(session.provider, session.preLockMode ?? session.back ?? session.mode) ?? 4;
   const modeTier = (session) => {
     const tier = tierOf(session.provider, session.mode) ?? 0;
     return UNPROVEN[session.provider] && !session.confirmedMode ? Math.min(tier, 1) : tier;
   };
+  const withdrawUserOnly = (ids) => {
+    for (const id of ids) for (const ask of live.get(id)?.pending.values() ?? []) {
+      if (ask.kind === 'approval' && ask.request.userOnly) ask.withdraw();
+    }
+  };
   const reconcileWorkers = (session, dropped = false) => {
     if (!session.ready || session.stopping || locked || session.preLockMode !== undefined || session.back !== undefined) return;
-    const now = ownMode(session.id).tier, below = [session.id];
-    for (const [id, child] of live) {
-      for (let parent = row(id)?.parent; parent; parent = row(parent)?.parent) {
-        if (parent !== session.id) continue;
-        below.push(id);
-        if (child.ready && requestedTier(child) > now) void stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }).catch(() => {});
-        break;
-      }
+    // From the table: one already stopped here may still have workers at work on a linked machine.
+    const now = ownMode(session.id).tier, below = db.prepare('WITH RECURSIVE f(id) AS (SELECT ? UNION SELECT c.id FROM conversations c JOIN f ON c.parent = f.id) SELECT id FROM f').all(session.id).map((c) => c.id);
+    for (const id of below) {
+      const child = id !== session.id && live.get(id);
+      if (child && child.ready && requestedTier(child) > now) void stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }).catch(() => {});
     }
     if (!dropped) return;
-    for (const id of below) {
-      for (const ask of live.get(id)?.pending.values() ?? []) {
-        if (ask.kind === 'approval' && ask.request.userOnly) ask.withdraw();
-      }
-    }
-    far?.stopped(below);
+    withdrawUserOnly(below);
+    far?.stopped(below, now);
   };
   const setActionMode = (session, value, confirmed) => {
     const was = ownMode(session.id).tier;
@@ -3764,6 +3763,23 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
     ownModeName(id) {
       const { provider, value } = ownMode(id);
       return provider && value ? modeName(provider, value) : null;
+    },
+    // The mode of a parent on a linked machine dropped to tier: of ids (its worker here and those below it) only the ones in a
+    // wider mode stop, as in reconcileWorkers, and one whose stop has not worked yet is stopped again. One that does
+    // not stop never keeps the others running: every one is tried. The IDs stopped, and the first that did not.
+    async narrow(ids, tier) {
+      await recovered;
+      withdrawUserOnly(ids);
+      far?.stopped(ids, tier);
+      const stopped = [];
+      let failed;
+      for (const id of ids) {
+        const s = live.get(id);
+        if (!['stopping', 'cleanup-failed'].includes(row(id)?.state) && !(s && requestedTier(s) > tier)) continue;
+        if (await stopConversation(id, { quiet: true, by: { by: 'parent-mode' } }) !== 'stopped') failed ??= id;
+        else stopped.push(id);
+      }
+      return { failed, stopped };
     },
     async sendCeiling(id) { return providerCeiling(id, await api.actionParent(id)); },
     outsideFolder: async (folder, expected) => {
