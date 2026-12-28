@@ -2,6 +2,8 @@
 // save; here a save runs it. Chats are made old by moving their events back in the store.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -241,4 +243,68 @@ test('O308: the daemon keeps only the newest 20 archive checks', { timeout: 1200
   assert.equal(checks.length, 20);
   assert.deepEqual(checks.map((c) => c.ids[0]), [...Array.from({ length: 19 }, (_, i) => 'seed-' + (i + 2)), chat]);
   console.log('PASS O308: the 20 seeded checks plus the new one kept the newest 20; the oldest dropped off');
+});
+
+// The check run in this process, so a job's age can come from a stand-in /proc and a cancelled message from the chat's own calls.
+test('O816: a chat with a subagent at work or a recent job left running stays, one with only an old leftover process goes; an empty chat whose queued message was cancelled goes, one whose message still waits stays', async (t) => {
+  const { createChat } = await import('../apps/server/chat.mjs'), { openLedger } = await import('../apps/server/ledger.mjs'), { createLifecycle } = await import('../apps/server/lifecycle.mjs');
+  const { autoArchive } = await import('../apps/server/auto-archive.mjs'), { scopeJobOf, JOB_HOLD, SUBAGENT_HOLD } = await import('../apps/server/idle-stop.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p9-o816-')), was = process.env.P9_TEST_HOME;
+  process.env.P9_TEST_HOME = dir;
+  t.after(() => { if (was === undefined) delete process.env.P9_TEST_HOME; else process.env.P9_TEST_HOME = was; fs.rmSync(dir, { recursive: true, force: true }); });
+  const ledger = openLedger(path.join(dir, 'ledger.db')), db = ledger.db;
+  const chat = createChat({ ledger, workspace: dir, adapterOverride: path.join(import.meta.dirname, 'fake-acp-agent.mjs'), instance: 'o816-' + process.pid, lifecycle: createLifecycle() });
+  t.after(() => chat.shutdown());
+  const make = async () => (await chat.create({ provider: 'claude' })).conversation;
+  const write = (id, type, data) => db.prepare('INSERT INTO events (conversation, type, data, at) VALUES (?, ?, ?, ?)').run(id, type, JSON.stringify(data), Date.now());
+  const now = Date.now() + 49 * 3600_000;
+
+  const names = {};
+  for (const name of ['unused', 'subagent', 'subagentDone', 'recentJob', 'oldJob', 'oldAndRecent', 'waiting', 'resumed', 'noted', 'replaced']) names[name] = await make();
+
+  // A subagent mid-tool, written just now, and one not written for longer than SUBAGENT_HOLD.
+  for (const [name, age] of [['subagent', 60_000], ['subagentDone', SUBAGENT_HOLD + 60_000]]) {
+    const session = randomUUID(), folder = path.join(dir, '.claude', 'projects', '-w', session, 'subagents'), file = path.join(folder, 'agent-a1.jsonl');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: {} }] } }) + '\n');
+    fs.utimesSync(file, (now - age) / 1000, (now - age) / 1000);
+    db.prepare('UPDATE conversations SET session = ? WHERE id = ?').run(session, names[name]);
+  }
+
+  // Each scope holds the agent and the jobs it left, by their age.
+  const proc = path.join(dir, 'proc'), slice = path.join(dir, 'slice'), up = 30 * 24 * 3600, HOUR = 3600_000;
+  let pid = 100;
+  fs.mkdirSync(proc); fs.writeFileSync(path.join(proc, 'uptime'), `${up}.00 1.00\n`);
+  for (const [name, ages] of [['recentJob', [50 * HOUR]], ['oldJob', [JOB_HOLD + HOUR]], ['oldAndRecent', [JOB_HOLD + HOUR, 50 * HOUR]]]) {
+    const scope = path.join(slice, name + '.scope'), pids = [];
+    for (const age of [20 * 24 * HOUR, ...ages]) {
+      const fields = ['S', 7, pid, pid, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 1, 0, up * 100 - age / 10];
+      fs.mkdirSync(path.join(proc, String(pid))); fs.writeFileSync(path.join(proc, String(pid), 'stat'), `${pid} (node) ${fields.join(' ')} 0 0\n`);
+      pids.push(pid++);
+    }
+    fs.mkdirSync(scope, { recursive: true }); fs.writeFileSync(path.join(scope, 'cgroup.procs'), pids.join('\n') + '\n');
+  }
+  const scopeOf = (id) => Object.keys(names).find((name) => names[name] === id && /job|recent/i.test(name));
+
+  // Cancelled for real: another chat's message to a worker on hold that was never used, then the worker let go.
+  const lead = await make();
+  names.cancelled = (await chat.create({ provider: 'claude' }, undefined, { parent: lead })).conversation;
+  assert.equal(chat.pause(names.cancelled), true);
+  const queued = await chat.prompt(names.cancelled, { text: 'not sent' }, undefined, lead);
+  assert.deepEqual([queued.status, queued.when], [202, 'pause'], JSON.stringify(queued));
+  assert.equal(chat.release(names.cancelled, lead).length, 1);
+  const of = (type) => db.prepare('SELECT data FROM events WHERE conversation = ? AND type = ?').all(names.cancelled, type).map((e) => JSON.parse(e.data).id);
+  assert.deepEqual([of('held'), of('unheld'), of('user')], [[queued.held], [queued.held], []], 'one message queued, then handed back, none sent');
+
+  // Still waiting: queued; moved to what Resume sends; kept as a note; replaced by a newer one.
+  for (const name of ['waiting', 'resumed', 'noted', 'replaced']) write(names[name], 'held', { id: name, text: 'not sent yet' });
+  for (const name of ['resumed', 'noted', 'replaced']) write(names[name], 'unheld', { id: name, text: 'not sent yet', why: name });
+  write(names.replaced, 'held', { id: 'newer', text: 'not sent yet', replaces: 'replaced' });
+
+  chat.setArchiveAfter(48);
+  const done = autoArchive({ chat, db, now, job: scopeJobOf({ scopeOf }, () => slice, proc, JOB_HOLD) });
+  assert.deepEqual(Object.keys(names).filter((name) => done.includes(names[name])), ['unused', 'subagentDone', 'oldJob', 'cancelled']);
+  // Nothing is deleted: the empty delete still leaves a chat that was once sent a message.
+  assert.equal(chat.projects.chats.sentTo(names.cancelled), true);
+  console.log('PASS O816: kept a subagent at work, a recent job and a waiting message; archived an old job and a cancelled message');
 });
