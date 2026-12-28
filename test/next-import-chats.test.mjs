@@ -19,7 +19,7 @@ const shot = async (page, name) => {
   // The test's own folder is not a path for a picture.
   await page.evaluate(() => { for (const el of document.querySelectorAll('[data-slot="import-outside"] li span:first-child')) el.textContent = 'garden'; });
   await page.evaluate(() => { const dialog = document.querySelector('[data-slot="remote-folders"]'); if (!dialog) return;
-    const tidy = (el) => { for (const node of el.childNodes) node.nodeType === 3 ? node.data = node.data.replace(/(\/[^\s?]+)+\/(?=garden)/g, '/srv/').replace(/ on \S+\?$/, ' on this computer?') : tidy(node); }; tidy(dialog); });
+    const tidy = (el) => { for (const node of el.childNodes) node.nodeType === 3 ? node.data = node.data.replace(/(?:\/[^\s?/]+)+\/(?=garden)/g, '/srv/').replace(/ on \S+\?$/, ' on this computer?') : tidy(node); }; tidy(dialog); });
   for (const mode of ['light', 'dark']) {
     await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), mode === 'dark'); await page.waitForTimeout(400);
     if (!process.env.GITHUB_ACTIONS) console.log(`P9_SHOT ${name}-${mode} ` + (await page.screenshot({ type: 'png' })).toString('base64'));
