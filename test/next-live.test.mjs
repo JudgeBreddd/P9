@@ -216,6 +216,44 @@ test('live store: a changed command runs only after its confirmation, a turn\'s 
   await waitFor(() => gitA() > g1, 'a macro run that ended reads the open chat\'s git again');
 });
 
+// The card's plan lines stay on screen: a read that fails, answers nothing or names no window for this agent keeps the last
+// ones, another machine's card (the same read) starts with them, and a window shown again reads at once.
+test('live card: the plan lines stay through a failed or empty read, a hidden window and another machine\'s chat', async (t) => {
+  const tick = () => new Promise(r => setTimeout(r, 0)), later = () => 1;
+  const day = 86400000, row = { fiveHour: { usedPercent: 40, resetsAt: Date.now() + day / 10 }, sevenDay: { usedPercent: 10, resetsAt: Date.now() + 5 * day } };
+  let answer = { status: 200, body: { limits: { claude: row, signedOut: [] } } }, reads = 0;
+  const usage = async () => { reads++; if (answer instanceof Error) throw answer; return answer; };
+  const chat = { id: 'a', loaded: true, agent: 'claude', folder: '/w', events: [] };
+  const make = () => liveCard({ call: async () => ({ status: 503, body: {} }), usage, chat: () => chat, emit() {}, later });
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'document'), page = Object.assign(new EventTarget(), { hidden: false });
+  Object.defineProperty(globalThis, 'document', { value: page, configurable: true, writable: true });
+  const card = make(), lines = (c = card) => c.view(chat).usage.windows.map(w => w.label + ' ' + w.usedPercent);
+  t.after(() => { if (had) Object.defineProperty(globalThis, 'document', had); else delete globalThis.document; });
+  card.watch(); await tick();
+  assert.deepEqual(lines(), ['5h 40', '7d 10']);
+  for (const [what, next] of Object.entries({
+    'a refused read': { status: 503, body: {} }, 'no answer': new Error('gone'), 'an answer with no limits': { status: 200, body: {} },
+    'no row for the agent': { status: 200, body: { limits: { claude: null, signedOut: [] } } },
+    'a row with no window': { status: 200, body: { limits: { claude: { notReported: true }, signedOut: [] } } },
+  })) { answer = next; card.usage(); await tick(); assert.deepEqual(lines(), ['5h 40', '7d 10'], what); }
+  const far = make();
+  assert.deepEqual(lines(far), ['5h 40', '7d 10'], 'another machine\'s chat draws them before its own first read');
+  // Hidden: nothing is read. Shown again it reads, with no focus event (a phone may send none).
+  answer = { status: 200, body: { limits: { claude: { ...row, fiveHour: { ...row.fiveHour, usedPercent: 55 } }, signedOut: [] } } };
+  page.hidden = true;
+  const before = reads;
+  card.usage(); await tick();
+  assert.equal(reads, before, 'a hidden window reads nothing');
+  page.hidden = false; page.dispatchEvent(new Event('visibilitychange')); await tick();
+  assert.equal(reads, before + 1);
+  assert.deepEqual(lines(), ['5h 55', '7d 10']);
+  // Signed out is an answer, not a gap: the lines go.
+  answer = { status: 200, body: { limits: { claude: null, signedOut: ['claude'] } } };
+  card.usage(); await tick();
+  assert.deepEqual(lines(), []);
+  card.stop(); far.stop();
+});
+
 // Checks still running on an open chat's PR are read again every 30 s; the read due while another chat was open
 // happens when the chat is open again, not only at its next status read.
 test('live card: a PR with running checks is read again on returning to its chat after its timer fired elsewhere', async () => {

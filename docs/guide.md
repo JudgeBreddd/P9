@@ -429,7 +429,7 @@ Link two P9 machines and each one's chats and Asks show in the other's window. L
 An optional phone view on your Tailscale network, signed in with a passkey after you approve it on the computer, or on a phone already signed in. [Turn on phone access](#turn-on-phone-access) has the setup steps. An approved phone can do what you can do in P9, so approve only your own devices; a lost phone is cut off by removing it on the computer or on another signed-in phone. It could have let another device in, so check the list too.
 
 - **Tabs.** The phone uses the new Chat screen, with bottom tabs for Chat, Usage, Files, Terminal and Bento. The chat list opens a chat at its last message.
-- **Chat** matches the desktop: the composer, Mode, Model, photos, the plan and pinned cards, queued messages, and artifacts (tap a chip to open one full screen).
+- **Chat** matches the desktop: the composer, Mode, Model, photos, the plan and pinned cards, the Workspace card with your plan usage (5h, 7d), queued messages, and artifacts (tap a chip to open one full screen).
 - **Terminal** has a Paste key.
 - **Sprints** are made, started, watched and closed from the project's page, as on the desktop.
 - **Sign-in.** If the phone has to sign in again, the text in your message box comes back after it. It is never sent for you.

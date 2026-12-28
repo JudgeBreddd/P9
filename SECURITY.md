@@ -1112,7 +1112,7 @@ Settings, on the desktop or a signed-in phone. P9 ships no preset and no key. Co
   OpenRouter accounts using **stored keys only** (`profiles.savedKey`) whenever usage is read:
   at desktop startup and every minute while the window is visible (`pollUsage`, plus when the
   window becomes visible again), at phone initialization (`loadUsage`, and every 20 s while
-  the Usage screen is open), when opening Usage, and when an agent calls `plan_usage`. A
+  the Usage screen is open; every minute while the chat's card shows Usage), when opening Usage, and when an agent calls `plan_usage`. A
   profile whose key comes from a command is never executed for polling (it shows `key comes
   from a command; read at chat start only`). Each poll makes at most one HTTPS request with
   `redirect: 'error'` and sends the bearer key only to its account's exact fixed origin:

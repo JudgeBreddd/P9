@@ -62,6 +62,9 @@ export async function phoneRequest(method, path, body, { fetch = globalThis.fetc
   return { status: response.status, body: answer };
 }
 
+// The plan windows for a phone's card: the read its Usage tab makes, in the place of the desktop bridge's usage().
+export const phoneUsage = () => phoneRequest('GET', '/usage');
+
 // The daemon this page belongs to, for a Settings page: the window's bridge, else the phone's own; null in neither.
 export const ownChat = () => { const p9 = /** @type {any} */ (globalThis).p9; return p9?.chat ? p9.chat.bind(p9) : document.querySelector('meta[name="p9-remote"]') ? phoneChat() : null; };
 

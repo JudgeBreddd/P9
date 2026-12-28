@@ -236,6 +236,9 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   assert.equal((await server.desk('/chat/' + created.body.conversation + '/prompt', 'POST', { text: 'hello from the desk' })).status, 202);
   const { device, session } = await signedIn(t, server, 'next-hide');
   const { page } = device;
+  const windowAt = (usedPercent, left) => ({ usedPercent, resetsAt: Date.now() + left * 3600e3 });
+  let limits = { claude: { fiveHour: windowAt(40, 2.5), sevenDay: windowAt(20, 100) } };
+  await page.route(/\/usage$/, (route) => route.fulfill({ status: limits ? 200 : 503, contentType: 'application/json', body: JSON.stringify(limits ? { state: 'ok', limits, contexts: [] } : { error: 'daemon-unavailable' }) }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(server.origin + '/next/');
   await page.evaluate((csrf) => sessionStorage.setItem('p9-csrf', csrf), session.csrf);
@@ -249,15 +252,29 @@ test('a phone\'s /next hides what only the desktop can do, and its message box k
   assert.equal(await page.locator('[data-slot="chat-dock"]').getByRole('button', { name: 'Schedule a prompt' }).count(), 1);
   // Continue on phone is the desktop's: no Phone button on the phone.
   assert.equal(await page.locator('[data-slot="phone-button"]').count(), 0);
-  // The card: Git is in its checklist and Usage is not. This chat is in no project, so its macros have no New.
+  // The card draws the plan windows its Usage tab reads, and keeps them through a read that fails or names none; Usage and Git are
+  // in its checklist, Dev is not. This chat is in no project, so its macros have no New.
   await page.getByRole('button', { name: 'Open workspace panels', exact: true }).click();
+  const plan = page.locator('[data-slot="workspace-panel"] [data-slot="usage-pace"]');
+  const drawn = async (what) => { for (const [label, used] of [['5h', '40%'], ['7d', '20%']]) assert.ok((await plan.innerText()).includes(label) && (await plan.innerText()).includes(used), `${what}: ${label} ${used} in ${await plan.innerText()}`); };
+  await plan.getByText('7d').first().waitFor({ timeout: 15000 });
+  await drawn('opened');
+  await both(page, 'phone-next-card-usage');
+  for (const next of [null, {}]) {
+    limits = next;
+    const read = page.waitForResponse((r) => new URL(r.url()).pathname === '/usage');
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await read; await page.waitForTimeout(300);
+    await drawn(next ? 'a read that names no window' : 'a failed read');
+  }
   await page.getByRole('button', { name: 'Show in this card', exact: true }).first().click();
   const checklist = page.getByRole('menuitemcheckbox');
   await checklist.first().waitFor();
   const items = await checklist.allInnerTexts();
   assert.ok(items.some((x) => /Macros/.test(x)), items.join('|'));
   assert.ok(items.some((x) => /^Git/.test(x.trim())), items.join('|'));
-  assert.ok(!items.some((x) => /^Usage/.test(x.trim())), items.join('|'));
+  assert.ok(items.some((x) => /^Usage \(5h, 7d\)/.test(x.trim())), items.join('|'));
+  assert.ok(!items.some((x) => /^Open in Dev/.test(x.trim())), items.join('|'));
   await shot(page, 'phone-next-card');
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('[data-slot="macro-card"]').getByRole('button', { name: 'New', exact: true }).count(), 0);

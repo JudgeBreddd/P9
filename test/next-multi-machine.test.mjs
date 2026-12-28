@@ -457,6 +457,7 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
       mission: async () => ({ status: 200, body: { queue: [] } }),
       chat: (action, payload) => window.__p9Primary(action, payload),
       machineChat: (address, action, payload) => window.__p9Peer(address, action, payload),
+      usage: async () => ({ status: 200, body: { contexts: [], limits: { claude: { fiveHour: { usedPercent: 40, resetsAt: Date.now() + 9e6 }, sevenDay: { usedPercent: 20, resetsAt: Date.now() + 36e7 } } } } }),
     };
   });
   };
@@ -504,6 +505,13 @@ test('/next UI: two real daemons show mono machine icons on sidebar rows, Asks f
     await page.locator('[data-slot="sidebar-thread"]', { hasText: 'Nightly backup check' }).click();
     await page.locator('[data-slot="thread-title"]', { hasText: 'Nightly backup check' }).first().waitFor();
   };
+  // The card's plan lines stay from one machine's chat to the other's and back.
+  const plan = page.locator('[data-slot="workspace-panel"] [data-slot="usage-pace"]');
+  for (const [row, title] of [[rowServer, 'Server monitoring'], [rowLaptop, 'Laptop UI polish'], [rowServer, 'Server monitoring']]) {
+    await row.click();
+    await page.locator('[data-slot="thread-title"]', { hasText: title }).first().waitFor();
+    for (const line of [/^40% · /, /^20% · /]) await plan.getByText(line).waitFor({ timeout: 5000 });
+  }
   await showChat();
   await page.getByRole('button', { name: 'Asks (2)' }).click({ timeout: 15000 });
   const asksPanel = page.locator('[data-slot="asks-panel"]');
@@ -907,6 +915,32 @@ test('a new chat for a named project starts on the machine that project is on an
   assert.deepEqual(made.map(([name]) => name), ['here', 'far', 'far']);
   assert.equal(await multi.addChat({}), 'here4'); // no project and no pick: this page's own machine, whichever chat is showing
   assert.equal(now()[0], 'here4');
+});
+
+test('the card\'s plan usage is read on the open chat\'s machine: a switch to another machine\'s chat moves the watch there, and back', async () => {
+  const log = [], store = (name) => { const subs = new Set(); let active = name + '1'; return { start() { return this; }, stop() {}, subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); }, allOpenAsks: () => [],
+    selectChat: (id) => { active = id; return true; }, watchUsage: () => { log.push('+' + name); return () => log.push('-' + name); },
+    getState: () => ({ chats: [{ id: name + '1' }, { id: name + '2' }], activeChatId: active, projects: [], archivedProjects: [], openAsks: [], live: {} }) }; };
+  const machines = [{ id: 'here', local: true, status: 'connected' }, { id: 'far', status: 'connected' }];
+  let changed; const multi = createMultiStore(store('here'), { primary: () => machines[0], list: () => machines, get: (id) => machines.find((m) => m.id === id), transportOf: () => () => {}, subscribe: (fn) => { changed = fn; return () => {}; },
+    connectable: () => machines, picked: () => null, pick() {} }, { createStore: () => store('far') });
+  multi.getState();
+  multi.selectChat('far1');
+  assert.deepEqual(log, [], 'no card shows it: nothing is watched');
+  multi.selectChat('here1');
+  const off = multi.watchUsage();
+  assert.deepEqual(log, ['+here']);
+  multi.selectChat('here2');
+  assert.deepEqual(log, ['+here'], 'a chat on the same machine keeps the watch');
+  multi.selectChat('far1');
+  assert.deepEqual(log.splice(0), ['+here', '-here', '+far']);
+  // The linked machine drops out: this page's own is open again, and watched.
+  machines[1].status = 'offline'; changed();
+  assert.deepEqual(log.splice(0), ['-far', '+here']);
+  off(); off();
+  assert.deepEqual(log.splice(0), ['-here'], 'the card is closed once');
+  multi.selectChat('here1');
+  assert.deepEqual(log, []);
 });
 
 test('an earlier chat nobody opened on a linked machine is among the merged ones, with its machine, and opens there', () => {

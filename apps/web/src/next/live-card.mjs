@@ -35,6 +35,11 @@ const GIT_LINE = { 'not-a-repo': 'No git repository', 'git-missing': 'Git is not
   'folder-unavailable': 'Folder unavailable',
   'linked-checkout-unavailable': 'Linked GitHub checkout unavailable', 'linked-repo-changed': 'Linked GitHub origin changed' };
 
+// Each agent's last row that named a window, by the read it came from: what the card draws. A read that fails, or answers
+// with no row for an agent, leaves its last one (a row carries its own reset times), and another machine's card on the
+// same read starts with them. Only signed out takes a row away.
+const planRows = new WeakMap();
+
 // call: the store's bridge call; usage: window.p9.usage; chat: id -> the chat now (a read replaces the object);
 // emit: draw again; later: setTimeout.
 export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
@@ -53,6 +58,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   // viewed: the open chat, whose PR is read again every 30 s while its checks run.
   const prs = new Map(), prOne = id => prs.get(id) ?? prs.set(id, {}).get(id);
   let viewed = null;
+  const rows = usage ? planRows.get(usage) ?? planRows.set(usage, {}).get(usage) : {};
   let capped = new Map(), plan = null, planAt = 0, planRead = 0, planReading = false, planAgain = false, planTimer = null, watching = 0, off = false;
   // Nothing is scheduled after stop, even by a read that ends after it.
   const wait = (fn, ms) => { if (off) return null; const t = later(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
@@ -137,7 +143,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   const prKey = st => JSON.stringify(st && [st.root, st.remote, st.branch, st.upBranch]);
 
   // The plan windows are read only while the card shows them (watch) in a window on screen: when it opens, each minute, and
-  // at a turn's end or the window's focus. A hidden window reads nothing; its focus reads again. A read asked for during
+  // at a turn's end or the window's focus. A hidden window reads nothing; shown again it reads. A read asked for during
   // one (new limits reported) follows it.
   const readPlan = async () => {
     if (!usage || !watching || off || globalThis.document?.hidden) return;
@@ -147,13 +153,18 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     planReading = false;
     // A failed read keeps the last limits: they carry their own reset times (the old screen's rule). Kept before any
     // follow-up read, so a failed follow-up cannot lose it.
-    if (r?.status === 200) { plan = r.body?.limits ?? null; planRead = Date.now(); }
+    if (r?.status === 200) {
+      plan = r.body?.limits ?? null; planRead = Date.now();
+      for (const [id, row] of Object.entries(plan ?? {})) if (WINDOWS.some(([key]) => row?.[key])) rows[id] = row;
+      for (const id of plan?.signedOut ?? []) delete rows[id];
+    }
     // Each chat's context size as the daemon counts it: Claude's capped at its auto-compact window (server.mjs usageNow).
     if (r?.status === 200) capped = new Map((r.body?.contexts ?? []).map(c => [c.conversation, Number(c.size) || 0]));
     emit();
     if (planAgain) return readPlan();
     planNext(watching ? USAGE_EVERY : 2 * USAGE_EVERY + 1);
   };
+  const onShown = () => { if (watching && !globalThis.document.hidden) readPlan(); }; // a phone's page comes back with no focus event
   // The plan windows' one schedule: the next read in ms (a read for any other reason replaces it). With no watcher
   // left it is the reading running out (limits), which the page is told, so a menu drawn from it is drawn again.
   const planNext = ms => {
@@ -162,7 +173,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
   };
 
   const windows = agent => WINDOWS.flatMap(([key, label, mins]) => {
-    const w = plan?.[agent]?.[key]; if (!w) return [];
+    const w = rows[agent]?.[key]; if (!w) return [];
     const st = windowState(w), pace = paceOf(w, mins);
     return [{ id: label, label, usedPercent: st ? Math.round(st.used) : 0, pacePercent: pace ? Math.round(pace.elapsed * 100) : 0, status: pace ? PACE[pace.state] : 'under' }];
   });
@@ -273,8 +284,9 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     watch() {
       // The first watcher reads now if the last read is a minute old, else waits out the rest of the minute.
       if (watching++ === 0 && !planReading) { const age = Date.now() - planAt; if (age >= USAGE_EVERY) readPlan(); else planNext(USAGE_EVERY - age); }
+      if (watching === 1) globalThis.document?.addEventListener?.('visibilitychange', onShown);
       let on = true;
-      return () => { if (on && (on = false, --watching === 0)) planNext(planRead + 2 * USAGE_EVERY + 1 - Date.now()); };
+      return () => { if (on && (on = false, --watching === 0)) { globalThis.document?.removeEventListener?.('visibilitychange', onShown); planNext(planRead + 2 * USAGE_EVERY + 1 - Date.now()); } };
     },
     // The window came back, or the store rebuilt its chats: the branch, the files and the macros may have changed outside
     // P9 (the store marks the folders due itself), and a rebuilt chat holds no macro runs until they are read again.
@@ -285,7 +297,7 @@ export function liveCard({ call, usage, chat, emit, later = setTimeout }) {
     },
     // A deleted chat's kept artifacts go from memory and this window's storage (else storage fills and other saves fail).
     forget(id) { kept.delete(id); panelTabs.forget(id); try { globalThis.localStorage?.removeItem('p9-artifacts:' + id); } catch {} },
-    stop() { off = true; for (const t of timers) clearTimeout(t); timers.clear(); },
+    stop() { off = true; globalThis.document?.removeEventListener?.('visibilitychange', onShown); for (const t of timers) clearTimeout(t); timers.clear(); },
     // A git action on a chat's folder: one at a time; the answer's status replaces the shown one and the
     // folder is read again. Resolves with the daemon's answer, or null when one is already out.
     async gitAct(s, act, label) {
