@@ -3028,8 +3028,9 @@ answers whichever screen the window loaded (https or http only).
   when the page opens or shows and they are over 50 seconds old, and on Refresh (`&fresh=1`); it writes nothing to GitHub.
   `needsLabel` on a project (`POST /projects/:id`, at most 50 characters) is only compared with label names here.
 - **Pull request and issue descriptions and comments (threat model row 18).** The dedicated `githubMarkdown`
-  renderer bounds the input before the browser builds a tree and falls back to the existing Markdown view over the
-  limit. It parses HTML in an inert template and builds fresh elements from an allowlist of formatting, lists, tables,
+  renderer caps the source and rendered markup size, the work of the data-only HTML parser, and the depth copied
+  from its tree. It falls back to the existing Markdown view if those limits are exceeded. It builds fresh elements
+  in an inert template from an allowlist of formatting, lists, tables,
   code, details, summaries and links. It drops comments, executable and resource containers, form controls, and
   foreign namespaces with their contents. Unsupported elements otherwise give way to their text and children, with
   unknown tag names shown as text. Images become alt text. The only source attributes used are validated web link

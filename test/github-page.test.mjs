@@ -155,6 +155,7 @@ test('the GitHub page: a front chat\'s row on a pull request waits on the user f
   assert.equal(chatOf({ id: F }, s.chats).state, 'waiting on you', 'its own Ask');
 });
 
+const changelogEntries = 700;
 const releaseNotes = [
   'Bumps **sample-package** from 1.2.0 to 1.3.0.',
   '',
@@ -179,7 +180,7 @@ const releaseNotes = [
   'See the [upgrade guide](https://example.com/guide) for details.',
   '',
   '<details><summary>Full changelog</summary>',
-  '<ul>' + '<li>Additional dependency update with compatibility notes.</li>'.repeat(1000) + '</ul>',
+  '<ul>' + '<li><a href="https://example.com/notes"><code>Update</code></a> with compatibility notes.</li>'.repeat(changelogEntries) + '</ul>',
   '</details>',
 ].join('\n');
 const hostileComment = [
@@ -205,16 +206,22 @@ const hostileComment = [
   'Second placeholder paragraph.',
 ].join('\n');
 
-const crowdedComment = (names, i) => {
+const crowdedComment = (names, i, intervening = '') => {
   const start = '<p>Formatting sample ' + i + ' ' + Array.from({ length: 300 }, (_, n) => {
     const tag = names[n % names.length];
     return '<' + tag + (tag === 'a' ? ' href="https://example.invalid/' + n + '"' : ' title="' + n + '"') + '>';
   }).join('');
-  return (start + '<p>x'.repeat(3000)).slice(0, 12_000);
+  return (start + intervening + '<p>x'.repeat(3000)).slice(0, 12_000);
 };
-const crowdedComments = [['b'], ['b', 'i', 'em', 'strong'], ['font', 'nobr', 'a']].map((names, i) => (
-  { id: i + 2, author: 'sample', body: crowdedComment(names, i) }
-));
+const closeTags = '</b>'.repeat(300);
+const crowdedComments = [
+  [['b']],
+  [['b', 'i', 'em', 'strong']],
+  [['font', 'nobr', 'big', 'u', 'a']],
+  [['b'], '<!-- ' + closeTags + ' -->'],
+  [['b'], '<span title="' + closeTags + '">text</span>'],
+  [['b'], '\n\n```\n' + closeTags + '\n```\n\n'],
+].map(([names, intervening], i) => ({ id: i + 2, author: 'sample', body: crowdedComment(names, i, intervening) }));
 
 test('the GitHub page: Needs me first over every linked repository, main\'s line, filters, the PR view and the row\'s chat, on a desktop and a phone', { timeout: 120000 }, async (t) => {
   const { openDist, LIST, HISTORY } = await import('./next-live-shared.mjs');
@@ -292,7 +299,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
       Object.defineProperty(HTMLTemplateElement.prototype, 'innerHTML', {
         ...template,
         set(html) {
-          if (/<p>Formatting sample [0-2] <(?:b|font) /.test(html)) window.crowdedTemplateParses++;
+          if (/<p>Formatting sample \d+ <(?:b|font) /.test(html)) window.crowdedTemplateParses++;
           return template.set.call(this, html);
         },
       });
@@ -401,13 +408,14 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     const overview = dialog.locator('[data-pr-text="overview"]');
     const details = overview.locator('details').first();
     const comments = dialog.locator('[data-pr-text="comments"]');
-    const crowdedLast = comments.and(dialog.locator('[data-pr-id="4"]'));
+    const lastSample = crowdedComments.at(-1).id;
+    const crowdedLast = comments.and(dialog.locator('[data-pr-id="' + lastSample + '"]'));
     const elapsed = await crowdedLast.evaluate((el) => {
-      if (!el.textContent.includes('Formatting sample 2')) throw new Error('Last comment missing');
+      if (!el.textContent.includes('Formatting sample')) throw new Error('Last comment missing');
       return Math.round(performance.now() - window.o800ViewAt);
     });
-    assert.ok(elapsed < 1000, 'three 12,000-character comments opened in ' + elapsed + ' ms');
-    t.diagnostic(say + ' rendered all three 12,000-character comments in ' + elapsed + ' ms');
+    assert.ok(elapsed < 1000, 'six 12,000-character comments opened in ' + elapsed + ' ms');
+    t.diagnostic(say + ' rendered all six 12,000-character comments in ' + elapsed + ' ms');
     await details.locator('summary').waitFor({ timeout: 3000 });
     await details.locator('pre code span[class]').first().waitFor({ state: 'attached' });
     assert.equal(await details.getAttribute('open'), null);
@@ -415,7 +423,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     await details.locator('summary').click();
     await details.getByText('Markdown inside').waitFor();
     assert.equal(await details.locator('blockquote ul li a code').textContent(), 'v1.3.0');
-    assert.equal(await overview.locator('details').nth(1).locator('li').count(), 1000);
+    assert.equal(await overview.locator('details').nth(1).locator('li a code').count(), changelogEntries);
     assert.equal(await overview.getByRole('link', { name: 'upgrade guide' }).getAttribute('href'), 'https://example.com/guide');
     assert.doesNotMatch(await overview.innerHTML(), /private release marker/);
     assert.match(await details.locator('ul').last().textContent(), /☑\s*Update the lockfile[\s\S]*☐\s*Publish the release/);
@@ -443,7 +451,7 @@ test('the GitHub page: Needs me first over every linked repository, main\'s line
     assert.equal(await page.evaluate(() => window.crowdedTemplateParses), 0, 'over-budget markup never reaches the inert parser');
     for (const { id } of crowdedComments) {
       const crowded = comments.and(dialog.locator('[data-pr-id="' + id + '"]'));
-      assert.match(await crowded.textContent(), /Formatting sample [0-2] </);
+      assert.match(await crowded.textContent(), /Formatting sample \d+ </);
       assert.ok(await crowded.locator('*').count() < 50, 'over-budget comments draw a bounded number of elements');
     }
     const comment = comments.first().locator('[data-md]');

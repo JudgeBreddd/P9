@@ -1,5 +1,6 @@
 // Only GitHub descriptions and comments use this renderer (threat model row 18).
 import { Marked } from 'marked';
+import { defaultTreeAdapter, parseFragment } from 'parse5';
 import { colouredCode, copyCode, esc, linkShowsHost, webLink } from '../helpers.mjs';
 import { linkReferences } from './github-reference.mjs';
 
@@ -10,50 +11,68 @@ const UNWRAP = new Set('abbr address article aside big caption center cite col c
 const DROP = new Set('applet audio base button canvas datalist embed fieldset form frame frameset head iframe input label link math meta meter noembed noframes noscript object optgroup option output param plaintext progress script select source style svg template textarea title track video xmp'.split(' '));
 const HTML = 'http://www.w3.org/1999/xhtml';
 
-function withinBudget(text) {
-  if (text.length > 128_000) return false;
-  const boundaries = (text.match(/</g) ?? []).length;
-  if (boundaries > 5_000) return false;
-  // The HTML tree builder can reconstruct open formatting elements at later
-  // boundaries, including formatting that our output allowlist excludes.
-  const formatting = (text.match(/<(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)(?=[\t\n\f\r />])/gi) ?? []).length;
-  return boundaries * formatting <= 16_000;
+const MAX_HTML = 128_000;
+const BUDGET_EXCEEDED = Symbol('GitHub HTML budget');
+
+function boundedFragment(html) {
+  let operations = 0;
+  const deadline = performance.now() + 200;
+  const limit = operation => (...args) => {
+    if (++operations > 32_000 || (operations % 64 === 0 && performance.now() > deadline)) throw BUDGET_EXCEEDED;
+    return operation(...args);
+  };
+  // Charge the data-only tree builder as it works, including the extra work of
+  // reopening formatting elements. Browser DOM parsing cannot be interrupted.
+  return parseFragment(html, { treeAdapter: {
+    ...defaultTreeAdapter,
+    createElement: limit(defaultTreeAdapter.createElement),
+    createCommentNode: limit(defaultTreeAdapter.createCommentNode),
+    appendChild: limit(defaultTreeAdapter.appendChild),
+    insertBefore: limit(defaultTreeAdapter.insertBefore),
+    detachNode: limit(defaultTreeAdapter.detachNode),
+    insertText: limit(defaultTreeAdapter.insertText),
+    insertTextBefore: limit(defaultTreeAdapter.insertTextBefore),
+    getAttrList: limit(defaultTreeAdapter.getAttrList),
+  } });
 }
 
-function appendClean(parent, node, codeMarker) {
-  if (node.nodeType === Node.TEXT_NODE) {
-    parent.append(node.data);
+const attribute = (node, name) => node.attrs.find(attr => attr.name === name && !attr.namespace)?.value ?? null;
+
+function appendClean(parent, node, codeMarker, depth) {
+  if (depth > 256) throw BUDGET_EXCEEDED;
+  if (node.nodeName === '#text') {
+    parent.append(node.value);
     return;
   }
-  if (node.nodeType === Node.COMMENT_NODE && node.data.startsWith(codeMarker)) {
+  if (node.nodeName === '#comment' && node.data.startsWith(codeMarker)) {
     parent.append(parent.ownerDocument.createComment(node.data));
     return;
   }
-  if (node.nodeType !== Node.ELEMENT_NODE || node.namespaceURI !== HTML || DROP.has(node.localName)) return;
-  const tag = node.localName;
+  const tag = node.tagName;
+  if (node.namespaceURI !== HTML || DROP.has(tag)) return;
   if (tag === 'img') {
-    parent.append(node.getAttribute('alt') ?? '');
+    parent.append(attribute(node, 'alt') ?? '');
     return;
   }
   if (!TAGS.has(tag)) {
     if (!UNWRAP.has(tag)) parent.append('<' + tag + '>');
-    for (const child of node.childNodes) appendClean(parent, child, codeMarker);
+    for (const child of node.childNodes) appendClean(parent, child, codeMarker, depth + 1);
     return;
   }
 
   const fresh = parent.ownerDocument.createElement(tag);
   parent.append(fresh);
-  for (const child of node.childNodes) appendClean(fresh, child, codeMarker);
+  for (const child of node.childNodes) appendClean(fresh, child, codeMarker, depth + 1);
   if (tag === 'ol') {
-    const start = node.getAttribute('start');
+    const start = attribute(node, 'start');
     if (start && /^-?\d{1,9}$/.test(start)) fresh.setAttribute('start', start);
   }
   if (tag === 'th' || tag === 'td') {
-    const align = node.getAttribute('align');
+    const align = attribute(node, 'align');
     if (['left', 'center', 'right'].includes(align)) fresh.setAttribute('align', align);
   }
   if (tag !== 'a') return;
-  const href = node.getAttribute('href');
+  const href = attribute(node, 'href');
   const url = webLink(href);
   if (!url) return;
   fresh.href = url.href;
@@ -70,7 +89,7 @@ function appendClean(parent, node, codeMarker) {
 
 export function githubMarkdown(text) {
   // Plain or over-budget content uses the existing Markdown view.
-  if (!text.includes('<') || !withinBudget(text)) return null;
+  if (text.length > MAX_HTML || !text.includes('<')) return null;
   const tokens = markdown.lexer(text);
   let hasHtml = false;
   markdown.walkTokens(tokens, token => { if (token.type === 'html') hasHtml = true; });
@@ -86,13 +105,16 @@ export function githubMarkdown(text) {
     code: t => '<!--' + codeMarker + (code.push(t) - 1) + '-->\n',
   } });
   const rendered = renderer.parser(tokens);
-  if (!withinBudget(rendered)) return null;
+  if (rendered.length > MAX_HTML) return null;
 
-  // A template's document is inert, including resource loads and custom elements.
-  const parsed = document.createElement('template');
-  parsed.innerHTML = rendered;
   const clean = document.createElement('template');
-  for (const node of parsed.content.childNodes) appendClean(clean.content, node, codeMarker);
+  try {
+    const parsed = boundedFragment(rendered);
+    for (const node of parsed.childNodes) appendClean(clean.content, node, codeMarker, 0);
+  } catch (error) {
+    if (error === BUDGET_EXCEEDED) return null;
+    throw error;
+  }
   const html = linkReferences(clean.innerHTML);
   if (!code.length) return () => html;
   return () => html.replace(new RegExp('<!--' + codeMarker + '(\\d+)-->', 'g'), (_, i) => {
