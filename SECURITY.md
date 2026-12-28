@@ -1986,10 +1986,10 @@ before P9 (§ Earlier chats, "Learning from them"). It needs the notes
   loses the link to the chat it came from. The notes it was read from stay as they are; P9 marks the idea as moved, so
   neither they nor a fork's notes bring it back. Words of yours newer than the ones you moved, edited or deleted are a new idea in that
   chat's own project, also when its notes got them only afterwards, unless they only repeat what the idea says or said before. For that P9
-  keeps a hash of the earlier words of an idea you edited or deleted in its database, also of one you typed by hand, and not the words. It stays there until
-  that project is deleted, also when the idea moves to another one; outside a project it has no end. A short text can be guessed from its hash. Words are still
-  readable in lines an earlier version stored, in the chat, its notes and the lines and marks P9 read from them, and in the topic of an idea you typed, which is its first wording. When a chat goes to another project, the ideas you deleted stay
-  behind, and its notes bring them back in neither. After such an edit both ideas are listed, and a decision on
+  keeps a hash of the earlier words of an idea you edited or deleted in its database, also of one you typed by hand. It stays there until
+  that project is deleted, also when the idea moves to another one; outside a project it has no end. A short text can be guessed from its hash. Your earlier words are
+  still readable in a line of yours that a chat's newer words had replaced, in lines an earlier version stored, in the topic and key of an idea you typed, which are its first
+  wording, and in the chat, its notes and the lines and marks P9 read from them. After such an edit both ideas are listed, and a decision on
   the topic takes only the newer one off the list. The mark knows a moved idea by its topic, and by its first and its latest words in the notes. Four
   limits: a fork of a fork can bring the idea back once the chat in the middle is deleted; so can a chat whose old project was
   deleted, under another topic, as the words went with the project; an idea an agent had put in its own words, moved unedited to a project deleted

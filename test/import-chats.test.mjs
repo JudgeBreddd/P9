@@ -134,6 +134,8 @@ test('Remove leaves a chat with a schedule or moved by the user, and a project w
   fs.rmSync(macros);
   s.db.prepare("INSERT INTO project_memory (id, kind, project, topic, key, words, checked, said, state, at) VALUES ('i', 'idea', ?, 'Cart', 'cart', 'A cart', 0, 1, 'live', 1)").run(id);
   assert.equal((await s.imports.remove()).projects, 0, 'an idea');
+  s.db.exec("UPDATE project_memory SET state = 'replaced'"); // by a chat's newer words
+  assert.equal((await s.imports.remove()).projects, 0, 'an idea that gave way');
   s.db.exec('DELETE FROM project_memory');
   for (const what of ['start', 'script']) {
     s.db.prepare(`INSERT INTO schedules (id, owner, chat, ${what}) VALUES ('b', 'x', '', ?)`).run(JSON.stringify({ project: id }));
