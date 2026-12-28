@@ -607,7 +607,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
     dialog.showMessageBox = async (_window, options) => { globalThis.asked.push(options.message); return { response: 1 }; };
   });
   const pick = folder => app.evaluate((_electron, folder) => { globalThis.picks.push(folder); }, folder);
-  const asked = () => app.evaluate(() => globalThis.asked);
+  const asked = () => app.evaluate(() => globalThis.asked), question = 'Open ' + outside + ' on ' + os.hostname() + '?';
   const nextPage = () => app.waitForEvent('window', { predicate: page => page.url().startsWith('p9://dev/'), timeout: 60000 });
   const ready = async page => { await page.waitForFunction(() => window.devFocusReady || document.querySelector('#status')?.textContent, null, { timeout: 120000 });
     assert.equal(await page.locator('#status').textContent(), ''); return page; };
@@ -641,7 +641,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
   page = nextPage();
   await dev.evaluate(() => { window.devFocus.v.commands.executeCommand('workbench.action.files.openFolder'); }); // not awaited there: the open replaces this page, and an evaluate still waiting on it fails (O293)
   dev = await ready(await page);
-  assert.deepEqual(await asked(), ['Open ' + outside + ' in Dev Focus?']);
+  assert.deepEqual(await asked(), [question]);
   config = await dev.evaluate(() => window.p9dev.config());
   assert.deepEqual([config.workspace, config.folder], [outside, outside]);
   assert.equal(await save('a.txt', 'outside after\n'), true);
@@ -679,7 +679,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
   await pick(instance.directory);
   assert.deepEqual(await dev.evaluate(() => window.p9dev.openFolder()), { error: 'root-refused', server: false }); // server: the refusal says whose rules refused (#468)
   assert.equal((await dev.evaluate(() => window.p9dev.config())).folder, outside);
-  assert.deepEqual(await asked(), ['Open ' + outside + ' in Dev Focus?'], 'refused before any question');
+  assert.deepEqual(await asked(), [question], 'refused before any question');
 
   // p9 edit names a workspace file: Dev Focus goes back to the workspace and opens it there.
   page = nextPage();
@@ -700,7 +700,7 @@ test('Dev Focus: Open Folder inside and outside the workspace', { skip: win && s
   dev = await ready(await page);
   config = await dev.evaluate(() => window.p9dev.config());
   assert.deepEqual([config.workspace, config.folder], [instance.workspace, path.join(instance.workspace, 'src')]);
-  assert.deepEqual(await asked(), ['Open ' + outside + ' in Dev Focus?'], 'inside: no question');
+  assert.deepEqual(await asked(), [question], 'inside: no question');
   assert.equal(await app.evaluate(() => globalThis.picks.length), picksBefore, 'no picker');
   assert.deepEqual(await shell.evaluate(id => window.p9.devOpenChat(id), chat), { ok: true });
   assert.equal(await dev.evaluate(() => window.p9dev.config().then(c => c.folder)), path.join(instance.workspace, 'src'), 'the same page, still open');
