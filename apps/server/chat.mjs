@@ -2357,6 +2357,10 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
   const keptForks = (id) => db.prepare('SELECT value FROM prefs WHERE key = ?').get('forks:' + id)?.value;
   // Whether a chat got a message, a reply or a tool call after event `through`.
   const wentOn = (id, through) => !!db.prepare("SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND (type = 'user' OR (type = 'update' AND data ->> '$.sessionUpdate' IN ('agent_message_chunk', 'tool_call'))) LIMIT 1").get(id, through ?? 0);
+  // Whether the agent answered the message at event `through` with anything: a reply, a thought or a tool call of its own.
+  // Its adapter does not say whether a stopped prompt was read, so none means it may not have been.
+  const heardBack = (id, through) => { flushChunks(id); return !!db.prepare(`SELECT 1 FROM events WHERE conversation = ? AND cursor > ? AND type = 'update' AND (data ->> '$.sessionUpdate' = 'agent_thought_chunk'
+    OR (data ->> '$.sessionUpdate' = 'agent_message_chunk' AND data ->> '$.content.text' NOT LIKE '${WARN}%') OR (data ->> '$.sessionUpdate' = 'tool_call' AND data ->> '$.toolCallId' NOT LIKE 'p9-shell-%')) LIMIT 1`).get(id, through ?? 0); };
   // Where a chat can be forked at the reply holding event `at` (any piece of it; a long reply is stored in several): the
   // agent's fork point that follows it with no tool call and no message between, and the last event that still belongs
   // to that reply (through). A reply with no point is cut by the agent only when it is the newest and no turn runs: at the
@@ -4644,7 +4648,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
       // account pool of the address it started with, and the profile's model), so Cost prices it by that, not by a later edit.
       // A hidden copy's turn is its chat's to pay: a usage line there, as an unprompted run's or a keep-warm message's is
       // (the usage totals count it; Cost's per-turn rows leave all three out), and none on its own turn end.
-      const done = (result) => { ended = result; untake(id); if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result), copied = copyOf(id), owner = copied && row(copied) ? copied : null; if (owner && (all ?? result.usage)) emit(owner, 'usage', { usage: all ?? result.usage, origin: 'copy', _meta: { 'p9/ledger': true } }); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(!owner && result.usage && { usage: result.usage }), ...(!owner && all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); if (result.stopReason !== 'cancelled') replyLimited(id, session); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
+      const done = (result) => { ended = result; untake(id); if (result.stopReason === 'cancelled' && !heardBack(id, sentAt)) putBack(true); else if (rules?.started) startSent(id); if (session.turn === turn) { const all = counted(result), copied = copyOf(id), owner = copied && row(copied) ? copied : null; if (owner && (all ?? result.usage)) emit(owner, 'usage', { usage: all ?? result.usage, origin: 'copy', _meta: { 'p9/ledger': true } }); emit(id, 'turn-end', { stopReason: result.stopReason, ...(session.cut === turn && session.cutWhy && { reason: session.cutWhy }), ...(!owner && result.usage && { usage: result.usage }), ...(!owner && all && { counted: all }), ...(session.profile && { origin: { pool: session.account, model: session.profile.model } }) }); if (result.stopReason !== 'cancelled') replyLimited(id, session); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), result.usage, result.stopReason); } catch {} } } };
       // new Promise: a synchronous throw is a failed prompt too, so the start block is freed, not held as on its way.
       // MC-15: the files the turn changed outside its edit calls, as one finished edit call, before its turn-end (or error).
       const shellEdits = () => shellFrom.then((from) => shellEnd(from, session.cwd, edits.named, [...edits.runs.values()])).then((content) => {
@@ -4674,6 +4678,16 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         throw Object.assign(new Error(message ?? 'stopping'), { told: true, ...(ends && { stopped: true }), ...(ends && !message && !images?.length && { ends: true }) });
       };
       let tmpNoteSent = null; // #633: the temp-folder note this prompt carried, put back if it fails
+      // What P9 put in front of a message the agent may not have read (it failed, or was stopped before any answer): the next
+      // prompt carries it. A failure puts a note back once; a stop is the user's and does not count.
+      const putBack = (stopped) => {
+        if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine);
+        if (handedOver && !handoverDue(id) && agentKey(row(id)?.provider, profileOf(id)) === handedTo) oweHandover(id); // unless the chat was switched again
+        if (pageSent || projectText) pages.lost(id); // the message's event says the instructions went, even when it never left
+        if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent;
+        if (rules?.started) startLost(id);
+        for (const n of told) if (stopped || !resent.has(n)) { if (!stopped) resent.add(n); park(id, n, true); }
+      };
       const endHandover = () => { if (session.handing === turn) session.handing = null; };
       const dispatch = async () => {
         const waited = await ready;
@@ -4740,12 +4754,9 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
           // Its hooks are a stopped turn's too, not a failed one's: a worker's starter is not told it failed. With files to
           // attach again the error line has already ended the turn on screen, so only the hooks run.
           if ((error?.ends || error?.stopped) && session.turn === turn) { ended = { stopReason: 'cancelled' }; if (error.ends) emit(id, 'turn-end', { stopReason: 'cancelled', ...(session.cutWhy && { reason: session.cutWhy }) }); for (const hook of turnEndedHooks) { try { hook(id, turn, Boolean(solo), undefined, 'cancelled'); } catch {} } }
-          if (cutLine && !keptPref('cut-by:' + id)) cutBy(id, cutLine); // not read: the next prompt says it
-          if (handedOver && !handoverDue(id) && agentKey(row(id)?.provider, profileOf(id)) === handedTo) oweHandover(id); // nor the handover, unless the chat was switched again
+          putBack(Boolean(error?.stopped));
           if (session.turn === turn && !ended) for (const hook of turnFailedHooks) { try { hook(id, turn, Boolean(solo)); } catch {} }
-          if (pageSent) pages.lost(id);
-          if (tmpNoteSent && !session.tmpNote) session.tmpNote = tmpNoteSent; // #633: not read, so the next prompt carries it
-          if (rules?.started) startLost(id); for (const n of told) if (!resent.has(n)) { resent.add(n); park(id, n, true); } recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
+          recordLimitHit(session, error); if (session.turn === turn && !session.stopping && !error?.told) { cancelAsks(session, id); emit(id, 'error', { message: profileError(error, session), ends: true }); if (isRateLimitError(error)) sayLimited(id, session, error.message, error); } }, // the error line ends every open ask on every screen, so the agent's waits end too
       ).finally(() => {
         if (session.turn !== turn) return;
         session.lastTurn = { turn, tool: toolNow(session), at: Date.now() }; // onExit's, for a death that ends the turn first
@@ -5080,7 +5091,7 @@ export function createChat({ ledger, workspace, adapterOverride, share = SHARED,
         db.prepare('INSERT INTO prefs (key, value) VALUES (?, ?)').run('fork:' + fork, JSON.stringify({ from: id, session: now.session, through: cut.through, ...(cut.cursorId && { cursorId: cut.cursorId }), ...(cut.step && { step: cut.step }), ...(cut.history && { history: true }), text, since }));
         const copyRepo = db.prepare('INSERT INTO prefs (key, value) SELECT ?, value FROM prefs WHERE key = ?');
         for (const key of ['repo:', 'outside-repo:']) copyRepo.run(key + fork, key + id);
-        if (hadRepo(id)) setPref('repo-told:' + fork, { dir: '' }); // its 'repo' events are not copied; no session, as the cut may be older than what the original was told
+        if (hadRepo(id)) ledger.append(fork, 'repo', { folder: repoOf(id) }); // the original's are not copied; an event, so it goes along when the fork moves to another machine
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); await projects.chats.delete(fork); throw error; }
       if (!copy) {
